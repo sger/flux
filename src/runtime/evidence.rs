@@ -89,6 +89,12 @@ impl EvidenceVector {
         self.entries.get(index)
     }
 
+    /// Whether both are the one vector, not just equal ones: installing
+    /// builds a fresh vector, so the same one means the same installation.
+    pub fn is_same(&self, other: &EvidenceVector) -> bool {
+        Rc::ptr_eq(&self.entries, &other.entries)
+    }
+
     /// Read access to the raw entry slice.
     pub fn entries(&self) -> &[Evidence] {
         &self.entries
