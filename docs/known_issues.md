@@ -221,49 +221,6 @@ Workaround: put the expression in a function of its own, with no
 arguments, which the `handle` calls. tree_explore's `paths` does (`one`),
 and parsing_dollars' `fed` (`start`).
 
-### KI-238 — Natively, a perform to an outer handler from inside a resumed continuation is handled at the innermost prompt, so the outer clause's work after `resume` lands in the wrong place
-
-**Severity:** High (wrong values or a crash) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (9469e0c2) · **From:** fixing KI-227
-
-The program of [KI-237](#ki-237) should print `120`. Native code prints
-`60`. With `resume(10) + 1` in the `Ask` clause both give `32`, by
-coincidence.
-
-`flux_yield_prompt` services a yield for another handler inline when that
-handler's marker is in the yield-site evidence ("slice 5-tr-nested"). The
-outer handler's clause then runs in the innermost prompt's loop, with a
-`resume` composed only from the frames up to that prompt, and its result
-becomes that prompt's result. That is right when the clause resumes as its
-last act. For any other clause, the work after `resume` (`* 2` here) is
-applied at the inner prompt, once per branch, instead of around the whole
-rest of the computation, and the outer handle never sees the clause's
-result.
-
-When the inner prompt belongs to an escaping resume's trampoline (KI-225),
-the misplaced result has the wrong type. `.verify/ki227/10`: a thunk keeps
-`resume`, and the resumed code performs `Ask`, whose clause is
-`resume(10) + 1`. The clause adds 1 to the `Step` the thunk should return,
-and the `match` on it traps (signal 5). The VM prints `<uninit>` there,
-which is KI-237.
-
-The code says the inline path is there because the outer prompt's C frame
-may already have unwound. Koka's prompts instead add themselves to the
-continuation and pass a foreign yield outwards (`prompt`,
-`lib/std/core/hnd.kk`).
-
-Neither triples nor tree_explore performs to an outer handler whose clause
-does work after `resume`, so native code gives their expected results.
-
-The same path takes a perform from a clause to the handler outside it,
-which KI-233's fix allows (2026-11-26, 184c35d3). When the outer clause
-doesn't resume, its result becomes the inner handle's, and the code after
-that handle still runs: `effect_clause_forwards_to_an_aborting_outer_ki233.flx`
-should print `7` and prints `1007` natively, so it skips `llvm` and
-`llvm_opt`. A forwarding chain whose clauses all resume as their last act,
-handler_sieve's, gives the right answers.
-
-The fix is planned in [proposal 0205](proposals/0205_native_prompts_and_in_place_clauses.md), part B: a prompt wraps a foreign yield and re-enters itself on resume, as Koka's do. A first attempt, which added the prompt after the frames below it instead of around them, broke five fixtures (`.verify/ki238/outward_prompt_wip.patch`). Its tests are on `fix/ki238` (`fea7aefa`).
-
 ### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack
 
 **Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
@@ -2660,6 +2617,12 @@ n=20 runs. At n=21 the VM reports `E1009`, while the native binary dies with sig
 no message and with a 64 MB stack limit as well; `lldb` shows `EXC_BAD_ACCESS` at the stack
 guard in `append_add`. The benchmark itself uses n=12.
 
+**A clause that works after `resume` is non-tail too.** Verified 2026-12-03
+(`cd917b1d`): a loop of performs whose clause is `resume(1) + 1` keeps the
+`+ 1` of every turn pending. Natively, with `-O`, 150,000 turns run and
+175,000 die with signal 10. The VM runs 300,000 and reports `E1009` at
+350,000. Here native code gives out first.
+
 **What actually binds.** Not an allocation failure: the VM stack already grows
 on demand. `ensure_stack_capacity_with_headroom` (`src/vm/mod.rs`) resizes by
 1.5x or `STACK_GROW_MIN_CHUNK` (4096 slots), whichever is larger, from an
@@ -3844,6 +3807,78 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-238 — Natively, a perform to an outer handler from inside a resumed continuation is handled at the innermost prompt, so the outer clause's work after `resume` lands in the wrong place — FIXED 2026-12-03
+
+**Severity:** High (wrong values or a crash) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (9469e0c2) · **From:** fixing KI-227
+
+The program of [KI-237](#ki-237) should print `120`. Native code prints
+`60`. With `resume(10) + 1` in the `Ask` clause both give `32`, by
+coincidence.
+
+`flux_yield_prompt` services a yield for another handler inline when that
+handler's marker is in the yield-site evidence ("slice 5-tr-nested"). The
+outer handler's clause then runs in the innermost prompt's loop, with a
+`resume` composed only from the frames up to that prompt, and its result
+becomes that prompt's result. That is right when the clause resumes as its
+last act. For any other clause, the work after `resume` (`* 2` here) is
+applied at the inner prompt, once per branch, instead of around the whole
+rest of the computation, and the outer handle never sees the clause's
+result.
+
+When the inner prompt belongs to an escaping resume's trampoline (KI-225),
+the misplaced result has the wrong type. `.verify/ki227/10`: a thunk keeps
+`resume`, and the resumed code performs `Ask`, whose clause is
+`resume(10) + 1`. The clause adds 1 to the `Step` the thunk should return,
+and the `match` on it traps (signal 5). The VM prints `<uninit>` there,
+which is KI-237.
+
+The code says the inline path is there because the outer prompt's C frame
+may already have unwound. Koka's prompts instead add themselves to the
+continuation and pass a foreign yield outwards (`prompt`,
+`lib/std/core/hnd.kk`).
+
+Neither triples nor tree_explore performs to an outer handler whose clause
+does work after `resume`, so native code gives their expected results.
+
+The same path takes a perform from a clause to the handler outside it,
+which KI-233's fix allows (2026-11-26, 184c35d3). When the outer clause
+doesn't resume, its result becomes the inner handle's, and the code after
+that handle still runs: `effect_clause_forwards_to_an_aborting_outer_ki233.flx`
+should print `7` and prints `1007` natively, so it skips `llvm` and
+`llvm_opt`. A forwarding chain whose clauses all resume as their last act,
+handler_sieve's, gives the right answers.
+
+The fix is planned in [proposal 0205](proposals/0205_native_prompts_and_in_place_clauses.md), part B: a prompt wraps a foreign yield and re-enters itself on resume, as Koka's do. A first attempt, which added the prompt after the frames below it instead of around them, broke five fixtures (`.verify/ki238/outward_prompt_wip.patch`). Its tests were on a first `fix/ki238` (`fea7aefa`), which was never pushed and is lost, with `.verify/`.
+
+**Fixed 2026-12-03** on `fix/ki238`, as proposal 0205's S2 ([S2 as
+built](proposals/0205_native_prompts_and_in_place_clauses.md#s2-as-built)).
+The inline service is gone. A prompt passes a yield for an outer handler
+on, with the frames below it wrapped in a re-entry closure, Koka's
+`yield-cont`. Resuming it enters the handle again in the resumer's
+evidence, writes the handler's state at the yield back into its cell, and
+runs the frames, which then meet the prompt on their way out. So the outer
+clause runs at its own prompt with the whole continuation. A delimiting
+`resume` installs only its own handler's level. In LIR the prompt is a call
+that may yield, `CallKind::Prompt`, with a continuation and a yield check.
+On the VM, a resumed continuation's handles run in the context of the
+resume, which an in-place clause reached through an escaped resume needs.
+
+Natively the program of KI-237 prints `120`, the escaped resume's `Ask`
+gives `15`, and `effect_clause_forwards_to_an_aborting_outer_ki233.flx`
+prints `7` on every way. Files: `runtime/c/effects.c`, `src/lir/mod.rs`,
+`src/lir/lower.rs`, `src/lir/cont_split.rs`, `src/lir/emit_llvm.rs`,
+`src/aether/held.rs` and `src/vm/function_call.rs`. Tests:
+`effect_outer_clause_works_after_resume_ki238.flx`,
+`effect_nontail_resume_then_outer_perform_ki238.flx`,
+`effect_multishot_through_nested_prompts_ki238.flx` and
+`effect_in_place_clause_after_an_escaped_resume_ki238.flx`.
+
+What stays is listed in [S2 as
+built](proposals/0205_native_prompts_and_in_place_clauses.md#s2-as-built):
+a nested `handle` whose result is used before the outer body ends, a VM
+continuation holding an in-place boundary frame, and a `LastAct` clause
+that performs twice before it resumes.
+
 ### KI-244 — Natively, each perform that a clause forwards to an outer handler leaves C stack behind, so a few hundred thousand overflow it — FIXED 2026-11-26
 
 **Severity:** High (a crash, SIGBUS) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (091a8c70; on `main` at 64005292 a clause can't perform, KI-226 and KI-233) · **From:** writing the handler_sieve benchmark
@@ -3916,6 +3951,15 @@ What stays: a forwarding loop of clauses that don't run in place, such as
 one that works after its `resume`, still leaves C stack behind, since the
 inner prompt still serves the outer clause inline ([KI-238](#ki-238)). Part B
 of proposal 0205 removes that.
+
+**Rechecked 2026-12-03** (`cd917b1d`): that was wrong for the shape it
+names. With `resume(perform Ask.ask()) + 1` as the inner clause, the loop
+above runs natively at 150,000 turns and dies with SIGBUS by 175,000, on
+`fix/ki243-ki244` and on `fix/ki238` alike, and so does the same loop with
+no forwarding (`ask(resume) -> resume(1) + 1`). The VM reports `E1009`
+between 300,000 and 350,000 for both. The stack holds the `+ 1` still to do
+after each `resume`, which any implementation must keep; that is
+[KI-030](#ki-030)'s non-tail depth, not frames left by forwarding.
 
 
 ### KI-243 — A tail-resumptive clause runs under the handlers installed between its handle and the perform — FIXED 2026-11-26
