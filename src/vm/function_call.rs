@@ -590,13 +590,31 @@ impl VM {
         } else if next_state.is_some() {
             return Err("non-parameterized resume received next state argument".to_string());
         }
+        // @KI-238: the handles in the continuation run in the context of
+        // this resume, as native re-entries rebuild them: the resumed
+        // handler over the caller's evidence, and each one inside it over
+        // the one outside, so an arm that runs in place reaches the handlers
+        // around the resume, not those around the capture. A bare in-place
+        // boundary doesn't say which arm it serves, so with one the captured
+        // evidence stays.
+        let rebuild = cont.inner_handlers.iter().all(|inner| inner.marker != 0);
+        let mut running = rebuild.then(|| {
+            handler.saved_evv.insert(handler.effect, handler.marker, handler.arms.clone())
+        });
         self.handler_stack.push(handler);
         for mut inner in cont.inner_handlers.drain(..) {
             inner.entry_frame_index = moved(inner.entry_frame_index, entry_frame, base_frame)?;
             inner.entry_sp = moved(inner.entry_sp, entry_sp, base_sp)?;
             inner.entry_handler_stack_len =
                 moved(inner.entry_handler_stack_len, handlers_from, saved_handlers)?;
+            if let Some(outside) = running.take() {
+                running = Some(outside.insert(inner.effect, inner.marker, inner.arms.clone()));
+                inner.saved_evv = outside;
+            }
             self.handler_stack.push(inner);
+        }
+        if let Some(running) = running {
+            self.context.evidence = running;
         }
 
         let captured_sp = moved(cont.sp, entry_sp, base_sp)?;
