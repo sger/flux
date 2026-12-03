@@ -237,16 +237,19 @@ void flux_effect_context_release(void *snapshot_raw) {
 
 /*
  * Evidence vector: a heap-allocated array of evidence entries.
- * Each entry is 5 pointer-tagged words (40 bytes):
+ * Each entry is EVV_ENTRY_WORDS pointer-tagged words:
  *   [0] htag       — effect tag (tagged int)
  *   [1] marker     — handler instance id (tagged int)
  *   [2] handler    — handler clause closure (tagged pointer)
- *   [3] parent_evv — saved evidence vector
+ *   [3] parent_evv — the evidence the handle runs in: where it was
+ *                    installed, or where a resume entered it again
  *   [4] state      — a cell holding a parameterized handler's state, or 0
  *                    when absent
+ *   [5] kind       — where its clauses run (EVV_KIND_*)
  *
- * The vector itself is stored as a FluxArray (obj_tag FLUX_OBJ_EVIDENCE)
- * with length = number of entries * 4 words.
+ * Entries are appended, so the entries up to a handle's are the evidence
+ * its body runs under. The vector is an EvvArray (obj_tag
+ * FLUX_OBJ_EVIDENCE).
  */
 
 #define EVV_ENTRY_WORDS  6
@@ -442,38 +445,24 @@ static int evv_lookup_by_marker(EvvArray *arr, int32_t marker) {
     return -1;
 }
 
-/* @KI-236: whether the evidence holds the state of a handle inside the one
- * `marker` names: one the continuation a resume of it runs installed. */
-static int evv_has_inner_state(EvvArray *arr, int32_t marker) {
-    int idx = evv_lookup_by_marker(arr, marker);
-    if (idx < 0) return 0;
-    for (int32_t i = idx + 1; i < arr->count; i++) {
-        if (arr->data[i * EVV_ENTRY_WORDS + EVV_STATE_OFF] != 0) return 1;
-    }
-    return 0;
-}
-
-/* @KI-236: a copy of `evv` whose entries above `marker`'s have cells of their
- * own, holding what their cells hold now; the others share their cells. A
- * handler inside a continuation is part of it, so each resume starts from the
- * state it had when the continuation was captured. */
-static int64_t evv_copy_inner_states(int64_t evv, int32_t marker) {
+/* @KI-238: `evv` with a copy of `entry` added, whose parent is `evv`: a
+ * handle entered again by a resume, in the context of whoever resumed it, as
+ * Koka's `evv-insert` sets `ev.hevv`. It shares the entry's handler and
+ * state cell. */
+static int64_t evv_insert_entry(int64_t evv, const int64_t *entry) {
     EvvArray *old = evv_unbox(evv);
-    int idx = evv_lookup_by_marker(old, marker);
-    EvvArray *arr = evv_alloc(old->count);
-    memcpy(arr->data, old->data, (size_t)old->count * EVV_ENTRY_WORDS * sizeof(int64_t));
-    for (int32_t i = 0; i < old->count; i++) {
-        int64_t *entry = &arr->data[i * EVV_ENTRY_WORDS];
-        flux_dup(entry[EVV_HANDLER_OFF]);
-        flux_dup(entry[EVV_PARENT_OFF]);
-        if (i > idx && entry[EVV_STATE_OFF] != 0) {
-            int64_t value = state_cell_value(entry[EVV_STATE_OFF]);
-            flux_dup(value);
-            entry[EVV_STATE_OFF] = state_cell_new(value);
-        } else {
-            flux_dup(entry[EVV_STATE_OFF]);
+    int32_t old_count = old ? old->count : 0;
+    EvvArray *arr = evv_alloc(old_count + 1);
+    if (old_count > 0) {
+        memcpy(arr->data, old->data, (size_t)old_count * EVV_ENTRY_WORDS * sizeof(int64_t));
+        for (int32_t i = 0; i < old_count; i++) {
+            evv_dup_owned_fields(&arr->data[i * EVV_ENTRY_WORDS]);
         }
     }
+    int64_t *copy = &arr->data[old_count * EVV_ENTRY_WORDS];
+    memcpy(copy, entry, EVV_ENTRY_WORDS * sizeof(int64_t));
+    copy[EVV_PARENT_OFF] = evv;
+    evv_dup_owned_fields(copy);
     return evv_box(arr);
 }
 
@@ -1070,19 +1059,25 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
     int64_t entry_evv = flux_thread_ctx.current_evv;
     int64_t run_evv = 0;
 
-    /* @KI-225: run under the evidence the resume was captured with, so a
-     * perform reaches this handler even after its clause has returned, and
-     * a new state goes to its entry. The prompt below puts the caller's
-     * evidence back. Inside the clause the two are the same. @KI-236: with
-     * the states of the handlers inside the continuation as they were
-     * captured, in cells of this run's own; the prompt releases them. */
+    /* @KI-225: run with this handler installed again, so a perform reaches
+     * it even after its clause has returned, and a new state goes to its
+     * entry. The prompt below puts the caller's evidence back and releases
+     * this run's. @KI-238: only this handler's level, in the context of the
+     * caller: the handles inside the continuation are entered again by the
+     * re-entries their prompts left in it, each in the context of the one
+     * outside it. Inside the clause, where the caller's evidence is the
+     * handle's own parent, the captured evidence serves as it is. */
     if (delimits && captured_evv != 0) {
-        if (evv_has_inner_state(evv_unbox(captured_evv), marker)) {
-            run_evv = evv_copy_inner_states(captured_evv, marker);
-            flux_thread_ctx.current_evv = run_evv;
+        EvvArray *carr = evv_unbox(captured_evv);
+        int idx = evv_lookup_by_marker(carr, marker);
+        if (idx >= 0 && (idx != carr->count - 1 ||
+                         carr->data[idx * EVV_ENTRY_WORDS + EVV_PARENT_OFF] != entry_evv)) {
+            run_evv = evv_insert_entry(entry_evv, &carr->data[idx * EVV_ENTRY_WORDS]);
         } else {
-            flux_thread_ctx.current_evv = captured_evv;
+            run_evv = captured_evv;
+            flux_dup(run_evv);
         }
+        flux_thread_ctx.current_evv = run_evv;
     } else if (mode == RESUME_FLAT_UNDER) {
         /* @KI-243, @KI-244: the clause ran under its handle's evidence; the
          * frames it resumes run under the perform's, which hold this
@@ -1194,14 +1189,7 @@ static int64_t compose_into_closure(int mode, int takes_state) {
      * own: called after its clause has returned, it runs under them again,
      * not under its caller's. */
     int64_t evv = mode != RESUME_FLAT ? flux_thread_ctx.yield_evv : 0;
-    if (mode == RESUME_DELIMITS && evv != 0 &&
-        evv_has_inner_state(evv_unbox(evv), flux_thread_ctx.marker)) {
-        /* @KI-236: the states of the handlers inside the continuation as
-         * they are now, for every resume of it to start from. */
-        evv = evv_copy_inner_states(evv, flux_thread_ctx.marker);
-    } else {
-        flux_dup(evv);
-    }
+    flux_dup(evv);
     /* conts + marker + evidence + mode; the first three are scanned. */
     uint32_t payload_bytes = (uint32_t)(4 * sizeof(int64_t));
     uint32_t size = 24 + payload_bytes;
@@ -1293,6 +1281,128 @@ static void flux_release_local(int64_t *val) { flux_drop(*val); }
 #endif
 
 /*
+ * @KI-238: a prompt passes a yield for an outer handler on, as Koka's do,
+ * with what it would have run wrapped in a re-entry: resuming it enters the
+ * handle again around the frames below the prompt, which then meet the
+ * prompt on their way out, as they would have. Koka's `yield-cont` in
+ * `prompt`. Payload: [inner, w1, w0, state, marker]; the first four are
+ * counted. `w1` is the evidence the handle's body ran under, whose last
+ * entry is the handle's; `w0` the evidence outside it; `state` the handler's
+ * state when the yield passed.
+ */
+static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr, int32_t nargs) {
+    (void)nargs;
+    int64_t *payload = (int64_t *)((char *)flux_untag_ptr(closure_raw) + 24);
+    int64_t inner  = payload[0];
+    int64_t w1     = payload[1];
+    int64_t w0     = payload[2];
+    int64_t state  = payload[3];
+    int64_t marker = payload[4];
+
+    /* The handle runs in the context of whoever resumed it: Koka's
+     * `if evv-eq(w0, w0') then w1 else evv-insert(w0', ev)`. */
+    int64_t w0_now = flux_thread_ctx.current_evv;
+    int64_t run;
+    if (w0_now == w0) {
+        run = w1;
+        flux_dup(run);
+    } else {
+        EvvArray *arr = evv_unbox(w1);
+        run = evv_insert_entry(w0_now, &arr->data[(arr->count - 1) * EVV_ENTRY_WORDS]);
+    }
+    /* @KI-236: each resume of a continuation starts with the state the
+     * handler inside it had when it was captured, as Koka's
+     * `prompt-local-var` writes it back. The cell is the handle's own. */
+    if (state != 0) {
+        EvvArray *arr = evv_unbox(run);
+        int64_t cell = arr->data[(arr->count - 1) * EVV_ENTRY_WORDS + EVV_STATE_OFF];
+        if (cell != 0) {
+            int64_t *slot = (int64_t *)flux_untag_ptr(cell);
+            int64_t old = slot[0];
+            flux_dup(state);
+            slot[0] = state;
+            flux_drop(old);
+        }
+    }
+    flux_thread_ctx.current_evv = run;
+
+    int64_t result = args_ptr[0];
+    if (inner != 0) {
+        int64_t arg_slot[1] = { result };
+        result = flux_call_closure_c(inner, arg_slot, 1);
+    }
+    return flux_yield_prompt(marker, w0_now, result, run);
+}
+
+/* Wrap the frames extended so far in a re-entry of the handle `marker`
+ * names, whose body ran under `own` (the reference passes to the
+ * re-entry). Returns 0, taking nothing, if the handle's entry can't be
+ * found. */
+static int prompt_wrap(int64_t marker, int64_t saved_evv, int64_t own) {
+    int32_t m = (int32_t)flux_untag_int(marker);
+    int64_t w1 = 0;
+    EvvArray *own_arr = evv_unbox(own);
+    if (own_arr && own_arr->count > 0 &&
+        (int32_t)flux_untag_int(
+            own_arr->data[(own_arr->count - 1) * EVV_ENTRY_WORDS + EVV_MARKER_OFF]) == m) {
+        w1 = own;
+    } else {
+        /* The handle's body runs under evidence it didn't make itself (a
+         * handle lowered without its own, or one whose entry isn't last):
+         * rebuild its level from wherever its entry is. */
+        EvvArray *arr = own_arr;
+        int idx = evv_lookup_by_marker(arr, m);
+        if (idx < 0) {
+            arr = evv_unbox(flux_thread_ctx.yield_evv);
+            idx = evv_lookup_by_marker(arr, m);
+        }
+        if (idx < 0) return 0;
+        w1 = evv_insert_entry(saved_evv, &arr->data[idx * EVV_ENTRY_WORDS]);
+        flux_drop(own);
+    }
+
+    int64_t inner = 0;
+    if (flux_thread_ctx.conts_count == 1) {
+        inner = flux_thread_ctx.conts[0];
+        flux_thread_ctx.conts_count = 0;
+    } else if (flux_thread_ctx.conts_count > 1) {
+        inner = compose_into_closure(RESUME_FLAT, 0);
+    }
+    EvvArray *w1_arr = evv_unbox(w1);
+    int64_t state = state_cell_value(
+        w1_arr->data[(w1_arr->count - 1) * EVV_ENTRY_WORDS + EVV_STATE_OFF]);
+    flux_dup(state);
+    flux_dup(saved_evv);
+
+    uint32_t size = 24 + (uint32_t)(5 * sizeof(int64_t));
+    void *mem = flux_gc_alloc_header(size, 4 /* inner, w1, w0, state */, FLUX_OBJ_CLOSURE);
+    struct {
+        void   *fn_ptr;
+        int32_t remaining_arity;
+        int32_t capture_count;
+        int32_t applied_count;
+        int32_t _pad;
+        int64_t payload[5];
+    } *clo = mem;
+    clo->fn_ptr          = (void *)flux_prompt_reentry_entry;
+    clo->remaining_arity = 1;
+    clo->capture_count   = 4;
+    clo->applied_count   = 0;
+    clo->_pad            = 0;
+    clo->payload[0]      = inner;
+    clo->payload[1]      = w1;
+    clo->payload[2]      = saved_evv;
+    clo->payload[3]      = state;
+    clo->payload[4]      = marker;
+    flux_thread_ctx.conts[0] = flux_tag_ptr(mem);
+    flux_thread_ctx.conts_count = 1;
+    /* What resumes the frames above starts them in the evidence outside
+     * this handle; the re-entry adds the handle's level. */
+    flux_thread_ctx.yield_evv = saved_evv;
+    return 1;
+}
+
+/*
  * Prompt loop: check if a yield is targeted at this handler.
  *
  * marker:      this handler's marker (tagged int)
@@ -1309,6 +1419,8 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
     int32_t m = (int32_t)flux_untag_int(marker);
     int64_t result = body_result;
     int64_t own FLUX_RELEASED = own_evv;
+    /* The mode of the last clause this loop ran, or -1 before any. */
+    int32_t clause_mode = -1;
 
     /* Prompt loop: handle re-yields that occur while invoking the clause.
      * A clause that calls `resume(v)` may trigger a nested perform inside
@@ -1317,28 +1429,30 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
     while (flux_thread_ctx.yielding != 0) {
         int is_ours = (flux_thread_ctx.marker == m);
         int64_t yield_evv_local = flux_thread_ctx.yield_evv;
-        /* @KI-233: the evidence the handle was installed under: this
-         * prompt's own, or the foreign handler entry's parent below. */
+        /* @KI-233: the evidence the handle was installed under. */
         int64_t handle_evv = saved_evv;
 
         if (!is_ours) {
-            /* Slice 5-tr-nested: the re-yield targets a different handler.
-             * Its C prompt frame may have already unwound for nested shapes
-             * like `handle Inner {} handle Outer {}`. Look up the marker in
-             * the yield-site evv: if found, service it inline using its
-             * recorded clause and evv. Otherwise propagate. */
-            EvvArray *arr = evv_unbox(yield_evv_local);
-            int idx = evv_lookup_by_marker(arr, flux_thread_ctx.marker);
-            if (idx < 0) {
-                flux_thread_ctx.current_evv = saved_evv;
+            flux_thread_ctx.current_evv = saved_evv;
+            if (flux_thread_ctx.marker == FLUX_ASYNC_MARKER) {
+                /* A suspended fiber passes prompts as it did: the scheduler
+                 * resumes it under the evidence it suspended in (proposal
+                 * 0205, part C). That evidence may be this handle's. */
                 own = 0;
                 return FLUX_YIELD_SENTINEL;
             }
-            /* Service inline. The clause + evv come from the yield state
-             * itself — flux_thread_ctx.clause was set by flux_yield_to based on
-             * evv_lookup(htag) at the yield site, so it's the correct
-             * foreign handler's clause. */
-            handle_evv = arr->data[idx * EVV_ENTRY_WORDS + EVV_PARENT_OFF];
+            if (clause_mode == 0) {
+                /* @KI-238: a clause that delimits runs outside its handle;
+                 * the frames below its resume met a prompt of their own, the
+                 * resume's, so what yields here is the clause's: it goes on
+                 * as it is, as a Koka clause runs in its prompt's tail. */
+                return FLUX_YIELD_SENTINEL;
+            }
+            /* @KI-238: the body's frames, or those a flat resume ran: they
+             * go on wrapped, to enter this handle again when resumed. */
+            (void)prompt_wrap(marker, saved_evv, own);
+            own = 0;
+            return FLUX_YIELD_SENTINEL;
         }
 
         /* Keep the yield-site evv active for the duration of the clause
@@ -1351,6 +1465,7 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
         int32_t op_arity = flux_thread_ctx.op_arity;
         int32_t tail_resumptive = flux_thread_ctx.clause_tail_resumptive;
         int64_t yield_evv = yield_evv_local;
+        clause_mode = tail_resumptive;
 
         /* Build the resume closure from accumulated continuations. A clause
          * that only resumes as its last act has nothing to come back to, so
@@ -1419,9 +1534,8 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
     }
 
     /* No more yields — restore parent evv and return the final value. The
-     * handle's own evidence goes with it. On the way out with a yield for
-     * another handler it stays: a continuation may still run under it, and
-     * yield_evv names it. */
+     * handle's own evidence goes with it; a yield passed on above took it
+     * into the re-entry, or keeps it for a fiber suspended under it. */
     flux_thread_ctx.current_evv = saved_evv;
 #ifdef _WIN32
     flux_drop(own);

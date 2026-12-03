@@ -687,7 +687,7 @@ impl<'a> FnCtx<'a> {
                 });
                 dest
             }
-            AetherExpr::Handle { body, effect, parameter, handlers, span } => {
+            AetherExpr::Handle { body, effect, parameter, handlers, span, .. } => {
                 let initial_state = parameter.as_ref().map(|p| self.lower_expr_aether(p));
                 let mut scope_arms = Vec::new();
                 for h in handlers {

@@ -2610,6 +2610,7 @@ mod tests {
                 body: clause,
                 span: s(),
             }],
+            owned_after: Vec::new(),
             span: s(),
         }
     }
@@ -2727,6 +2728,7 @@ mod tests {
                 body,
                 span: s(),
             }],
+            owned_after: Vec::new(),
             span: s(),
         };
         assert_eq!(views_consumed(&lam(vec![], handle(v(x))), None), 1);

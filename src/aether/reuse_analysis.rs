@@ -1034,7 +1034,7 @@ fn rewrite_nested_drop_sites(
                 span,
             })
         }
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => {
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
             let body_inner = rewrite_nested_drop_sites(*body, env, blocked_outer_token);
             let parameter = parameter
                 .map(|p| Box::new(rewrite_nested_drop_sites(*p, env, blocked_outer_token).expr));
@@ -1055,6 +1055,7 @@ fn rewrite_nested_drop_sites(
                 effect,
                 parameter,
                 handlers,
+                owned_after,
                 span,
             };
             if body_inner.reused {

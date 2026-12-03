@@ -4,7 +4,8 @@
 //! continuation closure, which takes a reference of its own to each value it
 //! captures. The frame's own references have to go with it, and each resume
 //! has to start with exactly those again, because the rest of the function
-//! releases them. This pass records them on each `AetherCall` and `Perform`.
+//! releases them. This pass records them on each `AetherCall`, `Perform`
+//! and `Handle`, whose native prompt may pass a yield on.
 //!
 //! The rest of a path releases a value it holds once more than it copies it,
 //! so the count is taken backwards over the finished plan: a release or a
@@ -148,7 +149,8 @@ fn walk(
                 walk(arg, pending, true, counted);
             }
         }
-        AetherExpr::Handle { body, parameter, handlers, .. } => {
+        AetherExpr::Handle { body, parameter, handlers, owned_after, .. } => {
+            *owned_after = held(pending, counted);
             for handler in handlers.iter_mut() {
                 function_body(&mut handler.body, counted);
             }

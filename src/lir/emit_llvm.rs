@@ -3227,19 +3227,39 @@ impl<'a> FnEmitter<'a> {
                             rhs: self.i64_const(0),
                         });
                     }
+                    CallKind::Prompt => {
+                        // @KI-238: the `flux_yield_prompt` call is the last
+                        // instruction of this block and `func` its result,
+                        // which is the sentinel exactly when the prompt
+                        // passed a yield on.
+                        sentinel_result = Some(self.var(*func));
+                        self.emit(LlvmInstr::Binary {
+                            dst: self.var_local(*dst),
+                            op: LlvmValueKind::Add,
+                            ty: LlvmType::i64(),
+                            lhs: self.var(*func),
+                            rhs: self.i64_const(0),
+                        });
+                    }
                 }
                 // A frame that holds references across the call releases
                 // them if the call unwinds: `emit_function` makes the call an
                 // `invoke` whose landing pad does (KI-126). So do the scopes
                 // around it, whose ends the unwind skips (KI-133).
+                // A prompt's call comes before the copy of its result.
+                let call_at = match kind {
+                    CallKind::Prompt => self.current_instrs.len().checked_sub(2),
+                    _ => self.current_instrs.len().checked_sub(1),
+                };
                 if let Some(held) = held
                     && !(held.owned.is_empty() && held.scoped.is_empty())
                     && UNWIND_CLEANUP
                     && !matches!(kind, CallKind::YieldTo)
-                    && matches!(self.current_instrs.last(), Some(LlvmInstr::Call { .. }))
+                    && let Some(at) = call_at
+                    && matches!(self.current_instrs.get(at), Some(LlvmInstr::Call { .. }))
                 {
                     let released = held.owned.iter().chain(&held.scoped).copied().collect();
-                    self.invoke_at = Some((self.current_instrs.len() - 1, released));
+                    self.invoke_at = Some((at, released));
                 }
                 if matches!(kind, CallKind::YieldTo) {
                     // @KI-244: a perform may give back a value now, so it
@@ -3247,6 +3267,19 @@ impl<'a> FnEmitter<'a> {
                     // checks off: a parameterized effect's perform takes this
                     // path regardless.
                     self.emit_yield_check_after_call(*cont, yield_cont.as_ref(), sentinel_result)
+                } else if matches!(kind, CallKind::Prompt) {
+                    // @KI-238: only a prompt with a continuation checks; one
+                    // whose continuation returns its result hands the
+                    // sentinel back as it is.
+                    if !suppress_yield_check && yield_cont.is_some() {
+                        self.emit_yield_check_after_call(
+                            *cont,
+                            yield_cont.as_ref(),
+                            sentinel_result,
+                        )
+                    } else {
+                        LlvmTerminator::Br { target: self.label(*cont) }
+                    }
                 } else if self.emit_yield_checks && !suppress_yield_check && yield_cont.is_some() {
                     // Slice 3b-ii: emit `flux_is_yielding` + cond-br. On the
                     // yield path, build a closure over the synthesized
@@ -3342,7 +3375,7 @@ impl<'a> FnEmitter<'a> {
                             LlvmType::i64(),
                         );
                     }
-                    CallKind::YieldTo => {
+                    CallKind::YieldTo | CallKind::Prompt => {
                         unreachable!("CallKind::YieldTo only appears on non-tail Call terminators")
                     }
                 }
