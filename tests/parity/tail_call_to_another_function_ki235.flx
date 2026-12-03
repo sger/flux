@@ -1,6 +1,6 @@
 // parity: vm, llvm, vm_opt, llvm_opt
 // expect: success
-// skip-way: vm, vm_opt: KI-235 a tail call to another function that releases a value first keeps a frame on the VM
+// skip-way: vm, vm_opt, vm_cached, vm_strict: KI-235 a tail call to another function that releases a value first keeps a frame on the VM
 // bug: KI-235. Two loops whose calls are all tail calls, each passing
 //      through a second function that releases a value just before its
 //      tail call: a fresh list, and a closure whose result is the next
