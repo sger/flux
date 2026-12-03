@@ -588,7 +588,7 @@ def frame_variables(frame):
 # `resume`: one such closure, or the runtime's compose trampoline holding
 # them, innermost first, as its first captures. A prompt that passed a yield
 # on holds the frames below it the same way, after three captures of its own
-# (KI-238). While the arm runs, they are the frames it suspended; while
+# (@KI-238). While the arm runs, they are the frames it suspended; while
 # `resume` runs them, the ones still to run sit in that closure.
 
 RESUMED = re.compile(r"^(.*) \(resumed after (\d+):(\d+)\)$")

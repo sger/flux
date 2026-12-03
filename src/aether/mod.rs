@@ -171,8 +171,9 @@ pub enum AetherExpr {
         effect: Identifier,
         parameter: Option<Box<AetherExpr>>,
         handlers: Vec<AetherHandler>,
-        /// As for `AetherCall`: native code's prompt may pass a yield on to
-        /// an outer handler, and the frame's continuation takes these over.
+        /// @KI-238: native code's prompt may pass a yield on to an outer
+        /// handler, and as for `AetherCall` the frame's continuation takes
+        /// these over.
         owned_after: Vec<CoreBinderId>,
         span: Span,
     },

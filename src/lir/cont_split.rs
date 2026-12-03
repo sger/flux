@@ -193,6 +193,8 @@ fn collect_call_sites(
                 continue;
             }
             let may_yield = match kind {
+                // @KI-238: a prompt passes on a yield its body can make,
+                // and only a function a yield can reach has one.
                 crate::lir::CallKind::Prompt => async_funcs.contains(&func.id),
                 _ => {
                     crate::lir::call_kind_is_direct_async_in(kind, async_funcs, suspending_externs)
