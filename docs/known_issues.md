@@ -3966,7 +3966,9 @@ above prints `200000` natively, where on Windows it overflowed the stack
 performs and doesn't resume, can't run in place; it keeps a `resume` that
 doesn't delimit, so 500,000 reads from such a handler, parsing_dollars'
 shape, don't nest a prompt each. Test: `effect_forwarded_performs_ki244.flx`.
-handler_sieve itself was not rerun.
+handler_sieve itself was not rerun. Since 2026-12-03 it is in the effects
+suite (`benchmarks/flux/handler_sieve.flx`): natively it runs the suite's
+60,000 in about 12.5 s and gives 171848738, the VM's answer.
 
 What stays: a forwarding loop of clauses that don't run in place, such as
 one that works after its `resume`, still leaves C stack behind, since the

@@ -511,8 +511,11 @@ machine at these sizes.
 - **`tail_call_to_another_function_ki235.flx`** skips its VM ways for
   KI-235, but not `vm_cached`, which fails the same way on the base. Done
   with S2: it skips `vm_cached` and `vm_strict`.
-- **Bring in handler_sieve.** The `fea7aefa` tests are lost; S2 wrote its
-  own.
+- **Bring in handler_sieve.** Done on `bench/handler-sieve` (`e48a30ca`):
+  at its full size, 20,000, it takes 917 ms natively, 55× its direct-style
+  twin, against 572 ms for OCaml 5's handlers, and its peak memory grows
+  faster than its handlers (19 MiB at 6,000, 136 MiB at 20,000). The
+  `fea7aefa` tests are lost; S2 wrote its own.
 
 ### S2 as built
 
