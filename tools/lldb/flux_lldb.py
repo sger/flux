@@ -586,12 +586,17 @@ def frame_variables(frame):
 # handler, each leaving a `$cont$` closure (named `f (resumed after L:C)` in
 # the DWARF) that runs the rest of it. The handler's arm gets them as
 # `resume`: one such closure, or the runtime's compose trampoline holding
-# an array of them, innermost first. While the arm runs, they are the
-# frames it suspended; while `resume` runs them, the ones still to run sit
-# in that array.
+# them, innermost first, as its first captures. A prompt that passed a yield
+# on holds the frames below it the same way, after three captures of its own
+# (KI-238). While the arm runs, they are the frames it suspended; while
+# `resume` runs them, the ones still to run sit in that closure.
 
 RESUMED = re.compile(r"^(.*) \(resumed after (\d+):(\d+)\)$")
 TRAMPOLINE = "flux_compose_trampoline.closure_entry"
+# The closures that hold frames, and how many captures come before them:
+# the trampoline's are [frames.., evidence], a prompt re-entry's
+# [w1, w0, state, frames..].
+FRAME_HOLDERS = {TRAMPOLINE: (0, 1), "flux_prompt_reentry_entry": (3, 0)}
 CLOSURE_ENTRY = ".closure_entry"
 # The header before a closure's captures (`FluxClosure`, flux_rt.c).
 CLOSURE_PAYLOAD = 24
@@ -657,14 +662,14 @@ def continuations(memory, target, word, depth=0):
     if code is None:
         return []
     name, function = _function_at(target, code)
-    if name == TRAMPOLINE:
-        array = memory.word(word + CLOSURE_PAYLOAD)
-        if array is None or Value(memory, None, array).object_kind() != OBJ_ARRAY:
-            return []
-        count = min(memory.u32(array + 4) or 0, MAX_CONTINUATIONS)
+    if name in FRAME_HOLDERS:
+        before, after = FRAME_HOLDERS[name]
+        # The capture count follows the entry and the arity in the header.
+        captures = memory.u32(word + 12) or 0
+        count = min(max(captures - before - after, 0), MAX_CONTINUATIONS)
         found = []
         for index in range(count):
-            item = memory.word(array + 16 + 8 * index)
+            item = memory.word(word + CLOSURE_PAYLOAD + 8 * (before + index))
             if item is not None:
                 found.extend(continuations(memory, target, item, depth + 1))
         return found

@@ -48,11 +48,13 @@ const SHAPES: &[(&str, &str, (u64, u64, u64))] = &[
     print(read())",
         (7, 7, 0),
     ),
+    // Less the array each composed `resume` kept its frames in until they moved
+    // into the closure (KI-238).
     (
         "continuation",
         "let resumed = read_either_way(make_tree(1)) handle Flip { flip(resume) -> resume(true) + resume(false) }
     print(resumed)",
-        (11, 11, 0),
+        (10, 10, 0),
     ),
     (
         "tasks",
