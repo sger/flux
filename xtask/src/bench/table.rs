@@ -141,6 +141,9 @@ pub const BENCHMARKS: &[Benchmark] = &[
     ),
     effect_bench("resume_nontail", "Non-Tail Resume", "resume-nontail", true, "400", "10000"),
     effect_bench("nqueens_choice", "N-Queens by Choice", "nqueens-choice", true, "10", "12"),
+    // The suite's 60000 takes about 12.5 s natively, past the full size's
+    // 0.1-2 s: each number is tested by a handler per prime below it.
+    effect_bench("handler_sieve", "Handler Sieve", "handler-sieve", true, "6000", "20000"),
 ];
 
 /// A benchmark's name, or `core`, `extended`, `effects` or `all`.
