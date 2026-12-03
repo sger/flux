@@ -1,6 +1,6 @@
 - Feature Name: Native prompts that wrap a foreign yield, and tail-resumptive clauses run in place
 - Start Date: 2026-11-26
-- Status: Partially Implemented (S1 on `fix/ki243-ki244`, see [S1 as built](#s1-as-built); S2 on `fix/ki238`, see [S2 as built](#s2-as-built); S3 open)
+- Status: Partially Implemented (S1 on `fix/ki243-ki244`, see [S1 as built](#s1-as-built); S2 on the same branch, see [S2 as built](#s2-as-built); S3 open)
 - Proposal PR:
 - Flux Issue: KI-238, KI-243, KI-244
 
@@ -500,7 +500,8 @@ machine at these sizes.
   `flux handlers` can't find the arm's own handler: the evidence it reads no
   longer holds it. `a_handler_arm_shows_the_frames_it_suspended_and_the_handlers`
   fails for this on `bench/effects` too. The VM's debugger lists its
-  handler frames instead, which still hold it.
+  handler frames instead, which still hold it. Filed as
+  [KI-245](../known_issues.md#ki-245).
 - **A flag per operation,** not per handle, so one clause that can't run
   in place doesn't keep its handle's others at the prompt.
 - **Core's tail-resumptive rule** (`core/passes/tail_resumptive.rs`)
@@ -508,14 +509,17 @@ machine at these sizes.
   performs nothing, `let x = resume(1); resume(x)` is still rewritten with
   the identity `resume`.
 - **`tail_call_to_another_function_ki235.flx`** skips its VM ways for
-  KI-235, but not `vm_cached`, which fails the same way on the base.
-- **Bring in handler_sieve** and the `fea7aefa` tests.
+  KI-235, but not `vm_cached`, which fails the same way on the base. Done
+  with S2: it skips `vm_cached` and `vm_strict`.
+- **Bring in handler_sieve.** The `fea7aefa` tests are lost; S2 wrote its
+  own.
 
 ### S2 as built
 
-S2 is on `fix/ki238`, from `fix/ki243-ki244` (`333db7b6`): the tests in
-`1216fad8`, the VM in `e926b1de`, the runtime and LIR in `5f51d9f2`, the
-cost in `b29c9949`, and the tags in `cd917b1d`. It fixes KI-238. A first
+S2 was built on `fix/ki238`, from `fix/ki243-ki244` (`333db7b6`), and
+fast-forwarded into `fix/ki243-ki244`: the tests in `1216fad8`, the VM in
+`e926b1de`, the runtime and LIR in `5f51d9f2`, the cost in `b29c9949` and
+`5c0314be`, and the tags in `cd917b1d`. It fixes KI-238. A first
 `fix/ki238`, built the same way, was never pushed and is lost, with its
 tests (`fea7aefa`) and `.verify/`. This one was rebuilt from this proposal
 and the notes the benchmark roadmap kept of it.
@@ -549,7 +553,10 @@ returns.
 rebuilt on the evidence of the resume, as the re-entry does natively. So an
 in-place clause reached through an escaped resume switches to the handlers
 around the resume. Before, natively it reached a handler that was gone, and
-the VM found none.
+the VM found none. A resume over the evidence its handle was installed over
+keeps the captured evidence, Koka's `evv-eq` shortcut (`5c0314be`): without
+it, a multi-shot resume allocated new levels each time, 18% more VM
+allocations on the KI-227 fixture.
 
 **Where it differs from Part B.**
 - **No composed `inner`.** The re-entry holds the frames itself and runs
@@ -561,8 +568,8 @@ the VM found none.
 - **The VM changed too.** Part B is about native prompts, but the in-place
   clause's parent rule needs the VM's resume to rebuild its handles in the
   resume's evidence.
-- **No KI-245.** The lost build filed one for a forwarding loop of clauses
-  that work after `resume`. Here such a loop overflows at the same size on
+- **No forwarding entry.** The lost build filed a KI-245 for a forwarding
+  loop of clauses that work after `resume`. Here such a loop overflows at the same size on
   S1 and S2, and with no forwarding at all: it is KI-030's non-tail depth,
   recorded there and under KI-244.
 
@@ -581,7 +588,7 @@ Each failed natively before the fix, with 60 and a trap, 43, a SIGSEGV, 2
 - the parity corpus: 230 of 234 pass, with no mismatches and no leaks; the
   four skips are older than S2;
 - the native debugger suite, one thread: 156 of 157, the failure S1 has
-  too. `owned_clones`'s continuation now takes 10 blocks, not 11: the
+  too, now [KI-245](../known_issues.md#ki-245). `owned_clones`'s continuation now takes 10 blocks, not 11: the
   frames array is gone;
 - `cargo test --all --all-features`, one thread: 4,713 pass, every target
   and the DAP tests; the one failure is the debugger test above;
@@ -613,8 +620,26 @@ re-entry gave about 1.26×, and in the composed `resume` 1.14×, which also make
 the six programs above it faster than S1. triples is accepted at 1.14×
 as Part B's cost; the lost build accepted 1.29×.
 
+**Verified** on macOS aarch64, S1 and S2 together, against a run of
+`bench/effects` (`d9bbf7cb`): `cargo xtask verify s2b --base base
+--accept-metrics`. Every check passes or fails as the base does, but for
+what S1 and S2 change:
+- behaviour: the KI-243 fixture (`1`, `1` where the base gave `2`, `2`) and
+  the escaped-resume KI-238 fixture (`51` where the base failed);
+- the sweeps: 1,076 LIR dumps, from S1's handle kinds on `main`'s default
+  handles, none of which becomes a prompt call; two dumps in each other
+  sweep, `overflow.flx` and the KI-226 fixture, whose clauses S1 classifies;
+- metrics: four counts worse, by 1 or 2 bytecode instructions on the two
+  KI-233 fixtures, and 21 better. The first run found the KI-227 fixture's
+  18%, which `5c0314be` removes;
+- the same KI-235 mismatch as the base, on `vm_cached` and `vm_strict`,
+  which the fixture now skips; the same two heap mismatches and nine leaking
+  files; the same debugger failure.
+
+Fuzz seeds 1 and 2 with classes, values and effects: 50 of 50 agree on six
+ways, with no internal compiler errors.
+
 **Not checked:**
-- **`cargo xtask verify ki238 --base 333db7b6`** and fuzz seeds 1 and 2;
 - **Windows.**
 
 **Follow-ups, known gaps:**
