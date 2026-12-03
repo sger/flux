@@ -68,6 +68,27 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler
+
+**Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
+
+`tests/debug/native/handlers.flx`, stopped in Flip's clause,
+`flip(resume) -> resume(true) + resume(false)`, at line 25. The VM's
+debugger lists `#0 Flip` and `#1 Counter state = 5`. lldb's `flux handlers`
+lists Counter and `main`'s default handlers, but not Flip, so
+`a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` fails.
+
+Since KI-233's fix, a clause that runs at its prompt runs under its
+handle's parent evidence, so that a perform in it doesn't reach its own
+handler. `handlers` reads the current evidence vector, and Flip's entry
+isn't in it. Since S1 an `InPlace` clause runs under the same evidence, and
+lldb shows it the same way. The VM's debugger lists its handler frames
+instead, which still hold the clause's handler.
+
+A fix would find the arm's own entry elsewhere: in the prompt's frame
+(`flux_yield_prompt`'s `entry`), or, for an in-place arm, in the
+perform's evidence.
+
 ### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()"
 
 **Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
@@ -3850,7 +3871,7 @@ handler_sieve's, gives the right answers.
 
 The fix is planned in [proposal 0205](proposals/0205_native_prompts_and_in_place_clauses.md), part B: a prompt wraps a foreign yield and re-enters itself on resume, as Koka's do. A first attempt, which added the prompt after the frames below it instead of around them, broke five fixtures (`.verify/ki238/outward_prompt_wip.patch`). Its tests were on a first `fix/ki238` (`fea7aefa`), which was never pushed and is lost, with `.verify/`.
 
-**Fixed 2026-12-03** on `fix/ki238`, as proposal 0205's S2 ([S2 as
+**Fixed 2026-12-03** on `fix/ki243-ki244`, as proposal 0205's S2 ([S2 as
 built](proposals/0205_native_prompts_and_in_place_clauses.md#s2-as-built)).
 The inline service is gone. A prompt passes a yield for an outer handler
 on, with the frames below it wrapped in a re-entry closure, Koka's
