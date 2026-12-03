@@ -1051,10 +1051,13 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
      * flux_rt.c / llvm/codegen/closure.rs — 24-byte header then payload. */
     void *clo_ptr = flux_untag_ptr(closure_raw);
     int64_t *payload = (int64_t *)((char *)clo_ptr + 24);
-    int64_t conts_arr = payload[0];
-    int32_t marker = (int32_t)flux_untag_int(payload[1]);
-    int64_t captured_evv = payload[2];
-    int mode = (int)flux_untag_int(payload[3]);
+    /* [frame_0 .. frame_n-1, evidence, marker, mode]: the capture count, n
+     * + 1, follows the entry and the arity in the closure's header. */
+    int64_t count = ((int32_t *)((char *)clo_ptr + 12))[0] - 1;
+    int64_t *frames = payload;
+    int64_t captured_evv = payload[count];
+    int32_t marker = (int32_t)flux_untag_int(payload[count + 1]);
+    int mode = (int)flux_untag_int(payload[count + 2]);
     int delimits = mode == RESUME_DELIMITS;
     int64_t entry_evv = flux_thread_ctx.current_evv;
     int64_t run_evv = 0;
@@ -1091,19 +1094,16 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
         flux_update_state_for_marker(marker, args_ptr[1]);
     }
 
-    int64_t count = flux_untag_int(flux_array_len(conts_arr));
     int64_t result = args_ptr[0];
     for (int64_t i = 0; i < count; i++) {
-        int64_t cont = flux_array_at(conts_arr, flux_tag_int(i));
         int64_t arg_slot[1] = { result };
-        result = flux_call_closure_c(cont, arg_slot, 1);
+        result = flux_call_closure_c(frames[i], arg_slot, 1);
         if (flux_thread_ctx.yielding != 0) {
             for (int64_t j = i + 1; j < count; j++) {
-                int64_t outer = flux_array_at(conts_arr, flux_tag_int(j));
-                /* The array keeps its own reference, for another resume of
-                 * this closure; the context needs one to give away. */
-                flux_dup(outer);
-                (void)flux_yield_extend(outer);
+                /* The closure keeps its own reference, for another resume
+                 * of it; the context needs one to give away. */
+                flux_dup(frames[j]);
+                (void)flux_yield_extend(frames[j]);
             }
             result = FLUX_YIELD_SENTINEL;
             break;
@@ -1171,18 +1171,7 @@ static int64_t flux_compose_flat_resume(void) {
  * the closure is a resume a parameterized handler's clause calls as
  * resume(v, s). */
 static int64_t compose_into_closure(int mode, int takes_state) {
-    /* Package continuations into an array. */
-    int64_t *elems = flux_thread_ctx.conts;
     int32_t count = flux_thread_ctx.conts_count;
-    int64_t arr = flux_array_new(elems, count);
-    flux_thread_ctx.conts_count = 0;
-
-    /* Build a trampoline closure by hand. The FluxClosure layout
-     * (runtime/c/flux_rt.c lines 1025-1032):
-     *   { void *fn_ptr; int32_t remaining_arity; int32_t capture_count;
-     *     int32_t applied_count; int32_t _pad; int64_t payload[]; }
-     * Header size = 24 bytes; payload is i64-aligned. We stash the conts
-     * array (tagged pointer) as the single capture. */
     int64_t marker = flux_tag_int((int64_t)flux_thread_ctx.marker);
     /* @KI-225: a delimiting resume keeps the evidence it was captured
      * under, the handler's and those inside it, with a reference of its
@@ -1190,11 +1179,15 @@ static int64_t compose_into_closure(int mode, int takes_state) {
      * not under its caller's. */
     int64_t evv = mode != RESUME_FLAT ? flux_thread_ctx.yield_evv : 0;
     flux_dup(evv);
-    /* conts + marker + evidence + mode; the first three are scanned. */
-    uint32_t payload_bytes = (uint32_t)(4 * sizeof(int64_t));
-    uint32_t size = 24 + payload_bytes;
-    void *mem = flux_gc_alloc_header(size, 3 /* scan_fsize = 3 captures */,
-                                     FLUX_OBJ_CLOSURE);
+
+    /* A trampoline closure built by hand, in the FluxClosure layout of
+     * flux_rt.c: a 24-byte header, then [frame_0 .. frame_n-1, evidence,
+     * marker, mode]. The frames are held in the closure itself, so a
+     * composed resume costs one allocation; the frames and the evidence are
+     * counted. tools/lldb/flux_lldb.py reads the frames from here. */
+    uint32_t words = (uint32_t)count + 3;
+    uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
+    void *mem = flux_gc_alloc_header(size, (uint32_t)count + 1, FLUX_OBJ_CLOSURE);
     struct FluxClosureLayout {
         void   *fn_ptr;
         int32_t remaining_arity;
@@ -1206,13 +1199,17 @@ static int64_t compose_into_closure(int mode, int takes_state) {
     struct FluxClosureLayout *clo = (struct FluxClosureLayout *)mem;
     clo->fn_ptr          = (void *)flux_compose_trampoline_closure_entry;
     clo->remaining_arity = takes_state ? 2 : 1;
-    clo->capture_count   = 3;
+    clo->capture_count   = count + 1;
     clo->applied_count   = 0;
     clo->_pad            = 0;
-    clo->payload[0]      = arr;
-    clo->payload[1]      = marker;
-    clo->payload[2]      = evv;
-    clo->payload[3]      = flux_tag_int(mode);
+    /* The context's references to the frames move into the closure. */
+    for (int32_t i = 0; i < count; i++) {
+        clo->payload[i] = flux_thread_ctx.conts[i];
+    }
+    flux_thread_ctx.conts_count = 0;
+    clo->payload[count]     = evv;
+    clo->payload[count + 1] = marker;
+    clo->payload[count + 2] = flux_tag_int(mode);
 
     return flux_tag_ptr(mem);
 }
@@ -1285,19 +1282,25 @@ static void flux_release_local(int64_t *val) { flux_drop(*val); }
  * with what it would have run wrapped in a re-entry: resuming it enters the
  * handle again around the frames below the prompt, which then meet the
  * prompt on their way out, as they would have. Koka's `yield-cont` in
- * `prompt`. Payload: [inner, w1, w0, state, marker]; the first four are
- * counted. `w1` is the evidence the handle's body ran under, whose last
- * entry is the handle's; `w0` the evidence outside it; `state` the handler's
- * state when the yield passed.
+ * `prompt`. The frames are held in the closure itself and run from there,
+ * so a wrapped yield costs one allocation. Payload: [w1, w0, state,
+ * frame_0 .. frame_n-1, marker]; the first 3 + n are counted. `w1` is
+ * the evidence the handle's body ran under, whose last entry is the
+ * handle's; `w0` the evidence outside it; `state` the handler's state when
+ * the yield passed; frame_0 the innermost.
  */
+#define REENTRY_FIXED 3
 static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr, int32_t nargs) {
     (void)nargs;
     int64_t *payload = (int64_t *)((char *)flux_untag_ptr(closure_raw) + 24);
-    int64_t inner  = payload[0];
-    int64_t w1     = payload[1];
-    int64_t w0     = payload[2];
-    int64_t state  = payload[3];
-    int64_t marker = payload[4];
+    int64_t w1     = payload[0];
+    int64_t w0     = payload[1];
+    int64_t state  = payload[2];
+    int64_t *frames = &payload[REENTRY_FIXED];
+    /* The capture count, after the entry and the arity in the closure's
+     * header, is REENTRY_FIXED + n; the marker follows the frames. */
+    int64_t count = ((int32_t *)((char *)flux_untag_ptr(closure_raw) + 12))[0] - REENTRY_FIXED;
+    int64_t marker = frames[count];
 
     /* The handle runs in the context of whoever resumed it: Koka's
      * `if evv-eq(w0, w0') then w1 else evv-insert(w0', ev)`. */
@@ -1326,10 +1329,19 @@ static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr,
     }
     flux_thread_ctx.current_evv = run;
 
+    /* The frames, borrowed: the closure keeps them for another resume. */
     int64_t result = args_ptr[0];
-    if (inner != 0) {
+    for (int64_t i = 0; i < count; i++) {
         int64_t arg_slot[1] = { result };
-        result = flux_call_closure_c(inner, arg_slot, 1);
+        result = flux_call_closure_c(frames[i], arg_slot, 1);
+        if (flux_thread_ctx.yielding != 0) {
+            for (int64_t j = i + 1; j < count; j++) {
+                flux_dup(frames[j]);
+                (void)flux_yield_extend(frames[j]);
+            }
+            result = FLUX_YIELD_SENTINEL;
+            break;
+        }
     }
     return flux_yield_prompt(marker, w0_now, result, run);
 }
@@ -1361,39 +1373,37 @@ static int prompt_wrap(int64_t marker, int64_t saved_evv, int64_t own) {
         flux_drop(own);
     }
 
-    int64_t inner = 0;
-    if (flux_thread_ctx.conts_count == 1) {
-        inner = flux_thread_ctx.conts[0];
-        flux_thread_ctx.conts_count = 0;
-    } else if (flux_thread_ctx.conts_count > 1) {
-        inner = compose_into_closure(RESUME_FLAT, 0);
-    }
+    int32_t count = flux_thread_ctx.conts_count;
     EvvArray *w1_arr = evv_unbox(w1);
     int64_t state = state_cell_value(
         w1_arr->data[(w1_arr->count - 1) * EVV_ENTRY_WORDS + EVV_STATE_OFF]);
     flux_dup(state);
     flux_dup(saved_evv);
 
-    uint32_t size = 24 + (uint32_t)(5 * sizeof(int64_t));
-    void *mem = flux_gc_alloc_header(size, 4 /* inner, w1, w0, state */, FLUX_OBJ_CLOSURE);
+    uint32_t words = (uint32_t)(REENTRY_FIXED + count + 1);
+    uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
+    void *mem = flux_gc_alloc_header(size, (uint32_t)(REENTRY_FIXED + count), FLUX_OBJ_CLOSURE);
     struct {
         void   *fn_ptr;
         int32_t remaining_arity;
         int32_t capture_count;
         int32_t applied_count;
         int32_t _pad;
-        int64_t payload[5];
+        int64_t payload[];
     } *clo = mem;
     clo->fn_ptr          = (void *)flux_prompt_reentry_entry;
     clo->remaining_arity = 1;
-    clo->capture_count   = 4;
+    clo->capture_count   = REENTRY_FIXED + count;
     clo->applied_count   = 0;
     clo->_pad            = 0;
-    clo->payload[0]      = inner;
-    clo->payload[1]      = w1;
-    clo->payload[2]      = saved_evv;
-    clo->payload[3]      = state;
-    clo->payload[4]      = marker;
+    clo->payload[0]      = w1;
+    clo->payload[1]      = saved_evv;
+    clo->payload[2]      = state;
+    /* The context's references to the frames move into the closure. */
+    for (int32_t i = 0; i < count; i++) {
+        clo->payload[REENTRY_FIXED + i] = flux_thread_ctx.conts[i];
+    }
+    clo->payload[REENTRY_FIXED + count] = marker;
     flux_thread_ctx.conts[0] = flux_tag_ptr(mem);
     flux_thread_ctx.conts_count = 1;
     /* What resumes the frames above starts them in the evidence outside
