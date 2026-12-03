@@ -1,6 +1,6 @@
 - Feature Name: Native prompts that wrap a foreign yield, and tail-resumptive clauses run in place
 - Start Date: 2026-11-26
-- Status: Partially Implemented (S1 on `fix/ki243-ki244`, see [S1 as built](#s1-as-built); S2 and S3 open)
+- Status: Partially Implemented (S1 on `fix/ki243-ki244`, see [S1 as built](#s1-as-built); S2 on `fix/ki238`, see [S2 as built](#s2-as-built); S3 open)
 - Proposal PR:
 - Flux Issue: KI-238, KI-243, KI-244
 
@@ -510,6 +510,122 @@ machine at these sizes.
 - **`tail_call_to_another_function_ki235.flx`** skips its VM ways for
   KI-235, but not `vm_cached`, which fails the same way on the base.
 - **Bring in handler_sieve** and the `fea7aefa` tests.
+
+### S2 as built
+
+S2 is on `fix/ki238`, from `fix/ki243-ki244` (`333db7b6`): the tests in
+`1216fad8`, the VM in `e926b1de`, the runtime and LIR in `5f51d9f2`, the
+cost in `b29c9949`, and the tags in `cd917b1d`. It fixes KI-238. A first
+`fix/ki238`, built the same way, was never pushed and is lost, with its
+tests (`fea7aefa`) and `.verify/`. This one was rebuilt from this proposal
+and the notes the benchmark roadmap kept of it.
+
+**Native** (`runtime/c/effects.c`):
+- **The prompt.** `flux_yield_prompt` no longer serves a yield for another
+  handler inline. It wraps the frames captured so far in a re-entry closure,
+  `prompt_wrap` and `flux_prompt_reentry_entry`, makes that the yield's only
+  continuation, restores the handle's parent evidence, and returns the
+  sentinel. An async yield passes as before (S3).
+- **Re-entry.** The closure holds the evidence the body ran under (w1), the
+  evidence outside it (w0), the handler's state at the yield, the frames and
+  the marker. Called under w0′, it reuses w1 when w0′ is w0 and otherwise
+  inserts a copy of the handle's entry, with its parent set to w0′, into w0′
+  (`evv_insert_entry`). It writes the saved state back into the entry's
+  cell, runs the frames, and runs the prompt loop on what they give.
+- **A delimiting `resume`** installs its own handler's level only:
+  `evv_insert_entry` on the evidence it is called under, unless the
+  captured vector already ends with that entry and its parent is that
+  evidence. `evv_has_inner_state` and `evv_copy_inner_states` are gone.
+
+**LIR.** `lower_handle_aether` ends the block with a `Call` of kind
+`CallKind::Prompt` on the `flux_yield_prompt` call, with a continuation, a
+yield check and a landing pad from `HeldAcross`. Aether's `Handle` gets
+`owned_after`, as `AetherCall` and `Perform` have, for what that
+continuation takes over. `cont_split` gives a prompt a continuation only in
+a function a yield can reach, and not when KI-241's rule finds that it only
+returns.
+
+**VM** (`src/vm/function_call.rs`). A resumed continuation's handles are
+rebuilt on the evidence of the resume, as the re-entry does natively. So an
+in-place clause reached through an escaped resume switches to the handlers
+around the resume. Before, natively it reached a handler that was gone, and
+the VM found none.
+
+**Where it differs from Part B.**
+- **No composed `inner`.** The re-entry holds the frames itself and runs
+  them in order, so a wrapped yield costs one allocation. A composed
+  `resume` holds its frames in its closure too, where it held a `FluxArray`;
+  every composed resume saves an allocation, S1's included.
+- **A clause that delimits** runs outside its handle (KI-233), so a yield
+  for another handler from its frames passes the prompt unwrapped.
+- **The VM changed too.** Part B is about native prompts, but the in-place
+  clause's parent rule needs the VM's resume to rebuild its handles in the
+  resume's evidence.
+- **No KI-245.** The lost build filed one for a forwarding loop of clauses
+  that work after `resume`. Here such a loop overflows at the same size on
+  S1 and S2, and with no forwarding at all: it is KI-030's non-tail depth,
+  recorded there and under KI-244.
+
+**Tests:**
+- `effect_outer_clause_works_after_resume_ki238.flx` (120, 15);
+- `effect_nontail_resume_then_outer_perform_ki238.flx` (43, 44);
+- `effect_multishot_through_nested_prompts_ki238.flx` ([110, 120, 230, 240]);
+- `effect_in_place_clause_after_an_escaped_resume_ki238.flx` (51);
+- `effect_clause_forwards_to_an_aborting_outer_ki233.flx` no longer skips
+  the native ways (7).
+
+Each failed natively before the fix, with 60 and a trap, 43, a SIGSEGV, 2
+(and E1009 on the VM), and 1007.
+
+**Checked** on macOS aarch64:
+- the parity corpus: 230 of 234 pass, with no mismatches and no leaks; the
+  four skips are older than S2;
+- the native debugger suite, one thread: 156 of 157, the failure S1 has
+  too. `owned_clones`'s continuation now takes 10 blocks, not 11: the
+  frames array is gone;
+- `cargo test --all --all-features`, one thread: 4,713 pass, every target
+  and the DAP tests; the one failure is the debugger test above;
+- fmt and clippy;
+- handler_sieve's probe natively at 60,000, with and without `-O`
+  (171848738).
+
+**Native timings** of the effects group at full size, against S1
+(`333db7b6`), with hyperfine's instruction counts:
+
+| Benchmark | time | instructions |
+|---|---:|---:|
+| generator | 0.755× | 0.764× |
+| nqueens_choice | 0.754× | 0.787× |
+| resume_nontail | 0.845× | 0.838× |
+| parsing_dollars | 0.844× | 0.851× |
+| tree_explore | 0.878× | 0.866× |
+| product_early | 0.897× | 0.905× |
+| countdown | 0.988× | 1.000× |
+| iterator | 0.972× | 1.000× |
+| counter | 0.984× | 1.000× |
+| fibonacci_recursive | 1.001× | 1.000× |
+| triples | 1.075× | 1.144× |
+
+Before `b29c9949`, triples took 1.59× S1's instructions and the rest 1.00×.
+Every flip there crosses Fail's prompt, which wrapped it in a frames
+array, a closure around it and the re-entry. Holding the frames in the
+re-entry gave about 1.26×, and in the composed `resume` 1.14×, which also makes
+the six programs above it faster than S1. triples is accepted at 1.14×
+as Part B's cost; the lost build accepted 1.29×.
+
+**Not checked:**
+- **`cargo xtask verify ki238 --base 333db7b6`** and fuzz seeds 1 and 2;
+- **Windows.**
+
+**Follow-ups, known gaps:**
+- **A nested `handle` in the same function** whose result is used before
+  the outer handle's body ends still can't pass a yield on correctly, the
+  shape of KI-240, which fails before S2 as well.
+- **On the VM,** a continuation that holds an in-place boundary frame
+  (marker 0) keeps the evidence it was captured with: its handles aren't
+  rebuilt.
+- **A `LastAct` clause that performs twice** before it resumes may reach
+  its own handler after the first perform yields.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
