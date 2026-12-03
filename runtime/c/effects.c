@@ -1182,9 +1182,10 @@ static int64_t compose_into_closure(int mode, int takes_state) {
 
     /* A trampoline closure built by hand, in the FluxClosure layout of
      * flux_rt.c: a 24-byte header, then [frame_0 .. frame_n-1, evidence,
-     * marker, mode]. The frames are held in the closure itself, so a
-     * composed resume costs one allocation; the frames and the evidence are
-     * counted. tools/lldb/flux_lldb.py reads the frames from here. */
+     * marker, mode]. @KI-238: the frames are held in the closure itself,
+     * so a composed resume costs one allocation; the frames and the
+     * evidence are counted. tools/lldb/flux_lldb.py reads the frames from
+     * here. */
     uint32_t words = (uint32_t)count + 3;
     uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
     void *mem = flux_gc_alloc_header(size, (uint32_t)count + 1, FLUX_OBJ_CLOSURE);
