@@ -1881,4 +1881,47 @@ cargo xtask bench handler_sieve
 Latest report:
 
 <!-- handler-sieve-report:start -->
+# Handler Sieve Benchmark Report
+
+- Generated: 2026-12-03 18:15 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 6000 (smoke)
+- Toolchains: flux d6723d07; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `handler_sieve/flux` | 881.5 ms | 7.75 ms | 874.7 ms | 889.9 ms | 27.7 MiB | 25.40 G | 14.49× |
+| `handler_sieve/flux-direct` | 1.169 s | 9.40 ms | 1.160 s | 1.179 s | 19.1 MiB | 35.65 G | 19.21× |
+| `handler_sieve/flux-native` | 60.8 ms | 2.46 ms | 57.8 ms | 73.1 ms | 19.4 MiB | 724.5 M | 1.00× |
+| `handler_sieve/flux-native-direct` | 3.14 ms | 0.09 ms | 2.98 ms | 3.41 ms | 2.1 MiB | 57.3 M | 0.05× |
+| `handler_sieve/rust` | 2.25 ms | 0.06 ms | 2.15 ms | 2.38 ms | 2.0 MiB | 31.4 M | 0.04× |
+| `handler_sieve/python` | 52.8 ms | 1.71 ms | 49.6 ms | 57.3 ms | 9.4 MiB | 1.30 G | 0.87× |
+| `handler_sieve/haskell` | 16.6 ms | 0.70 ms | 14.0 ms | 17.5 ms | 11.4 MiB | 167.7 M | 0.27× |
+| `handler_sieve/ocaml` | 53.8 ms | 3.34 ms | 49.8 ms | 65.0 ms | 5.6 MiB | 364.6 M | 0.88× |
+| `handler_sieve/erlang` | 82.9 ms | 1.13 ms | 80.0 ms | 85.4 ms | 75.8 MiB | 1.67 G | 1.36× |
+| `handler_sieve/elixir` | 173.1 ms | 11.9 ms | 155.0 ms | 192.8 ms | 82.6 MiB | 2.63 G | 2.85× |
+| `handler_sieve/go` | 2.74 ms | 0.13 ms | 2.54 ms | 3.17 ms | 4.5 MiB | 33.6 M | 0.05× |
+
+VM / native: 14.49×
+
+Effect overhead (with handlers / direct style): VM 0.75×, native 19.40×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 46 | – | – |
+| `aether_dups` | 3 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6162 | – | – |
+| `compiler_allocs` | 1988510 | – | – |
+| `core_size` | 309 | – | – |
+| `vm_allocs` | 20004799 | – | – |
+| `vm_instructions` | 22278834 | – | – |
 <!-- handler-sieve-report:end -->
