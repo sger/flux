@@ -1,0 +1,59 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-238. A perform to an outer handler from inside a resumed
+//      continuation runs the outer clause at its own prompt, with the whole
+//      continuation. Lines: an outer clause that works after resume,
+//      performed from both branches of an inner multi-shot clause (120; the
+//      inner prompt served it inline and gave 60); an escaped resume whose
+//      code performs to an outer clause that works after resume (15; the
+//      misplaced + 1 trapped the match on Step).
+// parity-expected-stdout-begin
+// 120
+// 15
+// parity-expected-stdout-end
+
+effect Choose {
+    choose : () -> Bool
+}
+
+effect Ask {
+    ask : () -> Int
+}
+
+effect Yld {
+    y : () -> ()
+}
+
+fn body() -> Int with Choose, Ask {
+    let b = perform Choose.choose()
+    let a = perform Ask.ask()
+    if b { a } else { a * 2 }
+}
+
+fn paths() -> Int with Ask {
+    body() handle Choose { choose(resume) -> resume(true) + resume(false) }
+}
+
+type Step = Done(Int) | More(() -> Step)
+
+fn stepped() -> Step with Yld, Ask {
+    perform Yld.y()
+    let a = perform Ask.ask()
+    Done(a + 4)
+}
+
+fn gen() -> Step with Ask {
+    stepped() handle Yld { y(resume) -> More(\() -> resume(())) }
+}
+
+fn run(s: Step) -> Int with Ask {
+    match s {
+        Done(v) -> v,
+        More(k) -> run(k()),
+    }
+}
+
+fn main() with IO {
+    print(paths() handle Ask { ask(resume) -> resume(10) * 2 })
+    print(run(gen()) handle Ask { ask(resume) -> resume(10) + 1 })
+}
