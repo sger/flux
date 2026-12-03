@@ -581,7 +581,10 @@ impl VM {
         handler.entry_frame_index = base_frame;
         handler.entry_sp = base_sp;
         handler.entry_handler_stack_len = saved_handlers;
-        handler.saved_evv = std::mem::replace(&mut self.context.evidence, evidence);
+        let installed_over = std::mem::replace(
+            &mut handler.saved_evv,
+            std::mem::replace(&mut self.context.evidence, evidence),
+        );
         handler.resume_boundary = true;
         if cont.state_marker == Some(handler.marker) {
             handler.state = Some(next_state.ok_or_else(|| {
@@ -596,8 +599,11 @@ impl VM {
         // the one outside, so an arm that runs in place reaches the handlers
         // around the resume, not those around the capture. A bare in-place
         // boundary doesn't say which arm it serves, so with one the captured
-        // evidence stays.
-        let rebuild = cont.inner_handlers.iter().all(|inner| inner.marker != 0);
+        // evidence stays. Resumed over the evidence the handle was installed
+        // over, the captured evidence is what a rebuild would make, as
+        // Koka's `evv-eq` finds, so it stays too.
+        let rebuild = !handler.saved_evv.is_same(&installed_over)
+            && cont.inner_handlers.iter().all(|inner| inner.marker != 0);
         let mut running = rebuild.then(|| {
             handler.saved_evv.insert(handler.effect, handler.marker, handler.arms.clone())
         });
