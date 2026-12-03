@@ -183,19 +183,23 @@ fn rewrite_with_ctx(
             owned_after,
             span,
         },
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(rewrite_with_ctx(*body, arm, blocked_outer_token)),
-            effect,
-            parameter: parameter.map(|p| Box::new(rewrite_with_ctx(*p, arm, blocked_outer_token))),
-            handlers: handlers
-                .into_iter()
-                .map(|mut h| {
-                    h.body = rewrite_with_ctx(h.body, None, None);
-                    h
-                })
-                .collect(),
-            span,
-        },
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            CoreExpr::Handle {
+                body: Box::new(rewrite_with_ctx(*body, arm, blocked_outer_token)),
+                effect,
+                parameter: parameter
+                    .map(|p| Box::new(rewrite_with_ctx(*p, arm, blocked_outer_token))),
+                handlers: handlers
+                    .into_iter()
+                    .map(|mut h| {
+                        h.body = rewrite_with_ctx(h.body, None, None);
+                        h
+                    })
+                    .collect(),
+                owned_after,
+                span,
+            }
+        }
         CoreExpr::Dup { var, body, span } => CoreExpr::Dup {
             var,
             body: Box::new(rewrite_with_ctx(*body, arm, blocked_outer_token)),

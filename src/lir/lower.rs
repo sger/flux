@@ -2846,8 +2846,8 @@ impl<'a> FnLower<'a> {
                 self.switch_to_block(dead_idx);
                 val
             }
-            AetherExpr::Handle { body, effect, parameter, handlers, .. } => {
-                self.lower_handle_aether(body, *effect, parameter.as_deref(), handlers)
+            AetherExpr::Handle { body, effect, parameter, handlers, owned_after, .. } => {
+                self.lower_handle_aether(body, *effect, parameter.as_deref(), handlers, owned_after)
             }
             AetherExpr::Perform { effect, operation, args, owned_after, .. } => {
                 self.lower_perform_aether(*effect, *operation, args, owned_after)
@@ -3341,6 +3341,7 @@ impl<'a> FnLower<'a> {
         effect: Identifier,
         parameter: Option<&AetherExpr>,
         handlers: &[AetherHandler],
+        owned_after: &[CoreBinderId],
     ) -> LirVar {
         use crate::core::CorePrimOp;
 
@@ -3410,19 +3411,31 @@ impl<'a> FnLower<'a> {
         }
         self.suppress_yield_check_for_calls_into_block(BlockId(self.current_block as u32));
         // The prompt releases `new_evv` once the body is done; it holds the
-        // clause and the state, which the handle gave it. Inside other
-        // handles it also names their evidence, which the frame holds across
-        // the clause it runs, and ends the block so its landing pad has a
-        // block of its own (KI-133).
+        // clause and the state, which the handle gave it. @KI-238: it may
+        // pass a yield for an outer handler on, so it ends the block as a
+        // call does, whose continuation is the rest of the function. The
+        // evidence of the handles around it, which the frame holds across
+        // the clause it runs, is released by its landing pad (KI-133).
+        let prompted = self.fresh_var();
+        self.emit(LirInstr::PrimCall {
+            dst: Some(prompted),
+            op: CorePrimOp::YieldPrompt,
+            args: vec![marker, saved_evv, body_result, new_evv],
+        });
         let result = self.fresh_var();
-        let mut args = vec![marker, saved_evv, body_result, new_evv];
-        args.extend(self.handle_evidence.iter().copied());
-        self.emit(LirInstr::PrimCall { dst: Some(result), op: CorePrimOp::YieldPrompt, args });
-        if !self.handle_evidence.is_empty() {
-            let next = self.new_block();
-            self.set_terminator(LirTerminator::Jump(BlockId(next as u32)));
-            self.switch_to_block(next);
-        }
+        let cont_idx = self.new_block();
+        self.func.blocks[cont_idx].params.push(result);
+        self.set_terminator(LirTerminator::Call {
+            dst: result,
+            func: prompted,
+            args: Vec::new(),
+            cont: BlockId(cont_idx as u32),
+            kind: CallKind::Prompt,
+            suppress_yield_check: false,
+            yield_cont: None,
+            held: Some(self.held_across(owned_after, &[])),
+        });
+        self.switch_to_block(cont_idx);
 
         result
     }
@@ -5837,6 +5850,7 @@ fn display_terminator(term: &LirTerminator) -> String {
                 CallKind::DirectExtern { symbol } => format!(" [extern {}]", symbol),
                 CallKind::Indirect { .. } => String::new(),
                 CallKind::YieldTo => " [yield-to]".to_string(),
+                CallKind::Prompt => " [prompt]".to_string(),
             };
             format!("tailcall {func}({}){kind_str}", args_str.join(", "))
         }
@@ -5851,6 +5865,7 @@ fn display_terminator(term: &LirTerminator) -> String {
                 CallKind::DirectExtern { symbol } => format!(" [extern {}]", symbol),
                 CallKind::Indirect { .. } => String::new(),
                 CallKind::YieldTo => " [yield-to]".to_string(),
+                CallKind::Prompt => " [prompt]".to_string(),
             };
             let suppress_str = if *suppress_yield_check { " [suppress-yield-check]" } else { "" };
             format!(

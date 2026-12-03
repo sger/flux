@@ -171,6 +171,9 @@ pub enum AetherExpr {
         effect: Identifier,
         parameter: Option<Box<AetherExpr>>,
         handlers: Vec<AetherHandler>,
+        /// As for `AetherCall`: native code's prompt may pass a yield on to
+        /// an outer handler, and the frame's continuation takes these over.
+        owned_after: Vec<CoreBinderId>,
         span: Span,
     },
     Dup {
@@ -362,6 +365,7 @@ impl AetherExpr {
                 effect,
                 parameter: parameter.map(|p| Box::new(Self::from_core(*p))),
                 handlers: handlers.into_iter().map(AetherHandler::from_core).collect(),
+                owned_after: Vec::new(),
                 span,
             },
         }
@@ -432,7 +436,7 @@ impl AetherExpr {
                 args: args.into_iter().map(Self::into_core).collect(),
                 span,
             },
-            Self::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
+            Self::Handle { body, effect, parameter, handlers, span, .. } => CoreExpr::Handle {
                 body: Box::new(body.into_core()),
                 effect,
                 parameter: parameter.map(|p| Box::new(p.into_core())),

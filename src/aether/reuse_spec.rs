@@ -147,19 +147,22 @@ fn specialize_with_env(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
             owned_after,
             span,
         },
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(specialize_with_env(*body, env)),
-            effect,
-            parameter: parameter.map(|p| Box::new(specialize_with_env(*p, env))),
-            handlers: handlers
-                .into_iter()
-                .map(|mut handler| {
-                    handler.body = specialize_with_env(handler.body, &ReuseEnv::default());
-                    handler
-                })
-                .collect(),
-            span,
-        },
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            CoreExpr::Handle {
+                body: Box::new(specialize_with_env(*body, env)),
+                effect,
+                parameter: parameter.map(|p| Box::new(specialize_with_env(*p, env))),
+                handlers: handlers
+                    .into_iter()
+                    .map(|mut handler| {
+                        handler.body = specialize_with_env(handler.body, &ReuseEnv::default());
+                        handler
+                    })
+                    .collect(),
+                owned_after,
+                span,
+            }
+        }
         CoreExpr::Dup { var, body, span } => {
             CoreExpr::Dup { var, body: Box::new(specialize_with_env(*body, env)), span }
         }
@@ -321,19 +324,23 @@ fn specialize_with_env_aether(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
             owned_after,
             span,
         },
-        AetherExpr::Handle { body, effect, parameter, handlers, span } => AetherExpr::Handle {
-            body: Box::new(specialize_with_env_aether(*body, env)),
-            effect,
-            parameter: parameter.map(|p| Box::new(specialize_with_env_aether(*p, env))),
-            handlers: handlers
-                .into_iter()
-                .map(|mut handler| {
-                    handler.body = specialize_with_env_aether(handler.body, &ReuseEnv::default());
-                    handler
-                })
-                .collect(),
-            span,
-        },
+        AetherExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            AetherExpr::Handle {
+                body: Box::new(specialize_with_env_aether(*body, env)),
+                effect,
+                parameter: parameter.map(|p| Box::new(specialize_with_env_aether(*p, env))),
+                handlers: handlers
+                    .into_iter()
+                    .map(|mut handler| {
+                        handler.body =
+                            specialize_with_env_aether(handler.body, &ReuseEnv::default());
+                        handler
+                    })
+                    .collect(),
+                owned_after,
+                span,
+            }
+        }
         AetherExpr::Dup { var, body, span } => {
             AetherExpr::Dup { var, body: Box::new(specialize_with_env_aether(*body, env)), span }
         }

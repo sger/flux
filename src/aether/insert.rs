@@ -1026,7 +1026,7 @@ fn plan_expr(
                 env_before,
             }
         }
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => {
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
             // @KI-222: the runtime hands the handle's value back with the
             // reference its body or a clause made (`YieldPrompt` neither takes
             // nor adds one), so each of them gives an owned value and the
@@ -1136,6 +1136,7 @@ fn plan_expr(
                     effect,
                     parameter: parameter_plan.map(|p| Box::new(p.expr)),
                     handlers: planned_handlers,
+                    owned_after,
                     span,
                 },
                 env_before,
@@ -3584,6 +3585,7 @@ mod tests {
                 body,
                 span: Span::default(),
             }],
+            owned_after: Vec::new(),
             span: Span::default(),
         };
 
@@ -3622,6 +3624,7 @@ mod tests {
                 body: clause,
                 span: Span::default(),
             }],
+            owned_after: Vec::new(),
             span: Span::default(),
         }
     }
@@ -3873,6 +3876,7 @@ mod tests {
                     body: var(shadow),
                     span: Span::default(),
                 }],
+                owned_after: Vec::new(),
                 span: Span::default(),
             }),
             span: Span::default(),

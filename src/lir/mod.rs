@@ -398,6 +398,13 @@ pub enum CallKind {
     /// propagated. The LLVM emitter skips call-emission for this kind and
     /// goes straight to the yield check.
     YieldTo,
+    /// @KI-238: a `YieldPrompt` PrimCall has already been emitted inline in
+    /// this block, and `func` is its result. A prompt passes a yield for an
+    /// outer handler on, wrapped so that resuming it enters the prompt again,
+    /// and gives back the sentinel: the rest of the function is a
+    /// continuation like a call's. Only a function that may yield has one,
+    /// since its prompts see a yield only from its own handle bodies.
+    Prompt,
 }
 
 // ── Program structure ────────────────────────────────────────────────────────
@@ -674,6 +681,9 @@ pub fn call_kind_is_direct_async_in(
         }
         CallKind::Indirect { async_capable } => *async_capable,
         CallKind::YieldTo => true,
+        // A prompt only passes on what its body yields, which already makes
+        // the function one that may yield.
+        CallKind::Prompt => false,
     }
 }
 

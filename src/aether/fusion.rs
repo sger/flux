@@ -124,19 +124,22 @@ fn fuse(expr: CoreExpr) -> CoreExpr {
             owned_after,
             span,
         },
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(fuse(*body)),
-            effect,
-            parameter: parameter.map(|p| Box::new(fuse(*p))),
-            handlers: handlers
-                .into_iter()
-                .map(|mut h| {
-                    h.body = fuse(h.body);
-                    h
-                })
-                .collect(),
-            span,
-        },
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            CoreExpr::Handle {
+                body: Box::new(fuse(*body)),
+                effect,
+                parameter: parameter.map(|p| Box::new(fuse(*p))),
+                handlers: handlers
+                    .into_iter()
+                    .map(|mut h| {
+                        h.body = fuse(h.body);
+                        h
+                    })
+                    .collect(),
+                owned_after,
+                span,
+            }
+        }
         CoreExpr::Reuse { token, tag, fields, field_mask, span } => CoreExpr::Reuse {
             token,
             tag,

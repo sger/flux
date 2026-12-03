@@ -192,7 +192,13 @@ fn collect_call_sites(
                 // Already populated (e.g., by a previous pass run) — skip.
                 continue;
             }
-            if !crate::lir::call_kind_is_direct_async_in(kind, async_funcs, suspending_externs) {
+            let may_yield = match kind {
+                crate::lir::CallKind::Prompt => async_funcs.contains(&func.id),
+                _ => {
+                    crate::lir::call_kind_is_direct_async_in(kind, async_funcs, suspending_externs)
+                }
+            };
+            if !may_yield {
                 continue;
             }
             // @KI-241: a continuation that only returns the call's result
@@ -213,6 +219,7 @@ fn collect_call_sites(
                 crate::lir::CallKind::Direct { .. }
                     | crate::lir::CallKind::DirectClosure { .. }
                     | crate::lir::CallKind::Indirect { .. }
+                    | crate::lir::CallKind::Prompt
             ) && return_tails.contains(cont)
                 && func.blocks.iter().any(|b| b.id == *cont && b.params == [*dst])
             {

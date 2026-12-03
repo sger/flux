@@ -204,19 +204,22 @@ fn transform(expr: CoreExpr, fresh: &mut FieldNames) -> CoreExpr {
             owned_after,
             span,
         },
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(transform(*body, fresh)),
-            effect,
-            parameter: parameter.map(|p| Box::new(transform(*p, fresh))),
-            handlers: handlers
-                .into_iter()
-                .map(|mut h| {
-                    h.body = transform(h.body, fresh);
-                    h
-                })
-                .collect(),
-            span,
-        },
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            CoreExpr::Handle {
+                body: Box::new(transform(*body, fresh)),
+                effect,
+                parameter: parameter.map(|p| Box::new(transform(*p, fresh))),
+                handlers: handlers
+                    .into_iter()
+                    .map(|mut h| {
+                        h.body = transform(h.body, fresh);
+                        h
+                    })
+                    .collect(),
+                owned_after,
+                span,
+            }
+        }
         CoreExpr::Dup { var, body, span } => {
             CoreExpr::Dup { var, body: Box::new(transform(*body, fresh)), span }
         }
@@ -752,26 +755,29 @@ fn rewrite_mode(
             owned_after: owned_after.clone(),
             span: *span,
         },
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(rewrite_mode(body, mode, cell, &[])),
-            effect: *effect,
-            parameter: parameter.as_ref().map(|p| Box::new(rewrite_mode(p, mode, cell, &[]))),
-            handlers: handlers
-                .iter()
-                .map(|handler| AetherHandler {
-                    operation: handler.operation,
-                    params: handler.params.clone(),
-                    param_types: handler.param_types.clone(),
-                    state: handler.state,
-                    state_ty: handler.state_ty.clone(),
-                    resume: handler.resume,
-                    resume_ty: handler.resume_ty.clone(),
-                    body: rewrite_mode(&handler.body, mode, cell, &[]),
-                    span: handler.span,
-                })
-                .collect(),
-            span: *span,
-        },
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            CoreExpr::Handle {
+                body: Box::new(rewrite_mode(body, mode, cell, &[])),
+                effect: *effect,
+                parameter: parameter.as_ref().map(|p| Box::new(rewrite_mode(p, mode, cell, &[]))),
+                handlers: handlers
+                    .iter()
+                    .map(|handler| AetherHandler {
+                        operation: handler.operation,
+                        params: handler.params.clone(),
+                        param_types: handler.param_types.clone(),
+                        state: handler.state,
+                        state_ty: handler.state_ty.clone(),
+                        resume: handler.resume,
+                        resume_ty: handler.resume_ty.clone(),
+                        body: rewrite_mode(&handler.body, mode, cell, &[]),
+                        span: handler.span,
+                    })
+                    .collect(),
+                owned_after: owned_after.clone(),
+                span: *span,
+            }
+        }
         CoreExpr::Reuse { token, tag, fields, field_mask, span } => CoreExpr::Reuse {
             token: *token,
             tag: tag.clone(),
