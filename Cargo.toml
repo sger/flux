@@ -226,6 +226,10 @@ name = "resume_nontail_rust"
 path = "benchmarks/rust/resume_nontail.rs"
 
 [[bin]]
+name = "handler_sieve_rust"
+path = "benchmarks/rust/handler_sieve.rs"
+
+[[bin]]
 name = "nqueens_choice_rust"
 path = "benchmarks/rust/nqueens_choice.rs"
 

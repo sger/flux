@@ -48,6 +48,7 @@ and `counter` from [Koka](https://github.com/koka-lang/koka)'s `test/bench`:
 - `product_early`: an abort, whose clause never resumes, from 1000 frames deep
 - `resume_nontail`: a clause that works on what its resume returns, the resumes nested deep
 - `nqueens_choice`: backtracking through a `pick` resumed once per row, and a `fail`
+- `handler_sieve`: the primes below `n`, each one a handler that forwards the numbers it doesn't divide to the one outside it
 
 Each effects program but `fibonacci_recursive` has a direct-style twin,
 `benchmarks/flux/<name>_direct.flx`: the same computation without effect handlers. Their
@@ -122,6 +123,7 @@ written with. The harness runs each benchmark at one of two sizes, listed in
 | `product_early` | products of [1000, …, 0] | 2,000 | 100,000 |
 | `resume_nontail` | nesting depth of the resumes, each run 1000 times | 400 | 10,000 |
 | `nqueens_choice` | board size | 10 | 12 |
+| `handler_sieve` | `n`, the bound on the primes summed | 6,000 | 20,000 |
 
 ```bash
 cargo xtask bench core --full --no-vm   # native Flux against the other languages
@@ -1844,3 +1846,39 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `vm_allocs` | 48866972 | – | – |
 | `vm_instructions` | 55187765 | – | – |
 <!-- nqueens-choice-report:end -->
+
+## Handler Sieve
+
+effect-handlers-bench's `handler_sieve`: the sum of the primes below `n`. Each prime found
+installs a handler for `prime`, so a number is tested by the handlers of every prime found
+so far, newest first. A clause that finds no divisor forwards the test to the handler
+outside it, and the outermost handler says the number is prime. The clause resumes once,
+as its last act, so it runs at the perform (proposal 0205). The direct-style twin keeps
+the primes in a list, newest first, and tests each number against them in the same order.
+OCaml's port uses OCaml 5's handlers, since its clause resumes once.
+
+The suite's `n` is 60,000, which takes about 12.5 s natively, so the full size is 20,000.
+The smoke size is 6,000, which keeps a VM run to about a second.
+
+Sources:
+
+- `benchmarks/flux/handler_sieve.flx`
+- `benchmarks/flux/handler_sieve_direct.flx`
+- `benchmarks/rust/handler_sieve.rs`
+- `benchmarks/go/handler_sieve/main.go`
+- `benchmarks/haskell/handler-sieve.hs`
+- `benchmarks/ocaml/handler_sieve.ml`
+- `benchmarks/python/handler_sieve.py`
+- `benchmarks/erlang/handler_sieve.erl`
+- `benchmarks/elixir/handler_sieve.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench handler_sieve
+```
+
+Latest report:
+
+<!-- handler-sieve-report:start -->
+<!-- handler-sieve-report:end -->

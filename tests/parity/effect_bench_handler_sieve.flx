@@ -1,0 +1,48 @@
+// parity: vm, llvm
+// expect: success
+// bug: benchmarks/flux/handler_sieve.flx and its direct-style twin at
+//      effect-handlers-bench's small size, 10, where both give 17: the
+//      primes below 10, each installing a handler that forwards the numbers
+//      it doesn't divide to the handler outside it.
+// parity-expected-stdout-begin
+// 17
+// 17
+// parity-expected-stdout-end
+
+effect Prime {
+    prime : (Int) -> Bool
+}
+
+fn primes(i: Int, n: Int, acc: Int) -> Int with Prime {
+    if i >= n {
+        acc
+    } else if perform Prime.prime(i) {
+        primes(i + 1, n, acc + i) handle Prime {
+            prime(resume, e) -> resume(if e % i == 0 { false } else { perform Prime.prime(e) })
+        }
+    } else {
+        primes(i + 1, n, acc)
+    }
+}
+
+fn no_divisor(e: Int, found: List<Int>) -> Bool {
+    match found {
+        [p | rest] -> if e % p == 0 { false } else { no_divisor(e, rest) },
+        _ -> true,
+    }
+}
+
+fn direct(i: Int, n: Int, acc: Int, found: List<Int>) -> Int {
+    if i >= n {
+        acc
+    } else if no_divisor(i, found) {
+        direct(i + 1, n, acc + i, [i | found])
+    } else {
+        direct(i + 1, n, acc, found)
+    }
+}
+
+fn main() with IO {
+    print(primes(2, 10, 0) handle Prime { prime(resume, e) -> resume(true) })
+    print(direct(2, 10, 0, []))
+}
