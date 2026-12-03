@@ -1,6 +1,5 @@
 // parity: vm, llvm, vm_opt, llvm_opt
 // expect: success
-// skip-way: llvm, llvm_opt: KI-238 natively the outer clause, which doesn't resume, is serviced at the inner prompt, so the + 1000 still runs (1007)
 // bug: KI-233. The inner clause forwards to the outer Ask handler, whose
 //      clause doesn't resume: the whole outer handle gives 7, and the
 //      + 1000 after inner() never runs.
