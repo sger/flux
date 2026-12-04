@@ -1,0 +1,33 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-248. As effect_in_place_state_after_reentry_ki248.flx, with the
+//      outer handler resuming twice: each branch re-enters the in-place
+//      clause and writes its own copy of the handler's state (KI-236). The
+//      eight paths sum to 404808. The VM stopped with E1009, "resumed
+//      continuation holds a position below its boundary".
+// skip-way: vm, vm_cached, vm_strict, vm_opt, vm_verify: KI-248 the VM stops with E1009
+// parity-expected-stdout-begin
+// 404808
+// parity-expected-stdout-end
+
+effect Flip {
+    flip : () -> Bool
+}
+
+effect Count {
+    tick : () -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Count {
+    if n == 0 { acc } else { loop(n - 1, acc * 1000 + perform Count.tick()) }
+}
+
+fn counted(n: Int) -> Int with Flip {
+    loop(n, 0) handle Count(0) {
+        tick(resume, c) -> resume(c, if perform Flip.flip() { c + 1 } else { c + 100 })
+    }
+}
+
+fn main() with IO {
+    print(counted(3) handle Flip { flip(resume) -> resume(true) + resume(false) })
+}
