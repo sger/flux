@@ -1970,6 +1970,49 @@ cargo xtask bench mstate
 Latest report:
 
 <!-- mstate-report:start -->
+# Monadic State Benchmark Report
+
+- Generated: 2026-12-04 18:12 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 200000 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `mstate/flux` | 404.5 ms | 15.6 ms | 390.4 ms | 437.9 ms | 19.0 MiB | 9.69 G | 14.57× |
+| `mstate/flux-direct` | 111.3 ms | 1.76 ms | 108.8 ms | 118.6 ms | 19.0 MiB | 2.12 G | 4.01× |
+| `mstate/flux-native` | 27.8 ms | 1.26 ms | 26.2 ms | 32.4 ms | 86.2 MiB | 637.6 M | 1.00× |
+| `mstate/flux-native-direct` | 1.56 ms | 0.19 ms | 1.34 ms | 2.10 ms | 2.1 MiB | 15.9 M | 0.06× |
+| `mstate/rust` | 1.20 ms | 0.10 ms | 1.07 ms | 1.53 ms | 2.0 MiB | 13.6 M | 0.04× |
+| `mstate/python` | 21.4 ms | 2.18 ms | 18.7 ms | 29.3 ms | 9.9 MiB | 338.3 M | 0.77× |
+| `mstate/haskell` | 16.6 ms | 0.68 ms | 14.6 ms | 18.1 ms | 11.4 MiB | 48.1 M | 0.60× |
+| `mstate/ocaml` | 11.2 ms | 0.43 ms | 10.5 ms | 13.4 ms | 4.8 MiB | 87.6 M | 0.40× |
+| `mstate/erlang` | 79.9 ms | 4.57 ms | 76.0 ms | 99.0 ms | 75.7 MiB | 1.58 G | 2.88× |
+| `mstate/elixir` | 155.6 ms | 7.90 ms | 147.9 ms | 173.1 ms | 82.6 MiB | 2.51 G | 5.61× |
+| `mstate/go` | 1.81 ms | 0.13 ms | 1.55 ms | 2.20 ms | 4.4 MiB | 18.1 M | 0.07× |
+
+VM / native: 14.57×
+
+Effect overhead (with handlers / direct style): VM 3.63×, native 17.76×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 44 | – | – |
+| `aether_dups` | 4 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6174 | – | – |
+| `compiler_allocs` | 1992777 | – | – |
+| `core_size` | 271 | – | – |
+| `vm_allocs` | 10003031 | – | – |
+| `vm_instructions` | 7401923 | – | – |
 <!-- mstate-report:end -->
 
 ## Recursive Ackermann
@@ -2005,6 +2048,49 @@ cargo xtask bench rec_ack
 Latest report:
 
 <!-- rec-ack-report:start -->
+# Recursive Ackermann Benchmark Report
+
+- Generated: 2026-12-04 18:10 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 6 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rec_ack/flux` | 163.8 ms | 2.25 ms | 160.3 ms | 168.5 ms | 22.9 MiB | 3.51 G | 1.19× |
+| `rec_ack/flux-direct` | 110.0 ms | 1.63 ms | 108.1 ms | 116.1 ms | 19.0 MiB | 2.07 G | 0.80× |
+| `rec_ack/flux-native` | 137.7 ms | 3.85 ms | 135.9 ms | 152.9 ms | 9.8 MiB | 2.67 G | 1.00× |
+| `rec_ack/flux-native-direct` | 1.67 ms | 0.08 ms | 1.56 ms | 1.93 ms | 2.1 MiB | 16.8 M | 0.01× |
+| `rec_ack/rust` | 1.52 ms | 0.05 ms | 1.45 ms | 1.67 ms | 2.0 MiB | 14.8 M | 0.01× |
+| `rec_ack/python` | 22.1 ms | 0.57 ms | 21.1 ms | 24.6 ms | 10.3 MiB | 373.4 M | 0.16× |
+| `rec_ack/haskell` | 17.9 ms | 1.46 ms | 15.0 ms | 20.3 ms | 11.3 MiB | 49.3 M | 0.13× |
+| `rec_ack/ocaml` | 3.69 ms | 0.33 ms | 3.39 ms | 4.73 ms | 5.1 MiB | 56.1 M | 0.03× |
+| `rec_ack/erlang` | 78.2 ms | 2.40 ms | 75.4 ms | 87.6 ms | 75.9 MiB | 1.57 G | 0.57× |
+| `rec_ack/elixir` | 151.2 ms | 2.72 ms | 148.4 ms | 159.9 ms | 82.9 MiB | 2.51 G | 1.10× |
+| `rec_ack/go` | 2.05 ms | 0.09 ms | 1.89 ms | 2.33 ms | 4.5 MiB | 20.5 M | 0.01× |
+
+VM / native: 1.19×
+
+Effect overhead (with handlers / direct style): VM 1.49×, native 82.68×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 39 | – | – |
+| `aether_dups` | 2 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6127 | – | – |
+| `compiler_allocs` | 1982570 | – | – |
+| `core_size` | 274 | – | – |
+| `vm_allocs` | 1549564 | – | – |
+| `vm_instructions` | 3013186 | – | – |
 <!-- rec-ack-report:end -->
 
 ## Recursive Fibonacci with Handlers
@@ -2039,6 +2125,49 @@ cargo xtask bench rec_fib
 Latest report:
 
 <!-- rec-fib-report:start -->
+# Recursive Fibonacci with Handlers Benchmark Report
+
+- Generated: 2026-12-04 18:10 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 28 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rec_fib/flux` | 503.8 ms | 5.93 ms | 494.1 ms | 510.0 ms | 18.9 MiB | 14.63 G | 2.85× |
+| `rec_fib/flux-direct` | 163.4 ms | 1.43 ms | 160.3 ms | 165.7 ms | 19.0 MiB | 3.85 G | 0.93× |
+| `rec_fib/flux-native` | 176.5 ms | 2.33 ms | 171.7 ms | 182.3 ms | 2.2 MiB | 4.26 G | 1.00× |
+| `rec_fib/flux-native-direct` | 2.20 ms | 0.09 ms | 2.08 ms | 2.53 ms | 2.1 MiB | 29.9 M | 0.01× |
+| `rec_fib/rust` | 1.95 ms | 0.48 ms | 1.53 ms | 3.21 ms | 2.0 MiB | 23.0 M | 0.01× |
+| `rec_fib/python` | 51.0 ms | 0.74 ms | 49.6 ms | 54.6 ms | 9.9 MiB | 1.24 G | 0.29× |
+| `rec_fib/haskell` | 17.9 ms | 1.65 ms | 14.3 ms | 21.1 ms | 11.4 MiB | 65.4 M | 0.10× |
+| `rec_fib/ocaml` | 9.48 ms | 0.39 ms | 9.16 ms | 11.2 ms | 4.8 MiB | 220.5 M | 0.05× |
+| `rec_fib/erlang` | 79.0 ms | 1.64 ms | 75.9 ms | 84.6 ms | 75.8 MiB | 1.59 G | 0.45× |
+| `rec_fib/elixir` | 155.3 ms | 6.89 ms | 148.0 ms | 176.9 ms | 82.7 MiB | 2.54 G | 0.88× |
+| `rec_fib/go` | 2.29 ms | 0.10 ms | 2.08 ms | 2.50 ms | 4.5 MiB | 33.6 M | 0.01× |
+
+VM / native: 2.85×
+
+Effect overhead (with handlers / direct style): VM 3.08×, native 80.24×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 42 | – | – |
+| `aether_dups` | 1 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6122 | – | – |
+| `compiler_allocs` | 1983455 | – | – |
+| `core_size` | 271 | – | – |
+| `vm_allocs` | 16458273 | – | – |
+| `vm_instructions` | 20056777 | – | – |
 <!-- rec-fib-report:end -->
 
 ## Recursive Tak
@@ -2073,6 +2202,49 @@ cargo xtask bench rec_tak
 Latest report:
 
 <!-- rec-tak-report:start -->
+# Recursive Tak Benchmark Report
+
+- Generated: 2026-12-04 18:10 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 25 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rec_tak/flux` | 726.3 ms | 4.64 ms | 722.1 ms | 732.9 ms | 19.0 MiB | 21.52 G | 2.93× |
+| `rec_tak/flux-direct` | 284.0 ms | 6.33 ms | 278.3 ms | 298.2 ms | 19.1 MiB | 7.55 G | 1.14× |
+| `rec_tak/flux-native` | 248.3 ms | 4.49 ms | 242.3 ms | 255.1 ms | 2.2 MiB | 5.88 G | 1.00× |
+| `rec_tak/flux-native-direct` | 2.46 ms | 0.18 ms | 2.21 ms | 2.87 ms | 2.1 MiB | 46.2 M | 0.01× |
+| `rec_tak/rust` | 2.13 ms | 0.06 ms | 2.02 ms | 2.33 ms | 2.0 MiB | 42.9 M | 0.01× |
+| `rec_tak/python` | 82.1 ms | 1.93 ms | 79.8 ms | 91.3 ms | 9.9 MiB | 2.05 G | 0.33× |
+| `rec_tak/haskell` | 17.3 ms | 1.45 ms | 13.8 ms | 19.5 ms | 11.4 MiB | 79.6 M | 0.07× |
+| `rec_tak/ocaml` | 13.4 ms | 0.25 ms | 13.1 ms | 14.8 ms | 4.8 MiB | 305.9 M | 0.05× |
+| `rec_tak/erlang` | 79.8 ms | 2.11 ms | 77.2 ms | 86.6 ms | 75.9 MiB | 1.61 G | 0.32× |
+| `rec_tak/elixir` | 152.5 ms | 4.28 ms | 149.2 ms | 169.1 ms | 82.7 MiB | 2.56 G | 0.61× |
+| `rec_tak/go` | 3.06 ms | 0.17 ms | 2.60 ms | 3.35 ms | 4.4 MiB | 49.8 M | 0.01× |
+
+VM / native: 2.93×
+
+Effect overhead (with handlers / direct style): VM 2.56×, native 101.12×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 46 | – | – |
+| `aether_dups` | 7 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6191 | – | – |
+| `compiler_allocs` | 1988039 | – | – |
+| `core_size` | 304 | – | – |
+| `vm_allocs` | 23374277 | – | – |
+| `vm_instructions` | 31786852 | – | – |
 <!-- rec-tak-report:end -->
 
 ## Recursive Motzkin
@@ -2107,6 +2279,49 @@ cargo xtask bench rec_motzkin
 Latest report:
 
 <!-- rec-motzkin-report:start -->
+# Recursive Motzkin Benchmark Report
+
+- Generated: 2026-12-04 18:11 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 16 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rec_motzkin/flux` | 628.7 ms | 6.29 ms | 622.4 ms | 637.2 ms | 18.9 MiB | 17.05 G | 4.29× |
+| `rec_motzkin/flux-direct` | 315.7 ms | 2.27 ms | 312.6 ms | 319.9 ms | 19.0 MiB | 8.39 G | 2.15× |
+| `rec_motzkin/flux-native` | 146.5 ms | 1.25 ms | 145.2 ms | 149.6 ms | 2.2 MiB | 3.54 G | 1.00× |
+| `rec_motzkin/flux-native-direct` | 4.70 ms | 0.43 ms | 4.36 ms | 6.39 ms | 2.1 MiB | 106.8 M | 0.03× |
+| `rec_motzkin/rust` | 1.79 ms | 0.08 ms | 1.65 ms | 1.96 ms | 2.0 MiB | 29.7 M | 0.01× |
+| `rec_motzkin/python` | 85.1 ms | 1.21 ms | 83.5 ms | 90.7 ms | 9.9 MiB | 2.04 G | 0.58× |
+| `rec_motzkin/haskell` | 17.3 ms | 1.52 ms | 14.1 ms | 19.5 ms | 11.4 MiB | 91.4 M | 0.12× |
+| `rec_motzkin/ocaml` | 11.0 ms | 0.57 ms | 10.5 ms | 14.1 ms | 4.8 MiB | 233.8 M | 0.08× |
+| `rec_motzkin/erlang` | 79.0 ms | 1.47 ms | 77.3 ms | 84.3 ms | 75.7 MiB | 1.62 G | 0.54× |
+| `rec_motzkin/elixir` | 152.5 ms | 1.77 ms | 149.0 ms | 155.5 ms | 82.8 MiB | 2.56 G | 1.04× |
+| `rec_motzkin/go` | 2.86 ms | 0.15 ms | 2.61 ms | 3.13 ms | 4.5 MiB | 48.7 M | 0.02× |
+
+VM / native: 4.29×
+
+Effect overhead (with handlers / direct style): VM 1.99×, native 31.18×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 48 | – | – |
+| `aether_dups` | 2 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6242 | – | – |
+| `compiler_allocs` | 1998739 | – | – |
+| `core_size` | 371 | – | – |
+| `vm_allocs` | 18652701 | – | – |
+| `vm_instructions` | 25952365 | – | – |
 <!-- rec-motzkin-report:end -->
 
 ## Recursive Sudan
@@ -2141,6 +2356,49 @@ cargo xtask bench rec_sudan
 Latest report:
 
 <!-- rec-sudan-report:start -->
+# Recursive Sudan Benchmark Report
+
+- Generated: 2026-12-04 18:11 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 30000 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rec_sudan/flux` | 713.5 ms | 7.35 ms | 705.0 ms | 720.4 ms | 19.0 MiB | 20.72 G | 4.25× |
+| `rec_sudan/flux-direct` | 356.2 ms | 6.59 ms | 348.6 ms | 364.8 ms | 19.0 MiB | 10.09 G | 2.12× |
+| `rec_sudan/flux-native` | 168.0 ms | 1.85 ms | 165.7 ms | 172.1 ms | 2.3 MiB | 3.61 G | 1.00× |
+| `rec_sudan/flux-native-direct` | 2.35 ms | 0.10 ms | 2.21 ms | 2.71 ms | 2.1 MiB | 42.1 M | 0.01× |
+| `rec_sudan/rust` | 1.77 ms | 0.07 ms | 1.67 ms | 2.00 ms | 2.0 MiB | 33.5 M | 0.01× |
+| `rec_sudan/python` | 119.0 ms | 2.65 ms | 115.4 ms | 127.0 ms | 9.9 MiB | 3.12 G | 0.71× |
+| `rec_sudan/haskell` | 17.3 ms | 1.66 ms | 14.2 ms | 19.4 ms | 11.4 MiB | 77.0 M | 0.10× |
+| `rec_sudan/ocaml` | 16.9 ms | 0.46 ms | 16.5 ms | 19.1 ms | 4.8 MiB | 238.3 M | 0.10× |
+| `rec_sudan/erlang` | 83.2 ms | 8.56 ms | 78.3 ms | 116.2 ms | 75.8 MiB | 1.64 G | 0.50× |
+| `rec_sudan/elixir` | 155.6 ms | 4.40 ms | 149.5 ms | 165.0 ms | 82.7 MiB | 2.58 G | 0.93× |
+| `rec_sudan/go` | 3.10 ms | 0.16 ms | 2.77 ms | 3.54 ms | 4.4 MiB | 52.4 M | 0.02× |
+
+VM / native: 4.25×
+
+Effect overhead (with handlers / direct style): VM 2.00×, native 71.54×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 41 | – | – |
+| `aether_dups` | 3 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6168 | – | – |
+| `compiler_allocs` | 1987240 | – | – |
+| `core_size` | 313 | – | – |
+| `vm_allocs` | 18482983 | – | – |
+| `vm_instructions` | 40531888 | – | – |
 <!-- rec-sudan-report:end -->
 
 ## Recursive Even/Odd
@@ -2179,4 +2437,47 @@ cargo xtask bench rec_evenodd
 Latest report:
 
 <!-- rec-evenodd-report:start -->
+# Recursive Even/Odd Benchmark Report
+
+- Generated: 2026-12-04 18:11 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 10000 (smoke)
+- Toolchains: flux d45ad0b6; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rec_evenodd/flux` | 180.3 ms | 3.58 ms | 174.3 ms | 187.9 ms | 340.8 MiB | 2.58 G | 0.52× |
+| `rec_evenodd/flux-direct` | 90.4 ms | 0.75 ms | 89.0 ms | 92.7 ms | 18.9 MiB | 1.44 G | 0.26× |
+| `rec_evenodd/flux-native` | 349.9 ms | 17.0 ms | 340.6 ms | 387.4 ms | 622.9 MiB | 3.68 G | 1.00× |
+| `rec_evenodd/flux-native-direct` | 1.33 ms | 0.11 ms | 1.21 ms | 1.72 ms | 2.1 MiB | 15.0 M | 0.00× |
+| `rec_evenodd/rust` | 1.28 ms | 0.11 ms | 1.14 ms | 1.61 ms | 2.0 MiB | 13.6 M | 0.00× |
+| `rec_evenodd/python` | 16.3 ms | 0.76 ms | 15.4 ms | 19.4 ms | 9.9 MiB | 175.4 M | 0.05× |
+| `rec_evenodd/haskell` | 17.1 ms | 0.82 ms | 15.0 ms | 19.4 ms | 11.4 MiB | 47.5 M | 0.05× |
+| `rec_evenodd/ocaml` | 2.37 ms | 0.27 ms | 1.99 ms | 3.20 ms | 6.2 MiB | 26.1 M | 0.01× |
+| `rec_evenodd/erlang` | 83.6 ms | 3.44 ms | 79.7 ms | 93.3 ms | 76.2 MiB | 1.65 G | 0.24× |
+| `rec_evenodd/elixir` | 157.1 ms | 8.33 ms | 148.1 ms | 171.9 ms | 82.7 MiB | 2.52 G | 0.45× |
+| `rec_evenodd/go` | 1.55 ms | 0.08 ms | 1.45 ms | 1.78 ms | 4.5 MiB | 17.5 M | 0.00× |
+
+VM / native: 0.52×
+
+Effect overhead (with handlers / direct style): VM 1.99×, native 262.52×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 39 | – | – |
+| `aether_dups` | 2 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6125 | – | – |
+| `compiler_allocs` | 1985287 | – | – |
+| `core_size` | 263 | – | – |
+| `vm_allocs` | 163008 | – | – |
+| `vm_instructions` | 241901 | – | – |
 <!-- rec-evenodd-report:end -->
