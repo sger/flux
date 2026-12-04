@@ -68,62 +68,6 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-246 — Installing a handler copies the whole evidence vector, so recursion that installs one per call is quadratic in its depth
-
-**Severity:** Medium (a limitation: sandmark's `rec_eff_` sizes are out of reach) · **Area:** evidence vectors, both backends (`flux_evv_insert` in `runtime/c/effects.c`, `EvidenceVector::insert` in `src/runtime/evidence.rs`) · **Verified:** 2026-12-04 (d45ad0b6) · **From:** adding OCaml sandmark's `rec_eff_` programs to the effects suite
-
-```flux
-effect E {
-    e : () -> Int
-}
-
-fn even(n: Int) -> Bool {
-    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
-}
-
-fn odd(n: Int) -> Bool {
-    if n == 0 { false } else { even(n - 1) }
-}
-
-fn main() with IO {
-    print(even(20000))
-}
-```
-
-Nothing performs `E`; the handler is only installed, once per call to
-`odd`, each inside the last. Natively, built with `-O`, `even(10000)` takes
-about 0.4 s, `even(20000)` about 1.5 s, and `even(100000)` more than 20 s.
-`benchmarks/flux/rec_ack.flx` shows the same: `ack(3, 7)` takes about 1.2 s
-natively, `ack(3, 8)` about 13 s and `ack(3, 9)` about 120 s, where the
-direct-style twin takes milliseconds.
-
-`flux_evv_insert` allocates a vector one entry longer than the one it
-extends, copies every entry into it and dups each entry's owned fields, and
-freeing the vector when the handle returns drops them again. So the `k`th
-nested install costs time in `k`, and `n` nested installs cost time in
-`n²`. A sample of `rec_evenodd` natively spends about 73% of its time in
-`flux_drop` and 13% in `flux_evv_insert`. `EvidenceVector::insert` copies
-the entries the same way on the VM, each copy a `Vec` of `Rc`s, and there
-the copies cost memory more than time.
-
-Memory grows the same way, since each vector stays live until the handle
-it was installed for returns. With `cargo xtask bench rec_evenodd` at
-10,000, the native program peaks at 623 MiB and takes 350 ms, against
-2.1 MiB and 1.3 ms for its direct-style twin. The VM peaks at 341 MiB and
-takes 180 ms, against 19 MiB and 90 ms. At the suite's full size, 20,000,
-the native program peaks at 2.3 GiB.
-
-Shallow recursion pays for its copies too. At the full sizes `rec_fib`
-(`fib(31)`, at most 31 handlers deep) takes 808 ms natively against 5.2 ms
-for its twin, and `rec_tak` 1.46 s against 6.9 ms.
-
-OCaml 5's port, which installs a real handler at each call, as sandmark's
-`rec_eff_evenodd` does, takes 2.4 ms and 6.2 MiB at 10,000 in the same run,
-and its `rec_fib` and `rec_tak` ports take 35 ms and 64 ms at the full sizes.
-
-The suite runs `rec_evenodd` and `rec_ack` at sizes far below sandmark's
-(`xtask/src/bench/table.rs`).
-
 ### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler
 
 **Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
@@ -3888,6 +3832,101 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-246 — Installing a handler copies the whole evidence vector, so recursion that installs one per call is quadratic in its depth — FIXED 2026-12-04
+
+**Severity:** Medium (a limitation: sandmark's `rec_eff_` sizes are out of reach) · **Area:** evidence vectors, both backends (`flux_evv_insert` in `runtime/c/effects.c`, `EvidenceVector::insert` in `src/runtime/evidence.rs`) · **Verified:** 2026-12-04 (d45ad0b6) · **From:** adding OCaml sandmark's `rec_eff_` programs to the effects suite
+
+```flux
+effect E {
+    e : () -> Int
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn main() with IO {
+    print(even(20000))
+}
+```
+
+Nothing performs `E`; the handler is only installed, once per call to
+`odd`, each inside the last. Natively, built with `-O`, `even(10000)` takes
+about 0.4 s, `even(20000)` about 1.5 s, and `even(100000)` more than 20 s.
+`benchmarks/flux/rec_ack.flx` shows the same: `ack(3, 7)` takes about 1.2 s
+natively, `ack(3, 8)` about 13 s and `ack(3, 9)` about 120 s, where the
+direct-style twin takes milliseconds.
+
+`flux_evv_insert` allocates a vector one entry longer than the one it
+extends, copies every entry into it and dups each entry's owned fields, and
+freeing the vector when the handle returns drops them again. So the `k`th
+nested install costs time in `k`, and `n` nested installs cost time in
+`n²`. A sample of `rec_evenodd` natively spends about 73% of its time in
+`flux_drop` and 13% in `flux_evv_insert`. `EvidenceVector::insert` copies
+the entries the same way on the VM, each copy a `Vec` of `Rc`s, and there
+the copies cost memory more than time.
+
+Memory grows the same way, since each vector stays live until the handle
+it was installed for returns. With `cargo xtask bench rec_evenodd` at
+10,000, the native program peaks at 623 MiB and takes 350 ms, against
+2.1 MiB and 1.3 ms for its direct-style twin. The VM peaks at 341 MiB and
+takes 180 ms, against 19 MiB and 90 ms. At the suite's full size, 20,000,
+the native program peaks at 2.3 GiB.
+
+Shallow recursion pays for its copies too. At the full sizes `rec_fib`
+(`fib(31)`, at most 31 handlers deep) takes 808 ms natively against 5.2 ms
+for its twin, and `rec_tak` 1.46 s against 6.9 ms.
+
+OCaml 5's port, which installs a real handler at each call, as sandmark's
+`rec_eff_evenodd` does, takes 2.4 ms and 6.2 MiB at 10,000 in the same run,
+and its `rec_fib` and `rec_tak` ports take 35 ms and 64 ms at the full sizes.
+
+The suite runs `rec_evenodd` and `rec_ack` at sizes far below sandmark's
+(`xtask/src/bench/table.rs`).
+
+**Fixed 2026-12-04** on `draft/ki246`, as [proposal
+0206](proposals/0206_constant_time_handler_install.md#as-built). Evidence is
+a list: a non-empty evidence value points at its newest entry, and the
+entry's `parent`, the evidence it was installed over, is the rest. An
+install allocates one entry of six words and dups its parent, and copies
+nothing. Lookups walk the parents, newest first, the same entries in the
+same order as the scans did. Freeing a chain goes in a loop, in `rc.c` and
+in the VM's `Drop`, so a deep one freed at once takes no stack per entry.
+On the VM `EvidenceVector` holds an `Rc` of its newest entry, and the `Arc`
+mirror for fiber migration rebuilds the list from its oldest entry, where
+it promoted each entry's parent vector again.
+
+At the suite's full sizes, against `bench/effects` (a05e5e6e) on the same
+machine, natively: `rec_evenodd` (20,000) takes 2.0 ms and 3.7 MiB, where
+it took 1.58 s and 2.3 GiB, against 2.5 ms for OCaml 5; `rec_ack`
+(`ack(3, 7)`) 12.4 ms, where it took 1.25 s; `rec_fib` 114 ms (832 ms),
+`rec_tak` 225 ms (1.48 s), `rec_motzkin` 155 ms (997 ms) and `rec_sudan`
+206 ms (1.17 s). handler_sieve at 20,000 takes 394 ms and 3.0 MiB, where it
+took 943 ms and 136 MiB, and at 60,000 3.15 s and 4.7 MiB. `even(1000000)`
+runs in 0.04 s and 86 MiB, `ack(3, 9)` in 0.17 s and `ack(3, 10)` in
+0.68 s. The other effects programs run 0.955 to 0.996 times the base's
+native instructions, and the direct-style twins 0.995 to 1.001 times. On
+the VM, `rec_evenodd` at 20,000 peaks at 23 MiB.
+
+Files: `runtime/c/effects.c`, `runtime/c/rc.c`, `src/runtime/evidence.rs`,
+`src/runtime/value.rs`, `src/vm/dispatch.rs` and `tools/lldb/flux_lldb.py`.
+`FLUX_HEAP_STATS` also prints the bytes allocated. Tests:
+`an_install_shares_the_handlers_outside_it_ki246` and
+`a_long_list_frees_in_a_loop_ki246` (`src/runtime/evidence.rs`),
+`nested_installs_allocate_in_proportion_to_their_depth_ki246`
+(`tests/debug/native_debug_heap_tests/effects.rs`) and
+`effect_deep_handler_chain_ki246.flx`.
+
+What stays: an install is still an allocation and a prompt, so `rec_fib`
+takes 22 times its twin's time natively, and 3.3 times OCaml 5's 35 ms. A
+perform still walks every handler between it and its own. The suite still
+runs `rec_evenodd` and `rec_ack` at the sizes chosen for the copies
+(`xtask/src/bench/table.rs`).
 
 ### KI-238 — Natively, a perform to an outer handler from inside a resumed continuation is handled at the innermost prompt, so the outer clause's work after `resume` lands in the wrong place — FIXED 2026-12-03
 
