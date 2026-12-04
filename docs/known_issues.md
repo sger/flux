@@ -68,6 +68,76 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
+
+**Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
+
+```flux
+effect State {
+    get : () -> Int
+    set : (Int) -> ()
+}
+
+fn countdown() -> Int with State {
+    let i = perform State.get()
+    if i == 0 { i } else {
+        perform State.set(i - 1)
+        countdown()
+    }
+}
+
+fn main() with IO {
+    print(countdown() handle State(20000000) {
+        get(resume, s) -> resume(s, s),
+        set(resume, x, s) -> resume((), x)
+    })
+}
+```
+
+This is `benchmarks/flux/countdown.flx`. Both clauses resume once, as their
+last act, so the handle runs them in place (`InPlacePure`, proposal 0205):
+no continuation is captured and nothing is allocated. Natively, built with
+`-O`, the program still retires about 679 instructions a turn, 339 for each
+of its two performs: 6.81 G at 10,000,000 turns and 13.60 G at 20,000,000.
+The direct-style twin retires about 4 a turn. In the suite's full run it
+takes 420 ms, against 486 ms for OCaml 5's port, which retires 5.43 G, about
+136 instructions a perform. counter and iterator are the same shape and
+cost the same.
+
+A sample of the program natively puts 28% of its time in the generic
+closure calls (`flux_call_closure`, `flux_call_closure_exact`), 22% in
+`perform_in_place`, 23% in `flux_drop` and `flux_dup`, 6.5% in
+`_tlv_get_addr` and 6% in `flux_perform`; the Flux code itself takes about
+10%. Each perform:
+
+- finds the entry (`evv_lookup`) and the clause in the handler's table of
+  operations (`evv_clause_for`), and reads and dups the state;
+- calls the clause through `flux_call_closure_c`, with a static `resume`
+  closure as its first argument;
+- the clause calls `resume(v, s)` through `flux_call_closure_exact`,
+  `flux_call_closure_c` and `flux_call_closure`, which reach
+  `flux_resume_in_place_state_entry`. It writes `s` into the handler's
+  state cell and gives back `v`;
+- `flux_drop` and `flux_dup` are called five or so times, on tagged
+  integers and static closures, where they only return;
+- `perform_in_place`, the resume entry and `flux_perform` each read the
+  thread's context, which on macOS goes through `_tlv_get_addr`.
+
+The debug heap counts 11 allocations at 1,000 turns and at 2,000.
+
+On the VM a turn costs 24 Rust heap allocations (`vm_allocs`, 24,002,990 at
+1,000,000 turns) and about 14,850 machine instructions, against about 2,700
+for the twin. `OpPerform`'s in-place path builds a `Continuation` for the
+`resume` of each perform to a handle with a state, collects the arguments
+into a `Vec` and clones the evidence entry.
+
+Koka (`lib/std/core/hnd.kk` at `2d0d6f4851`) compiles a `fun` clause with
+`clause-tail1`, which calls the operation under the handler's evidence
+(`under1`) with no `resume` at all. Its compiler does that only for clauses
+written `fun` or `val`; a `ctl` clause is never turned into one
+(`src/Type/Infer.hs`). Flux finds the shape itself (`HandleKind::InPlace`,
+`src/aether/tail_resumptive.rs`) but still passes and calls a `resume`.
+
 ### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler
 
 **Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
