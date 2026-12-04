@@ -68,6 +68,64 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-248 — On the VM, a clause that runs in place with a state and performs to a handler at its prompt loses that handler's work after `resume`
+
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, in-place clauses (`execute_resume` in `src/vm/function_call.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+effect Count {
+    tick : () -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Count {
+    if n == 0 { acc } else { loop(n - 1, acc + perform Count.tick()) }
+}
+
+fn counted(n: Int) -> Int with Ask {
+    loop(n, 0) handle Count(0) {
+        tick(resume, c) -> resume(c, c + perform Ask.ask())
+    }
+}
+
+fn main() with IO {
+    print(counted(5) handle Ask { ask(resume) -> resume(10) + 1 })
+}
+```
+
+`Count`'s clause resumes once, as its last act, so it runs in place
+(`InPlace`), and it performs `Ask`, whose clause works after `resume` and
+so runs at its prompt. Each `tick` gives back the old count and adds 10 to
+it, and each of the five `ask` clauses adds 1 once its `resume` returns:
+the program should print `105` (0 + 10 + 20 + 30 + 40, and 5). Natively
+it does, with and without `-O`. The VM prints `101`, with and without
+`-O`: one `+ 1` is applied, not five. With `counted(2)` the VM prints `11`
+for `12`, with `counted(3)` `31` for `33`.
+
+With an outer handler that resumes twice
+(`flip(resume) -> resume(true) + resume(false)`, and a clause
+`resume(c, if perform Flip.flip() { c + 1 } else { c + 100 })`), the VM
+stops with `error[E1009]: resumed continuation holds a position below its
+boundary` at the second `resume`; natively the program gives the sum the
+eight paths should (`.verify/ki247/03` on `draft/ki247`).
+
+The state matters. Without one (`tick(resume) -> resume(perform Ask.ask())`)
+both backends print `22` for `counted(2)`. With a state, `resume(v, s)` on
+the VM is a `Continuation` with an `in_place_marker`, and `execute_resume`
+serves it by setting the handler's state, popping the clause's frame and,
+in tail position, leaving the resume boundaries (`leave_resume_boundaries`).
+Without a state `resume` is the identity closure, and the clause returns
+as any function does. Not yet known: whether leaving the boundaries is what
+drops the outer clause's `+ 1`, after the clause was re-entered at the
+outer prompt.
+
+Proposal 0205's "S2 as built" lists a related gap: on the VM a continuation
+that holds an in-place boundary frame keeps the evidence it was captured
+with.
+
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
 **Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
