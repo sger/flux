@@ -1,0 +1,33 @@
+// OCaml sandmark's rec_eff_evenodd: whether n is even and not odd, by
+// mutual recursion, with a handler installed around even's call to odd,
+// which nothing performs to. The handler keeps that call from being a
+// tail call, so the recursion is n / 2 handlers deep.
+import Flow.Env as Env
+import Flow.Array as Array
+
+// Never performed: what is measured is installing a handler at each call.
+effect E {
+    e : () -> Int
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let n = size(500000000)
+    print(even(n) && !odd(n))
+}

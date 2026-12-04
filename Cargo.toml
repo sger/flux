@@ -230,6 +230,34 @@ name = "handler_sieve_rust"
 path = "benchmarks/rust/handler_sieve.rs"
 
 [[bin]]
+name = "mstate_rust"
+path = "benchmarks/rust/mstate.rs"
+
+[[bin]]
+name = "rec_ack_rust"
+path = "benchmarks/rust/rec_ack.rs"
+
+[[bin]]
+name = "rec_fib_rust"
+path = "benchmarks/rust/rec_fib.rs"
+
+[[bin]]
+name = "rec_tak_rust"
+path = "benchmarks/rust/rec_tak.rs"
+
+[[bin]]
+name = "rec_motzkin_rust"
+path = "benchmarks/rust/rec_motzkin.rs"
+
+[[bin]]
+name = "rec_sudan_rust"
+path = "benchmarks/rust/rec_sudan.rs"
+
+[[bin]]
+name = "rec_evenodd_rust"
+path = "benchmarks/rust/rec_evenodd.rs"
+
+[[bin]]
 name = "nqueens_choice_rust"
 path = "benchmarks/rust/nqueens_choice.rs"
 

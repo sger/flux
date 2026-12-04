@@ -1,0 +1,48 @@
+// parity: vm, llvm
+// expect: success
+// bug: OCaml sandmark's rec_eff_sudan and its direct-style twin, computing
+//      S(2, 2, 2) three times, where both give 15569256417: a handler that
+//      nothing performs to is installed around the inner recursive call.
+// parity-expected-stdout-begin
+// 15569256417
+// 15569256417
+// parity-expected-stdout-end
+
+effect E {
+    e : () -> Int
+}
+
+fn sudan(n: Int, x: Int, y: Int) -> Int {
+    if n == 0 {
+        x + y
+    } else if y == 0 {
+        x
+    } else {
+        let inner = sudan(n, x, y - 1) handle E { e(resume) -> 0 }
+        sudan(n - 1, inner, inner + y)
+    }
+}
+
+fn repeat(k: Int, last: Int) -> Int {
+    if k == 0 { last } else { repeat(k - 1, sudan(2, 2, 2)) }
+}
+
+fn direct_sudan(n: Int, x: Int, y: Int) -> Int {
+    if n == 0 {
+        x + y
+    } else if y == 0 {
+        x
+    } else {
+        let inner = direct_sudan(n, x, y - 1)
+        direct_sudan(n - 1, inner, inner + y)
+    }
+}
+
+fn direct_repeat(k: Int, last: Int) -> Int {
+    if k == 0 { last } else { direct_repeat(k - 1, direct_sudan(2, 2, 2)) }
+}
+
+fn main() with IO {
+    print(repeat(3, 0))
+    print(direct_repeat(3, 0))
+}

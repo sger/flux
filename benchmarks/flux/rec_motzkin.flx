@@ -1,0 +1,44 @@
+// OCaml sandmark's rec_eff_motzkin: the nth Motzkin number by its
+// recurrence, M(n) = M(n - 1) + the sum over i of M(i) * M(n - 2 - i),
+// with a handler installed around each call to motz and around the sum,
+// which nothing performs to.
+import Flow.Env as Env
+import Flow.Array as Array
+
+// Never performed: what is measured is installing a handler at each call.
+effect E {
+    e : () -> Int
+}
+
+fn sum(f: (Int) -> Int, i: Int, stop: Int, acc: Int) -> Int {
+    if i > stop { acc } else { sum(f, i + 1, stop, acc + f(i)) }
+}
+
+fn motz(n: Int) -> Int {
+    if n <= 1 {
+        1
+    } else {
+        let limit = n - 2
+        let product = \(i: Int) -> {
+            let a = motz(i) handle E { e(resume) -> 0 }
+            let b = motz(limit - i) handle E { e(resume) -> 0 }
+            a * b
+        }
+        let first = motz(n - 1) handle E { e(resume) -> 0 }
+        let rest = sum(product, 0, limit, 0) handle E { e(resume) -> 0 }
+        first + rest
+    }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(motz(size(21)))
+}

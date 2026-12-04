@@ -144,6 +144,26 @@ pub const BENCHMARKS: &[Benchmark] = &[
     // The suite's 60000 takes about 12.5 s natively, past the full size's
     // 0.1-2 s: each number is tested by a handler per prime below it.
     effect_bench("handler_sieve", "Handler Sieve", "handler-sieve", true, "6000", "20000"),
+    // Koka's 10100 runs natively in milliseconds, and 300000 in about 0.06 s:
+    // natively 500000 still runs, and 600000 dies with SIGBUS.
+    effect_bench("mstate", "Monadic State", "mstate", true, "200000", "300000"),
+    // The sandmark pairs below install a handler at every call and never
+    // perform it. Each install copies the evidence vector, so its cost grows
+    // with the depth: natively ack(3, 8) takes about 13 s, and sandmark's
+    // ack(3, 11) is out of reach.
+    effect_bench("rec_ack", "Recursive Ackermann", "rec-ack", true, "6", "7"),
+    // Sandmark's 40: natively 34 already takes about 3.7 s.
+    effect_bench("rec_fib", "Recursive Fibonacci with Handlers", "rec-fib", true, "28", "31"),
+    // Sandmark's tak(40, 20, 11): natively tak(32, 20, 11) already takes about 9 s.
+    effect_bench("rec_tak", "Recursive Tak", "rec-tak", true, "25", "28"),
+    // Sandmark's 21: natively 20 already takes about 5.8 s.
+    effect_bench("rec_motzkin", "Recursive Motzkin", "rec-motzkin", true, "16", "18"),
+    // Sandmark's 10000000: natively 2000000 already takes about 11 s.
+    effect_bench("rec_sudan", "Recursive Sudan", "rec-sudan", true, "30000", "200000"),
+    // Sandmark's 500000000 is a depth that copying the evidence vector at each
+    // install can't reach: natively 10000 takes about 0.4 s, 20000 about 1.5 s,
+    // and 100000 more than 20 s.
+    effect_bench("rec_evenodd", "Recursive Even/Odd", "rec-evenodd", true, "10000", "20000"),
 ];
 
 /// A benchmark's name, or `core`, `extended`, `effects` or `all`.

@@ -1,0 +1,31 @@
+// rec_sudan without handlers: sandmark's rec_seq_sudan.
+import Flow.Env as Env
+import Flow.Array as Array
+
+fn sudan(n: Int, x: Int, y: Int) -> Int {
+    if n == 0 {
+        x + y
+    } else if y == 0 {
+        x
+    } else {
+        let inner = sudan(n, x, y - 1)
+        sudan(n - 1, inner, inner + y)
+    }
+}
+
+fn repeat(k: Int, last: Int) -> Int {
+    if k == 0 { last } else { repeat(k - 1, sudan(2, 2, 2)) }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(repeat(size(10000000), 0))
+}

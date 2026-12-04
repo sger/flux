@@ -1,0 +1,37 @@
+// parity: vm, llvm
+// expect: success
+// bug: OCaml sandmark's rec_eff_tak and its direct-style twin at
+//      tak(24, 20, 11), where both give 12: a handler that nothing performs
+//      to is installed around each inner call.
+// parity-expected-stdout-begin
+// 12
+// 12
+// parity-expected-stdout-end
+
+effect E {
+    e : () -> Int
+}
+
+fn tak(x: Int, y: Int, z: Int) -> Int {
+    if y < x {
+        let a = tak(x - 1, y, z) handle E { e(resume) -> 0 }
+        let b = tak(y - 1, z, x) handle E { e(resume) -> 0 }
+        let c = tak(z - 1, x, y) handle E { e(resume) -> 0 }
+        tak(a, b, c)
+    } else {
+        z
+    }
+}
+
+fn direct_tak(x: Int, y: Int, z: Int) -> Int {
+    if y < x {
+        direct_tak(direct_tak(x - 1, y, z), direct_tak(y - 1, z, x), direct_tak(z - 1, x, y))
+    } else {
+        z
+    }
+}
+
+fn main() with IO {
+    print(tak(24, 20, 11))
+    print(direct_tak(24, 20, 11))
+}
