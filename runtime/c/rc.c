@@ -201,6 +201,9 @@ static atomic_flag      live_lock  = ATOMIC_FLAG_INIT;
  * In-place reuse goes through neither, so a reused cell counts once. */
 static size_t           heap_allocs = 0;
 static size_t           heap_frees  = 0;
+/* The payload bytes of every block allocated, so a test can see what an
+ * operation allocates grow with its input (KI-246). */
+static size_t           heap_bytes  = 0;
 
 static void live_lock_acquire(void) {
     while (atomic_flag_test_and_set_explicit(&live_lock, memory_order_acquire)) {
@@ -223,6 +226,7 @@ static void live_link(FluxDebugPrefix *prefix) {
     live_last = prefix;
     live_count++;
     heap_allocs++;
+    heap_bytes += prefix->size;
     live_lock_release();
 }
 
@@ -315,9 +319,9 @@ void flux_debug_heap_report_stats(void) {
     const char *wanted = getenv("FLUX_HEAP_STATS");
     if (!wanted || !*wanted || strcmp(wanted, "0") == 0) return;
     live_lock_acquire();
-    size_t allocs = heap_allocs, frees = heap_frees, live = live_count;
+    size_t allocs = heap_allocs, frees = heap_frees, live = live_count, bytes = heap_bytes;
     live_lock_release();
-    fprintf(stderr, "heap: allocs=%zu frees=%zu live=%zu\n", allocs, frees, live);
+    fprintf(stderr, "heap: allocs=%zu frees=%zu live=%zu bytes=%zu\n", allocs, frees, live, bytes);
     fflush(stderr);
 }
 

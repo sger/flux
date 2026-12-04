@@ -1,0 +1,40 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-246. Handlers nested deep share the evidence of the handlers
+//      outside them. Lines: an abort from 2000 handles deep, whose clause
+//      never resumes, so the whole chain is freed at once (7); sandmark's
+//      rec_eff_evenodd at 2000, a handle around every call to `odd` (true).
+// parity-expected-stdout-begin
+// 7
+// true
+// parity-expected-stdout-end
+
+effect Abort {
+    abort : () -> Int
+}
+
+effect E {
+    e : () -> Int
+}
+
+fn deep(n: Int) -> Int with Abort {
+    if n == 0 {
+        perform Abort.abort()
+    } else {
+        let r = deep(n - 1) handle E { e(resume) -> 0 }
+        r + 1
+    }
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn main() with IO {
+    print(deep(2000) handle Abort { abort(resume) -> 7 })
+    print(even(2000))
+}
