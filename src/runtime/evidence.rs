@@ -1,28 +1,27 @@
-//! Evidence vector mirroring the C runtime's `EvvArray` (Proposal 0162 Phase 3).
+//! The evidence: the handlers installed around the running code, newest
+//! first (Proposal 0162 Phase 3), the VM mirror of the C runtime's evidence
+//! list in `runtime/c/effects.c`.
 //!
-//! The evidence vector tracks installed handlers so `perform` can locate the
-//! correct target without walking a separate handler stack. Each entry bundles
-//! an effect tag, a fresh marker, the operation-clause closures, and the
-//! parent-vector pointer that must be restored when the handler unwinds.
+//! The evidence lets `perform` find its handler without walking a separate
+//! handler stack. Each entry bundles an effect tag, a fresh marker, the
+//! operation clauses, and the evidence it was installed over, which is the
+//! rest of the list. Lookup walks from the newest entry, so the most recently
+//! installed handler wins, as the C runtime's `evv_lookup` does.
 //!
-//! This is the VM-side mirror of `runtime/c/effects.c`'s `EvvArray`. The shape
-//! matches the C layout entry-for-entry so both backends dispatch through the
-//! same algorithm, but entries are stored using VM-native `Value` types rather
-//! than NaN-boxed `i64`s.
-//!
-//! Entries are appended (not sorted); lookup scans from the end so the most
-//! recently installed handler wins — matching the C runtime's `evv_lookup`.
+//! @KI-246: an install adds one entry and shares the rest. The evidence was a
+//! vector, and each install copied every entry outside it, so nested installs
+//! took time and memory in the square of their depth. Entries are never
+//! changed once built, so lists share their tails.
 
 use std::rc::Rc;
 
 use crate::runtime::handler_arm::HandlerArm;
 use crate::syntax::Identifier;
 
-/// One evidence entry — the VM mirror of `EvvArray`'s 4-word entry.
+/// One evidence entry, the VM mirror of the C runtime's.
 ///
-/// Field order matches the C runtime (`EVV_HTAG_OFF`, `EVV_MARKER_OFF`,
-/// `EVV_HANDLER_OFF`, `EVV_PARENT_OFF`). The C layout uses tagged `i64`s;
-/// here we use VM-native representations since the VM doesn't NaN-box.
+/// The C entry stores tagged `i64`s; here the fields are VM-native values,
+/// since the VM doesn't NaN-box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evidence {
     /// Effect identifier (mirrors C `htag`).
@@ -34,19 +33,16 @@ pub struct Evidence {
     /// single clause closure; the VM keeps the per-op arm list because the VM
     /// dispatches by op name).
     pub arms: Rc<Vec<HandlerArm>>,
-    /// Parent evidence vector (what to restore on unwind). `None` when this
-    /// was installed into the empty root vector. Mirrors C `parent_evv`.
-    pub parent: Option<EvidenceVector>,
+    /// The evidence this entry was installed over: the rest of the list.
+    /// Mirrors C `parent_evv`.
+    pub parent: EvidenceVector,
 }
 
-/// Evidence vector — the VM mirror of `evv_box(EvvArray *)`.
-///
-/// Stored as `Rc<Vec<Evidence>>` so installation produces a fresh vector
-/// without mutating the parent (the C runtime `memcpy`s the old entries).
-/// Cloning an `EvidenceVector` is cheap (single `Rc` bump).
-#[derive(Debug, Clone, PartialEq, Default)]
+/// The evidence a piece of code runs under: its newest entry, or none.
+/// Cloning it is a single `Rc` bump.
+#[derive(Debug, Clone, Default)]
 pub struct EvidenceVector {
-    entries: Rc<Vec<Evidence>>,
+    newest: Option<Rc<Evidence>>,
 }
 
 impl EvidenceVector {
@@ -54,56 +50,76 @@ impl EvidenceVector {
         Self::default()
     }
 
+    /// How many handlers are installed: a walk of the list.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.iter().count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.newest.is_none()
     }
 
-    /// Append a new entry, returning a fresh vector. Mirrors C `flux_evv_insert`:
-    /// copies existing entries and appends the new one at the end.
+    /// This evidence with an entry added in front. Mirrors C
+    /// `flux_evv_insert`: one allocation, whatever is installed outside it.
     pub fn insert(
         &self,
         effect: Identifier,
         marker: u32,
         arms: Rc<Vec<HandlerArm>>,
     ) -> EvidenceVector {
-        let parent = if self.is_empty() { None } else { Some(self.clone()) };
-        let mut new_entries = Vec::with_capacity(self.entries.len() + 1);
-        new_entries.extend_from_slice(&self.entries);
-        new_entries.push(Evidence { effect, marker, arms, parent });
-        EvidenceVector { entries: Rc::new(new_entries) }
+        let entry = Evidence { effect, marker, arms, parent: self.clone() };
+        EvidenceVector { newest: Some(Rc::new(entry)) }
     }
 
-    /// Find the most recently installed evidence entry for `effect`, scanning
-    /// from the end. Returns the entry index or `None` if absent.
-    ///
-    /// Mirrors C `evv_lookup`.
-    pub fn lookup(&self, effect: Identifier) -> Option<usize> {
-        self.entries.iter().rposition(|entry| entry.effect == effect)
+    /// The most recently installed entry for `effect`. Mirrors C
+    /// `evv_lookup`.
+    pub fn lookup(&self, effect: Identifier) -> Option<&Evidence> {
+        self.iter().find(|entry| entry.effect == effect)
     }
 
-    pub fn get(&self, index: usize) -> Option<&Evidence> {
-        self.entries.get(index)
-    }
-
-    /// Whether both are the one vector, not just equal ones: installing
-    /// builds a fresh vector, so the same one means the same installation.
+    /// Whether both are the one evidence, not just equal ones: installing
+    /// builds a fresh entry, so the same one means the same installation.
     pub fn is_same(&self, other: &EvidenceVector) -> bool {
-        Rc::ptr_eq(&self.entries, &other.entries)
+        match (&self.newest, &other.newest) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
-    /// Read access to the raw entry slice.
-    pub fn entries(&self) -> &[Evidence] {
-        &self.entries
+    /// The entries, newest first.
+    pub fn iter(&self) -> impl Iterator<Item = &Evidence> {
+        std::iter::successors(self.newest.as_deref(), |entry| entry.parent.newest.as_deref())
     }
+}
 
-    /// Construct an `EvidenceVector` from a pre-built entry list.
-    /// Used by the Arc-promote/demote path when crossing worker boundaries.
-    pub fn from_entries(entries: Vec<Evidence>) -> Self {
-        EvidenceVector { entries: Rc::new(entries) }
+/// Entry by entry, in a loop rather than through each entry's parent, so
+/// comparing long lists takes no stack per entry.
+impl PartialEq for EvidenceVector {
+    fn eq(&self, other: &Self) -> bool {
+        let (mut ours, mut theirs) = (self.iter(), other.iter());
+        loop {
+            match (ours.next(), theirs.next()) {
+                (None, None) => return true,
+                (Some(a), Some(b))
+                    if a.effect == b.effect && a.marker == b.marker && a.arms == b.arms => {}
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// Frees the entries no other evidence shares in a loop, so a long list
+/// freed at once takes no stack per entry.
+impl Drop for EvidenceVector {
+    fn drop(&mut self) {
+        let mut next = self.newest.take();
+        while let Some(entry) = next {
+            match Rc::try_unwrap(entry) {
+                Ok(mut entry) => next = entry.parent.newest.take(),
+                Err(_) => break,
+            }
+        }
     }
 }
 
@@ -138,10 +154,8 @@ mod tests {
         let evv = evv.insert(console, 3, arms.clone());
 
         assert_eq!(evv.len(), 3);
-        let idx = evv.lookup(console).expect("console installed");
-        assert_eq!(evv.get(idx).unwrap().marker, 3, "most recent wins");
-        let idx = evv.lookup(clock).expect("clock installed");
-        assert_eq!(evv.get(idx).unwrap().marker, 2);
+        assert_eq!(evv.lookup(console).expect("console installed").marker, 3, "most recent wins");
+        assert_eq!(evv.lookup(clock).expect("clock installed").marker, 2);
     }
 
     /// An install reaches the handlers outside it through its parent, not a
@@ -159,6 +173,22 @@ mod tests {
             installed.push(above);
         }
         assert_eq!(Rc::strong_count(&outer_arms), 2, "the test's own and the one install's");
+    }
+
+    /// A long list freed at once goes in a loop: freed through each entry's
+    /// parent, it would take a stack frame per entry and overflow.
+    #[test]
+    fn a_long_list_frees_in_a_loop_ki246() {
+        let mut interner = Interner::new();
+        let effect = effect_id(&mut interner, "E");
+        let arms = Rc::new(Vec::new());
+        let mut evv = EvidenceVector::new();
+        for marker in 0..1_000_000 {
+            evv = evv.insert(effect, marker, arms.clone());
+        }
+        assert_eq!(evv, evv.clone(), "compared in a loop too");
+        drop(evv);
+        assert_eq!(Rc::strong_count(&arms), 1);
     }
 
     #[test]

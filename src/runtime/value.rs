@@ -899,7 +899,25 @@ pub struct ArcEvidence {
     pub effect: crate::syntax::Identifier,
     pub marker: u32,
     pub arms: Arc<Vec<ArcHandlerArm>>,
-    pub parent: Option<Arc<Vec<ArcEvidence>>>,
+    pub parent: ArcEvidenceList,
+}
+
+/// Arc-based evidence, its newest entry first — mirrors
+/// [`crate::runtime::evidence::EvidenceVector`].
+pub type ArcEvidenceList = Option<Arc<ArcEvidence>>;
+
+/// Frees the entries no other evidence shares in a loop, as
+/// `EvidenceVector`'s `Drop` does (KI-246).
+impl Drop for ArcEvidence {
+    fn drop(&mut self) {
+        let mut next = self.parent.take();
+        while let Some(entry) = next {
+            match Arc::try_unwrap(entry) {
+                Ok(mut entry) => next = entry.parent.take(),
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 /// Arc-based handler frame — mirrors [`crate::runtime::handler_frame::HandlerFrame`].
@@ -908,7 +926,7 @@ pub struct ArcHandlerFrame {
     pub effect: crate::syntax::Identifier,
     pub arms: Arc<Vec<ArcHandlerArm>>,
     pub marker: u32,
-    pub saved_evv: Arc<Vec<ArcEvidence>>,
+    pub saved_evv: ArcEvidenceList,
     pub state: Option<ArcValue>,
     pub entry_frame_index: usize,
     pub entry_sp: usize,
@@ -1010,27 +1028,24 @@ fn promote_handler_arm(
     Ok(ArcHandlerArm { op: arm.op, closure: Arc::new(promote_closure(&arm.closure)?) })
 }
 
+// @KI-246: the list is rebuilt from its oldest entry, each entry once. Each
+// entry of the old vectors promoted its parent vector again, 2^n − 1 entries
+// for a vector of n.
 fn promote_evv_entries(
     evv: &crate::runtime::evidence::EvidenceVector,
-) -> Result<Arc<Vec<ArcEvidence>>, String> {
-    let entries: Result<Vec<ArcEvidence>, String> = evv
-        .entries()
-        .iter()
-        .map(|e| {
-            Ok::<ArcEvidence, String>(ArcEvidence {
-                effect: e.effect,
-                marker: e.marker,
-                arms: Arc::new(
-                    e.arms.iter().map(promote_handler_arm).collect::<Result<Vec<_>, _>>()?,
-                ),
-                parent: match &e.parent {
-                    Some(parent_evv) => Some(promote_evv_entries(parent_evv)?),
-                    None => None,
-                },
-            })
-        })
-        .collect();
-    Ok(Arc::new(entries?))
+) -> Result<ArcEvidenceList, String> {
+    let entries: Vec<_> = evv.iter().collect();
+    let mut list = None;
+    for e in entries.into_iter().rev() {
+        let arms = e.arms.iter().map(promote_handler_arm).collect::<Result<Vec<_>, _>>()?;
+        list = Some(Arc::new(ArcEvidence {
+            effect: e.effect,
+            marker: e.marker,
+            arms: Arc::new(arms),
+            parent: list,
+        }));
+    }
+    Ok(list)
 }
 
 fn promote_handler_frame(
@@ -1165,21 +1180,12 @@ fn demote_handler_arm(arm: ArcHandlerArm) -> crate::runtime::handler_arm::Handle
     HandlerArm { op: arm.op, closure: Rc::new(demote_closure((*arm.closure).clone())) }
 }
 
-fn demote_evv_entries(entries: &[ArcEvidence]) -> crate::runtime::evidence::EvidenceVector {
-    use crate::runtime::evidence::{Evidence, EvidenceVector};
-    // Rebuild the EvidenceVector by constructing entries bottom-up.
-    // Since EvidenceVector::insert builds from parent → child, we reconstruct
-    // each entry independently. For cross-worker boundaries this is acceptable
-    // (demote is only called at fiber hand-off, not on a hot path).
-    let reconstructed: Vec<Evidence> = entries
-        .iter()
-        .map(|e| {
-            let arms: Vec<_> = e.arms.iter().cloned().map(demote_handler_arm).collect();
-            let parent_evv = e.parent.as_deref().map(|v| demote_evv_entries(v));
-            Evidence { effect: e.effect, marker: e.marker, arms: Rc::new(arms), parent: parent_evv }
-        })
-        .collect();
-    EvidenceVector::from_entries(reconstructed)
+fn demote_evv_entries(list: &ArcEvidenceList) -> crate::runtime::evidence::EvidenceVector {
+    let entries: Vec<_> = std::iter::successors(list.as_deref(), |e| e.parent.as_deref()).collect();
+    entries.into_iter().rev().fold(crate::runtime::evidence::EvidenceVector::new(), |evv, e| {
+        let arms: Vec<_> = e.arms.iter().cloned().map(demote_handler_arm).collect();
+        evv.insert(e.effect, e.marker, Rc::new(arms))
+    })
 }
 
 fn demote_handler_frame(hf: ArcHandlerFrame) -> crate::runtime::handler_frame::HandlerFrame {
@@ -1248,7 +1254,7 @@ pub struct ArcYieldState {
 /// `Send` mirror of [`EffectContext`].
 pub struct ArcEffectContext {
     pub yield_state: ArcYieldState,
-    pub evidence: Arc<Vec<ArcEvidence>>,
+    pub evidence: ArcEvidenceList,
     pub continuation: Option<ContinuationToken>,
     pub cancel_scope: CancelScope,
     pub home_worker: WorkerId,

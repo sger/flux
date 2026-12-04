@@ -1092,11 +1092,10 @@ def _command_thread(debugger, args, result):
 
 # ── Handlers (0188 S7) ──────────────────────────────────────────────────
 #
-# The runtime keeps the active handlers in the thread's evidence vector,
-# `flux_thread_ctx.current_evv` (effects.c): a count, then six words per
-# handler, oldest first.
+# The runtime keeps the active handlers in the thread's evidence,
+# `flux_thread_ctx.current_evv` (effects.c): its newest entry, six words, the
+# clause at +16, the parent entry at +24 and the state at +32.
 
-EVV_ENTRY_WORDS = 6
 # The effects the compiler handles around `main`: internals, as in
 # `flux debug`.
 DEFAULT_HANDLED = {
@@ -1126,15 +1125,14 @@ def handlers(thread):
     memory = Memory(process)
     ctors = Constructors.of(target)
     frame = thread.GetFrameAtIndex(0)
-    word = _current_evidence(frame)
-    if not word or Value(memory, ctors, word).object_kind() != OBJ_EVIDENCE:
-        return []
-    count = memory.i32(word) or 0
+    # The evidence is a list (KI-246): each entry's parent, at +24, is the
+    # entry installed before it, so the walk goes innermost first.
+    entry = _current_evidence(frame)
     found = []
-    for index in range(min(count, 1024)):
-        base = word + 8 + 8 * EVV_ENTRY_WORDS * index
-        clause = memory.word(base + 16)
-        state = memory.word(base + 32)
+    while (entry and len(found) < 1024
+           and Value(memory, ctors, entry).object_kind() == OBJ_EVIDENCE):
+        clause = memory.word(entry + 16)
+        state = memory.word(entry + 32)
         if (state and not state & 1 and state % 8 == 0 and MIN_PTR <= state < MAX_PTR
                 and memory.u8(state - 3) == OBJ_CELL):
             state = memory.word(state)
@@ -1143,7 +1141,7 @@ def handlers(thread):
         arm = function.GetName() if function is not None else ""
         effect = arm[len("<handler "):-1].rsplit(".", 1)[0] if _is_arm(arm) else "<effect>"
         found.append((effect, arm, Value(memory, ctors, state) if state else None))
-    found.reverse()
+        entry = memory.word(entry + 24)
     # In a handler's arm, the handlers inside it are suspended with the
     # frames that performed: the arm runs under its own handler and those
     # outside it. An arm that runs in place (proposal 0205) suspends nothing,
