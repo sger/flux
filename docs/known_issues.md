@@ -68,6 +68,62 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-246 — Installing a handler copies the whole evidence vector, so recursion that installs one per call is quadratic in its depth
+
+**Severity:** Medium (a limitation: sandmark's `rec_eff_` sizes are out of reach) · **Area:** evidence vectors, both backends (`flux_evv_insert` in `runtime/c/effects.c`, `EvidenceVector::insert` in `src/runtime/evidence.rs`) · **Verified:** 2026-12-04 (d45ad0b6) · **From:** adding OCaml sandmark's `rec_eff_` programs to the effects suite
+
+```flux
+effect E {
+    e : () -> Int
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn main() with IO {
+    print(even(20000))
+}
+```
+
+Nothing performs `E`; the handler is only installed, once per call to
+`odd`, each inside the last. Natively, built with `-O`, `even(10000)` takes
+about 0.4 s, `even(20000)` about 1.5 s, and `even(100000)` more than 20 s.
+`benchmarks/flux/rec_ack.flx` shows the same: `ack(3, 7)` takes about 1.2 s
+natively, `ack(3, 8)` about 13 s and `ack(3, 9)` about 120 s, where the
+direct-style twin takes milliseconds.
+
+`flux_evv_insert` allocates a vector one entry longer than the one it
+extends, copies every entry into it and dups each entry's owned fields, and
+freeing the vector when the handle returns drops them again. So the `k`th
+nested install costs time in `k`, and `n` nested installs cost time in
+`n²`. A sample of `rec_evenodd` natively spends about 73% of its time in
+`flux_drop` and 13% in `flux_evv_insert`. `EvidenceVector::insert` copies
+the entries the same way on the VM, each copy a `Vec` of `Rc`s, and there
+the copies cost memory more than time.
+
+Memory grows the same way, since each vector stays live until the handle
+it was installed for returns. With `cargo xtask bench rec_evenodd` at
+10,000, the native program peaks at 623 MiB and takes 350 ms, against
+2.1 MiB and 1.3 ms for its direct-style twin. The VM peaks at 341 MiB and
+takes 180 ms, against 19 MiB and 90 ms. At the suite's full size, 20,000,
+the native program peaks at 2.3 GiB.
+
+Shallow recursion pays for its copies too. At the full sizes `rec_fib`
+(`fib(31)`, at most 31 handlers deep) takes 808 ms natively against 5.2 ms
+for its twin, and `rec_tak` 1.46 s against 6.9 ms.
+
+OCaml 5's port, which installs a real handler at each call, as sandmark's
+`rec_eff_evenodd` does, takes 2.4 ms and 6.2 MiB at 10,000 in the same run,
+and its `rec_fib` and `rec_tak` ports take 35 ms and 64 ms at the full sizes.
+
+The suite runs `rec_evenodd` and `rec_ack` at sizes far below sandmark's
+(`xtask/src/bench/table.rs`).
+
 ### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler
 
 **Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
@@ -823,6 +879,11 @@ although inference knows its type, and the return check then sees no contract.
 Not confirmed in the code.
 
 Calling the result straight away, `curried(1)(2)`, is KI-183 natively.
+
+2026-12-04 (d45ad0b6): the example stops with E1004 only with `--no-cache`.
+A default run prints `3`, even the first one, which writes the cache. Koka's
+`mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
+annotates the parameter (`benchmarks/flux/mstate.flx`).
 
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
