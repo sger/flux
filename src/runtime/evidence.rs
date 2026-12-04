@@ -144,6 +144,23 @@ mod tests {
         assert_eq!(evv.get(idx).unwrap().marker, 2);
     }
 
+    /// An install reaches the handlers outside it through its parent, not a
+    /// copy of them, so the outermost handler's arms are held once however
+    /// many installs sit above it.
+    #[test]
+    fn an_install_shares_the_handlers_outside_it_ki246() {
+        let mut interner = Interner::new();
+        let effect = effect_id(&mut interner, "E");
+        let outer_arms = Rc::new(Vec::new());
+        let inner_arms = Rc::new(Vec::new());
+        let mut installed = vec![EvidenceVector::new().insert(effect, 1, outer_arms.clone())];
+        for marker in 2..=101 {
+            let above = installed.last().unwrap().insert(effect, marker, inner_arms.clone());
+            installed.push(above);
+        }
+        assert_eq!(Rc::strong_count(&outer_arms), 2, "the test's own and the one install's");
+    }
+
     #[test]
     fn fresh_marker_monotonic() {
         let mut counter = 0u32;
