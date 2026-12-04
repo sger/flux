@@ -2959,6 +2959,77 @@ fn maybe_logged(stop: Bool) -> Int with Log {
     assert_eq!(kinds("maybe_logged"), [HandleKind::LastAct]);
 }
 
+/// The functions a LIR dump of `src` gives the clauses of the handles in
+/// the functions `names`, each from its header on.
+fn clause_functions_in_lir(src: &str, names: &[&str]) -> Vec<String> {
+    let lexer = Lexer::new(src);
+    let mut parser = Parser::new(lexer);
+    let program = parser.parse_program();
+    assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
+    let interner = parser.take_interner();
+    let mut compiler = Compiler::new_with_interner("<test>", interner);
+    let dump = compiler.dump_lir(&program, false).expect("the program lowers to LIR");
+    let prefixes: Vec<String> = names.iter().map(|name| format!("fn {name}_handler_")).collect();
+    dump.split("\nfn ")
+        .map(|f| format!("fn {}", f.trim_start_matches("fn ")))
+        .filter(|f| prefixes.iter().any(|prefix| f.starts_with(prefix)))
+        .collect()
+}
+
+/// A clause that runs in place gives back the value it resumes with, and
+/// writes the state it resumes with, without calling the `resume` it is
+/// passed, its first parameter: calling it went through three generic
+/// closure calls natively (KI-247).
+#[test]
+fn an_in_place_clause_calls_no_resume_ki247() {
+    let clauses = clause_functions_in_lir(
+        r#"
+effect State {
+    get : () -> Int
+    set : (Int) -> ()
+}
+
+fn countdown() -> Int with State {
+    let i = perform State.get()
+    if i == 0 { i } else {
+        perform State.set(i - 1)
+        countdown()
+    }
+}
+
+fn run(n: Int) -> Int {
+    countdown() handle State(n) {
+        get(resume, s) -> resume(s, s),
+        set(resume, x, s) -> resume((), x)
+    }
+}
+
+fn ask_twice() -> Int with State {
+    perform State.get() + perform State.get()
+}
+
+fn twice() -> Int {
+    ask_twice() handle State {
+        get(resume) -> resume(21),
+        set(resume, x) -> resume(())
+    }
+}
+
+fn main() {
+    run(3) + twice()
+}
+"#,
+        &["run", "twice"],
+    );
+    assert_eq!(clauses.len(), 4, "the four clauses of `run` and `twice`: {clauses:#?}");
+    for clause in &clauses {
+        assert!(
+            !clause.contains("call %0(") && !clause.contains("tailcall %0("),
+            "an in-place clause calls its `resume`:\n{clause}"
+        );
+    }
+}
+
 /// The evidence pass calls a clause directly at a perform written in its
 /// handle's body only when the clause reads no evidence: a direct call runs
 /// it under the perform's handlers. A clause that performs keeps the

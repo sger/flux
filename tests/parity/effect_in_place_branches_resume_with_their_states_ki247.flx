@@ -1,0 +1,31 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-247. A clause that runs in place gives back the value it resumes
+//      with and writes the state it resumes with, on each of its paths: two
+//      branches of an `if`, and two arms of a `match` in one of them. The
+//      values the loop reads sum to 99.
+// parity-expected-stdout-begin
+// 99
+// parity-expected-stdout-end
+
+effect Acc {
+    add : (Int) -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Acc {
+    if n == 0 { acc } else { loop(n - 1, acc + perform Acc.add(n)) }
+}
+
+fn main() with IO {
+    let r = loop(10, 0) handle Acc(0) {
+        add(resume, x, s) -> if x % 2 == 0 {
+            resume(s, s + x)
+        } else {
+            match x % 3 {
+                0 -> resume(s * 2, s - x),
+                _ -> resume(0, s),
+            }
+        }
+    }
+    print(r)
+}
