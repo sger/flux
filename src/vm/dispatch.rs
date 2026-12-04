@@ -1368,10 +1368,7 @@ impl VM {
                 perform_args.reverse();
 
                 // Find matching evidence entry (most recent wins).
-                let evv_index = self.context.evidence.lookup(effect).ok_or_else(|| {
-                    format!("unhandled effect: {} (no matching handle block)", effect_name)
-                })?;
-                let evidence = self.context.evidence.get(evv_index).cloned().ok_or_else(|| {
+                let evidence = self.context.evidence.lookup(effect).cloned().ok_or_else(|| {
                     format!("unhandled effect: {} (no matching handle block)", effect_name)
                 })?;
                 let handler_pos = self

@@ -73,7 +73,7 @@ typedef struct FluxEffectContext {
     int32_t  conts_count;
     int64_t  yield_evv;            /* current_evv at yield time (slice 5-tr-fix) */
     /* Evidence vector. */
-    int64_t  current_evv;          /* tagged ptr to EvvArray (0 = empty/FLUX_NONE) */
+    int64_t  current_evv;          /* tagged ptr to the newest evidence entry (0 = empty) */
     int32_t  marker_counter;
     /* Legacy direct-perform short-circuit detector. */
     int32_t  resume_called;
@@ -236,20 +236,25 @@ void flux_effect_context_release(void *snapshot_raw) {
 /* ── Evidence vector ───────────────────────────────────────────────── */
 
 /*
- * Evidence vector: a heap-allocated array of evidence entries.
- * Each entry is EVV_ENTRY_WORDS pointer-tagged words:
+ * Evidence: a list of entries, newest first. An evidence value points at its
+ * newest entry, or is 0 when empty. Each entry is a FLUX_OBJ_EVIDENCE object
+ * of EVV_ENTRY_WORDS pointer-tagged words:
  *   [0] htag       — effect tag (tagged int)
  *   [1] marker     — handler instance id (tagged int)
  *   [2] handler    — handler clause closure (tagged pointer)
  *   [3] parent_evv — the evidence the handle runs in: where it was
- *                    installed, or where a resume entered it again
+ *                    installed, or where a resume entered it again. It is
+ *                    also the rest of the list.
  *   [4] state      — a cell holding a parameterized handler's state, or 0
  *                    when absent
  *   [5] kind       — where its clauses run (EVV_KIND_*)
  *
- * Entries are appended, so the entries up to a handle's are the evidence
- * its body runs under. The vector is an EvvArray (obj_tag
- * FLUX_OBJ_EVIDENCE).
+ * So the entries from a handle's down are the evidence its body runs under.
+ *
+ * @KI-246: an install adds one entry and shares the rest. The evidence was an
+ * array, and each install copied every entry outside it, so nested installs
+ * took time and memory in the square of their depth. Entries are never
+ * written once built, so lists share their tails.
  */
 
 #define EVV_ENTRY_WORDS  6
@@ -272,32 +277,24 @@ void flux_effect_context_release(void *snapshot_raw) {
 #define RESUME_DELIMITS   1 /* under the captured evidence, in a new prompt */
 #define RESUME_FLAT_UNDER 2 /* under the captured evidence, in no prompt */
 
-/* Layout: { int32_t count; int64_t entries[]; } where entries are packed. */
-typedef struct {
-    int32_t count;  /* number of evidence entries */
-    int64_t data[]; /* count * EVV_ENTRY_WORDS words */
-} EvvArray;
-
 /* ── Helpers ───────────────────────────────────────────────────────── */
 
-static EvvArray *evv_unbox(int64_t evv) {
+/* The newest entry of `evv`, or NULL when it is empty. */
+static int64_t *evv_entry(int64_t evv) {
     if (evv == 0 || !flux_is_ptr(evv)) return NULL;
-    return (EvvArray *)flux_untag_ptr(evv);
+    return (int64_t *)flux_untag_ptr(evv);
 }
 
-static int64_t evv_box(EvvArray *arr) {
-    if (!arr) return 0;
-    return flux_tag_ptr(arr);
+/* The entry after `entry`, the newest of the evidence it was installed over. */
+static int64_t *evv_next(const int64_t *entry) {
+    return evv_entry(entry[EVV_PARENT_OFF]);
 }
 
-static EvvArray *evv_alloc(int32_t count) {
-    uint32_t size = (uint32_t)(sizeof(int32_t) + (size_t)count * EVV_ENTRY_WORDS * sizeof(int64_t));
-    /* Use scan_fsize=0: evidence entries have a custom scanner in rc.c
-     * because the payload starts with a 32-bit count and each packed entry
-     * mixes tagged ints with owned heap references. */
-    EvvArray *arr = (EvvArray *)flux_gc_alloc_header(size, 0, FLUX_OBJ_EVIDENCE);
-    arr->count = count;
-    return arr;
+/* An entry for the caller to fill. scan_fsize=0: rc.c's scanner releases the
+ * handler, parent and state, and not the tagged ints beside them. */
+static int64_t *evv_entry_alloc(void) {
+    return (int64_t *)flux_gc_alloc_header(EVV_ENTRY_WORDS * sizeof(int64_t), 0,
+                                           FLUX_OBJ_EVIDENCE);
 }
 
 /* @KI-236: a parameterized handler's state is one cell per handle. The
@@ -377,72 +374,39 @@ int64_t flux_fresh_marker(void) {
 }
 
 /*
- * Insert an evidence entry into the evidence vector.
- * Returns a new evidence vector with the entry added.
- * Entries are appended (not sorted) for simplicity — linear lookup by htag.
+ * `evv` with an entry added in front: the evidence a handle's body runs
+ * under. @KI-246: one allocation, whatever is installed outside it.
  */
 int64_t flux_evv_insert(int64_t evv, int64_t htag, int64_t marker, int64_t handler, int64_t state,
                         int64_t tail_resumptive) {
-    EvvArray *old = evv_unbox(evv);
-    int32_t old_count = old ? old->count : 0;
-    int32_t new_count = old_count + 1;
-
-    EvvArray *arr = evv_alloc(new_count);
-
-    /* Copy existing entries. */
-    if (old && old_count > 0) {
-        memcpy(arr->data, old->data,
-               (size_t)old_count * EVV_ENTRY_WORDS * sizeof(int64_t));
-        for (int32_t i = 0; i < old_count; i++) {
-            evv_dup_owned_fields(&arr->data[i * EVV_ENTRY_WORDS]);
-        }
-    }
-
-    /* Append new entry at the end (most recent = highest priority). */
-    int64_t *entry = &arr->data[old_count * EVV_ENTRY_WORDS];
+    int64_t *entry = evv_entry_alloc();
     entry[EVV_HTAG_OFF]    = htag;
     entry[EVV_MARKER_OFF]  = marker;
     entry[EVV_HANDLER_OFF] = handler;
-    entry[EVV_PARENT_OFF]  = evv;  /* save parent evv for restoration */
+    entry[EVV_PARENT_OFF]  = evv;
     entry[EVV_STATE_OFF]   = state ? state_cell_new(state) : 0;
     entry[EVV_TAIL_OFF]    = tail_resumptive;
     /* The handle gives the clause and the state; the parent stays the
      * caller's, so the entry takes a reference of its own. */
     flux_dup(evv);
-
-    return evv_box(arr);
+    return flux_tag_ptr(entry);
 }
 
-/*
- * Look up evidence by effect tag (htag).
- * Searches from the end (most recently installed handler first).
- * Returns the entry index or -1 if not found.
- */
-static int evv_lookup(EvvArray *arr, int64_t htag) {
-    if (!arr) return -1;
-    for (int i = arr->count - 1; i >= 0; i--) {
-        if (arr->data[i * EVV_ENTRY_WORDS + EVV_HTAG_OFF] == htag) {
-            return i;
-        }
+/* The newest entry of `evv` for effect tag `htag`, or NULL. */
+static int64_t *evv_lookup(int64_t evv, int64_t htag) {
+    for (int64_t *entry = evv_entry(evv); entry; entry = evv_next(entry)) {
+        if (entry[EVV_HTAG_OFF] == htag) return entry;
     }
-    return -1;
+    return NULL;
 }
 
-/*
- * Look up evidence by marker (raw, not tagged). Used by the prompt loop in
- * `flux_yield_prompt` to handle foreign-marker yields whose inner prompt has
- * already unwound (slice 5-tr-nested).
- */
-static int evv_lookup_by_marker(EvvArray *arr, int32_t marker) {
-    if (!arr) return -1;
-    for (int i = arr->count - 1; i >= 0; i--) {
-        int64_t entry_marker =
-            arr->data[i * EVV_ENTRY_WORDS + EVV_MARKER_OFF];
-        if ((int32_t)flux_untag_int(entry_marker) == marker) {
-            return i;
-        }
+/* The entry of `evv` for the handle with `marker` (raw, not tagged), or
+ * NULL. */
+static int64_t *evv_lookup_by_marker(int64_t evv, int32_t marker) {
+    for (int64_t *entry = evv_entry(evv); entry; entry = evv_next(entry)) {
+        if ((int32_t)flux_untag_int(entry[EVV_MARKER_OFF]) == marker) return entry;
     }
-    return -1;
+    return NULL;
 }
 
 /* @KI-238: `evv` with a copy of `entry` added, whose parent is `evv`: a
@@ -450,20 +414,12 @@ static int evv_lookup_by_marker(EvvArray *arr, int32_t marker) {
  * Koka's `evv-insert` sets `ev.hevv`. It shares the entry's handler and
  * state cell. */
 static int64_t evv_insert_entry(int64_t evv, const int64_t *entry) {
-    EvvArray *old = evv_unbox(evv);
-    int32_t old_count = old ? old->count : 0;
-    EvvArray *arr = evv_alloc(old_count + 1);
-    if (old_count > 0) {
-        memcpy(arr->data, old->data, (size_t)old_count * EVV_ENTRY_WORDS * sizeof(int64_t));
-        for (int32_t i = 0; i < old_count; i++) {
-            evv_dup_owned_fields(&arr->data[i * EVV_ENTRY_WORDS]);
-        }
-    }
-    int64_t *copy = &arr->data[old_count * EVV_ENTRY_WORDS];
+    /* @KI-246: one entry in front of `evv`, which it shares. */
+    int64_t *copy = evv_entry_alloc();
     memcpy(copy, entry, EVV_ENTRY_WORDS * sizeof(int64_t));
     copy[EVV_PARENT_OFF] = evv;
     evv_dup_owned_fields(copy);
-    return evv_box(arr);
+    return flux_tag_ptr(copy);
 }
 
 /*
@@ -538,12 +494,11 @@ static inline __attribute__((always_inline)) int64_t yield_to_entry(int64_t *ent
 }
 
 int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup(arr, htag);
-    if (idx < 0) {
+    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
+    if (!entry) {
         flux_unhandled_effect("flux_yield_to", htag);
     }
-    return yield_to_entry(&arr->data[idx * EVV_ENTRY_WORDS], htag, optag, arg, arity);
+    return yield_to_entry(entry, htag, optag, arg, arity);
 }
 
 /*
@@ -596,9 +551,8 @@ int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
  * does the clause's own reference, for a clause that reads it afterwards.
  */
 static void flux_update_state_for_marker(int32_t marker, int64_t next_state) {
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup_by_marker(arr, marker);
-    int64_t cell = idx >= 0 ? arr->data[idx * EVV_ENTRY_WORDS + EVV_STATE_OFF] : 0;
+    int64_t *entry = evv_lookup_by_marker(flux_thread_ctx.current_evv, marker);
+    int64_t cell = entry ? entry[EVV_STATE_OFF] : 0;
     if (cell != 0) {
         /* @KI-236: into the handle's cell, which every evidence vector that
          * copied its entry shares. */
@@ -659,14 +613,12 @@ int64_t flux_resume_mark_called_closure_entry(int64_t closure_raw, int64_t *args
 
 int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t resume, int64_t arity) {
 
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup(arr, htag);
+    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
 
-    if (idx < 0) {
+    if (!entry) {
         flux_unhandled_effect("flux_perform_direct", htag);
     }
 
-    int64_t *entry = &arr->data[idx * EVV_ENTRY_WORDS];
     int32_t marker = (int32_t)flux_untag_int(entry[EVV_MARKER_OFF]);
     int64_t clause = evv_clause_for(entry[EVV_HANDLER_OFF], htag, optag);
     int64_t state = state_cell_value(entry[EVV_STATE_OFF]);
@@ -862,10 +814,9 @@ static int64_t flux_in_place_reentry_entry(int64_t closure_raw, int64_t *args_pt
     int64_t saved_cell = flux_thread_ctx.in_place_cell;
     /* The entry in the evidence this runs under, whose cell may be a copy
      * of its own (KI-236); the captured ones if it isn't there. */
-    EvvArray *arr = evv_unbox(w0);
-    int idx = evv_lookup_by_marker(arr, (int32_t)flux_untag_int(marker));
-    int64_t run_parent = idx >= 0 ? arr->data[idx * EVV_ENTRY_WORDS + EVV_PARENT_OFF] : parent;
-    int64_t run_cell = idx >= 0 ? arr->data[idx * EVV_ENTRY_WORDS + EVV_STATE_OFF] : cell;
+    int64_t *entry = evv_lookup_by_marker(w0, (int32_t)flux_untag_int(marker));
+    int64_t run_parent = entry ? entry[EVV_PARENT_OFF] : parent;
+    int64_t run_cell = entry ? entry[EVV_STATE_OFF] : cell;
     if (!flux_untag_int(pure)) flux_thread_ctx.current_evv = run_parent;
     flux_thread_ctx.in_place_cell = run_cell;
 
@@ -945,12 +896,10 @@ static int64_t perform_in_place(int64_t *entry, int64_t kind, int64_t htag, int6
                                 int64_t arg_given, int64_t arity);
 
 int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t arity) {
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup(arr, htag);
-    if (idx < 0) {
+    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
+    if (!entry) {
         flux_unhandled_effect("flux_perform", htag);
     }
-    int64_t *entry = &arr->data[idx * EVV_ENTRY_WORDS];
     int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
     if (kind != EVV_KIND_IN_PLACE && kind != EVV_KIND_IN_PLACE_PURE) {
         return yield_to_entry(entry, htag, optag, arg_given, arity);
@@ -1071,11 +1020,9 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
      * outside it. Inside the clause, where the caller's evidence is the
      * handle's own parent, the captured evidence serves as it is. */
     if (delimits && captured_evv != 0) {
-        EvvArray *carr = evv_unbox(captured_evv);
-        int idx = evv_lookup_by_marker(carr, marker);
-        if (idx >= 0 && (idx != carr->count - 1 ||
-                         carr->data[idx * EVV_ENTRY_WORDS + EVV_PARENT_OFF] != entry_evv)) {
-            run_evv = evv_insert_entry(entry_evv, &carr->data[idx * EVV_ENTRY_WORDS]);
+        int64_t *entry = evv_lookup_by_marker(captured_evv, marker);
+        if (entry && (entry != evv_entry(captured_evv) || entry[EVV_PARENT_OFF] != entry_evv)) {
+            run_evv = evv_insert_entry(entry_evv, entry);
         } else {
             run_evv = captured_evv;
             flux_dup(run_evv);
@@ -1311,15 +1258,13 @@ static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr,
         run = w1;
         flux_dup(run);
     } else {
-        EvvArray *arr = evv_unbox(w1);
-        run = evv_insert_entry(w0_now, &arr->data[(arr->count - 1) * EVV_ENTRY_WORDS]);
+        run = evv_insert_entry(w0_now, evv_entry(w1));
     }
     /* @KI-236: each resume of a continuation starts with the state the
      * handler inside it had when it was captured, as Koka's
      * `prompt-local-var` writes it back. The cell is the handle's own. */
     if (state != 0) {
-        EvvArray *arr = evv_unbox(run);
-        int64_t cell = arr->data[(arr->count - 1) * EVV_ENTRY_WORDS + EVV_STATE_OFF];
+        int64_t cell = evv_entry(run)[EVV_STATE_OFF];
         if (cell != 0) {
             int64_t *slot = (int64_t *)flux_untag_ptr(cell);
             int64_t old = slot[0];
@@ -1354,30 +1299,22 @@ static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr,
 static int prompt_wrap(int64_t marker, int64_t saved_evv, int64_t own) {
     int32_t m = (int32_t)flux_untag_int(marker);
     int64_t w1 = 0;
-    EvvArray *own_arr = evv_unbox(own);
-    if (own_arr && own_arr->count > 0 &&
-        (int32_t)flux_untag_int(
-            own_arr->data[(own_arr->count - 1) * EVV_ENTRY_WORDS + EVV_MARKER_OFF]) == m) {
+    int64_t *own_entry = evv_entry(own);
+    if (own_entry && (int32_t)flux_untag_int(own_entry[EVV_MARKER_OFF]) == m) {
         w1 = own;
     } else {
         /* The handle's body runs under evidence it didn't make itself (a
          * handle lowered without its own, or one whose entry isn't last):
          * rebuild its level from wherever its entry is. */
-        EvvArray *arr = own_arr;
-        int idx = evv_lookup_by_marker(arr, m);
-        if (idx < 0) {
-            arr = evv_unbox(flux_thread_ctx.yield_evv);
-            idx = evv_lookup_by_marker(arr, m);
-        }
-        if (idx < 0) return 0;
-        w1 = evv_insert_entry(saved_evv, &arr->data[idx * EVV_ENTRY_WORDS]);
+        int64_t *entry = evv_lookup_by_marker(own, m);
+        if (!entry) entry = evv_lookup_by_marker(flux_thread_ctx.yield_evv, m);
+        if (!entry) return 0;
+        w1 = evv_insert_entry(saved_evv, entry);
         flux_drop(own);
     }
 
     int32_t count = flux_thread_ctx.conts_count;
-    EvvArray *w1_arr = evv_unbox(w1);
-    int64_t state = state_cell_value(
-        w1_arr->data[(w1_arr->count - 1) * EVV_ENTRY_WORDS + EVV_STATE_OFF]);
+    int64_t state = state_cell_value(evv_entry(w1)[EVV_STATE_OFF]);
     flux_dup(state);
     flux_dup(saved_evv);
 

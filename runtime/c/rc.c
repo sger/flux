@@ -724,29 +724,28 @@ static inline uint32_t load_progress(void *ptr) {
 }
 
 /*
- * Evidence vectors are not compatible with the generic scan_fsize scanner:
- * their payload starts with a 32-bit count, followed by packed 6-word entries
- * that mix tagged ints and owned references.
+ * An evidence entry (effects.c) is not compatible with the generic
+ * scan_fsize scanner: its six words mix tagged ints with the three owned
+ * references below, at the offsets effects.c gives them.
  */
-#define FLUX_EVV_ENTRY_WORDS  6
 #define FLUX_EVV_HANDLER_OFF  2
 #define FLUX_EVV_PARENT_OFF   3
 #define FLUX_EVV_STATE_OFF    4
 
-typedef struct {
-    int32_t count;
-    int64_t data[];
-} FluxEvvArray;
+static inline void *flux_field_should_free(void *ptr, int field_idx);
 
+/* @KI-246: an entry's parent is the rest of the evidence list. It is
+ * released in a loop, so a long list freed at once takes no stack per
+ * entry. */
 static void flux_drop_evidence(void *ptr) {
-    FluxEvvArray *evv = (FluxEvvArray *)ptr;
-    for (int32_t i = 0; i < evv->count; i++) {
-        int64_t *entry = &evv->data[i * FLUX_EVV_ENTRY_WORDS];
+    while (ptr) {
+        int64_t *entry = (int64_t *)ptr;
         flux_drop(entry[FLUX_EVV_HANDLER_OFF]);
-        flux_drop(entry[FLUX_EVV_PARENT_OFF]);
         flux_drop(entry[FLUX_EVV_STATE_OFF]);
+        void *parent = flux_field_should_free(entry, FLUX_EVV_PARENT_OFF);
+        flux_block_free(ptr);
+        ptr = parent;
     }
-    flux_block_free(ptr);
 }
 
 void flux_dup_range(const int64_t *vals, uint32_t n) {
@@ -985,13 +984,21 @@ int flux_rc_is_thread_local(int64_t val) {
  */
 static void flux_rc_promote_recurse(void *ptr);
 
+/* @KI-246: the parent, the rest of the evidence list, is promoted in a
+ * loop, as far as the first entry already shared. */
 static void flux_rc_promote_evidence(void *ptr) {
-    FluxEvvArray *evv = (FluxEvvArray *)ptr;
-    for (int32_t i = 0; i < evv->count; i++) {
-        int64_t *entry = &evv->data[i * FLUX_EVV_ENTRY_WORDS];
+    for (;;) {
+        int64_t *entry = (int64_t *)ptr;
         flux_rc_promote(entry[FLUX_EVV_HANDLER_OFF]);
-        flux_rc_promote(entry[FLUX_EVV_PARENT_OFF]);
         flux_rc_promote(entry[FLUX_EVV_STATE_OFF]);
+        int64_t parent = entry[FLUX_EVV_PARENT_OFF];
+        if (!flux_is_ptr(parent)) return;
+        ptr = flux_untag_ptr(parent);
+        if (!ptr) return;
+        FluxHeader *hdr = header_of(ptr);
+        int32_t rc = rc_load_relaxed(hdr);
+        if (rc <= 0 || rc_sticky(rc)) return;
+        atomic_store_explicit(&hdr->refcount, -rc, memory_order_release);
     }
 }
 
