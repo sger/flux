@@ -1,6 +1,6 @@
 - Feature Name: Evidence as a persistent list, so a handler install costs the same at any depth
 - Start Date: 2026-12-04
-- Status: Draft
+- Status: Implemented (on `draft/ki246`, see [As built](#as-built))
 - Proposal PR:
 - Flux Issue: KI-246
 
@@ -176,6 +176,58 @@ arms, parent: EvidenceVector }`.
 - A parity fixture nesting handlers about 100,000 deep, so freeing a deep
   chain at once is checked on both backends.
 
+### As built
+[as-built]: #as-built
+
+On `draft/ki246`, from `bench/effects` (`a05e5e6e`): the proposal
+(`bdadfeb6`), the tests (`968de4a8`), the fix (`e0414a97`). The design is
+as written above, with these differences:
+
+- `rc.c` keeps its own copies of the handler, parent and state offsets,
+  as it did; no header for both files was added.
+- No `CACHE_FORMAT` bump: the runtime is linked at link time and rebuilt
+  when its sources are newer, and a cached native run used the new one.
+- The deep-chain fixture, `effect_deep_handler_chain_ki246.flx`, nests
+  2,000 handles, not 100,000, so it runs on the base too, where 100,000
+  would need about 58 GiB natively. It guards, and passes before and after.
+- Natively, no test shows that the loop in `flux_drop_evidence` is needed.
+  The fixture's abort frees its chain a level at a time as the frames
+  return: with a recursive drop in its place, `.verify/ki246/03` at
+  100,000 prints `7` and the drop never recurses 50,000 deep. At 1,000,000
+  both runtimes die on `deep`'s own non-tail recursion (KI-030). The loop
+  stays, as planned. On the VM it is needed:
+  `a_long_list_frees_in_a_loop_ki246` overflows the stack without it.
+- `vm_allocs` per install falls from 2 to 1, as expected.
+
+The stop line holds. At the suite's full sizes, with `cargo xtask bench
+effects --full --no-vm`, against a baseline of `bench/effects` recorded on
+the same machine the same day, every program in the effects group runs
+0.955 to 1.001 times the base's native instructions, and the direct-style
+twins 0.995 to 1.001 times. parsing_dollars runs 0.977 times, triples
+0.972 and handler_sieve 0.891: walking parents costs no more than the
+scans did.
+
+| Program (full size) | Base | `draft/ki246` | Its twin | OCaml 5, handlers |
+|---|---:|---:|---:|---:|
+| `rec_evenodd` (20,000) | 1.58 s, 2.3 GiB | 2.0 ms, 3.7 MiB | 1.2 ms | 2.5 ms |
+| `rec_ack` (`ack(3, 7)`) | 1.25 s | 12.4 ms | 2.9 ms | 11.3 ms |
+| `rec_fib` (31) | 832 ms | 114 ms | 5.2 ms | 35.1 ms |
+| `rec_tak` (28) | 1.48 s | 225 ms | 8.0 ms | 63.6 ms |
+| `rec_motzkin` | 997 ms | 155 ms | 20.8 ms | |
+| `rec_sudan` | 1.17 s | 206 ms | 8.5 ms | |
+| handler_sieve (20,000) | 943 ms, 136 MiB | 394 ms, 3.0 MiB | 16.7 ms | |
+
+OCaml's `rec_evenodd` and `rec_ack` times are from the same run; its
+`rec_fib` and `rec_tak` times are the ones in [Motivation](#motivation).
+Beyond the suite's sizes, natively: `even(1000000)` in 0.04 s and 86 MiB,
+`ack(3, 9)` in 0.17 s, `ack(3, 10)` in 0.68 s, handler_sieve at 60,000 in
+3.15 s and 4.7 MiB. On the VM, `rec_evenodd` at 20,000 peaks at 23 MiB.
+
+What stays: an install is still an allocation and a prompt, so `rec_fib`
+is 22 times its twin and 3.3 times OCaml 5. A perform still walks every
+handler between it and its own (Drawbacks). The suite's sizes for
+`rec_evenodd` and `rec_ack` were chosen for the copies and could grow.
+
 ## Drawbacks
 [drawbacks]: #drawbacks
 
@@ -222,11 +274,8 @@ arms, parent: EvidenceVector }`.
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-- Whether any cached native object holds runtime code, which would need a
-  `CACHE_FORMAT` bump. Emitted code doesn't change.
-- Whether the stop line holds for parsing_dollars and triples. If it
-  doesn't, a node could keep a skip link to its nearest entry of another
-  tag, or to the handle's prompt, before anything larger.
+- None left from the draft: no cached object holds runtime code, and the
+  stop line holds for parsing_dollars and triples ([As built](#as-built)).
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
