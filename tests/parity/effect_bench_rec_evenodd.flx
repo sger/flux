@@ -1,0 +1,34 @@
+// parity: vm, llvm
+// expect: success
+// bug: OCaml sandmark's rec_eff_evenodd and its direct-style twin at 100,
+//      where both give true: a handler that nothing performs to is installed
+//      around each call to odd.
+// parity-expected-stdout-begin
+// true
+// true
+// parity-expected-stdout-end
+
+effect E {
+    e : () -> Int
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn direct_even(n: Int) -> Bool {
+    if n == 0 { true } else { direct_odd(n - 1) }
+}
+
+fn direct_odd(n: Int) -> Bool {
+    if n == 0 { false } else { direct_even(n - 1) }
+}
+
+fn main() with IO {
+    print(even(100) && !odd(100))
+    print(direct_even(100) && !direct_odd(100))
+}

@@ -35,7 +35,8 @@ Extended benchmarks:
 - `sfib`: a tail-recursive loop over 32-bit ints that wrap
 
 Effects benchmarks, from [effect-handlers-bench](https://github.com/effect-handlers/effect-handlers-bench),
-and `counter` from [Koka](https://github.com/koka-lang/koka)'s `test/bench`:
+`counter` and `mstate` from [Koka](https://github.com/koka-lang/koka)'s `test/bench`, and the
+`rec_` pairs from OCaml's [sandmark](https://github.com/ocaml-bench/sandmark):
 
 - `countdown`: a state handler's counter, read and written once per turn down to 0
 - `iterator`: a range from 0 to `n`, emitted one value at a time into a handler's sum
@@ -49,6 +50,8 @@ and `counter` from [Koka](https://github.com/koka-lang/koka)'s `test/bench`:
 - `resume_nontail`: a clause that works on what its resume returns, the resumes nested deep
 - `nqueens_choice`: backtracking through a `pick` resumed once per row, and a `fail`
 - `handler_sieve`: the primes below `n`, each one a handler that forwards the numbers it doesn't divide to the one outside it
+- `mstate`: `counter`'s state held by a handler whose clauses give back functions of it, so the resumes nest one per perform
+- `rec_ack`, `rec_fib`, `rec_tak`, `rec_motzkin`, `rec_sudan`, `rec_evenodd`: recursive functions with a handler installed around their calls, which nothing performs to
 
 Each effects program but `fibonacci_recursive` has a direct-style twin,
 `benchmarks/flux/<name>_direct.flx`: the same computation without effect handlers. Their
@@ -124,6 +127,13 @@ written with. The harness runs each benchmark at one of two sizes, listed in
 | `resume_nontail` | nesting depth of the resumes, each run 1000 times | 400 | 10,000 |
 | `nqueens_choice` | board size | 10 | 12 |
 | `handler_sieve` | `n`, the bound on the primes summed | 6,000 | 20,000 |
+| `mstate` | the state's starting value | 200,000 | 300,000 |
+| `rec_ack` | `n` in `ack(3, n)` | 6 | 7 |
+| `rec_fib` | `n` in `fib(n)` | 28 | 31 |
+| `rec_tak` | `n` in `tak(n, 20, 11)` | 25 | 28 |
+| `rec_motzkin` | `n`, the Motzkin number's index | 16 | 18 |
+| `rec_sudan` | times `S(2, 2, 2)` is computed | 30,000 | 200,000 |
+| `rec_evenodd` | `n` in `even(n)` and `odd(n)` | 10,000 | 20,000 |
 
 ```bash
 cargo xtask bench core --full --no-vm   # native Flux against the other languages
@@ -1925,3 +1935,248 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `vm_allocs` | 20004799 | – | – |
 | `vm_instructions` | 22278834 | – | – |
 <!-- handler-sieve-report:end -->
+
+## Monadic State
+
+Koka's `mstate`: `counter`'s state held by a handler whose clauses don't resume
+straight away but give back a function of the state, which resumes and passes the state on.
+So the resumes nest, one per perform, and the handler's result is a function that the
+program calls with the starting value. It prints that value. The direct-style twin is
+`counter`'s: the state is a parameter of the loop. OCaml's port uses OCaml 5's handlers,
+since each clause resumes once.
+
+Koka's 10,100 runs natively in milliseconds, so the full size is 300,000, about 0.06 s.
+Natively 500,000 still runs, and 600,000 dies with SIGBUS, silently. The smoke
+size is 200,000.
+
+Sources:
+
+- `benchmarks/flux/mstate.flx`
+- `benchmarks/flux/mstate_direct.flx`
+- `benchmarks/rust/mstate.rs`
+- `benchmarks/go/mstate/main.go`
+- `benchmarks/haskell/mstate.hs`
+- `benchmarks/ocaml/mstate.ml`
+- `benchmarks/python/mstate.py`
+- `benchmarks/erlang/mstate.erl`
+- `benchmarks/elixir/mstate.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench mstate
+```
+
+Latest report:
+
+<!-- mstate-report:start -->
+<!-- mstate-report:end -->
+
+## Recursive Ackermann
+
+Sandmark's `rec_eff_ack`: `ack(3, n)`, with a handler installed around the inner recursive
+call. The program installs a handler for an effect `E` that nothing performs, as
+sandmark's `rec_eff_` programs do, so what it measures is the cost of installing one. The
+direct-style twin is sandmark's `rec_seq_` program, the same recursion without handlers.
+OCaml's port uses OCaml 5's handlers, as sandmark's does.
+
+Each install copies the evidence vector, so its cost grows with the depth of the handlers
+around it, and `ack(3, n)` recurses about 2^(n+3) deep. Natively `ack(3, 8)` takes about
+13 s, so the full size is 7, far below sandmark's 11. The smoke size is 6.
+
+Sources:
+
+- `benchmarks/flux/rec_ack.flx`
+- `benchmarks/flux/rec_ack_direct.flx`
+- `benchmarks/rust/rec_ack.rs`
+- `benchmarks/go/rec_ack/main.go`
+- `benchmarks/haskell/rec-ack.hs`
+- `benchmarks/ocaml/rec_ack.ml`
+- `benchmarks/python/rec_ack.py`
+- `benchmarks/erlang/rec_ack.erl`
+- `benchmarks/elixir/rec_ack.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rec_ack
+```
+
+Latest report:
+
+<!-- rec-ack-report:start -->
+<!-- rec-ack-report:end -->
+
+## Recursive Fibonacci with Handlers
+
+Sandmark's `rec_eff_fib`: doubly recursive Fibonacci, with a handler installed around both
+recursive calls. The program installs a handler for an effect `E` that nothing performs, as
+sandmark's `rec_eff_` programs do, so what it measures is the cost of installing one. The
+direct-style twin is sandmark's `rec_seq_` program, the same recursion without handlers.
+OCaml's port uses OCaml 5's handlers, as sandmark's does.
+
+Sandmark's `n` is 40. Natively 34 already takes about 3.7 s, so the full size is 31. The
+smoke size is 28.
+
+Sources:
+
+- `benchmarks/flux/rec_fib.flx`
+- `benchmarks/flux/rec_fib_direct.flx`
+- `benchmarks/rust/rec_fib.rs`
+- `benchmarks/go/rec_fib/main.go`
+- `benchmarks/haskell/rec-fib.hs`
+- `benchmarks/ocaml/rec_fib.ml`
+- `benchmarks/python/rec_fib.py`
+- `benchmarks/erlang/rec_fib.erl`
+- `benchmarks/elixir/rec_fib.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rec_fib
+```
+
+Latest report:
+
+<!-- rec-fib-report:start -->
+<!-- rec-fib-report:end -->
+
+## Recursive Tak
+
+Sandmark's `rec_eff_tak`: `tak(n, 20, 11)`, with a handler installed around each of the
+three inner calls. The program installs a handler for an effect `E` that nothing performs, as
+sandmark's `rec_eff_` programs do, so what it measures is the cost of installing one. The
+direct-style twin is sandmark's `rec_seq_` program, the same recursion without handlers.
+OCaml's port uses OCaml 5's handlers, as sandmark's does.
+
+Sandmark's `n` is 40. Natively 32 already takes about 9 s, so the full size is 28. The
+smoke size is 25.
+
+Sources:
+
+- `benchmarks/flux/rec_tak.flx`
+- `benchmarks/flux/rec_tak_direct.flx`
+- `benchmarks/rust/rec_tak.rs`
+- `benchmarks/go/rec_tak/main.go`
+- `benchmarks/haskell/rec-tak.hs`
+- `benchmarks/ocaml/rec_tak.ml`
+- `benchmarks/python/rec_tak.py`
+- `benchmarks/erlang/rec_tak.erl`
+- `benchmarks/elixir/rec_tak.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rec_tak
+```
+
+Latest report:
+
+<!-- rec-tak-report:start -->
+<!-- rec-tak-report:end -->
+
+## Recursive Motzkin
+
+Sandmark's `rec_eff_motzkin`: the `n`th Motzkin number by its recurrence, with a handler
+installed around each call to `motz` and around the sum. The program installs a handler for an effect `E` that nothing performs, as
+sandmark's `rec_eff_` programs do, so what it measures is the cost of installing one. The
+direct-style twin is sandmark's `rec_seq_` program, the same recursion without handlers.
+OCaml's port uses OCaml 5's handlers, as sandmark's does.
+
+Sandmark's `n` is 21. Natively 20 already takes about 5.8 s, so the full size is 18. The
+smoke size is 16.
+
+Sources:
+
+- `benchmarks/flux/rec_motzkin.flx`
+- `benchmarks/flux/rec_motzkin_direct.flx`
+- `benchmarks/rust/rec_motzkin.rs`
+- `benchmarks/go/rec_motzkin/main.go`
+- `benchmarks/haskell/rec-motzkin.hs`
+- `benchmarks/ocaml/rec_motzkin.ml`
+- `benchmarks/python/rec_motzkin.py`
+- `benchmarks/erlang/rec_motzkin.erl`
+- `benchmarks/elixir/rec_motzkin.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rec_motzkin
+```
+
+Latest report:
+
+<!-- rec-motzkin-report:start -->
+<!-- rec-motzkin-report:end -->
+
+## Recursive Sudan
+
+Sandmark's `rec_eff_sudan`: Sudan's function `S(2, 2, 2)`, computed `n` times, with a
+handler installed around the inner recursive call. The program installs a handler for an effect `E` that nothing performs, as
+sandmark's `rec_eff_` programs do, so what it measures is the cost of installing one. The
+direct-style twin is sandmark's `rec_seq_` program, the same recursion without handlers.
+OCaml's port uses OCaml 5's handlers, as sandmark's does.
+
+Sandmark's `n` is 10,000,000. Natively 2,000,000 already takes about 11 s, so the full
+size is 200,000. The smoke size is 30,000.
+
+Sources:
+
+- `benchmarks/flux/rec_sudan.flx`
+- `benchmarks/flux/rec_sudan_direct.flx`
+- `benchmarks/rust/rec_sudan.rs`
+- `benchmarks/go/rec_sudan/main.go`
+- `benchmarks/haskell/rec-sudan.hs`
+- `benchmarks/ocaml/rec_sudan.ml`
+- `benchmarks/python/rec_sudan.py`
+- `benchmarks/erlang/rec_sudan.erl`
+- `benchmarks/elixir/rec_sudan.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rec_sudan
+```
+
+Latest report:
+
+<!-- rec-sudan-report:start -->
+<!-- rec-sudan-report:end -->
+
+## Recursive Even/Odd
+
+Sandmark's `rec_eff_evenodd`: `even(n)` and `odd(n)` by mutual recursion, with a handler
+installed around each call to `odd`, so the handlers nest `n / 2` deep. The program installs a handler for an effect `E` that nothing performs, as
+sandmark's `rec_eff_` programs do, so what it measures is the cost of installing one. The
+direct-style twin is sandmark's `rec_seq_` program, the same recursion without handlers.
+OCaml's port uses OCaml 5's handlers, as sandmark's does.
+The Rust, Go and Python ports walk the recursion as a loop, since those languages don't
+promise tail calls.
+
+Each install copies the evidence vector, so its cost grows with the depth and the run with
+its square. Natively 10,000 takes about 0.4 s, 20,000 about 1.5 s, and 100,000 more than
+20 s, so the full size is 20,000, far below sandmark's 500,000,000. The smoke size is
+10,000.
+
+Sources:
+
+- `benchmarks/flux/rec_evenodd.flx`
+- `benchmarks/flux/rec_evenodd_direct.flx`
+- `benchmarks/rust/rec_evenodd.rs`
+- `benchmarks/go/rec_evenodd/main.go`
+- `benchmarks/haskell/rec-evenodd.hs`
+- `benchmarks/ocaml/rec_evenodd.ml`
+- `benchmarks/python/rec_evenodd.py`
+- `benchmarks/erlang/rec_evenodd.erl`
+- `benchmarks/elixir/rec_evenodd.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rec_evenodd
+```
+
+Latest report:
+
+<!-- rec-evenodd-report:start -->
+<!-- rec-evenodd-report:end -->
