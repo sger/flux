@@ -631,7 +631,8 @@ pub(crate) fn is_primop_pure(op: &CorePrimOp) -> bool {
         | CorePrimOp::YieldExtend
         | CorePrimOp::YieldPrompt
         | CorePrimOp::IsYielding
-        | CorePrimOp::PerformDirect => false,
+        | CorePrimOp::PerformDirect
+        | CorePrimOp::InPlaceSetState => false,
     }
 }
 

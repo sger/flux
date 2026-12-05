@@ -583,7 +583,8 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::YieldExtend
             | CorePrimOp::YieldPrompt
             | CorePrimOp::IsYielding
-            | CorePrimOp::PerformDirect => {
+            | CorePrimOp::PerformDirect
+            | CorePrimOp::InPlaceSetState => {
                 // These are emitted only by the LIR lowerer for the native backend.
                 // Emit a no-op constant for the VM path.
                 self.emit(IrInstr::Assign {

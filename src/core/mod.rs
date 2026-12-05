@@ -887,7 +887,12 @@ pub enum CorePrimOp {
     UnboxInt = 246,
     /// A uniform word's Int, raw. Consumes its argument.
     UnboxIntMove = 247,
-    // ── Next free ID: 248 ─────────────────────────────────────────────
+    /// `resume(v, s)` in a clause that runs in place, with `v` given back
+    /// where the call was: writes `s` as the state of the handler whose
+    /// clause is running. Args: (s). Only the LIR lowerer emits it
+    /// (@KI-247).
+    InPlaceSetState = 248,
+    // ── Next free ID: 249 ─────────────────────────────────────────────
 }
 
 impl CorePrimOp {
@@ -1275,6 +1280,7 @@ impl CorePrimOp {
             245 => BoxInt,
             246 => UnboxInt,
             247 => UnboxIntMove,
+            248 => InPlaceSetState,
             51 => WriteFile,
             52 => ReadStdin,
             53 => ReadLines,
@@ -1908,6 +1914,7 @@ impl CorePrimOp {
             EvvInsert => 6,
             YieldPrompt => 4,
             PerformDirect => 5,
+            InPlaceSetState => 1,
         }
     }
 
@@ -1978,6 +1985,8 @@ impl CorePrimOp {
             Self::TaskSpawnMove => index == 0,
             // The box it reads goes with it, released by the unboxing.
             Self::UnboxIntMove => index == 0,
+            // The handler's state takes the new value.
+            Self::InPlaceSetState => index == 0,
             Self::TaskSpawnScopedMove
             | Self::ChanSendMove
             | Self::ChanTrySendMove
