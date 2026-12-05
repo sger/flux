@@ -4,6 +4,14 @@
 //       panicked in Rust on both, and so did the compiler when a constant
 //       folder saw them as literals (`/` and `%` panic on those operands in
 //       every build).
+// parity-expected-stdout-begin
+// -9223372036854775808
+// 0
+// -9223372036854775808
+// 0
+// -3
+// -1
+// parity-expected-stdout-end
 
 fn div(a: Int, b: Int) -> Int { a / b }
 
