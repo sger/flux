@@ -4256,10 +4256,16 @@ impl Compiler {
             let mut ev_locals = vec![0usize; n];
             let mut ev_symbols = vec![Symbol::new(0); n];
             let effect_name = self.sym(effect).to_string();
+            // @KI-249: a name of this handle's own. A perform resolves the
+            // name, and an inner handle of the same operation leaves its
+            // locals defined after it ends, so a shared name sent the
+            // performs after it to its clauses.
+            let id = self.next_evidence_id;
+            self.next_evidence_id += 1;
             // Stack has [c0, c1, ..., cN-1]. Pop in reverse order into locals.
             for i in (0..n).rev() {
                 let op_name = self.sym(scope_ops[i]).to_string();
-                let ev_name = format!("__ev_{}_{}", effect_name, op_name);
+                let ev_name = format!("__ev_{}_{}#{}", effect_name, op_name, id);
                 let ev_symbol = self.interner.intern(&ev_name);
                 let binding = self.symbol_table.define(ev_symbol, Span::default());
                 self.emit(OpCode::OpSetLocal, &[binding.index]);

@@ -1178,6 +1178,8 @@ pub struct Compiler {
     // Compile-time handler scope stack for static handler resolution.
     // Tracks active handle blocks and their operations for OpPerformDirectIndexed.
     pub(super) handler_scopes: Vec<HandlerScope>,
+    // Numbers each direct handle's evidence locals (KI-249).
+    pub(super) next_evidence_id: usize,
     // For each active function scope track local indexes captured by nested closures.
     pub(super) captured_local_indices: Vec<HashSet<usize>>,
     // Program-level free-variable analysis result for the latest compile pass.
@@ -1808,6 +1810,7 @@ impl Compiler {
             handled_effects: Vec::new(),
             clause_effects: Vec::new(),
             handler_scopes: Vec::new(),
+            next_evidence_id: 0,
             captured_local_indices: Vec::new(),
             free_vars: HashSet::new(),
             tail_calls: Vec::new(),
