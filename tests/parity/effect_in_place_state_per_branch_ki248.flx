@@ -5,7 +5,6 @@
 //      clause and writes its own copy of the handler's state (KI-236). The
 //      eight paths sum to 404808. The VM stopped with E1009, "resumed
 //      continuation holds a position below its boundary".
-// skip-way: vm, vm_cached, vm_strict, vm_opt, vm_verify: KI-248 the VM stops with E1009
 // parity-expected-stdout-begin
 // 404808
 // parity-expected-stdout-end
