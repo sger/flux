@@ -49,6 +49,12 @@ impl Benchmark {
         format!("benchmarks/haskell/{}.hs", self.name.replace('_', "-"))
     }
 
+    /// Koka reads an underscore in a file name as a module path separator,
+    /// so its sources name a benchmark with dashes too.
+    pub fn koka_source(&self) -> String {
+        format!("benchmarks/koka/{}.kk", self.name.replace('_', "-"))
+    }
+
     /// `rbtree_del` is the Elixir module `Bench.RbtreeDel`.
     pub fn elixir_module(&self) -> String {
         self.name
@@ -210,6 +216,10 @@ mod tests {
             if let Some(twin) = b.flux_twin() {
                 assert!(root.join(&twin).is_file(), "{twin}");
             }
+            // Koka's handlers are the effects group's closest comparison.
+            if b.group == Group::Effects {
+                assert!(root.join(b.koka_source()).is_file(), "{}", b.koka_source());
+            }
             let (smoke, full): (u64, u64) = (b.smoke.parse().unwrap(), b.full.parse().unwrap());
             assert!(smoke < full, "{}: the full size is the larger", b.name);
         }
@@ -220,6 +230,7 @@ mod tests {
         let b = select("rbtree_del").unwrap()[0];
         assert_eq!(b.elixir_module(), "RbtreeDel");
         assert_eq!(b.haskell_source(), "benchmarks/haskell/rbtree-del.hs");
+        assert_eq!(b.koka_source(), "benchmarks/koka/rbtree-del.kk");
         assert_eq!(b.size(false), "50000");
         assert_eq!(select("binarytrees").unwrap()[0].size(true), "21");
     }
