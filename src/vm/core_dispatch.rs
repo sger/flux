@@ -3536,7 +3536,7 @@ pub fn execute_core_primop(
 
         // ── Effect handler ops (native-only, Koka-style yield model) ────
         EvvGet | EvvSet | FreshMarker | EvvInsert | YieldTo | YieldExtend | YieldPrompt
-        | IsYielding | PerformDirect => {
+        | IsYielding | PerformDirect | InPlaceSetState => {
             Err(format!("CorePrimOp {:?} is native-backend only (Koka yield model)", op))
         }
 

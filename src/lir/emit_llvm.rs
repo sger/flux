@@ -4024,6 +4024,7 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         CorePrimOp::YieldPrompt => return "flux_yield_prompt".to_string(),
         CorePrimOp::IsYielding => return "flux_is_yielding".to_string(),
         CorePrimOp::PerformDirect => return "flux_perform_direct".to_string(),
+        CorePrimOp::InPlaceSetState => return "flux_in_place_set_state".to_string(),
         CorePrimOp::Unwrap => return "flux_unwrap".to_string(),
         CorePrimOp::SafeDiv => return "flux_safe_div".to_string(),
         CorePrimOp::SafeMod => return "flux_safe_mod".to_string(),
@@ -4187,6 +4188,7 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
             vec![LlvmType::i64(), LlvmType::i64(), LlvmType::i64(), LlvmType::i64()],
         ),
         "flux_is_yielding" => (LlvmType::i32(), vec![]),
+        "flux_in_place_set_state" => (LlvmType::Void, vec![LlvmType::i64()]),
         "flux_perform_direct" => (
             LlvmType::i64(),
             vec![

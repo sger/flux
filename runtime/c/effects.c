@@ -611,12 +611,22 @@ int64_t flux_resume_mark_called_closure_entry(int64_t closure_raw, int64_t *args
     return flux_resume_mark_called(args_ptr[0]);
 }
 
+static int64_t perform_in_place(int64_t *entry, int64_t kind, int64_t htag, int64_t optag,
+                                int64_t arg_given, int64_t arity);
+
 int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t resume, int64_t arity) {
 
     int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
 
     if (!entry) {
         flux_unhandled_effect("flux_perform_direct", htag);
+    }
+    /* @KI-247: a clause that runs in place never calls its `resume`, so the
+     * count below would call it a short-circuit. It runs as flux_perform
+     * runs it, which gives it the cell it writes its state into. */
+    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    if (kind == EVV_KIND_IN_PLACE || kind == EVV_KIND_IN_PLACE_PURE) {
+        return perform_in_place(entry, kind, htag, optag, arg, arity);
     }
 
     int32_t marker = (int32_t)flux_untag_int(entry[EVV_MARKER_OFF]);
@@ -766,20 +776,29 @@ static int64_t flux_resume_in_place_entry(int64_t closure_raw, int64_t *args_ptr
     return args_ptr[0];
 }
 
+/* The cell of the clause running in place takes the reference to `state`.
+ * @KI-247: a clause that runs in place writes its state with this where it
+ * called `resume(v, s)`, and gives back `v` itself. The re-entry of a clause
+ * that yielded sets `in_place_cell` first, so the write lands in the cell of
+ * the entry it runs under (KI-236). */
+void flux_in_place_set_state(int64_t state) {
+    int64_t cell = flux_thread_ctx.in_place_cell;
+    if (cell != 0) {
+        int64_t *slot = &((int64_t *)flux_untag_ptr(cell))[0];
+        int64_t previous = *slot;
+        *slot = state;
+        flux_drop(previous);
+    } else {
+        flux_drop(state);
+    }
+}
+
 /* `resume(v, s)`: the cell takes the reference to `s`. */
 static int64_t flux_resume_in_place_state_entry(int64_t closure_raw, int64_t *args_ptr,
                                                 int32_t nargs) {
     (void)closure_raw;
     (void)nargs;
-    int64_t cell = flux_thread_ctx.in_place_cell;
-    if (cell != 0) {
-        int64_t *slot = &((int64_t *)flux_untag_ptr(cell))[0];
-        int64_t previous = *slot;
-        *slot = args_ptr[1];
-        flux_drop(previous);
-    } else {
-        flux_drop(args_ptr[1]);
-    }
+    flux_in_place_set_state(args_ptr[1]);
     return args_ptr[0];
 }
 
@@ -892,9 +911,6 @@ static void flux_perform_release(int64_t *val) { flux_drop(*val); }
  * called here, and its value is the perform's; any other is yielded to
  * (flux_yield_to), and the caller's yield check takes it to the prompt.
  */
-static int64_t perform_in_place(int64_t *entry, int64_t kind, int64_t htag, int64_t optag,
-                                int64_t arg_given, int64_t arity);
-
 int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t arity) {
     int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
     if (!entry) {

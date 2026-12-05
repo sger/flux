@@ -1003,6 +1003,7 @@ int64_t flux_call_closure_exact(int64_t closure, int64_t *args, int32_t nargs);
 /* Evidence vector management. */
 int64_t flux_evv_get(void);
 void    flux_evv_set(int64_t evv);
+void    flux_in_place_set_state(int64_t state);
 int64_t flux_effect_catch_point(void);
 void    flux_effect_unwound(int64_t evv);
 int64_t flux_fresh_marker(void);

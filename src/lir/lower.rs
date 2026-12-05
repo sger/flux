@@ -1089,6 +1089,10 @@ struct FnLower<'a> {
     /// and the capture vars baked into that closure. Used to bypass closure
     /// dispatch for local recursive calls on the native path.
     direct_closure_vars: HashMap<LirVar, KnownClosureTarget>,
+    /// The `resume` of the clause this function is, when its handle runs it
+    /// in place. @KI-247: a call of it is lowered as the value it resumes
+    /// with, and a write of the state it resumes with.
+    in_place_resume: Option<CoreBinderId>,
     /// Maps CoreBinderId → LirFuncId for top-level functions.
     binder_func_id_map: &'a HashMap<CoreBinderId, LirFuncId>,
     /// Maps CoreBinderId → module-qualified name.
@@ -1210,6 +1214,7 @@ impl<'a> FnLower<'a> {
             name_binder_map: ctx.name_binder_map,
             direct_func_vars: HashMap::new(),
             direct_closure_vars: HashMap::new(),
+            in_place_resume: None,
             binder_func_id_map: ctx.binder_func_id_map,
             qualified_names: ctx.qualified_names,
             top_level_value_map: ctx.top_level_value_map,
@@ -3352,12 +3357,14 @@ impl<'a> FnLower<'a> {
             args: vec![],
         });
 
+        let kind = crate::aether::tail_resumptive::handle_kind(handlers, parameter.is_some());
+        let in_place = kind.in_place();
         let handler_closure = if handlers.len() == 1 {
-            self.lower_handler_clause_aether(effect, &handlers[0])
+            self.lower_handler_clause_aether(effect, &handlers[0], in_place)
         } else {
             let clauses: Vec<(Identifier, LirVar)> = handlers
                 .iter()
-                .map(|h| (h.operation, self.lower_handler_clause_aether(effect, h)))
+                .map(|h| (h.operation, self.lower_handler_clause_aether(effect, h, in_place)))
                 .collect();
             self.make_clause_table(clauses)
         };
@@ -3386,7 +3393,6 @@ impl<'a> FnLower<'a> {
         // @KI-243, @KI-244: the entry says where the runtime runs its
         // clauses: in place at the perform, or at this handle's prompt.
         let tail_resumptive = self.fresh_var();
-        let kind = crate::aether::tail_resumptive::handle_kind(handlers, parameter.is_some());
         self.emit(LirInstr::Const {
             dst: tail_resumptive,
             value: LirConst::Tagged(crate::lir::nanbox_tag_int(kind as i64)),
@@ -3658,6 +3664,12 @@ impl<'a> FnLower<'a> {
         guarded_borrowed_args: Option<&[bool]>,
         owned_after: Option<&[CoreBinderId]>,
     ) -> LirVar {
+        if let AetherExpr::Var { var, .. } = func
+            && var.binder.is_some()
+            && var.binder == self.in_place_resume
+        {
+            return self.lower_in_place_resume(args, arg_modes);
+        }
         let resolved_name = match func {
             AetherExpr::Var { var, .. } if var.binder.is_none() => {
                 Some(self.resolve_name(var.name))
@@ -3844,6 +3856,36 @@ impl<'a> FnLower<'a> {
         result
     }
 
+    /// `resume(v)` or `resume(v, s)` in a clause that runs in place: `v`, and
+    /// `s` written as its handler's state, which is what the runtime's
+    /// in-place `resume` did when called. @KI-247: the call went through
+    /// three generic closure calls natively. The call consumed its
+    /// arguments, so `v` and `s` are owned here as there: one the caller
+    /// only lent is copied, since its caller still releases it.
+    fn lower_in_place_resume(
+        &mut self,
+        args: &[AetherExpr],
+        arg_modes: Option<&[crate::aether::borrow_infer::BorrowMode]>,
+    ) -> LirVar {
+        use crate::aether::borrow_infer::BorrowMode;
+        let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr_aether(a)).collect();
+        for (index, arg_var) in arg_vars.iter().enumerate() {
+            if arg_modes.and_then(|modes| modes.get(index)) == Some(&BorrowMode::Borrowed) {
+                self.emit(LirInstr::Dup { val: *arg_var });
+            }
+        }
+        if let [value, state] = arg_vars[..] {
+            self.emit(LirInstr::PrimCall {
+                dst: None,
+                op: CorePrimOp::InPlaceSetState,
+                args: vec![state],
+            });
+            value
+        } else {
+            arg_vars[0]
+        }
+    }
+
     /// Keep a temporary owning reference for borrowed arguments whose Aether
     /// provenance says that the caller still retains the value. Linear
     /// borrowed arguments stay unguarded so FBIP reuse remains available.
@@ -4014,6 +4056,7 @@ impl<'a> FnLower<'a> {
         &mut self,
         effect: Identifier,
         handler: &AetherHandler,
+        in_place: bool,
     ) -> LirVar {
         let free = {
             let mut free = BTreeSet::new();
@@ -4074,6 +4117,9 @@ impl<'a> FnLower<'a> {
 
         let resume_var = inner.fresh_var();
         inner.bind_param(&handler.resume, resume_var);
+        if in_place {
+            inner.in_place_resume = Some(handler.resume.id);
+        }
         inner.func.params.push(resume_var);
         inner.func.param_reps.push(rep_from_semantic_type(handler.resume_ty.as_ref()));
 
