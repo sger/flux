@@ -283,6 +283,30 @@ fn compile_with_opts_handles_cfg_lowered_tuple_match_function() {
     );
 }
 
+// Only the CFG path compiles Aether's output, so an Aether opcode in a
+// function's bytecode shows that path compiled it.
+#[test]
+fn a_match_that_binds_names_is_compiled_by_the_cfg_path_ki250() {
+    let asm = compile_function_asm(
+        "fn inc(xs: List<Int>) -> List<Int> {\n\
+             match xs { [h | t] -> [h + 1 | inc(t)], _ -> [] }\n\
+         }",
+        "inc",
+    );
+    assert!(asm.contains("OpIsUnique"), "expected the CFG path's reuse test in:\n{asm}");
+}
+
+#[test]
+fn an_if_is_compiled_by_the_cfg_path_ki250() {
+    let asm = compile_function_asm(
+        "fn push_or_clear(keep: Bool, xs: List<Int>) -> List<Int> {\n\
+             if keep { [0 | xs] } else { [] }\n\
+         }",
+        "push_or_clear",
+    );
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+}
+
 #[test]
 fn compile_with_opts_skips_tail_call_analysis_without_optimization() {
     let (program, interner) = parse_program("fn f(n) { f(n - 1) }");
