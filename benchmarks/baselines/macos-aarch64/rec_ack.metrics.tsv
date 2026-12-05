@@ -5,5 +5,5 @@ aether_reuses	0
 bytecode_bytes	6127
 compiler_allocs	1982570
 core_size	274
-vm_allocs	1549564
+vm_allocs	1463694
 vm_instructions	3013186
