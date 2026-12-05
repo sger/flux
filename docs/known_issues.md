@@ -119,6 +119,37 @@ by the CFG path, so the VM's handles all come from `compile_handle`: why
 KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
 to reach. Examples: `.verify/ki250/`.
 
+**Tried 2026-12-05, not merged** (the patch is
+`.verify/ki250/fix_attempt.patch`). Four changes put a function with an `if`
+or `match` on the CFG path:
+- pre-validation counts the names a pattern binds, and a nested block's
+  `let`s;
+- the gate lets a jump go to an earlier block, and lets the last block end
+  in a jump;
+- a `Branch` pops its own condition on the false side;
+- every tail call reuses the frame. Before, only a call to the function
+  itself by name did, so `down(n - 1)` in an `else` overflowed the stack.
+
+The two tests in `src/compiler/compiler_test.rs` and
+`tail_call_in_a_branch_runs_in_constant_stack_ki250.flx` then pass. But the
+CFG path isn't ready to be the main path. Its bytecode stores every value in
+a temporary local, compiles `n == 0` as `(n == 0) == true`, and moves no local
+the way the AST compiler's `OpConsumeLocal` does.
+
+Against the base, at the smoke sizes, on the VM:
+- tak took 4.4× the time;
+- nqueens and binarytrees took 3×;
+- deriv took 2.8×.
+
+Two programs broke:
+- rbtree and rbtree_del stopped in `is_red`, reading a field of `Leaf`. A
+  pattern match was miscompiled, for a reason not yet found.
+- cfold overflowed the stack in `const_folding`, whose larger frames reach
+  the limit sooner.
+
+So the fix is the CFG emitter's work in proposal 0113 first, then the path
+change. The two tests are ignored until then.
+
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
 **Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
