@@ -68,6 +68,43 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-249 — On the VM, a perform after an inner handle of the same operation ends still reaches that handle's clause, when both clauses only resume
+
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, the AST compiler's evidence locals (`compile_handle` in `src/compiler/expression.rs`, `resolve_evidence_binding` in `src/compiler/mod.rs`) · **Verified:** 2026-12-05 (ae1a6024) · **From:** a program written for KI-247
+
+```flux
+effect Pick {
+    pick : () -> Int
+}
+
+fn main() with IO {
+    let total = do {
+        let inner = perform Pick.pick() handle Pick { pick(resume) -> resume(100) }
+        inner + perform Pick.pick()
+    } handle Pick { pick(resume) -> resume(1) }
+    print(total)
+}
+```
+
+The second `perform` is outside the inner handle, so it reaches the outer
+one: the program should print `101`, and natively it does. The VM prints
+`200`. The same happens to any built-in effect a user handles in `main`:
+after `greet() handle Console { print(resume, msg) -> resume(()), … }`, a
+`print("done")` later in `main` prints nothing on the VM, where natively it
+prints `"done"`.
+
+Both handles are direct on the VM: no state, every clause resumes as its
+last act, and none performs. `compile_handle` stores a direct handle's
+clauses in locals named `__ev_<Effect>_<Op>`, and a perform in the same
+function finds the innermost handle of its effect and resolves that
+handle's local by name (`resolve_evidence_binding`). The two handles
+define the same name, and the inner one's stays in the function's symbol
+table after its handle ends, so the outer handle's perform reads the inner
+handle's clause. `main` meets it whenever the user handles a built-in
+effect, because the default handlers wrap `main`'s body in direct handles
+of those same names (`wrap_block_with_default_handlers`,
+`src/ast/route_effectful_primops.rs`).
+
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
 **Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
