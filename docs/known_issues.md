@@ -68,66 +68,6 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-248 — On the VM, a clause with a state that performs to a handler at its prompt loses that handler's work after `resume`
-
-**Severity:** High (silent wrong output on the VM) · **Area:** VM, captured clauses with a state (`execute_resume` in `src/vm/function_call.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
-
-```flux
-effect Ask {
-    ask : () -> Int
-}
-
-effect Count {
-    tick : () -> Int
-}
-
-fn loop(n: Int, acc: Int) -> Int with Count {
-    if n == 0 { acc } else { loop(n - 1, acc + perform Count.tick()) }
-}
-
-fn counted(n: Int) -> Int with Ask {
-    loop(n, 0) handle Count(0) {
-        tick(resume, c) -> resume(c, c + perform Ask.ask())
-    }
-}
-
-fn main() with IO {
-    print(counted(5) handle Ask { ask(resume) -> resume(10) + 1 })
-}
-```
-
-`Count`'s clause resumes once, as its last act, so natively it runs in
-place (`InPlace`), and it performs `Ask`, whose clause works after `resume`
-and so runs at its prompt. Each `tick` gives back the old count and adds 10 to
-it, and each of the five `ask` clauses adds 1 once its `resume` returns:
-the program should print `105` (0 + 10 + 20 + 30 + 40, and 5). Natively
-it does, with and without `-O`. The VM prints `101`, with and without
-`-O`: one `+ 1` is applied, not five. With `counted(2)` the VM prints `11`
-for `12`, with `counted(3)` `31` for `33`.
-
-With an outer handler that resumes twice
-(`flip(resume) -> resume(true) + resume(false)`, and a clause
-`resume(c, if perform Flip.flip() { c + 1 } else { c + 100 })`), the VM
-stops with `error[E1009]: resumed continuation holds a position below its
-boundary` at the second `resume`; natively the program gives the sum the
-eight paths should (`.verify/ki247/03` on `draft/ki247`).
-
-The state matters. Without one (`tick(resume) -> resume(perform Ask.ask())`)
-both backends print `22` for `counted(2)`. On the VM, `Count`'s handle with
-a state doesn't run in place at all: the AST compiler compiles it
-(`compile_handle` in `src/compiler/expression.rs`), and its test
-(`is_handler_tail_resumptive`, `src/compiler/tail_resumptive.rs`) accepts
-only a `resume` of one argument, so the handle is `Captured`, as is `Ask`'s.
-Without a state it is `InPlace`. So what loses the `+ 1` is a captured
-clause with a state that performs to an outer handler at its prompt, not
-the in-place path. Where in the capture it goes wrong is not yet known.
-
-The AST compiler compiles the handle because the CFG path
-(`can_compile_ir_cfg_function`, `src/compiler/cfg_bytecode.rs`) refuses a
-function with a jump to an earlier block, which an `if` or a `handle`
-lowered by `src/core/to_ir/` makes; across `tests/parity/` it compiled no
-handle at all.
-
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
 **Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
@@ -189,7 +129,7 @@ On the VM a turn costs 24 Rust heap allocations (`vm_allocs`, 24,002,990 at
 1,000,000 turns) and about 14,850 machine instructions, against about 2,700
 for the twin. That isn't the in-place path: the VM's AST compiler compiles
 the handle and gives a handle with a state no in-place kind, so each
-perform captures (KI-248 has how).
+perform captures (KI-248 has why).
 
 Koka (`lib/std/core/hnd.kk` at `2d0d6f4851`) compiles a `fun` clause with
 `clause-tail1`, which calls the operation under the handler's evidence
@@ -3979,6 +3919,77 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-248 — On the VM, a captured clause that performs to a handler at its prompt and then resumes in tail position loses that handler's work after `resume` — FIXED 2026-12-05
+
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, the tail resume of a captured clause (`execute_resume` in `src/vm/function_call.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+effect Count {
+    tick : () -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Count {
+    if n == 0 { acc } else { loop(n - 1, acc + perform Count.tick()) }
+}
+
+fn counted(n: Int) -> Int with Ask {
+    loop(n, 0) handle Count(0) {
+        tick(resume, c) -> resume(c, c + perform Ask.ask())
+    }
+}
+
+fn main() with IO {
+    print(counted(5) handle Ask { ask(resume) -> resume(10) + 1 })
+}
+```
+
+`Count`'s clause resumes once, as its last act, so natively it runs in
+place (`InPlace`), and it performs `Ask`, whose clause works after `resume`
+and so runs at its prompt. Each `tick` gives back the old count and adds 10 to
+it, and each of the five `ask` clauses adds 1 once its `resume` returns:
+the program should print `105` (0 + 10 + 20 + 30 + 40, and 5). Natively
+it does, with and without `-O`. The VM prints `101`, with and without
+`-O`: one `+ 1` is applied, not five. With `counted(2)` the VM prints `11`
+for `12`, with `counted(3)` `31` for `33`.
+
+With an outer handler that resumes twice
+(`flip(resume) -> resume(true) + resume(false)`, and a clause
+`resume(c, if perform Flip.flip() { c + 1 } else { c + 100 })`), the VM
+stops with `error[E1009]: resumed continuation holds a position below its
+boundary` at the second `resume`; natively the program gives the sum the
+eight paths should (`.verify/ki247/03` on `draft/ki247`).
+
+The state doesn't matter. On the VM, `Count`'s handle with a state is
+captured, not run in place: the AST compiler compiles it (`compile_handle`
+in `src/compiler/expression.rs`), and its test (`is_handler_tail_resumptive`)
+accepts only a `resume` of one argument. Without a state the handle runs in
+place and captures nothing, which is why that version was right. A captured
+clause without a state shows the bug too:
+`tick(resume) -> if never { 0 } else { resume(perform Ask.ask()) }` printed
+`51` for `55` (`effect_captured_tail_resume_after_outer_resume_ki248.flx`).
+
+**Fixed 2026-12-05 (5301042c).** `Count`'s clause runs with its
+continuation, which holds absolute positions: the frame and stack slot of
+its handler's entry, and each frame's base and return slot. The clause
+performs `Ask`, which captures through it, and `Ask`'s clause resumes before
+its `+ 1`, so `resume_on_top` runs the frames on top of `Ask`'s clause and
+moves every position, `Count`'s handler frame's among them. The
+continuation, a value in the clause's locals, kept the old ones. The
+clause's tail `resume` found `Count`'s handler installed and transferred to
+the continuation's positions, which now lay over `Ask`'s clause: its frame
+was overwritten and its `+ 1` lost. With an outer handler that resumes
+twice, a position fell below the handler's boundary (E1009). The transfer in
+`execute_resume` now compares where the continuation's handler was installed
+when it was captured with where the innermost frame with that marker is
+installed now, and when they differ moves the frames, the stack positions
+and the inner handlers by the difference, with the arithmetic
+`resume_on_top` uses (`moved`, now shared). The two fixtures from
+KI-247's examples and the one without a state run on every way.
 
 ### KI-246 — Installing a handler copies the whole evidence vector, so recursion that installs one per call is quadratic in its depth — FIXED 2026-12-04
 
