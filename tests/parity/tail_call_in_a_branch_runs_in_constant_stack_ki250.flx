@@ -1,0 +1,34 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-250. A tail call in an arm of an `if` or `match` runs in constant
+//      stack, to the function itself or to another, with or without
+//      `return`. Once such functions took the VM's CFG path, it called every
+//      tail call but one to the function itself by name, and overflowed.
+// parity-expected-stdout-begin
+// 0
+// 0
+// "even"
+// 300000
+// parity-expected-stdout-end
+
+fn down(n: Int) -> Int { if n == 0 { 0 } else { down(n - 1) } }
+
+fn down_return(n: Int) -> Int { if n == 0 { 0 } else { return down_return(n - 1); } }
+
+fn is_even(n: Int) -> String { if n == 0 { "even" } else { is_odd(n - 1) } }
+
+fn is_odd(n: Int) -> String { if n == 0 { "odd" } else { is_even(n - 1) } }
+
+fn count(o: Option<Int>, acc: Int) -> Int {
+    match o {
+        Some(n) -> if n == 0 { acc } else { count(Some(n - 1), acc + 1) },
+        _ -> acc
+    }
+}
+
+fn main() with IO {
+    print(down(300000))
+    print(down_return(300000))
+    print(is_even(300000))
+    print(count(Some(300000), 0))
+}
