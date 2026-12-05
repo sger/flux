@@ -148,22 +148,24 @@ pub const BENCHMARKS: &[Benchmark] = &[
     // natively 500000 still runs, and 600000 dies with SIGBUS.
     effect_bench("mstate", "Monadic State", "mstate", true, "200000", "300000"),
     // The sandmark pairs below install a handler at every call and never
-    // perform it. Each install copies the evidence vector, so its cost grows
-    // with the depth: natively ack(3, 8) takes about 13 s, and sandmark's
-    // ack(3, 11) is out of reach.
-    effect_bench("rec_ack", "Recursive Ackermann", "rec-ack", true, "6", "7"),
-    // Sandmark's 40: natively 34 already takes about 3.7 s.
-    effect_bench("rec_fib", "Recursive Fibonacci with Handlers", "rec-fib", true, "28", "31"),
-    // Sandmark's tak(40, 20, 11): natively tak(32, 20, 11) already takes about 9 s.
-    effect_bench("rec_tak", "Recursive Tak", "rec-tak", true, "25", "28"),
-    // Sandmark's 21: natively 20 already takes about 5.8 s.
-    effect_bench("rec_motzkin", "Recursive Motzkin", "rec-motzkin", true, "16", "18"),
-    // Sandmark's 10000000: natively 2000000 already takes about 11 s.
-    effect_bench("rec_sudan", "Recursive Sudan", "rec-sudan", true, "30000", "200000"),
-    // Sandmark's 500000000 is a depth that copying the evidence vector at each
-    // install can't reach: natively 10000 takes about 0.4 s, 20000 about 1.5 s,
-    // and 100000 more than 20 s.
-    effect_bench("rec_evenodd", "Recursive Even/Odd", "rec-evenodd", true, "10000", "20000"),
+    // perform it. Where sandmark's own size runs natively past the full
+    // size's 0.1-2 s, the full size is the largest that stays under it.
+    // Sandmark's ack(3, 11) takes about 2.9 s natively; ack(3, 10) 0.75 s.
+    effect_bench("rec_ack", "Recursive Ackermann", "rec-ack", true, "6", "10"),
+    // Sandmark's 40 takes about 8.3 s natively; 36 about 1.2 s.
+    effect_bench("rec_fib", "Recursive Fibonacci with Handlers", "rec-fib", true, "28", "36"),
+    // Sandmark's tak(40, 20, 11) takes about 17 s natively; tak(32, 20, 11)
+    // about 1.2 s.
+    effect_bench("rec_tak", "Recursive Tak", "rec-tak", true, "25", "32"),
+    // Sandmark's 21 takes about 2.2 s natively; 20 about 0.9 s.
+    effect_bench("rec_motzkin", "Recursive Motzkin", "rec-motzkin", true, "16", "20"),
+    // Sandmark's 10000000 takes about 10 s natively; 1000000 about 1 s.
+    effect_bench("rec_sudan", "Recursive Sudan", "rec-sudan", true, "30000", "1000000"),
+    // Sandmark's 500000000 is a depth no native stack holds: the handler
+    // keeps even's call from being a tail call, so the recursion is n / 2
+    // calls deep. Natively 1000000 runs in about 0.04 s, under the full
+    // size's floor, and 2000000 overflows the stack.
+    effect_bench("rec_evenodd", "Recursive Even/Odd", "rec-evenodd", true, "10000", "1000000"),
 ];
 
 /// A benchmark's name, or `core`, `extended`, `effects` or `all`.
