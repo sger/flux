@@ -415,6 +415,9 @@ impl VM {
         };
         let evidence = cont_shell.evidence.take();
         let handler = cont_shell.handler.take();
+        let captured_at = handler
+            .as_ref()
+            .map(|h| (h.marker, h.entry_frame_index, h.entry_sp, h.entry_handler_stack_len));
         // @KI-237: a non-tail resume runs its frames on top of the caller's,
         // not in a loop of its own over the frames it was captured above: a
         // perform there to a handler further out captures through the caller
@@ -448,14 +451,43 @@ impl VM {
         if let Some(captured) = evidence {
             self.context.evidence = captured;
         }
-        let entry_frame_index = cont_shell.entry_frame_index;
-        let entry_sp = cont_shell.entry_sp;
-        let captured_sp = cont_shell.sp;
+        let mut entry_frame_index = cont_shell.entry_frame_index;
+        let mut entry_sp = cont_shell.entry_sp;
+        let mut captured_sp = cont_shell.sp;
         let state_marker = cont_shell.state_marker;
         let mut frames = std::mem::take(&mut cont_shell.frames);
         let mut stack = std::mem::take(&mut cont_shell.stack);
         let mut inner_handlers = std::mem::take(&mut cont_shell.inner_handlers);
         let debug_serials = std::mem::take(&mut cont_shell.debug_serials);
+
+        // @KI-248: a resume that ran this handler's frames on top of another
+        // frame moved the handler, but not this continuation, captured
+        // before, which still holds the positions it had. The frames go
+        // where the handler is now, or they land on the frames below it.
+        if let Some((marker, frame, sp, handlers)) = captured_at
+            && let Some(installed) = self.handler_stack.iter().rfind(|h| h.marker == marker)
+            && (installed.entry_frame_index, installed.entry_sp, installed.entry_handler_stack_len)
+                != (frame, sp, handlers)
+        {
+            let (to_frame, to_sp, to_handlers) = (
+                installed.entry_frame_index,
+                installed.entry_sp,
+                installed.entry_handler_stack_len,
+            );
+            entry_frame_index = moved(entry_frame_index, frame, to_frame)?;
+            entry_sp = moved(entry_sp, sp, to_sp)?;
+            captured_sp = moved(captured_sp, sp, to_sp)?;
+            for f in &mut frames {
+                f.base_pointer = moved(f.base_pointer, sp, to_sp)?;
+                f.return_slot = moved(f.return_slot, sp, to_sp)?;
+            }
+            for inner in &mut inner_handlers {
+                inner.entry_frame_index = moved(inner.entry_frame_index, frame, to_frame)?;
+                inner.entry_sp = moved(inner.entry_sp, sp, to_sp)?;
+                inner.entry_handler_stack_len =
+                    moved(inner.entry_handler_stack_len, handlers, to_handlers)?;
+            }
+        }
 
         // Unwind all frames above the handler boundary.
         // On background worker VMs the `frames` vec starts with a single
@@ -556,12 +588,6 @@ impl VM {
         return_slot: usize,
         caller_ip_advance: Option<usize>,
     ) -> Result<(), String> {
-        fn moved(value: usize, from: usize, to: usize) -> Result<usize, String> {
-            value
-                .checked_sub(from)
-                .map(|offset| offset + to)
-                .ok_or_else(|| "resumed continuation holds a position below its boundary".into())
-        }
         // The `resume` call, where the caller shows while the frames run.
         let call_ip = self.frames[self.frame_index].ip;
         let base_sp = match caller_ip_advance {
@@ -974,4 +1000,14 @@ impl RuntimeContext for VM {
         })?;
         self.pop()
     }
+}
+
+/// A position of a continuation's, captured above `from`, moved to lie as
+/// far above `to`. A resume that runs the continuation somewhere else moves
+/// every position it holds this way.
+fn moved(value: usize, from: usize, to: usize) -> Result<usize, String> {
+    value
+        .checked_sub(from)
+        .map(|offset| offset + to)
+        .ok_or_else(|| "resumed continuation holds a position below its boundary".into())
 }

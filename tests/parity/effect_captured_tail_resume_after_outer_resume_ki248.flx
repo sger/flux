@@ -7,7 +7,6 @@
 //      been, over the outer clause, losing four of the five `+ 1`s: it
 //      printed 51 for 55. The second line, whose outer resume is a tail
 //      call, captures nothing outside and was right.
-// skip-way: vm, vm_cached, vm_strict, vm_opt, vm_verify: KI-248 the VM's tail resume jumps to where its handler was
 // parity-expected-stdout-begin
 // 55
 // 50

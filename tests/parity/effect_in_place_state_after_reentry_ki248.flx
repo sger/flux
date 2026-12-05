@@ -6,7 +6,6 @@
 //      handle captures. Each `tick` gives back the old count (0, 10, 20, 30,
 //      40) and each of the five `ask` clauses adds 1 once its `resume`
 //      returns. The VM printed 101: one `+ 1`, not five.
-// skip-way: vm, vm_cached, vm_strict, vm_opt, vm_verify: KI-248 the VM loses the outer clauses' work after resume
 // parity-expected-stdout-begin
 // 105
 // parity-expected-stdout-end
