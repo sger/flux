@@ -2818,6 +2818,14 @@ guard in `append_add`. The benchmark itself uses n=12.
 175,000 die with signal 10. The VM runs 300,000 and reports `E1009` at
 350,000. Here native code gives out first.
 
+The mstate benchmark is the same case, verified 2026-12-05 (e0e40976):
+- Its clauses call what `resume` gives back, so each perform's resume stays
+  pending inside the function the clause returns.
+- Natively, with `-O`, 500,000 runs and 550,000 dies with signal 10. Without
+  `-O`, even 500,000 does, since its frames are larger.
+- The VM runs 3,000,000.
+- The suite's full size stays at 300,000.
+
 **What actually binds.** Not an allocation failure: the VM stack already grows
 on demand. `ensure_stack_capacity_with_headroom` (`src/vm/mod.rs`) resizes by
 1.5x or `STACK_GROW_MIN_CHUNK` (4096 slots), whichever is larger, from an
