@@ -1148,18 +1148,49 @@ ARM_RUNNERS = {
 }
 
 
-def _arm_evidence(thread, arm_frame):
+def _runner_names(frame):
+    """The variables of `frame` that hold an arm's evidence, if the frame is
+    one of the ARM_RUNNERS. GCC renames a static function it clones, as
+    `perform_in_place.isra.0`, so the suffix after a dot is ignored."""
+    return ARM_RUNNERS.get((frame.GetFunctionName() or "").split(".")[0])
+
+
+def _frame_words(memory, thread, first, last):
+    """The words that may hold a runtime frame's locals: the registers of
+    the frames `first` to `last`, then the stack from `first`'s stack
+    pointer up to `last`'s canonical frame address."""
+    for index in range(first, last + 1):
+        for group in thread.GetFrameAtIndex(index).GetRegisters():
+            for register in group:
+                yield register.GetValueAsUnsigned()
+    low = thread.GetFrameAtIndex(first).GetSP()
+    high = thread.GetFrameAtIndex(last).GetCFA()
+    if 0 < low < high and high - low <= 1 << 16:
+        data = memory.read(low, high - low) or b""
+        for offset in range(0, len(data) - 7, 8):
+            yield struct.unpack_from("<Q", data, offset)[0]
+
+
+def _arm_evidence(thread, arm_frame, memory, ctors, current):
     """The evidence that holds the handler of the arm in `arm_frame`, read
-    in the runtime frame that called the arm; None if lldb can't read it."""
+    in the runtime frame that called the arm; None if it isn't found."""
     for index in range(arm_frame.GetFrameID() + 1, thread.GetNumFrames()):
         frame = thread.GetFrameAtIndex(index)
-        names = ARM_RUNNERS.get(frame.GetFunctionName() or "")
+        names = _runner_names(frame)
         if names is None:
             continue
         for name in names:
             value = frame.FindVariable(name)
             if value.IsValid() and value.GetError().Success() and value.GetValueAsUnsigned():
                 return value.GetValueAsUnsigned()
+        # GCC's -O2 leaves lldb-18 no location for those variables. The arm
+        # runs under the evidence its handle was installed over, so its own
+        # entry is the evidence entry, somewhere in the runner's registers
+        # or stack, whose parent is the current evidence.
+        for word in _frame_words(memory, thread, arm_frame.GetFrameID() + 1, index):
+            if (current and Value(memory, ctors, word).object_kind() == OBJ_EVIDENCE
+                    and memory.word(word + 24) == current):
+                return word
         return None
     return None
 
@@ -1186,7 +1217,8 @@ def handlers(thread):
         if _is_arm(arm) and arm not in arms:
             # @KI-245: an arm runs outside its own handler (KI-233), so the
             # current evidence lacks it; the frame that runs the arm has it.
-            evidence = _arm_evidence(thread, shown[0].frame)
+            evidence = _arm_evidence(thread, shown[0].frame, memory, ctors,
+                                     _current_evidence(frame))
             if evidence:
                 found = _evidence_entries(memory, ctors, target, evidence)
                 arms = [entry[1] for entry in found]
