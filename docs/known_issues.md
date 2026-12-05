@@ -237,27 +237,6 @@ tree_explore 3.6% fewer. No other effects benchmark moves by more than
 of its handles with a state runs in place. Open: proposal 0207's S2, the
 runtime's own share of a perform.
 
-### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler
-
-**Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
-
-`tests/debug/native/handlers.flx`, stopped in Flip's clause,
-`flip(resume) -> resume(true) + resume(false)`, at line 25. The VM's
-debugger lists `#0 Flip` and `#1 Counter state = 5`. lldb's `flux handlers`
-lists Counter and `main`'s default handlers, but not Flip, so
-`a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` fails.
-
-Since KI-233's fix, a clause that runs at its prompt runs under its
-handle's parent evidence, so that a perform in it doesn't reach its own
-handler. `handlers` reads the current evidence vector, and Flip's entry
-isn't in it. Since S1 an `InPlace` clause runs under the same evidence, and
-lldb shows it the same way. The VM's debugger lists its handler frames
-instead, which still hold the clause's handler.
-
-A fix would find the arm's own entry elsewhere: in the prompt's frame
-(`flux_yield_prompt`'s `entry`), or, for an in-place arm, in the
-perform's evidence.
-
 ### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()"
 
 **Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
@@ -4009,6 +3988,37 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler — FIXED 2026-12-05
+
+**Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
+
+`tests/debug/native/handlers.flx`, stopped in Flip's clause,
+`flip(resume) -> resume(true) + resume(false)`, at line 25. The VM's
+debugger lists `#0 Flip` and `#1 Counter state = 5`. lldb's `flux handlers`
+lists Counter and `main`'s default handlers, but not Flip, so
+`a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` fails.
+
+Since KI-233's fix, a clause that runs at its prompt runs under its
+handle's parent evidence, so that a perform in it doesn't reach its own
+handler. `handlers` reads the current evidence vector, and Flip's entry
+isn't in it. Since S1 an `InPlace` clause runs under the same evidence, and
+lldb shows it the same way. The VM's debugger lists its handler frames
+instead, which still hold the clause's handler.
+
+A fix would find the arm's own entry elsewhere: in the prompt's frame
+(`flux_yield_prompt`'s `entry`), or, for an in-place arm, in the
+perform's evidence.
+
+**Fixed 2026-12-05 (b177ae6b).** `handlers` in `tools/lldb/flux_lldb.py`
+reads the evidence again when the arm on top isn't in the current one. It
+reads it in the runtime frame that runs the arm: `own` or `own_evv` in
+`flux_yield_prompt`, and `saved_evv` in `perform_in_place`. Then it lists
+from the arm's handler outward, as before. lldb now lists `#0 Flip` and
+`#1 Counter state = 5`, and
+`a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` passes. The
+listing still ends with an `<effect>` line for each of `main`'s default
+handlers whose clause is a table of several operations, as it did before.
 
 ### KI-249 — On the VM, a perform after an inner handle of the same operation ends still reaches that handle's clause, when both clauses only resume — FIXED 2026-12-05
 
