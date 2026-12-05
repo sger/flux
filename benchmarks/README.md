@@ -1175,31 +1175,52 @@ Latest report:
 <!-- countdown-report:start -->
 # Countdown Benchmark Report
 
-- Generated: 2026-12-05 17:11 UTC
+- Generated: 2026-12-05 18:00 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 2000000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `countdown/flux` | 1.276 s | 7.45 ms | 1.271 s | 1.285 s | 18.9 MiB | 35.07 G | 33.85× |
-| `countdown/flux-direct` | 247.1 ms | 6.65 ms | 239.9 ms | 264.1 ms | 18.7 MiB | 6.53 G | 6.55× |
-| `countdown/flux-native` | 37.7 ms | 1.82 ms | 35.6 ms | 46.6 ms | 2.1 MiB | 1.12 G | 1.00× |
-| `countdown/flux-native-direct` | 2.60 ms | 0.37 ms | 2.12 ms | 4.02 ms | 2.1 MiB | 23.3 M | 0.07× |
-| `countdown/rust` | 1.47 ms | 0.27 ms | 1.21 ms | 2.94 ms | 2.0 MiB | 13.9 M | 0.04× |
-| `countdown/python` | 48.1 ms | 1.61 ms | 45.5 ms | 52.9 ms | 10.2 MiB | 1.27 G | 1.28× |
-| `countdown/haskell` | 16.6 ms | 0.86 ms | 14.4 ms | 18.8 ms | 11.4 MiB | 53.7 M | 0.44× |
-| `countdown/ocaml` | 48.5 ms | 2.31 ms | 45.8 ms | 60.2 ms | 4.8 MiB | 560.1 M | 1.29× |
-| `countdown/erlang` | 79.7 ms | 3.42 ms | 75.8 ms | 91.0 ms | 60.9 MiB | 1.58 G | 2.11× |
-| `countdown/elixir` | 151.6 ms | 1.61 ms | 149.6 ms | 156.3 ms | 67.5 MiB | 2.52 G | 4.02× |
-| `countdown/go` | 2.09 ms | 0.09 ms | 1.92 ms | 2.30 ms | 4.4 MiB | 21.9 M | 0.06× |
+| `countdown/flux` | 1.268 s | 10.2 ms | 1.261 s | 1.280 s | 18.8 MiB | 35.06 G | 34.84× |
+| `countdown/flux-direct` | 241.6 ms | 2.61 ms | 238.0 ms | 246.9 ms | 18.7 MiB | 6.53 G | 6.64× |
+| `countdown/flux-native` | 36.4 ms | 0.44 ms | 34.9 ms | 37.5 ms | 2.1 MiB | 1.12 G | 1.00× |
+| `countdown/flux-native-direct` | 2.13 ms | 0.07 ms | 2.04 ms | 2.32 ms | 2.1 MiB | 23.2 M | 0.06× |
+| `countdown/rust` | 1.14 ms | 0.06 ms | 1.07 ms | 1.41 ms | 2.0 MiB | 13.9 M | 0.03× |
+| `countdown/python` | 48.1 ms | 1.96 ms | 44.4 ms | 55.6 ms | 10.2 MiB | 1.27 G | 1.32× |
+| `countdown/haskell` | 17.1 ms | 0.81 ms | 15.4 ms | 19.0 ms | 11.4 MiB | 53.7 M | 0.47× |
+| `countdown/ocaml` | 47.9 ms | 1.89 ms | 45.8 ms | 53.8 ms | 4.8 MiB | 559.9 M | 1.32× |
+| `countdown/koka` | 11.0 ms | 0.24 ms | 10.5 ms | 11.5 ms | 3.0 MiB | 354.0 M | 0.30× |
+| `countdown/erlang` | 78.5 ms | 2.88 ms | 75.9 ms | 92.9 ms | 61.1 MiB | 1.58 G | 2.16× |
+| `countdown/elixir` | 153.0 ms | 5.12 ms | 148.9 ms | 169.4 ms | 67.7 MiB | 2.52 G | 4.20× |
+| `countdown/go` | 2.06 ms | 0.09 ms | 1.93 ms | 2.26 ms | 4.4 MiB | 21.9 M | 0.06× |
 
-VM / native: 33.85×
+VM / native: 34.84×
 
-Effect overhead (with handlers / direct style): VM 5.16×, native 14.51×
+Effect overhead (with handlers / direct style): VM 5.25×, native 17.08×
 
-No baseline for macos-aarch64 yet: record one with --save-baseline.
+### Against the baseline
+
+Baseline: `benchmarks/baselines/macos-aarch64/countdown.json`
+
+| Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
+|:---|---:|---:|---:|---:|:---|---:|
+| `countdown/flux` | 1.268 s | 1.276 s | 0.994× | 0.383 | within noise | 0.9998× |
+| `countdown/flux-direct` | 241.6 ms | 247.1 ms | 0.978× | 0.010 | faster | 0.9996× |
+| `countdown/flux-native` | 36.4 ms | 37.7 ms | 0.966× | 0.000 | faster | 0.9996× |
+| `countdown/flux-native-direct` | 2.13 ms | 2.60 ms | 0.820× | 0.000 | faster | 0.9979× |
+| `countdown/rust` | 1.14 ms | 1.47 ms | 0.775× | 0.000 | faster | 0.9993× |
+| `countdown/python` | 48.1 ms | 48.1 ms | 1.001× | 0.807 | within noise | 1.0000× |
+| `countdown/haskell` | 17.1 ms | 16.6 ms | 1.027× | 0.095 | within noise | 0.9992× |
+| `countdown/ocaml` | 47.9 ms | 48.5 ms | 0.989× | 0.058 | within noise | 0.9997× |
+| `countdown/erlang` | 78.5 ms | 79.7 ms | 0.984× | 0.046 | faster | 0.9989× |
+| `countdown/elixir` | 153.0 ms | 151.6 ms | 1.010× | 0.726 | within noise | 1.0023× |
+| `countdown/go` | 2.06 ms | 2.09 ms | 0.983× | 0.040 | faster | 0.9993× |
+
+Geomean of now / baseline: 0.954×
+
+p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
 ### VM counts
 
@@ -1207,15 +1228,15 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 
 | Count | Now | Baseline | Change |
 |:---|---:|---:|---:|
-| `aether_allocs` | 0 | – | – |
-| `aether_drops` | 38 | – | – |
-| `aether_dups` | 4 | – | – |
-| `aether_reuses` | 0 | – | – |
-| `bytecode_bytes` | 6114 | – | – |
-| `compiler_allocs` | 1982366 | – | – |
-| `core_size` | 239 | – | – |
-| `vm_allocs` | 48002990 | – | – |
-| `vm_instructions` | 40001902 | – | – |
+| `aether_allocs` | 0 | 0 | 0 |
+| `aether_drops` | 38 | 38 | +0.00% |
+| `aether_dups` | 4 | 4 | +0.00% |
+| `aether_reuses` | 0 | 0 | 0 |
+| `bytecode_bytes` | 6114 | 6114 | +0.00% |
+| `compiler_allocs` | 1982332 | 1982366 | -0.00% |
+| `core_size` | 239 | 239 | +0.00% |
+| `vm_allocs` | 48002990 | 48002990 | +0.00% |
+| `vm_instructions` | 40001902 | 40001902 | +0.00% |
 <!-- countdown-report:end -->
 
 ## Iterator
@@ -1250,31 +1271,52 @@ Latest report:
 <!-- iterator-report:start -->
 # Iterator Benchmark Report
 
-- Generated: 2026-12-05 17:11 UTC
+- Generated: 2026-12-05 18:00 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 2000000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `iterator/flux` | 1.252 s | 8.78 ms | 1.243 s | 1.260 s | 18.8 MiB | 35.68 G | 65.23× |
-| `iterator/flux-direct` | 300.0 ms | 3.74 ms | 294.2 ms | 307.0 ms | 18.7 MiB | 8.38 G | 15.63× |
-| `iterator/flux-native` | 19.2 ms | 0.34 ms | 18.3 ms | 20.0 ms | 2.1 MiB | 593.2 M | 1.00× |
-| `iterator/flux-native-direct` | 1.73 ms | 0.06 ms | 1.58 ms | 1.87 ms | 2.1 MiB | 25.2 M | 0.09× |
-| `iterator/rust` | 1.43 ms | 0.13 ms | 1.31 ms | 1.93 ms | 1.9 MiB | 16.3 M | 0.07× |
-| `iterator/python` | 74.1 ms | 1.91 ms | 71.3 ms | 80.8 ms | 10.2 MiB | 2.02 G | 3.86× |
-| `iterator/haskell` | 16.8 ms | 0.53 ms | 15.2 ms | 17.6 ms | 11.4 MiB | 57.6 M | 0.87× |
-| `iterator/ocaml` | 27.1 ms | 0.47 ms | 26.5 ms | 28.3 ms | 4.8 MiB | 313.4 M | 1.41× |
-| `iterator/erlang` | 78.2 ms | 0.64 ms | 77.0 ms | 79.4 ms | 61.0 MiB | 1.60 G | 4.08× |
-| `iterator/elixir` | 150.7 ms | 1.09 ms | 148.7 ms | 152.6 ms | 67.9 MiB | 2.53 G | 7.85× |
-| `iterator/go` | 2.09 ms | 0.10 ms | 1.94 ms | 2.41 ms | 4.4 MiB | 25.9 M | 0.11× |
+| `iterator/flux` | 1.271 s | 29.4 ms | 1.249 s | 1.304 s | 18.8 MiB | 35.68 G | 65.91× |
+| `iterator/flux-direct` | 303.3 ms | 5.57 ms | 291.7 ms | 314.2 ms | 18.7 MiB | 8.38 G | 15.73× |
+| `iterator/flux-native` | 19.3 ms | 0.37 ms | 18.5 ms | 20.4 ms | 2.1 MiB | 593.3 M | 1.00× |
+| `iterator/flux-native-direct` | 1.81 ms | 0.09 ms | 1.67 ms | 2.13 ms | 2.1 MiB | 25.2 M | 0.09× |
+| `iterator/rust` | 1.57 ms | 0.19 ms | 1.35 ms | 2.16 ms | 1.9 MiB | 16.4 M | 0.08× |
+| `iterator/python` | 75.0 ms | 2.23 ms | 71.4 ms | 82.8 ms | 10.2 MiB | 2.03 G | 3.89× |
+| `iterator/haskell` | 16.6 ms | 0.52 ms | 15.1 ms | 17.1 ms | 11.4 MiB | 57.7 M | 0.86× |
+| `iterator/ocaml` | 28.1 ms | 1.04 ms | 26.7 ms | 31.8 ms | 4.8 MiB | 313.8 M | 1.46× |
+| `iterator/koka` | 8.87 ms | 0.15 ms | 8.58 ms | 9.27 ms | 3.0 MiB | 276.0 M | 0.46× |
+| `iterator/erlang` | 80.2 ms | 1.21 ms | 78.3 ms | 83.6 ms | 60.9 MiB | 1.59 G | 4.16× |
+| `iterator/elixir` | 156.0 ms | 1.94 ms | 153.3 ms | 162.0 ms | 67.9 MiB | 2.55 G | 8.09× |
+| `iterator/go` | 2.16 ms | 0.13 ms | 1.96 ms | 2.45 ms | 4.4 MiB | 25.9 M | 0.11× |
 
-VM / native: 65.23×
+VM / native: 65.91×
 
-Effect overhead (with handlers / direct style): VM 4.17×, native 11.10×
+Effect overhead (with handlers / direct style): VM 4.19×, native 10.66×
 
-No baseline for macos-aarch64 yet: record one with --save-baseline.
+### Against the baseline
+
+Baseline: `benchmarks/baselines/macos-aarch64/iterator.json`
+
+| Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
+|:---|---:|---:|---:|---:|:---|---:|
+| `iterator/flux` | 1.271 s | 1.252 s | 1.015× | 0.663 | within noise | 1.0001× |
+| `iterator/flux-direct` | 303.3 ms | 300.0 ms | 1.011× | 0.064 | within noise | 1.0006× |
+| `iterator/flux-native` | 19.3 ms | 19.2 ms | 1.005× | 0.247 | within noise | 1.0001× |
+| `iterator/flux-native-direct` | 1.81 ms | 1.73 ms | 1.047× | 0.000 | slower | 0.9992× |
+| `iterator/rust` | 1.57 ms | 1.43 ms | 1.100× | 0.000 | slower | 1.0014× |
+| `iterator/python` | 75.0 ms | 74.1 ms | 1.012× | 0.060 | within noise | 1.0007× |
+| `iterator/haskell` | 16.6 ms | 16.8 ms | 0.988× | 0.102 | within noise | 1.0009× |
+| `iterator/ocaml` | 28.1 ms | 27.1 ms | 1.036× | 0.000 | slower | 1.0013× |
+| `iterator/erlang` | 80.2 ms | 78.2 ms | 1.025× | 0.000 | slower | 0.9966× |
+| `iterator/elixir` | 156.0 ms | 150.7 ms | 1.035× | 0.000 | slower | 1.0102× |
+| `iterator/go` | 2.16 ms | 2.09 ms | 1.033× | 0.006 | slower | 1.0003× |
+
+Geomean of now / baseline: 1.027×
+
+p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
 ### VM counts
 
@@ -1282,15 +1324,15 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 
 | Count | Now | Baseline | Change |
 |:---|---:|---:|---:|
-| `aether_allocs` | 0 | – | – |
-| `aether_drops` | 38 | – | – |
-| `aether_dups` | 3 | – | – |
-| `aether_reuses` | 0 | – | – |
-| `bytecode_bytes` | 6169 | – | – |
-| `compiler_allocs` | 1985306 | – | – |
-| `core_size` | 269 | – | – |
-| `vm_allocs` | 52003060 | – | – |
-| `vm_instructions` | 34001942 | – | – |
+| `aether_allocs` | 0 | 0 | 0 |
+| `aether_drops` | 38 | 38 | +0.00% |
+| `aether_dups` | 3 | 3 | +0.00% |
+| `aether_reuses` | 0 | 0 | 0 |
+| `bytecode_bytes` | 6169 | 6169 | +0.00% |
+| `compiler_allocs` | 1985333 | 1985306 | +0.00% |
+| `core_size` | 269 | 269 | +0.00% |
+| `vm_allocs` | 52003060 | 52003060 | +0.00% |
+| `vm_instructions` | 34001942 | 34001942 | +0.00% |
 <!-- iterator-report:end -->
 
 ## Counter
@@ -1327,31 +1369,52 @@ Latest report:
 <!-- counter-report:start -->
 # Counter Benchmark Report
 
-- Generated: 2026-12-05 17:12 UTC
+- Generated: 2026-12-05 18:00 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 2000000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `counter/flux` | 1.328 s | 6.77 ms | 1.323 s | 1.336 s | 18.8 MiB | 36.81 G | 36.29× |
-| `counter/flux-direct` | 287.4 ms | 5.79 ms | 278.3 ms | 298.2 ms | 18.8 MiB | 7.89 G | 7.85× |
-| `counter/flux-native` | 36.6 ms | 0.59 ms | 34.4 ms | 38.0 ms | 2.1 MiB | 1.13 G | 1.00× |
-| `counter/flux-native-direct` | 2.13 ms | 0.06 ms | 2.03 ms | 2.28 ms | 2.1 MiB | 25.2 M | 0.06× |
-| `counter/rust` | 1.17 ms | 0.06 ms | 1.08 ms | 1.34 ms | 2.0 MiB | 13.9 M | 0.03× |
-| `counter/python` | 70.8 ms | 1.41 ms | 68.1 ms | 74.4 ms | 10.2 MiB | 1.92 G | 1.93× |
-| `counter/haskell` | 17.0 ms | 0.91 ms | 14.2 ms | 18.2 ms | 11.4 MiB | 55.9 M | 0.46× |
-| `counter/ocaml` | 46.8 ms | 0.37 ms | 46.3 ms | 48.7 ms | 4.8 MiB | 563.6 M | 1.28× |
-| `counter/erlang` | 78.2 ms | 1.09 ms | 76.3 ms | 80.9 ms | 61.0 MiB | 1.59 G | 2.14× |
-| `counter/elixir` | 150.8 ms | 0.82 ms | 148.6 ms | 152.0 ms | 67.6 MiB | 2.52 G | 4.12× |
-| `counter/go` | 2.06 ms | 0.10 ms | 1.88 ms | 2.35 ms | 4.4 MiB | 23.9 M | 0.06× |
+| `counter/flux` | 1.341 s | 9.26 ms | 1.331 s | 1.350 s | 18.8 MiB | 36.81 G | 36.36× |
+| `counter/flux-direct` | 292.6 ms | 7.72 ms | 287.1 ms | 312.9 ms | 18.7 MiB | 7.89 G | 7.93× |
+| `counter/flux-native` | 36.9 ms | 0.52 ms | 35.6 ms | 37.9 ms | 2.1 MiB | 1.13 G | 1.00× |
+| `counter/flux-native-direct` | 2.17 ms | 0.07 ms | 2.07 ms | 2.31 ms | 2.1 MiB | 25.2 M | 0.06× |
+| `counter/rust` | 1.16 ms | 0.07 ms | 1.05 ms | 1.36 ms | 2.0 MiB | 13.8 M | 0.03× |
+| `counter/python` | 72.1 ms | 2.10 ms | 68.5 ms | 80.6 ms | 10.2 MiB | 1.92 G | 1.96× |
+| `counter/haskell` | 16.8 ms | 0.60 ms | 14.6 ms | 17.7 ms | 11.4 MiB | 55.7 M | 0.46× |
+| `counter/ocaml` | 47.0 ms | 0.40 ms | 46.4 ms | 49.2 ms | 4.8 MiB | 563.7 M | 1.27× |
+| `counter/koka` | 11.6 ms | 0.78 ms | 10.8 ms | 15.0 ms | 3.0 MiB | 362.0 M | 0.31× |
+| `counter/erlang` | 79.9 ms | 4.54 ms | 75.9 ms | 97.6 ms | 61.0 MiB | 1.59 G | 2.17× |
+| `counter/elixir` | 152.2 ms | 2.87 ms | 149.8 ms | 163.5 ms | 67.7 MiB | 2.53 G | 4.13× |
+| `counter/go` | 2.08 ms | 0.09 ms | 1.91 ms | 2.33 ms | 4.4 MiB | 23.9 M | 0.06× |
 
-VM / native: 36.29×
+VM / native: 36.36×
 
-Effect overhead (with handlers / direct style): VM 4.62×, native 17.21×
+Effect overhead (with handlers / direct style): VM 4.58×, native 17.02×
 
-No baseline for macos-aarch64 yet: record one with --save-baseline.
+### Against the baseline
+
+Baseline: `benchmarks/baselines/macos-aarch64/counter.json`
+
+| Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
+|:---|---:|---:|---:|---:|:---|---:|
+| `counter/flux` | 1.341 s | 1.328 s | 1.009× | 0.190 | within noise | 0.9999× |
+| `counter/flux-direct` | 292.6 ms | 287.4 ms | 1.018× | 0.026 | slower | 0.9999× |
+| `counter/flux-native` | 36.9 ms | 36.6 ms | 1.007× | 0.019 | slower | 1.0000× |
+| `counter/flux-native-direct` | 2.17 ms | 2.13 ms | 1.018× | 0.008 | slower | 1.0002× |
+| `counter/rust` | 1.16 ms | 1.17 ms | 0.996× | 0.482 | within noise | 0.9994× |
+| `counter/python` | 72.1 ms | 70.8 ms | 1.018× | 0.001 | slower | 1.0001× |
+| `counter/haskell` | 16.8 ms | 17.0 ms | 0.991× | 0.187 | within noise | 0.9962× |
+| `counter/ocaml` | 47.0 ms | 46.8 ms | 1.004× | 0.002 | slower | 1.0002× |
+| `counter/erlang` | 79.9 ms | 78.2 ms | 1.022× | 0.100 | within noise | 1.0036× |
+| `counter/elixir` | 152.2 ms | 150.8 ms | 1.009× | 0.010 | slower | 1.0012× |
+| `counter/go` | 2.08 ms | 2.06 ms | 1.011× | 0.131 | within noise | 1.0005× |
+
+Geomean of now / baseline: 1.009×
+
+p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
 ### VM counts
 
@@ -1359,15 +1422,15 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 
 | Count | Now | Baseline | Change |
 |:---|---:|---:|---:|
-| `aether_allocs` | 0 | – | – |
-| `aether_drops` | 38 | – | – |
-| `aether_dups` | 4 | – | – |
-| `aether_reuses` | 0 | – | – |
-| `bytecode_bytes` | 6127 | – | – |
-| `compiler_allocs` | 1983829 | – | – |
-| `core_size` | 254 | – | – |
-| `vm_allocs` | 48002993 | – | – |
-| `vm_instructions` | 44001905 | – | – |
+| `aether_allocs` | 0 | 0 | 0 |
+| `aether_drops` | 38 | 38 | +0.00% |
+| `aether_dups` | 4 | 4 | +0.00% |
+| `aether_reuses` | 0 | 0 | 0 |
+| `bytecode_bytes` | 6127 | 6127 | +0.00% |
+| `compiler_allocs` | 1983698 | 1983829 | -0.01% |
+| `core_size` | 254 | 254 | +0.00% |
+| `vm_allocs` | 48002993 | 48002993 | +0.00% |
+| `vm_instructions` | 44001905 | 44001905 | +0.00% |
 <!-- counter-report:end -->
 
 ## Generator
@@ -1405,29 +1468,30 @@ Latest report:
 <!-- generator-report:start -->
 # Generator Benchmark Report
 
-- Generated: 2026-12-05 17:12 UTC
+- Generated: 2026-12-05 18:01 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 17 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `generator/flux` | 1.092 s | 14.1 ms | 1.082 s | 1.108 s | 19.0 MiB | 30.54 G | 88.46× |
-| `generator/flux-direct` | 172.3 ms | 1.44 ms | 170.1 ms | 175.2 ms | 18.8 MiB | 3.82 G | 13.96× |
-| `generator/flux-native` | 12.3 ms | 0.17 ms | 12.1 ms | 12.8 ms | 2.1 MiB | 311.5 M | 1.00× |
-| `generator/flux-native-direct` | 1.65 ms | 0.06 ms | 1.56 ms | 1.95 ms | 2.1 MiB | 26.1 M | 0.13× |
-| `generator/rust` | 1.28 ms | 0.07 ms | 1.20 ms | 1.58 ms | 2.0 MiB | 15.8 M | 0.10× |
-| `generator/python` | 23.8 ms | 0.45 ms | 22.6 ms | 24.8 ms | 10.2 MiB | 422.9 M | 1.93× |
-| `generator/haskell` | 16.7 ms | 0.81 ms | 13.9 ms | 18.0 ms | 11.4 MiB | 56.7 M | 1.35× |
-| `generator/ocaml` | 4.92 ms | 0.45 ms | 4.61 ms | 7.01 ms | 4.8 MiB | 45.1 M | 0.40× |
-| `generator/erlang` | 76.5 ms | 0.82 ms | 74.7 ms | 78.4 ms | 60.9 MiB | 1.55 G | 6.20× |
-| `generator/elixir` | 149.6 ms | 1.45 ms | 148.0 ms | 153.2 ms | 67.7 MiB | 2.49 G | 12.12× |
-| `generator/go` | 1.76 ms | 0.09 ms | 1.64 ms | 2.16 ms | 4.4 MiB | 21.6 M | 0.14× |
+| `generator/flux` | 1.115 s | 11.8 ms | 1.101 s | 1.124 s | 18.9 MiB | 30.55 G | 88.79× |
+| `generator/flux-direct` | 175.6 ms | 2.34 ms | 172.7 ms | 180.5 ms | 18.8 MiB | 3.82 G | 13.99× |
+| `generator/flux-native` | 12.6 ms | 0.20 ms | 12.1 ms | 13.0 ms | 2.0 MiB | 311.5 M | 1.00× |
+| `generator/flux-native-direct` | 1.68 ms | 0.07 ms | 1.56 ms | 1.85 ms | 2.1 MiB | 26.1 M | 0.13× |
+| `generator/rust` | 1.28 ms | 0.07 ms | 1.17 ms | 1.55 ms | 2.0 MiB | 15.8 M | 0.10× |
+| `generator/python` | 24.2 ms | 0.45 ms | 23.5 ms | 25.3 ms | 10.2 MiB | 423.0 M | 1.93× |
+| `generator/haskell` | 16.9 ms | 0.77 ms | 14.0 ms | 18.3 ms | 11.4 MiB | 56.9 M | 1.35× |
+| `generator/ocaml` | 4.93 ms | 0.38 ms | 4.57 ms | 6.48 ms | 4.8 MiB | 45.2 M | 0.39× |
+| `generator/koka` | 14.1 ms | 0.25 ms | 13.6 ms | 14.8 ms | 3.0 MiB | 350.1 M | 1.12× |
+| `generator/erlang` | 77.3 ms | 1.15 ms | 73.7 ms | 79.7 ms | 61.0 MiB | 1.55 G | 6.16× |
+| `generator/elixir` | 150.8 ms | 1.25 ms | 148.5 ms | 153.9 ms | 67.8 MiB | 2.50 G | 12.02× |
+| `generator/go` | 1.76 ms | 0.09 ms | 1.62 ms | 2.13 ms | 4.4 MiB | 21.6 M | 0.14× |
 
-VM / native: 88.46×
+VM / native: 88.79×
 
-Effect overhead (with handlers / direct style): VM 6.34×, native 7.47×
+Effect overhead (with handlers / direct style): VM 6.35×, native 7.48×
 
 ### Against the baseline
 
@@ -1435,19 +1499,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/generator.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `generator/flux` | 1.092 s | 1.152 s | 0.948× | 0.081 | within noise | 0.9807× |
-| `generator/flux-direct` | 172.3 ms | 180.4 ms | 0.955× | 0.000 | faster | 0.9882× |
-| `generator/flux-native` | 12.3 ms | 15.9 ms | 0.778× | 0.000 | faster | 0.8108× |
-| `generator/flux-native-direct` | 1.65 ms | 1.65 ms | 1.001× | 0.632 | within noise | 1.0165× |
-| `generator/rust` | 1.28 ms | 1.24 ms | 1.033× | 0.000 | slower | 1.0274× |
-| `generator/python` | 23.8 ms | 23.8 ms | 1.001× | 0.992 | within noise | 0.9956× |
-| `generator/haskell` | 16.7 ms | 16.3 ms | 1.023× | 0.004 | slower | 1.0082× |
-| `generator/ocaml` | 4.92 ms | 4.94 ms | 0.997× | 0.350 | within noise | 1.0108× |
-| `generator/erlang` | 76.5 ms | 73.3 ms | 1.044× | 0.000 | slower | 1.0316× |
-| `generator/elixir` | 149.6 ms | 130.9 ms | 1.143× | 0.000 | slower | 1.0364× |
-| `generator/go` | 1.76 ms | 1.72 ms | 1.026× | 0.002 | slower | 1.0225× |
+| `generator/flux` | 1.115 s | 1.092 s | 1.021× | 0.190 | within noise | 1.0003× |
+| `generator/flux-direct` | 175.6 ms | 172.3 ms | 1.019× | 0.000 | slower | 0.9999× |
+| `generator/flux-native` | 12.6 ms | 12.3 ms | 1.017× | 0.000 | slower | 1.0000× |
+| `generator/flux-native-direct` | 1.68 ms | 1.65 ms | 1.016× | 0.034 | slower | 1.0000× |
+| `generator/rust` | 1.28 ms | 1.28 ms | 0.999× | 0.828 | within noise | 0.9999× |
+| `generator/python` | 24.2 ms | 23.8 ms | 1.019× | 0.000 | slower | 1.0002× |
+| `generator/haskell` | 16.9 ms | 16.7 ms | 1.013× | 0.248 | within noise | 1.0041× |
+| `generator/ocaml` | 4.93 ms | 4.92 ms | 1.001× | 0.537 | within noise | 1.0004× |
+| `generator/erlang` | 77.3 ms | 76.5 ms | 1.010× | 0.001 | slower | 1.0024× |
+| `generator/elixir` | 150.8 ms | 149.6 ms | 1.008× | 0.004 | slower | 1.0006× |
+| `generator/go` | 1.76 ms | 1.76 ms | 0.997× | 0.762 | within noise | 1.0002× |
 
-Geomean of now / baseline: 0.991×
+Geomean of now / baseline: 1.011×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1462,9 +1526,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 4 | 4 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6405 | 6405 | +0.00% |
-| `compiler_allocs` | 2001585 | 2001192 | +0.02% |
+| `compiler_allocs` | 2001620 | 2001585 | +0.00% |
 | `core_size` | 311 | 311 | +0.00% |
-| `vm_allocs` | 62367542 | 62458526 | -0.15% |
+| `vm_allocs` | 62367542 | 62367542 | +0.00% |
 | `vm_instructions` | 11536447 | 11536447 | +0.00% |
 <!-- generator-report:end -->
 
@@ -1504,29 +1568,30 @@ Latest report:
 <!-- triples-report:start -->
 # Triples Benchmark Report
 
-- Generated: 2026-12-05 17:12 UTC
+- Generated: 2026-12-05 18:01 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 200 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `triples/flux` | 1.383 s | 5.30 ms | 1.379 s | 1.389 s | 19.1 MiB | 36.74 G | 10.88× |
-| `triples/flux-direct` | 307.5 ms | 2.72 ms | 304.0 ms | 312.4 ms | 18.9 MiB | 8.16 G | 2.42× |
-| `triples/flux-native` | 127.1 ms | 1.01 ms | 124.9 ms | 129.6 ms | 2.2 MiB | 3.50 G | 1.00× |
-| `triples/flux-native-direct` | 1.68 ms | 0.08 ms | 1.57 ms | 1.94 ms | 2.1 MiB | 24.8 M | 0.01× |
-| `triples/rust` | 1.65 ms | 0.07 ms | 1.54 ms | 1.90 ms | 2.0 MiB | 23.3 M | 0.01× |
-| `triples/python` | 46.6 ms | 0.96 ms | 44.7 ms | 49.1 ms | 10.2 MiB | 1.20 G | 0.37× |
-| `triples/haskell` | 16.5 ms | 0.53 ms | 14.6 ms | 17.3 ms | 11.4 MiB | 60.7 M | 0.13× |
-| `triples/ocaml` | 2.23 ms | 0.28 ms | 1.98 ms | 3.27 ms | 2.6 MiB | 40.7 M | 0.02× |
-| `triples/erlang` | 79.1 ms | 3.10 ms | 75.3 ms | 91.2 ms | 61.0 MiB | 1.59 G | 0.62× |
-| `triples/elixir` | 150.8 ms | 0.93 ms | 149.1 ms | 153.3 ms | 67.8 MiB | 2.54 G | 1.19× |
-| `triples/go` | 2.36 ms | 0.10 ms | 2.17 ms | 2.64 ms | 4.4 MiB | 38.0 M | 0.02× |
+| `triples/flux` | 1.418 s | 1.57 ms | 1.416 s | 1.419 s | 19.0 MiB | 36.72 G | 10.82× |
+| `triples/flux-direct` | 310.4 ms | 3.69 ms | 305.0 ms | 316.0 ms | 18.8 MiB | 8.16 G | 2.37× |
+| `triples/flux-native` | 131.0 ms | 3.49 ms | 128.2 ms | 143.6 ms | 2.2 MiB | 3.50 G | 1.00× |
+| `triples/flux-native-direct` | 1.68 ms | 0.08 ms | 1.55 ms | 1.93 ms | 2.1 MiB | 24.8 M | 0.01× |
+| `triples/rust` | 1.66 ms | 0.05 ms | 1.58 ms | 1.79 ms | 2.0 MiB | 23.3 M | 0.01× |
+| `triples/python` | 47.1 ms | 0.94 ms | 45.4 ms | 49.5 ms | 10.2 MiB | 1.20 G | 0.36× |
+| `triples/haskell` | 16.3 ms | 0.76 ms | 13.8 ms | 17.5 ms | 11.4 MiB | 60.8 M | 0.12× |
+| `triples/ocaml` | 2.25 ms | 0.26 ms | 2.01 ms | 3.11 ms | 2.6 MiB | 40.7 M | 0.02× |
+| `triples/koka` | 203.7 ms | 0.88 ms | 202.5 ms | 205.3 ms | 3.0 MiB | 5.65 G | 1.55× |
+| `triples/erlang` | 78.3 ms | 0.86 ms | 76.1 ms | 80.0 ms | 60.9 MiB | 1.59 G | 0.60× |
+| `triples/elixir` | 153.3 ms | 3.60 ms | 150.4 ms | 166.9 ms | 67.6 MiB | 2.53 G | 1.17× |
+| `triples/go` | 2.37 ms | 0.11 ms | 2.17 ms | 2.62 ms | 4.4 MiB | 38.0 M | 0.02× |
 
-VM / native: 10.88×
+VM / native: 10.82×
 
-Effect overhead (with handlers / direct style): VM 4.50×, native 75.71×
+Effect overhead (with handlers / direct style): VM 4.57×, native 77.84×
 
 ### Against the baseline
 
@@ -1534,19 +1599,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/triples.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `triples/flux` | 1.383 s | 1.404 s | 0.985× | 0.081 | within noise | 1.0091× |
-| `triples/flux-direct` | 307.5 ms | 326.2 ms | 0.943× | 0.000 | faster | 0.9631× |
-| `triples/flux-native` | 127.1 ms | 121.3 ms | 1.048× | 0.000 | slower | 1.1372× |
-| `triples/flux-native-direct` | 1.68 ms | 1.65 ms | 1.016× | 0.160 | within noise | 1.0185× |
-| `triples/rust` | 1.65 ms | 1.65 ms | 0.996× | 0.871 | within noise | 1.0192× |
-| `triples/python` | 46.6 ms | 47.4 ms | 0.983× | 0.000 | faster | 0.9984× |
-| `triples/haskell` | 16.5 ms | 16.5 ms | 1.003× | 0.073 | within noise | 1.0073× |
-| `triples/ocaml` | 2.23 ms | 2.23 ms | 1.001× | 0.997 | within noise | 1.0117× |
-| `triples/erlang` | 79.1 ms | 75.0 ms | 1.056× | 0.000 | slower | 1.0279× |
-| `triples/elixir` | 150.8 ms | 133.6 ms | 1.129× | 0.000 | slower | 1.0344× |
-| `triples/go` | 2.36 ms | 2.30 ms | 1.024× | 0.011 | slower | 1.0130× |
+| `triples/flux` | 1.418 s | 1.383 s | 1.025× | 0.081 | within noise | 0.9995× |
+| `triples/flux-direct` | 310.4 ms | 307.5 ms | 1.010× | 0.133 | within noise | 1.0002× |
+| `triples/flux-native` | 131.0 ms | 127.1 ms | 1.031× | 0.000 | slower | 1.0001× |
+| `triples/flux-native-direct` | 1.68 ms | 1.68 ms | 1.002× | 0.657 | within noise | 1.0001× |
+| `triples/rust` | 1.66 ms | 1.65 ms | 1.011× | 0.050 | slower | 1.0001× |
+| `triples/python` | 47.1 ms | 46.6 ms | 1.012× | 0.009 | slower | 1.0002× |
+| `triples/haskell` | 16.3 ms | 16.5 ms | 0.987× | 0.053 | within noise | 1.0002× |
+| `triples/ocaml` | 2.25 ms | 2.23 ms | 1.007× | 0.465 | within noise | 1.0000× |
+| `triples/erlang` | 78.3 ms | 79.1 ms | 0.990× | 0.615 | within noise | 1.0014× |
+| `triples/elixir` | 153.3 ms | 150.8 ms | 1.016× | 0.000 | slower | 0.9975× |
+| `triples/go` | 2.37 ms | 2.36 ms | 1.008× | 0.357 | within noise | 1.0002× |
 
-Geomean of now / baseline: 1.016×
+Geomean of now / baseline: 1.009×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1561,9 +1626,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 3 | 3 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6215 | 6215 | +0.00% |
-| `compiler_allocs` | 1994814 | 1994296 | +0.03% |
+| `compiler_allocs` | 1994852 | 1994814 | +0.00% |
 | `core_size` | 344 | 344 | +0.00% |
-| `vm_allocs` | 36041563 | 36041570 | -0.00% |
+| `vm_allocs` | 36041563 | 36041563 | +0.00% |
 | `vm_instructions` | 50774017 | 50774017 | +0.00% |
 <!-- triples-report:end -->
 
@@ -1606,29 +1671,30 @@ Latest report:
 <!-- tree-explore-report:start -->
 # Tree Explore Benchmark Report
 
-- Generated: 2026-12-05 17:13 UTC
+- Generated: 2026-12-05 18:02 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 11 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `tree_explore/flux` | 953.7 ms | 6.88 ms | 949.4 ms | 961.6 ms | 19.8 MiB | 26.21 G | 141.83× |
-| `tree_explore/flux-direct` | 661.8 ms | 4.82 ms | 657.5 ms | 668.2 ms | 19.8 MiB | 19.33 G | 98.43× |
-| `tree_explore/flux-native` | 6.72 ms | 0.14 ms | 6.47 ms | 7.19 ms | 2.2 MiB | 156.9 M | 1.00× |
-| `tree_explore/flux-native-direct` | 3.64 ms | 0.07 ms | 3.53 ms | 3.84 ms | 2.2 MiB | 60.4 M | 0.54× |
-| `tree_explore/rust` | 1.98 ms | 0.06 ms | 1.87 ms | 2.13 ms | 2.2 MiB | 40.1 M | 0.29× |
-| `tree_explore/python` | 41.1 ms | 0.50 ms | 40.1 ms | 42.8 ms | 10.6 MiB | 907.7 M | 6.11× |
-| `tree_explore/haskell` | 15.8 ms | 0.37 ms | 14.5 ms | 16.4 ms | 11.4 MiB | 104.7 M | 2.35× |
-| `tree_explore/ocaml` | 2.35 ms | 0.10 ms | 2.20 ms | 2.74 ms | 5.0 MiB | 43.0 M | 0.35× |
-| `tree_explore/erlang` | 77.5 ms | 0.85 ms | 75.9 ms | 79.7 ms | 61.1 MiB | 1.58 G | 11.53× |
-| `tree_explore/elixir` | 151.9 ms | 1.14 ms | 150.0 ms | 154.5 ms | 67.9 MiB | 2.54 G | 22.59× |
-| `tree_explore/go` | 2.14 ms | 0.12 ms | 1.93 ms | 2.51 ms | 6.5 MiB | 31.9 M | 0.32× |
+| `tree_explore/flux` | 980.1 ms | 13.5 ms | 965.3 ms | 991.8 ms | 19.8 MiB | 26.20 G | 143.85× |
+| `tree_explore/flux-direct` | 685.5 ms | 11.8 ms | 672.4 ms | 699.5 ms | 19.7 MiB | 19.34 G | 100.61× |
+| `tree_explore/flux-native` | 6.81 ms | 0.14 ms | 6.55 ms | 7.14 ms | 2.2 MiB | 156.9 M | 1.00× |
+| `tree_explore/flux-native-direct` | 3.63 ms | 0.07 ms | 3.53 ms | 3.78 ms | 2.2 MiB | 60.4 M | 0.53× |
+| `tree_explore/rust` | 2.00 ms | 0.08 ms | 1.88 ms | 2.33 ms | 2.2 MiB | 40.1 M | 0.29× |
+| `tree_explore/python` | 41.8 ms | 0.43 ms | 40.8 ms | 42.5 ms | 10.6 MiB | 907.9 M | 6.13× |
+| `tree_explore/haskell` | 15.8 ms | 0.37 ms | 13.9 ms | 16.2 ms | 11.4 MiB | 105.0 M | 2.32× |
+| `tree_explore/ocaml` | 2.35 ms | 0.11 ms | 2.19 ms | 2.69 ms | 5.0 MiB | 43.0 M | 0.35× |
+| `tree_explore/koka` | 5.08 ms | 0.10 ms | 4.89 ms | 5.38 ms | 3.1 MiB | 111.7 M | 0.75× |
+| `tree_explore/erlang` | 78.6 ms | 0.81 ms | 76.9 ms | 80.3 ms | 61.0 MiB | 1.58 G | 11.53× |
+| `tree_explore/elixir` | 154.2 ms | 3.78 ms | 151.0 ms | 166.4 ms | 67.9 MiB | 2.55 G | 22.63× |
+| `tree_explore/go` | 2.16 ms | 0.08 ms | 2.00 ms | 2.42 ms | 6.5 MiB | 32.0 M | 0.32× |
 
-VM / native: 141.83×
+VM / native: 143.85×
 
-Effect overhead (with handlers / direct style): VM 1.44×, native 1.85×
+Effect overhead (with handlers / direct style): VM 1.43×, native 1.88×
 
 ### Against the baseline
 
@@ -1636,19 +1702,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/tree_explore.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `tree_explore/flux` | 953.7 ms | 990.9 ms | 0.962× | 0.081 | within noise | 0.9814× |
-| `tree_explore/flux-direct` | 661.8 ms | 704.3 ms | 0.940× | 0.030 | faster | 0.9780× |
-| `tree_explore/flux-native` | 6.72 ms | 17.1 ms | 0.394× | 0.000 | faster | 0.3644× |
-| `tree_explore/flux-native-direct` | 3.64 ms | 3.64 ms | 1.001× | 0.679 | within noise | 1.0061× |
-| `tree_explore/rust` | 1.98 ms | 1.92 ms | 1.031× | 0.000 | slower | 1.0109× |
-| `tree_explore/python` | 41.1 ms | 40.7 ms | 1.010× | 0.001 | slower | 0.9975× |
-| `tree_explore/haskell` | 15.8 ms | 16.0 ms | 0.988× | 0.000 | faster | 1.0042× |
-| `tree_explore/ocaml` | 2.35 ms | 2.29 ms | 1.025× | 0.001 | slower | 1.0116× |
-| `tree_explore/erlang` | 77.5 ms | 74.7 ms | 1.037× | 0.000 | slower | 1.0305× |
-| `tree_explore/elixir` | 151.9 ms | 132.8 ms | 1.143× | 0.000 | slower | 1.0357× |
-| `tree_explore/go` | 2.14 ms | 2.15 ms | 0.996× | 0.467 | within noise | 1.0132× |
+| `tree_explore/flux` | 980.1 ms | 953.7 ms | 1.028× | 0.081 | within noise | 1.0000× |
+| `tree_explore/flux-direct` | 685.5 ms | 661.8 ms | 1.036× | 0.030 | slower | 1.0001× |
+| `tree_explore/flux-native` | 6.81 ms | 6.72 ms | 1.013× | 0.001 | slower | 0.9999× |
+| `tree_explore/flux-native-direct` | 3.63 ms | 3.64 ms | 0.996× | 0.270 | within noise | 1.0001× |
+| `tree_explore/rust` | 2.00 ms | 1.98 ms | 1.008× | 0.366 | within noise | 1.0006× |
+| `tree_explore/python` | 41.8 ms | 41.1 ms | 1.017× | 0.000 | slower | 1.0002× |
+| `tree_explore/haskell` | 15.8 ms | 15.8 ms | 1.000× | 0.915 | within noise | 1.0033× |
+| `tree_explore/ocaml` | 2.35 ms | 2.35 ms | 0.999× | 0.904 | within noise | 1.0001× |
+| `tree_explore/erlang` | 78.6 ms | 77.5 ms | 1.014× | 0.000 | slower | 0.9971× |
+| `tree_explore/elixir` | 154.2 ms | 151.9 ms | 1.015× | 0.002 | slower | 1.0013× |
+| `tree_explore/go` | 2.16 ms | 2.14 ms | 1.010× | 0.216 | within noise | 1.0010× |
 
-Geomean of now / baseline: 0.929×
+Geomean of now / baseline: 1.012×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1663,9 +1729,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 11 | 11 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6555 | 6555 | +0.00% |
-| `compiler_allocs` | 2019838 | 2019562 | +0.01% |
+| `compiler_allocs` | 2019853 | 2019838 | +0.00% |
 | `core_size` | 437 | 437 | +0.00% |
-| `vm_allocs` | 43250930 | 43250946 | -0.00% |
+| `vm_allocs` | 43250930 | 43250930 | +0.00% |
 | `vm_instructions` | 33703217 | 33703217 | +0.00% |
 <!-- tree-explore-report:end -->
 
@@ -1709,29 +1775,30 @@ Latest report:
 <!-- parsing-dollars-report:start -->
 # Parsing Dollars Benchmark Report
 
-- Generated: 2026-12-05 17:13 UTC
+- Generated: 2026-12-05 18:02 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 1500 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `parsing_dollars/flux` | 989.3 ms | 9.10 ms | 981.8 ms | 999.4 ms | 19.1 MiB | 29.31 G | 22.72× |
-| `parsing_dollars/flux-direct` | 360.5 ms | 3.81 ms | 354.9 ms | 367.8 ms | 18.8 MiB | 10.41 G | 8.28× |
-| `parsing_dollars/flux-native` | 43.5 ms | 0.97 ms | 41.8 ms | 46.8 ms | 2.0 MiB | 1.28 G | 1.00× |
-| `parsing_dollars/flux-native-direct` | 2.31 ms | 0.07 ms | 2.20 ms | 2.47 ms | 2.1 MiB | 33.2 M | 0.05× |
-| `parsing_dollars/rust` | 1.16 ms | 0.07 ms | 1.05 ms | 1.33 ms | 1.9 MiB | 13.8 M | 0.03× |
-| `parsing_dollars/python` | 62.3 ms | 2.31 ms | 56.9 ms | 68.0 ms | 10.2 MiB | 1.58 G | 1.43× |
-| `parsing_dollars/haskell` | 16.7 ms | 0.71 ms | 14.1 ms | 17.6 ms | 11.4 MiB | 54.4 M | 0.38× |
-| `parsing_dollars/ocaml` | 15.9 ms | 0.44 ms | 15.6 ms | 18.8 ms | 4.9 MiB | 188.7 M | 0.37× |
-| `parsing_dollars/erlang` | 77.7 ms | 1.29 ms | 75.1 ms | 81.5 ms | 61.0 MiB | 1.59 G | 1.78× |
-| `parsing_dollars/elixir` | 150.8 ms | 1.19 ms | 148.2 ms | 152.8 ms | 67.9 MiB | 2.53 G | 3.46× |
-| `parsing_dollars/go` | 2.22 ms | 0.11 ms | 2.04 ms | 2.59 ms | 4.4 MiB | 34.9 M | 0.05× |
+| `parsing_dollars/flux` | 1.016 s | 10.8 ms | 1.008 s | 1.028 s | 18.9 MiB | 29.31 G | 23.03× |
+| `parsing_dollars/flux-direct` | 366.2 ms | 3.88 ms | 359.8 ms | 370.7 ms | 18.8 MiB | 10.41 G | 8.30× |
+| `parsing_dollars/flux-native` | 44.1 ms | 0.81 ms | 42.8 ms | 46.5 ms | 2.0 MiB | 1.28 G | 1.00× |
+| `parsing_dollars/flux-native-direct` | 2.30 ms | 0.07 ms | 2.20 ms | 2.54 ms | 2.1 MiB | 33.2 M | 0.05× |
+| `parsing_dollars/rust` | 1.15 ms | 0.05 ms | 1.08 ms | 1.28 ms | 1.9 MiB | 13.8 M | 0.03× |
+| `parsing_dollars/python` | 63.1 ms | 2.65 ms | 57.2 ms | 71.6 ms | 10.2 MiB | 1.58 G | 1.43× |
+| `parsing_dollars/haskell` | 16.9 ms | 0.56 ms | 15.2 ms | 17.7 ms | 11.4 MiB | 54.4 M | 0.38× |
+| `parsing_dollars/ocaml` | 16.3 ms | 0.92 ms | 15.7 ms | 21.2 ms | 4.9 MiB | 188.7 M | 0.37× |
+| `parsing_dollars/koka` | 10.4 ms | 0.25 ms | 9.99 ms | 11.2 ms | 3.0 MiB | 310.4 M | 0.24× |
+| `parsing_dollars/erlang` | 78.8 ms | 2.22 ms | 75.7 ms | 88.7 ms | 60.9 MiB | 1.59 G | 1.79× |
+| `parsing_dollars/elixir` | 152.4 ms | 1.43 ms | 150.0 ms | 156.3 ms | 67.9 MiB | 2.53 G | 3.45× |
+| `parsing_dollars/go` | 2.23 ms | 0.09 ms | 2.07 ms | 2.53 ms | 4.4 MiB | 34.9 M | 0.05× |
 
-VM / native: 22.72×
+VM / native: 23.03×
 
-Effect overhead (with handlers / direct style): VM 2.74×, native 18.87×
+Effect overhead (with handlers / direct style): VM 2.77×, native 19.17×
 
 ### Against the baseline
 
@@ -1739,19 +1806,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/parsing_dollars.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `parsing_dollars/flux` | 989.3 ms | 1.045 s | 0.947× | 0.081 | within noise | 0.9756× |
-| `parsing_dollars/flux-direct` | 360.5 ms | 388.9 ms | 0.927× | 0.001 | faster | 0.9350× |
-| `parsing_dollars/flux-native` | 43.5 ms | 52.7 ms | 0.827× | 0.000 | faster | 0.8652× |
-| `parsing_dollars/flux-native-direct` | 2.31 ms | 2.30 ms | 1.003× | 0.692 | within noise | 1.0132× |
-| `parsing_dollars/rust` | 1.16 ms | 1.13 ms | 1.025× | 0.025 | slower | 1.0313× |
-| `parsing_dollars/python` | 62.3 ms | 63.5 ms | 0.981× | 0.018 | faster | 0.9987× |
-| `parsing_dollars/haskell` | 16.7 ms | 16.5 ms | 1.014× | 0.015 | slower | 1.0081× |
-| `parsing_dollars/ocaml` | 15.9 ms | 16.2 ms | 0.983× | 0.000 | faster | 1.0026× |
-| `parsing_dollars/erlang` | 77.7 ms | 75.1 ms | 1.035× | 0.000 | slower | 1.0312× |
-| `parsing_dollars/elixir` | 150.8 ms | 132.6 ms | 1.137× | 0.000 | slower | 1.0373× |
-| `parsing_dollars/go` | 2.22 ms | 2.19 ms | 1.013× | 0.167 | within noise | 1.0137× |
+| `parsing_dollars/flux` | 1.016 s | 989.3 ms | 1.027× | 0.081 | within noise | 0.9999× |
+| `parsing_dollars/flux-direct` | 366.2 ms | 360.5 ms | 1.016× | 0.018 | slower | 1.0000× |
+| `parsing_dollars/flux-native` | 44.1 ms | 43.5 ms | 1.013× | 0.004 | slower | 1.0001× |
+| `parsing_dollars/flux-native-direct` | 2.30 ms | 2.31 ms | 0.997× | 0.603 | within noise | 0.9997× |
+| `parsing_dollars/rust` | 1.15 ms | 1.16 ms | 0.990× | 0.463 | within noise | 1.0009× |
+| `parsing_dollars/python` | 63.1 ms | 62.3 ms | 1.014× | 0.076 | within noise | 1.0002× |
+| `parsing_dollars/haskell` | 16.9 ms | 16.7 ms | 1.009× | 0.347 | within noise | 1.0007× |
+| `parsing_dollars/ocaml` | 16.3 ms | 15.9 ms | 1.022× | 0.001 | slower | 1.0002× |
+| `parsing_dollars/erlang` | 78.8 ms | 77.7 ms | 1.014× | 0.008 | slower | 0.9997× |
+| `parsing_dollars/elixir` | 152.4 ms | 150.8 ms | 1.011× | 0.001 | slower | 1.0012× |
+| `parsing_dollars/go` | 2.23 ms | 2.22 ms | 1.005× | 0.467 | within noise | 1.0000× |
 
-Geomean of now / baseline: 0.987×
+Geomean of now / baseline: 1.011×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1766,9 +1833,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 4 | 4 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6411 | 6411 | +0.00% |
-| `compiler_allocs` | 2001958 | 2001410 | +0.03% |
+| `compiler_allocs` | 2001953 | 2001958 | -0.00% |
 | `core_size` | 353 | 353 | +0.00% |
-| `vm_allocs` | 41781979 | 41781987 | -0.00% |
+| `vm_allocs` | 41781979 | 41781979 | +0.00% |
 | `vm_instructions` | 42854035 | 42854035 | +0.00% |
 <!-- parsing-dollars-report:end -->
 
@@ -1801,25 +1868,26 @@ Latest report:
 <!-- fibonacci-recursive-report:start -->
 # Recursive Fibonacci Benchmark Report
 
-- Generated: 2026-12-05 17:13 UTC
+- Generated: 2026-12-05 18:02 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 33 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `fibonacci_recursive/flux` | 1.066 s | 14.1 ms | 1.051 s | 1.079 s | 18.7 MiB | 32.72 G | 75.85× |
-| `fibonacci_recursive/flux-native` | 14.0 ms | 0.52 ms | 13.3 ms | 15.7 ms | 2.1 MiB | 214.9 M | 1.00× |
-| `fibonacci_recursive/rust` | 6.21 ms | 0.24 ms | 5.83 ms | 6.74 ms | 2.0 MiB | 113.0 M | 0.44× |
-| `fibonacci_recursive/python` | 468.1 ms | 1.41 ms | 466.3 ms | 469.7 ms | 10.2 MiB | 13.90 G | 33.31× |
-| `fibonacci_recursive/haskell` | 19.7 ms | 5.87 ms | 15.6 ms | 28.8 ms | 11.4 MiB | 252.2 M | 1.40× |
-| `fibonacci_recursive/ocaml` | 10.4 ms | 0.88 ms | 9.47 ms | 13.2 ms | 2.7 MiB | 236.1 M | 0.74× |
-| `fibonacci_recursive/erlang` | 90.9 ms | 7.09 ms | 85.1 ms | 114.8 ms | 61.0 MiB | 1.88 G | 6.47× |
-| `fibonacci_recursive/elixir` | 161.2 ms | 2.92 ms | 158.6 ms | 171.8 ms | 67.8 MiB | 2.82 G | 11.47× |
-| `fibonacci_recursive/go` | 9.89 ms | 0.40 ms | 9.18 ms | 10.4 ms | 4.4 MiB | 207.9 M | 0.70× |
+| `fibonacci_recursive/flux` | 1.097 s | 7.52 ms | 1.088 s | 1.101 s | 18.7 MiB | 32.72 G | 78.87× |
+| `fibonacci_recursive/flux-native` | 13.9 ms | 0.30 ms | 13.4 ms | 15.1 ms | 2.1 MiB | 214.9 M | 1.00× |
+| `fibonacci_recursive/rust` | 6.25 ms | 0.23 ms | 5.88 ms | 6.74 ms | 2.0 MiB | 113.0 M | 0.45× |
+| `fibonacci_recursive/python` | 481.5 ms | 9.11 ms | 472.9 ms | 491.7 ms | 10.2 MiB | 13.91 G | 34.63× |
+| `fibonacci_recursive/haskell` | 23.3 ms | 6.17 ms | 15.6 ms | 29.2 ms | 11.4 MiB | 252.2 M | 1.67× |
+| `fibonacci_recursive/ocaml` | 10.4 ms | 0.52 ms | 9.67 ms | 11.4 ms | 2.7 MiB | 236.1 M | 0.75× |
+| `fibonacci_recursive/koka` | 9.10 ms | 0.31 ms | 8.58 ms | 9.97 ms | 3.0 MiB | 275.2 M | 0.65× |
+| `fibonacci_recursive/erlang` | 89.2 ms | 2.11 ms | 86.1 ms | 98.3 ms | 61.0 MiB | 1.88 G | 6.42× |
+| `fibonacci_recursive/elixir` | 162.7 ms | 2.52 ms | 160.0 ms | 171.8 ms | 67.9 MiB | 2.81 G | 11.70× |
+| `fibonacci_recursive/go` | 10.00 ms | 0.37 ms | 9.14 ms | 10.6 ms | 4.4 MiB | 208.0 M | 0.72× |
 
-VM / native: 75.85×
+VM / native: 78.87×
 
 ### Against the baseline
 
@@ -1827,17 +1895,17 @@ Baseline: `benchmarks/baselines/macos-aarch64/fibonacci_recursive.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `fibonacci_recursive/flux` | 1.066 s | 1.071 s | 0.995× | 1.000 | within noise | 0.9584× |
-| `fibonacci_recursive/flux-native` | 14.0 ms | 13.8 ms | 1.019× | 0.026 | slower | 1.0022× |
-| `fibonacci_recursive/rust` | 6.21 ms | 6.17 ms | 1.007× | 0.448 | within noise | 1.0038× |
-| `fibonacci_recursive/python` | 468.1 ms | 463.3 ms | 1.010× | 0.066 | within noise | 0.9998× |
-| `fibonacci_recursive/haskell` | 19.7 ms | 21.8 ms | 0.903× | 0.001 | faster | 1.0017× |
-| `fibonacci_recursive/ocaml` | 10.4 ms | 10.1 ms | 1.028× | 0.232 | within noise | 1.0022× |
-| `fibonacci_recursive/erlang` | 90.9 ms | 84.4 ms | 1.077× | 0.000 | slower | 1.0243× |
-| `fibonacci_recursive/elixir` | 161.2 ms | 143.4 ms | 1.124× | 0.000 | slower | 1.0338× |
-| `fibonacci_recursive/go` | 9.89 ms | 9.89 ms | 1.000× | 0.828 | within noise | 1.0022× |
+| `fibonacci_recursive/flux` | 1.097 s | 1.066 s | 1.029× | 0.081 | within noise | 0.9999× |
+| `fibonacci_recursive/flux-native` | 13.9 ms | 14.0 ms | 0.990× | 0.296 | within noise | 1.0000× |
+| `fibonacci_recursive/rust` | 6.25 ms | 6.21 ms | 1.007× | 0.336 | within noise | 1.0002× |
+| `fibonacci_recursive/python` | 481.5 ms | 468.1 ms | 1.029× | 0.005 | slower | 1.0001× |
+| `fibonacci_recursive/haskell` | 23.3 ms | 19.7 ms | 1.180× | 0.000 | slower | 1.0001× |
+| `fibonacci_recursive/ocaml` | 10.4 ms | 10.4 ms | 1.005× | 0.091 | within noise | 1.0000× |
+| `fibonacci_recursive/erlang` | 89.2 ms | 90.9 ms | 0.982× | 0.203 | within noise | 1.0022× |
+| `fibonacci_recursive/elixir` | 162.7 ms | 161.2 ms | 1.009× | 0.002 | slower | 0.9988× |
+| `fibonacci_recursive/go` | 10.00 ms | 9.89 ms | 1.011× | 0.234 | within noise | 1.0002× |
 
-Geomean of now / baseline: 1.016×
+Geomean of now / baseline: 1.025×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1852,9 +1920,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 1 | 1 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6083 | 6083 | +0.00% |
-| `compiler_allocs` | 1979531 | 1979086 | +0.02% |
+| `compiler_allocs` | 1979535 | 1979531 | +0.00% |
 | `core_size` | 251 | 251 | +0.00% |
-| `vm_allocs` | 2972 | 2977 | -0.17% |
+| `vm_allocs` | 2972 | 2972 | +0.00% |
 | `vm_instructions` | 147444883 | 147444883 | +0.00% |
 <!-- fibonacci-recursive-report:end -->
 
@@ -1891,29 +1959,30 @@ Latest report:
 <!-- product-early-report:start -->
 # Product with Early Exit Benchmark Report
 
-- Generated: 2026-12-05 17:14 UTC
+- Generated: 2026-12-05 18:03 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 2000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `product_early/flux` | 897.7 ms | 7.90 ms | 888.8 ms | 903.9 ms | 19.2 MiB | 26.73 G | 28.53× |
-| `product_early/flux-direct` | 937.3 ms | 6.95 ms | 932.2 ms | 945.2 ms | 19.1 MiB | 28.07 G | 29.79× |
-| `product_early/flux-native` | 31.5 ms | 0.55 ms | 30.5 ms | 33.1 ms | 2.2 MiB | 625.0 M | 1.00× |
-| `product_early/flux-native-direct` | 2.66 ms | 0.11 ms | 2.25 ms | 2.99 ms | 2.1 MiB | 27.3 M | 0.08× |
-| `product_early/rust` | 1.17 ms | 0.06 ms | 1.10 ms | 1.45 ms | 2.0 MiB | 14.3 M | 0.04× |
-| `product_early/python` | 132.3 ms | 2.07 ms | 128.2 ms | 135.6 ms | 11.2 MiB | 2.86 G | 4.21× |
-| `product_early/haskell` | 15.6 ms | 0.59 ms | 13.7 ms | 16.2 ms | 11.4 MiB | 137.8 M | 0.50× |
-| `product_early/ocaml` | 5.78 ms | 0.15 ms | 5.53 ms | 6.22 ms | 44.6 MiB | 73.4 M | 0.18× |
-| `product_early/erlang` | 86.8 ms | 2.08 ms | 84.3 ms | 97.1 ms | 60.9 MiB | 1.62 G | 2.76× |
-| `product_early/elixir` | 159.9 ms | 0.93 ms | 158.2 ms | 162.2 ms | 67.8 MiB | 2.55 G | 5.08× |
-| `product_early/go` | 7.58 ms | 0.17 ms | 6.99 ms | 7.88 ms | 4.5 MiB | 45.2 M | 0.24× |
+| `product_early/flux` | 916.2 ms | 9.53 ms | 908.6 ms | 926.9 ms | 19.1 MiB | 26.73 G | 29.00× |
+| `product_early/flux-direct` | 954.4 ms | 6.51 ms | 949.2 ms | 961.7 ms | 19.1 MiB | 28.07 G | 30.21× |
+| `product_early/flux-native` | 31.6 ms | 0.46 ms | 30.8 ms | 32.9 ms | 2.2 MiB | 625.1 M | 1.00× |
+| `product_early/flux-native-direct` | 2.70 ms | 0.10 ms | 2.38 ms | 3.00 ms | 2.1 MiB | 27.4 M | 0.09× |
+| `product_early/rust` | 1.18 ms | 0.07 ms | 1.11 ms | 1.45 ms | 2.0 MiB | 14.3 M | 0.04× |
+| `product_early/python` | 135.0 ms | 2.02 ms | 132.0 ms | 138.9 ms | 11.2 MiB | 2.86 G | 4.27× |
+| `product_early/haskell` | 15.7 ms | 0.54 ms | 13.6 ms | 16.1 ms | 11.4 MiB | 137.9 M | 0.50× |
+| `product_early/ocaml` | 5.87 ms | 0.17 ms | 5.59 ms | 6.32 ms | 44.6 MiB | 73.1 M | 0.19× |
+| `product_early/koka` | 28.2 ms | 0.48 ms | 27.7 ms | 31.0 ms | 3.1 MiB | 436.9 M | 0.89× |
+| `product_early/erlang` | 87.5 ms | 2.92 ms | 85.6 ms | 103.0 ms | 60.9 MiB | 1.62 G | 2.77× |
+| `product_early/elixir` | 161.7 ms | 0.96 ms | 159.8 ms | 163.0 ms | 67.9 MiB | 2.57 G | 5.12× |
+| `product_early/go` | 7.67 ms | 0.19 ms | 7.18 ms | 8.08 ms | 4.5 MiB | 45.2 M | 0.24× |
 
-VM / native: 28.53×
+VM / native: 29.00×
 
-Effect overhead (with handlers / direct style): VM 0.96×, native 11.82×
+Effect overhead (with handlers / direct style): VM 0.96×, native 11.68×
 
 ### Against the baseline
 
@@ -1921,19 +1990,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/product_early.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `product_early/flux` | 897.7 ms | 909.9 ms | 0.987× | 0.383 | within noise | 0.9689× |
-| `product_early/flux-direct` | 937.3 ms | 936.6 ms | 1.001× | 0.663 | within noise | 0.9738× |
-| `product_early/flux-native` | 31.5 ms | 33.2 ms | 0.947× | 0.000 | faster | 0.9163× |
-| `product_early/flux-native-direct` | 2.66 ms | 2.87 ms | 0.929× | 0.122 | within noise | 1.0150× |
-| `product_early/rust` | 1.17 ms | 1.17 ms | 1.003× | 0.173 | within noise | 1.0316× |
-| `product_early/python` | 132.3 ms | 137.6 ms | 0.961× | 0.014 | faster | 0.9988× |
-| `product_early/haskell` | 15.6 ms | 16.1 ms | 0.969× | 0.000 | faster | 1.0025× |
-| `product_early/ocaml` | 5.78 ms | 6.43 ms | 0.899× | 0.000 | faster | 0.9830× |
-| `product_early/erlang` | 86.8 ms | 84.8 ms | 1.024× | 0.000 | slower | 1.0285× |
-| `product_early/elixir` | 159.9 ms | 142.1 ms | 1.126× | 0.000 | slower | 1.0288× |
-| `product_early/go` | 7.58 ms | 7.73 ms | 0.981× | 0.459 | within noise | 1.0097× |
+| `product_early/flux` | 916.2 ms | 897.7 ms | 1.021× | 0.081 | within noise | 1.0000× |
+| `product_early/flux-direct` | 954.4 ms | 937.3 ms | 1.018× | 0.081 | within noise | 1.0001× |
+| `product_early/flux-native` | 31.6 ms | 31.5 ms | 1.004× | 0.136 | within noise | 1.0001× |
+| `product_early/flux-native-direct` | 2.70 ms | 2.66 ms | 1.016× | 0.069 | within noise | 1.0007× |
+| `product_early/rust` | 1.18 ms | 1.17 ms | 1.008× | 0.537 | within noise | 1.0006× |
+| `product_early/python` | 135.0 ms | 132.3 ms | 1.020× | 0.000 | slower | 1.0002× |
+| `product_early/haskell` | 15.7 ms | 15.6 ms | 1.005× | 0.406 | within noise | 1.0001× |
+| `product_early/ocaml` | 5.87 ms | 5.78 ms | 1.016× | 0.008 | slower | 0.9959× |
+| `product_early/erlang` | 87.5 ms | 86.8 ms | 1.009× | 0.056 | within noise | 1.0016× |
+| `product_early/elixir` | 161.7 ms | 159.9 ms | 1.011× | 0.000 | slower | 1.0063× |
+| `product_early/go` | 7.67 ms | 7.58 ms | 1.011× | 0.043 | slower | 0.9994× |
 
-Geomean of now / baseline: 0.983×
+Geomean of now / baseline: 1.013×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1948,9 +2017,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 2 | 2 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6225 | 6225 | +0.00% |
-| `compiler_allocs` | 1992312 | 1991749 | +0.03% |
+| `compiler_allocs` | 1992133 | 1992312 | -0.01% |
 | `core_size` | 310 | 310 | +0.00% |
-| `vm_allocs` | 40071997 | 40074002 | -0.01% |
+| `vm_allocs` | 40071997 | 40071997 | +0.00% |
 | `vm_instructions` | 62122915 | 62122915 | +0.00% |
 <!-- product-early-report:end -->
 
@@ -1987,29 +2056,30 @@ Latest report:
 <!-- resume-nontail-report:start -->
 # Non-Tail Resume Benchmark Report
 
-- Generated: 2026-12-05 17:14 UTC
+- Generated: 2026-12-05 18:03 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 400 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `resume_nontail/flux` | 481.4 ms | 4.18 ms | 476.4 ms | 486.6 ms | 18.9 MiB | 13.29 G | 21.35× |
-| `resume_nontail/flux-direct` | 310.1 ms | 2.14 ms | 307.7 ms | 313.7 ms | 18.9 MiB | 8.40 G | 13.76× |
-| `resume_nontail/flux-native` | 22.5 ms | 0.40 ms | 21.9 ms | 24.0 ms | 2.2 MiB | 475.0 M | 1.00× |
-| `resume_nontail/flux-native-direct` | 3.74 ms | 0.11 ms | 3.53 ms | 4.06 ms | 2.1 MiB | 32.4 M | 0.17× |
-| `resume_nontail/rust` | 3.04 ms | 0.07 ms | 2.92 ms | 3.21 ms | 2.0 MiB | 24.7 M | 0.13× |
-| `resume_nontail/python` | 63.0 ms | 2.23 ms | 60.7 ms | 74.2 ms | 10.6 MiB | 1.43 G | 2.80× |
-| `resume_nontail/haskell` | 16.1 ms | 0.66 ms | 13.8 ms | 17.3 ms | 11.4 MiB | 62.8 M | 0.71× |
-| `resume_nontail/ocaml` | 10.0 ms | 0.25 ms | 9.65 ms | 10.7 ms | 4.9 MiB | 91.8 M | 0.44× |
-| `resume_nontail/erlang` | 79.9 ms | 2.30 ms | 77.3 ms | 87.2 ms | 60.9 MiB | 1.59 G | 3.54× |
-| `resume_nontail/elixir` | 170.2 ms | 15.3 ms | 152.1 ms | 204.0 ms | 68.1 MiB | 2.53 G | 7.55× |
-| `resume_nontail/go` | 3.89 ms | 0.39 ms | 3.44 ms | 5.00 ms | 4.5 MiB | 30.2 M | 0.17× |
+| `resume_nontail/flux` | 486.6 ms | 3.55 ms | 479.7 ms | 489.9 ms | 19.0 MiB | 13.29 G | 21.60× |
+| `resume_nontail/flux-direct` | 315.5 ms | 9.66 ms | 309.9 ms | 340.9 ms | 18.9 MiB | 8.41 G | 14.01× |
+| `resume_nontail/flux-native` | 22.5 ms | 0.28 ms | 21.9 ms | 23.2 ms | 2.2 MiB | 475.1 M | 1.00× |
+| `resume_nontail/flux-native-direct` | 3.78 ms | 0.12 ms | 3.58 ms | 4.17 ms | 2.1 MiB | 32.4 M | 0.17× |
+| `resume_nontail/rust` | 3.07 ms | 0.11 ms | 2.95 ms | 3.57 ms | 2.0 MiB | 24.7 M | 0.14× |
+| `resume_nontail/python` | 63.3 ms | 0.73 ms | 62.0 ms | 66.5 ms | 10.5 MiB | 1.43 G | 2.81× |
+| `resume_nontail/haskell` | 15.9 ms | 0.56 ms | 14.0 ms | 16.4 ms | 11.4 MiB | 62.5 M | 0.70× |
+| `resume_nontail/ocaml` | 10.1 ms | 0.27 ms | 9.71 ms | 11.2 ms | 4.9 MiB | 91.9 M | 0.45× |
+| `resume_nontail/koka` | 24.6 ms | 0.64 ms | 24.0 ms | 28.3 ms | 3.0 MiB | 597.1 M | 1.09× |
+| `resume_nontail/erlang` | 79.9 ms | 1.05 ms | 77.5 ms | 82.5 ms | 61.0 MiB | 1.59 G | 3.55× |
+| `resume_nontail/elixir` | 153.8 ms | 0.90 ms | 152.0 ms | 155.6 ms | 67.6 MiB | 2.53 G | 6.83× |
+| `resume_nontail/go` | 3.73 ms | 0.13 ms | 3.44 ms | 4.00 ms | 4.5 MiB | 30.2 M | 0.17× |
 
-VM / native: 21.35×
+VM / native: 21.60×
 
-Effect overhead (with handlers / direct style): VM 1.55×, native 6.02×
+Effect overhead (with handlers / direct style): VM 1.54×, native 5.95×
 
 ### Against the baseline
 
@@ -2017,19 +2087,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/resume_nontail.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `resume_nontail/flux` | 481.4 ms | 737.4 ms | 0.653× | 0.014 | faster | 0.6134× |
-| `resume_nontail/flux-direct` | 310.1 ms | 310.6 ms | 0.998× | 0.860 | within noise | 0.9713× |
-| `resume_nontail/flux-native` | 22.5 ms | 462.5 ms | 0.049× | 0.000 | faster | 0.0388× |
-| `resume_nontail/flux-native-direct` | 3.74 ms | 3.79 ms | 0.988× | 0.422 | within noise | 1.0136× |
-| `resume_nontail/rust` | 3.04 ms | 3.01 ms | 1.010× | 0.043 | slower | 1.0177× |
-| `resume_nontail/python` | 63.0 ms | 62.7 ms | 1.005× | 0.835 | within noise | 0.9984× |
-| `resume_nontail/haskell` | 16.1 ms | 16.6 ms | 0.967× | 0.000 | faster | 1.0098× |
-| `resume_nontail/ocaml` | 10.0 ms | 10.1 ms | 0.995× | 0.031 | faster | 1.0051× |
-| `resume_nontail/erlang` | 79.9 ms | 76.3 ms | 1.047× | 0.000 | slower | 1.0273× |
-| `resume_nontail/elixir` | 170.2 ms | 133.8 ms | 1.272× | 0.000 | slower | 1.0377× |
-| `resume_nontail/go` | 3.89 ms | 3.71 ms | 1.048× | 0.029 | slower | 1.0173× |
+| `resume_nontail/flux` | 486.6 ms | 481.4 ms | 1.011× | 0.045 | slower | 1.0004× |
+| `resume_nontail/flux-direct` | 315.5 ms | 310.1 ms | 1.017× | 0.017 | slower | 1.0002× |
+| `resume_nontail/flux-native` | 22.5 ms | 22.5 ms | 0.999× | 0.570 | within noise | 1.0001× |
+| `resume_nontail/flux-native-direct` | 3.78 ms | 3.74 ms | 1.011× | 0.153 | within noise | 1.0002× |
+| `resume_nontail/rust` | 3.07 ms | 3.04 ms | 1.012× | 0.102 | within noise | 1.0004× |
+| `resume_nontail/python` | 63.3 ms | 63.0 ms | 1.004× | 0.032 | slower | 1.0001× |
+| `resume_nontail/haskell` | 15.9 ms | 16.1 ms | 0.987× | 0.001 | faster | 0.9962× |
+| `resume_nontail/ocaml` | 10.1 ms | 10.0 ms | 1.005× | 0.316 | within noise | 1.0004× |
+| `resume_nontail/erlang` | 79.9 ms | 79.9 ms | 1.000× | 0.048 | slower | 1.0021× |
+| `resume_nontail/elixir` | 153.8 ms | 170.2 ms | 0.904× | 0.001 | faster | 0.9995× |
+| `resume_nontail/go` | 3.73 ms | 3.89 ms | 0.960× | 0.130 | within noise | 0.9975× |
 
-Geomean of now / baseline: 0.751×
+Geomean of now / baseline: 0.991×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2044,9 +2114,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 4 | 4 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6255 | 6255 | +0.00% |
-| `compiler_allocs` | 1991862 | 1991438 | +0.02% |
+| `compiler_allocs` | 1991783 | 1991862 | -0.00% |
 | `core_size` | 307 | 307 | +0.00% |
-| `vm_allocs` | 16416997 | 33217983 | -50.58% |
+| `vm_allocs` | 16416997 | 16416997 | +0.00% |
 | `vm_instructions` | 24830895 | 24830895 | +0.00% |
 <!-- resume-nontail-report:end -->
 
@@ -2081,29 +2151,30 @@ Latest report:
 <!-- nqueens-choice-report:start -->
 # N-Queens by Choice Benchmark Report
 
-- Generated: 2026-12-05 17:15 UTC
+- Generated: 2026-12-05 18:04 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 10 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `nqueens_choice/flux` | 1.049 s | 15.0 ms | 1.037 s | 1.065 s | 19.1 MiB | 28.26 G | 58.95× |
-| `nqueens_choice/flux-direct` | 753.5 ms | 1.95 ms | 752.0 ms | 755.7 ms | 18.7 MiB | 21.57 G | 42.36× |
-| `nqueens_choice/flux-native` | 17.8 ms | 0.41 ms | 17.2 ms | 19.7 ms | 2.0 MiB | 462.3 M | 1.00× |
-| `nqueens_choice/flux-native-direct` | 3.37 ms | 0.11 ms | 3.18 ms | 3.66 ms | 2.1 MiB | 45.0 M | 0.19× |
-| `nqueens_choice/rust` | 3.35 ms | 0.09 ms | 3.16 ms | 3.63 ms | 2.0 MiB | 42.3 M | 0.19× |
-| `nqueens_choice/python` | 73.5 ms | 1.64 ms | 70.4 ms | 78.2 ms | 10.2 MiB | 1.88 G | 4.13× |
-| `nqueens_choice/haskell` | 15.8 ms | 0.61 ms | 13.5 ms | 17.1 ms | 11.4 MiB | 102.5 M | 0.89× |
-| `nqueens_choice/ocaml` | 3.87 ms | 0.22 ms | 3.56 ms | 4.51 ms | 3.5 MiB | 48.6 M | 0.22× |
-| `nqueens_choice/erlang` | 79.2 ms | 1.30 ms | 77.0 ms | 84.0 ms | 60.9 MiB | 1.60 G | 4.45× |
-| `nqueens_choice/elixir` | 157.5 ms | 8.50 ms | 150.0 ms | 182.9 ms | 68.0 MiB | 2.55 G | 8.86× |
-| `nqueens_choice/go` | 3.86 ms | 0.20 ms | 3.58 ms | 4.42 ms | 5.0 MiB | 39.2 M | 0.22× |
+| `nqueens_choice/flux` | 1.043 s | 1.93 ms | 1.041 s | 1.045 s | 19.0 MiB | 28.26 G | 56.26× |
+| `nqueens_choice/flux-direct` | 771.5 ms | 8.77 ms | 765.2 ms | 781.5 ms | 18.8 MiB | 21.57 G | 41.63× |
+| `nqueens_choice/flux-native` | 18.5 ms | 0.30 ms | 17.8 ms | 19.2 ms | 2.1 MiB | 462.4 M | 1.00× |
+| `nqueens_choice/flux-native-direct` | 3.57 ms | 0.17 ms | 3.30 ms | 4.22 ms | 2.1 MiB | 45.0 M | 0.19× |
+| `nqueens_choice/rust` | 3.50 ms | 0.16 ms | 3.26 ms | 3.97 ms | 2.0 MiB | 42.3 M | 0.19× |
+| `nqueens_choice/python` | 75.2 ms | 2.50 ms | 70.6 ms | 80.2 ms | 10.3 MiB | 1.88 G | 4.06× |
+| `nqueens_choice/haskell` | 16.2 ms | 0.56 ms | 13.9 ms | 16.7 ms | 11.4 MiB | 102.6 M | 0.87× |
+| `nqueens_choice/ocaml` | 3.85 ms | 0.20 ms | 3.61 ms | 4.47 ms | 3.5 MiB | 48.6 M | 0.21× |
+| `nqueens_choice/koka` | 27.0 ms | 0.38 ms | 26.3 ms | 28.2 ms | 3.0 MiB | 716.6 M | 1.46× |
+| `nqueens_choice/erlang` | 79.9 ms | 0.91 ms | 77.4 ms | 82.3 ms | 61.0 MiB | 1.60 G | 4.31× |
+| `nqueens_choice/elixir` | 153.1 ms | 1.33 ms | 151.1 ms | 157.6 ms | 67.7 MiB | 2.54 G | 8.26× |
+| `nqueens_choice/go` | 3.77 ms | 0.18 ms | 3.43 ms | 4.19 ms | 5.0 MiB | 39.3 M | 0.20× |
 
-VM / native: 58.95×
+VM / native: 56.26×
 
-Effect overhead (with handlers / direct style): VM 1.39×, native 5.28×
+Effect overhead (with handlers / direct style): VM 1.35×, native 5.20×
 
 ### Against the baseline
 
@@ -2111,19 +2182,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/nqueens_choice.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `nqueens_choice/flux` | 1.049 s | 1.293 s | 0.811× | 0.081 | within noise | 0.7603× |
-| `nqueens_choice/flux-direct` | 753.5 ms | 754.2 ms | 0.999× | 0.663 | within noise | 0.9698× |
-| `nqueens_choice/flux-native` | 17.8 ms | 21.2 ms | 0.838× | 0.000 | faster | 0.8619× |
-| `nqueens_choice/flux-native-direct` | 3.37 ms | 3.34 ms | 1.009× | 0.173 | within noise | 1.0080× |
-| `nqueens_choice/rust` | 3.35 ms | 3.32 ms | 1.008× | 0.147 | within noise | 1.0101× |
-| `nqueens_choice/python` | 73.5 ms | 74.6 ms | 0.985× | 0.001 | faster | 0.9987× |
-| `nqueens_choice/haskell` | 15.8 ms | 15.8 ms | 1.000× | 0.314 | within noise | 1.0041× |
-| `nqueens_choice/ocaml` | 3.87 ms | 3.84 ms | 1.009× | 0.860 | within noise | 1.0105× |
-| `nqueens_choice/erlang` | 79.2 ms | 76.5 ms | 1.036× | 0.000 | slower | 1.0272× |
-| `nqueens_choice/elixir` | 157.5 ms | 137.0 ms | 1.150× | 0.000 | slower | 1.0335× |
-| `nqueens_choice/go` | 3.86 ms | 3.76 ms | 1.028× | 0.017 | slower | 1.0119× |
+| `nqueens_choice/flux` | 1.043 s | 1.049 s | 0.994× | 1.000 | within noise | 0.9998× |
+| `nqueens_choice/flux-direct` | 771.5 ms | 753.5 ms | 1.024× | 0.081 | within noise | 1.0001× |
+| `nqueens_choice/flux-native` | 18.5 ms | 17.8 ms | 1.042× | 0.000 | slower | 1.0002× |
+| `nqueens_choice/flux-native-direct` | 3.57 ms | 3.37 ms | 1.059× | 0.000 | slower | 1.0001× |
+| `nqueens_choice/rust` | 3.50 ms | 3.35 ms | 1.045× | 0.000 | slower | 1.0005× |
+| `nqueens_choice/python` | 75.2 ms | 73.5 ms | 1.024× | 0.001 | slower | 1.0002× |
+| `nqueens_choice/haskell` | 16.2 ms | 15.8 ms | 1.023× | 0.000 | slower | 1.0004× |
+| `nqueens_choice/ocaml` | 3.85 ms | 3.87 ms | 0.996× | 0.899 | within noise | 1.0000× |
+| `nqueens_choice/erlang` | 79.9 ms | 79.2 ms | 1.008× | 0.002 | slower | 1.0025× |
+| `nqueens_choice/elixir` | 153.1 ms | 157.5 ms | 0.972× | 0.100 | within noise | 0.9969× |
+| `nqueens_choice/go` | 3.77 ms | 3.86 ms | 0.977× | 0.058 | within noise | 1.0009× |
 
-Geomean of now / baseline: 0.984×
+Geomean of now / baseline: 1.015×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2138,9 +2209,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 5 | 5 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6347 | 6347 | +0.00% |
-| `compiler_allocs` | 2003497 | 2003220 | +0.01% |
+| `compiler_allocs` | 2003550 | 2003497 | +0.00% |
 | `core_size` | 378 | 378 | +0.00% |
-| `vm_allocs` | 35080227 | 48866972 | -28.21% |
+| `vm_allocs` | 35080227 | 35080227 | +0.00% |
 | `vm_instructions` | 55187765 | 55187765 | +0.00% |
 <!-- nqueens-choice-report:end -->
 
@@ -2180,29 +2251,30 @@ Latest report:
 <!-- handler-sieve-report:start -->
 # Handler Sieve Benchmark Report
 
-- Generated: 2026-12-05 17:15 UTC
+- Generated: 2026-12-05 18:04 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 6000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `handler_sieve/flux` | 758.7 ms | 21.1 ms | 742.3 ms | 782.5 ms | 19.4 MiB | 22.65 G | 20.71× |
-| `handler_sieve/flux-direct` | 954.7 ms | 11.9 ms | 946.4 ms | 968.3 ms | 18.8 MiB | 29.26 G | 26.06× |
-| `handler_sieve/flux-native` | 36.6 ms | 0.70 ms | 34.9 ms | 39.2 ms | 2.4 MiB | 500.3 M | 1.00× |
-| `handler_sieve/flux-native-direct` | 2.98 ms | 0.08 ms | 2.86 ms | 3.18 ms | 2.1 MiB | 57.5 M | 0.08× |
-| `handler_sieve/rust` | 2.23 ms | 0.06 ms | 2.13 ms | 2.40 ms | 2.0 MiB | 31.7 M | 0.06× |
-| `handler_sieve/python` | 52.0 ms | 2.24 ms | 49.1 ms | 58.9 ms | 10.3 MiB | 1.30 G | 1.42× |
-| `handler_sieve/haskell` | 15.7 ms | 0.46 ms | 13.7 ms | 16.1 ms | 11.4 MiB | 167.6 M | 0.43× |
-| `handler_sieve/ocaml` | 50.4 ms | 0.37 ms | 49.5 ms | 51.0 ms | 5.6 MiB | 364.0 M | 1.37× |
-| `handler_sieve/erlang` | 79.4 ms | 1.84 ms | 77.2 ms | 88.3 ms | 60.9 MiB | 1.64 G | 2.17× |
-| `handler_sieve/elixir` | 152.4 ms | 1.20 ms | 149.6 ms | 155.0 ms | 67.7 MiB | 2.57 G | 4.16× |
-| `handler_sieve/go` | 2.73 ms | 0.12 ms | 2.50 ms | 2.99 ms | 4.5 MiB | 33.8 M | 0.07× |
+| `handler_sieve/flux` | 756.1 ms | 0.71 ms | 755.7 ms | 756.9 ms | 19.4 MiB | 22.65 G | 20.44× |
+| `handler_sieve/flux-direct` | 966.5 ms | 11.4 ms | 957.0 ms | 979.1 ms | 18.9 MiB | 29.26 G | 26.13× |
+| `handler_sieve/flux-native` | 37.0 ms | 1.56 ms | 35.0 ms | 46.8 ms | 2.4 MiB | 500.4 M | 1.00× |
+| `handler_sieve/flux-native-direct` | 3.04 ms | 0.09 ms | 2.90 ms | 3.25 ms | 2.1 MiB | 57.6 M | 0.08× |
+| `handler_sieve/rust` | 2.30 ms | 0.09 ms | 2.14 ms | 2.52 ms | 2.0 MiB | 31.7 M | 0.06× |
+| `handler_sieve/python` | 51.4 ms | 1.11 ms | 49.2 ms | 54.3 ms | 10.3 MiB | 1.30 G | 1.39× |
+| `handler_sieve/haskell` | 16.2 ms | 0.61 ms | 14.2 ms | 17.6 ms | 11.4 MiB | 167.6 M | 0.44× |
+| `handler_sieve/ocaml` | 51.4 ms | 1.76 ms | 49.6 ms | 59.7 ms | 5.6 MiB | 364.2 M | 1.39× |
+| `handler_sieve/koka` | 29.5 ms | 0.76 ms | 28.8 ms | 33.8 ms | 3.3 MiB | 329.9 M | 0.80× |
+| `handler_sieve/erlang` | 79.6 ms | 1.30 ms | 77.8 ms | 83.7 ms | 61.0 MiB | 1.64 G | 2.15× |
+| `handler_sieve/elixir` | 159.1 ms | 8.87 ms | 150.5 ms | 184.1 ms | 67.8 MiB | 2.57 G | 4.30× |
+| `handler_sieve/go` | 2.75 ms | 0.15 ms | 2.53 ms | 3.12 ms | 4.5 MiB | 33.9 M | 0.07× |
 
-VM / native: 20.71×
+VM / native: 20.44×
 
-Effect overhead (with handlers / direct style): VM 0.79×, native 12.28×
+Effect overhead (with handlers / direct style): VM 0.78×, native 12.15×
 
 ### Against the baseline
 
@@ -2210,19 +2282,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/handler_sieve.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `handler_sieve/flux` | 758.7 ms | 881.5 ms | 0.861× | 0.081 | within noise | 0.8919× |
-| `handler_sieve/flux-direct` | 954.7 ms | 1.169 s | 0.817× | 0.081 | within noise | 0.8208× |
-| `handler_sieve/flux-native` | 36.6 ms | 60.8 ms | 0.602× | 0.000 | faster | 0.6906× |
-| `handler_sieve/flux-native-direct` | 2.98 ms | 3.14 ms | 0.951× | 0.000 | faster | 1.0049× |
-| `handler_sieve/rust` | 2.23 ms | 2.25 ms | 0.991× | 0.071 | within noise | 1.0095× |
-| `handler_sieve/python` | 52.0 ms | 52.8 ms | 0.984× | 0.002 | faster | 1.0002× |
-| `handler_sieve/haskell` | 15.7 ms | 16.6 ms | 0.947× | 0.000 | faster | 0.9993× |
-| `handler_sieve/ocaml` | 50.4 ms | 53.8 ms | 0.936× | 0.000 | faster | 0.9985× |
-| `handler_sieve/erlang` | 79.4 ms | 82.9 ms | 0.958× | 0.000 | faster | 0.9793× |
-| `handler_sieve/elixir` | 152.4 ms | 173.1 ms | 0.880× | 0.000 | faster | 0.9781× |
-| `handler_sieve/go` | 2.73 ms | 2.74 ms | 0.997× | 0.893 | within noise | 1.0065× |
+| `handler_sieve/flux` | 756.1 ms | 758.7 ms | 0.997× | 0.663 | within noise | 1.0000× |
+| `handler_sieve/flux-direct` | 966.5 ms | 954.7 ms | 1.012× | 0.383 | within noise | 1.0000× |
+| `handler_sieve/flux-native` | 37.0 ms | 36.6 ms | 1.009× | 0.035 | slower | 1.0001× |
+| `handler_sieve/flux-native-direct` | 3.04 ms | 2.98 ms | 1.021× | 0.000 | slower | 1.0002× |
+| `handler_sieve/rust` | 2.30 ms | 2.23 ms | 1.028× | 0.000 | slower | 1.0000× |
+| `handler_sieve/python` | 51.4 ms | 52.0 ms | 0.990× | 0.667 | within noise | 1.0000× |
+| `handler_sieve/haskell` | 16.2 ms | 15.7 ms | 1.033× | 0.000 | slower | 1.0002× |
+| `handler_sieve/ocaml` | 51.4 ms | 50.4 ms | 1.020× | 0.002 | slower | 1.0006× |
+| `handler_sieve/erlang` | 79.6 ms | 79.4 ms | 1.002× | 0.363 | within noise | 1.0002× |
+| `handler_sieve/elixir` | 159.1 ms | 152.4 ms | 1.044× | 0.001 | slower | 0.9984× |
+| `handler_sieve/go` | 2.75 ms | 2.73 ms | 1.005× | 0.855 | within noise | 1.0003× |
 
-Geomean of now / baseline: 0.894×
+Geomean of now / baseline: 1.014×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2237,9 +2309,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 3 | 3 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6162 | 6162 | +0.00% |
-| `compiler_allocs` | 1988418 | 1988510 | -0.00% |
+| `compiler_allocs` | 1988304 | 1988418 | -0.01% |
 | `core_size` | 309 | 309 | +0.00% |
-| `vm_allocs` | 20004010 | 20004799 | -0.00% |
+| `vm_allocs` | 20004010 | 20004010 | +0.00% |
 | `vm_instructions` | 22278834 | 22278834 | +0.00% |
 <!-- handler-sieve-report:end -->
 
@@ -2279,29 +2351,30 @@ Latest report:
 <!-- mstate-report:start -->
 # Monadic State Benchmark Report
 
-- Generated: 2026-12-05 17:15 UTC
+- Generated: 2026-12-05 18:04 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 200000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `mstate/flux` | 345.0 ms | 10.3 ms | 340.5 ms | 370.3 ms | 18.8 MiB | 8.32 G | 12.65× |
-| `mstate/flux-direct` | 107.8 ms | 0.55 ms | 107.1 ms | 109.2 ms | 18.7 MiB | 2.03 G | 3.95× |
-| `mstate/flux-native` | 27.3 ms | 0.41 ms | 26.5 ms | 28.7 ms | 86.2 MiB | 627.1 M | 1.00× |
-| `mstate/flux-native-direct` | 1.33 ms | 0.06 ms | 1.24 ms | 1.54 ms | 2.1 MiB | 16.2 M | 0.05× |
-| `mstate/rust` | 1.16 ms | 0.06 ms | 1.09 ms | 1.35 ms | 2.0 MiB | 13.9 M | 0.04× |
-| `mstate/python` | 20.1 ms | 0.81 ms | 18.8 ms | 22.2 ms | 10.2 MiB | 338.1 M | 0.74× |
-| `mstate/haskell` | 17.3 ms | 0.98 ms | 14.4 ms | 18.7 ms | 11.4 MiB | 48.4 M | 0.63× |
-| `mstate/ocaml` | 11.2 ms | 0.72 ms | 10.5 ms | 15.2 ms | 4.8 MiB | 87.8 M | 0.41× |
-| `mstate/erlang` | 76.2 ms | 0.69 ms | 75.1 ms | 77.9 ms | 60.9 MiB | 1.55 G | 2.80× |
-| `mstate/elixir` | 150.0 ms | 2.07 ms | 147.3 ms | 157.5 ms | 67.9 MiB | 2.48 G | 5.50× |
-| `mstate/go` | 1.64 ms | 0.09 ms | 1.52 ms | 2.04 ms | 4.4 MiB | 18.3 M | 0.06× |
+| `mstate/flux` | 349.0 ms | 3.53 ms | 343.2 ms | 354.7 ms | 18.8 MiB | 8.32 G | 12.37× |
+| `mstate/flux-direct` | 109.8 ms | 0.84 ms | 107.9 ms | 111.1 ms | 18.7 MiB | 2.03 G | 3.89× |
+| `mstate/flux-native` | 28.2 ms | 0.84 ms | 27.1 ms | 31.3 ms | 86.2 MiB | 628.1 M | 1.00× |
+| `mstate/flux-native-direct` | 1.35 ms | 0.06 ms | 1.26 ms | 1.46 ms | 2.1 MiB | 16.2 M | 0.05× |
+| `mstate/rust` | 1.40 ms | 0.43 ms | 1.12 ms | 3.09 ms | 2.0 MiB | 13.9 M | 0.05× |
+| `mstate/python` | 19.9 ms | 0.58 ms | 18.9 ms | 21.2 ms | 10.2 MiB | 338.1 M | 0.71× |
+| `mstate/haskell` | 17.1 ms | 0.94 ms | 14.6 ms | 18.6 ms | 11.4 MiB | 48.4 M | 0.60× |
+| `mstate/ocaml` | 11.3 ms | 0.69 ms | 10.6 ms | 15.3 ms | 4.8 MiB | 87.8 M | 0.40× |
+| `mstate/koka` | 27.6 ms | 0.40 ms | 26.8 ms | 28.8 ms | 3.0 MiB | 801.6 M | 0.98× |
+| `mstate/erlang` | 76.7 ms | 0.93 ms | 75.4 ms | 79.5 ms | 60.9 MiB | 1.55 G | 2.72× |
+| `mstate/elixir` | 154.3 ms | 8.48 ms | 148.9 ms | 185.6 ms | 68.0 MiB | 2.50 G | 5.47× |
+| `mstate/go` | 1.63 ms | 0.10 ms | 1.53 ms | 1.99 ms | 4.4 MiB | 18.3 M | 0.06× |
 
-VM / native: 12.65×
+VM / native: 12.37×
 
-Effect overhead (with handlers / direct style): VM 3.20×, native 20.55×
+Effect overhead (with handlers / direct style): VM 3.18×, native 20.84×
 
 ### Against the baseline
 
@@ -2309,19 +2382,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/mstate.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `mstate/flux` | 345.0 ms | 404.5 ms | 0.853× | 0.001 | faster | 0.8590× |
-| `mstate/flux-direct` | 107.8 ms | 111.3 ms | 0.968× | 0.000 | faster | 0.9579× |
-| `mstate/flux-native` | 27.3 ms | 27.8 ms | 0.982× | 0.194 | within noise | 0.9834× |
-| `mstate/flux-native-direct` | 1.33 ms | 1.56 ms | 0.849× | 0.000 | faster | 1.0187× |
-| `mstate/rust` | 1.16 ms | 1.20 ms | 0.962× | 0.031 | faster | 1.0223× |
-| `mstate/python` | 20.1 ms | 21.4 ms | 0.941× | 0.000 | faster | 0.9991× |
-| `mstate/haskell` | 17.3 ms | 16.6 ms | 1.042× | 0.000 | slower | 1.0068× |
-| `mstate/ocaml` | 11.2 ms | 11.2 ms | 1.005× | 0.467 | within noise | 1.0032× |
-| `mstate/erlang` | 76.2 ms | 79.9 ms | 0.953× | 0.000 | faster | 0.9793× |
-| `mstate/elixir` | 150.0 ms | 155.6 ms | 0.964× | 0.029 | faster | 0.9852× |
-| `mstate/go` | 1.64 ms | 1.81 ms | 0.904× | 0.000 | faster | 1.0131× |
+| `mstate/flux` | 349.0 ms | 345.0 ms | 1.011× | 0.014 | slower | 0.9999× |
+| `mstate/flux-direct` | 109.8 ms | 107.8 ms | 1.019× | 0.000 | slower | 1.0002× |
+| `mstate/flux-native` | 28.2 ms | 27.3 ms | 1.035× | 0.000 | slower | 1.0016× |
+| `mstate/flux-native-direct` | 1.35 ms | 1.33 ms | 1.021× | 0.012 | slower | 0.9999× |
+| `mstate/rust` | 1.40 ms | 1.16 ms | 1.211× | 0.000 | slower | 1.0008× |
+| `mstate/python` | 19.9 ms | 20.1 ms | 0.990× | 0.570 | within noise | 1.0002× |
+| `mstate/haskell` | 17.1 ms | 17.3 ms | 0.987× | 0.165 | within noise | 1.0000× |
+| `mstate/ocaml` | 11.3 ms | 11.2 ms | 1.003× | 0.296 | within noise | 1.0000× |
+| `mstate/erlang` | 76.7 ms | 76.2 ms | 1.006× | 0.038 | slower | 1.0002× |
+| `mstate/elixir` | 154.3 ms | 150.0 ms | 1.029× | 0.006 | slower | 1.0089× |
+| `mstate/go` | 1.63 ms | 1.64 ms | 0.996× | 0.471 | within noise | 0.9992× |
 
-Geomean of now / baseline: 0.946×
+Geomean of now / baseline: 1.026×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2336,9 +2409,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 4 | 4 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6174 | 6174 | +0.00% |
-| `compiler_allocs` | 1992653 | 1992777 | -0.01% |
+| `compiler_allocs` | 1992658 | 1992653 | +0.00% |
 | `core_size` | 271 | 271 | +0.00% |
-| `vm_allocs` | 10003025 | 10003031 | -0.00% |
+| `vm_allocs` | 10003025 | 10003025 | +0.00% |
 | `vm_instructions` | 7401923 | 7401923 | +0.00% |
 <!-- mstate-report:end -->
 
@@ -2377,29 +2450,30 @@ Latest report:
 <!-- rec-ack-report:start -->
 # Recursive Ackermann Benchmark Report
 
-- Generated: 2026-12-05 17:16 UTC
+- Generated: 2026-12-05 18:05 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 6 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `rec_ack/flux` | 125.4 ms | 1.13 ms | 123.4 ms | 128.4 ms | 19.0 MiB | 2.60 G | 30.90× |
-| `rec_ack/flux-direct` | 107.0 ms | 1.07 ms | 105.2 ms | 110.6 ms | 18.9 MiB | 1.99 G | 26.37× |
-| `rec_ack/flux-native` | 4.06 ms | 0.12 ms | 3.81 ms | 4.40 ms | 2.2 MiB | 82.1 M | 1.00× |
-| `rec_ack/flux-native-direct` | 1.67 ms | 0.07 ms | 1.56 ms | 1.87 ms | 2.1 MiB | 17.1 M | 0.41× |
-| `rec_ack/rust` | 1.54 ms | 0.05 ms | 1.44 ms | 1.68 ms | 2.0 MiB | 15.1 M | 0.38× |
-| `rec_ack/python` | 22.4 ms | 0.48 ms | 21.5 ms | 24.0 ms | 10.6 MiB | 373.5 M | 5.52× |
-| `rec_ack/haskell` | 17.0 ms | 0.96 ms | 13.5 ms | 18.3 ms | 11.3 MiB | 49.6 M | 4.18× |
-| `rec_ack/ocaml` | 3.87 ms | 0.55 ms | 3.51 ms | 5.89 ms | 5.1 MiB | 57.0 M | 0.95× |
-| `rec_ack/erlang` | 76.9 ms | 2.25 ms | 74.5 ms | 89.8 ms | 60.9 MiB | 1.54 G | 18.96× |
-| `rec_ack/elixir` | 154.5 ms | 7.15 ms | 147.8 ms | 173.2 ms | 67.9 MiB | 2.49 G | 38.07× |
-| `rec_ack/go` | 2.06 ms | 0.10 ms | 1.90 ms | 2.42 ms | 4.5 MiB | 20.8 M | 0.51× |
+| `rec_ack/flux` | 127.2 ms | 1.08 ms | 125.0 ms | 130.2 ms | 19.0 MiB | 2.60 G | 31.30× |
+| `rec_ack/flux-direct` | 108.4 ms | 0.83 ms | 106.6 ms | 109.9 ms | 18.8 MiB | 1.99 G | 26.68× |
+| `rec_ack/flux-native` | 4.07 ms | 0.11 ms | 3.83 ms | 4.44 ms | 2.2 MiB | 82.1 M | 1.00× |
+| `rec_ack/flux-native-direct` | 1.65 ms | 0.07 ms | 1.55 ms | 1.86 ms | 2.1 MiB | 17.1 M | 0.41× |
+| `rec_ack/rust` | 1.55 ms | 0.06 ms | 1.44 ms | 1.73 ms | 2.0 MiB | 15.1 M | 0.38× |
+| `rec_ack/python` | 22.4 ms | 0.45 ms | 21.6 ms | 23.4 ms | 10.6 MiB | 373.5 M | 5.50× |
+| `rec_ack/haskell` | 16.6 ms | 0.37 ms | 15.0 ms | 17.0 ms | 11.3 MiB | 49.6 M | 4.09× |
+| `rec_ack/ocaml` | 3.76 ms | 0.15 ms | 3.50 ms | 4.37 ms | 5.1 MiB | 57.0 M | 0.92× |
+| `rec_ack/koka` | 4.05 ms | 0.08 ms | 3.90 ms | 4.31 ms | 3.1 MiB | 67.8 M | 1.00× |
+| `rec_ack/erlang` | 78.1 ms | 2.95 ms | 75.0 ms | 89.2 ms | 61.0 MiB | 1.55 G | 19.22× |
+| `rec_ack/elixir` | 151.6 ms | 2.25 ms | 148.1 ms | 156.7 ms | 68.1 MiB | 2.49 G | 37.30× |
+| `rec_ack/go` | 2.07 ms | 0.11 ms | 1.91 ms | 2.56 ms | 4.5 MiB | 20.8 M | 0.51× |
 
-VM / native: 30.90×
+VM / native: 31.30×
 
-Effect overhead (with handlers / direct style): VM 1.17×, native 2.44×
+Effect overhead (with handlers / direct style): VM 1.17×, native 2.46×
 
 ### Against the baseline
 
@@ -2407,19 +2481,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/rec_ack.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `rec_ack/flux` | 125.4 ms | 163.8 ms | 0.765× | 0.000 | faster | 0.7392× |
-| `rec_ack/flux-direct` | 107.0 ms | 110.0 ms | 0.973× | 0.000 | faster | 0.9627× |
-| `rec_ack/flux-native` | 4.06 ms | 137.7 ms | 0.029× | 0.000 | faster | 0.0308× |
-| `rec_ack/flux-native-direct` | 1.67 ms | 1.67 ms | 1.000× | 0.667 | within noise | 1.0188× |
-| `rec_ack/rust` | 1.54 ms | 1.52 ms | 1.014× | 0.044 | slower | 1.0188× |
-| `rec_ack/python` | 22.4 ms | 22.1 ms | 1.013× | 0.001 | slower | 1.0002× |
-| `rec_ack/haskell` | 17.0 ms | 17.9 ms | 0.950× | 0.006 | faster | 1.0060× |
-| `rec_ack/ocaml` | 3.87 ms | 3.69 ms | 1.047× | 0.000 | slower | 1.0145× |
-| `rec_ack/erlang` | 76.9 ms | 78.2 ms | 0.983× | 0.000 | faster | 0.9845× |
-| `rec_ack/elixir` | 154.5 ms | 151.2 ms | 1.022× | 0.584 | within noise | 0.9922× |
-| `rec_ack/go` | 2.06 ms | 2.05 ms | 1.006× | 0.677 | within noise | 1.0142× |
+| `rec_ack/flux` | 127.2 ms | 125.4 ms | 1.015× | 0.000 | slower | 0.9999× |
+| `rec_ack/flux-direct` | 108.4 ms | 107.0 ms | 1.014× | 0.000 | slower | 0.9999× |
+| `rec_ack/flux-native` | 4.07 ms | 4.06 ms | 1.002× | 0.707 | within noise | 1.0001× |
+| `rec_ack/flux-native-direct` | 1.65 ms | 1.67 ms | 0.993× | 0.383 | within noise | 0.9993× |
+| `rec_ack/rust` | 1.55 ms | 1.54 ms | 1.007× | 0.476 | within noise | 1.0011× |
+| `rec_ack/python` | 22.4 ms | 22.4 ms | 0.999× | 0.682 | within noise | 1.0000× |
+| `rec_ack/haskell` | 16.6 ms | 17.0 ms | 0.981× | 0.161 | within noise | 1.0005× |
+| `rec_ack/ocaml` | 3.76 ms | 3.87 ms | 0.971× | 0.100 | within noise | 1.0004× |
+| `rec_ack/erlang` | 78.1 ms | 76.9 ms | 1.016× | 0.008 | slower | 1.0010× |
+| `rec_ack/elixir` | 151.6 ms | 154.5 ms | 0.982× | 0.922 | within noise | 0.9984× |
+| `rec_ack/go` | 2.07 ms | 2.06 ms | 1.006× | 0.657 | within noise | 0.9999× |
 
-Geomean of now / baseline: 0.709×
+Geomean of now / baseline: 0.999×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2434,9 +2508,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 2 | 2 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6127 | 6127 | +0.00% |
-| `compiler_allocs` | 1982570 | 1982570 | +0.00% |
+| `compiler_allocs` | 1982558 | 1982570 | -0.00% |
 | `core_size` | 274 | 274 | +0.00% |
-| `vm_allocs` | 1463694 | 1549564 | -5.54% |
+| `vm_allocs` | 1463694 | 1463694 | +0.00% |
 | `vm_instructions` | 3013186 | 3013186 | +0.00% |
 <!-- rec-ack-report:end -->
 
@@ -2474,29 +2548,30 @@ Latest report:
 <!-- rec-fib-report:start -->
 # Recursive Fibonacci with Handlers Benchmark Report
 
-- Generated: 2026-12-05 17:16 UTC
+- Generated: 2026-12-05 18:05 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 28 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `rec_fib/flux` | 397.6 ms | 5.60 ms | 390.6 ms | 406.5 ms | 18.8 MiB | 11.20 G | 14.65× |
-| `rec_fib/flux-direct` | 162.5 ms | 2.90 ms | 159.0 ms | 172.5 ms | 18.7 MiB | 3.68 G | 5.99× |
-| `rec_fib/flux-native` | 27.1 ms | 0.75 ms | 26.4 ms | 31.3 ms | 2.1 MiB | 769.3 M | 1.00× |
-| `rec_fib/flux-native-direct` | 2.18 ms | 0.10 ms | 2.00 ms | 2.54 ms | 2.1 MiB | 30.2 M | 0.08× |
-| `rec_fib/rust` | 1.61 ms | 0.05 ms | 1.51 ms | 1.72 ms | 2.0 MiB | 23.3 M | 0.06× |
-| `rec_fib/python` | 51.2 ms | 0.65 ms | 49.3 ms | 53.4 ms | 10.2 MiB | 1.24 G | 1.89× |
-| `rec_fib/haskell` | 16.4 ms | 0.65 ms | 13.8 ms | 17.3 ms | 11.4 MiB | 65.6 M | 0.60× |
-| `rec_fib/ocaml` | 9.65 ms | 0.39 ms | 9.29 ms | 11.9 ms | 4.8 MiB | 220.8 M | 0.36× |
-| `rec_fib/erlang` | 77.9 ms | 1.49 ms | 75.5 ms | 83.1 ms | 61.0 MiB | 1.57 G | 2.87× |
-| `rec_fib/elixir` | 150.1 ms | 1.61 ms | 147.2 ms | 152.9 ms | 67.9 MiB | 2.51 G | 5.53× |
-| `rec_fib/go` | 2.41 ms | 0.08 ms | 2.24 ms | 2.60 ms | 4.4 MiB | 33.9 M | 0.09× |
+| `rec_fib/flux` | 406.9 ms | 7.47 ms | 395.5 ms | 416.4 ms | 18.8 MiB | 11.20 G | 14.54× |
+| `rec_fib/flux-direct` | 164.9 ms | 3.67 ms | 160.9 ms | 178.4 ms | 18.7 MiB | 3.68 G | 5.89× |
+| `rec_fib/flux-native` | 28.0 ms | 0.66 ms | 27.0 ms | 29.9 ms | 2.1 MiB | 769.5 M | 1.00× |
+| `rec_fib/flux-native-direct` | 2.21 ms | 0.10 ms | 2.07 ms | 2.60 ms | 2.1 MiB | 30.2 M | 0.08× |
+| `rec_fib/rust` | 1.66 ms | 0.08 ms | 1.54 ms | 1.95 ms | 2.0 MiB | 23.3 M | 0.06× |
+| `rec_fib/python` | 52.1 ms | 1.17 ms | 50.7 ms | 57.2 ms | 10.2 MiB | 1.24 G | 1.86× |
+| `rec_fib/haskell` | 16.7 ms | 0.62 ms | 15.4 ms | 18.6 ms | 11.4 MiB | 65.9 M | 0.60× |
+| `rec_fib/ocaml` | 10.1 ms | 0.77 ms | 9.57 ms | 14.7 ms | 4.8 MiB | 220.9 M | 0.36× |
+| `rec_fib/koka` | 21.3 ms | 0.35 ms | 20.9 ms | 23.0 ms | 3.0 MiB | 604.9 M | 0.76× |
+| `rec_fib/erlang` | 78.3 ms | 1.12 ms | 76.3 ms | 81.0 ms | 61.0 MiB | 1.57 G | 2.80× |
+| `rec_fib/elixir` | 151.8 ms | 1.10 ms | 149.8 ms | 154.4 ms | 67.9 MiB | 2.52 G | 5.43× |
+| `rec_fib/go` | 2.29 ms | 0.10 ms | 2.13 ms | 2.51 ms | 4.4 MiB | 33.9 M | 0.08× |
 
-VM / native: 14.65×
+VM / native: 14.54×
 
-Effect overhead (with handlers / direct style): VM 2.45×, native 12.48×
+Effect overhead (with handlers / direct style): VM 2.47×, native 12.66×
 
 ### Against the baseline
 
@@ -2504,19 +2579,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/rec_fib.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `rec_fib/flux` | 397.6 ms | 503.8 ms | 0.789× | 0.006 | faster | 0.7654× |
-| `rec_fib/flux-direct` | 162.5 ms | 163.4 ms | 0.995× | 0.024 | faster | 0.9541× |
-| `rec_fib/flux-native` | 27.1 ms | 176.5 ms | 0.154× | 0.000 | faster | 0.1805× |
-| `rec_fib/flux-native-direct` | 2.18 ms | 2.20 ms | 0.989× | 0.139 | within noise | 1.0100× |
-| `rec_fib/rust` | 1.61 ms | 1.95 ms | 0.824× | 0.000 | faster | 1.0130× |
-| `rec_fib/python` | 51.2 ms | 51.0 ms | 1.005× | 0.006 | slower | 0.9999× |
-| `rec_fib/haskell` | 16.4 ms | 17.9 ms | 0.915× | 0.000 | faster | 1.0042× |
-| `rec_fib/ocaml` | 9.65 ms | 9.48 ms | 1.017× | 0.000 | slower | 1.0013× |
-| `rec_fib/erlang` | 77.9 ms | 79.0 ms | 0.986× | 0.001 | faster | 0.9873× |
-| `rec_fib/elixir` | 150.1 ms | 155.3 ms | 0.967× | 0.000 | faster | 0.9902× |
-| `rec_fib/go` | 2.41 ms | 2.29 ms | 1.052× | 0.000 | slower | 1.0088× |
+| `rec_fib/flux` | 406.9 ms | 397.6 ms | 1.023× | 0.041 | slower | 0.9999× |
+| `rec_fib/flux-direct` | 164.9 ms | 162.5 ms | 1.015× | 0.002 | slower | 1.0001× |
+| `rec_fib/flux-native` | 28.0 ms | 27.1 ms | 1.031× | 0.000 | slower | 1.0002× |
+| `rec_fib/flux-native-direct` | 2.21 ms | 2.18 ms | 1.016× | 0.050 | slower | 1.0001× |
+| `rec_fib/rust` | 1.66 ms | 1.61 ms | 1.034× | 0.001 | slower | 1.0000× |
+| `rec_fib/python` | 52.1 ms | 51.2 ms | 1.017× | 0.000 | slower | 1.0003× |
+| `rec_fib/haskell` | 16.7 ms | 16.4 ms | 1.020× | 0.066 | within noise | 1.0039× |
+| `rec_fib/ocaml` | 10.1 ms | 9.65 ms | 1.048× | 0.000 | slower | 1.0004× |
+| `rec_fib/erlang` | 78.3 ms | 77.9 ms | 1.005× | 0.060 | within noise | 1.0003× |
+| `rec_fib/elixir` | 151.8 ms | 150.1 ms | 1.011× | 0.001 | slower | 1.0019× |
+| `rec_fib/go` | 2.29 ms | 2.41 ms | 0.951× | 0.000 | faster | 1.0007× |
 
-Geomean of now / baseline: 0.805×
+Geomean of now / baseline: 1.015×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2531,9 +2606,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 1 | 1 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6122 | 6122 | +0.00% |
-| `compiler_allocs` | 1983530 | 1983455 | +0.00% |
+| `compiler_allocs` | 1983346 | 1983530 | -0.01% |
 | `core_size` | 271 | 271 | +0.00% |
-| `vm_allocs` | 15429812 | 16458273 | -6.25% |
+| `vm_allocs` | 15429812 | 15429812 | +0.00% |
 | `vm_instructions` | 20056777 | 20056777 | +0.00% |
 <!-- rec-fib-report:end -->
 
@@ -2571,29 +2646,30 @@ Latest report:
 <!-- rec-tak-report:start -->
 # Recursive Tak Benchmark Report
 
-- Generated: 2026-12-05 17:16 UTC
+- Generated: 2026-12-05 18:06 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 25 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `rec_tak/flux` | 562.6 ms | 5.33 ms | 556.3 ms | 570.4 ms | 18.8 MiB | 16.50 G | 13.08× |
-| `rec_tak/flux-direct` | 257.7 ms | 2.51 ms | 252.9 ms | 262.6 ms | 18.8 MiB | 6.66 G | 5.99× |
-| `rec_tak/flux-native` | 43.0 ms | 0.66 ms | 41.5 ms | 44.4 ms | 2.1 MiB | 1.16 G | 1.00× |
-| `rec_tak/flux-native-direct` | 2.41 ms | 0.17 ms | 2.21 ms | 2.71 ms | 2.1 MiB | 46.5 M | 0.06× |
-| `rec_tak/rust` | 2.17 ms | 0.07 ms | 2.05 ms | 2.43 ms | 2.0 MiB | 43.1 M | 0.05× |
-| `rec_tak/python` | 83.0 ms | 1.68 ms | 80.6 ms | 88.6 ms | 10.2 MiB | 2.05 G | 1.93× |
-| `rec_tak/haskell` | 16.0 ms | 0.77 ms | 13.6 ms | 16.8 ms | 11.4 MiB | 80.1 M | 0.37× |
-| `rec_tak/ocaml` | 13.4 ms | 0.18 ms | 13.1 ms | 14.3 ms | 4.8 MiB | 306.1 M | 0.31× |
-| `rec_tak/erlang` | 78.3 ms | 1.07 ms | 76.4 ms | 80.8 ms | 60.9 MiB | 1.59 G | 1.82× |
-| `rec_tak/elixir` | 152.4 ms | 4.14 ms | 149.1 ms | 164.4 ms | 67.9 MiB | 2.53 G | 3.54× |
-| `rec_tak/go` | 3.09 ms | 0.19 ms | 2.59 ms | 3.58 ms | 4.4 MiB | 50.1 M | 0.07× |
+| `rec_tak/flux` | 576.9 ms | 3.32 ms | 572.8 ms | 581.6 ms | 18.8 MiB | 16.50 G | 13.24× |
+| `rec_tak/flux-direct` | 261.1 ms | 2.47 ms | 258.4 ms | 267.4 ms | 18.8 MiB | 6.66 G | 5.99× |
+| `rec_tak/flux-native` | 43.6 ms | 1.02 ms | 42.0 ms | 47.1 ms | 2.1 MiB | 1.16 G | 1.00× |
+| `rec_tak/flux-native-direct` | 2.50 ms | 0.18 ms | 2.26 ms | 2.87 ms | 2.1 MiB | 46.5 M | 0.06× |
+| `rec_tak/rust` | 2.17 ms | 0.07 ms | 2.07 ms | 2.35 ms | 2.0 MiB | 43.2 M | 0.05× |
+| `rec_tak/python` | 83.4 ms | 0.77 ms | 82.2 ms | 85.7 ms | 10.2 MiB | 2.05 G | 1.91× |
+| `rec_tak/haskell` | 16.2 ms | 0.61 ms | 14.1 ms | 17.3 ms | 11.4 MiB | 79.9 M | 0.37× |
+| `rec_tak/ocaml` | 13.7 ms | 0.19 ms | 13.3 ms | 14.5 ms | 4.8 MiB | 306.1 M | 0.31× |
+| `rec_tak/koka` | 29.2 ms | 0.70 ms | 28.5 ms | 33.0 ms | 3.0 MiB | 892.7 M | 0.67× |
+| `rec_tak/erlang` | 81.1 ms | 3.24 ms | 77.9 ms | 95.8 ms | 61.1 MiB | 1.59 G | 1.86× |
+| `rec_tak/elixir` | 153.4 ms | 2.43 ms | 150.2 ms | 158.3 ms | 67.7 MiB | 2.53 G | 3.52× |
+| `rec_tak/go` | 3.06 ms | 0.18 ms | 2.69 ms | 3.55 ms | 4.4 MiB | 50.1 M | 0.07× |
 
-VM / native: 13.08×
+VM / native: 13.24×
 
-Effect overhead (with handlers / direct style): VM 2.18×, native 17.83×
+Effect overhead (with handlers / direct style): VM 2.21×, native 17.42×
 
 ### Against the baseline
 
@@ -2601,19 +2677,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/rec_tak.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `rec_tak/flux` | 562.6 ms | 726.3 ms | 0.775× | 0.020 | faster | 0.7667× |
-| `rec_tak/flux-direct` | 257.7 ms | 284.0 ms | 0.908× | 0.000 | faster | 0.8820× |
-| `rec_tak/flux-native` | 43.0 ms | 248.3 ms | 0.173× | 0.000 | faster | 0.1964× |
-| `rec_tak/flux-native-direct` | 2.41 ms | 2.46 ms | 0.982× | 0.216 | within noise | 1.0061× |
-| `rec_tak/rust` | 2.17 ms | 2.13 ms | 1.019× | 0.004 | slower | 1.0066× |
-| `rec_tak/python` | 83.0 ms | 82.1 ms | 1.012× | 0.002 | slower | 0.9999× |
-| `rec_tak/haskell` | 16.0 ms | 17.3 ms | 0.926× | 0.000 | faster | 1.0067× |
-| `rec_tak/ocaml` | 13.4 ms | 13.4 ms | 1.003× | 0.046 | slower | 1.0008× |
-| `rec_tak/erlang` | 78.3 ms | 79.8 ms | 0.981× | 0.000 | faster | 0.9881× |
-| `rec_tak/elixir` | 152.4 ms | 152.5 ms | 0.999× | 0.663 | within noise | 0.9864× |
-| `rec_tak/go` | 3.09 ms | 3.06 ms | 1.009× | 0.515 | within noise | 1.0062× |
+| `rec_tak/flux` | 576.9 ms | 562.6 ms | 1.025× | 0.012 | slower | 1.0000× |
+| `rec_tak/flux-direct` | 261.1 ms | 257.7 ms | 1.013× | 0.005 | slower | 1.0002× |
+| `rec_tak/flux-native` | 43.6 ms | 43.0 ms | 1.014× | 0.004 | slower | 1.0001× |
+| `rec_tak/flux-native-direct` | 2.50 ms | 2.41 ms | 1.037× | 0.005 | slower | 1.0002× |
+| `rec_tak/rust` | 2.17 ms | 2.17 ms | 1.001× | 0.992 | within noise | 1.0002× |
+| `rec_tak/python` | 83.4 ms | 83.0 ms | 1.005× | 0.021 | slower | 1.0000× |
+| `rec_tak/haskell` | 16.2 ms | 16.0 ms | 1.010× | 0.855 | within noise | 0.9976× |
+| `rec_tak/ocaml` | 13.7 ms | 13.4 ms | 1.019× | 0.000 | slower | 1.0001× |
+| `rec_tak/erlang` | 81.1 ms | 78.3 ms | 1.036× | 0.000 | slower | 0.9985× |
+| `rec_tak/elixir` | 153.4 ms | 152.4 ms | 1.007× | 0.038 | slower | 0.9997× |
+| `rec_tak/go` | 3.06 ms | 3.09 ms | 0.992× | 0.406 | within noise | 1.0002× |
 
-Geomean of now / baseline: 0.820×
+Geomean of now / baseline: 1.014×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2628,9 +2704,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 7 | 7 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6191 | 6191 | +0.00% |
-| `compiler_allocs` | 1988062 | 1988039 | +0.00% |
+| `compiler_allocs` | 1988019 | 1988062 | -0.00% |
 | `core_size` | 304 | 304 | +0.00% |
-| `vm_allocs` | 21971994 | 23374277 | -6.00% |
+| `vm_allocs` | 21971994 | 21971994 | +0.00% |
 | `vm_instructions` | 31786852 | 31786852 | +0.00% |
 <!-- rec-tak-report:end -->
 
@@ -2668,29 +2744,30 @@ Latest report:
 <!-- rec-motzkin-report:start -->
 # Recursive Motzkin Benchmark Report
 
-- Generated: 2026-12-05 17:17 UTC
+- Generated: 2026-12-05 18:06 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 16 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `rec_motzkin/flux` | 489.0 ms | 4.16 ms | 483.9 ms | 494.0 ms | 18.9 MiB | 13.38 G | 17.30× |
-| `rec_motzkin/flux-direct` | 280.4 ms | 2.79 ms | 276.4 ms | 285.1 ms | 18.8 MiB | 7.33 G | 9.92× |
-| `rec_motzkin/flux-native` | 28.3 ms | 0.32 ms | 27.6 ms | 29.1 ms | 2.1 MiB | 778.2 M | 1.00× |
-| `rec_motzkin/flux-native-direct` | 4.50 ms | 0.10 ms | 4.33 ms | 4.76 ms | 2.1 MiB | 106.7 M | 0.16× |
-| `rec_motzkin/rust` | 1.81 ms | 0.10 ms | 1.65 ms | 2.07 ms | 2.0 MiB | 30.0 M | 0.06× |
-| `rec_motzkin/python` | 84.7 ms | 2.35 ms | 82.6 ms | 93.8 ms | 10.2 MiB | 2.03 G | 3.00× |
-| `rec_motzkin/haskell` | 15.9 ms | 0.82 ms | 13.7 ms | 18.4 ms | 11.4 MiB | 91.7 M | 0.56× |
-| `rec_motzkin/ocaml` | 10.8 ms | 0.24 ms | 10.3 ms | 11.5 ms | 4.8 MiB | 234.0 M | 0.38× |
-| `rec_motzkin/erlang` | 78.3 ms | 1.28 ms | 76.2 ms | 83.7 ms | 61.0 MiB | 1.60 G | 2.77× |
-| `rec_motzkin/elixir` | 151.9 ms | 0.77 ms | 150.4 ms | 153.5 ms | 67.7 MiB | 2.54 G | 5.38× |
-| `rec_motzkin/go` | 2.87 ms | 0.13 ms | 2.64 ms | 3.19 ms | 4.5 MiB | 49.0 M | 0.10× |
+| `rec_motzkin/flux` | 498.8 ms | 6.53 ms | 494.7 ms | 510.2 ms | 18.9 MiB | 13.37 G | 17.34× |
+| `rec_motzkin/flux-direct` | 284.9 ms | 3.60 ms | 281.5 ms | 293.5 ms | 18.8 MiB | 7.33 G | 9.90× |
+| `rec_motzkin/flux-native` | 28.8 ms | 0.25 ms | 28.1 ms | 29.4 ms | 2.1 MiB | 778.2 M | 1.00× |
+| `rec_motzkin/flux-native-direct` | 4.56 ms | 0.12 ms | 4.35 ms | 4.90 ms | 2.1 MiB | 106.7 M | 0.16× |
+| `rec_motzkin/rust` | 1.85 ms | 0.10 ms | 1.72 ms | 2.11 ms | 2.0 MiB | 30.0 M | 0.06× |
+| `rec_motzkin/python` | 86.0 ms | 2.33 ms | 83.6 ms | 97.0 ms | 10.2 MiB | 2.03 G | 2.99× |
+| `rec_motzkin/haskell` | 16.5 ms | 0.40 ms | 15.8 ms | 18.6 ms | 11.4 MiB | 91.7 M | 0.57× |
+| `rec_motzkin/ocaml` | 10.9 ms | 0.15 ms | 10.6 ms | 11.3 ms | 4.8 MiB | 234.0 M | 0.38× |
+| `rec_motzkin/koka` | 22.7 ms | 0.13 ms | 22.4 ms | 23.0 ms | 3.0 MiB | 652.9 M | 0.79× |
+| `rec_motzkin/erlang` | 78.7 ms | 0.75 ms | 77.3 ms | 80.6 ms | 60.9 MiB | 1.60 G | 2.73× |
+| `rec_motzkin/elixir` | 152.3 ms | 1.07 ms | 150.6 ms | 154.2 ms | 67.7 MiB | 2.54 G | 5.29× |
+| `rec_motzkin/go` | 2.84 ms | 0.13 ms | 2.60 ms | 3.17 ms | 4.5 MiB | 49.0 M | 0.10× |
 
-VM / native: 17.30×
+VM / native: 17.34×
 
-Effect overhead (with handlers / direct style): VM 1.74×, native 6.29×
+Effect overhead (with handlers / direct style): VM 1.75×, native 6.31×
 
 ### Against the baseline
 
@@ -2698,19 +2775,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/rec_motzkin.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `rec_motzkin/flux` | 489.0 ms | 628.7 ms | 0.778× | 0.014 | faster | 0.7844× |
-| `rec_motzkin/flux-direct` | 280.4 ms | 315.7 ms | 0.888× | 0.000 | faster | 0.8736× |
-| `rec_motzkin/flux-native` | 28.3 ms | 146.5 ms | 0.193× | 0.000 | faster | 0.2201× |
-| `rec_motzkin/flux-native-direct` | 4.50 ms | 4.70 ms | 0.957× | 0.001 | faster | 0.9988× |
-| `rec_motzkin/rust` | 1.81 ms | 1.79 ms | 1.010× | 0.524 | within noise | 1.0099× |
-| `rec_motzkin/python` | 84.7 ms | 85.1 ms | 0.995× | 0.001 | faster | 0.9968× |
-| `rec_motzkin/haskell` | 15.9 ms | 17.3 ms | 0.922× | 0.000 | faster | 1.0032× |
-| `rec_motzkin/ocaml` | 10.8 ms | 11.0 ms | 0.977× | 0.004 | faster | 1.0011× |
-| `rec_motzkin/erlang` | 78.3 ms | 79.0 ms | 0.991× | 0.003 | faster | 0.9865× |
-| `rec_motzkin/elixir` | 151.9 ms | 152.5 ms | 0.996× | 0.231 | within noise | 0.9912× |
-| `rec_motzkin/go` | 2.87 ms | 2.86 ms | 1.004× | 0.733 | within noise | 1.0069× |
+| `rec_motzkin/flux` | 498.8 ms | 489.0 ms | 1.020× | 0.008 | slower | 1.0000× |
+| `rec_motzkin/flux-direct` | 284.9 ms | 280.4 ms | 1.016× | 0.007 | slower | 1.0000× |
+| `rec_motzkin/flux-native` | 28.8 ms | 28.3 ms | 1.018× | 0.000 | slower | 1.0000× |
+| `rec_motzkin/flux-native-direct` | 4.56 ms | 4.50 ms | 1.014× | 0.005 | slower | 1.0002× |
+| `rec_motzkin/rust` | 1.85 ms | 1.81 ms | 1.024× | 0.014 | slower | 1.0000× |
+| `rec_motzkin/python` | 86.0 ms | 84.7 ms | 1.016× | 0.000 | slower | 1.0001× |
+| `rec_motzkin/haskell` | 16.5 ms | 15.9 ms | 1.034× | 0.000 | slower | 1.0004× |
+| `rec_motzkin/ocaml` | 10.9 ms | 10.8 ms | 1.013× | 0.001 | slower | 1.0001× |
+| `rec_motzkin/erlang` | 78.7 ms | 78.3 ms | 1.005× | 0.007 | slower | 0.9985× |
+| `rec_motzkin/elixir` | 152.3 ms | 151.9 ms | 1.002× | 0.448 | within noise | 0.9994× |
+| `rec_motzkin/go` | 2.84 ms | 2.87 ms | 0.990× | 0.229 | within noise | 1.0003× |
 
-Geomean of now / baseline: 0.821×
+Geomean of now / baseline: 1.014×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2725,9 +2802,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 2 | 2 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6242 | 6242 | +0.00% |
-| `compiler_allocs` | 1998766 | 1998739 | +0.00% |
+| `compiler_allocs` | 1998796 | 1998766 | +0.00% |
 | `core_size` | 371 | 371 | +0.00% |
-| `vm_allocs` | 17596790 | 18652701 | -5.66% |
+| `vm_allocs` | 17596790 | 17596790 | +0.00% |
 | `vm_instructions` | 25952365 | 25952365 | +0.00% |
 <!-- rec-motzkin-report:end -->
 
@@ -2765,29 +2842,30 @@ Latest report:
 <!-- rec-sudan-report:start -->
 # Recursive Sudan Benchmark Report
 
-- Generated: 2026-12-05 17:17 UTC
+- Generated: 2026-12-05 18:06 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 30000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `rec_sudan/flux` | 566.4 ms | 6.64 ms | 562.1 ms | 577.3 ms | 18.8 MiB | 16.78 G | 18.18× |
-| `rec_sudan/flux-direct` | 326.8 ms | 3.21 ms | 323.0 ms | 332.8 ms | 18.8 MiB | 9.17 G | 10.49× |
-| `rec_sudan/flux-native` | 31.2 ms | 0.35 ms | 30.5 ms | 32.3 ms | 2.1 MiB | 860.2 M | 1.00× |
-| `rec_sudan/flux-native-direct` | 2.30 ms | 0.07 ms | 2.21 ms | 2.52 ms | 2.1 MiB | 42.4 M | 0.07× |
-| `rec_sudan/rust` | 1.96 ms | 0.13 ms | 1.71 ms | 2.28 ms | 2.0 MiB | 33.8 M | 0.06× |
-| `rec_sudan/python` | 119.3 ms | 1.59 ms | 116.3 ms | 122.7 ms | 10.2 MiB | 3.12 G | 3.83× |
-| `rec_sudan/haskell` | 16.0 ms | 0.60 ms | 14.0 ms | 16.8 ms | 11.4 MiB | 77.2 M | 0.51× |
-| `rec_sudan/ocaml` | 16.7 ms | 0.13 ms | 16.4 ms | 17.0 ms | 4.8 MiB | 238.6 M | 0.54× |
-| `rec_sudan/erlang` | 78.5 ms | 1.07 ms | 76.0 ms | 80.3 ms | 60.9 MiB | 1.61 G | 2.52× |
-| `rec_sudan/elixir` | 151.7 ms | 1.03 ms | 150.3 ms | 154.9 ms | 67.9 MiB | 2.56 G | 4.87× |
-| `rec_sudan/go` | 3.16 ms | 0.14 ms | 2.77 ms | 3.43 ms | 4.4 MiB | 52.7 M | 0.10× |
+| `rec_sudan/flux` | 571.9 ms | 9.96 ms | 560.9 ms | 586.0 ms | 18.8 MiB | 16.78 G | 18.00× |
+| `rec_sudan/flux-direct` | 332.5 ms | 4.99 ms | 324.5 ms | 340.7 ms | 18.8 MiB | 9.17 G | 10.47× |
+| `rec_sudan/flux-native` | 31.8 ms | 0.35 ms | 30.7 ms | 32.6 ms | 2.1 MiB | 860.3 M | 1.00× |
+| `rec_sudan/flux-native-direct` | 2.30 ms | 0.06 ms | 2.21 ms | 2.51 ms | 2.1 MiB | 42.4 M | 0.07× |
+| `rec_sudan/rust` | 1.77 ms | 0.05 ms | 1.71 ms | 1.93 ms | 2.0 MiB | 33.8 M | 0.06× |
+| `rec_sudan/python` | 120.3 ms | 1.35 ms | 117.4 ms | 123.1 ms | 10.2 MiB | 3.12 G | 3.79× |
+| `rec_sudan/haskell` | 16.4 ms | 0.60 ms | 13.8 ms | 17.1 ms | 11.4 MiB | 77.3 M | 0.52× |
+| `rec_sudan/ocaml` | 16.7 ms | 0.15 ms | 16.5 ms | 17.2 ms | 4.8 MiB | 238.6 M | 0.53× |
+| `rec_sudan/koka` | 30.6 ms | 0.98 ms | 27.8 ms | 32.4 ms | 3.0 MiB | 645.6 M | 0.96× |
+| `rec_sudan/erlang` | 79.1 ms | 0.81 ms | 77.2 ms | 80.7 ms | 61.0 MiB | 1.61 G | 2.49× |
+| `rec_sudan/elixir` | 154.6 ms | 2.51 ms | 150.7 ms | 160.7 ms | 67.7 MiB | 2.54 G | 4.87× |
+| `rec_sudan/go` | 3.12 ms | 0.17 ms | 2.88 ms | 3.57 ms | 4.4 MiB | 52.6 M | 0.10× |
 
-VM / native: 18.18×
+VM / native: 18.00×
 
-Effect overhead (with handlers / direct style): VM 1.73×, native 13.57×
+Effect overhead (with handlers / direct style): VM 1.72×, native 13.82×
 
 ### Against the baseline
 
@@ -2795,19 +2873,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/rec_sudan.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `rec_sudan/flux` | 566.4 ms | 713.5 ms | 0.794× | 0.020 | faster | 0.8097× |
-| `rec_sudan/flux-direct` | 326.8 ms | 356.2 ms | 0.917× | 0.001 | faster | 0.9089× |
-| `rec_sudan/flux-native` | 31.2 ms | 168.0 ms | 0.185× | 0.000 | faster | 0.2383× |
-| `rec_sudan/flux-native-direct` | 2.30 ms | 2.35 ms | 0.978× | 0.003 | faster | 1.0065× |
-| `rec_sudan/rust` | 1.96 ms | 1.77 ms | 1.110× | 0.000 | slower | 1.0084× |
-| `rec_sudan/python` | 119.3 ms | 119.0 ms | 1.002× | 0.285 | within noise | 0.9998× |
-| `rec_sudan/haskell` | 16.0 ms | 17.3 ms | 0.924× | 0.000 | faster | 1.0037× |
-| `rec_sudan/ocaml` | 16.7 ms | 16.9 ms | 0.984× | 0.000 | faster | 1.0010× |
-| `rec_sudan/erlang` | 78.5 ms | 83.2 ms | 0.943× | 0.000 | faster | 0.9802× |
-| `rec_sudan/elixir` | 151.7 ms | 155.6 ms | 0.975× | 0.001 | faster | 0.9913× |
-| `rec_sudan/go` | 3.16 ms | 3.10 ms | 1.020× | 0.031 | slower | 1.0055× |
+| `rec_sudan/flux` | 571.9 ms | 566.4 ms | 1.010× | 0.403 | within noise | 0.9999× |
+| `rec_sudan/flux-direct` | 332.5 ms | 326.8 ms | 1.018× | 0.017 | slower | 0.9998× |
+| `rec_sudan/flux-native` | 31.8 ms | 31.2 ms | 1.020× | 0.000 | slower | 1.0001× |
+| `rec_sudan/flux-native-direct` | 2.30 ms | 2.30 ms | 1.001× | 0.579 | within noise | 1.0002× |
+| `rec_sudan/rust` | 1.77 ms | 1.96 ms | 0.904× | 0.000 | faster | 0.9998× |
+| `rec_sudan/python` | 120.3 ms | 119.3 ms | 1.009× | 0.025 | slower | 1.0001× |
+| `rec_sudan/haskell` | 16.4 ms | 16.0 ms | 1.026× | 0.000 | slower | 1.0003× |
+| `rec_sudan/ocaml` | 16.7 ms | 16.7 ms | 1.005× | 0.011 | slower | 1.0001× |
+| `rec_sudan/erlang` | 79.1 ms | 78.5 ms | 1.007× | 0.021 | slower | 0.9988× |
+| `rec_sudan/elixir` | 154.6 ms | 151.7 ms | 1.019× | 0.000 | slower | 0.9947× |
+| `rec_sudan/go` | 3.12 ms | 3.16 ms | 0.988× | 0.136 | within noise | 0.9993× |
 
-Geomean of now / baseline: 0.828×
+Geomean of now / baseline: 1.000×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2822,9 +2900,9 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 3 | 3 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6168 | 6168 | +0.00% |
-| `compiler_allocs` | 1987265 | 1987240 | +0.00% |
+| `compiler_allocs` | 1987164 | 1987265 | -0.01% |
 | `core_size` | 313 | 313 | +0.00% |
-| `vm_allocs` | 17462978 | 18482983 | -5.52% |
+| `vm_allocs` | 17462978 | 17462978 | +0.00% |
 | `vm_instructions` | 40531888 | 40531888 | +0.00% |
 <!-- rec-sudan-report:end -->
 
@@ -2866,29 +2944,30 @@ Latest report:
 <!-- rec-evenodd-report:start -->
 # Recursive Even/Odd Benchmark Report
 
-- Generated: 2026-12-05 17:17 UTC
+- Generated: 2026-12-05 18:07 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 10000 (smoke)
-- Toolchains: flux 9f697f6d; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `rec_evenodd/flux` | 92.2 ms | 0.88 ms | 90.7 ms | 94.1 ms | 20.9 MiB | 1.50 G | 57.27× |
-| `rec_evenodd/flux-direct` | 90.0 ms | 1.14 ms | 88.5 ms | 94.0 ms | 18.7 MiB | 1.44 G | 55.91× |
-| `rec_evenodd/flux-native` | 1.61 ms | 0.09 ms | 1.50 ms | 1.85 ms | 2.9 MiB | 23.0 M | 1.00× |
-| `rec_evenodd/flux-native-direct` | 1.24 ms | 0.05 ms | 1.16 ms | 1.41 ms | 2.1 MiB | 15.3 M | 0.77× |
-| `rec_evenodd/rust` | 1.15 ms | 0.06 ms | 1.08 ms | 1.42 ms | 2.0 MiB | 13.9 M | 0.71× |
-| `rec_evenodd/python` | 14.1 ms | 0.40 ms | 13.1 ms | 15.1 ms | 10.2 MiB | 175.1 M | 8.77× |
-| `rec_evenodd/haskell` | 16.9 ms | 1.08 ms | 13.8 ms | 18.3 ms | 11.4 MiB | 47.8 M | 10.48× |
-| `rec_evenodd/ocaml` | 2.12 ms | 0.42 ms | 1.76 ms | 3.27 ms | 6.2 MiB | 26.5 M | 1.32× |
-| `rec_evenodd/erlang` | 79.3 ms | 0.82 ms | 78.2 ms | 81.7 ms | 61.4 MiB | 1.61 G | 49.29× |
-| `rec_evenodd/elixir` | 150.8 ms | 4.26 ms | 147.3 ms | 164.4 ms | 67.9 MiB | 2.48 G | 93.71× |
-| `rec_evenodd/go` | 1.58 ms | 0.09 ms | 1.45 ms | 1.81 ms | 4.4 MiB | 17.7 M | 0.98× |
+| `rec_evenodd/flux` | 93.4 ms | 0.68 ms | 92.2 ms | 95.3 ms | 20.9 MiB | 1.50 G | 56.71× |
+| `rec_evenodd/flux-direct` | 91.3 ms | 1.39 ms | 89.3 ms | 96.3 ms | 18.7 MiB | 1.44 G | 55.44× |
+| `rec_evenodd/flux-native` | 1.65 ms | 0.09 ms | 1.52 ms | 1.91 ms | 2.9 MiB | 23.0 M | 1.00× |
+| `rec_evenodd/flux-native-direct` | 1.52 ms | 0.52 ms | 1.20 ms | 3.49 ms | 2.1 MiB | 15.3 M | 0.92× |
+| `rec_evenodd/rust` | 1.18 ms | 0.06 ms | 1.10 ms | 1.39 ms | 2.0 MiB | 13.9 M | 0.72× |
+| `rec_evenodd/python` | 14.7 ms | 0.30 ms | 14.1 ms | 15.3 ms | 10.2 MiB | 175.1 M | 8.90× |
+| `rec_evenodd/haskell` | 17.3 ms | 0.68 ms | 14.8 ms | 18.3 ms | 11.4 MiB | 47.7 M | 10.49× |
+| `rec_evenodd/ocaml` | 2.10 ms | 0.34 ms | 1.80 ms | 3.17 ms | 6.2 MiB | 26.5 M | 1.28× |
+| `rec_evenodd/koka` | 1.82 ms | 0.08 ms | 1.69 ms | 2.06 ms | 4.7 MiB | 22.7 M | 1.10× |
+| `rec_evenodd/erlang` | 80.7 ms | 1.23 ms | 78.0 ms | 84.2 ms | 61.4 MiB | 1.62 G | 49.01× |
+| `rec_evenodd/elixir` | 151.3 ms | 1.80 ms | 148.9 ms | 156.8 ms | 67.8 MiB | 2.48 G | 91.81× |
+| `rec_evenodd/go` | 1.57 ms | 0.07 ms | 1.47 ms | 1.78 ms | 4.4 MiB | 17.8 M | 0.95× |
 
-VM / native: 57.27×
+VM / native: 56.71×
 
-Effect overhead (with handlers / direct style): VM 1.02×, native 1.30×
+Effect overhead (with handlers / direct style): VM 1.02×, native 1.09×
 
 ### Against the baseline
 
@@ -2896,19 +2975,19 @@ Baseline: `benchmarks/baselines/macos-aarch64/rec_evenodd.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `rec_evenodd/flux` | 92.2 ms | 180.3 ms | 0.511× | 0.000 | faster | 0.5832× |
-| `rec_evenodd/flux-direct` | 90.0 ms | 90.4 ms | 0.995× | 0.012 | faster | 0.9972× |
-| `rec_evenodd/flux-native` | 1.61 ms | 349.9 ms | 0.005× | 0.000 | faster | 0.0062× |
-| `rec_evenodd/flux-native-direct` | 1.24 ms | 1.33 ms | 0.928× | 0.000 | faster | 1.0203× |
-| `rec_evenodd/rust` | 1.15 ms | 1.28 ms | 0.900× | 0.000 | faster | 1.0207× |
-| `rec_evenodd/python` | 14.1 ms | 16.3 ms | 0.864× | 0.000 | faster | 0.9982× |
-| `rec_evenodd/haskell` | 16.9 ms | 17.1 ms | 0.986× | 0.565 | within noise | 1.0068× |
-| `rec_evenodd/ocaml` | 2.12 ms | 2.37 ms | 0.894× | 0.000 | faster | 1.0147× |
-| `rec_evenodd/erlang` | 79.3 ms | 83.6 ms | 0.949× | 0.000 | faster | 0.9797× |
-| `rec_evenodd/elixir` | 150.8 ms | 157.1 ms | 0.960× | 0.001 | faster | 0.9862× |
-| `rec_evenodd/go` | 1.58 ms | 1.55 ms | 1.017× | 0.097 | within noise | 1.0119× |
+| `rec_evenodd/flux` | 93.4 ms | 92.2 ms | 1.014× | 0.000 | slower | 1.0000× |
+| `rec_evenodd/flux-direct` | 91.3 ms | 90.0 ms | 1.015× | 0.000 | slower | 1.0006× |
+| `rec_evenodd/flux-native` | 1.65 ms | 1.61 ms | 1.024× | 0.021 | slower | 1.0005× |
+| `rec_evenodd/flux-native-direct` | 1.52 ms | 1.24 ms | 1.227× | 0.000 | slower | 0.9997× |
+| `rec_evenodd/rust` | 1.18 ms | 1.15 ms | 1.032× | 0.001 | slower | 1.0004× |
+| `rec_evenodd/python` | 14.7 ms | 14.1 ms | 1.039× | 0.000 | slower | 1.0005× |
+| `rec_evenodd/haskell` | 17.3 ms | 16.9 ms | 1.025× | 0.071 | within noise | 0.9981× |
+| `rec_evenodd/ocaml` | 2.10 ms | 2.12 ms | 0.991× | 0.281 | within noise | 0.9999× |
+| `rec_evenodd/erlang` | 80.7 ms | 79.3 ms | 1.018× | 0.000 | slower | 1.0047× |
+| `rec_evenodd/elixir` | 151.3 ms | 150.8 ms | 1.003× | 0.013 | slower | 1.0011× |
+| `rec_evenodd/go` | 1.57 ms | 1.58 ms | 0.995× | 0.796 | within noise | 1.0013× |
 
-Geomean of now / baseline: 0.549×
+Geomean of now / baseline: 1.033×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -2923,8 +3002,8 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `aether_dups` | 2 | 2 | +0.00% |
 | `aether_reuses` | 0 | 0 | 0 |
 | `bytecode_bytes` | 6125 | 6125 | +0.00% |
-| `compiler_allocs` | 1985131 | 1985287 | -0.01% |
+| `compiler_allocs` | 1985276 | 1985131 | +0.01% |
 | `core_size` | 263 | 263 | +0.00% |
-| `vm_allocs` | 153003 | 163008 | -6.14% |
+| `vm_allocs` | 153003 | 153003 | +0.00% |
 | `vm_instructions` | 241901 | 241901 | +0.00% |
 <!-- rec-evenodd-report:end -->
