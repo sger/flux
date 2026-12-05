@@ -68,9 +68,9 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-248 — On the VM, a clause that runs in place with a state and performs to a handler at its prompt loses that handler's work after `resume`
+### KI-248 — On the VM, a clause with a state that performs to a handler at its prompt loses that handler's work after `resume`
 
-**Severity:** High (silent wrong output on the VM) · **Area:** VM, in-place clauses (`execute_resume` in `src/vm/function_call.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, captured clauses with a state (`execute_resume` in `src/vm/function_call.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
 
 ```flux
 effect Ask {
@@ -96,9 +96,9 @@ fn main() with IO {
 }
 ```
 
-`Count`'s clause resumes once, as its last act, so it runs in place
-(`InPlace`), and it performs `Ask`, whose clause works after `resume` and
-so runs at its prompt. Each `tick` gives back the old count and adds 10 to
+`Count`'s clause resumes once, as its last act, so natively it runs in
+place (`InPlace`), and it performs `Ask`, whose clause works after `resume`
+and so runs at its prompt. Each `tick` gives back the old count and adds 10 to
 it, and each of the five `ask` clauses adds 1 once its `resume` returns:
 the program should print `105` (0 + 10 + 20 + 30 + 40, and 5). Natively
 it does, with and without `-O`. The VM prints `101`, with and without
@@ -113,18 +113,20 @@ boundary` at the second `resume`; natively the program gives the sum the
 eight paths should (`.verify/ki247/03` on `draft/ki247`).
 
 The state matters. Without one (`tick(resume) -> resume(perform Ask.ask())`)
-both backends print `22` for `counted(2)`. With a state, `resume(v, s)` on
-the VM is a `Continuation` with an `in_place_marker`, and `execute_resume`
-serves it by setting the handler's state, popping the clause's frame and,
-in tail position, leaving the resume boundaries (`leave_resume_boundaries`).
-Without a state `resume` is the identity closure, and the clause returns
-as any function does. Not yet known: whether leaving the boundaries is what
-drops the outer clause's `+ 1`, after the clause was re-entered at the
-outer prompt.
+both backends print `22` for `counted(2)`. On the VM, `Count`'s handle with
+a state doesn't run in place at all: the AST compiler compiles it
+(`compile_handle` in `src/compiler/expression.rs`), and its test
+(`is_handler_tail_resumptive`, `src/compiler/tail_resumptive.rs`) accepts
+only a `resume` of one argument, so the handle is `Captured`, as is `Ask`'s.
+Without a state it is `InPlace`. So what loses the `+ 1` is a captured
+clause with a state that performs to an outer handler at its prompt, not
+the in-place path. Where in the capture it goes wrong is not yet known.
 
-Proposal 0205's "S2 as built" lists a related gap: on the VM a continuation
-that holds an in-place boundary frame keeps the evidence it was captured
-with.
+The AST compiler compiles the handle because the CFG path
+(`can_compile_ir_cfg_function`, `src/compiler/cfg_bytecode.rs`) refuses a
+function with a jump to an earlier block, which an `if` or a `handle`
+lowered by `src/core/to_ir/` makes; across `tests/parity/` it compiled no
+handle at all.
 
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
@@ -185,9 +187,9 @@ The debug heap counts 11 allocations at 1,000 turns and at 2,000.
 
 On the VM a turn costs 24 Rust heap allocations (`vm_allocs`, 24,002,990 at
 1,000,000 turns) and about 14,850 machine instructions, against about 2,700
-for the twin. `OpPerform`'s in-place path builds a `Continuation` for the
-`resume` of each perform to a handle with a state, collects the arguments
-into a `Vec` and clones the evidence entry.
+for the twin. That isn't the in-place path: the VM's AST compiler compiles
+the handle and gives a handle with a state no in-place kind, so each
+perform captures (KI-248 has how).
 
 Koka (`lib/std/core/hnd.kk` at `2d0d6f4851`) compiles a `fun` clause with
 `clause-tail1`, which calls the operation under the handler's evidence
@@ -195,6 +197,23 @@ Koka (`lib/std/core/hnd.kk` at `2d0d6f4851`) compiles a `fun` clause with
 written `fun` or `val`; a `ctl` clause is never turned into one
 (`src/Type/Infer.hs`). Flux finds the shape itself (`HandleKind::InPlace`,
 `src/aether/tail_resumptive.rs`) but still passes and calls a `resume`.
+
+**Partly fixed 2026-12-05 (5441406c), proposal 0207's S1.** Natively, a
+clause of a handle that runs in place no longer calls its `resume`:
+`resume(v)` is lowered as `v`, and `resume(v, s)` as a call of
+`flux_in_place_set_state(s)`, which writes the cell
+`flux_resume_in_place_state_entry` wrote, and `v`
+(`lower_in_place_resume` in `src/lir/lower.rs`, the primop
+`InPlaceSetState` in `src/core/mod.rs`, `runtime/c/effects.c`).
+`flux_perform_direct`, which counted the calls of its identity `resume` and
+reported E1200 when a clause made none, runs an in-place entry through
+`perform_in_place` instead. With `-O` at the full sizes, countdown retires
+11.08 G instructions (277 a perform, down from 339), counter 11.12 G,
+iterator 11.58 G, each about 18% fewer; handler_sieve 22% fewer and
+tree_explore 3.6% fewer. No other effects benchmark moves by more than
+0.02%, and every one prints what it did. The VM is unchanged, since none
+of its handles with a state runs in place. Open: proposal 0207's S2, the
+runtime's own share of a perform.
 
 ### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler
 
