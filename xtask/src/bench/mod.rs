@@ -1,7 +1,7 @@
 //! `cargo xtask bench`: times the programs in `benchmarks/` on the Flux VM,
-//! as native Flux binaries, and as the Rust, Python, Haskell, OCaml, Erlang,
-//! Elixir and Go ports, with hyperfine. It runs the same way on Linux, macOS
-//! and Windows.
+//! as native Flux binaries, and as the Rust, Python, Haskell, OCaml, Koka,
+//! Erlang, Elixir and Go ports, with hyperfine. It runs the same way on
+//! Linux, macOS and Windows.
 //!
 //! Before timing, every case runs once and must print what the Flux VM
 //! prints, so a port that computes something else is never timed. That run
@@ -347,6 +347,32 @@ fn prepare_cases(
         skip("OCaml", "ocamlopt is not installed");
     }
 
+    // Only some benchmarks have a Koka port.
+    let kk = format!("./target/release/{name}_koka");
+    let kk_source = b.koka_source();
+    if at(root, &kk_source).is_file() {
+        if on_path("koka").is_some() && stale(root, &exe(&kk), &kk_source) {
+            let mut cmd = Command::new("koka");
+            cmd.current_dir(root).args([
+                "-O2",
+                // Koka's main thread has the platform's 8 MiB stack, and its
+                // handler frames are larger than Flux's: rec_evenodd's
+                // full size needs more than 64 MiB of it.
+                "--stack=256m",
+                &format!("--builddir={BENCH_DIR}/koka"),
+                "-o",
+                &kk,
+                &kk_source,
+            ]);
+            build_port("Koka", name, &mut cmd)?;
+        }
+        if at(root, &exe(&kk)).is_file() {
+            cases.push(Case { name: format!("{name}/koka"), argv: with_arg(vec![exe(&kk)]) });
+        } else {
+            skip("Koka", "koka is not installed");
+        }
+    }
+
     let erlang_dir = format!("{BENCH_DIR}/erlang");
     if let Some(erlc) = on_path("erlc") {
         fs::create_dir_all(root.join(&erlang_dir)).map_err(|e| format!("{erlang_dir}: {e}"))?;
@@ -602,6 +628,9 @@ fn toolchains(root: &Path, cases: &[Case]) -> Vec<(String, String)> {
     }
     if has("ocaml") {
         add("ocamlopt", first_line("ocamlopt", &["-version"], root));
+    }
+    if has("koka") {
+        add("koka", first_line("koka", &["--version"], root));
     }
     if has("erlang") {
         let eval = "io:format(\"OTP ~s~n\", [erlang:system_info(otp_release)]), halt().";
