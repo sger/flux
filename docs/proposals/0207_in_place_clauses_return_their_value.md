@@ -37,10 +37,9 @@ handles run in place and allocate nothing, so the whole cost is calls:
 Calling `resume` is three generic calls deep (`flux_call_closure_exact`,
 `flux_call_closure_c`, `flux_call_closure`) before
 `flux_resume_in_place_state_entry` writes the state and gives back its
-first argument. On the VM, each perform to an in-place handle with a state
-allocates a `Continuation` to serve as that `resume`; a countdown turn costs
-24 Rust heap allocations and about 14,850 machine instructions, against
-about 2,700 for the twin.
+first argument. On the VM a countdown turn costs 24 Rust heap allocations
+and about 14,850 machine instructions, against about 2,700 for the twin;
+but there the handle doesn't run in place (see "S1 as built").
 
 In the effects suite six programs have in-place handles, read from the
 kind each `EvvInsert` carries in their LIR: countdown, counter, iterator
@@ -79,7 +78,8 @@ found so far passes a `resume` that only gives back its argument and sets
 the state: `flux_perform` sends every perform to an in-place entry through
 `perform_in_place`; `flux_perform_direct`, which performs to built-in
 effects reach, and with `FLUX_YIELD_CHECKS=0` performs to any effect
-without a state, passes an identity closure; the VM's `OpPerform`
+without a state, passes an identity closure, which also counts its calls
+(see "S1 as built"); the VM's `OpPerform`
 runs it through its in-place branch, or its direct branch with the identity
 closure. The `resume` is one of these:
 
@@ -165,6 +165,44 @@ countdown's instructions without raising another program's:
 - The fixtures of KI-236, KI-238, KI-243 and KI-244, on every way, with no
   leaks on `llvm_heap`.
 
+### S1 as built
+
+- **Native, as above.** The rewrite is in `lower_in_place_resume`
+  (`src/lir/lower.rs`), reached from `lower_call_expr_aether` for the
+  clause's `resume` binder when `lower_handle_aether` found an in-place
+  kind. `InPlaceSetState` takes the state alone, and
+  `flux_in_place_set_state(state)` writes it into
+  `flux_thread_ctx.in_place_cell`; `flux_resume_in_place_state_entry` now
+  calls it too. An argument the call only borrowed is copied, since the
+  call consumed both.
+- **`flux_perform_direct` counted its `resume`.** Its identity closure is
+  `flux_resume_mark_called`, and after the clause returns it reports E1200
+  when there were no calls and E1201 when there were two. A handle of a
+  built-in effect whose clauses run in place reaches it on the default
+  path, so S1 broke it (`effect_in_place_builtin_effect_handler_ki247.flx`).
+  `flux_perform_direct` now sends an in-place entry to `perform_in_place`,
+  which also gives the clause the cell and the handle's evidence. With
+  `FLUX_YIELD_CHECKS=0`, where `bench/effects` stopped every handle with a
+  state with E1000, countdown and the branches fixture now run correctly;
+  KI-248's shape still doesn't.
+- **The VM is unchanged.** Its handles are compiled by the AST compiler
+  (`compile_handle`, `src/compiler/expression.rs`): the CFG path
+  (`can_compile_ir_cfg_function`) refuses a function with a jump to an
+  earlier block, which every `if` and nested `handle` makes, and across
+  `tests/parity/` it compiled no handle. The AST compiler's test
+  (`is_handler_tail_resumptive`) accepts only a one-argument `resume`, so
+  a handle with a state is `Captured` on the VM, and countdown's 24
+  allocations a turn are a capture's. A rewrite in `src/core/to_ir/` would
+  never run, so S1 has none; making the VM run a handle with a state in
+  place is a separate change (KI-248 is a bug in what it does now).
+- **Measured** (`-O`, the full sizes, instructions retired, against
+  `bench/effects` at 58d45c23): countdown 13.60 G → 11.08 G, counter
+  13.64 G → 11.12 G, iterator 14.06 G → 11.58 G, handler_sieve 6.10 G →
+  4.74 G, tree_explore 5.80 G → 5.59 G; the other fourteen within 0.02%,
+  rec_evenodd 0.4% lower.
+- The evidence pass's `ev_lam` copies of a clause, called with an identity
+  `resume`, aren't under a handle and so aren't rewritten.
+
 ## Drawbacks
 [drawbacks]: #drawbacks
 
@@ -217,8 +255,9 @@ countdown's instructions without raising another program's:
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-- Whether `src/compiler/expression.rs` still compiles handles on any path
-  (S1 checks).
+- Whether the VM should run a handle with a state in place, as the native
+  backend does, and so whether its AST compiler should take the rewrite
+  (see "S1 as built").
 - How far S2 gets, and whether reading the thread's context once is
   possible without changing how the runtime declares it.
 
