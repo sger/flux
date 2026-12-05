@@ -68,6 +68,57 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path
+
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
+
+```flux
+fn with_binding(x: Option<Int>) -> Int {
+    match x { Some(v) -> v, _ -> 0 }
+}
+
+fn without_binding(x: Option<Int>) -> Int {
+    match x { Some(_) -> 7, _ -> 0 }
+}
+```
+
+The VM has two compilers: the CFG path, which compiles Aether's output and
+so gets its reuse and drop work, and the AST compiler. The CFG path is meant
+to be the primary one: the comment above the choice says it "handles all
+well-typed functions". Neither function above reaches it, for two reasons.
+
+- **Pre-validation reports an error that isn't there.**
+  `block_has_undefined_identifier` walks a `match` arm's body without the
+  names its pattern binds, so the `v` in `Some(v) -> v` counts as undefined.
+  `quick_validate_function_body` then reports an error, and the function
+  goes to the AST compiler, where none is found.
+- **The CFG gate takes a forward branch for a loop.**
+  `can_compile_ir_cfg_function` refuses any jump to a block at or before
+  the jumping one in the function's block list. The lowering puts the join
+  block of an `if` or `match` right after the entry block, ahead of the
+  arms, so each arm's jump to it counts as backward. `without_binding` is
+  refused this way. The refusal returns `None`, whose comment calls it
+  unreachable behind a `debug_assert!(false)`, but the dev and test
+  profiles turn debug assertions off, so it is never seen.
+
+Across the 260 fixtures in `tests/parity`, prelude included, the VM
+compiled 86,650 functions:
+
+| | Functions |
+|---|---|
+| CFG path | 30,527 (35%) |
+| AST: pre-validation reported an error | 37,826 |
+| AST: no IR function, HM diagnostics | 2,358 |
+| AST: refused by the CFG gate, every one a backward jump | 12,922 |
+| AST: the CFG path's compile failed | 3,017 |
+
+In the KI-249 fixture, all 148 functions that failed pre-validation failed
+on the undefined-identifier check. The 3,017 compile failures haven't been
+looked at. None of the 357 functions that contain a `handle` was compiled
+by the CFG path, so the VM's handles all come from `compile_handle`: why
+KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
+to reach. Examples: `.verify/ki250/`.
+
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
 **Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
