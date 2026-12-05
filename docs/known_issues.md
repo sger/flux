@@ -4014,7 +4014,13 @@ perform's evidence.
 reads the evidence again when the arm on top isn't in the current one. It
 reads it in the runtime frame that runs the arm: `own` or `own_evv` in
 `flux_yield_prompt`, and `saved_evv` in `perform_in_place`. Then it lists
-from the arm's handler outward, as before. lldb now lists `#0 Flip` and
+from the arm's handler outward, as before. On Ubuntu, with the runtime GCC builds
+at `-O2`, that read found nothing under lldb-18 and the test still failed.
+Since 71470538, when the read finds nothing, `handlers` scans the registers
+and stack of the frames down to that runtime frame for the evidence entry
+whose parent is the current evidence: the arm runs under the evidence its
+handle was installed over, so that entry is the arm's own. A runtime
+function's name is matched without the suffix GCC gives a clone. lldb now lists `#0 Flip` and
 `#1 Counter state = 5`, and
 `a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` passes. The
 listing still ends with an `<effect>` line for each of `main`'s default
