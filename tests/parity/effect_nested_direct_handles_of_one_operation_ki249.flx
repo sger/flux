@@ -6,7 +6,6 @@
 //      clause and printed 200. Then a handle of Console in main, as the
 //      default handlers wrap main in another: the VM sent the print after
 //      it to the user's clause and printed nothing.
-// skip-way: vm, vm_cached, vm_strict, vm_opt, vm_verify: KI-249 the VM sends the perform to the inner handle's clause
 // parity-expected-stdout-begin
 // 101
 // "done"
