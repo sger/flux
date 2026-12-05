@@ -1,0 +1,38 @@
+// effect-handlers-bench's handler_sieve: the sum of the primes below n.
+// Each prime found installs a handler for Prime, so a number is tested by
+// the handlers of every prime found so far, newest first: a clause that
+// finds no divisor forwards the test to the handler outside it, and the
+// outermost handler says it is prime.
+import Flow.Env as Env
+import Flow.Array as Array
+
+effect Prime {
+    prime : (Int) -> Bool
+}
+
+// The clause resumes once, as its last act, so it runs at the perform.
+fn primes(i: Int, n: Int, acc: Int) -> Int with Prime {
+    if i >= n {
+        acc
+    } else if perform Prime.prime(i) {
+        primes(i + 1, n, acc + i) handle Prime {
+            prime(resume, e) -> resume(if e % i == 0 { false } else { perform Prime.prime(e) })
+        }
+    } else {
+        primes(i + 1, n, acc)
+    }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let n = size(60000)
+    print(primes(2, n, 0) handle Prime { prime(resume, e) -> resume(true) })
+}

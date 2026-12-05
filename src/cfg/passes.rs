@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::shared::int_arith;
 use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
 
 use super::{
@@ -210,11 +211,22 @@ fn fold_expr(expr: &IrExpr, consts: &HashMap<IrVar, IrConst>) -> Option<IrConst>
     match expr {
         IrExpr::Binary(op, lhs, rhs) => match (consts.get(lhs), consts.get(rhs)) {
             (Some(IrConst::Int(lhs)), Some(IrConst::Int(rhs))) => match op {
-                IrBinaryOp::Add | IrBinaryOp::IAdd => Some(IrConst::Int(lhs.wrapping_add(*rhs))),
-                IrBinaryOp::Sub | IrBinaryOp::ISub => Some(IrConst::Int(lhs.wrapping_sub(*rhs))),
-                IrBinaryOp::Mul | IrBinaryOp::IMul => Some(IrConst::Int(lhs.wrapping_mul(*rhs))),
-                IrBinaryOp::Div | IrBinaryOp::IDiv if *rhs != 0 => Some(IrConst::Int(lhs / rhs)),
-                IrBinaryOp::Mod | IrBinaryOp::IMod if *rhs != 0 => Some(IrConst::Int(lhs % rhs)),
+                // @KI-040: MIN / -1 is MIN and MIN % -1 is 0.
+                IrBinaryOp::Add | IrBinaryOp::IAdd => {
+                    Some(IrConst::Int(int_arith::add(*lhs, *rhs)))
+                }
+                IrBinaryOp::Sub | IrBinaryOp::ISub => {
+                    Some(IrConst::Int(int_arith::sub(*lhs, *rhs)))
+                }
+                IrBinaryOp::Mul | IrBinaryOp::IMul => {
+                    Some(IrConst::Int(int_arith::mul(*lhs, *rhs)))
+                }
+                IrBinaryOp::Div | IrBinaryOp::IDiv if *rhs != 0 => {
+                    Some(IrConst::Int(int_arith::div(*lhs, *rhs)))
+                }
+                IrBinaryOp::Mod | IrBinaryOp::IMod if *rhs != 0 => {
+                    Some(IrConst::Int(int_arith::rem(*lhs, *rhs)))
+                }
                 IrBinaryOp::Eq => Some(IrConst::Bool(lhs == rhs)),
                 IrBinaryOp::NotEq => Some(IrConst::Bool(lhs != rhs)),
                 IrBinaryOp::Lt => Some(IrConst::Bool(lhs < rhs)),
@@ -437,6 +449,43 @@ mod tests {
         run_ir_pass_pipeline(&mut program, &IrPassContext).unwrap();
         let instrs = &program.functions[0].blocks[0].instrs;
         assert!(matches!(instrs[2], IrInstr::Assign { expr: IrExpr::Const(IrConst::Int(5)), .. }));
+    }
+
+    #[test]
+    fn folds_min_divided_by_minus_one_ki040() {
+        let mut program = single_block_program(vec![
+            IrInstr::Assign {
+                dest: IrVar(0),
+                expr: IrExpr::Const(IrConst::Int(i64::MIN)),
+                metadata: IrMetadata::empty(),
+            },
+            IrInstr::Assign {
+                dest: IrVar(1),
+                expr: IrExpr::Const(IrConst::Int(-1)),
+                metadata: IrMetadata::empty(),
+            },
+            IrInstr::Assign {
+                dest: IrVar(2),
+                expr: IrExpr::Binary(IrBinaryOp::IDiv, IrVar(0), IrVar(1)),
+                metadata: IrMetadata::empty(),
+            },
+            IrInstr::Assign {
+                dest: IrVar(3),
+                expr: IrExpr::Binary(IrBinaryOp::IMod, IrVar(0), IrVar(1)),
+                metadata: IrMetadata::empty(),
+            },
+        ]);
+
+        run_ir_pass_pipeline(&mut program, &IrPassContext).unwrap();
+        let instrs = &program.functions[0].blocks[0].instrs;
+        // MIN / -1 folds to MIN, which a later pass may spell as the
+        // variable already holding that constant.
+        assert!(matches!(
+            instrs[2],
+            IrInstr::Assign { expr: IrExpr::Const(IrConst::Int(i64::MIN)), .. }
+                | IrInstr::Assign { expr: IrExpr::Var(IrVar(0)), .. }
+        ));
+        assert!(matches!(instrs[3], IrInstr::Assign { expr: IrExpr::Const(IrConst::Int(0)), .. }));
     }
 
     #[test]

@@ -1,0 +1,26 @@
+// rec_evenodd without handlers: sandmark's rec_seq_evenodd, whose calls
+// are all tail calls.
+import Flow.Env as Env
+import Flow.Array as Array
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let n = size(500000000)
+    print(even(n) && !odd(n))
+}

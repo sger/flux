@@ -1,0 +1,26 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-247. A handle of a built-in effect whose clauses run in place. A
+//      perform to a built-in effect goes through flux_perform_direct, which
+//      counted the calls of its `resume` and stopped with E1200 when there
+//      were none; a clause that runs in place calls none since KI-247.
+// parity-expected-stdout-begin
+// 7
+// parity-expected-stdout-end
+
+fn greet(n: Int) -> Int with Console {
+    perform Console.print("hello")
+    perform Console.println("world")
+    n + 1
+}
+
+fn quiet(n: Int) -> Int {
+    greet(n) handle Console {
+        print(resume, msg) -> resume(()),
+        println(resume, msg) -> resume(())
+    }
+}
+
+fn main() with IO {
+    print(quiet(6))
+}

@@ -99,6 +99,23 @@ fn clip(text: &str) -> String {
     }
 }
 
+/// The payload bytes of every block the debug heap allocated
+/// (`FLUX_HEAP_STATS`'s `bytes=`).
+fn heap_bytes(stderr: &str) -> Option<u64> {
+    let line = stderr.lines().find_map(|line| line.strip_prefix("heap: "))?;
+    line.split(' ').find_map(|part| part.strip_prefix("bytes="))?.parse().ok()
+}
+
+/// The bytes `source` allocates, run on the debug heap.
+fn bytes_of(scratch: &Scratch, name: &str, source: &str) -> u64 {
+    let path = scratch.write(name, source);
+    let file = path.to_string_lossy();
+    let (_, stderr, code) =
+        run_env(scratch, &file, &["--native", "--debug-heap"], &[("FLUX_HEAP_STATS", "1")]);
+    assert_eq!(code, 0, "{name}:\n{stderr}");
+    heap_bytes(&stderr).unwrap_or_else(|| panic!("{name}:\n{stderr}"))
+}
+
 /// `(allocs, frees, live)` of `source` run on the debug heap.
 fn stats_of(scratch: &Scratch, name: &str, source: &str) -> (u64, u64, u64) {
     let path = scratch.write(name, source);

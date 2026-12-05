@@ -1026,30 +1026,27 @@ fn plan_expr(
                 env_before,
             }
         }
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => {
-            // The handle gives its state to the runtime, which releases it
-            // with the handler.
-            let parameter_plan = parameter.map(|p| {
-                plan_expr(
-                    *p,
-                    tail_env.clone(),
-                    ValueDemand::Owned,
-                    TailPosition::NonTail,
-                    registry,
-                    scope,
-                    field_parents,
-                )
-            });
+        CoreExpr::Handle { body, effect, parameter, handlers, owned_after, span } => {
+            // @KI-222: the runtime hands the handle's value back with the
+            // reference its body or a clause made (`YieldPrompt` neither takes
+            // nor adds one), so each of them gives an owned value and the
+            // handle's value is fresh (`fresh_result`).
             let body_plan = plan_expr(
                 *body,
                 tail_env.clone(),
-                demand,
+                ValueDemand::Owned,
                 position,
                 registry,
                 scope,
                 field_parents,
             );
-            let mut incoming_envs = vec![body_plan.env_before.clone()];
+            // @KI-186: each clause is a closure made when the handle is
+            // installed, before the body runs, and making it retains what the
+            // clause captures (`lower_handler_clause_aether`, the VM's
+            // `HandleScope`). So a clause is planned as a lambda is: inside
+            // it a capture is lent, and the function keeps its own reference,
+            // which it releases after the handle as it would any other.
+            let mut env_before = body_plan.env_before.clone();
             let mut planned_handlers = Vec::with_capacity(handlers.len());
 
             for handler in handlers {
@@ -1067,12 +1064,17 @@ fn plan_expr(
                 // and releases the operation's argument once the clause
                 // returns (`runtime/c/effects.c`): one given away is copied
                 // (0189 V3).
-                let lent = scope.lend(shadow_ids.iter().copied());
+                let captured: Vec<CoreBinderId> =
+                    super::free_vars::collect_free_vars_aether(&handler.body)
+                        .into_iter()
+                        .filter(|id| !shadow_ids.contains(id))
+                        .collect();
+                let lent = scope.lend(shadow_ids.iter().copied().chain(captured));
 
                 let handler_plan = plan_expr(
                     handler.body,
-                    tail_env.clone(),
-                    demand,
+                    AetherEnv::default(),
+                    ValueDemand::Owned,
                     TailPosition::Tail,
                     registry,
                     scope,
@@ -1083,9 +1085,18 @@ fn plan_expr(
                 }
                 scope.unlend(lent);
 
-                let mut env_before = handler_plan.env_before.clone();
-                env_before.remove_all(shadow_ids);
-                incoming_envs.push(env_before);
+                // Sorted for a deterministic plan (proposal 0174 D1).
+                let mut captures: Vec<CoreBinderId> = handler_plan
+                    .env_before
+                    .live
+                    .iter()
+                    .copied()
+                    .filter(|id| !shadow_ids.contains(id))
+                    .collect();
+                captures.sort();
+                for capture in captures {
+                    env_before.mark_borrowed(capture);
+                }
 
                 planned_handlers.push(AetherHandler {
                     operation: handler.operation,
@@ -1100,7 +1111,24 @@ fn plan_expr(
                 });
             }
 
-            let joined = join_branch_envs(&incoming_envs);
+            // @KI-220: the initial state is computed before the body runs, so
+            // what the body needs stays live across it. Natively the clauses
+            // are installed before it too, so their captures do as well. The
+            // handle gives the state to the runtime, which releases it with
+            // the handler.
+            let parameter_plan = parameter.map(|p| {
+                plan_expr(
+                    *p,
+                    env_before.clone(),
+                    ValueDemand::Owned,
+                    TailPosition::NonTail,
+                    registry,
+                    scope,
+                    field_parents,
+                )
+            });
+            let env_before =
+                parameter_plan.as_ref().map_or(env_before, |plan| plan.env_before.clone());
 
             AetherPlan {
                 expr: CoreExpr::Handle {
@@ -1108,9 +1136,10 @@ fn plan_expr(
                     effect,
                     parameter: parameter_plan.map(|p| Box::new(p.expr)),
                     handlers: planned_handlers,
+                    owned_after,
                     span,
                 },
-                env_before: joined,
+                env_before,
             }
         }
         CoreExpr::Dup { var, body, span } => {
@@ -1658,7 +1687,11 @@ fn fresh_result(
 ) -> bool {
     match expr {
         CoreExpr::Var { var, .. } => var.binder.is_some_and(|id| fresh.contains(&id)),
-        CoreExpr::Con { .. } | CoreExpr::Lam { .. } => true,
+        // @KI-222: a handle's body and clauses each give it an owned value.
+        CoreExpr::Con { .. } | CoreExpr::Lam { .. } | CoreExpr::Handle { .. } => true,
+        // @KI-223: the runtime hands a `perform` the value its clause gave
+        // `resume`, with that reference.
+        CoreExpr::Perform { .. } => true,
         // Natively every Float is a new heap box: a literal, a negation, or
         // the result of float arithmetic.
         CoreExpr::Lit(CoreLit::Float(_), _) => true,
@@ -1690,6 +1723,8 @@ fn fresh_result(
 /// of its own: a new object, or an argument counted again.
 fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
     *op == CorePrimOp::Neg
+        // A new uniform word: an inline Int, or a box of its own.
+        || *op == CorePrimOp::BoxInt
         || crate::core::passes::primop_result_rep(op) == FluxRep::FloatRep
         || matches!(
             op,
@@ -1750,6 +1785,8 @@ fn calls_fresh_library_primop(func: &CoreExpr, registry: Option<&BorrowRegistry>
 }
 
 /// Whether a call to `func` runs a Flux function rather than a runtime one.
+/// Borrow inference's `makes_fresh_value` reads Core calls by the same rule
+/// (KI-234).
 fn calls_flux(func: &CoreExpr, registry: Option<&BorrowRegistry>) -> bool {
     match func {
         CoreExpr::Var { var, .. } => match registry {
@@ -2107,10 +2144,11 @@ fn gives_away(expr: &CoreExpr, whole: &BTreeSet<CoreBinderId>, owned: bool) -> b
         }
         CoreExpr::Perform { args, .. } => args.iter().any(|arg| gives_away(arg, whole, true)),
         CoreExpr::Return { value, .. } => gives_away(value, whole, true),
+        // The handle takes its body's and its clauses' values (KI-222).
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             parameter.as_ref().is_some_and(|parameter| gives_away(parameter, whole, true))
-                || gives_away(body, whole, owned)
-                || handlers.iter().any(|h| gives_away(&h.body, whole, owned))
+                || gives_away(body, whole, true)
+                || handlers.iter().any(|h| gives_away(&h.body, whole, true))
         }
         // A closure's body is another function, and a capture is lent to it.
         CoreExpr::Lam { .. } => false,
@@ -3547,6 +3585,7 @@ mod tests {
                 body,
                 span: Span::default(),
             }],
+            owned_after: Vec::new(),
             span: Span::default(),
         };
 
@@ -3561,6 +3600,184 @@ mod tests {
         );
         assert_eq!(dups(&stored, resume), 1, "{stored:?}");
         assert_eq!(views_consumed(&stored), 0, "{stored:?}");
+    }
+
+    /// `handle { body } with ask(resume) -> clause`.
+    fn handle_of(
+        interner: &mut Interner,
+        resume: CoreBinder,
+        body: CoreExpr,
+        clause: CoreExpr,
+    ) -> CoreExpr {
+        CoreExpr::Handle {
+            body: Box::new(body),
+            effect: crate::syntax::builtin_effects::io_effect_symbol(interner),
+            parameter: None,
+            handlers: vec![CoreHandler {
+                operation: interner.intern("ask"),
+                params: vec![],
+                param_types: vec![],
+                resume,
+                resume_ty: None,
+                state: None,
+                state_ty: None,
+                body: clause,
+                span: Span::default(),
+            }],
+            owned_after: Vec::new(),
+            span: Span::default(),
+        }
+    }
+
+    fn apply(func: CoreBinder, args: Vec<CoreExpr>) -> CoreExpr {
+        CoreExpr::App { func: Box::new(var(func)), args, span: Span::default() }
+    }
+
+    fn unit() -> CoreExpr {
+        CoreExpr::Lit(CoreLit::Unit, Span::default())
+    }
+
+    fn let_(var: CoreBinder, rhs: CoreExpr, body: CoreExpr) -> CoreExpr {
+        CoreExpr::Let { var, rhs: Box::new(rhs), body: Box::new(body), span: Span::default() }
+    }
+
+    /// The runtime hands a handle's value back with the reference its body
+    /// or clause made, so releasing a closure after the handle copies
+    /// nothing.
+    #[test]
+    fn a_handle_value_is_not_copied_after_the_handle() {
+        let mut interner = Interner::new();
+        let resume = binder(&mut interner, 1, "resume");
+        let f = binder(&mut interner, 2, "f");
+        let body = let_(
+            f,
+            lam(vec![], unit()),
+            handle_of(&mut interner, resume, apply(f, vec![]), apply(resume, vec![unit()])),
+        );
+
+        let out = insert_dup_drop_with_registry(lam(vec![], body), &BorrowRegistry::default());
+        assert_eq!(drops(&out, f), 1, "{out:?}");
+        assert!(!format!("{out:?}").contains("Dup {"), "{out:?}");
+    }
+
+    /// explicit_boxing puts the box a clause captures between the closure
+    /// the handle's body calls and the handle. Releasing the box first left
+    /// the handle's value looking like a view of the closure, so the closure
+    /// was never released.
+    #[test]
+    fn a_closure_a_handle_body_calls_is_released_past_a_box_the_clause_captures() {
+        let mut interner = Interner::new();
+        let n = CoreBinder::with_rep(CoreBinderId(1), interner.intern("n"), FluxRep::IntRep);
+        let resume = binder(&mut interner, 2, "resume");
+        let f = binder(&mut interner, 3, "f");
+        let b = binder(&mut interner, 4, "b");
+        let r = binder(&mut interner, 5, "r");
+        let boxed =
+            CoreExpr::PrimOp { op: CorePrimOp::BoxInt, args: vec![var(n)], span: Span::default() };
+        let read = CoreExpr::PrimOp {
+            op: CorePrimOp::UnboxInt,
+            args: vec![var(r)],
+            span: Span::default(),
+        };
+        // The clause only reads the box, so the box is released after the
+        // handle.
+        let clause_read = CoreExpr::PrimOp {
+            op: CorePrimOp::UnboxInt,
+            args: vec![var(b)],
+            span: Span::default(),
+        };
+        let handled =
+            handle_of(&mut interner, resume, apply(f, vec![]), apply(resume, vec![clause_read]));
+        let body = let_(r, let_(f, lam(vec![], unit()), let_(b, boxed, handled)), read);
+
+        let out = insert_dup_drop_with_registry(lam(vec![n], body), &BorrowRegistry::default());
+        assert_eq!(drops(&out, f), 1, "{out:?}");
+        assert_eq!(drops(&out, b), 1, "{out:?}");
+    }
+
+    /// The first `handle` in `expr`, through lambdas, lets, dups and drops.
+    fn handle_in(expr: &CoreExpr) -> Option<&CoreExpr> {
+        match expr {
+            CoreExpr::Handle { .. } => Some(expr),
+            CoreExpr::Lam { body, .. }
+            | CoreExpr::Dup { body, .. }
+            | CoreExpr::Drop { body, .. } => handle_in(body),
+            CoreExpr::Let { rhs, body, .. } => handle_in(rhs).or_else(|| handle_in(body)),
+            _ => None,
+        }
+    }
+
+    /// KI-186: a clause's closure takes its own reference to each capture
+    /// when the handle is installed, so `resume(s)` gives away a copy, and the
+    /// function releases its own reference, outside the clause.
+    #[test]
+    fn a_clause_copies_a_capture_it_gives_away() {
+        let mut interner = Interner::new();
+        let s = binder(&mut interner, 1, "s");
+        let resume = binder(&mut interner, 2, "resume");
+        let handled = handle_of(&mut interner, resume, unit(), apply(resume, vec![var(s)]));
+
+        let out = insert_dup_drop_with_registry(lam(vec![s], handled), &BorrowRegistry::default());
+        let Some(CoreExpr::Handle { handlers, .. }) = handle_in(&out) else {
+            unreachable!("the plan keeps the handle: {out:?}");
+        };
+        assert_eq!(dups(&handlers[0].body, s), 1, "{out:?}");
+        assert_eq!(drops(&handlers[0].body, s), 0, "{out:?}");
+        assert_eq!(drops(&out, s), 1, "{out:?}");
+        assert_eq!(views_consumed(&out), 0, "{out:?}");
+    }
+
+    /// KI-223: the runtime hands a `perform` the value its clause resumed
+    /// with, with a reference of its own, so `let t = perform ask(); t + "!"`
+    /// releases `t` after the read.
+    #[test]
+    fn a_perform_result_is_released_after_its_last_read() {
+        let mut interner = Interner::new();
+        let t = binder(&mut interner, 1, "t");
+        let perform = CoreExpr::Perform {
+            effect: interner.intern("Ask"),
+            operation: interner.intern("ask"),
+            args: vec![],
+            owned_after: Vec::new(),
+            span: Span::default(),
+        };
+        let read = CoreExpr::PrimOp {
+            op: CorePrimOp::Add,
+            args: vec![var(t), CoreExpr::Lit(CoreLit::String("!".into()), Span::default())],
+            span: Span::default(),
+        };
+
+        let out = insert_dup_drop_with_registry(
+            lam(vec![], let_(t, perform, read)),
+            &BorrowRegistry::default(),
+        );
+        assert_eq!(drops(&out, t), 1, "{out:?}");
+    }
+
+    /// KI-186: the handled call takes `s` over and the clause reads it. The
+    /// clause took its reference when the handle was installed, so the plan
+    /// is sound.
+    #[test]
+    fn a_capture_the_body_takes_over_is_read_at_install() {
+        let mut interner = Interner::new();
+        let s = binder(&mut interner, 1, "s");
+        let resume = binder(&mut interner, 2, "resume");
+        let [g, f, len] = ["g", "f", "len"].map(|name| interner.intern(name));
+        let mut registry = BorrowRegistry::default();
+        registry.by_name.insert(
+            len,
+            crate::aether::borrow_infer::BorrowSignature::new(
+                vec![BorrowMode::Borrowed],
+                crate::aether::borrow_infer::BorrowProvenance::BaseRuntime,
+            ),
+        );
+        let clause = apply(resume, vec![call(len, vec![var(s)])]);
+        let handled = handle_of(&mut interner, resume, call(f, vec![var(s)]), clause);
+        let expr = lam(vec![], let_(s, call(g, vec![]), handled));
+
+        let out = insert_dup_drop_with_registry(expr, &registry);
+        let result = crate::aether::verify::verify_def_contract_aether(&out, None);
+        assert!(result.is_ok(), "{result:?}\n{out:?}");
     }
 
     #[test]
@@ -3659,6 +3876,7 @@ mod tests {
                     body: var(shadow),
                     span: Span::default(),
                 }],
+                owned_after: Vec::new(),
                 span: Span::default(),
             }),
             span: Span::default(),
@@ -3830,6 +4048,54 @@ mod tests {
         let rewritten = insert_dup_drop_with_registry(lam(vec![n], sum), &registry);
         assert_eq!(crate::aether::collect_stats(&rewritten).dups, 0, "{rewritten:?}");
         assert_eq!(drops_of(&rewritten, n.id), 1, "{rewritten:?}");
+        assert_contract(&rewritten);
+    }
+
+    fn prim(op: CorePrimOp, arg: CoreBinder) -> CoreExpr {
+        CoreExpr::PrimOp { op, args: vec![var(arg)], span: Span::default() }
+    }
+
+    /// `lam(x) -> UnboxIntMove(x)`: the primop takes `x`, so nothing else
+    /// releases it.
+    #[test]
+    fn an_unbox_that_moves_takes_its_argument() {
+        let mut interner = Interner::new();
+        let x = binder(&mut interner, 1, "x");
+        let registry = release_registry(&mut interner);
+        let body = prim(CorePrimOp::UnboxIntMove, x);
+        let rewritten = insert_dup_drop_with_registry(lam(vec![x], body), &registry);
+        assert_eq!(drops_of(&rewritten, x.id), 0, "{rewritten:?}");
+        assert_eq!(crate::aether::collect_stats(&rewritten).dups, 0, "{rewritten:?}");
+        assert_contract(&rewritten);
+    }
+
+    /// `lam(x) -> UnboxInt(x)`: the primop only reads `x`, which is released
+    /// after it.
+    #[test]
+    fn an_unbox_borrows_its_argument() {
+        let mut interner = Interner::new();
+        let x = binder(&mut interner, 1, "x");
+        let registry = release_registry(&mut interner);
+        let body = prim(CorePrimOp::UnboxInt, x);
+        let rewritten = insert_dup_drop_with_registry(lam(vec![x], body), &registry);
+        assert_eq!(drops_of(&rewritten, x.id), 1, "{rewritten:?}");
+        assert_contract(&rewritten);
+    }
+
+    /// `lam(n) -> let b = BoxInt(n); let t = len(b); t`, `n` a raw Int. The
+    /// box is a fresh value, so it is released after its last read.
+    #[test]
+    fn a_box_is_a_fresh_value() {
+        let mut interner = Interner::new();
+        let n = CoreBinder::with_rep(CoreBinderId(1), interner.intern("n"), FluxRep::IntRep);
+        let b = binder(&mut interner, 2, "b");
+        let t = CoreBinder::with_rep(CoreBinderId(3), interner.intern("t"), FluxRep::IntRep);
+        let registry = release_registry(&mut interner);
+        let read = call(interner.intern("len"), vec![var(b)]);
+        let body = let_in(b, prim(CorePrimOp::BoxInt, n), let_in(t, read, var(t)));
+        let rewritten = insert_dup_drop_with_registry(lam(vec![n], body), &registry);
+        assert_eq!(drops_of(&rewritten, b.id), 1, "{rewritten:?}");
+        assert!(released_after(&rewritten, b.id, t.id), "{rewritten:?}");
         assert_contract(&rewritten);
     }
 

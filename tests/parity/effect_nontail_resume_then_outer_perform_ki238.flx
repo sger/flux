@@ -1,0 +1,33 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-238. An inner clause does 1 + resume(()), and the resumed body
+//      then performs to the outer handler, in the shape of OCaml's
+//      backtrace_effects_nested.ml. An outer clause that resumes as its last
+//      act gives 43; one that works after resume wraps the inner clause's
+//      + 1 too, so (21 + 1) * 2 = 44, where the inline service gave 43.
+// parity-expected-stdout-begin
+// 43
+// 44
+// parity-expected-stdout-end
+
+effect E {
+    e : () -> ()
+}
+
+effect F {
+    f : () -> Int
+}
+
+fn body() -> Int with E, F {
+    perform E.e()
+    perform F.f()
+}
+
+fn inner() -> Int with F {
+    body() handle E { e(resume) -> 1 + resume(()) }
+}
+
+fn main() with IO {
+    print(inner() handle F { f(resume) -> resume(42) })
+    print(inner() handle F { f(resume) -> resume(21) * 2 })
+}

@@ -415,6 +415,9 @@ impl<'a> FnCtx<'a> {
                     effect: *effect,
                     arms: scope_arms,
                     initial_state,
+                    // As the native backend's Core path: every resume is
+                    // delimited, which is right for any clause.
+                    kind: crate::aether::tail_resumptive::HandleKind::Captured,
                     body_entry: body_block_id,
                     body_result: dest, // will be set below via jump arg
                     dest,
@@ -684,7 +687,7 @@ impl<'a> FnCtx<'a> {
                 });
                 dest
             }
-            AetherExpr::Handle { body, effect, parameter, handlers, span } => {
+            AetherExpr::Handle { body, effect, parameter, handlers, span, .. } => {
                 let initial_state = parameter.as_ref().map(|p| self.lower_expr_aether(p));
                 let mut scope_arms = Vec::new();
                 for h in handlers {
@@ -711,6 +714,12 @@ impl<'a> FnCtx<'a> {
                     effect: *effect,
                     arms: scope_arms,
                     initial_state,
+                    // @KI-233, @KI-243: the same kind as the native evidence
+                    // entry's.
+                    kind: crate::aether::tail_resumptive::handle_kind(
+                        handlers,
+                        parameter.is_some(),
+                    ),
                     body_entry: body_block_id,
                     body_result: dest,
                     dest,

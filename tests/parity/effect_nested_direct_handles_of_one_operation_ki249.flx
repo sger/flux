@@ -1,0 +1,33 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-249. Two handles of one operation whose clauses only resume, one
+//      inside the other in one function: the perform after the inner one
+//      ends reaches the outer one (101). The VM sent it to the inner one's
+//      clause and printed 200. Then a handle of Console in main, as the
+//      default handlers wrap main in another: the VM sent the print after
+//      it to the user's clause and printed nothing.
+// parity-expected-stdout-begin
+// 101
+// "done"
+// parity-expected-stdout-end
+
+effect Pick {
+    pick : () -> Int
+}
+
+fn greet() with Console {
+    perform Console.print("hello")
+}
+
+fn main() with IO {
+    let total = do {
+        let inner = perform Pick.pick() handle Pick { pick(resume) -> resume(100) }
+        inner + perform Pick.pick()
+    } handle Pick { pick(resume) -> resume(1) }
+    print(total)
+    greet() handle Console {
+        print(resume, msg) -> resume(()),
+        println(resume, msg) -> resume(())
+    }
+    print("done")
+}

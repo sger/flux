@@ -68,6 +68,564 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path
+
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
+
+```flux
+fn with_binding(x: Option<Int>) -> Int {
+    match x { Some(v) -> v, _ -> 0 }
+}
+
+fn without_binding(x: Option<Int>) -> Int {
+    match x { Some(_) -> 7, _ -> 0 }
+}
+```
+
+The VM has two compilers: the CFG path, which compiles Aether's output and
+so gets its reuse and drop work, and the AST compiler. The CFG path is meant
+to be the primary one: the comment above the choice says it "handles all
+well-typed functions". Neither function above reaches it, for two reasons.
+
+- **Pre-validation reports an error that isn't there.**
+  `block_has_undefined_identifier` walks a `match` arm's body without the
+  names its pattern binds, so the `v` in `Some(v) -> v` counts as undefined.
+  `quick_validate_function_body` then reports an error, and the function
+  goes to the AST compiler, where none is found.
+- **The CFG gate takes a forward branch for a loop.**
+  `can_compile_ir_cfg_function` refuses any jump to a block at or before
+  the jumping one in the function's block list. The lowering puts the join
+  block of an `if` or `match` right after the entry block, ahead of the
+  arms, so each arm's jump to it counts as backward. `without_binding` is
+  refused this way. The refusal returns `None`, whose comment calls it
+  unreachable behind a `debug_assert!(false)`, but the dev and test
+  profiles turn debug assertions off, so it is never seen.
+
+Across the 260 fixtures in `tests/parity`, prelude included, the VM
+compiled 86,650 functions:
+
+| | Functions |
+|---|---|
+| CFG path | 30,527 (35%) |
+| AST: pre-validation reported an error | 37,826 |
+| AST: no IR function, HM diagnostics | 2,358 |
+| AST: refused by the CFG gate, every one a backward jump | 12,922 |
+| AST: the CFG path's compile failed | 3,017 |
+
+In the KI-249 fixture, all 148 functions that failed pre-validation failed
+on the undefined-identifier check. The 3,017 compile failures haven't been
+looked at. None of the 357 functions that contain a `handle` was compiled
+by the CFG path, so the VM's handles all come from `compile_handle`: why
+KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
+to reach. Examples: `.verify/ki250/`.
+
+**Tried 2026-12-05, not merged** (the patch is
+`.verify/ki250/fix_attempt.patch`). Four changes put a function with an `if`
+or `match` on the CFG path:
+- pre-validation counts the names a pattern binds, and a nested block's
+  `let`s;
+- the gate lets a jump go to an earlier block, and lets the last block end
+  in a jump;
+- a `Branch` pops its own condition on the false side;
+- every tail call reuses the frame. Before, only a call to the function
+  itself by name did, so `down(n - 1)` in an `else` overflowed the stack.
+
+The two tests in `src/compiler/compiler_test.rs` and
+`tail_call_in_a_branch_runs_in_constant_stack_ki250.flx` then pass. But the
+CFG path isn't ready to be the main path. Its bytecode stores every value in
+a temporary local, compiles `n == 0` as `(n == 0) == true`, and moves no local
+the way the AST compiler's `OpConsumeLocal` does.
+
+Against the base, at the smoke sizes, on the VM:
+- tak took 4.4× the time;
+- nqueens and binarytrees took 3×;
+- deriv took 2.8×.
+
+Two programs broke:
+- rbtree and rbtree_del stopped in `is_red`, reading a field of `Leaf`. A
+  pattern match was miscompiled, for a reason not yet found.
+- cfold overflowed the stack in `const_folding`, whose larger frames reach
+  the limit sooner.
+
+So the fix is the CFG emitter's work in proposal 0113 first, then the path
+change. The two tests are ignored until then.
+
+### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
+
+**Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
+
+```flux
+effect State {
+    get : () -> Int
+    set : (Int) -> ()
+}
+
+fn countdown() -> Int with State {
+    let i = perform State.get()
+    if i == 0 { i } else {
+        perform State.set(i - 1)
+        countdown()
+    }
+}
+
+fn main() with IO {
+    print(countdown() handle State(20000000) {
+        get(resume, s) -> resume(s, s),
+        set(resume, x, s) -> resume((), x)
+    })
+}
+```
+
+This is `benchmarks/flux/countdown.flx`. Both clauses resume once, as their
+last act, so the handle runs them in place (`InPlacePure`, proposal 0205):
+no continuation is captured and nothing is allocated. Natively, built with
+`-O`, the program still retires about 679 instructions a turn, 339 for each
+of its two performs: 6.81 G at 10,000,000 turns and 13.60 G at 20,000,000.
+The direct-style twin retires about 4 a turn. In the suite's full run it
+takes 420 ms, against 486 ms for OCaml 5's port, which retires 5.43 G, about
+136 instructions a perform. counter and iterator are the same shape and
+cost the same.
+
+A sample of the program natively puts 28% of its time in the generic
+closure calls (`flux_call_closure`, `flux_call_closure_exact`), 22% in
+`perform_in_place`, 23% in `flux_drop` and `flux_dup`, 6.5% in
+`_tlv_get_addr` and 6% in `flux_perform`; the Flux code itself takes about
+10%. Each perform:
+
+- finds the entry (`evv_lookup`) and the clause in the handler's table of
+  operations (`evv_clause_for`), and reads and dups the state;
+- calls the clause through `flux_call_closure_c`, with a static `resume`
+  closure as its first argument;
+- the clause calls `resume(v, s)` through `flux_call_closure_exact`,
+  `flux_call_closure_c` and `flux_call_closure`, which reach
+  `flux_resume_in_place_state_entry`. It writes `s` into the handler's
+  state cell and gives back `v`;
+- `flux_drop` and `flux_dup` are called five or so times, on tagged
+  integers and static closures, where they only return;
+- `perform_in_place`, the resume entry and `flux_perform` each read the
+  thread's context, which on macOS goes through `_tlv_get_addr`.
+
+The debug heap counts 11 allocations at 1,000 turns and at 2,000.
+
+On the VM a turn costs 24 Rust heap allocations (`vm_allocs`, 24,002,990 at
+1,000,000 turns) and about 14,850 machine instructions, against about 2,700
+for the twin. That isn't the in-place path: the VM's AST compiler compiles
+the handle and gives a handle with a state no in-place kind, so each
+perform captures (KI-248 has why).
+
+Koka (`lib/std/core/hnd.kk` at `2d0d6f4851`) compiles a `fun` clause with
+`clause-tail1`, which calls the operation under the handler's evidence
+(`under1`) with no `resume` at all. Its compiler does that only for clauses
+written `fun` or `val`; a `ctl` clause is never turned into one
+(`src/Type/Infer.hs`). Flux finds the shape itself (`HandleKind::InPlace`,
+`src/aether/tail_resumptive.rs`) but still passes and calls a `resume`.
+
+**Partly fixed 2026-12-05 (5441406c), proposal 0207's S1.** Natively, a
+clause of a handle that runs in place no longer calls its `resume`:
+`resume(v)` is lowered as `v`, and `resume(v, s)` as a call of
+`flux_in_place_set_state(s)`, which writes the cell
+`flux_resume_in_place_state_entry` wrote, and `v`
+(`lower_in_place_resume` in `src/lir/lower.rs`, the primop
+`InPlaceSetState` in `src/core/mod.rs`, `runtime/c/effects.c`).
+`flux_perform_direct`, which counted the calls of its identity `resume` and
+reported E1200 when a clause made none, runs an in-place entry through
+`perform_in_place` instead. With `-O` at the full sizes, countdown retires
+11.08 G instructions (277 a perform, down from 339), counter 11.12 G,
+iterator 11.58 G, each about 18% fewer; handler_sieve 22% fewer and
+tree_explore 3.6% fewer. No other effects benchmark moves by more than
+0.02%, and every one prints what it did. The VM is unchanged, since none
+of its handles with a state runs in place. Open: proposal 0207's S2, the
+runtime's own share of a perform.
+
+### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()"
+
+**Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
+
+```flux
+effect Stop {
+    stop : () -> ()
+}
+
+fn s() with Stop {
+    perform Stop.stop()
+}
+
+fn main() with IO {
+    s() handle Stop { stop(resume) -> () }
+    print(1)
+}
+```
+
+The clause aborts: it gives back unit, the handled expression's type, and
+the program should print `1`. Both backends reject it with `error[E300]:
+Type Mismatch` at `s()`: "expected type: Unit, found type: ()".
+
+| Clause (`.verify/ki242/`) | Result |
+|---|---|
+| `stop(resume) -> ()` | E300 |
+| `stop(resume) -> unit()`, where `fn unit() { () }` | E300 |
+| `stop(resume) -> resume(())` | 1 |
+| `stop : () -> Int`, `s() -> Int`, `stop(resume) -> 0` | 0 |
+
+Writing the operation's result as `Unit` or annotating `s` makes no
+difference. The note under [KI-093](#ki-093) records that `Unit` and `()`
+don't unify, and that one site, `resume_argument_type_for_operation_return`,
+reconciles them for `resume`'s argument. A clause's own result has no
+such reconciling, so an abort to a unit-typed handle can't be written.
+
+Workaround: give the operation and the handled code a non-unit type. Flux
+operations aren't polymorphic, so triples' `fail` already returns `Int`,
+and so does parsing_dollars' `stop`.
+
+### KI-240 — A `handle` whose expression builds a tuple, list or constructor around an effectful call crashes natively, or fails on the VM
+
+**Severity:** High (a crash) · **Area:** handles whose body is not a call, both backends' effects lowering · **Verified:** 2026-11-26 (a2720ba3, and `main` at 64005292) · **From:** filing KI-239
+
+```flux
+effect Choose {
+    choose : () -> Bool
+}
+
+fn only_choose() -> Int with Choose {
+    if perform Choose.choose() { 1 } else { 2 }
+}
+
+fn main() with IO {
+    let r = (only_choose(), 0) handle Choose { choose(resume) -> resume(true) }
+    match r { (a, b) -> print(a) }
+}
+```
+
+It should print `1`. The VM does. The native binary dies with SIGSEGV,
+with and without `-O`.
+
+| Handled expression, clause (`.verify/ki239/`) | VM | Native |
+|---|---|---|
+| `(only_choose(), 0)`, `resume(true)` | 1 | SIGSEGV |
+| `Some(only_choose())`, `resume(true)` | 1 | signal 5 (signal 11 with `-O`) |
+| `[only_choose()]`, `resume(true)` | 1 | signal 5 |
+| `[only_choose()]`, `concat([resume(true), resume(false)])` | 3 | 3 |
+| `(only_choose(), 0)`, `match resume(true) { p -> p }` | `E1001 Not A Function` | 1 |
+
+Natively it fails when the clause resumes as its last act, and works when
+the clause does something after `resume`; on the VM the other way round.
+A plain call as the handled expression works on both backends with either
+clause, and so does moving the tuple into a function the `handle` calls.
+
+Not yet known: how each backend lowers a `handle` whose body is not a call.
+The pattern suggests the body's frame: natively the tail-resumptive path
+folds the pending continuations into the perform's caller, and on the VM
+a non-tail resume runs the frames above the handle's entry.
+
+### KI-239 — A call that performs an effect of the enclosing function is rejected with E400 inside a `handle` whose expression isn't a plain call, or is a call with arguments under a clause that performs
+
+**Severity:** Medium (loud; moving the expression into a function works) · **Area:** the compiler's effect check (`src/compiler/expression.rs`), both backends · **Verified:** 2026-11-26 (a2720ba3, and `main` at 64005292) · **From:** writing the tree_explore benchmark
+
+```flux
+effect Choose {
+    choose : () -> Bool
+}
+
+effect St {
+    get : () -> Int
+}
+
+fn pick() -> Int with Choose, St {
+    if perform Choose.choose() { perform St.get() } else { 2 }
+}
+
+fn run() -> Int with St {
+    (pick() + 1) handle Choose { choose(resume) -> resume(true) + resume(false) }
+}
+
+fn main() with IO {
+    print(run() handle St { get(resume) -> resume(10) })
+}
+```
+
+`run` declares `St` and the `handle` provides `Choose`, so `pick` has both,
+and the program should print `14`. Both backends reject it: `error[E400]:
+Missing Ambient Effect`, "Call to `pick` requires effect `St` in this
+function signature", at `pick`.
+
+| Handled expression (`.verify/ki239/`) | Result |
+|---|---|
+| `pick()` alone, or `one()` where `fn one() -> List<Int> with Choose, St { [pick()] }` | runs |
+| `(pick() + 1)` | E400 |
+| `[pick()]` | E400 |
+| `[only_choose()]`, a call that needs `Choose` only | runs |
+
+So the handled effect is available in the expression and the enclosing
+function's are not, once the expression is more than a call. A tuple,
+`(pick(), 0)`, compiles; natively it then crashes, which is
+[KI-240](#ki-240).
+
+A plain call fails too, once it has an argument and the clause performs
+an effect of its own (found writing parsing_dollars, 2026-11-26, on
+11d08782):
+
+```flux
+fn go(a: Int) -> Int with Read, Emit, Stop { … }
+
+fn run() -> Int with Emit, Stop {
+    go(0) handle Read { read(resume) -> perform Stop.stop() }
+}
+```
+
+| Handled call and clause (`.verify/ki239/`) | Result |
+|---|---|
+| `go(0)`, `perform Stop.stop()` (`12`) | E400, "Call to `go` requires effect `Emit`" |
+| `go()`, `perform Stop.stop()` (`13`) | 7 |
+| `go(0)`, `resume(3)` (`14`) | 3 |
+
+On `main` at 64005292, `13` is rejected too: a clause couldn't perform
+before [KI-226](#ki-226) was fixed.
+
+Not yet known: which path the expression takes. The message is the
+compiler's check for a call (`Call to … requires effect …`, at
+`src/compiler/expression.rs`, the row check in the named-call path), whose
+`is_effect_available` doesn't find the enclosing function's effects.
+
+Workaround: put the expression in a function of its own, with no
+arguments, which the `handle` calls. tree_explore's `paths` does (`one`),
+and parsing_dollars' `fed` (`start`).
+
+### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack
+
+**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
+
+```flux
+fn walk(n: Int, a: Int) -> Int {
+    if n == 0 { a } else { step(n, a, [n]) }
+}
+
+fn step(n: Int, a: Int, xs: List<Int>) -> Int {
+    walk(n - 1, a + len(xs))
+}
+
+fn main() with IO {
+    print(walk(2000000, 0))
+}
+```
+
+Each call in the loop is a tail call, so it should run in constant stack
+and print `2000000`. Native does, in 2 MB. The VM prints `10000` with
+10,000 turns, and stops with `E1009 stack overflow` from 100,000 turns on.
+
+The Aether is what a jump needs. `step` owns `xs`, and releases it before
+the call: `drop xs in aether_call[owned, owned] walk(…)`. Without the list,
+the same two functions with only `Int` parameters run 20,000,000 turns in
+constant stack, so the VM does turn some tail calls to another function into
+jumps. A stream of closures pulled through two functions (`sum` and
+`sum_next` in KI-234) fails the same way.
+
+Not yet known: where the frame comes from. `cfg_bytecode.rs` emits
+`OpTailCall` only for a function calling itself, and compiles a tail call
+to another function as `OpCall` and a return. The `Int`-only loop doesn't
+take that path, but where it is handled, and why the release stops it, is
+open.
+
+Fixture: `tail_call_to_another_function_ki235.flx`, which skips `vm` and
+`vm_opt` until this is fixed.
+
+### KI-232 — Natively, a loop that performs once per turn and works on its recursive call's result takes time that grows with the square of its turns
+
+**Severity:** Medium (correct output; natively slower than the VM from a few thousand turns) · **Area:** native effects runtime, yield continuations (`runtime/c/effects.c`), tail calls (`src/lir/lower.rs`) · **Verified:** 2026-11-25 (3b332a85, and `main` at 64005292; partly fixed at cef10ef0) · **From:** sizing the countdown benchmark
+
+```flux
+effect Tick {
+    tick : (Int) -> ()
+}
+
+fn countdown(i: Int) -> Int with Tick {
+    if i == 0 { i } else {
+        perform Tick.tick(i)
+        countdown(i - 1)
+    }
+}
+
+fn main() with IO {
+    print(countdown(64000) handle Tick { tick(resume, x) -> resume(()) })
+}
+```
+
+Both backends print `0`. Built with `--native -O --emit-binary`, with `n`
+read from the command line:
+
+| n | Native | Native peak RSS | VM |
+|---:|---:|---:|---:|
+| 16,000 | 0.82 s | 3.7 MiB | – |
+| 32,000 | 3.55 s | 5.3 MiB | – |
+| 64,000 | 15.3 s | 8.4 MiB | – |
+| 128,000 | – | – | 0.14 s |
+
+Natively, each doubling of `n` takes about four times as long, and memory
+grows with `n`. The clause resumes as its last act, and the handler has no
+state. effect-handlers-bench's countdown, a state handler read and written
+once per turn, scales the same way (0.42 s at 8,000, 1.79 s at 16,000), so
+it can't run natively at the suite's 200,000,000. Perhaps the recursive call
+after the perform stops being a tail call: each turn would leave a pending
+frame, `flux_yield_extend` folds them 8 at a time, and every later perform
+would pass through the folds already made. Not confirmed in the code.
+Related to [KI-231](#ki-231), which is about nested resumes that aren't
+tail calls.
+
+**Partly fixed 2026-11-25 (cef10ef0).** The recursive call wasn't a tail
+call: `promote_tail_calls` kept a frame for every call to a function that
+may yield, a rule from native async (7d24a068). Its continuation only
+returned the result. Each turn left one more of them pending, folded 8 at a
+time, and every later perform yielded through all the folds. Such a call to a
+local function is now a tail call. The loop above is linear: 0.17 s at
+10,000,000, with peak RSS flat at 2.2 MiB. effect-handlers-bench's countdown
+runs at its 200,000,000 in 14.7 s. Test:
+`an_effectful_call_whose_result_is_returned_is_a_tail_call_ki232`
+(`tests/native_llvm/llvm_codegen.rs`).
+
+What remains is a loop whose frame has work left after the recursive call,
+as in `countdown(i - 1) + 1`. Every turn's frame is then real work, still
+pending across the performs after it:
+
+| n | Native | Native peak RSS | VM |
+|---:|---:|---:|---:|
+| 8,000 | 0.38 s | 2.9 MiB | – |
+| 16,000 | 0.81 s | 3.7 MiB | 0.10 s |
+| 32,000 | 3.52 s | 5.3 MiB | 0.10 s |
+| 64,000 | – | – | 0.12 s |
+
+A fix would keep a fold from being walked again by each perform inside it.
+
+A loop under another handler stayed quadratic for another reason: its
+clause's `resume` kept a continuation that only returned the result
+([KI-241](#ki-241), fixed).
+
+### KI-230 — Natively, each `handle` whose clause doesn't resume leaves stack behind, and about a million of them overflow it
+
+**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (6463f738, and `main` at 64005292) · **From:** sizing the product_early benchmark
+
+```flux
+import Flow.Env as Env
+import Flow.Array as Array
+
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn one() -> Int with Abort {
+    perform Abort.done(1)
+}
+
+fn caught() -> Int {
+    one() handle Abort { done(resume, r) -> r }
+}
+
+fn run(i: Int, a: Int) -> Int {
+    if i == 0 { a } else { run(i - 1, a + caught()) }
+}
+
+fn main() with IO {
+    let n = match Array.get(Env.args(), 1) { Some(s) -> parse_int(s), None -> 5 }
+    print(run(n, 0))
+}
+```
+
+Built with `--native -O --emit-binary` and run with an argument:
+
+| n | Exit | Peak RSS |
+|---:|:---|---:|
+| 100,000 | 0, prints `100000` | 10 MB |
+| 1,000,000 | 138 (SIGBUS) | 69 MB |
+| 4,000,000 | 138 (SIGBUS) | 69 MB |
+
+The VM prints `n`. `run` is a tail call, and `--leak-check` finds no block
+live at exit, so the growth looks like the stack: each `handle` whose clause
+returns without resuming seems to leave its frames, about 60 bytes, until
+the stack runs out. Not confirmed in the code.
+
+effect-handlers-bench's product_early runs one such `handle` per turn. It
+crashes the same way at 1,000,000 turns, and runs at its suite size of
+100,000.
+
+### KI-229 — A function annotated `-> ()` is rejected, even when its body is `()`
+
+**Severity:** Low (loud; leaving the return type out works) · **Area:** type annotations, the unit type · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks
+
+```flux
+fn nothing() -> () { () }
+
+fn main() with IO {
+    nothing()
+    print(1)
+}
+```
+
+Both backends reject it with `error[E300]: Return Type Mismatch`, "this
+expression has type `()`" and "`nothing` was declared to return `Unit`". The
+help suggests changing the return type to `()`, which is what it already is.
+Without the annotation the program prints `1`. An effect operation declared
+`-> ()` works, and so does one declared `-> Unit`. A function annotated
+`-> Unit` with a `()` body is rejected the same way, so the annotation and
+the value have two different unit types.
+
+### KI-228 — On the VM, `resume` passed to a parameter annotated with a function type fails the runtime type check
+
+**Severity:** Low (loud; leaving the parameter unannotated works) · **Area:** VM runtime boundary checks (`src/runtime/runtime_type.rs`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's nqueens)
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+fn twice(resume: (Int) -> Int) -> Int {
+    resume(1) + resume(1)
+}
+
+fn one() -> Int with Ask {
+    perform Ask.ask() + 1
+}
+
+fn main() with IO {
+    print(one() handle Ask { ask(resume) -> twice(resume) })
+}
+```
+
+Native code prints `4`. The VM stops with `error[E1004]: Type Error`, "this
+value has runtime type `Continuation`", expected `(Int) -> Int`, at the call
+to `twice`. With `fn twice(resume)`, the VM prints `4`.
+
+### KI-221 — On the VM, a function whose body is a `handle` with a computed initial state returns the state
+
+**Severity:** High (a wrong answer, silently) · **Area:** VM lowering of `handle` · **Verified:** 2026-11-24 (d019178e) · **From:** the KI-039 plan's `explicit_boxing` step, while writing the KI-220 fixture
+
+```flux
+effect Counter {
+    next : () -> Int
+}
+
+fn count_twice() -> Int with Counter {
+    let a = perform Counter.next()
+    a + perform Counter.next()
+}
+
+fn start() {
+    [1, 2]
+}
+
+fn counted() -> Int {
+    count_twice() handle Counter(start()) {
+        next(resume, state) -> resume(len(state), state)
+    }
+}
+
+fn main() with IO {
+    print(counted())
+}
+```
+
+Native code prints `4`. The VM prints `[1, 2]`, the handler's initial state,
+with or without `--optimize`. The VM prints `4` when the state is a literal
+(`Counter([1, 2])`), and when the `handle` is bound with `let` rather than
+being the function's result. The cause is not investigated yet.
+
 ### KI-176 — An uppercase type parameter breaks `deriving` on a generic type and an instance's context
 
 **Severity:** Medium · **Area:** Type classes, deriving · **Verified:** 2026-11-09 (e5af0ad4) · **From:** 0190 S17a (`cargo xtask fuzz --with classes`, the generator's first version)
@@ -344,63 +902,6 @@ which isn't compiled, is the only place one is written.
 
 The fuzz generator writes operations of at most one parameter.
 
-### KI-186 — A handler clause that reads a value the handled call takes over stops the compiler with E999
-
-**Severity:** Medium (valid programs refused, with an internal error) · **Area:** Aether, ownership, effect handlers · **Verified:** 2026-11-10 (97685ab1) · **From:** 0190 S17c (`cargo xtask fuzz --seed 1 --with effects --gen-only`, case 65 of 200)
-
-```flux
-effect Eff { op : (Int) -> Int }
-
-fn f(s: String) -> String with Eff {
-    let x: Int = perform Eff.op(1);
-    s
-}
-
-fn run(n: Int) -> String {
-    let s: String = ("ab" + to_string(n));
-    f(s) handle Eff { op(resume, p) -> resume(len(s)) }
-}
-
-fn main() with IO {
-    print(run(3));
-}
-```
-
-On every way this stops with `error[E999]: Aether Verification Failed`: "the
-ownership plan for `run` is unsound … binder … is read after it was released"
-(`UsedAfterRelease`, after `lower_core_to_aether_program`). The same `let` in
-`main` does it too.
-
-It needs both: the handled call takes `s` over (here `f` returns it), and the
-clause reads `s`. With `f` only reading `s` (`(x + len(s))`), or with `s` a
-parameter of `run` rather than a `let`, it prints. A lambda that captures `s`
-in the same place (`f(s, \(n: Int) -> (n + len(s)))`) also works. So the
-plan releases `s` at the call, and doesn't count the clause, which reads it
-later, as a use.
-
-The verifier refuses the plan, so nothing runs wrong.
-
-The first full-generator hunt (`cargo xtask fuzz --seed 2 --with
-classes,values,effects,async,modules`, 2026-11-11) hit it in 5 programs of
-200 (cases 70, 145, 159, 169 and 182), all in a handled `let` in `main`. There
-the call doesn't return the value: putting it in a constructor in the call's
-arguments is enough to take it over. Case 70 reduced to:
-
-```flux
-effect Eff { op : None -> String }
-
-fn f(a: Either<String, String>) -> String with Eff { "" }
-fn g() -> String { "" }
-
-fn main() with IO {
-    let s: String = g();
-    let v: String = f(Left(s)) handle Eff { op(resume, p) -> resume(s) };
-}
-```
-
-`Right(s)`, a user constructor `C(s, None)`, and a list `["", s, s]` passed
-through `map` do the same.
-
 ### KI-189 — On the VM, a record update on a record type from another module gives back the record unchanged
 
 **Severity:** High (silent wrong output) · **Area:** VM, records, modules · **Verified:** 2026-11-11 (f3e8e651) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, cases 40 and 166)
@@ -470,6 +971,11 @@ although inference knows its type, and the return check then sees no contract.
 Not confirmed in the code.
 
 Calling the result straight away, `curried(1)(2)`, is KI-183 natively.
+
+2026-12-04 (d45ad0b6): the example stops with E1004 only with `--no-cache`.
+A default run prints `3`, even the first one, which writes the cache. Koka's
+`mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
+annotates the parameter (`benchmarks/flux/mstate.flx`).
 
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
@@ -1299,50 +1805,58 @@ in `operand_widths` in the bytecode emitter. A heap profiler would say which
 of these allocates per `let` per `let`. The `let_chain` test of `cargo xtask
 scale` fails until it is fixed.
 
-### KI-148 — Natively, a self tail call that passes a literal to a borrowed parameter is not a jump, and a long loop overflows the stack
+### KI-148 — Natively, a self tail call that lends a literal to a borrowed parameter is not a jump, and a long loop overflows the stack
 
-**Severity:** Medium · **Area:** Aether, borrow inference, native backend · **Verified:** 2026-10-31 (7361fb04) · **From:** adding `benchmarks/flux/sfib.flx`
+**Severity:** Medium · **Area:** Aether, borrow inference, native backend · **Verified:** 2026-11-25 (4599c3c2) · **From:** adding `benchmarks/flux/sfib.flx`
 
-A recursive tail call stops being compiled as a jump when it passes an `Int`
-literal to a parameter that borrow inference made borrowed. Each turn through
-that call keeps a frame, and the native binary dies with a stack overflow:
+A recursive tail call stops being compiled as a jump when it passes a literal
+to a parameter that borrow inference made borrowed. Each turn through that
+call keeps a frame, and the native binary dies with a stack overflow:
 
 ```flux
-fn walk(n: Int, x: Int) -> Int {
-    if n <= 0 { 0 } else if x > 5 { walk(n - 1, 0) } else { walk(n - 1, 9) }
+fn walk(n: Int, s: String) -> Int {
+    if n <= 0 { 0 } else if len(s) > 1 { walk(n - 1, "a") } else { walk(n - 1, "bb") }
 }
-fn main() with IO { print(walk(10000000, 0)) }
+fn main() with IO { print(walk(10000000, "a")) }
 ```
 
 The VM prints `0`. Natively the program exits with "native program terminated
-by signal 10", and lldb shows the fault at a stack address inside `walk`.
-`--dump-aether` reports `aether_call[borrowed, borrowed] walk` and
-`BorrowedCallGuards: 2`. In the LLVM (`--emit-llvm --no-cache`), each such call
-is a `flux_dup` of the literal, an `invoke` of `@flux_walk` that is not a tail
-call, and a `flux_drop` after it returns. The copy and the release do nothing
-useful for an `Int`.
+by signal 10". `--dump-aether` reports `BorrowedCallGuards: 2` for `walk`. In
+the LLVM (`--emit-llvm --no-cache`), each such call is a `flux_dup` of the
+literal, an `invoke` of `@flux_walk` that is not a tail call, and a
+`flux_drop` after it returns.
 
-| Change to `walk` | Inferred | Native, 10M turns |
+An `Int` parameter that is only lent to a callee that borrows it, as in
+`fn wide(x: Int) -> Bool { len(to_string(x)) > 1 }`, does the same:
+`walk(n - 1, 0)` with `if wide(x)` as the test gets 2 guards and crashes.
+`tests/parity/tail_call_lends_a_literal_to_a_borrowed_parameter_ki148.flx`
+runs both loops 2,000,000 times and skips the native ways.
+
+**Partly fixed 2026-11-25 (17987628).** Since explicit_boxing runs before
+borrow inference, an `Int` parameter that is read raw is consumed by its
+unbox (`UnboxIntMove`, `src/aether/explicit_boxing/mod.rs`), which makes it
+owned. The literal then moves in, no guard is needed, and the call is a jump.
+That covers an `Int` parameter compared or computed with in its own function,
+and one passed to a callee that does, whose parameter is owned for the same
+reason. The entry's first reproduction, where `x > 5` reads `x`, now prints
+`0` natively, and so does `sfib`. Before that commit:
+
+| Change to `walk(n: Int, x: Int)`, with `if x > 5` | Inferred | Native, 10M turns |
 |---|---|---|
-| as above | `[borrowed, borrowed]`, 2 guards | crashes |
+| `walk(n - 1, 0)` and `walk(n - 1, 9)` | `[borrowed, borrowed]`, 2 guards | crashes |
 | `walk(n - 1, x - 1)` in place of `walk(n - 1, 0)` | `[borrowed, borrowed]`, 1 guard | crashes |
 | base case returns `x` instead of `0` | `[borrowed, owned]`, no guard | prints `0` |
 
-The second row also shows that the fresh `x - 1` does not make `x` owned. That
+The second row also shows that the fresh `x - 1` did not make `x` owned. That
 is the rule KI-128 relies on to keep a tail call a jump (`TailCaller`,
-`src/aether/borrow_infer.rs`).
-
-`benchmarks/flux/sfib.flx` hits this. Its restart branch is
-`sfibx(n - 1, 1, 2)`, `x2` is borrowed, and the native binary crashes between
-100,000 and 1,000,000 turns. The benchmark runs with `--no-flux-native` until
-this is fixed. A loop that takes the guarded call only rarely survives, so the
-guard count alone does not say whether a program will crash.
+`src/aether/borrow_infer.rs`), and it is unchanged.
+`tests/parity/tail_call_passes_an_int_literal_to_a_parameter_read_raw_ki148.flx`
+guards the fixed part.
 
 Workaround: make the parameter owned, for example by returning it from the base
 case.
 
-Not yet known: whether a literal of a heap type (a string) is guarded the same
-way, and whether the guard should be skipped for unboxed values or the
+Not yet known: whether the guard should be skipped for a literal, or the
 `TailCaller` rule should count a literal or a primop result as fresh. Either fix
 is in Aether, so it needs `cargo xtask verify`.
 
@@ -1552,19 +2066,6 @@ is how the difference went unseen.
 Repro: `tests/parity/json_escapes_and_malformed_input.flx` skips its
 `llvm` and `llvm_opt` ways for this issue. Deleting that `skip-way:` line is
 the failing test for a fix.
-
-### KI-125 — `make -C runtime/c test` does not build
-
-**Severity:** Low · **Area:** native runtime, tests · **Verified:** 2026-10-21 · **From:** [0189](proposals/0189_aether_owned_moves.md) F3-0
-
-`runtime/c/smoke_test.c` still uses the NaN-boxing API that e6efaa38 replaced
-with pointer tagging (`flux_is_nanbox`, `flux_nanbox_tag`, `FLUX_TAG_*`,
-`FLUX_PAYLOAD_MASK`), so it no longer compiles. Past that, it would not link
-either: `flux_rt.c` now calls the Rust side (the async, replay and backtrace
-entry points), `tape.c`, and `flux_call_closure_c`, which codegen emits, and
-none of these are in `libflux_rt_nomain.a`. CI does not run it. The C
-runtime is tested through Flux programs instead: `tests/native_llvm`, the
-debug heap, and the parity ways.
 
 ### KI-121 — Natively, a `let` value read in one branch and dead in the other is never dropped
 
@@ -2289,6 +2790,20 @@ can pass a native build and fail under the VM. The boundary is high enough
 n=20 runs. At n=21 the VM reports `E1009`, while the native binary dies with signal 10, with
 no message and with a 64 MB stack limit as well; `lldb` shows `EXC_BAD_ACCESS` at the stack
 guard in `append_add`. The benchmark itself uses n=12.
+
+**A clause that works after `resume` is non-tail too.** Verified 2026-12-03
+(`cd917b1d`): a loop of performs whose clause is `resume(1) + 1` keeps the
+`+ 1` of every turn pending. Natively, with `-O`, 150,000 turns run and
+175,000 die with signal 10. The VM runs 300,000 and reports `E1009` at
+350,000. Here native code gives out first.
+
+The mstate benchmark is the same case, verified 2026-12-05 (e0e40976):
+- Its clauses call what `resume` gives back, so each perform's resume stays
+  pending inside the function the clause returns.
+- Natively, with `-O`, 500,000 runs and 550,000 dies with signal 10. Without
+  `-O`, even 500,000 does, since its frames are larger.
+- The VM runs 3,000,000.
+- The suite's full size stays at 300,000.
 
 **What actually binds.** Not an allocation failure: the VM stack already grows
 on demand. `ensure_stack_capacity_with_headroom` (`src/vm/mod.rs`) resizes by
@@ -3473,6 +3988,1565 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler — FIXED 2026-12-05
+
+**Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
+
+`tests/debug/native/handlers.flx`, stopped in Flip's clause,
+`flip(resume) -> resume(true) + resume(false)`, at line 25. The VM's
+debugger lists `#0 Flip` and `#1 Counter state = 5`. lldb's `flux handlers`
+lists Counter and `main`'s default handlers, but not Flip, so
+`a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` fails.
+
+Since KI-233's fix, a clause that runs at its prompt runs under its
+handle's parent evidence, so that a perform in it doesn't reach its own
+handler. `handlers` reads the current evidence vector, and Flip's entry
+isn't in it. Since S1 an `InPlace` clause runs under the same evidence, and
+lldb shows it the same way. The VM's debugger lists its handler frames
+instead, which still hold the clause's handler.
+
+A fix would find the arm's own entry elsewhere: in the prompt's frame
+(`flux_yield_prompt`'s `entry`), or, for an in-place arm, in the
+perform's evidence.
+
+**Fixed 2026-12-05 (b177ae6b).** `handlers` in `tools/lldb/flux_lldb.py`
+reads the evidence again when the arm on top isn't in the current one. It
+reads it in the runtime frame that runs the arm: `own` or `own_evv` in
+`flux_yield_prompt`, and `saved_evv` in `perform_in_place`. Then it lists
+from the arm's handler outward, as before. On Ubuntu, with the runtime GCC builds
+at `-O2`, that read found nothing under lldb-18 and the test still failed.
+Since 71470538, when the read finds nothing, `handlers` scans the registers
+and stack of the frames down to that runtime frame for the evidence entry
+whose parent is the current evidence: the arm runs under the evidence its
+handle was installed over, so that entry is the arm's own. A runtime
+function's name is matched without the suffix GCC gives a clone. lldb now lists `#0 Flip` and
+`#1 Counter state = 5`, and
+`a_handler_arm_shows_the_frames_it_suspended_and_the_handlers` passes. The
+listing still ends with an `<effect>` line for each of `main`'s default
+handlers whose clause is a table of several operations, as it did before.
+
+### KI-249 — On the VM, a perform after an inner handle of the same operation ends still reaches that handle's clause, when both clauses only resume — FIXED 2026-12-05
+
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, the AST compiler's evidence locals (`compile_handle` in `src/compiler/expression.rs`, `resolve_evidence_binding` in `src/compiler/mod.rs`) · **Verified:** 2026-12-05 (ae1a6024) · **From:** a program written for KI-247
+
+```flux
+effect Pick {
+    pick : () -> Int
+}
+
+fn main() with IO {
+    let total = do {
+        let inner = perform Pick.pick() handle Pick { pick(resume) -> resume(100) }
+        inner + perform Pick.pick()
+    } handle Pick { pick(resume) -> resume(1) }
+    print(total)
+}
+```
+
+The second `perform` is outside the inner handle, so it reaches the outer
+one: the program should print `101`, and natively it does. The VM prints
+`200`. The same happens to any built-in effect a user handles in `main`:
+after `greet() handle Console { print(resume, msg) -> resume(()), … }`, a
+`print("done")` later in `main` prints nothing on the VM, where natively it
+prints `"done"`.
+
+Both handles are direct on the VM: no state, every clause resumes as its
+last act, and none performs. `compile_handle` stores a direct handle's
+clauses in locals named `__ev_<Effect>_<Op>`, and a perform in the same
+function finds the innermost handle of its effect and resolves that
+handle's local by name (`resolve_evidence_binding`). The two handles
+define the same name, and the inner one's stays in the function's symbol
+table after its handle ends, so the outer handle's perform reads the inner
+handle's clause. `main` meets it whenever the user handles a built-in
+effect, because the default handlers wrap `main`'s body in direct handles
+of those same names (`wrap_block_with_default_handlers`,
+`src/ast/route_effectful_primops.rs`).
+
+**Fixed 2026-12-05 (25e3aacd).** `compile_handle` names a direct handle's
+locals `__ev_<Effect>_<Op>#<n>`, with `n` from a counter on the compiler
+(`next_evidence_id` in `src/compiler/mod.rs`), so no other handle defines
+them. The handle's scope already recorded its own symbols, which
+`resolve_evidence_binding` and a nested closure's capture use as they did.
+`effect_nested_direct_handles_of_one_operation_ki249.flx` prints `101` and
+then `"done"` on every way.
+
+### KI-248 — On the VM, a captured clause that performs to a handler at its prompt and then resumes in tail position loses that handler's work after `resume` — FIXED 2026-12-05
+
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, the tail resume of a captured clause (`execute_resume` in `src/vm/function_call.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+effect Count {
+    tick : () -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Count {
+    if n == 0 { acc } else { loop(n - 1, acc + perform Count.tick()) }
+}
+
+fn counted(n: Int) -> Int with Ask {
+    loop(n, 0) handle Count(0) {
+        tick(resume, c) -> resume(c, c + perform Ask.ask())
+    }
+}
+
+fn main() with IO {
+    print(counted(5) handle Ask { ask(resume) -> resume(10) + 1 })
+}
+```
+
+`Count`'s clause resumes once, as its last act, so natively it runs in
+place (`InPlace`), and it performs `Ask`, whose clause works after `resume`
+and so runs at its prompt. Each `tick` gives back the old count and adds 10 to
+it, and each of the five `ask` clauses adds 1 once its `resume` returns:
+the program should print `105` (0 + 10 + 20 + 30 + 40, and 5). Natively
+it does, with and without `-O`. The VM prints `101`, with and without
+`-O`: one `+ 1` is applied, not five. With `counted(2)` the VM prints `11`
+for `12`, with `counted(3)` `31` for `33`.
+
+With an outer handler that resumes twice
+(`flip(resume) -> resume(true) + resume(false)`, and a clause
+`resume(c, if perform Flip.flip() { c + 1 } else { c + 100 })`), the VM
+stops with `error[E1009]: resumed continuation holds a position below its
+boundary` at the second `resume`; natively the program gives the sum the
+eight paths should (`.verify/ki247/03` on `draft/ki247`).
+
+The state doesn't matter. On the VM, `Count`'s handle with a state is
+captured, not run in place: the AST compiler compiles it (`compile_handle`
+in `src/compiler/expression.rs`), and its test (`is_handler_tail_resumptive`)
+accepts only a `resume` of one argument. Without a state the handle runs in
+place and captures nothing, which is why that version was right. A captured
+clause without a state shows the bug too:
+`tick(resume) -> if never { 0 } else { resume(perform Ask.ask()) }` printed
+`51` for `55` (`effect_captured_tail_resume_after_outer_resume_ki248.flx`).
+
+**Fixed 2026-12-05 (5301042c).** `Count`'s clause runs with its
+continuation, which holds absolute positions: the frame and stack slot of
+its handler's entry, and each frame's base and return slot. The clause
+performs `Ask`, which captures through it, and `Ask`'s clause resumes before
+its `+ 1`, so `resume_on_top` runs the frames on top of `Ask`'s clause and
+moves every position, `Count`'s handler frame's among them. The
+continuation, a value in the clause's locals, kept the old ones. The
+clause's tail `resume` found `Count`'s handler installed and transferred to
+the continuation's positions, which now lay over `Ask`'s clause: its frame
+was overwritten and its `+ 1` lost. With an outer handler that resumes
+twice, a position fell below the handler's boundary (E1009). The transfer in
+`execute_resume` now compares where the continuation's handler was installed
+when it was captured with where the innermost frame with that marker is
+installed now, and when they differ moves the frames, the stack positions
+and the inner handlers by the difference, with the arithmetic
+`resume_on_top` uses (`moved`, now shared). The two fixtures from
+KI-247's examples and the one without a state run on every way.
+
+### KI-246 — Installing a handler copies the whole evidence vector, so recursion that installs one per call is quadratic in its depth — FIXED 2026-12-04
+
+**Severity:** Medium (a limitation: sandmark's `rec_eff_` sizes are out of reach) · **Area:** evidence vectors, both backends (`flux_evv_insert` in `runtime/c/effects.c`, `EvidenceVector::insert` in `src/runtime/evidence.rs`) · **Verified:** 2026-12-04 (d45ad0b6) · **From:** adding OCaml sandmark's `rec_eff_` programs to the effects suite
+
+```flux
+effect E {
+    e : () -> Int
+}
+
+fn even(n: Int) -> Bool {
+    if n == 0 { true } else { odd(n - 1) handle E { e(resume) -> false } }
+}
+
+fn odd(n: Int) -> Bool {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn main() with IO {
+    print(even(20000))
+}
+```
+
+Nothing performs `E`; the handler is only installed, once per call to
+`odd`, each inside the last. Natively, built with `-O`, `even(10000)` takes
+about 0.4 s, `even(20000)` about 1.5 s, and `even(100000)` more than 20 s.
+`benchmarks/flux/rec_ack.flx` shows the same: `ack(3, 7)` takes about 1.2 s
+natively, `ack(3, 8)` about 13 s and `ack(3, 9)` about 120 s, where the
+direct-style twin takes milliseconds.
+
+`flux_evv_insert` allocates a vector one entry longer than the one it
+extends, copies every entry into it and dups each entry's owned fields, and
+freeing the vector when the handle returns drops them again. So the `k`th
+nested install costs time in `k`, and `n` nested installs cost time in
+`n²`. A sample of `rec_evenodd` natively spends about 73% of its time in
+`flux_drop` and 13% in `flux_evv_insert`. `EvidenceVector::insert` copies
+the entries the same way on the VM, each copy a `Vec` of `Rc`s, and there
+the copies cost memory more than time.
+
+Memory grows the same way, since each vector stays live until the handle
+it was installed for returns. With `cargo xtask bench rec_evenodd` at
+10,000, the native program peaks at 623 MiB and takes 350 ms, against
+2.1 MiB and 1.3 ms for its direct-style twin. The VM peaks at 341 MiB and
+takes 180 ms, against 19 MiB and 90 ms. At the suite's full size, 20,000,
+the native program peaks at 2.3 GiB.
+
+Shallow recursion pays for its copies too. At the full sizes `rec_fib`
+(`fib(31)`, at most 31 handlers deep) takes 808 ms natively against 5.2 ms
+for its twin, and `rec_tak` 1.46 s against 6.9 ms.
+
+OCaml 5's port, which installs a real handler at each call, as sandmark's
+`rec_eff_evenodd` does, takes 2.4 ms and 6.2 MiB at 10,000 in the same run,
+and its `rec_fib` and `rec_tak` ports take 35 ms and 64 ms at the full sizes.
+
+The suite runs `rec_evenodd` and `rec_ack` at sizes far below sandmark's
+(`xtask/src/bench/table.rs`).
+
+**Fixed 2026-12-04** on `draft/ki246`, as [proposal
+0206](proposals/0206_constant_time_handler_install.md#as-built). Evidence is
+a list: a non-empty evidence value points at its newest entry, and the
+entry's `parent`, the evidence it was installed over, is the rest. An
+install allocates one entry of six words and dups its parent, and copies
+nothing. Lookups walk the parents, newest first, the same entries in the
+same order as the scans did. Freeing a chain goes in a loop, in `rc.c` and
+in the VM's `Drop`, so a deep one freed at once takes no stack per entry.
+On the VM `EvidenceVector` holds an `Rc` of its newest entry, and the `Arc`
+mirror for fiber migration rebuilds the list from its oldest entry, where
+it promoted each entry's parent vector again.
+
+At the suite's full sizes, against `bench/effects` (a05e5e6e) on the same
+machine, natively: `rec_evenodd` (20,000) takes 2.0 ms and 3.7 MiB, where
+it took 1.58 s and 2.3 GiB, against 2.5 ms for OCaml 5; `rec_ack`
+(`ack(3, 7)`) 12.4 ms, where it took 1.25 s; `rec_fib` 114 ms (832 ms),
+`rec_tak` 225 ms (1.48 s), `rec_motzkin` 155 ms (997 ms) and `rec_sudan`
+206 ms (1.17 s). handler_sieve at 20,000 takes 394 ms and 3.0 MiB, where it
+took 943 ms and 136 MiB, and at 60,000 3.15 s and 4.7 MiB. `even(1000000)`
+runs in 0.04 s and 86 MiB, `ack(3, 9)` in 0.17 s and `ack(3, 10)` in
+0.68 s. The other effects programs run 0.955 to 0.996 times the base's
+native instructions, and the direct-style twins 0.995 to 1.001 times. On
+the VM, `rec_evenodd` at 20,000 peaks at 23 MiB.
+
+Files: `runtime/c/effects.c`, `runtime/c/rc.c`, `src/runtime/evidence.rs`,
+`src/runtime/value.rs`, `src/vm/dispatch.rs` and `tools/lldb/flux_lldb.py`.
+`FLUX_HEAP_STATS` also prints the bytes allocated. Tests:
+`an_install_shares_the_handlers_outside_it_ki246` and
+`a_long_list_frees_in_a_loop_ki246` (`src/runtime/evidence.rs`),
+`nested_installs_allocate_in_proportion_to_their_depth_ki246`
+(`tests/debug/native_debug_heap_tests/effects.rs`) and
+`effect_deep_handler_chain_ki246.flx`.
+
+What stays: an install is still an allocation and a prompt, so `rec_fib`
+takes 22 times its twin's time natively, and 3.3 times OCaml 5's 35 ms. A
+perform still walks every handler between it and its own. The suite still
+runs `rec_evenodd` and `rec_ack` at the sizes chosen for the copies
+(`xtask/src/bench/table.rs`).
+
+### KI-238 — Natively, a perform to an outer handler from inside a resumed continuation is handled at the innermost prompt, so the outer clause's work after `resume` lands in the wrong place — FIXED 2026-12-03
+
+**Severity:** High (wrong values or a crash) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (9469e0c2) · **From:** fixing KI-227
+
+The program of [KI-237](#ki-237) should print `120`. Native code prints
+`60`. With `resume(10) + 1` in the `Ask` clause both give `32`, by
+coincidence.
+
+`flux_yield_prompt` services a yield for another handler inline when that
+handler's marker is in the yield-site evidence ("slice 5-tr-nested"). The
+outer handler's clause then runs in the innermost prompt's loop, with a
+`resume` composed only from the frames up to that prompt, and its result
+becomes that prompt's result. That is right when the clause resumes as its
+last act. For any other clause, the work after `resume` (`* 2` here) is
+applied at the inner prompt, once per branch, instead of around the whole
+rest of the computation, and the outer handle never sees the clause's
+result.
+
+When the inner prompt belongs to an escaping resume's trampoline (KI-225),
+the misplaced result has the wrong type. `.verify/ki227/10`: a thunk keeps
+`resume`, and the resumed code performs `Ask`, whose clause is
+`resume(10) + 1`. The clause adds 1 to the `Step` the thunk should return,
+and the `match` on it traps (signal 5). The VM prints `<uninit>` there,
+which is KI-237.
+
+The code says the inline path is there because the outer prompt's C frame
+may already have unwound. Koka's prompts instead add themselves to the
+continuation and pass a foreign yield outwards (`prompt`,
+`lib/std/core/hnd.kk`).
+
+Neither triples nor tree_explore performs to an outer handler whose clause
+does work after `resume`, so native code gives their expected results.
+
+The same path takes a perform from a clause to the handler outside it,
+which KI-233's fix allows (2026-11-26, 184c35d3). When the outer clause
+doesn't resume, its result becomes the inner handle's, and the code after
+that handle still runs: `effect_clause_forwards_to_an_aborting_outer_ki233.flx`
+should print `7` and prints `1007` natively, so it skips `llvm` and
+`llvm_opt`. A forwarding chain whose clauses all resume as their last act,
+handler_sieve's, gives the right answers.
+
+The fix is planned in [proposal 0205](proposals/0205_native_prompts_and_in_place_clauses.md), part B: a prompt wraps a foreign yield and re-enters itself on resume, as Koka's do. A first attempt, which added the prompt after the frames below it instead of around them, broke five fixtures (`.verify/ki238/outward_prompt_wip.patch`). Its tests were on a first `fix/ki238` (`fea7aefa`), which was never pushed and is lost, with `.verify/`.
+
+**Fixed 2026-12-03** on `fix/ki243-ki244`, as proposal 0205's S2 ([S2 as
+built](proposals/0205_native_prompts_and_in_place_clauses.md#s2-as-built)).
+The inline service is gone. A prompt passes a yield for an outer handler
+on, with the frames below it wrapped in a re-entry closure, Koka's
+`yield-cont`. Resuming it enters the handle again in the resumer's
+evidence, writes the handler's state at the yield back into its cell, and
+runs the frames, which then meet the prompt on their way out. So the outer
+clause runs at its own prompt with the whole continuation. A delimiting
+`resume` installs only its own handler's level. In LIR the prompt is a call
+that may yield, `CallKind::Prompt`, with a continuation and a yield check.
+On the VM, a resumed continuation's handles run in the context of the
+resume, which an in-place clause reached through an escaped resume needs.
+
+Natively the program of KI-237 prints `120`, the escaped resume's `Ask`
+gives `15`, and `effect_clause_forwards_to_an_aborting_outer_ki233.flx`
+prints `7` on every way. Files: `runtime/c/effects.c`, `src/lir/mod.rs`,
+`src/lir/lower.rs`, `src/lir/cont_split.rs`, `src/lir/emit_llvm.rs`,
+`src/aether/held.rs` and `src/vm/function_call.rs`. Tests:
+`effect_outer_clause_works_after_resume_ki238.flx`,
+`effect_nontail_resume_then_outer_perform_ki238.flx`,
+`effect_multishot_through_nested_prompts_ki238.flx` and
+`effect_in_place_clause_after_an_escaped_resume_ki238.flx`.
+
+What stays is listed in [S2 as
+built](proposals/0205_native_prompts_and_in_place_clauses.md#s2-as-built):
+a nested `handle` whose result is used before the outer body ends, a VM
+continuation holding an in-place boundary frame, and a `LastAct` clause
+that performs twice before it resumes.
+
+### KI-244 — Natively, each perform that a clause forwards to an outer handler leaves C stack behind, so a few hundred thousand overflow it — FIXED 2026-11-26
+
+**Severity:** High (a crash, SIGBUS) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (091a8c70; on `main` at 64005292 a clause can't perform, KI-226 and KI-233) · **From:** writing the handler_sieve benchmark
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+fn go(i: Int, acc: Int) -> Int with Ask {
+    if i == 0 { acc } else { go(i - 1, acc + perform Ask.ask()) }
+}
+
+fn inner(t: Int) -> Int with Ask {
+    go(t, 0) handle Ask { ask(resume) -> resume(perform Ask.ask()) }
+}
+
+fn main() with IO {
+    print(inner(200000) handle Ask { ask(resume) -> resume(1) })
+}
+```
+
+Each of the 200,000 performs is forwarded by the inner clause to the outer
+handler. Both backends should print `200000`. The VM does, in 0.23 s.
+Natively (`-O`) the binary dies with signal 10 (SIGBUS) on the stack guard,
+at about 156,000 performs.
+
+`.verify/ki244/01` forwards `t` performs through a chain of `d` such
+handlers. The largest `t` that runs natively falls as `d` grows, so the
+stack used grows with the number of forwarding steps, `d × t`:
+
+| d | largest t that runs | d × t |
+|---:|---:|---:|
+| 1 | about 156,000 | 156,000 |
+| 3 | about 78,000 | 234,000 |
+| 10 | about 29,000 | 293,000 |
+| 30 | about 10,000 | 308,000 |
+| 100 | about 3,200 | 317,000 |
+
+The VM runs `d = 30, t = 100,000` in 1.2 s. Raising the stack limit with
+`ulimit -s` doesn't move the crash. Without forwarding, a loop of 100,000
+performs runs natively. That holds for a clause that isn't tail-resumptive
+(`02`), and for one that is (`03`).
+
+handler_sieve is this shape: each prime's handler forwards to the previous
+one. Natively it crashes between 2,000 and 2,500 with `-O` (303 and 367
+primes), and between 1,000 and 1,500 without. The VM gives the suite's
+answers up to 10,000 (`04`).
+
+Not yet known: which frames stay. The likely path is the inline service of
+[KI-238](#ki-238). The inner prompt runs the outer clause in its own loop.
+That clause's `resume` runs the inner clause's continuation, whose
+delimiting `resume` runs the rest of the computation on top of those
+frames, so each forwarded perform adds a layer that is never unwound.
+Koka's prompts instead add themselves to the continuation and pass a
+foreign yield outwards, which would fix both.
+
+**Fixed 2026-11-26**, with [KI-243](#ki-243): a clause that forwards with
+`resume(perform Ask.ask())` resumes once, as its last act, so it runs in
+place, and a forwarded perform is a chain of calls that return. The program
+above prints `200000` natively, where on Windows it overflowed the stack
+(status 0xC00000FD), and so do 20,000 performs forwarded through a chain of
+10 handlers. A clause that only resumes as its last act, with a path that
+performs and doesn't resume, can't run in place; it keeps a `resume` that
+doesn't delimit, so 500,000 reads from such a handler, parsing_dollars'
+shape, don't nest a prompt each. Test: `effect_forwarded_performs_ki244.flx`.
+handler_sieve itself was not rerun. Since 2026-12-03 it is in the effects
+suite (`benchmarks/flux/handler_sieve.flx`): natively it runs the suite's
+60,000 in about 12.5 s and gives 171848738, the VM's answer.
+
+What stays: a forwarding loop of clauses that don't run in place, such as
+one that works after its `resume`, still leaves C stack behind, since the
+inner prompt still serves the outer clause inline ([KI-238](#ki-238)). Part B
+of proposal 0205 removes that.
+
+**Rechecked 2026-12-03** (`cd917b1d`): that was wrong for the shape it
+names. With `resume(perform Ask.ask()) + 1` as the inner clause, the loop
+above runs natively at 150,000 turns and dies with SIGBUS by 175,000, on
+`fix/ki243-ki244` and on `fix/ki238` alike, and so does the same loop with
+no forwarding (`ask(resume) -> resume(1) + 1`). The VM reports `E1009`
+between 300,000 and 350,000 for both. The stack holds the `+ 1` still to do
+after each `resume`, which any implementation must keep; that is
+[KI-030](#ki-030)'s non-tail depth, not frames left by forwarding.
+
+
+### KI-243 — A tail-resumptive clause runs under the handlers installed between its handle and the perform — FIXED 2026-11-26
+
+**Severity:** Medium (wrong values, silently, in an uncommon shape; both backends agree) · **Area:** tail-resumptive handlers: the Core evidence pass, `aether::tail_resumptive`, `flux_yield_prompt` (`runtime/c/effects.c`), `OpPerform` (`src/vm/dispatch.rs`) · **Verified:** 2026-11-26 (184c35d3; on `main` at 64005292 a clause can't perform at all, KI-226) · **From:** fixing KI-233
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+effect Log {
+    get : () -> Int
+}
+
+fn asks() -> Int with Ask {
+    perform Ask.ask()
+}
+
+fn body() -> Int with Ask {
+    asks() handle Log { get(resume) -> resume(2) }
+}
+
+fn mid() -> Int with Log {
+    body() handle Ask { ask(resume) -> resume(perform Log.get()) }
+}
+
+fn main() with IO {
+    print(mid() handle Log { get(resume) -> resume(1) })
+}
+```
+
+A clause runs in its handle's context, so the `Ask` clause's `perform
+Log.get()` should reach the `Log(1)` handler outside `mid`'s handle, and the
+program should print `1`. Both backends print `2`: the `Log(2)` handler
+between the handle and the perform answers it (`.verify/ki233/05`).
+
+The clause resumes as its last act, so its handler is tail-resumptive, and
+each path that runs such a clause runs it where the perform was:
+- the Core evidence pass calls it in place;
+- natively its `resume` comes from `flux_compose_conts`, which installs no
+  evidence, so the prompt keeps the yield site's;
+- the VM takes the same flag and does the same.
+
+With `resume(perform Log.get()) * 10`, which isn't tail-resumptive, both
+print `10`, the right answer, since [KI-233](#ki-233)'s fix.
+
+A second effect: the VM compiles a function through the AST compiler when
+the CFG path can't take it, and the AST sees a clause before Core
+simplifies it. A clause like `resume(perform Log.get()) * 1`, which Core
+simplifies to a tail-resumptive one, is tail-resumptive natively and not in
+an AST-compiled function on the VM, so the two backends can print `2` and
+`1` for it.
+
+**Fixed 2026-11-26**, with [KI-244](#ki-244), by stage S1 of
+[proposal 0205](proposals/0205_native_prompts_and_in_place_clauses.md). A
+handle's kind (`handle_kind` in `src/aether/tail_resumptive.rs`) says where
+its clauses run. A clause that resumes exactly once, as its last act, runs in
+place, under its handle's evidence: natively `flux_perform`
+(`runtime/c/effects.c`) calls it at the perform, and the VM's `OpPerform`
+calls it on top of the perform. A perform in it reaches the handlers outside
+the handle. One that reads no evidence keeps the perform's, natively and in
+the AST compiler's direct handles. Any other clause runs at the prompt under
+its handle's evidence, except one that only resumes as its last act and
+performs nothing, which keeps the flat path it had. Natively one that only
+resumes as its last act and performs keeps the flat path too, under its
+handle's evidence: its `resume` doesn't delimit, and puts the perform's
+evidence back for the frames it runs. The Core evidence pass
+calls a clause directly only if it reads no evidence. The second effect is
+gone too: both VM compile paths run a clause in its handle's context,
+whichever of them decides it is tail-resumptive.
+
+An in-place clause runs under its entry's parent evidence. After a resume
+that copied the states of the handlers inside its continuation
+([KI-236](#ki-236)), that parent still holds the cells from before the copy,
+as the evidence a clause at the prompt runs under does.
+
+Tests: `effect_clause_runs_in_its_handles_context_ki243.flx` (1, 1, 12, 15);
+`a_clause_that_resumes_once_as_its_last_act_runs_in_place_ki243` and
+`a_perform_whose_clause_performs_is_left_to_the_runtime_ki243` in
+`tests/aether/core_regressions.rs`; the rule tests in `src/lir/lower.rs` and
+`src/compiler/tail_resumptive.rs`.
+
+
+### KI-233 — A handler clause runs under its own handler, so a clause that performs its own effect reaches itself — FIXED 2026-11-26
+
+**Severity:** Medium (rejected at compile time with E400 until fixed; handler_sieve can't be written) · **Area:** VM and native effects runtimes (`src/vm/dispatch.rs`, `runtime/c/effects.c`) · **Verified:** 2026-11-26 (3a718d3e with the KI-226 fix applied, before the compile-time rejection) · **From:** fixing KI-226
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+fn asks() -> Int with Ask {
+    perform Ask.ask()
+}
+
+fn inner() -> Int with Ask {
+    asks() handle Ask { ask(resume) -> resume(perform Ask.ask() + 1) }
+}
+
+fn main() with IO {
+    print(inner() handle Ask { ask(resume) -> resume(100) })
+}
+```
+
+A deep handler's clause runs outside that handler, so the inner clause's
+`perform Ask.ask()` should reach the outer `Ask` handler, and the program
+should print `101`. effect-handlers-bench's handler_sieve forwards each
+test to the previous prime's handler this way.
+
+With the compile check of KI-226 lifted, the VM stops with `E1009 stack
+overflow` and the native binary never ends: the perform finds the clause's
+own handler again. The VM takes the most recent evidence entry
+(`dispatch.rs`, `OpPerform`), and `flux_yield_prompt` keeps the yield
+site's evidence vector, which holds the handler itself, while the clause
+runs. A clause performing another effect works on both backends.
+
+Until the runtimes run a clause outside its own handler, the compiler
+rejects a perform of a clause's own effect, or a call that performs it,
+unless a `handle` inside the clause provides it: E400, "Clause Performs Its
+Own Effect" (`reaches_own_clause_handler`, `src/compiler/mod.rs`). Fixture:
+`effect_clause_performs_own_effect_ki233.flx`, which expects that error;
+once fixed it should run and print 101.
+
+**Fixed 2026-11-26** (184c35d3). A deep handler's clause runs in its
+handle's context. Clauses ran in four places, and each needed it:
+
+- The Core evidence pass, `handle_frame`, both backends' tail-resumptive
+  flag (`aether::tail_resumptive::handle_is_tail_resumptive`) and the AST
+  compiler's direct handlers call a tail-resumptive clause where the
+  perform was, under the evidence there. A clause that performs its
+  handler's own effect now makes the handler not tail-resumptive
+  (`performs_effect`).
+- On the VM, `OpPerform` runs any other clause under the handler's
+  `saved_evv`. The flag reaches the VM in a new `tail_resumptive` field on
+  `IrInstr::HandleScope`, `HandlerDescriptor` and `HandlerFrame`, as the
+  native evidence entry has had.
+- Natively, `flux_yield_prompt` runs such a clause under the prompt's saved
+  evidence, or a foreign entry's parent when it services the yield inline.
+
+The clause's `resume` installs the evidence it captured, as before.
+
+A perform of the clause's own effect written in the clause is no longer
+rejected. A call that performs it still is, with the same E400: Core
+carries no effect rows, so the tail-resumptive analysis can't see the
+effect through the call.
+
+The fix also changed which handler a non-tail-resumptive clause's other
+performs reach: the handlers outside its handle, not one installed between
+the handle and the perform. Before, the VM stopped there with "missing
+handler frame for evidence marker", and native code took the inner one. A
+tail-resumptive clause still runs under the handlers between,
+[KI-243](#ki-243).
+
+Fixtures: `effect_clause_performs_own_effect_ki233.flx` (101),
+`effect_clause_forwards_through_a_chain_ki233.flx` (111),
+`effect_clause_runs_outside_inner_handlers_ki233.flx` (10), and
+`effect_clause_forwards_to_an_aborting_outer_ki233.flx` (7, VM only:
+[KI-238](#ki-238)). Unit tests:
+`a_clause_that_performs_its_own_effect_is_not_tail_resumptive_ki233`
+(`src/core/passes/handle_frame.rs`) and
+`a_clause_that_performs_its_handles_effect_is_not_tail_resumptive_ki233`
+(`src/lir/lower.rs`).
+
+### KI-241 — Natively, a tail-recursive loop that performs once per turn is quadratic when another handler is installed outside the one it performs to — FIXED 2026-11-26
+
+**Severity:** Medium (correct output; natively far slower than the VM from a few thousand turns) · **Area:** native effects runtime, yield continuations (`runtime/c/effects.c`) · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
+
+```flux
+effect Read {
+    read : () -> Int
+}
+
+effect Stop {
+    stop : () -> Int
+}
+
+fn go(i: Int) -> Int with Read {
+    let c = perform Read.read()
+    if i == 0 { c } else { go(i - 1) }
+}
+
+fn inner(n: Int) -> Int with Stop {
+    go(n) handle Read { read(resume) -> resume(1) }
+}
+
+fn main() with IO {
+    print(inner(40000) handle Stop { stop(resume) -> 0 })
+}
+```
+
+Both backends print `1`. Built with `--native -O --emit-binary`, with `n`
+read from the command line (`.verify/ki241/`):
+
+| Program | n = 10,000 | 20,000 | 40,000 | Peak RSS at 40,000 | VM at 40,000 |
+|---|---:|---:|---:|---:|---:|
+| `01`: the loop above | 0.56 s | 1.62 s | 7.12 s | 5.9 MiB | 0.12 s |
+| `02`: no `Stop` handler outside | 0.20 s | 0.00 s | 0.00 s | 2.1 MiB | 0.13 s |
+| `03`: the loop performs `Stop` at the end | 0.58 s | 1.65 s | 7.70 s | 5.9 MiB | 0.13 s |
+
+The call to `go` is a tail call, the case KI-232's partial fix made linear,
+and without an outer handler it is. With one, each doubling of `n` takes
+about four times as long and memory grows with `n`, even when the outer
+handler is never performed to. On `main`, without KI-232's partial fix,
+`02` is quadratic too, and `01` takes 14.2 s at 40,000.
+
+parsing_dollars is this shape: the parser loops on `read`, inside the
+`stop` and `emit` handlers. It reads about n²/2 chars, so the suite's
+20,000 lines take 2×10⁸ performs. At 400 lines (80,600 reads) it takes
+31 s natively.
+
+Not yet known: what each turn leaves behind. Memory grows, so something
+is kept per perform, perhaps a continuation or an evidence vector that the
+outer handler's prompt keeps alive. Related to [KI-232](#ki-232).
+
+**Fixed 2026-11-26** (9f58e4e8). The cause was the handler clause, not
+the loop. A clause written in a function whose effects may suspend, like
+`inner` above, has its calls marked as ones that can yield. So its
+`resume(1)` got a continuation, `bb1(%r): ret %r`, which only returned the
+result. On each perform the clause extended it, the prompt composed it with
+the loop's own, and the trampoline extended every earlier one again: the
+chain grew by one per turn, folded 8 at a time, and each perform walked
+it. A clause in `main` (02) gets no yield check there, so it stayed linear.
+
+`cont_split` now gives no continuation to a call into Flux code whose
+continuation only returns its result, using the return-tail test
+`promote_tail_calls` already used (now `lir::return_tail_blocks`). On a
+yield, such a frame returns the callee's sentinel, which is what the
+continuation would have returned. A perform keeps its own continuation
+even when it only returns, as a clause's `resume` is built from the chain,
+and so does a call to a C function that suspends. A fiber that suspends in
+Flux code reached only through skipped calls, as `Flow.Fs.read_file`
+through a function value, now has no continuation; resuming it gives back
+the value (`runtime/c/tasks.c`).
+
+`01` and `03` take 0.02 s at 1,000,000 natively, with peak RSS flat at
+2.1 MiB. The parsing_dollars program takes 0.56 s at 5,000 lines (12.5M
+reads) and 8.95 s at the suite's 20,000 (200M reads).
+
+Tests: `a_call_whose_continuation_only_returns_its_result_gets_none_ki241`
+and `a_call_that_starts_the_chain_keeps_a_continuation_that_only_returns_ki241`
+(`src/lir/cont_split.rs`),
+`a_clause_that_resumes_as_its_last_act_extends_nothing_ki241`
+(`tests/native_llvm/llvm_codegen.rs`), and the fixture
+`async_suspend_under_frames_that_only_return_ki241.flx`.
+
+### KI-236 — Natively, a parameterized handler's state is a copy in each evidence vector, so a `set` made inside a nested `handle` is lost when it returns, and resumes of one continuation share state — FIXED 2026-11-26
+
+**Severity:** High (wrong values, silently) · **Area:** native effects runtime, parameterized handlers (`runtime/c/effects.c`) · **Verified:** 2026-11-26 (9469e0c2; the multi-shot cases also on `main` at 64005292) · **From:** fixing KI-227
+
+```flux
+effect St {
+    get : () -> Int
+    set : (Int) -> ()
+}
+
+effect Log {
+    log : (Int) -> ()
+}
+
+fn work() -> Int with St, Log {
+    perform St.set(5)
+    perform Log.log(1)
+    perform St.get()
+}
+
+fn inner() -> Int with St {
+    work() handle Log { log(resume, x) -> resume(()) }
+}
+
+fn outer() -> Int with St {
+    let a = inner()
+    a * 10 + perform St.get()
+}
+
+fn main() with IO {
+    print(outer() handle St(0) { get(resume, s) -> resume(s, s), set(resume, x, s) -> resume((), x) })
+}
+```
+
+The VM prints `55`. Native code prints `50`: the `set(5)` made inside the
+`Log` handle is gone once that handle returns.
+
+Proposal 0169 makes a handler's state continuation state, threaded through
+the run in order: a handler outside a captured continuation keeps every
+`set`, and one installed inside it starts each resume from the state it was
+captured with. Native code breaks both:
+
+| Program | Expected | Native |
+|---|---|---|
+| the program above | 55 | 50 |
+| an outer `St` around a multi-shot `choose` (`resume(true) + resume(false)`); branch one sets 1, branch two adds 10; `get` after the `choose` handle | 12, then 11 | 12, then 0 |
+| an `St` handler inside the continuation `flip` captures, resumed twice; each branch reads, sets and reads | 6 | 7 |
+
+The cause: a handler's state is a plain value inside each evidence-vector
+entry (`EVV_STATE_OFF`). `flux_evv_insert` copies every entry into the new
+handle's vector, and `flux_update_state_for_marker` writes into whichever
+vector is current. A write inside a nested handle goes into its copy, and
+`flux_yield_prompt` puts the outer vector back when it returns. A
+delimiting resume (`compose_into_closure`, since KI-225) keeps one captured
+vector and runs every resume under it, so the inner handler's state written
+by one resume is what the next reads.
+
+Probes: `.verify/ki227/05`, `06` and `08`.
+
+**Fixed 2026-11-26** (686c0399). A parameterized handle's entry holds a
+cell for its state (`FLUX_OBJ_CELL`, one scanned field), made by
+`flux_evv_insert`. The entries copied into the evidence of a handle inside
+it share the cell, so `flux_update_state_for_marker` writes the state every
+vector of that handle sees, and `flux_yield_to` and `flux_perform_direct`
+read it there. A delimiting resume keeps, at capture, a copy of the
+evidence whose entries above its handler's have cells of their own holding
+the states then (`evv_copy_inner_states`), and each call runs under a fresh
+copy of that, which the prompt releases. Only resumes whose continuation
+holds a parameterized handler of its own pay for the copies. The
+resumed handler's own entry still shares its cell and takes `s'`, as every
+parameterized resume gives a state. As Koka's `prompt-local-var` does, the
+states inside the continuation are put back before each resume. All three
+programs give the expected answers, and tree_explore gives the suite's 1005
+at height 16. countdown and counter, which `set` a state in a loop, cost
+within the noise (0–4%). `flux handlers` in lldb reads the state through
+the cell (`tools/lldb/flux_lldb.py`). Fixture:
+`effect_handler_state_threads_through_resumes_ki236.flx`.
+
+### KI-237 — On the VM, a non-tail `resume` runs its continuation in a nested loop, so a perform there to an outer handler that captures corrupts the frames — FIXED 2026-11-26
+
+**Severity:** High (wrong values or a crash) · **Area:** VM continuations (`src/vm/function_call.rs`, `execute_resume`, `resume_escaped`) · **Verified:** 2026-11-26 (9469e0c2) · **From:** fixing KI-227
+
+```flux
+effect Choose {
+    choose : () -> Bool
+}
+
+effect Ask {
+    ask : () -> Int
+}
+
+fn body() -> Int with Choose, Ask {
+    let b = perform Choose.choose()
+    let a = perform Ask.ask()
+    if b { a } else { a * 2 }
+}
+
+fn paths() -> Int with Ask {
+    body() handle Choose { choose(resume) -> resume(true) + resume(false) }
+}
+
+fn main() with IO {
+    print(paths() handle Ask { ask(resume) -> resume(10) * 2 })
+}
+```
+
+With deep handlers the first ask's `resume(10)` runs the rest of the first
+branch and the whole `choose` clause. Its second branch asks again, and
+that clause's `resume(10)` runs the rest of the second branch and the
+`choose` clause's addition, `10 + 20 = 30`, which it doubles: `60`. That is
+what the first ask's `resume` gives, so the program prints `120`. The VM
+stops with `E1009 Invalid Operation`. (Native code prints `60`, which is
+[KI-238](#ki-238).)
+
+A non-tail resume (`execute_resume` with a caller) puts the continuation's
+frames where they were captured, over the clause's own frame, which it
+keeps in Rust along with a copy of the stack and the handler stack. It then
+runs the frames in a nested dispatch loop until they return to the
+handler's entry frame. A perform in them to a handler further out that
+captures (on the VM every handler that isn't tail-resumptive, and every
+parameterized one) unwinds frames below that boundary. The loop then stops
+early, takes the wrong value as the resume's result, and leaves the outer
+clause's frame in the slot of the frame it replaced: `Invalid Operation`
+(adding `Uninit`) or `Not A Function` follow. After the loop,
+`handler_stack = caller_handlers` also puts back the state of every handler
+outside the resumed one as it was before the resume, so a `set` on an outer
+handler inside a branch is lost to the next. `resume_escaped` (KI-225) runs
+its frames in the same kind of nested loop.
+
+tree_explore performs `get` and `set` on an outer state handler inside each
+branch of a multi-shot `choose`, and stops this way.
+
+Probes: `.verify/ki227/05`, `07`, `09` and `10`.
+
+**Fixed 2026-11-26** (238558da). Every non-tail resume, and a tail resume
+whose handler is gone, now runs the continuation on top of the frame that
+called it (`resume_on_top`, which KI-225's `resume_escaped` became): a copy
+of the handler goes on the handler stack entered at that frame, marked
+`resume_boundary` and holding the caller's evidence, then the inner
+handlers, the captured evidence, the stack slice and the frames, all
+rebased. There is no nested loop and no copy of the caller's stack, frames
+or handlers. When a frame returns into the caller
+(`leave_resume_boundaries`, from the three return opcodes), the copy comes
+off and its evidence goes back, as `OpEndHandle` does; the value is what
+`resume` gives. A capture to a handler further out walks the resumed
+frames, the caller's and those below like any others, and takes the copy
+along in `inner_handlers`. The outer handlers' state is no longer put back,
+so a `set` in one branch is seen by the next. The example prints `120`;
+`.verify/ki227/05` gives `12` and `1211`, `10` gives `11` and `12` gives
+`7` and `107`.
+
+The debugger had kept the frames a resume covered in resume notes; there
+are none now. A suspension whose continuation runs above it is marked
+covered and not shown below its arm, and still counts for depth, so
+stepping over `resume` runs the continuation. The VM debug transcripts are
+unchanged.
+
+Fixture: `effect_resume_then_outer_perform_ki237.flx`, which holds the cases
+native code also gets right: with `+ 1` in the `Ask` clause (32), the state
+in the branches (12), an escaping resume reading and setting outer state
+(7), and tree_explore at height 3 (923).
+
+### KI-227 — On the VM, a continuation resumed twice loses a handler installed inside it — FIXED 2026-11-26
+
+**Severity:** High (an "unhandled effect" stop where native code is right) · **Area:** VM continuations, multi-shot resume · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's triples)
+
+```flux
+effect Flip {
+    flip : () -> Bool
+}
+
+effect Fail {
+    fail : () -> Int
+}
+
+fn pick() -> Int with Flip, Fail {
+    if perform Flip.flip() { 1 } else { perform Fail.fail() }
+}
+
+fn main() with IO {
+    print((pick() handle Fail { fail(resume) -> 1 }) handle Flip { flip(resume) -> resume(true) + resume(false) })
+}
+```
+
+Native code prints `2`: the first resume gives `1`, and the second performs
+`Fail`, whose handler gives `1`. The VM stops with `error[E1009]: unhandled
+effect: Fail (no matching handle block)`. The `Fail` handler is installed
+inside the continuation that `flip` captures, so resuming it should put
+`Fail` back.
+
+The cause: `OpPerform` finds a handler through `context.evidence`, and a
+resume puts the continuation's inner handlers back on `handler_stack` but
+not their evidence. The first resume's inner `handle Fail` ends inside it
+and resets the evidence to what it was before `Fail`, and the non-tail
+resume restores the caller's frames and handlers but not its evidence. The
+evidence at the perform is in `Continuation.evidence` (since KI-225), unused
+on this path.
+
+A related failure, a continuation resumed twice that then performs an
+operation of a stateful handler around the multi-shot one, has another
+cause: [KI-237](#ki-237). Native code is not right there either; see
+[KI-236](#ki-236).
+
+**Fixed 2026-11-26** (876a764e). `execute_resume` installs the evidence the
+continuation was captured with before its frames run, and a non-tail resume
+puts the caller's evidence back after them, as `resume_escaped` does. A
+fiber's continuation carries none and leaves the evidence alone. The
+handlers installed inside the continuation, and their state, come from its
+own copy each time, so each resume also starts from the state an inner
+parameterized handler had at capture (`.verify/ki227/06` gives 6 on the
+VM). effect-handlers-bench's triples now runs on the VM. Fixture:
+`effect_multishot_restores_inner_handlers_ki227.flx`.
+
+### KI-234 — A recursive tail call that passes on a closure call's result is not a jump, so a loop pulling a stream of closures overflows the stack — FIXED 2026-11-26
+
+**Severity:** Medium (a crash on a long stream; no workaround survives `-O`) · **Area:** Aether, borrow inference (`src/aether/borrow_infer.rs`), both backends · **Verified:** 2026-11-26 (b2f0f766, and `main` at 64005292) · **From:** writing the generator benchmark
+
+```flux
+import Flow.Env as Env
+import Flow.Array as Array
+
+type Gen = Empty | Thunk(Int, () -> Gen)
+
+fn gen(i: Int) -> Gen {
+    if i == 0 { Empty } else { Thunk(i, \() -> gen(i - 1)) }
+}
+
+fn sum(a: Int, g: Gen) -> Int {
+    match g {
+        Empty -> a,
+        Thunk(v, f) -> sum_next(v + a, f),
+    }
+}
+
+fn sum_next(a: Int, f: () -> Gen) -> Int {
+    let g = f()
+    sum(a, g)
+}
+
+fn main() with IO {
+    let n = match Array.get(Env.args(), 1) { Some(s) -> parse_int(s), None -> 1000000 }
+    print(sum(0, gen(n)))
+}
+```
+
+Every call in the loop is a tail call, so it should run in constant stack
+and print `n(n+1)/2`. Built with `--native -O --emit-binary`:
+
+| n | VM | Native |
+|---:|:---|:---|
+| 100,000 | prints `5000050000` | prints `5000050000`, 13 MB peak RSS |
+| 1,000,000 | `E1009 stack overflow` | prints `500000500000`, 116 MB |
+| 2,000,000 | `E1009 stack overflow` | 138 (SIGBUS), 162 MB |
+
+Writing the arm as `Thunk(v, f) -> sum(v + a, f())`, with no `sum_next`,
+gives the same crash natively at 2,000,000.
+
+`--dump-aether` shows the cause. `sum`'s `g` is inferred borrowed, so
+the call `sum(a, g)` lends the closure's result, and a `drop` follows the
+call (`aether_call[owned, borrowed] sum(…)`, then `drop`). With the drop
+after it, the call isn't a jump, and each turn keeps a frame and its
+stream cell. KI-128's rule makes a parameter owned when a recursive tail
+call passes it a fresh value (`TailCaller`). But `makes_fresh_value`
+counts a call as fresh only when its callee resolves to a Flux function.
+A closure resolves to `BorrowCallee::Unknown`, so its result doesn't
+count.
+
+Calling the closure through `fn force(f: () -> Gen) -> Gen { f() }` makes
+`g` owned and the loop constant-stack, but only without `-O`. With `-O`,
+`force` is inlined back into a closure call. effect-handlers-bench's
+generator sums its stream this way. With `force` and no `-O`, it runs at
+the suite's height of 25 natively in 2 MB.
+
+**Fixed 2026-11-26** (b125141e). `makes_fresh_value` now counts a call by
+the rule RC insertion already plans it by (`calls_flux`, `insert.rs`), so
+what a closure returns is fresh. A closure's body is Flux, and it returns
+an owned value even when it ends in a runtime call, so the question above is
+settled. `g` is now owned, the cell is given away, and the call is a jump.
+Natively, both loops run at 2,000,000 in constant memory, with and without
+`-O`. The generator above runs at height 25 in 2 MB.
+
+On the VM, the two-function loop still overflows. That is
+[KI-235](#ki-235): the VM keeps a frame for a tail call to another function
+that releases a value first. The one-function loop runs.
+
+Tests: `a_recursive_tail_call_passing_a_closure_calls_result_makes_the_parameter_owned_ki234`
+(`src/aether/borrow_infer.rs`), the fixture
+`tail_call_passes_a_closure_calls_result_ki234.flx`, and the debug-heap test
+`a_stream_pulled_by_a_tail_call_frees_each_cell_once_ki234`, which checks
+that each cell is freed once.
+
+### KI-225 — A `resume` called after its clause has returned runs without the handler — FIXED 2026-11-26
+
+**Severity:** High (an "unhandled effect" stop where Koka and OCaml run on) · **Area:** effect handlers, both backends · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's generator, Koka's mstate)
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+type Step = Done(Int) | More(() -> Step)
+
+fn twice() -> Step with Ask {
+    let a = perform Ask.ask()
+    let b = perform Ask.ask()
+    Done(a + b)
+}
+
+fn run(s: Step, n: Int) -> Int {
+    match s {
+        Done(v) -> v,
+        More(k) -> next(k, n),
+    }
+}
+
+fn next(k: () -> Step, n: Int) -> Int {
+    let s = k()
+    run(s, n + 1)
+}
+
+fn main() with IO {
+    let first = twice() handle Ask { ask(resume) -> More(\() -> resume(1)) }
+    print(run(first, 0))
+}
+```
+
+The clause keeps `resume` in a closure and returns. When `run` calls the
+closure, the continuation performs `Ask` again and finds no handler. The VM
+stops with `error[E1009]: unhandled effect: Ask`, and native code with
+`flux_yield_to: unhandled effect`. With deep handlers, as in Koka and OCaml 5,
+resuming puts the handler back around the continuation, and the program
+prints `2`.
+
+It blocks two common forms:
+- generators that hand out the rest of a traversal as a thunk;
+- state-passing handlers whose clauses return `\s -> …` that resumes later, as in Koka's `mstate`.
+
+Proposal 0199 calls `resume` an ordinary function that can be captured in a
+closure, but nothing says what handler a later call runs under.
+
+**Not yet known:** whether this is meant, and so needs a diagnostic, or the
+continuation should carry its handler.
+
+**Fixed 2026-11-26** (12c48493 native, bd46f299 VM), as deep handlers
+behave: a resume called after its clause has returned puts its handler back
+around the continuation. A perform there runs the clause again, and what the
+clause gives is what `resume` returns. Proposal 0199 allows an escaping
+resume for a multi-shot operation, so the question above is settled that
+way.
+
+- **Native:** a delimiting resume closure keeps the evidence it was captured
+  under and runs under it. Freeing that closure exposed a second bug: the
+  stackless drop freed an evidence vector it reached as a child as a leaf,
+  since its `scan_fsize` is 0, and kept its handlers and parent alive. It now
+  uses the evidence's own scanner, as `flux_drop` does (`runtime/c/rc.c`).
+- **VM:** a continuation keeps the handler that caught its perform and the
+  evidence in place there, and puts them back when that handler is gone
+  (`resume_escaped`, `src/vm/function_call.rs`). The VM also restored a
+  continuation's frames at their old depth. From a deeper caller it overwrote
+  the caller's frames, and from a shallower one it left a gap, so an escaping
+  resume failed even when its continuation performed nothing more. The frames
+  now go on top of the caller, with every position they hold moved.
+
+Fixture: `effect_escaping_resume_ki225.flx`, the example above, a resume
+three calls deeper than its `handle`, effect-handlers-bench's generator at
+height 3, Koka's mstate shape, and a parameterized handler given a new state
+by an escaped resume.
+
+### KI-226 — A handler clause can't perform an effect, even one the enclosing function declares — FIXED 2026-11-26
+
+**Severity:** Medium (rejected with E400; some programs have no workaround) · **Area:** type inference, effect rows of handler clauses · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's parsing_dollars and handler_sieve)
+
+```flux
+effect Read {
+    read : () -> Int
+}
+
+effect Stop {
+    stop : () -> Int
+}
+
+fn reads() -> Int with Read {
+    perform Read.read()
+}
+
+fn stopping() -> Int with Stop {
+    reads() handle Read { read(resume) -> perform Stop.stop() }
+}
+
+fn main() with IO {
+    print(stopping() handle Stop { stop(resume) -> 7 })
+}
+```
+
+Both backends reject it: `error[E400]: Missing Ambient Effect`, "Performing
+`stop` requires effect `Stop` in this function signature", at the `perform`
+in the clause, though `stopping` declares `with Stop`. Calling a function
+that performs it is rejected the same way. So is a clause that performs the
+operation it handles, to reach an outer handler of the same effect. That is
+how effect-handlers-bench's handler_sieve forwards a test to the handler of
+the previous prime.
+
+A clause body looks checked against the empty effect row, as a lambda's is
+([KI-029](#ki-029)). Not confirmed in the code. A clause that only resumes
+can sometimes be rewritten so the handled code performs instead. A
+forwarding clause can't.
+
+**Fixed 2026-11-26 (0cdd438f).** The compiler built each clause as a
+function with no effects (`compile_handle`, `src/compiler/expression.rs`),
+so its effect check found nothing available. A clause now gets the
+`ambient` row: the enclosing function's effects and those of the handles
+around it in the same function. Type inference no longer treats a clause's
+own effect as handled inside it (`infer_handle_arm_body`), since a clause
+runs outside its own handler. A clause that performs its own effect, as
+handler_sieve's forwarding does, was still rejected, with E400 "Clause
+Performs Its Own Effect": the runtimes ran a clause under its own handler,
+[KI-233](#ki-233), since fixed for a perform written in the clause. Fixtures: `effect_clause_performs_ki226.flx`, and
+`effect_clause_own_effect_unprovided_ki226.flx` and
+`effect_clause_undeclared_effect_ki226.flx`, which must stay errors.
+
+### KI-231 — Natively, nested non-tail resumes take time that grows with the square of their depth — FIXED 2026-11-25
+
+**Severity:** Medium (correct output; natively slower than the VM from a depth of about 1,000) · **Area:** native effects runtime, continuations · **Verified:** 2026-11-25 (84ea6551, and `main` at 64005292) · **From:** sizing the resume_nontail benchmark
+
+`benchmarks/flux/resume_nontail.flx` performs `operator(i)` for `i` from
+`n` down to 1. The clause resumes, then works on the result
+(`combine(x, resume(()))`), so the resumes nest `n` deep. That runs 1000
+times. Built with `--native -O --emit-binary`:
+
+| n | Native | VM |
+|---:|---:|---:|
+| 250 | 0.21 s | 0.63 s |
+| 500 | 0.78 s | 1.15 s |
+| 1,000 | 2.97 s | 2.16 s |
+| 2,000 | 12.9 s | 5.68 s |
+| 10,000 | 342 s | – |
+
+Natively, each doubling of `n` takes four times as long; on the VM, twice.
+`resume_nontail_direct.flx`, the same recursion without a handler, takes
+0.09 s natively at 10,000. Every result is right (860 at 10,000, as
+effect-handlers-bench gives). A resume that has to return seems to cost time
+in proportion to the resumes already pending, perhaps by copying or walking
+the continuation chain each time. Not confirmed in the code.
+
+The benchmark runs at 700 rather than the suite's 10,000.
+
+**Fixed 2026-11-25 (cef10ef0)**, by the change for [KI-232](#ki-232): a call
+to a function that may yield, whose result is returned, is now a tail call.
+resume_nontail's `loop` calls itself after its perform, the shape KI-232
+describes, so each turn left a frame pending across the performs after it.
+The resumes still nest `n` deep, and time is now linear in `n`, so the
+nesting wasn't the cause. Natively the benchmark now takes
+0.06 s at 1,000, 0.12 s at 2,000 and 0.59 s at 10,000, and still gives 860
+at 10,000.
+
+### KI-224 — Natively, a parameterized handler gives a wrong value once its body has performed more than 8 times — FIXED 2026-11-25
+
+**Severity:** High (a wrong answer, silently) · **Area:** native effects runtime, yield continuations (`runtime/c/`, `flux_yield_extend`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's countdown and iterator)
+
+```flux
+effect Counter {
+    next : () -> Int
+}
+
+fn count(i: Int) -> Int with Counter {
+    let x = perform Counter.next()
+    if i == 0 { x } else { count(i - 1) }
+}
+
+fn run(n: Int) -> Int {
+    count(n) handle Counter(0) { next(resume, s) -> resume(s, s + 1) }
+}
+
+fn main() with IO {
+    print(run(7))
+    print(run(8))
+}
+```
+
+The VM prints `7` and `8`. Natively, with or without `-O`, it prints `7`
+and `<unknown obj=0xf5>`, a closure (printed as in [KI-182](#ki-182)):
+`run(7)` performs 8 times, `run(8)` 9 times. Every count past 8 gives a
+closure. A handler that sums into its state instead, as in
+
+```flux
+summed(n) handle Emit(0) {
+    emit(resume, e, s) -> resume((), s + e),
+    total(resume, s) -> resume(s, s)
+}
+```
+
+over `range(0, 1000000)`, prints `28` natively, the sum of the first 8
+values, where the VM prints `500000500000`.
+
+The same loops through a handler without state are right natively. 8 is
+where native yield continuations start to be composed
+(`tests/parity/effect_yield_conts_overflow.flx`: "compresses at 8 frames"),
+so that path likely loses the handler's state. Not confirmed in the code.
+
+**Fixed 2026-11-25.** Past 8 pending frames, `flux_yield_extend` folds them
+into one closure and keeps going. The fold was built by the same code as the
+`resume` a clause gets, which takes the handler's state as a second argument
+when there is one. The fold is called with one value, like every other
+frame, so it was only partly applied and handed back a closure where the
+frames' value belonged; the summing handler's 28 came from the same fold.
+The fold now always takes one argument (`runtime/c/effects.c`,
+`compose_into_closure`). Fixture:
+`effect_parameterized_handler_many_performs_ki224.flx`.
+
+### KI-223 — Natively, the value a clause resumes with leaks when the `perform` runs in a function the handled expression calls — FIXED 2026-11-25
+
+**Severity:** Medium (a leak each time the clause resumes) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-25 (4c6aaa11), `--native --leak-check` · **From:** the KI-186 fixture's `llvm_heap` way
+
+```flux
+effect Ask { ask : () -> String }
+
+fn callee() -> String with Ask {
+    perform Ask.ask() + "!"
+}
+
+fn main() with IO {
+    print(callee() handle Ask { ask(resume) -> resume("a" + "1") })
+}
+```
+
+```
+$ flux resumed.flx --native --leak-check
+"a1!"
+leak: 1 block still live at exit
+  a String (16 bytes) allocated at <handler Ask.ask> (resumed.flx:8:55)
+```
+
+The leaked block is `"a1"`, the value the clause gives to `resume`. Binding
+the `perform` by a `let` first leaks the same. With the `perform` in the
+handled expression itself, `(perform Ask.ask() + "!") handle Ask { … }`,
+nothing leaks unless the clause resumes twice. The VM prints the same.
+
+The runtime hands the continuation the value `resume` was given, with its
+reference, so the `perform`'s result is owned. Drop insertion doesn't count it
+as a fresh value (`fresh_result`), so `callee`'s plan reads it in the `+` and
+never releases it. A `perform` in the handled expression is usually rewritten
+to a direct call of the clause, whose result does count as fresh; a clause
+that resumes twice keeps it a real `perform`.
+
+**Fixed 2026-11-25.** Drop insertion counts a `perform`'s result as a value
+of its own (`fresh_result` in `src/aether/insert.rs`), so a function
+releases it after its last use. The prelude's `read_lines` now releases
+the file's contents that way too, which it never did. Tests:
+`a_perform_result_is_released_after_its_last_read` in
+`src/aether/insert.rs`, and
+`tests/parity/effect_resumed_value_is_released_ki223.flx`.
+
+
+### KI-222 — Natively, a counted value that a handler clause reads leaks when nothing reads it after the `handle` — FIXED 2026-11-25
+
+**Severity:** Medium (a leak each time the `handle` runs) · **Area:** Aether, drop insertion around `handle` (`src/aether/insert.rs`) · **Verified:** 2026-11-25 (4bd931e0), `--native --leak-check` · **From:** the KI-039 plan's P2.6 fixtures
+
+```flux
+effect Ask {
+    ask : () -> String
+}
+
+fn asked(s: String) -> String {
+    (perform Ask.ask() + "!") handle Ask { ask(resume) -> resume(s) }
+}
+
+fn main() with IO {
+    print(asked("a" + "b"))
+}
+```
+
+```
+$ flux asked.flx --native --leak-check
+"ab!"
+leak: 1 block still live at exit
+  a String (16 bytes) allocated at main (asked.flx:10:17)
+```
+
+The leaked block is `s`, which only the clause reads. A `let` that only the
+clause reads leaks the same way. When the function reads the value again
+after the `handle`, as in `let k = s + "b"`, then the `handle`, then `r + k`,
+nothing leaks.
+
+**Partly fixed 2026-11-25 (4bd931e0).** The `handle`'s own value leaked too,
+whenever it was counted, as in `(perform Ask.ask() + "!") handle Ask { … }`
+returned or bound by a `let`. Drop insertion held it in a temporary and
+copied it before releasing what the body read, although the runtime hands it
+back with the reference the body or a clause made. Now the body and the
+clauses are planned as owned, and a `handle` counts as a fresh value
+(`fresh_result`). Fixture: `effect_handle_value_is_released_ki222.flx`.
+
+**Fixed 2026-11-25**, with [KI-186](#ki-186). The clause's copy was never
+the leak: the prompt releases the evidence, and with it the clause's
+closure and what it captured. The function's own reference was. Drop
+insertion planned the clause beside the body, so a clause that gave its
+capture to `resume` looked as if it took the function's reference over.
+Now a clause is planned as a lambda is: it copies a capture it gives away,
+and the function releases its reference after the `handle`. Test:
+`tests/parity/effect_clause_only_reads_a_capture_ki222.flx`.
+
+
+### KI-186 — A handler clause that reads a value the handled call takes over stops the compiler with E999 — FIXED 2026-11-25
+
+**Severity:** Medium (valid programs refused, with an internal error) · **Area:** Aether, ownership, effect handlers · **Verified:** 2026-11-25 (e30faeb6) · **From:** 0190 S17c (`cargo xtask fuzz --seed 1 --with effects --gen-only`, case 65 of 200)
+
+```flux
+effect Eff { op : (Int) -> Int }
+
+fn f(s: String) -> String with Eff {
+    let x: Int = perform Eff.op(1);
+    s
+}
+
+fn run(n: Int) -> String {
+    let s: String = ("ab" + to_string(n));
+    f(s) handle Eff { op(resume, p) -> resume(len(s)) }
+}
+
+fn main() with IO {
+    print(run(3));
+}
+```
+
+On every way this stops with `error[E999]: Aether Verification Failed`: "the
+ownership plan for `run` is unsound … binder … is read after it was released"
+(`UsedAfterRelease`, after `lower_core_to_aether_program`). The same `let` in
+`main` does it too.
+
+It needs both: the handled call takes `s` over (here `f` returns it), and the
+clause reads `s`. With `f` only reading `s` (`(x + len(s))`), or with `s` a
+parameter of `run` rather than a `let`, it prints. A lambda that captures `s`
+in the same place (`f(s, \(n: Int) -> (n + len(s)))`) also works. So the
+plan releases `s` at the call, and doesn't count the clause, which reads it
+later, as a use.
+
+The verifier refuses the plan, so nothing runs wrong.
+
+The first full-generator hunt (`cargo xtask fuzz --seed 2 --with
+classes,values,effects,async,modules`, 2026-11-11) hit it in 5 programs of
+200 (cases 70, 145, 159, 169 and 182), all in a handled `let` in `main`. There
+the call doesn't return the value: putting it in a constructor in the call's
+arguments is enough to take it over. Case 70 reduced to:
+
+```flux
+effect Eff { op : None -> String }
+
+fn f(a: Either<String, String>) -> String with Eff { "" }
+fn g() -> String { "" }
+
+fn main() with IO {
+    let s: String = g();
+    let v: String = f(Left(s)) handle Eff { op(resume, p) -> resume(s) };
+}
+```
+
+`Right(s)`, a user constructor `C(s, None)`, and a list `["", s, s]` passed
+through `map` do the same.
+
+Since the KI-039 plan's `explicit_boxing` step an `Int` does it too, where it
+used to print: a `let` bound to a call's `Int` result is a counted word, as a
+`String` is. With `s: Int = seed(n)` and the clause `resume(s + p)`, 116786cb
+prints `21`; e30faeb6 stops with E999 on both backends. `cargo xtask fuzz --seed 2 --with classes,values,effects` hit
+it in case 0 of 50.
+
+The cause is the order Aether gives a `handle`. Both backends make each
+clause a closure when the handle is installed, before the body runs
+(`lower_handler_clause_aether` in `src/lir/lower.rs`, `HandleScope` in
+`src/core/to_ir/fn_ctx.rs`), and making it retains what the clause captures.
+Drop insertion (`src/aether/insert.rs`) instead plans a clause beside the
+body, as another branch, and doesn't lend it its captures, so a clause that
+gives one away (`resume(s)`) gives away the outer reference. The verifier
+(`check_reads_after_release` in `src/aether/verify.rs`) reads the captures
+after the body, and that is the E999.
+
+**Fixed 2026-11-25.** Drop insertion plans each clause as a lambda: its
+captures are lent, so one it gives away is copied, and the function keeps
+its own reference, which it releases after the `handle`
+(`src/aether/insert.rs`). The verifier reads a clause's captures where the
+handle is installed, after its initial state and before its body, and
+rejects a clause that gives a capture away without a copy
+(`ClauseConsumesCapture`, `src/aether/verify.rs`). Tests:
+`a_clause_copies_a_capture_it_gives_away` and
+`a_capture_the_body_takes_over_is_read_at_install` in
+`src/aether/insert.rs`, three `handle` tests in `src/aether/verify.rs`, and
+`tests/parity/effect_clause_reads_a_value_the_call_takes_ki186.flx`. Fuzz
+seed 1 case 26 and seed 2 case 0 now compile and agree on all six ways.
+
+
+### KI-220 — A counted value read by a handler's initial state is released too early — FIXED 2026-11-24
+
+**Severity:** Medium (the compiler stops with E999) · **Area:** Aether Dup/Drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-24 (72574a16) · **From:** the KI-039 plan's `explicit_boxing` step, where a native debug-heap test hit it once Int parameters became counted
+
+```flux
+effect Counter {
+    next : () -> Int
+}
+
+fn count_twice() -> Int with Counter {
+    let a = perform Counter.next()
+    a + perform Counter.next()
+}
+
+fn words(s: String) {
+    [s, s]
+}
+
+fn attempt(s: String) -> Int {
+    count_twice() handle Counter(words(s)) {
+        next(resume, state) -> resume(len(state), [s | state])
+    }
+}
+
+fn main() with IO {
+    print(attempt("a"))
+}
+```
+
+Both backends stop with `E999 Aether Verification Failed`: `s` is read after
+it was released. Aether plans the expression that gives a `handle` its
+initial state (`Counter(words(s))`) as if nothing ran after it, and leaves
+what it reads out of the variables the `handle` needs. So `s` is not kept
+for that read: here the clause consumes `s` first, and when the clause does
+not use `s`, Aether drops `s` before the `handle` instead. Only a counted
+value shows it: an Int or Bool read there was never counted.
+
+**Fixed 2026-11-24.** Dup/Drop insertion plans the state expression after
+the body and the clauses, with their joined environment as what is live
+after it, as it plans a `let`'s right-hand side after the body
+(`src/aether/insert.rs`). Test:
+`tests/parity/effect_handle_state_reads_a_counted_value_ki220.flx`, which
+reads the String in a list literal: a state given by a function call shows
+KI-221 on the VM.
+
+
+### KI-219 — The C runtime's Int arithmetic overflows a signed `int64_t`, which C leaves undefined — FIXED 2026-11-23
+
+**Severity:** Low (no Flux program is known to reach it today; every operation can at the KI-039 flip) · **Area:** C runtime arithmetic (`runtime/c/flux_rt.c`) · **Verified:** 2026-11-23 (cf3f863c) · **From:** the KI-039 plan's arithmetic audit
+
+`flux_rt_add`, `flux_rt_sub`, `flux_rt_mul`, `flux_rt_div`, `flux_rt_mod`,
+`flux_rt_neg`, their `_loc` forms, `flux_safe_div`, `flux_safe_mod` and
+`flux_abs` compute on the untagged `int64_t` with C's signed operators. A
+result that leaves `int64_t` is undefined behaviour, and so is
+`INT64_MIN / -1`, which also traps on x86-64. Int wraps on every backend
+(`src/shared/int_arith.rs`), so these must wrap too.
+
+While native Ints are 63-bit, only `flux_rt_mul` can overflow: two 63-bit
+operands always add, subtract, negate and divide within 64 bits. The KI-039
+flip lets an operand be a full 64-bit value, and then every operation can.
+Calling the runtime directly shows it. `runtime/c/tests/int_arith_test.c`
+against the runtime built with UndefinedBehaviorSanitizer stops at:
+
+```text
+runtime/c/flux_rt.c:2074:43: runtime error: signed integer overflow:
+3037000500 * 3037000500 cannot be represented in type 'int64_t'
+```
+
+No Flux program tried reaches these functions for Ints: Int-typed code uses
+inline LLVM arithmetic, and code constrained by `Num` calls `Num<Int>`'s
+typed methods.
+
+**Fixed 2026-11-23.** The runtime computes Int results with the wrapping
+helpers `flux_int_add`, `flux_int_sub`, `flux_int_mul`, `flux_int_neg`,
+`flux_int_abs`, `flux_int_div` and `flux_int_rem` (`runtime/c/flux_rt.h`).
+They work in `uint64_t`, and a divisor of `-1` gives the negation or `0`
+without dividing, as `src/shared/int_arith.rs` does. Each function listed
+above uses them (`runtime/c/flux_rt.c`). Tests: the cases in
+`runtime/c/tests/int_arith_test.c`, run as
+`c_runtime_tests::int_arith_ki219::<case>::{plain,sanitize}`. Division of
+`INT64_MIN` by `-1` cannot be built until an Int can be a full 64-bit value.
+
+
+### KI-125 — `make -C runtime/c test` does not build — FIXED 2026-11-23
+
+**Severity:** Low · **Area:** native runtime, tests · **Verified:** 2026-10-21 · **From:** [0189](proposals/0189_aether_owned_moves.md) F3-0
+
+`runtime/c/smoke_test.c` still uses the NaN-boxing API that e6efaa38 replaced
+with pointer tagging (`flux_is_nanbox`, `flux_nanbox_tag`, `FLUX_TAG_*`,
+`FLUX_PAYLOAD_MASK`), so it no longer compiles. Past that, it would not link
+either: `flux_rt.c` now calls the Rust side (the async, replay and backtrace
+entry points), `tape.c`, and `flux_call_closure_c`, which codegen emits, and
+none of these are in `libflux_rt_nomain.a`. CI does not run it. The C
+runtime is tested through Flux programs instead: `tests/native_llvm`, the
+debug heap, and the parity ways.
+
+**Fixed 2026-11-23.** `tests/native_llvm/c_runtime_tests.rs` builds the
+smoke test with `build_c_program` (`src/llvm/pipeline.rs`), which compiles
+it with the runtime's own flags and links it as a native Flux program is
+linked, the Rust staticlib included. The runtime's `main` calls the test's
+`flux_main`, and the test supplies the `flux_call_closure_c` that codegen
+would. `smoke_test.c` uses the pointer-tag API, and `make test` runs the
+cargo test. Later the same day the C tests moved to `runtime/c/tests/` and
+became one cargo test per case (`flux_test.h`); the smoke test's cases run as
+`c_runtime_tests::smoke::<case>::plain`.
+
+
+### KI-218 — Natively, a shift by 64 or more, or by a negative amount, is undefined — FIXED 2026-11-23
+
+**Severity:** High (a wrong value or a crash with `--optimize`) · **Area:** native code for `bit_shl` and `bit_shr` (`src/lir/emit_llvm.rs`) · **Verified:** 2026-11-23 (641d53c0) · **From:** the KI-039 plan's arithmetic audit
+
+```flux
+fn amount(n: Int) -> Int {
+    if n <= 0 { n } else { 1 + amount(n - 1) }
+}
+
+fn main() with IO {
+    print(bit_shl(3, amount(65)))
+    print(bit_shl(2, amount(-1)))
+}
+```
+
+The VM prints `6` and `0`: it takes the amount modulo 64
+(`masked_shift_amount` in `src/vm/core_dispatch.rs`), as do both constant
+folders. Native code emits a bare LLVM `shl` or `ashr` on the raw amount,
+and LLVM makes the result poison when the amount is 64 or more, or negative.
+With `--native --optimize` the second line prints `<unknown obj=0xcd>` and
+the program then exits with an access violation. Without `--optimize` it
+prints the VM's numbers only because x86-64's shift instructions mask the
+amount to 6 bits themselves. The amounts come through a recursive function
+because a literal amount is folded, with the mask, before code generation.
+
+**Fixed 2026-11-23.** Native code ANDs the amount with 63 before `shl` and
+`ashr` (`emit_shift` in `src/lir/emit_llvm.rs`). x86-64 folds the `and`
+into the shift instruction, so it costs nothing. Tests:
+`lowers_bitwise_primops_to_integer_llvm_ops`, which checks that every shift
+by a run-time amount is masked, and
+`tests/parity/arith_int_shift_amount_masked_ki218.flx`.
+
+
+### KI-217 — A module function takes the type of whatever is last bound to its name — FIXED 2026-11-23
+
+**Severity:** High (a value can go uncounted; natively it may be freed early or leak) · **Area:** Core lowering, function signatures (`src/core/lower_ast/mod.rs`) · **Verified:** 2026-11-23 (8af421b5) · **From:** the raw-Int design for KI-039, which needs `IntRep` to mean a certain Int
+
+```flux
+// Twins.flx
+module Twins {
+    public fn with_worker_count(x) { [x, x] }
+}
+
+// main.flx
+import Twins
+import Flow.Async exposing (..)
+
+fn main() with IO {
+    let s = "a" + "b"
+    print(Twins.with_worker_count(s))
+    print(s)
+}
+```
+
+`--dump-core=debug` shows `Twins.with_worker_count` as `λx:Int.
+MakeList(x, x)`: its parameter has the type of `Flow.Async.with_worker_count`,
+which takes an `Int`. The native code for it stores `x` into both list cells
+without counting it again. The runs tried so far still print the right
+output, because the drops happen to balance, but nothing guarantees that.
+
+`bind_fn_params`, `lambda_signature_from_function_name` and
+`full_function_core_type_from_name` look a function's scheme up by its bare
+name in the final type environment, which returns the last binding of that
+name. A module's own scope is closed by then, so a module function can get
+a same-named exposed, prelude or top-level function's scheme. The only guard
+is that the parameter counts match.
+
+**Fixed 2026-11-23.** Inside a module, Core lowering takes a function's
+scheme from the member schemes inference recorded while the module's scope
+was open, keyed by module and name (`function_scheme` in
+`src/core/lower_ast/mod.rs`), and never from the bare name. The compiler
+hands them over from the same inference run as the program it lowers
+(`lowering_public_member_schemes` and `lowering_private_member_schemes` in
+`src/compiler/mod.rs`). `Twins.with_worker_count` keeps a uniform parameter,
+and module functions now get their real parameter types on every path,
+which also removes Dup and Drop that their Int parameters never needed.
+Test: `a_module_function_takes_its_own_scheme_not_a_same_named_one_ki217`.
+
+
+### KI-216 — A generic function called once at `Int` and also passed as a value gets an `Int` parameter — FIXED 2026-11-23
+
+**Severity:** High (natively a value is freed twice, or leaks) · **Area:** Core lowering, specialisation (proposal 0187, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-11-23 (8f5e4d77) · **From:** the raw-Int design for KI-039, which needs `IntRep` to mean a certain Int
+
+```flux
+import Flow.List as List
+
+fn twice(x) { (x, x) }
+
+fn main() with IO {
+    print(twice(1))
+    print(List.map(["a" + "b", "c" + "d"], twice))
+}
+```
+
+The VM prints `(1, 1)` and `[("ab", "ab"), ("cd", "cd")]`. Natively the
+program prints the same and then stops with `error[E1009]: use after free:
+dropping a String that was already freed`.
+
+Specialisation lowers a generic function at the one type its direct calls
+give it. `CallSiteInstantiations` (`src/core/lower_ast/mod.rs`) counts only
+calls whose callee is the function's name, so `twice` passed to `List.map`
+is not seen, and its parameter is lowered as `x:Int`. Aether gives an `Int`
+binder no reference counts, so it stores each String twice without counting
+it again, and both tuple fields release it. `docs/proposals/0187_specialisation.md`
+names the function-as-value case as excluded, but the code does not check it.
+
+**Fixed 2026-11-23.** The call-site collector (`CallSiteInstantiations` in
+`src/core/lower_ast/mod.rs`) walks only the arguments of a call to a user
+function, and a user function named anywhere else counts as a value, which
+leaves it with no single instantiation. `twice` keeps a uniform parameter.
+Tests: `a_function_also_used_as_a_value_is_not_specialised_ki216` and
+`tests/parity/poly_specialised_fn_used_as_value_ki216.flx`.
+
 
 ### KI-206 — Natively, a fiber woken with an error never released its continuation or effect context — FIXED 2026-11-17
 

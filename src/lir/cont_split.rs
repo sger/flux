@@ -18,7 +18,8 @@
 //! - Only runs when `FLUX_YIELD_CHECKS=1` is set in the environment (same
 //!   gate as slice 3a's emission).
 //! - Leaves `Call.yield_cont = None` when the cont block has no successors
-//!   reachable from entry — nothing to continue.
+//!   reachable from entry, or only returns the call's result (a return
+//!   tail, as `promote_tail_calls` finds them) — nothing to continue.
 //! - Synthesized functions are queued again, so the calls copied into them
 //!   are pointed at a continuation too: the one made for the call they copy.
 
@@ -99,7 +100,7 @@ pub fn split_continuations_with_options(mut program: LirProgram, force: bool) ->
                     // Attempt synthesis first so we only burn a synthetic id
                     // when the synthesis actually produces a function.
                     let cont = synthesize_continuation(&program, func_idx, &site, &live).map(
-                        |(mut synthesized, captures, moved, blocks)| {
+                        |(mut synthesized, captures, moved, boxed, blocks)| {
                             let synth_id = program.alloc_synthetic_func_id();
                             site.synth_id = synth_id;
                             synthesized.id = synth_id;
@@ -120,7 +121,7 @@ pub fn split_continuations_with_options(mut program: LirProgram, force: bool) ->
                                 })
                                 .collect();
                             origins.insert(new_idx, Origin { func: key.0, blocks });
-                            YieldCont { func: synth_id, captures, moved }
+                            YieldCont { func: synth_id, captures, moved, boxed }
                         },
                     );
                     made.insert(key, cont.clone());
@@ -181,6 +182,7 @@ fn collect_call_sites(
     suspending_externs: &std::collections::HashSet<String>,
 ) -> Vec<CallSite> {
     let mut sites = Vec::new();
+    let return_tails = crate::lir::return_tail_blocks(func);
     for block in &func.blocks {
         if let LirTerminator::Call {
             dst, cont, kind, suppress_yield_check, yield_cont, held, ..
@@ -190,7 +192,39 @@ fn collect_call_sites(
                 // Already populated (e.g., by a previous pass run) — skip.
                 continue;
             }
-            if !crate::lir::call_kind_is_direct_async_in(kind, async_funcs, suspending_externs) {
+            let may_yield = match kind {
+                // @KI-238: a prompt passes on a yield its body can make,
+                // and only a function a yield can reach has one.
+                crate::lir::CallKind::Prompt => async_funcs.contains(&func.id),
+                _ => {
+                    crate::lir::call_kind_is_direct_async_in(kind, async_funcs, suspending_externs)
+                }
+            };
+            if !may_yield {
+                continue;
+            }
+            // @KI-241: a continuation that only returns the call's result
+            // does nothing: on a yield the frame returns the callee's
+            // sentinel, which is what it would return. Extended anyway, it
+            // was one more pending frame per yield; a clause resuming as its
+            // last act kept one per perform, so a loop of performs walked
+            // all the earlier ones each turn. Only a call into Flux code is
+            // skipped. A perform starts the chain and keeps its continuation,
+            // even an empty one: a clause's `resume` is built from the chain,
+            // and from an empty one there is none. A call to a C function
+            // that suspends keeps its own too. A suspension in Flux code
+            // reached only through skipped calls (a primop's, as
+            // `Flow.Fs.read_file` makes) leaves a fiber no continuation,
+            // which `flux_async_resume1` takes as the value itself.
+            if matches!(
+                kind,
+                crate::lir::CallKind::Direct { .. }
+                    | crate::lir::CallKind::DirectClosure { .. }
+                    | crate::lir::CallKind::Indirect { .. }
+                    | crate::lir::CallKind::Prompt
+            ) && return_tails.contains(cont)
+                && func.blocks.iter().any(|b| b.id == *cont && b.params == [*dst])
+            {
                 continue;
             }
             // We can't allocate the synth id here without &mut program; defer
@@ -207,12 +241,14 @@ fn collect_call_sites(
     sites
 }
 
-/// A synthesized continuation: `(function, live_capture_vars, moved, blocks)`.
-type Synthesized = (LirFunction, Vec<LirVar>, Vec<LirVar>, HashMap<BlockId, BlockId>);
+/// A synthesized continuation: `(function, live_capture_vars, moved, boxed,
+/// blocks)`.
+type Synthesized = (LirFunction, Vec<LirVar>, Vec<LirVar>, Vec<LirVar>, HashMap<BlockId, BlockId>);
 
 /// Synthesize a continuation LirFunction for one call site. Returns
-/// `(function, live_capture_vars, moved, blocks)`, where `moved` are the
-/// frame's own references among the captures and `blocks` maps each copied
+/// `(function, live_capture_vars, moved, boxed, blocks)`, where `moved` are
+/// the frame's own references among the captures, `boxed` the raw words among
+/// them, and `blocks` maps each copied
 /// block's new id to its id in the parent, or `None` if the cont subgraph is
 /// trivial enough that no synthesis is required.
 fn synthesize_continuation(
@@ -258,6 +294,28 @@ fn synthesize_continuation(
     let capture_vars: Vec<LirVar> =
         live_capture_set.iter().copied().filter(|v| *v != site.dst).collect();
 
+    // A closure holds uniform words, so a raw word reaches it boxed, under a
+    // capture of its own. The entry unboxes it into the word the copied
+    // blocks read; the closure keeps the box, so every resume reads it.
+    let raw = crate::lir::verify::raw_words(parent);
+    let boxed: Vec<LirVar> = capture_vars.iter().copied().filter(|v| raw.contains(v)).collect();
+    let mut next_var = parent.next_var;
+    let mut unboxes = Vec::new();
+    let closure_vars: Vec<LirVar> = capture_vars
+        .iter()
+        .map(|&var| {
+            if !boxed.contains(&var) {
+                return var;
+            }
+            let slot = LirVar(next_var);
+            next_var += 1;
+            unboxes.push(LirInstr::UnboxInt { dst: var, val: slot, release: false });
+            slot
+        })
+        .collect();
+    let counted: Vec<LirVar> =
+        capture_vars.iter().copied().filter(|v| !boxed.contains(v)).collect();
+
     // The native emitter relies on the invariant `blocks[i].id == BlockId(i)`
     // — its per-function reachability walk indexes `blocks` by `BlockId.0`.
     // The reachable slice from the parent has sparse/non-zero ids (cont may
@@ -282,8 +340,9 @@ fn synthesize_continuation(
     // the remapped cont. The copied blocks follow the parent's plan for one
     // run, which releases them, and a multi-shot handler runs them once per
     // resume (0189 V4, audit M4). The closure keeps its own references.
-    let (moved, copies) = frame_references(site.held.as_ref(), &capture_vars);
-    let entry_instrs: Vec<LirInstr> = copies.into_iter().map(|val| LirInstr::Dup { val }).collect();
+    let (moved, copies) = frame_references(site.held.as_ref(), &counted);
+    let entry_instrs: Vec<LirInstr> =
+        unboxes.into_iter().chain(copies.into_iter().map(|val| LirInstr::Dup { val })).collect();
     let entry_block = LirBlock {
         locs: Vec::new(),
         term_loc: Default::default(),
@@ -306,8 +365,7 @@ fn synthesize_continuation(
 
     // `next_var` must stay above every LirVar used inside the slice so that
     // the synthesized function can allocate fresh vars if a later pass needs
-    // to. The safest upper bound is the parent's own next_var.
-    let next_var = parent.next_var;
+    // to: the parent's own next_var, past the box slots taken above.
 
     let qualified_name = format!("{}$cont${}", parent.qualified_name, site.block_id.0);
     // To a debugger this is still the parent, resumed after the call.
@@ -333,6 +391,7 @@ fn synthesize_continuation(
             inline_sites: debug.inline_sites.clone(),
         }
     });
+    let raw_ints = carried_raw_ints(parent, &synth_blocks, &closure_vars, site.dst);
     let synthesized = LirFunction {
         debug,
         name: qualified_name.clone(),
@@ -342,8 +401,9 @@ fn synthesize_continuation(
         params: vec![site.dst],
         blocks: synth_blocks,
         next_var,
-        capture_vars: capture_vars.clone(),
+        capture_vars: closure_vars,
         param_reps: vec![FluxRep::TaggedRep; 1],
+        raw_ints,
         result_rep: parent.result_rep,
     };
 
@@ -358,7 +418,7 @@ fn synthesize_continuation(
         .filter(|(old, _)| *old != BlockId(u32::MAX))
         .map(|(old, new)| (new, old))
         .collect();
-    Some((synthesized, capture_vars, moved, blocks))
+    Some((synthesized, capture_vars, moved, boxed, blocks))
 }
 
 /// The frame's own references among `captures`, once per reference, and
@@ -451,6 +511,35 @@ fn terminator_successors(term: &LirTerminator) -> Vec<BlockId> {
     }
 }
 
+/// The parent's raw Ints that the continuation's copied blocks define
+/// themselves: a block parameter, an instruction's result or a call's. The
+/// resume value and the captures reach the continuation through the closure,
+/// as uniform words, so they are left out.
+fn carried_raw_ints(
+    parent: &LirFunction,
+    blocks: &[LirBlock],
+    captures: &[LirVar],
+    resume: LirVar,
+) -> std::collections::HashSet<LirVar> {
+    if parent.raw_ints.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    let mut defined: std::collections::HashSet<LirVar> = std::collections::HashSet::new();
+    for block in blocks {
+        defined.extend(block.params.iter().copied());
+        defined.extend(block.instrs.iter().filter_map(liveness::instr_def));
+        if let LirTerminator::Call { dst, .. } = &block.terminator {
+            defined.insert(*dst);
+        }
+    }
+    parent
+        .raw_ints
+        .iter()
+        .copied()
+        .filter(|var| defined.contains(var) && *var != resume && !captures.contains(var))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +557,7 @@ mod tests {
             next_var: 0,
             capture_vars: Vec::new(),
             param_reps: Vec::new(),
+            raw_ints: std::collections::HashSet::new(),
             result_rep: FluxRep::TaggedRep,
         }
     }
@@ -521,7 +611,7 @@ mod tests {
             synth_id: LirFuncId(100),
             held: None,
         };
-        let (synth, captures, _, _) = synthesize_continuation(&program, 0, &site, &live)
+        let (synth, captures, _, _, _) = synthesize_continuation(&program, 0, &site, &live)
             .expect("synthesize should produce a function");
 
         // Capture set excludes dst (dst reaches the synth fn via its resume
@@ -614,7 +704,7 @@ mod tests {
             synth_id: LirFuncId(100),
             held: None,
         };
-        let (synth, captures, moved, _) =
+        let (synth, captures, moved, _, _) =
             synthesize_continuation(&program, 0, &site, &live).unwrap();
         // Lowering said nothing about what the frame holds: it keeps it all.
         assert!(moved.is_empty());
@@ -632,6 +722,136 @@ mod tests {
             matches!(entry.instrs.as_slice(), [LirInstr::Dup { val }] if *val == v_arg),
             "{:?}",
             entry.instrs
+        );
+    }
+
+    /// A raw Int the continuation's own blocks define stays raw there, and so
+    /// does a captured one, which its entry unboxes. The resume value reaches
+    /// it through the closure as a uniform word, so it is not carried.
+    #[test]
+    fn a_continuation_keeps_the_raw_ints_its_blocks_define() {
+        let mut program = LirProgram::new();
+        let mut f = empty_function(0, "f");
+        let [v_func, v_arg, v_dst, v_raw] = [0, 1, 2, 3].map(LirVar);
+        f.params = vec![v_func, v_arg];
+        let call = |dst, cont| LirTerminator::Call {
+            dst,
+            func: v_func,
+            args: Vec::new(),
+            cont: BlockId(cont),
+            kind: CallKind::Indirect { async_capable: false },
+            suppress_yield_check: false,
+            yield_cont: None,
+            held: None,
+        };
+        // A call's continuation block takes its result as its parameter.
+        for (id, params, instrs, terminator) in [
+            (0, Vec::new(), Vec::new(), call(v_dst, 1)),
+            (1, vec![v_dst], Vec::new(), call(v_raw, 2)),
+            (
+                2,
+                vec![v_raw],
+                vec![LirInstr::IAdd { dst: LirVar(4), a: v_arg, b: v_raw }],
+                LirTerminator::Return(v_dst),
+            ),
+        ] {
+            f.blocks.push(LirBlock {
+                locs: Vec::new(),
+                term_loc: Default::default(),
+                id: BlockId(id),
+                params,
+                instrs,
+                terminator,
+            });
+        }
+        f.raw_ints = [v_arg, v_dst, v_raw].into_iter().collect();
+        f.next_var = 5;
+        program.push_function(f);
+
+        let live = liveness::compute(&program.functions[0]);
+        let site = CallSite {
+            block_id: BlockId(0),
+            dst: v_dst,
+            cont: BlockId(1),
+            synth_id: LirFuncId(100),
+            held: None,
+        };
+        let (synth, _, _, boxed, _) = synthesize_continuation(&program, 0, &site, &live).unwrap();
+        assert_eq!(boxed, vec![v_arg]);
+        assert_eq!(synth.capture_vars, vec![v_func, LirVar(5)]);
+        assert_eq!(synth.raw_ints, [v_arg, v_raw].into_iter().collect());
+    }
+
+    /// A raw word live across the call reaches the continuation boxed: the
+    /// closure holds the box under a capture of its own, and the entry
+    /// unboxes it into the word the copied blocks read. Nothing counts it.
+    #[test]
+    fn a_raw_capture_is_unboxed_at_the_continuations_entry() {
+        let mut program = LirProgram::new();
+        let mut f = empty_function(0, "f");
+        let [v_func, v_word, v_dst, v_sum] = [0, 1, 2, 3].map(LirVar);
+        f.params = vec![v_func, v_word];
+        f.blocks.push(LirBlock {
+            locs: Vec::new(),
+            term_loc: Default::default(),
+            id: BlockId(0),
+            params: Vec::new(),
+            instrs: Vec::new(),
+            terminator: LirTerminator::Call {
+                dst: v_dst,
+                func: v_func,
+                args: Vec::new(),
+                cont: BlockId(1),
+                kind: CallKind::Indirect { async_capable: true },
+                suppress_yield_check: false,
+                yield_cont: None,
+                held: None,
+            },
+        });
+        f.blocks.push(LirBlock {
+            locs: Vec::new(),
+            term_loc: Default::default(),
+            id: BlockId(1),
+            params: Vec::new(),
+            instrs: vec![
+                LirInstr::IAdd { dst: v_sum, a: v_word, b: v_word },
+                LirInstr::BoxInt { dst: LirVar(4), raw: v_sum },
+            ],
+            terminator: LirTerminator::Return(LirVar(4)),
+        });
+        f.raw_ints = [v_word].into_iter().collect();
+        f.next_var = 5;
+        program.push_function(f);
+
+        let live = liveness::compute(&program.functions[0]);
+        let site = CallSite {
+            block_id: BlockId(0),
+            dst: v_dst,
+            cont: BlockId(1),
+            synth_id: LirFuncId(100),
+            held: None,
+        };
+        let (synth, captures, moved, _, _) =
+            synthesize_continuation(&program, 0, &site, &live).unwrap();
+        // The frame stores the word; the closure's slot is a box of it.
+        assert_eq!(captures, vec![v_word]);
+        assert!(moved.is_empty());
+        let boxed = synth.capture_vars[0];
+        assert!(boxed.0 >= 5, "a fresh capture: {:?}", synth.capture_vars);
+        assert!(synth.next_var > boxed.0);
+        let entry = &synth.blocks[0].instrs;
+        assert!(
+            entry.iter().any(|instr| matches!(
+                instr,
+                LirInstr::UnboxInt { dst, val, release: false } if *dst == v_word && *val == boxed
+            )),
+            "{entry:?}"
+        );
+        assert!(
+            !entry.iter().any(
+                |instr| matches!(instr, LirInstr::Dup { val } if *val == v_word || *val == boxed)
+            ),
+            "{entry:?}"
         );
     }
 
@@ -683,7 +903,7 @@ mod tests {
             synth_id: LirFuncId(100),
             held: Some(HeldAcross { owned: vec![v_own], lent: vec![v_lent], scoped: Vec::new() }),
         };
-        let (synth, captures, moved, _) =
+        let (synth, captures, moved, _, _) =
             synthesize_continuation(&program, 0, &site, &live).unwrap();
 
         assert_eq!(captures, vec![v_own, v_lent, v_tmp]);
@@ -829,5 +1049,73 @@ mod tests {
         });
 
         assert!(collect_call_sites(&f, &HashSet::new(), &HashSet::new()).is_empty());
+    }
+
+    /// `clause(resume) { %1 = call(kind) resume(); bb1(%1): <cont_instrs>; ret %1 }`.
+    fn call_then_return(kind: CallKind, cont_instrs: Vec<LirInstr>) -> LirFunction {
+        let mut f = empty_function(0, "clause");
+        let [v_resume, v_dst] = [0, 1].map(LirVar);
+        f.params = vec![v_resume];
+        for (id, params, instrs, terminator) in [
+            (
+                0,
+                Vec::new(),
+                Vec::new(),
+                LirTerminator::Call {
+                    dst: v_dst,
+                    func: v_resume,
+                    args: Vec::new(),
+                    cont: BlockId(1),
+                    kind,
+                    suppress_yield_check: false,
+                    yield_cont: None,
+                    held: None,
+                },
+            ),
+            (1, vec![v_dst], cont_instrs, LirTerminator::Return(v_dst)),
+        ] {
+            f.blocks.push(LirBlock {
+                locs: Vec::new(),
+                term_loc: Default::default(),
+                id: BlockId(id),
+                params,
+                instrs,
+                terminator,
+            });
+        }
+        f.next_var = 2;
+        f
+    }
+
+    /// A call that may yield, whose continuation only returns its result,
+    /// needs no continuation: on a yield the frame returns the callee's
+    /// sentinel, which is what the continuation would return. A clause that
+    /// resumes as its last act is such a call, and its continuation, kept
+    /// once per perform, made a loop of performs quadratic (KI-241). One
+    /// whose continuation does work still gets one.
+    #[test]
+    fn a_call_whose_continuation_only_returns_its_result_gets_none_ki241() {
+        let sites_with = |cont_instrs: Vec<LirInstr>| {
+            let f = call_then_return(CallKind::Indirect { async_capable: true }, cont_instrs);
+            collect_call_sites(&f, &HashSet::new(), &HashSet::new()).len()
+        };
+        assert_eq!(sites_with(Vec::new()), 0);
+        assert_eq!(sites_with(vec![LirInstr::Drop { val: LirVar(0) }]), 1);
+    }
+
+    /// A perform starts the chain of continuations, so it keeps its own even
+    /// when that only returns: a clause's `resume` is built from the chain,
+    /// and from an empty one there is none. A call to a C function that
+    /// suspends keeps its own too (KI-241).
+    #[test]
+    fn a_call_that_starts_the_chain_keeps_a_continuation_that_only_returns_ki241() {
+        let perform = call_then_return(CallKind::YieldTo, Vec::new());
+        assert_eq!(collect_call_sites(&perform, &HashSet::new(), &HashSet::new()).len(), 1);
+
+        let symbol = "flux_suspends".to_string();
+        let suspending =
+            call_then_return(CallKind::DirectExtern { symbol: symbol.clone() }, Vec::new());
+        let externs: HashSet<String> = [symbol].into_iter().collect();
+        assert_eq!(collect_call_sites(&suspending, &HashSet::new(), &externs).len(), 1);
     }
 }

@@ -127,16 +127,19 @@ fn lowered_core_and_interner(src: impl AsRef<str>) -> (AetherProgram, Interner) 
     (aether, interner)
 }
 
-/// How many `Dup`s of a binder named `name` the program holds.
-fn dups_named(core: &AetherProgram, interner: &Interner, name: &str) -> usize {
+/// Copies of `name` on the unique paths of drop-specialized matches, where
+/// the matched cell is reused and its fields are owned.
+fn unique_path_dups_named(core: &AetherProgram, interner: &Interner, name: &str) -> usize {
     let name = interner.lookup(name).unwrap_or_else(|| panic!("the program binds `{name}`"));
     core.defs
         .iter()
-        .map(|def| {
-            count_matching(
-                &def.expr,
+        .flat_map(|def| collect_core_exprs(&def.expr))
+        .filter_map(|expr| match expr {
+            CoreExpr::DropSpecialized { unique_body, .. } => Some(count_matching(
+                unique_body,
                 &|expr| matches!(expr, CoreExpr::Dup { var, .. } if var.name == name),
-            )
+            )),
+            _ => None,
         })
         .sum()
 }
@@ -233,9 +236,10 @@ fn main() { borrow_then_return(#[1, 2, 3], 42) }
 
 #[test]
 fn recursive_borrow_signature_stays_precise() {
-    // array_len borrows its argument, so my_len borrows xs too.
-    // Both params of `loop` are Borrowed: xs is forwarded to borrowing my_len,
-    // and n is only used in PrimOp positions.
+    // array_len borrows its argument, so my_len borrows xs too, and `loop`
+    // borrows xs: it only forwards it to borrowing my_len. `n` is an Int box
+    // that `loop` consumes to read it, so the box `n - 1` moves into the
+    // recursive call with nothing to release after it.
     let src = r#"
 fn my_len(xs) { array_len(xs) }
 fn loop(xs, n) {
@@ -250,7 +254,7 @@ fn main() { loop(#[1, 2, 3], 3) }
         sig.params,
         vec![
             flux::aether::borrow_infer::BorrowMode::Borrowed,
-            flux::aether::borrow_infer::BorrowMode::Borrowed,
+            flux::aether::borrow_infer::BorrowMode::Owned,
         ]
     );
 }
@@ -269,14 +273,15 @@ fn main() { even(#[1, 2, 3], 4) }
 "#;
     let core = lowered_core(src);
     // defs[0] is my_len (helper), defs[1..2] are even/odd
-    // array_len borrows its arg, so my_len borrows xs, so even/odd borrow xs too.
+    // array_len borrows its arg, so my_len borrows xs, so even/odd borrow xs
+    // too. Each consumes its Int box `n`, as `loop` does above.
     for def in core.defs.iter().skip(1).take(2) {
         let sig = def.borrow_signature.as_ref().expect("borrow signature");
         assert_eq!(
             sig.params,
             vec![
                 flux::aether::borrow_infer::BorrowMode::Borrowed,
-                flux::aether::borrow_infer::BorrowMode::Borrowed,
+                flux::aether::borrow_infer::BorrowMode::Owned,
             ]
         );
     }
@@ -293,11 +298,12 @@ fn main() { loop(\x -> x + 1, 3) }
     let core = lowered_core(src);
     let loop_def = core.defs.first().expect("loop def");
     let sig = loop_def.borrow_signature.as_ref().expect("borrow signature");
+    // `f` is forwarded, so borrowed; the Int box `n` is consumed.
     assert_eq!(
         sig.params,
         vec![
             flux::aether::borrow_infer::BorrowMode::Borrowed,
-            flux::aether::borrow_infer::BorrowMode::Borrowed,
+            flux::aether::borrow_infer::BorrowMode::Owned,
         ]
     );
 }
@@ -320,7 +326,7 @@ fn main() { even(\x -> x + 1, 4) }
             sig.params,
             vec![
                 flux::aether::borrow_infer::BorrowMode::Borrowed,
-                flux::aether::borrow_infer::BorrowMode::Borrowed,
+                flux::aether::borrow_infer::BorrowMode::Owned,
             ]
         );
     }
@@ -690,22 +696,22 @@ fn maintained_drop_spec_branchy_fixture_emits_reuse_inside_drop_specialized() {
 }
 
 #[test]
-fn maintained_drop_spec_recursive_fixture_skips_drop_specialized_for_int_elements() {
-    // Phase 7e: `h` in [h | t] is IntRep (typed pattern binders), so it is
-    // never copied. `t` is, where it is given away (0189 F3-2a), so the arm
-    // may still be drop-specialized for it.
+fn maintained_drop_spec_recursive_fixture_copies_an_int_element_only_for_its_second_use() {
+    // `h` in [h | t] is an Int field: a uniform word, counted like `t`. Where
+    // the cell is unique and reused, `h` moves into it and is copied only for
+    // the arm that uses it twice.
     let src = std::fs::read_to_string("examples/aether/drop_spec_recursive.flx")
         .expect("fixture should exist");
     let (core, interner) = lowered_core_and_interner(src);
     assert_eq!(
-        dups_named(&core, &interner, "h"),
-        0,
-        "typed pattern binders (IntRep) keep integer list elements uncounted"
+        unique_path_dups_named(&core, &interner, "h"),
+        1,
+        "the reused cell's Int element is copied once, for its second use"
     );
 }
 
 #[test]
-fn maintained_drop_spec_branchy_fixture_keeps_unique_path_dup_free() {
+fn maintained_drop_spec_branchy_fixture_copies_less_on_the_unique_path() {
     let src = std::fs::read_to_string("examples/aether/drop_spec_branchy.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
@@ -720,20 +726,21 @@ fn maintained_drop_spec_branchy_fixture_keeps_unique_path_dup_free() {
                     .into_iter()
                     .filter(|inner| matches!(inner, CoreExpr::Dup { .. }))
                     .count();
-                unique_dups == 0 && shared_dups >= 1
+                unique_dups < shared_dups
             }
             _ => false,
         });
     assert!(
         found,
-        "expected maintained branchy drop-spec fixture to leave the unique path dup-free while preserving shared-path dups"
+        "expected maintained branchy drop-spec fixture to copy fewer fields on the unique path than on the shared path"
     );
 }
 
 #[test]
-fn maintained_drop_spec_recursive_fixture_has_no_dups_for_int_elements() {
-    // Phase 7e: with typed pattern binders, `h` is IntRep and needs no dup/drop.
-    // DropSpecialized is gone, so we just verify that dups are minimal overall.
+fn maintained_drop_spec_recursive_fixture_keeps_dups_minimal() {
+    // In `rec_copy_or_keep`, the unique path copies `h` once, for its second
+    // use; the shared path copies `h` and `t` out of the cell it does not
+    // own, and `h` again for the arm that uses it twice. `main` copies once.
     let src = std::fs::read_to_string("examples/aether/drop_spec_recursive.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
@@ -743,9 +750,10 @@ fn maintained_drop_spec_recursive_fixture_has_no_dups_for_int_elements() {
         .flat_map(|def| collect_core_exprs(&def.expr))
         .filter(|expr| matches!(expr, CoreExpr::Dup { .. }))
         .count();
-    // Typed binders eliminate dups for IntRep pattern variables. The remaining
-    // dups (if any) are for boxed values like the list tail or closures.
-    assert!(total_dups <= 2, "typed pattern binders should minimize dups; got {total_dups}");
+    assert!(
+        total_dups <= 5,
+        "a match on a list cell should copy only what it shares; got {total_dups}"
+    );
 }
 
 #[test]
@@ -769,9 +777,9 @@ fn main() { keep_right_only(Node(Red, Leaf, 5, Leaf)) }
 }
 
 #[test]
-fn drop_spec_list_multiuse_field_skips_drop_specialized_for_int_elements() {
-    // Phase 7e: `h` in `[h | t]` is IntRep (from typed pattern binders), so
-    // however often it is used it is never copied.
+fn drop_spec_list_multiuse_field_copies_an_int_element_only_for_its_second_use() {
+    // `h` in `[h | t]` is an Int field, a uniform word: on the unique path it
+    // moves into the reused cell, and its second use is a copy.
     let src = r#"
 fn copy_head(xs) {
     match xs {
@@ -783,9 +791,9 @@ fn main() { copy_head([1, 2, 3]) }
 "#;
     let (core, interner) = lowered_core_and_interner(src);
     assert_eq!(
-        dups_named(&core, &interner, "h"),
-        0,
-        "typed pattern binders (IntRep) keep integer list elements uncounted"
+        unique_path_dups_named(&core, &interner, "h"),
+        1,
+        "the reused cell's Int element is copied once, for its second use"
     );
 }
 
@@ -837,8 +845,8 @@ fn main() with IO { shadow_in_handler(41) }
 }
 
 #[test]
-fn drop_spec_branchy_list_update_skips_drop_specialized_for_int_elements() {
-    // Phase 7e: `h` is IntRep, so it is never copied.
+fn drop_spec_branchy_list_update_copies_an_int_element_only_for_its_second_use() {
+    // `h` is an Int field, a uniform word: only the copying arm copies it.
     let src = r#"
 fn copy_or_keep_head(xs, copy) {
     match xs {
@@ -850,9 +858,9 @@ fn main() { copy_or_keep_head([1, 2, 3], true) }
 "#;
     let (core, interner) = lowered_core_and_interner(src);
     assert_eq!(
-        dups_named(&core, &interner, "h"),
-        0,
-        "typed pattern binders (IntRep) keep integer list elements uncounted"
+        unique_path_dups_named(&core, &interner, "h"),
+        1,
+        "the reused cell's Int element is copied once, for its second use"
     );
 }
 
@@ -891,8 +899,8 @@ fn main() { keep_or_dup_left(Node(Red, Leaf, 5, Leaf), false) }
 }
 
 #[test]
-fn drop_spec_recursive_update_skips_drop_specialized_for_int_elements() {
-    // Phase 7e: `h` is IntRep, so it is never copied.
+fn drop_spec_recursive_update_copies_an_int_element_only_for_its_second_use() {
+    // `h` is an Int field, a uniform word: only the copying arm copies it.
     let src = r#"
 fn rec_copy_or_keep(xs, choose) {
     match xs {
@@ -904,9 +912,9 @@ fn main() { rec_copy_or_keep([1, 2, 3], false) }
 "#;
     let (core, interner) = lowered_core_and_interner(src);
     assert_eq!(
-        dups_named(&core, &interner, "h"),
-        0,
-        "typed pattern binders (IntRep) keep integer list elements uncounted"
+        unique_path_dups_named(&core, &interner, "h"),
+        1,
+        "the reused cell's Int element is copied once, for its second use"
     );
 }
 
@@ -1416,12 +1424,12 @@ fn queue_workload_fixture_claims_match_current_core_shape() {
                 CoreExpr::AetherCall { arg_modes, .. }
                     if arg_modes == &[
                         flux::aether::borrow_infer::BorrowMode::Owned,
-                        flux::aether::borrow_infer::BorrowMode::Borrowed,
+                        flux::aether::borrow_infer::BorrowMode::Owned,
                         flux::aether::borrow_infer::BorrowMode::Owned,
                     ]
             )
         }),
-        "queue rotate_sum should keep the iteration count borrowed through recursion"
+        "queue rotate_sum should move its Int counters into the recursive call"
     );
 }
 
@@ -1531,9 +1539,12 @@ fn opt_corpus_negative_fixture_stays_conservative_on_intended_shapes() {
     let core = lowered_core(src);
     let exprs = core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).collect::<Vec<_>>();
 
+    // `y` in [y | ys] is an Int field, a counted uniform word, so the near
+    // miss's match is drop-specialized and its unique path reuses `xs` for
+    // one of the two lists. The wrapper itself stays fresh (below).
     assert!(
-        exprs.iter().filter(|expr| matches!(expr, CoreExpr::Reuse { .. })).count() == 1,
-        "negative corpus should keep reuse limited to the single exact fresh_tree path"
+        exprs.iter().filter(|expr| matches!(expr, CoreExpr::Reuse { .. })).count() == 2,
+        "negative corpus should keep reuse to fresh_tree's exact path and the near miss's unique path"
     );
     assert!(
         !exprs.iter().any(|expr| {
@@ -1547,10 +1558,6 @@ fn opt_corpus_negative_fixture_stays_conservative_on_intended_shapes() {
         }),
         "negative corpus should keep the forwarding near-miss fresh"
     );
-    // Phase 7e: with typed pattern binders, `y` in [y | ys] is IntRep (from
-    // List<Int>), so DropSpecialized is no longer needed — no dup/drop divergence.
-    // DropSpecialized may or may not be present depending on other functions.
-    // The key invariant is that reuse stays limited and near-miss stays fresh.
 }
 
 #[test]
@@ -2766,4 +2773,300 @@ fn main() { f(to_string(5) + "a", true) }
         flux::aether::verify::verify_def_contract_aether(&f.expr, f.borrow_signature.as_ref()),
         Ok(())
     );
+}
+
+/// How many calls to `callee` in `def` are bound by a `let` whose body does
+/// more than return the result. Such a call is not the function's last act,
+/// so it is not a tail call.
+fn calls_held_by_a_let(def: &CoreExpr, callee: flux::syntax::Identifier) -> usize {
+    count_matching(def, &|expr| {
+        matches!(
+            expr,
+            CoreExpr::Let { var, rhs, body, .. } if matches!(
+                rhs.as_ref(),
+                CoreExpr::AetherCall { func, .. } if matches!(
+                    func.as_ref(),
+                    CoreExpr::Var { var: callee_var, .. } if callee_var.name == callee
+                )
+            ) && !returns_binder(body, var.id)
+        )
+    })
+}
+
+fn returns_binder(body: &CoreExpr, id: flux::core::CoreBinderId) -> bool {
+    match body {
+        CoreExpr::Var { var, .. } => var.binder == Some(id),
+        CoreExpr::Return { value, .. } => returns_binder(value, id),
+        _ => false,
+    }
+}
+
+/// `r` holds the Int a recursive call returns, and only goes back out. It
+/// stays the call's uniform result: unboxing it and boxing it again would put
+/// work after the call, and a long loop would overflow the stack.
+#[test]
+fn an_int_call_result_bound_and_returned_stays_a_tail_call() {
+    let (core, interner) = lowered_core_and_interner(
+        r#"
+fn count_let(n: Int, acc: Int) -> Int {
+    if n == 0 {
+        acc
+    } else {
+        let r = count_let(n - 1, acc + 1)
+        r
+    }
+}
+"#,
+    );
+    let def = core
+        .defs()
+        .iter()
+        .find(|def| interner.try_resolve(def.name) == Some("count_let"))
+        .expect("count_let");
+    assert_eq!(calls_held_by_a_let(&def.expr, def.name), 0, "{:?}", def.expr);
+}
+
+/// `return ping(n)` returns an Int call's result as it is.
+#[test]
+fn returning_an_int_call_keeps_the_tail_call() {
+    let (core, interner) = lowered_core_and_interner(
+        r#"
+fn ping(n: Int) -> Int { if n == 0 { 0 } else { return pong(n - 1); } }
+fn pong(n: Int) -> Int { return ping(n); }
+"#,
+    );
+    let def = |name| {
+        core.defs()
+            .iter()
+            .find(|def| interner.try_resolve(def.name) == Some(name))
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    let (ping, pong) = (def("ping"), def("pong"));
+    assert_eq!(calls_held_by_a_let(&ping.expr, pong.name), 0, "{:?}", ping.expr);
+    assert_eq!(calls_held_by_a_let(&pong.expr, ping.name), 0, "{:?}", pong.expr);
+}
+
+/// tak reads each Int parameter raw and also passes it on. The parameter is
+/// consumed by its unbox and each call gets a fresh box, so nothing counts
+/// the parameters: counting them would cost a copy per call, and natively an
+/// unwind cleanup on every recursive call.
+#[test]
+fn a_parameter_read_raw_and_passed_on_is_not_counted() {
+    let (core, interner) = lowered_core_and_interner(
+        r#"
+fn tak(x: Int, y: Int, z: Int) -> Int {
+    if y < x {
+        tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+    } else {
+        z
+    }
+}
+"#,
+    );
+    let tak =
+        core.defs().iter().find(|def| interner.try_resolve(def.name) == Some("tak")).expect("tak");
+    let counted = count_matching(&tak.expr, &|expr| {
+        matches!(expr, CoreExpr::Dup { .. } | CoreExpr::Drop { .. })
+    });
+    assert_eq!(counted, 0, "{:?}", tak.expr);
+    let modes = &tak.borrow_signature.as_ref().expect("a signature").params;
+    assert!(
+        modes.iter().all(|mode| *mode == flux::aether::borrow_infer::BorrowMode::Owned),
+        "{modes:?}"
+    );
+}
+
+/// The kind of each handle in the function `name`, in the order the walk
+/// meets them.
+fn handle_kinds_in(
+    core: &AetherProgram,
+    interner: &Interner,
+    name: &str,
+) -> Vec<flux::aether::tail_resumptive::HandleKind> {
+    let def = core
+        .defs()
+        .iter()
+        .find(|def| interner.try_resolve(def.name) == Some(name))
+        .unwrap_or_else(|| panic!("the program defines `{name}`"));
+    collect_core_exprs(&def.expr)
+        .into_iter()
+        .filter_map(|expr| match expr {
+            CoreExpr::Handle { handlers, parameter, .. } => {
+                Some(flux::aether::tail_resumptive::handle_kind(handlers, parameter.is_some()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Clauses as drop insertion leaves them: one that forwards, one that
+/// performs before resuming with a state, and one that only computes run
+/// in place, the last without switching evidence; one that resumes on one
+/// branch only runs at the prompt with a `resume` that doesn't delimit,
+/// under the perform's evidence only if it performs nothing (KI-243,
+/// KI-244).
+#[test]
+fn a_clause_that_resumes_once_as_its_last_act_runs_in_place_ki243() {
+    use flux::aether::tail_resumptive::HandleKind;
+    let (core, interner) = lowered_core_and_interner(
+        r#"
+effect Ask {
+    ask : () -> Int
+}
+
+effect Log {
+    get : () -> Int
+}
+
+effect Counter {
+    tick : () -> Int
+}
+
+fn asks() -> Int with Ask {
+    perform Ask.ask()
+}
+
+fn forwards() -> Int with Ask {
+    asks() handle Ask { ask(resume) -> resume(perform Ask.ask()) }
+}
+
+fn ticks() -> Int with Counter {
+    perform Counter.tick()
+}
+
+fn counted() -> Int with Log {
+    ticks() handle Counter(0) { tick(resume, s) -> resume(s + perform Log.get(), s + 1) }
+}
+
+fn measured(msg: String) -> Int {
+    asks() handle Ask { ask(resume) -> resume(len(msg)) }
+}
+
+fn maybe(stop: Bool) -> Int {
+    asks() handle Ask { ask(resume) -> if stop { 0 } else { resume(7) } }
+}
+
+fn maybe_logged(stop: Bool) -> Int with Log {
+    asks() handle Ask { ask(resume) -> if stop { 0 } else { resume(perform Log.get()) } }
+}
+"#,
+    );
+    let kinds = |name| handle_kinds_in(&core, &interner, name);
+    assert_eq!(kinds("forwards"), [HandleKind::InPlace]);
+    assert_eq!(kinds("counted"), [HandleKind::InPlace]);
+    assert_eq!(kinds("measured"), [HandleKind::InPlacePure]);
+    assert_eq!(kinds("maybe"), [HandleKind::LastActPure]);
+    assert_eq!(kinds("maybe_logged"), [HandleKind::LastAct]);
+}
+
+/// The functions a LIR dump of `src` gives the clauses of the handles in
+/// the functions `names`, each from its header on.
+fn clause_functions_in_lir(src: &str, names: &[&str]) -> Vec<String> {
+    let lexer = Lexer::new(src);
+    let mut parser = Parser::new(lexer);
+    let program = parser.parse_program();
+    assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
+    let interner = parser.take_interner();
+    let mut compiler = Compiler::new_with_interner("<test>", interner);
+    let dump = compiler.dump_lir(&program, false).expect("the program lowers to LIR");
+    let prefixes: Vec<String> = names.iter().map(|name| format!("fn {name}_handler_")).collect();
+    dump.split("\nfn ")
+        .map(|f| format!("fn {}", f.trim_start_matches("fn ")))
+        .filter(|f| prefixes.iter().any(|prefix| f.starts_with(prefix)))
+        .collect()
+}
+
+/// A clause that runs in place gives back the value it resumes with, and
+/// writes the state it resumes with, without calling the `resume` it is
+/// passed, its first parameter: calling it went through three generic
+/// closure calls natively (KI-247).
+#[test]
+fn an_in_place_clause_calls_no_resume_ki247() {
+    let clauses = clause_functions_in_lir(
+        r#"
+effect State {
+    get : () -> Int
+    set : (Int) -> ()
+}
+
+fn countdown() -> Int with State {
+    let i = perform State.get()
+    if i == 0 { i } else {
+        perform State.set(i - 1)
+        countdown()
+    }
+}
+
+fn run(n: Int) -> Int {
+    countdown() handle State(n) {
+        get(resume, s) -> resume(s, s),
+        set(resume, x, s) -> resume((), x)
+    }
+}
+
+fn ask_twice() -> Int with State {
+    perform State.get() + perform State.get()
+}
+
+fn twice() -> Int {
+    ask_twice() handle State {
+        get(resume) -> resume(21),
+        set(resume, x) -> resume(())
+    }
+}
+
+fn main() {
+    run(3) + twice()
+}
+"#,
+        &["run", "twice"],
+    );
+    assert_eq!(clauses.len(), 4, "the four clauses of `run` and `twice`: {clauses:#?}");
+    for clause in &clauses {
+        assert!(
+            !clause.contains("call %0(") && !clause.contains("tailcall %0("),
+            "an in-place clause calls its `resume`:\n{clause}"
+        );
+    }
+}
+
+/// The evidence pass calls a clause directly at a perform written in its
+/// handle's body only when the clause reads no evidence: a direct call runs
+/// it under the perform's handlers. A clause that performs keeps the
+/// perform, which the runtime serves in the handle's context (KI-243).
+#[test]
+fn a_perform_whose_clause_performs_is_left_to_the_runtime_ki243() {
+    let (core, interner) = lowered_core_and_interner(
+        r#"
+effect Ask {
+    ask : () -> Int
+}
+
+effect Log {
+    get : () -> Int
+}
+
+fn logged() -> Int with Log {
+    (perform Ask.ask() handle Log { get(resume) -> resume(2) }) handle Ask { ask(resume) -> resume(perform Log.get()) }
+}
+
+fn pure() -> Int {
+    perform Ask.ask() handle Ask { ask(resume) -> resume(5) }
+}
+"#,
+    );
+    let ask = interner.lookup("Ask").expect("the program names Ask");
+    let asks_in = |name: &str| {
+        let def = core
+            .defs()
+            .iter()
+            .find(|def| interner.try_resolve(def.name) == Some(name))
+            .unwrap_or_else(|| panic!("the program defines `{name}`"));
+        count_matching(
+            &def.expr,
+            &|expr| matches!(expr, CoreExpr::Perform { effect, .. } if *effect == ask),
+        )
+    };
+    assert_eq!(asks_in("logged"), 1);
+    assert_eq!(asks_in("pure"), 0);
 }
