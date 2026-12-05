@@ -1117,18 +1117,12 @@ def _current_evidence(frame):
     return value.GetValueAsUnsigned()
 
 
-def handlers(thread):
-    """The active handlers, innermost first, as (effect, state Value or
-    None)."""
-    process = thread.GetProcess()
-    target = process.GetTarget()
-    memory = Memory(process)
-    ctors = Constructors.of(target)
-    frame = thread.GetFrameAtIndex(0)
+def _evidence_entries(memory, ctors, target, entry):
+    """The handlers in the evidence whose newest entry is `entry`, innermost
+    first, as (effect, arm, state Value or None)."""
+    found = []
     # The evidence is a list (KI-246): each entry's parent, at +24, is the
     # entry installed before it, so the walk goes innermost first.
-    entry = _current_evidence(frame)
-    found = []
     while (entry and len(found) < 1024
            and Value(memory, ctors, entry).object_kind() == OBJ_EVIDENCE):
         clause = memory.word(entry + 16)
@@ -1142,15 +1136,60 @@ def handlers(thread):
         effect = arm[len("<handler "):-1].rsplit(".", 1)[0] if _is_arm(arm) else "<effect>"
         found.append((effect, arm, Value(memory, ctors, state) if state else None))
         entry = memory.word(entry + 24)
+    return found
+
+
+# @KI-245: the runtime frame that runs an arm, and its variable holding
+# evidence with the arm's own handler in it: a prompt's handle, or the
+# evidence of the perform a clause runs in place for.
+ARM_RUNNERS = {
+    "flux_yield_prompt": ("own", "own_evv"),
+    "perform_in_place": ("saved_evv",),
+}
+
+
+def _arm_evidence(thread, arm_frame):
+    """The evidence that holds the handler of the arm in `arm_frame`, read
+    in the runtime frame that called the arm; None if lldb can't read it."""
+    for index in range(arm_frame.GetFrameID() + 1, thread.GetNumFrames()):
+        frame = thread.GetFrameAtIndex(index)
+        names = ARM_RUNNERS.get(frame.GetFunctionName() or "")
+        if names is None:
+            continue
+        for name in names:
+            value = frame.FindVariable(name)
+            if value.IsValid() and value.GetError().Success() and value.GetValueAsUnsigned():
+                return value.GetValueAsUnsigned()
+        return None
+    return None
+
+
+def handlers(thread):
+    """The active handlers, innermost first, as (effect, state Value or
+    None)."""
+    process = thread.GetProcess()
+    target = process.GetTarget()
+    memory = Memory(process)
+    ctors = Constructors.of(target)
+    frame = thread.GetFrameAtIndex(0)
+    found = _evidence_entries(memory, ctors, target, _current_evidence(frame))
     # In a handler's arm, the handlers inside it are suspended with the
-    # frames that performed: the arm runs under its own handler and those
-    # outside it. An arm that runs in place (proposal 0205) suspends nothing,
-    # and one that performs nothing keeps the perform's evidence, which still
-    # holds the handlers inside its handle; it is shown the same way.
+    # frames that performed: the arm is shown under its own handler and
+    # those outside it. An arm that runs in place (proposal 0205) suspends
+    # nothing, and one that performs nothing keeps the perform's evidence,
+    # which still holds the handlers inside its handle; it is shown the same
+    # way.
     shown = logical_stack(thread)
     if shown and shown[0].frame is not None:
         arm = shown[0].frame.GetFunctionName()
         arms = [entry[1] for entry in found]
+        if _is_arm(arm) and arm not in arms:
+            # @KI-245: an arm runs outside its own handler (KI-233), so the
+            # current evidence lacks it; the frame that runs the arm has it.
+            evidence = _arm_evidence(thread, shown[0].frame)
+            if evidence:
+                found = _evidence_entries(memory, ctors, target, evidence)
+                arms = [entry[1] for entry in found]
         if arm in arms:
             found = found[arms.index(arm):]
     return [
