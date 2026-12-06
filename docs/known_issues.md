@@ -68,6 +68,41 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
+
+**Severity:** Low (a clause that could run in place goes through the prompt; rewriting it is a workaround when the other effect never resumes) · **Area:** the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn fed(n: Int) -> Int with Emit, Stop {
+    start() handle Read((0, 0)) {
+        read(resume, s) -> match s {
+            (i, j) -> if i > n { perform Stop.stop() } else {
+                if j == 0 { resume(10, (i + 1, i + 1)) } else { resume(36, (i, j - 1)) }
+            }
+        }
+    }
+}
+```
+
+This is from `benchmarks/flux/parsing_dollars.flx`. One branch of the
+clause resumes as its last act; the other performs `Stop`, which a handler
+outside catches without resuming. Because that branch doesn't end in a
+`resume`, the handle is classed `LastAct` (`classify` in
+`src/aether/tail_resumptive.rs`), not in place, and every `read` yields to
+the prompt: native Flux takes 1214 ms and 35.92 G instructions, OCaml 5
+402 ms and 4.83 G, Koka 253 ms and 8.37 G. Natively `flux_drop` takes 32%
+of the samples, the allocator 27% and the closure calls 14%.
+
+Written as `resume(perform Stop.stop(), s)`, the clause runs in place and
+the program prints the same: 1.18 s becomes 0.405 s. The Koka port's
+`read` is a `fun` operation, which is that form.
+
+The rewrite means the same only because `Stop` never resumes. If it did,
+the original gives its value back as the handle's result, and the rewrite
+gives it to `read`'s caller. So the compiler can't rewrite it; to run such
+a clause in place it needs a way for a branch without a `resume` to leave
+the handle with a value, which KI-258's final yield would give.
+
 ### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel
 
 **Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
