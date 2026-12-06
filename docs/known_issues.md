@@ -68,6 +68,36 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-255 — Natively on macOS, every runtime entry reads thread-local state through `_tlv_get_addr`, several times per perform or install
+
+**Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+On ELF, `flux_heap` is declared `initial-exec`, so a read is an offset from
+the thread pointer. Mach-O has no such model: every read of
+`flux_thread_ctx` or `flux_heap` is a call to the thread-local thunk,
+`_tlv_get_addr`, and each runtime entry reads them again for itself. A
+tail-resumptive perform reads them about three times (in `flux_perform`,
+`perform_in_place` and `flux_in_place_set_state`), and a handler install
+six or seven times.
+
+Sampled natively on macOS, `_tlv_get_addr` takes 26% of rec_fib, 10.5% of
+countdown, 8% of nbody, 6% of parsing_dollars, 5% of product_early and
+generator, and 3% to 4% of handler_sieve, resume_nontail and rbtree. Koka
+reads no thread-local state on these paths: every generated function takes
+the context as an argument, `kk_context_t* _ctx`
+(`kklib/include/kklib.h` at Koka v3.2.9).
+
+```sh
+cargo xtask bench rec_fib --full --no-vm --no-readme
+./target/bench/rec_fib_flux 40 & sample $! 3
+```
+
+A fix would first read the context once per runtime entry and pass the
+pointer to the helpers it calls. If that leaves a large share, compiled
+code could pass the context, as Koka does, starting with the perform and
+install paths (proposal 0207's S2 lists one context read per perform).
+Linux and Windows aren't measured.
+
 ### KI-254 — Natively, every runtime allocation zeroes its block, even when the caller writes every word next
 
 **Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
