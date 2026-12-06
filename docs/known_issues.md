@@ -68,6 +68,52 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-253 — Natively, `flux_drop` and `flux_dup` save six register pairs before they test for an immediate, so a call that does nothing costs about 17 instructions
+
+**Severity:** Low (a constant cost on every runtime dup and drop) · **Area:** the native runtime's reference counts (`flux_drop` and `flux_dup` in `runtime/c/rc.c`, and their callers in `runtime/c/effects.c`, `array.c` and `flux_rt.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+Built with `-O`, `flux_drop` starts like this (`otool -tvV` on any native
+program):
+
+```
+_flux_drop:
+    stp  x28, x27, [sp, #-0x60]!
+    stp  x26, x25, [sp, #0x10]
+    stp  x24, x23, [sp, #0x20]
+    stp  x22, x21, [sp, #0x30]
+    stp  x20, x19, [sp, #0x40]
+    stp  x29, x30, [sp, #0x50]
+    add  x29, sp, #0x50
+    cmp  x0, #0xc            ; an immediate: six ldp, then ret
+    b.lo out
+    mov  x20, x0
+    tbnz w20, #0, out        ; a tagged Int: the same
+```
+
+A drop of a tagged Int, unit or a static closure pays the six stores, the
+tests, the six loads, the call and the return: about 17 instructions that
+do nothing. `flux_dup` has the same shape. The compiler emits its own drops
+through `flux_drop_inline`, which tests before it calls, but the runtime's
+calls go straight to `flux_drop` and `flux_dup`.
+
+A tail-resumptive perform makes about four such calls on immediates:
+`perform_in_place` dups the state and drops the argument and the state, and
+`flux_in_place_set_state` drops the previous state. Sampled at 200,000,000
+turns, `benchmarks/flux/countdown.flx` spends 24% in `flux_drop` and 5% in
+`flux_dup`. Over ten native programs sampled the same way, `flux_drop`,
+`flux_dup` and `flux_dup_range` take from 11% (handler_sieve) to 41%
+(rbtree) of the samples; in rbtree, most of it is real frees (KI-257).
+
+```sh
+cargo xtask bench countdown --full --no-vm --no-readme
+./target/bench/countdown_flux 200000000 & sample $! 3
+```
+
+A fix would split each into a `static inline` test in `runtime/c/flux_rt.h`
+(an immediate, the Int tag, a sticky count, then a decrement that doesn't
+reach zero) and an outlined slow path for a free or an atomic count, so
+the prologue is paid only there.
+
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
 **Severity:** Medium (CI fails on a flaky test; the cause is unknown) · **Area:** VM HTTP server and TCP on Windows (`lib/Flow/Http.flx`, `src/runtime/async/backends/mio.rs`), or the tests (`tests/vm_runtime/vm_http_server.rs`) · **Verified:** 2026-12-06, from two Windows CI runs of the `bench/effects` pull request (6edd2a71 and b46afd55); not reproduced on macOS, where all of `vm_http_server` passed 10 runs in 10 · **From:** that pull request's CI
