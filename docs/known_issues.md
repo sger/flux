@@ -68,6 +68,32 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
+
+**Severity:** Medium (CI fails on a flaky test; the cause is unknown) · **Area:** VM HTTP server and TCP on Windows (`lib/Flow/Http.flx`, `src/runtime/async/backends/mio.rs`), or the tests (`tests/vm_runtime/vm_http_server.rs`) · **Verified:** 2026-12-06, from two Windows CI runs of the `bench/effects` pull request (6edd2a71 and b46afd55); not reproduced on macOS, where all of `vm_http_server` passed 10 runs in 10 · **From:** that pull request's CI
+
+Three tests failed once and passed on their retry, each on `windows-latest`:
+
+- `empty_streaming_response_writes_only_terminator` (6edd2a71): the
+  program printed nothing, so `stdout.contains("HTTP/1.1 204 No Content")`
+  failed on `""`.
+- `max_connections_backpressures_live_connections` (6edd2a71): the
+  second connection's response, read with a 1000 ms timeout, didn't contain
+  `second`.
+- `handler_timeout_does_not_break_graceful_shutdown_drain` (b46afd55): the
+  program never finished and was killed at the test's limit, 120 s with
+  CI's timeout scale of 2. The test's message names KI-141, the port race,
+  but that is fixed, and a taken port fails at once rather than hanging.
+
+In each the client got an empty response or none. Ubuntu and macOS passed
+the same commits. Whether `main` flakes the same way on Windows isn't
+known yet: `bench/effects` changes how the VM runs effect handlers (KI-227,
+KI-233, KI-237, KI-238, KI-243, KI-248), and VM async runs on them, so this
+may be a regression of that branch.
+
+`handler_timeout_does_not_break_graceful_shutdown_drain` is ignored on
+Windows until this is understood. The other two still run.
+
 ### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path
 
 **Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
