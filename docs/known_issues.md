@@ -68,6 +68,54 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time
+
+**Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn fibonacci(n: Int) -> Int {
+    if n == 0 { 0 } else if n == 1 { 1 } else { fibonacci(n - 1) + fibonacci(n - 2) }
+}
+```
+
+This is `benchmarks/flux/fibonacci_recursive.flx`. At fib(42), 866,988,873
+calls, native Flux takes 1057 ms and 15.21 G instructions, Rust 432 ms and
+7.55 G, OCaml 687 ms and 16.60 G, Koka 593 ms and 19.73 G. Flux retires no
+more instructions than OCaml or Koka, but at half their rate: an IPC of
+3.45, against 5.63 and 7.73. Two things in its code cost it:
+
+- **The drop of each call result.** Aether unboxes a call's result with
+  `UnboxInt` and then drops it, where a parameter gets `UnboxIntMove` and
+  no drop (`--dump-aether`). Each drop is inline, `cmp x, #0xc` then the
+  Int tag bit then the count, and its first branch depends on the value:
+  tagged fib(0) to fib(4) are below 12, so the predictor can't learn it.
+  The drop of the first result also makes the second call an `invoke` with
+  a landing pad, so the frame is built on every path. The drop is there
+  because an Int could be a BigInt (KI-219).
+- **Tagged arguments and results.** Each call untags and retags. The tagged
+  `and`, `add` and `orr` also hide the associative add from LLVM's
+  tail-call elimination, which turns Rust's `fib(n-1) + fib(n-2)` into one
+  call and a loop.
+
+The same function four ways, from a C harness at fib(42):
+
+| Variant | Time | |
+|:---|---:|---:|
+| Flux's machine code as built | 931.7 ms | |
+| the two drop checks skipped | 733.0 ms | −21% |
+| Flux's IR without the drops and the landing pad, through `clang -O2` | 689.3 ms | −26% |
+| raw i64 argument and result | 369.6 ms | −60% |
+| Rust | 370.9 ms | |
+
+The raw i64 variant gets Rust's one-call loop. tak is level with Rust (371
+ms against 341) because its results feed tail calls and are never added.
+
+Two fixes, the first smaller: give an Int call result the parameter's
+`UnboxIntMove`, with a BigInt result still released; then a worker that
+takes and returns raw i64 for direct calls, with a tagged wrapper for
+closure and indirect calls (GHC's worker/wrapper). The second needs a
+proposal, which has to settle how a BigInt reaches the worker.
+
 ### KI-255 — Natively on macOS, every runtime entry reads thread-local state through `_tlv_get_addr`, several times per perform or install
 
 **Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
