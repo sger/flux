@@ -68,6 +68,53 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again
+
+**Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn ins(tree: Tree, kx: Int, vx: Bool) -> Tree {
+    match tree {
+        Leaf -> Node(Red, Leaf, kx, vx, Leaf),
+        Node(Red, a, ky, vy, b) ->
+            if kx < ky {
+                Node(Red, ins(a, kx, vx), ky, vy, b)
+            ...
+```
+
+This is `benchmarks/flux/rbtree.flx`. Aether (`--dump-aether`) dups the
+fields the arm keeps, then calls `ins(a, …)`, and reuses `tree` only after
+the call:
+
+```
+── fn ins ──
+  Dups: 6  Drops: 5  Reuses: 6  DropSpecs: 0
+    Node(Red, a, ky, vy, b) ->
+      dup a in
+        dup b in
+          dup ky in
+            ...
+            ins(a, kx, vx)
+            reuse tree as Node mask=0x3(Red, <new a>, ky, vy, b)
+```
+
+While `ins(a, …)` runs, `a` has a count of 2, so no node below the root is
+ever unique there. Each level allocates a new node, and the reuse of `tree`
+then drops the old child through the out-of-line `flux_drop`. The debug
+heap (`FLUX_HEAP_STATS=1 … --native --debug-heap -O`) counts 13,906
+allocations at 1,000 keys, 30,813 at 2,000 and 67,628 at 4,000: 13.9, 15.4
+and 16.9 per insert, about 1.5 more for each doubling, as the depth grows.
+
+At 1,000,000 keys native Flux takes 295 ms and 8.80 G instructions, and
+OCaml 112 ms and 2.35 G. Koka's own `test/bench/koka/rbtree.kk`, which
+uses `int32` keys, takes 63 ms. Natively 41% of Flux's samples are in
+`flux_drop`, most of it freeing the old nodes.
+
+Koka takes the reuse token at the match: when the node is unique, it frees
+the shell and moves the fields without a dup, so the child stays unique all
+the way down. That is Perceus's drop-reuse specialisation; here
+`DropSpecs` is 0. rbtree_ck, rbtree_del and rbtree2 have the same shape.
+
 ### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time
 
 **Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
