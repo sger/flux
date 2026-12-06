@@ -1789,30 +1789,30 @@ Latest report:
 <!-- parsing-dollars-report:start -->
 # Parsing Dollars Benchmark Report
 
-- Generated: 2026-12-05 18:02 UTC
+- Generated: 2026-12-06 10:32 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 1500 (smoke)
-- Toolchains: flux 54cf6c9b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux ba7c7fb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `parsing_dollars/flux` | 1.016 s | 10.8 ms | 1.008 s | 1.028 s | 18.9 MiB | 29.31 G | 23.03× |
-| `parsing_dollars/flux-direct` | 366.2 ms | 3.88 ms | 359.8 ms | 370.7 ms | 18.8 MiB | 10.41 G | 8.30× |
-| `parsing_dollars/flux-native` | 44.1 ms | 0.81 ms | 42.8 ms | 46.5 ms | 2.0 MiB | 1.28 G | 1.00× |
-| `parsing_dollars/flux-native-direct` | 2.30 ms | 0.07 ms | 2.20 ms | 2.54 ms | 2.1 MiB | 33.2 M | 0.05× |
-| `parsing_dollars/rust` | 1.15 ms | 0.05 ms | 1.08 ms | 1.28 ms | 1.9 MiB | 13.8 M | 0.03× |
-| `parsing_dollars/python` | 63.1 ms | 2.65 ms | 57.2 ms | 71.6 ms | 10.2 MiB | 1.58 G | 1.43× |
-| `parsing_dollars/haskell` | 16.9 ms | 0.56 ms | 15.2 ms | 17.7 ms | 11.4 MiB | 54.4 M | 0.38× |
-| `parsing_dollars/ocaml` | 16.3 ms | 0.92 ms | 15.7 ms | 21.2 ms | 4.9 MiB | 188.7 M | 0.37× |
-| `parsing_dollars/koka` | 10.4 ms | 0.25 ms | 9.99 ms | 11.2 ms | 3.0 MiB | 310.4 M | 0.24× |
-| `parsing_dollars/erlang` | 78.8 ms | 2.22 ms | 75.7 ms | 88.7 ms | 60.9 MiB | 1.59 G | 1.79× |
-| `parsing_dollars/elixir` | 152.4 ms | 1.43 ms | 150.0 ms | 156.3 ms | 67.9 MiB | 2.53 G | 3.45× |
-| `parsing_dollars/go` | 2.23 ms | 0.09 ms | 2.07 ms | 2.53 ms | 4.4 MiB | 34.9 M | 0.05× |
+| `parsing_dollars/flux` | 1.182 s | 1.88 ms | 1.180 s | 1.184 s | 19.0 MiB | 34.96 G | 74.62× |
+| `parsing_dollars/flux-direct` | 376.8 ms | 3.88 ms | 369.6 ms | 380.9 ms | 18.7 MiB | 10.96 G | 23.79× |
+| `parsing_dollars/flux-native` | 15.8 ms | 0.30 ms | 15.1 ms | 16.8 ms | 2.1 MiB | 485.6 M | 1.00× |
+| `parsing_dollars/flux-native-direct` | 2.85 ms | 0.74 ms | 2.26 ms | 4.35 ms | 2.1 MiB | 33.1 M | 0.18× |
+| `parsing_dollars/rust` | 1.16 ms | 0.07 ms | 1.05 ms | 1.34 ms | 2.0 MiB | 13.6 M | 0.07× |
+| `parsing_dollars/python` | 61.7 ms | 2.19 ms | 58.1 ms | 67.9 ms | 8.8 MiB | 1.58 G | 3.89× |
+| `parsing_dollars/haskell` | 16.6 ms | 0.40 ms | 14.6 ms | 17.2 ms | 11.4 MiB | 54.2 M | 1.05× |
+| `parsing_dollars/ocaml` | 16.4 ms | 0.34 ms | 16.1 ms | 18.4 ms | 4.9 MiB | 188.5 M | 1.03× |
+| `parsing_dollars/koka` | 10.1 ms | 0.21 ms | 9.72 ms | 10.6 ms | 3.0 MiB | 310.3 M | 0.64× |
+| `parsing_dollars/erlang` | 81.5 ms | 2.34 ms | 78.6 ms | 93.6 ms | 75.9 MiB | 1.63 G | 5.14× |
+| `parsing_dollars/elixir` | 156.1 ms | 1.28 ms | 154.1 ms | 159.1 ms | 82.4 MiB | 2.57 G | 9.86× |
+| `parsing_dollars/go` | 2.25 ms | 0.10 ms | 2.09 ms | 2.63 ms | 4.5 MiB | 34.8 M | 0.14× |
 
-VM / native: 23.03×
+VM / native: 74.62×
 
-Effect overhead (with handlers / direct style): VM 2.77×, native 19.17×
+Effect overhead (with handlers / direct style): VM 3.14×, native 5.56×
 
 ### Against the baseline
 
@@ -1820,19 +1820,20 @@ Baseline: `benchmarks/baselines/macos-aarch64/parsing_dollars.json`
 
 | Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
 |:---|---:|---:|---:|---:|:---|---:|
-| `parsing_dollars/flux` | 1.016 s | 989.3 ms | 1.027× | 0.081 | within noise | 0.9999× |
-| `parsing_dollars/flux-direct` | 366.2 ms | 360.5 ms | 1.016× | 0.018 | slower | 1.0000× |
-| `parsing_dollars/flux-native` | 44.1 ms | 43.5 ms | 1.013× | 0.004 | slower | 1.0001× |
-| `parsing_dollars/flux-native-direct` | 2.30 ms | 2.31 ms | 0.997× | 0.603 | within noise | 0.9997× |
-| `parsing_dollars/rust` | 1.15 ms | 1.16 ms | 0.990× | 0.463 | within noise | 1.0009× |
-| `parsing_dollars/python` | 63.1 ms | 62.3 ms | 1.014× | 0.076 | within noise | 1.0002× |
-| `parsing_dollars/haskell` | 16.9 ms | 16.7 ms | 1.009× | 0.347 | within noise | 1.0007× |
-| `parsing_dollars/ocaml` | 16.3 ms | 15.9 ms | 1.022× | 0.001 | slower | 1.0002× |
-| `parsing_dollars/erlang` | 78.8 ms | 77.7 ms | 1.014× | 0.008 | slower | 0.9997× |
-| `parsing_dollars/elixir` | 152.4 ms | 150.8 ms | 1.011× | 0.001 | slower | 1.0012× |
-| `parsing_dollars/go` | 2.23 ms | 2.22 ms | 1.005× | 0.467 | within noise | 1.0000× |
+| `parsing_dollars/flux` | 1.182 s | 1.016 s | 1.163× | 0.081 | within noise | 1.1927× |
+| `parsing_dollars/flux-direct` | 376.8 ms | 366.2 ms | 1.029× | 0.001 | slower | 1.0530× |
+| `parsing_dollars/flux-native` | 15.8 ms | 44.1 ms | 0.359× | 0.000 | faster | 0.3795× |
+| `parsing_dollars/flux-native-direct` | 2.85 ms | 2.30 ms | 1.239× | 0.000 | slower | 0.9952× |
+| `parsing_dollars/rust` | 1.16 ms | 1.15 ms | 1.008× | 0.707 | within noise | 0.9856× |
+| `parsing_dollars/python` | 61.7 ms | 63.1 ms | 0.977× | 0.003 | faster | 0.9994× |
+| `parsing_dollars/haskell` | 16.6 ms | 16.9 ms | 0.985× | 0.003 | faster | 0.9961× |
+| `parsing_dollars/ocaml` | 16.4 ms | 16.3 ms | 1.004× | 0.000 | slower | 0.9988× |
+| `parsing_dollars/koka` | 10.1 ms | 10.4 ms | 0.971× | 0.000 | faster | 0.9994× |
+| `parsing_dollars/erlang` | 81.5 ms | 78.8 ms | 1.034× | 0.000 | slower | 1.0221× |
+| `parsing_dollars/elixir` | 156.1 ms | 152.4 ms | 1.025× | 0.000 | slower | 1.0138× |
+| `parsing_dollars/go` | 2.25 ms | 2.23 ms | 1.008× | 0.454 | within noise | 0.9960× |
 
-Geomean of now / baseline: 1.011×
+Geomean of now / baseline: 0.950×
 
 p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
@@ -1844,13 +1845,13 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 |:---|---:|---:|---:|
 | `aether_allocs` | 0 | 0 | 0 |
 | `aether_drops` | 40 | 40 | +0.00% |
-| `aether_dups` | 4 | 4 | +0.00% |
+| `aether_dups` | 5 | 4 | +25.00% |
 | `aether_reuses` | 0 | 0 | 0 |
-| `bytecode_bytes` | 6411 | 6411 | +0.00% |
-| `compiler_allocs` | 2001953 | 2001958 | -0.00% |
-| `core_size` | 353 | 353 | +0.00% |
-| `vm_allocs` | 41781979 | 41781979 | +0.00% |
-| `vm_instructions` | 42854035 | 42854035 | +0.00% |
+| `bytecode_bytes` | 6415 | 6411 | +0.06% |
+| `compiler_allocs` | 2002364 | 2001953 | +0.02% |
+| `core_size` | 358 | 353 | +1.42% |
+| `vm_allocs` | 42909232 | 41781979 | +2.70% |
+| `vm_instructions` | 42854036 | 42854035 | +0.00% |
 <!-- parsing-dollars-report:end -->
 
 ## Recursive Fibonacci
