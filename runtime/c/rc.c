@@ -876,6 +876,20 @@ move_down:
     }
 }
 
+/* @KI-253: the free path is outlined, so a drop that doesn't free needs no
+ * frame: inlined into flux_drop, it made every call save six register pairs
+ * before the immediate test. It isn't marked cold: compiled for size, it
+ * made a program whose drops mostly free, rbtree, retire 3% more. */
+static __attribute__((noinline)) void flux_drop_free(void *ptr, FluxHeader *hdr) {
+    if (hdr->obj_tag == FLUX_OBJ_EVIDENCE) {
+        flux_drop_evidence(ptr);
+    } else if (scan_count(ptr) > 0) {
+        flux_drop_free_recx(ptr);
+    } else {
+        flux_block_free(ptr);
+    }
+}
+
 void flux_drop(int64_t val) {
     if (!flux_is_ptr(val)) return;
     void *ptr = flux_untag_ptr(val);
@@ -893,14 +907,7 @@ void flux_drop(int64_t val) {
                                                 memory_order_acq_rel);
         if (old + 1 != 0) return;
     }
-
-    if (hdr->obj_tag == FLUX_OBJ_EVIDENCE) {
-        flux_drop_evidence(ptr);
-    } else if (scan_count(ptr) > 0) {
-        flux_drop_free_recx(ptr);
-    } else {
-        flux_block_free(ptr);
-    }
+    flux_drop_free(ptr, hdr);
 }
 
 /*
