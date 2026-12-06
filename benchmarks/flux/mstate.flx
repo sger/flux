@@ -1,0 +1,55 @@
+// Koka's mstate (test/bench/koka/mstate.kk): counter's state, held by a
+// handler whose clauses give back functions of the state. Each clause
+// resumes inside the function it returns, so the resumes nest one per
+// perform. It prints the starting value.
+import Flow.Env as Env
+import Flow.Array as Array
+
+effect St {
+    get : () -> Int
+    set : (Int) -> ()
+}
+
+fn counter(c: Int) -> Int with St {
+    let i = perform St.get()
+    if i == 0 { c } else {
+        perform St.set(i - 1)
+        counter(c + 1)
+    }
+}
+
+// Koka's handler returns `fn(s) x` for the action's result.
+// @KI-190: on the VM an unannotated `\(s)` here stops with E1004.
+fn action() -> ((Int) -> Int) with St {
+    let c = counter(0)
+    \(s: Int) -> c
+}
+
+// @KI-183: natively `resume(s)(s)` doesn't call what the resume gives
+// back, so it is bound first.
+fn run(n: Int) -> Int {
+    let f = action() handle St {
+        get(resume) -> \(s) -> {
+            let k = resume(s)
+            k(s)
+        },
+        set(resume, x) -> \(s) -> {
+            let k = resume(())
+            k(x)
+        }
+    }
+    f(n)
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(run(size(10100)))
+}

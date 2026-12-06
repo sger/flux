@@ -161,6 +161,73 @@ fn main(x, y) {
     assert!(rendered.contains(" xor i64 "), "expected integer xor");
     assert!(rendered.contains(" shl i64 "), "expected integer shl");
     assert!(rendered.contains(" ashr i64 "), "expected integer ashr");
+
+    // LLVM makes a shift by 64 or more, or by a negative amount, poison. The
+    // VM takes the amount modulo 64, so native code must mask it first (KI-218).
+    let masked: std::collections::HashSet<&str> = rendered
+        .lines()
+        .filter_map(|line| {
+            let (dst, rhs) = line.trim().split_once(" = and i64 ")?;
+            rhs.ends_with(", 63").then_some(dst)
+        })
+        .collect();
+    let variable_shifts: Vec<&str> = rendered
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains(" = shl i64 ") || line.contains(" = ashr i64 "))
+        .filter(|line| line.rsplit(", ").next().is_some_and(|amount| amount.starts_with('%')))
+        .collect();
+    assert!(!variable_shifts.is_empty(), "expected shifts by a run-time amount");
+    for shift in variable_shifts {
+        let amount = shift.rsplit(", ").next().unwrap_or_default();
+        assert!(masked.contains(amount), "shift amount is not masked to 6 bits: {shift}");
+    }
+}
+
+/// Int division and remainder run inline: the zero check panics out of
+/// line, and the common path makes no call into the C runtime.
+#[test]
+fn int_division_runs_without_a_runtime_call() {
+    let ll = compile_to_llvm_ir(
+        r#"
+fn quot(x: Int, y: Int) -> Int { x / y }
+fn rem(x: Int, y: Int) -> Int { x % y }
+"#,
+    );
+    for name in ["flux_quot", "flux_rem"] {
+        let text = llvm_function_text(&ll, name);
+        assert!(
+            !text.contains("flux_rt_div_loc") && !text.contains("flux_rt_mod_loc"),
+            "{name} calls the C runtime:\n{text}"
+        );
+    }
+}
+
+/// A function over Ints is emitted once. Proposal 0140's `$w` worker copy
+/// was never called by anything but another worker, so it only added code
+/// and a second debug location for each line.
+#[test]
+fn an_int_function_has_no_unused_worker_copy() {
+    let ran = crate::support::flux_runner::flux_source(
+        r#"
+fn add(x: Int, y: Int) -> Int { x + y }
+
+fn main() with IO {
+    print(add(1, 2))
+}
+"#,
+        "no_worker_copy",
+    )
+    .native()
+    .no_cache()
+    .args(&["--emit-llvm"])
+    .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let ll = &ran.stdout;
+    assert!(ll.contains("_add("), "no add function in the emitted IR:\n{ll}");
+    let workers: Vec<&str> =
+        ll.lines().filter(|line| line.starts_with("define") && line.contains("$w(")).collect();
+    assert!(workers.is_empty(), "worker copies emitted: {workers:?}");
 }
 
 #[test]
@@ -193,6 +260,81 @@ fn factorial(n, acc) {
     );
 }
 
+/// Until native code boxes big Ints (KI-039), `UnboxInt` is the untag
+/// shift and `BoxInt` the tag, whether or not the unbox releases its word.
+#[test]
+fn boxing_instructions_emit_the_tag_and_untag() {
+    let mut program = LirProgram::new();
+    program.push_function(LirFunction {
+        name: "rebox".to_string(),
+        id: LirFuncId(1),
+        qualified_name: "rebox".to_string(),
+        is_dict_def: false,
+        params: vec![LirVar(0)],
+        blocks: vec![LirBlock {
+            id: BlockId(0),
+            params: Vec::new(),
+            instrs: vec![
+                LirInstr::UnboxInt { dst: LirVar(1), val: LirVar(0), release: true },
+                LirInstr::BoxInt { dst: LirVar(2), raw: LirVar(1) },
+            ],
+            terminator: LirTerminator::Return(LirVar(2)),
+            locs: Vec::new(),
+            term_loc: Default::default(),
+        }],
+        next_var: 3,
+        capture_vars: Vec::new(),
+        param_reps: Vec::new(),
+        raw_ints: std::collections::HashSet::new(),
+        result_rep: FluxRep::TaggedRep,
+        debug: None,
+    });
+    let ll = emit_llvm_ir(&program);
+    let rebox = llvm_function_text(&ll, "flux_rebox");
+    assert!(rebox.contains("%v1 = ashr i64 %v0, 1"), "{rebox}");
+    assert!(rebox.contains("shl i64 %v1, 1"), "{rebox}");
+    assert!(rebox.contains("%v2 = or i64"), "{rebox}");
+    assert!(!rebox.contains("call"), "{rebox}");
+}
+
+/// `LirConst::Int` is a raw word, emitted as the number itself. A
+/// `BigInt` literal keeps the truncated tagged word until big Ints are
+/// boxed (KI-039).
+#[test]
+fn an_int_constant_is_raw_and_a_big_int_keeps_its_tagged_word() {
+    let big = 1i64 << 62;
+    let mut program = LirProgram::new();
+    program.push_function(LirFunction {
+        name: "consts".to_string(),
+        id: LirFuncId(1),
+        qualified_name: "consts".to_string(),
+        is_dict_def: false,
+        params: Vec::new(),
+        blocks: vec![LirBlock {
+            id: BlockId(0),
+            params: Vec::new(),
+            instrs: vec![
+                LirInstr::Const { dst: LirVar(0), value: LirConst::Int(5) },
+                LirInstr::Const { dst: LirVar(1), value: LirConst::BigInt(big) },
+            ],
+            terminator: LirTerminator::Return(LirVar(1)),
+            locs: Vec::new(),
+            term_loc: Default::default(),
+        }],
+        next_var: 2,
+        capture_vars: Vec::new(),
+        param_reps: Vec::new(),
+        raw_ints: std::collections::HashSet::new(),
+        result_rep: FluxRep::TaggedRep,
+        debug: None,
+    });
+    let ll = emit_llvm_ir(&program);
+    let consts = llvm_function_text(&ll, "flux_consts");
+    assert!(consts.contains("add i64 5, 0"), "{consts}");
+    let tagged = (big << 1) | 1;
+    assert!(consts.contains(&format!("add i64 {tagged}, 0")), "{consts}");
+}
+
 /// A walk that takes each cell apart (KI-164's `nodes`, binarytrees'
 /// `check_tree` clone) frees one on every node. On macOS arm64 the common
 /// case, a chunk block on the thread that owns the heap, goes back on its
@@ -223,6 +365,7 @@ fn a_shell_free_pushes_an_owned_chunk_block_inline() {
         next_var: 2,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
+        raw_ints: std::collections::HashSet::new(),
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -296,6 +439,7 @@ fn outlines_excess_run_async_with_calls_before_llvm_rendering() {
         next_var: 13,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
+        raw_ints: std::collections::HashSet::new(),
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -396,4 +540,193 @@ fn emit_llvm_prints_ir_for_a_program_that_imports_the_prelude() {
         .run();
     assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
     assert!(ran.stdout.contains("define "), "no function in the emitted IR:\n{}", ran.stdout);
+}
+
+/// `name`'s LIR in `source`, as `flux --native --dump-lir` prints it.
+fn lir_of(source: &str, label: &str, name: &str) -> String {
+    let ran = crate::support::flux_runner::flux_source(source, label)
+        .native()
+        .no_cache()
+        .args(&["--dump-lir"])
+        .run();
+    assert!(ran.success, "--dump-lir failed:\n{}", ran.stderr);
+    let header = format!("fn {name} [");
+    let lines: Vec<&str> = ran
+        .stdout
+        .lines()
+        .skip_while(|line| !line.starts_with(&header))
+        .take_while(|line| *line != "}")
+        .collect();
+    assert!(!lines.is_empty(), "no `{name}` in the LIR:\n{}", ran.stdout);
+    lines.join("\n")
+}
+
+/// An Int let is a raw word natively: a chain of Int operations on lets
+/// neither untags nor tags between them. The parameters are unboxed once,
+/// the result is boxed once, and the literal operand is a raw constant.
+#[test]
+fn int_arithmetic_on_lets_has_no_tag_or_untag_between_operations() {
+    let lir = lir_of(
+        r#"
+fn mix(x: Int, y: Int) -> Int {
+    let a = x * 2
+    let b = a + y
+    b - 1
+}
+
+fn main() with IO {
+    print(mix(3, 4))
+}
+"#,
+        "raw_int_chain",
+        "mix",
+    );
+    assert!(!lir.contains("tag_int("), "{lir}");
+    assert_eq!(lir.matches("unbox_int_move(").count(), 2, "{lir}");
+    assert_eq!(lir.matches("= box_int(").count(), 1, "{lir}");
+    assert!(lir.contains("const Int(2)"), "{lir}");
+}
+
+/// Both arms of an Int let's `if` give a raw word: the literal arm is a raw
+/// constant, and nothing is tagged on the way into the join.
+#[test]
+fn an_int_join_takes_raw_words_from_both_arms() {
+    let lir = lir_of(
+        r#"
+fn pick(n: Int, flag: Bool) -> Int {
+    let r: Int = if flag { 7 } else { n + 1 }
+    r * 2
+}
+
+fn main() with IO {
+    print(pick(5, false))
+}
+"#,
+        "raw_int_join",
+        "pick",
+    );
+    assert!(!lir.contains("tag_int("), "{lir}");
+    assert!(lir.contains("const Int(7)"), "{lir}");
+}
+
+/// A match of a raw Int against literals compares words, with no call into
+/// the runtime.
+#[test]
+fn an_int_literal_match_compares_raw_words() {
+    let lir = lir_of(
+        r#"
+fn named(n: Int) -> String {
+    match n % 4 {
+        0 -> "zero",
+        1 -> "one",
+        _ -> "many",
+    }
+}
+
+fn main() with IO {
+    print(named(9))
+}
+"#,
+        "raw_int_match",
+        "named",
+    );
+    assert!(!lir.contains("call CmpEq("), "{lir}");
+    assert_eq!(lir.matches("icmp eq").count(), 2, "{lir}");
+}
+
+/// A call to a function that may yield, whose result is only returned, is
+/// a tail call, so a loop that performs once per turn leaves no frame
+/// behind each turn for the next perform to yield through (KI-232). A call
+/// whose result is worked on stays a call.
+#[test]
+fn an_effectful_call_whose_result_is_returned_is_a_tail_call_ki232() {
+    let source = r#"
+effect Tick {
+    tick : (Int) -> ()
+}
+
+fn countdown(i: Int) -> Int with Tick {
+    if i == 0 { i } else {
+        perform Tick.tick(i)
+        countdown(i - 1)
+    }
+}
+
+fn summed(i: Int) -> Int with Tick {
+    if i == 0 { i } else {
+        perform Tick.tick(i)
+        summed(i - 1) + 1
+    }
+}
+
+fn main() with IO {
+    print(countdown(3) handle Tick { tick(resume, x) -> resume(()) })
+    print(summed(3) handle Tick { tick(resume, x) -> resume(()) })
+}
+"#;
+    let direct_call =
+        |lir: &str| lir.lines().any(|l| l.contains("= call ") && l.contains("[direct "));
+    let tail = lir_of(source, "effectful_tail_call_ki232", "countdown");
+    assert!(tail.contains("tailcall "), "{tail}");
+    assert!(!direct_call(&tail), "{tail}");
+    let not_tail = lir_of(source, "effectful_tail_call_ki232", "summed");
+    assert!(!not_tail.contains("tailcall "), "{not_tail}");
+    assert!(direct_call(&not_tail), "{not_tail}");
+}
+
+/// A clause that resumes as its last act, written in a function whose
+/// effects may suspend, gives `resume` no continuation of its own: one that
+/// only returned the result was extended once per perform, so a loop of
+/// performs under another handler took time growing with the square of its
+/// turns (KI-241). A clause that works on `resume`'s result keeps one.
+#[test]
+fn a_clause_that_resumes_as_its_last_act_extends_nothing_ki241() {
+    let source = r#"
+effect Read {
+    read : () -> Int
+}
+
+effect Stop {
+    stop : () -> Int
+}
+
+fn go(i: Int) -> Int with Read {
+    let c = perform Read.read()
+    if i == 0 { c } else { go(i - 1) }
+}
+
+fn last(n: Int) -> Int with Stop {
+    go(n) handle Read { read(resume) -> resume(1) }
+}
+
+fn worked(n: Int) -> Int with Stop {
+    go(n) handle Read { read(resume) -> resume(1) + 1 }
+}
+
+fn main() with IO {
+    print(last(3) handle Stop { stop(resume) -> 0 })
+    print(worked(3) handle Stop { stop(resume) -> 0 })
+}
+"#;
+    let ran = crate::support::flux_runner::flux_source(source, "clause_extends_nothing_ki241")
+        .native()
+        .no_cache()
+        .args(&["--emit-llvm"])
+        .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let clause = |owner: &str| -> String {
+        let marker = format!("_{owner}_handler_");
+        let start = ran
+            .stdout
+            .lines()
+            .position(|l| {
+                l.starts_with("define ") && l.contains(&marker) && !l.contains(".closure_entry")
+            })
+            .unwrap_or_else(|| panic!("no clause of `{owner}` in the IR:\n{}", ran.stdout));
+        ran.stdout.lines().skip(start).take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let last = clause("last");
+    assert!(!last.contains("@flux_yield_extend"), "{last}");
+    let worked = clause("worked");
+    assert!(worked.contains("@flux_yield_extend"), "{worked}");
 }

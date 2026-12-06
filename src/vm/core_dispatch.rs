@@ -17,6 +17,7 @@ use crate::runtime::r#async::fiber_trace::{self, FiberEvent};
 use crate::runtime::hamt as rc_hamt;
 use crate::runtime::hash_key::HashKey;
 use crate::runtime::value::{Value, format_value};
+use crate::shared::int_arith;
 use crate::vm::fiber_debug::Blocked;
 
 // ── TCP handle table (proposal 0174 Phase 1b-vii) ────────────────────────────
@@ -2997,20 +2998,30 @@ pub fn execute_core_primop(
 
     match op {
         // ── Typed integer arithmetic ──────────────────────────────────
-        IAdd => int2(&args, |a, b| Value::Integer(a + b), "iadd"),
-        ISub => int2(&args, |a, b| Value::Integer(a - b), "isub"),
-        IMul => int2(&args, |a, b| Value::Integer(a * b), "imul"),
+        // @KI-038: Int wraps, as on the bytecode fast path.
+        IAdd => int2(&args, |a, b| Value::Integer(int_arith::add(a, b)), "iadd"),
+        ISub => int2(&args, |a, b| Value::Integer(int_arith::sub(a, b)), "isub"),
+        IMul => int2(&args, |a, b| Value::Integer(int_arith::mul(a, b)), "imul"),
         IDiv => int2_result(
             &args,
             |a, b| {
-                if b == 0 { Err("division by zero".into()) } else { Ok(Value::Integer(a / b)) }
+                if b == 0 {
+                    Err("division by zero".into())
+                } else {
+                    // @KI-040: MIN / -1 is MIN.
+                    Ok(Value::Integer(int_arith::div(a, b)))
+                }
             },
             "idiv",
         ),
         IMod => int2_result(
             &args,
             |a, b| {
-                if b == 0 { Err("modulo by zero".into()) } else { Ok(Value::Integer(a % b)) }
+                if b == 0 {
+                    Err("modulo by zero".into())
+                } else {
+                    Ok(Value::Integer(int_arith::rem(a, b)))
+                }
             },
             "imod",
         ),
@@ -3052,14 +3063,15 @@ pub fn execute_core_primop(
 
         // ── Numeric helpers ───────────────────────────────────────────
         Abs => match &args[0] {
-            Value::Integer(v) => Ok(Value::Integer(v.abs())),
+            // @KI-038: abs(MIN) wraps to MIN.
+            Value::Integer(v) => Ok(Value::Integer(int_arith::abs(*v))),
             Value::Float(v) => Ok(Value::Float(v.abs())),
             other => Err(terr("abs", "Number", other)),
         },
         Min => numeric_min_max(&args, "min", true),
         Max => numeric_min_max(&args, "max", false),
         Neg => match &args[0] {
-            Value::Integer(v) => Ok(Value::Integer(-v)),
+            Value::Integer(v) => Ok(Value::Integer(int_arith::neg(*v))),
             Value::Float(v) => Ok(Value::Float(-v)),
             other => Err(terr("neg", "Number", other)),
         },
@@ -3272,6 +3284,8 @@ pub fn execute_core_primop(
 
         // ── Type tag inspection ───────────────────────────────────────
         IsInt => Ok(Value::Boolean(matches!(args[0], Value::Integer(_)))),
+        // The VM holds every Int the same way, so boxing returns its argument.
+        BoxInt | UnboxInt | UnboxIntMove => Ok(args[0].clone()),
         IsFloat => Ok(Value::Boolean(matches!(args[0], Value::Float(_)))),
         IsString => Ok(Value::Boolean(matches!(args[0], Value::String(_)))),
         IsBool => Ok(Value::Boolean(matches!(args[0], Value::Boolean(_)))),
@@ -3522,7 +3536,7 @@ pub fn execute_core_primop(
 
         // ── Effect handler ops (native-only, Koka-style yield model) ────
         EvvGet | EvvSet | FreshMarker | EvvInsert | YieldTo | YieldExtend | YieldPrompt
-        | IsYielding | PerformDirect => {
+        | IsYielding | PerformDirect | InPlaceSetState => {
             Err(format!("CorePrimOp {:?} is native-backend only (Koka yield model)", op))
         }
 
@@ -4514,7 +4528,7 @@ fn safe_arith_div(args: &[Value]) -> Result<Value, String> {
             if *b == 0 {
                 Ok(Value::None)
             } else {
-                Ok(Value::Some(Rc::new(Value::Integer(a / b))))
+                Ok(Value::Some(Rc::new(Value::Integer(int_arith::div(*a, *b)))))
             }
         }
         (Value::Float(a), Value::Float(b)) => {
@@ -4552,7 +4566,7 @@ fn safe_arith_mod(args: &[Value]) -> Result<Value, String> {
             if *b == 0 {
                 Ok(Value::None)
             } else {
-                Ok(Value::Some(Rc::new(Value::Integer(a % b))))
+                Ok(Value::Some(Rc::new(Value::Integer(int_arith::rem(*a, *b)))))
             }
         }
         (Value::Float(a), Value::Float(b)) => {

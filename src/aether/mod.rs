@@ -25,6 +25,7 @@ pub mod callee;
 pub mod check_fbip;
 pub mod display;
 pub mod drop_spec;
+pub mod explicit_boxing;
 pub mod fbip_analysis;
 pub mod free_vars;
 pub mod fusion;
@@ -34,6 +35,7 @@ pub mod owned_clone;
 pub mod reuse;
 pub mod reuse_analysis;
 pub mod reuse_spec;
+pub mod tail_resumptive;
 pub mod verify;
 
 use crate::core::{
@@ -169,6 +171,10 @@ pub enum AetherExpr {
         effect: Identifier,
         parameter: Option<Box<AetherExpr>>,
         handlers: Vec<AetherHandler>,
+        /// @KI-238: native code's prompt may pass a yield on to an outer
+        /// handler, and as for `AetherCall` the frame's continuation takes
+        /// these over.
+        owned_after: Vec<CoreBinderId>,
         span: Span,
     },
     Dup {
@@ -360,6 +366,7 @@ impl AetherExpr {
                 effect,
                 parameter: parameter.map(|p| Box::new(Self::from_core(*p))),
                 handlers: handlers.into_iter().map(AetherHandler::from_core).collect(),
+                owned_after: Vec::new(),
                 span,
             },
         }
@@ -430,7 +437,7 @@ impl AetherExpr {
                 args: args.into_iter().map(Self::into_core).collect(),
                 span,
             },
-            Self::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
+            Self::Handle { body, effect, parameter, handlers, span, .. } => CoreExpr::Handle {
                 body: Box::new(body.into_core()),
                 effect,
                 parameter: parameter.map(|p| Box::new(p.into_core())),
@@ -1050,6 +1057,7 @@ fn lower_with_clone_names(
     // not be blamed on this program.
     let _ = take_pass_failure();
     let mut semantic_core = core.clone();
+    explicit_boxing::run(&mut semantic_core, interner)?;
     let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
         &mut semantic_core,
         interner,

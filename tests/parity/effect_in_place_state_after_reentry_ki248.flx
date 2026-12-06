@@ -1,0 +1,33 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-248. A clause with a state performs to a handler whose clause
+//      works after `resume`. Natively the clause runs in place, yields
+//      part-way, is re-entered, and writes its state then; on the VM its
+//      handle captures. Each `tick` gives back the old count (0, 10, 20, 30,
+//      40) and each of the five `ask` clauses adds 1 once its `resume`
+//      returns. The VM printed 101: one `+ 1`, not five.
+// parity-expected-stdout-begin
+// 105
+// parity-expected-stdout-end
+
+effect Ask {
+    ask : () -> Int
+}
+
+effect Count {
+    tick : () -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Count {
+    if n == 0 { acc } else { loop(n - 1, acc + perform Count.tick()) }
+}
+
+fn counted(n: Int) -> Int with Ask {
+    loop(n, 0) handle Count(0) {
+        tick(resume, c) -> resume(c, c + perform Ask.ask())
+    }
+}
+
+fn main() with IO {
+    print(counted(5) handle Ask { ask(resume) -> resume(10) + 1 })
+}

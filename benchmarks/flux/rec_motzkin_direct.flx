@@ -1,0 +1,30 @@
+// rec_motzkin without handlers: sandmark's rec_seq_motzkin.
+import Flow.Env as Env
+import Flow.Array as Array
+
+fn sum(f: (Int) -> Int, i: Int, stop: Int, acc: Int) -> Int {
+    if i > stop { acc } else { sum(f, i + 1, stop, acc + f(i)) }
+}
+
+fn motz(n: Int) -> Int {
+    if n <= 1 {
+        1
+    } else {
+        let limit = n - 2
+        let product = \(i: Int) -> motz(i) * motz(limit - i)
+        motz(n - 1) + sum(product, 0, limit, 0)
+    }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(motz(size(21)))
+}

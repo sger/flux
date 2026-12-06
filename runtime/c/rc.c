@@ -201,6 +201,9 @@ static atomic_flag      live_lock  = ATOMIC_FLAG_INIT;
  * In-place reuse goes through neither, so a reused cell counts once. */
 static size_t           heap_allocs = 0;
 static size_t           heap_frees  = 0;
+/* The payload bytes of every block allocated, so a test can see what an
+ * operation allocates grow with its input (KI-246). */
+static size_t           heap_bytes  = 0;
 
 static void live_lock_acquire(void) {
     while (atomic_flag_test_and_set_explicit(&live_lock, memory_order_acquire)) {
@@ -223,6 +226,7 @@ static void live_link(FluxDebugPrefix *prefix) {
     live_last = prefix;
     live_count++;
     heap_allocs++;
+    heap_bytes += prefix->size;
     live_lock_release();
 }
 
@@ -286,6 +290,7 @@ static const char *debug_kind(uint8_t obj_tag) {
         case FLUX_OBJ_FLOAT:    return "a Float";
         case FLUX_OBJ_THUNK:    return "a thunk";
         case FLUX_OBJ_MAP:      return "a Map node";
+        case FLUX_OBJ_CELL:     return "a handler's state";
         default:                return "a value";
     }
 }
@@ -314,9 +319,9 @@ void flux_debug_heap_report_stats(void) {
     const char *wanted = getenv("FLUX_HEAP_STATS");
     if (!wanted || !*wanted || strcmp(wanted, "0") == 0) return;
     live_lock_acquire();
-    size_t allocs = heap_allocs, frees = heap_frees, live = live_count;
+    size_t allocs = heap_allocs, frees = heap_frees, live = live_count, bytes = heap_bytes;
     live_lock_release();
-    fprintf(stderr, "heap: allocs=%zu frees=%zu live=%zu\n", allocs, frees, live);
+    fprintf(stderr, "heap: allocs=%zu frees=%zu live=%zu bytes=%zu\n", allocs, frees, live, bytes);
     fflush(stderr);
 }
 
@@ -665,8 +670,8 @@ void flux_gc_free(void *ptr) {
  * ADT:        { int32_t ctor_tag, int32_t field_count, i64 fields[] }
  *   → prefix = 8 bytes = 1 word, fields at offset 1
  *
- * BigInt:     { uint8_t tag, pad[7], int64_t value }
- *   → 0 scannable fields (value is raw int, not a tagged pointer)
+ * BigInt:     { int64_t value }, tagged FLUX_OBJ_BIGINT in the header
+ *   → 0 scannable fields (value is a raw int, not a tagged word)
  */
 static int flux_scan_offset(uint8_t obj_tag) {
     switch (obj_tag) {
@@ -719,29 +724,28 @@ static inline uint32_t load_progress(void *ptr) {
 }
 
 /*
- * Evidence vectors are not compatible with the generic scan_fsize scanner:
- * their payload starts with a 32-bit count, followed by packed 6-word entries
- * that mix tagged ints and owned references.
+ * An evidence entry (effects.c) is not compatible with the generic
+ * scan_fsize scanner: its six words mix tagged ints with the three owned
+ * references below, at the offsets effects.c gives them.
  */
-#define FLUX_EVV_ENTRY_WORDS  6
 #define FLUX_EVV_HANDLER_OFF  2
 #define FLUX_EVV_PARENT_OFF   3
 #define FLUX_EVV_STATE_OFF    4
 
-typedef struct {
-    int32_t count;
-    int64_t data[];
-} FluxEvvArray;
+static inline void *flux_field_should_free(void *ptr, int field_idx);
 
+/* @KI-246: an entry's parent is the rest of the evidence list. It is
+ * released in a loop, so a long list freed at once takes no stack per
+ * entry. */
 static void flux_drop_evidence(void *ptr) {
-    FluxEvvArray *evv = (FluxEvvArray *)ptr;
-    for (int32_t i = 0; i < evv->count; i++) {
-        int64_t *entry = &evv->data[i * FLUX_EVV_ENTRY_WORDS];
+    while (ptr) {
+        int64_t *entry = (int64_t *)ptr;
         flux_drop(entry[FLUX_EVV_HANDLER_OFF]);
-        flux_drop(entry[FLUX_EVV_PARENT_OFF]);
         flux_drop(entry[FLUX_EVV_STATE_OFF]);
+        void *parent = flux_field_should_free(entry, FLUX_EVV_PARENT_OFF);
+        flux_block_free(ptr);
+        ptr = parent;
     }
-    flux_block_free(ptr);
 }
 
 void flux_dup_range(const int64_t *vals, uint32_t n) {
@@ -816,7 +820,14 @@ move_down:
     offset = flux_scan_offset(header_of(ptr)->obj_tag);
     fields = (int64_t *)((char *)ptr + offset * 8);
 
-    if (scan_fsize == 0) {
+    if (header_of(ptr)->obj_tag == FLUX_OBJ_EVIDENCE) {
+        /* @KI-225: evidence has no scannable fields (its scan_fsize is 0)
+         * but a scanner of its own, as in flux_drop. A resume closure holds
+         * one, and freed as a leaf here it kept its handlers, states and
+         * parent alive. */
+        flux_drop_evidence(ptr);
+    }
+    else if (scan_fsize == 0) {
         /* Leaf node: free directly. */
         flux_block_free(ptr);
     }
@@ -973,13 +984,21 @@ int flux_rc_is_thread_local(int64_t val) {
  */
 static void flux_rc_promote_recurse(void *ptr);
 
+/* @KI-246: the parent, the rest of the evidence list, is promoted in a
+ * loop, as far as the first entry already shared. */
 static void flux_rc_promote_evidence(void *ptr) {
-    FluxEvvArray *evv = (FluxEvvArray *)ptr;
-    for (int32_t i = 0; i < evv->count; i++) {
-        int64_t *entry = &evv->data[i * FLUX_EVV_ENTRY_WORDS];
+    for (;;) {
+        int64_t *entry = (int64_t *)ptr;
         flux_rc_promote(entry[FLUX_EVV_HANDLER_OFF]);
-        flux_rc_promote(entry[FLUX_EVV_PARENT_OFF]);
         flux_rc_promote(entry[FLUX_EVV_STATE_OFF]);
+        int64_t parent = entry[FLUX_EVV_PARENT_OFF];
+        if (!flux_is_ptr(parent)) return;
+        ptr = flux_untag_ptr(parent);
+        if (!ptr) return;
+        FluxHeader *hdr = header_of(ptr);
+        int32_t rc = rc_load_relaxed(hdr);
+        if (rc <= 0 || rc_sticky(rc)) return;
+        atomic_store_explicit(&hdr->refcount, -rc, memory_order_release);
     }
 }
 

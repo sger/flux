@@ -44,6 +44,9 @@ impl VM {
             entry_frame_index: self.frame_index.saturating_sub(1),
             inner_handlers: vec![],
             state_marker: None,
+            handler: None,
+            evidence: None,
+            in_place_marker: None,
             debug_serials: Vec::new(),
         })))
     }
@@ -68,6 +71,8 @@ impl VM {
         shell.entry_frame_index = frame_index.saturating_sub(1);
         shell.inner_handlers.clear();
         shell.state_marker = None;
+        shell.handler = None;
+        shell.evidence = None;
         shell
     }
 
@@ -351,10 +356,10 @@ impl VM {
     /// `num_args` must be 1 (the resume value) or 2 for parameterized
     /// handlers (`resume_value`, `next_state`).
     ///
-    /// Tail-position resume transfers control directly to the captured
-    /// continuation. Non-tail resume runs the captured continuation to the
-    /// handler boundary, restores the caller frame, and pushes the continuation
-    /// result in the ordinary call result slot.
+    /// A tail-position resume whose handler is still installed transfers
+    /// control to the continuation where it was captured. Any other resume
+    /// runs the continuation on top of the frame that called it
+    /// (`resume_on_top`), as a call does.
     pub(super) fn execute_resume(
         &mut self,
         num_args: usize,
@@ -368,27 +373,37 @@ impl VM {
         let next_state = if num_args == 2 { Some(self.pop_untracked()?) } else { None };
         let resume_val = self.pop_untracked()?;
         let cont_val = self.pop_untracked()?; // the callee (Continuation)
-        let next_state_for_caller = next_state.clone();
-
-        if caller_ip_advance.is_some() && self.debugger.is_some() {
-            let entry = match &cont_val {
-                Value::Continuation(rc) => rc.borrow().entry_frame_index,
-                _ => self.frame_index,
-            };
-            self.debug_note_resume_start(entry);
-        }
-        let caller = caller_ip_advance.map(|advance| {
-            let mut frame = self.current_frame().clone();
-            frame.ip += advance;
-            let stack =
-                self.stack[..self.sp].iter().map(super::slot::from_slot_ref).collect::<Vec<_>>();
-            (self.frame_index, frame, stack, self.handler_stack.clone())
-        });
 
         let cont_rc = match cont_val {
             Value::Continuation(rc) => rc,
             _ => unreachable!("execute_resume called with non-Continuation callee"),
         };
+        // @KI-243: a parameterized clause run in place resumes by setting its
+        // handler's state and returning `v`, the perform's value.
+        let in_place_marker = cont_rc.borrow().in_place_marker;
+        if let Some(marker) = in_place_marker {
+            let next_state = next_state.ok_or_else(|| {
+                "parameterized handler resume expects next state argument".to_string()
+            })?;
+            let handler =
+                self.handler_stack.iter_mut().rfind(|h| h.marker == marker).ok_or_else(|| {
+                    "parameterized handler resume could not find handler frame".to_string()
+                })?;
+            handler.state = Some(next_state);
+            let slot = match caller_ip_advance {
+                Some(advance) => {
+                    self.frames[self.frame_index].ip += advance;
+                    return_slot
+                }
+                None => {
+                    let slot = self.pop_frame_return_slot();
+                    self.leave_resume_boundaries();
+                    slot
+                }
+            };
+            self.reset_sp(slot)?;
+            return self.push(resume_val);
+        }
 
         // Sole-owner fast path: move the `Continuation` out of its `Rc` and
         // reuse its buffers. Only a multi-shot resume (the captured value is
@@ -398,14 +413,81 @@ impl VM {
             Ok(cell) => cell.into_inner(),
             Err(rc) => rc.borrow().clone(),
         };
-        let entry_frame_index = cont_shell.entry_frame_index;
-        let entry_sp = cont_shell.entry_sp;
-        let captured_sp = cont_shell.sp;
+        let evidence = cont_shell.evidence.take();
+        let handler = cont_shell.handler.take();
+        let captured_at = handler
+            .as_ref()
+            .map(|h| (h.marker, h.entry_frame_index, h.entry_sp, h.entry_handler_stack_len));
+        // @KI-237: a non-tail resume runs its frames on top of the caller's,
+        // not in a loop of its own over the frames it was captured above: a
+        // perform there to a handler further out captures through the caller
+        // like through any frame. @KI-225: so does a resume whose handler is
+        // gone, its clause having returned.
+        if let Some(handler) = handler {
+            let installed = self.handler_stack.iter().any(|h| h.marker == handler.marker);
+            if caller_ip_advance.is_some() || !installed {
+                let ran = self.resume_on_top(
+                    &mut cont_shell,
+                    handler,
+                    evidence.unwrap_or_default(),
+                    resume_val,
+                    next_state,
+                    return_slot,
+                    caller_ip_advance,
+                );
+                if self.cont_pool.len() < crate::runtime::continuation::CONT_POOL_CAP {
+                    self.cont_pool.push(cont_shell);
+                }
+                return ran;
+            }
+        } else if caller_ip_advance.is_some() {
+            return Err("non-tail resume of a continuation without its handler".to_string());
+        }
+        // @KI-227: the frames run under the evidence they were captured
+        // with. An inner `handle` that ended during an earlier resume of the
+        // same continuation took its entry out of the current evidence, and
+        // its frame goes back on `handler_stack` below. A fiber's
+        // continuation carries none.
+        if let Some(captured) = evidence {
+            self.context.evidence = captured;
+        }
+        let mut entry_frame_index = cont_shell.entry_frame_index;
+        let mut entry_sp = cont_shell.entry_sp;
+        let mut captured_sp = cont_shell.sp;
         let state_marker = cont_shell.state_marker;
         let mut frames = std::mem::take(&mut cont_shell.frames);
         let mut stack = std::mem::take(&mut cont_shell.stack);
         let mut inner_handlers = std::mem::take(&mut cont_shell.inner_handlers);
         let debug_serials = std::mem::take(&mut cont_shell.debug_serials);
+
+        // @KI-248: a resume that ran this handler's frames on top of another
+        // frame moved the handler, but not this continuation, captured
+        // before, which still holds the positions it had. The frames go
+        // where the handler is now, or they land on the frames below it.
+        if let Some((marker, frame, sp, handlers)) = captured_at
+            && let Some(installed) = self.handler_stack.iter().rfind(|h| h.marker == marker)
+            && (installed.entry_frame_index, installed.entry_sp, installed.entry_handler_stack_len)
+                != (frame, sp, handlers)
+        {
+            let (to_frame, to_sp, to_handlers) = (
+                installed.entry_frame_index,
+                installed.entry_sp,
+                installed.entry_handler_stack_len,
+            );
+            entry_frame_index = moved(entry_frame_index, frame, to_frame)?;
+            entry_sp = moved(entry_sp, sp, to_sp)?;
+            captured_sp = moved(captured_sp, sp, to_sp)?;
+            for f in &mut frames {
+                f.base_pointer = moved(f.base_pointer, sp, to_sp)?;
+                f.return_slot = moved(f.return_slot, sp, to_sp)?;
+            }
+            for inner in &mut inner_handlers {
+                inner.entry_frame_index = moved(inner.entry_frame_index, frame, to_frame)?;
+                inner.entry_sp = moved(inner.entry_sp, sp, to_sp)?;
+                inner.entry_handler_stack_len =
+                    moved(inner.entry_handler_stack_len, handlers, to_handlers)?;
+            }
+        }
 
         // Unwind all frames above the handler boundary.
         // On background worker VMs the `frames` vec starts with a single
@@ -476,46 +558,145 @@ impl VM {
         if self.debugger.is_some() {
             self.debug_note_resumed(entry_frame_index, &debug_serials)?;
         }
+        Ok(())
+    }
 
-        if let Some((caller_frame_index, caller_frame, caller_stack, mut caller_handlers)) = caller
-        {
-            let ran = self.nested(|vm| {
-                while vm.frame_index > entry_frame_index {
-                    if vm.current_frame().ip >= vm.current_frame().instructions().len() {
-                        return Err("resumed continuation exited without return".to_string());
-                    }
-                    vm.execute_current_instruction(Some(entry_frame_index + 1))?;
-                }
-                Ok(())
-            });
-            if self.debugger.is_some() {
-                self.debug_note_resume_end();
+    /// Runs a continuation on top of the frame that called `resume`, as a
+    /// call does (KI-237), and as a deep handler's resume does, with its
+    /// handler put back around it (KI-225).
+    ///
+    /// A copy of the handler goes on the handler stack, marked
+    /// `resume_boundary` and entered at the calling frame, with the
+    /// caller's evidence to restore. The handlers installed inside the
+    /// continuation go above it, then the evidence at the perform, the
+    /// stack slice and the frames, every position moved by the same amount.
+    /// The dispatch loop carries on in the top frame. When a frame returns
+    /// into the caller (`leave_resume_boundaries`), the copy comes off and
+    /// the returned value is what `resume` gives. A perform in the frames to
+    /// the resumed handler finds the copy; one to a handler further out
+    /// captures through the caller's frame like through any other. A
+    /// `resume` in tail position first returns from the caller's frame, so
+    /// the continuation's value goes where the caller's would.
+    #[allow(clippy::too_many_arguments)]
+    fn resume_on_top(
+        &mut self,
+        cont: &mut Continuation,
+        mut handler: HandlerFrame,
+        evidence: crate::runtime::evidence::EvidenceVector,
+        resume_val: Value,
+        next_state: Option<Value>,
+        return_slot: usize,
+        caller_ip_advance: Option<usize>,
+    ) -> Result<(), String> {
+        // The `resume` call, where the caller shows while the frames run.
+        let call_ip = self.frames[self.frame_index].ip;
+        let base_sp = match caller_ip_advance {
+            Some(advance) => {
+                self.frames[self.frame_index].ip += advance;
+                return_slot
             }
-            ran?;
+            None => self.pop_frame_return_slot(),
+        };
+        let base_frame = self.frame_index;
+        // Positions move with the handler's entry: the captured stack starts
+        // at the outermost frame's base, above the slot that frame returns to.
+        let (entry_frame, entry_sp) = (cont.entry_frame_index, handler.entry_sp);
+        let saved_handlers = self.handler_stack.len();
 
-            let result = self.pop()?;
-            if let (Some(marker), Some(next_state)) = (state_marker, next_state_for_caller)
-                && let Some(handler) = caller_handlers.iter_mut().rfind(|h| h.marker == marker)
-            {
-                handler.state = Some(next_state);
+        let handlers_from = handler.entry_handler_stack_len;
+        handler.entry_frame_index = base_frame;
+        handler.entry_sp = base_sp;
+        handler.entry_handler_stack_len = saved_handlers;
+        let installed_over = std::mem::replace(
+            &mut handler.saved_evv,
+            std::mem::replace(&mut self.context.evidence, evidence),
+        );
+        handler.resume_boundary = true;
+        if cont.state_marker == Some(handler.marker) {
+            handler.state = Some(next_state.ok_or_else(|| {
+                "parameterized handler resume expects next state argument".to_string()
+            })?);
+        } else if next_state.is_some() {
+            return Err("non-parameterized resume received next state argument".to_string());
+        }
+        // @KI-238: the handles in the continuation run in the context of
+        // this resume, as native re-entries rebuild them: the resumed
+        // handler over the caller's evidence, and each one inside it over
+        // the one outside, so an arm that runs in place reaches the handlers
+        // around the resume, not those around the capture. A bare in-place
+        // boundary doesn't say which arm it serves, so with one the captured
+        // evidence stays. Resumed over the evidence the handle was installed
+        // over, the captured evidence is what a rebuild would make, as
+        // Koka's `evv-eq` finds, so it stays too.
+        let rebuild = !handler.saved_evv.is_same(&installed_over)
+            && cont.inner_handlers.iter().all(|inner| inner.marker != 0);
+        let mut running = rebuild.then(|| {
+            handler.saved_evv.insert(handler.effect, handler.marker, handler.arms.clone())
+        });
+        self.handler_stack.push(handler);
+        for mut inner in cont.inner_handlers.drain(..) {
+            inner.entry_frame_index = moved(inner.entry_frame_index, entry_frame, base_frame)?;
+            inner.entry_sp = moved(inner.entry_sp, entry_sp, base_sp)?;
+            inner.entry_handler_stack_len =
+                moved(inner.entry_handler_stack_len, handlers_from, saved_handlers)?;
+            if let Some(outside) = running.take() {
+                running = Some(outside.insert(inner.effect, inner.marker, inner.arms.clone()));
+                inner.saved_evv = outside;
             }
-
-            self.ensure_stack_capacity(caller_stack.len() + 1)?;
-            for (i, v) in caller_stack.into_iter().enumerate() {
-                self.stack_set(i, v);
-            }
-            self.sp = return_slot;
-            self.handler_stack = caller_handlers;
-            if caller_frame_index >= self.frames.len() {
-                self.frames.push(caller_frame);
-            } else {
-                self.frames[caller_frame_index] = caller_frame;
-            }
-            self.frame_index = caller_frame_index;
-            self.push(result)?;
+            self.handler_stack.push(inner);
+        }
+        if let Some(running) = running {
+            self.context.evidence = running;
         }
 
+        let captured_sp = moved(cont.sp, entry_sp, base_sp)?;
+        let stack_base = moved(cont.entry_sp, entry_sp, base_sp)?;
+        self.reset_sp(base_sp)?;
+        self.ensure_stack_capacity(captured_sp + 1)?;
+        for slot in base_sp..stack_base {
+            self.stack_set(slot, Value::None);
+        }
+        for (i, v) in cont.stack.drain(..).enumerate() {
+            self.stack_set(stack_base + i, v);
+        }
+        self.stack_set(captured_sp, resume_val);
+        self.sp = captured_sp + 1;
+
+        for mut frame in cont.frames.drain(..) {
+            frame.base_pointer = moved(frame.base_pointer, entry_sp, base_sp)?;
+            frame.return_slot = moved(frame.return_slot, entry_sp, base_sp)?;
+            self.push_frame(frame);
+            let below = self.frame_index - 1;
+            if below > base_frame {
+                self.call_ips[self.frame_index] = self.frames[below].ip.saturating_sub(1);
+            } else if caller_ip_advance.is_some() {
+                self.call_ips[self.frame_index] = call_ip;
+            }
+        }
+        let debug_serials = std::mem::take(&mut cont.debug_serials);
+        if self.debugger.is_some() {
+            self.debug_cover_suspension(base_frame, &debug_serials);
+            self.debug_note_resumed(base_frame, &debug_serials)?;
+        }
         Ok(())
+    }
+
+    /// Takes off the handler copies a `resume` put back above the frame
+    /// being returned into, as `OpEndHandle` does for a `handle`: the
+    /// continuation they covered has returned (KI-237).
+    #[inline(always)]
+    pub(super) fn leave_resume_boundaries(&mut self) {
+        while let Some(top) = self.handler_stack.last()
+            && top.resume_boundary
+            && top.entry_frame_index == self.frame_index
+        {
+            if let Some(handler) = self.handler_stack.pop() {
+                self.context.evidence = handler.saved_evv;
+            }
+            if self.debugger.is_some() {
+                self.debug_uncover_suspensions(self.frame_index);
+            }
+        }
     }
 
     /// Runs `body`, a dispatch loop nested inside an instruction of the
@@ -819,4 +1000,14 @@ impl RuntimeContext for VM {
         })?;
         self.pop()
     }
+}
+
+/// A position of a continuation's, captured above `from`, moved to lie as
+/// far above `to`. A resume that runs the continuation somewhere else moves
+/// every position it holds this way.
+fn moved(value: usize, from: usize, to: usize) -> Result<usize, String> {
+    value
+        .checked_sub(from)
+        .map(|offset| offset + to)
+        .ok_or_else(|| "resumed continuation holds a position below its boundary".into())
 }

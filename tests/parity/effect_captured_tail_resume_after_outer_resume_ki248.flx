@@ -1,0 +1,36 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-248. A captured clause performs to an outer handler whose clause
+//      resumes before it adds 1, then resumes its own continuation in tail
+//      position. The outer resume ran the inner handler's frames on top of
+//      the outer clause, and the VM's tail resume jumped to where they had
+//      been, over the outer clause, losing four of the five `+ 1`s: it
+//      printed 51 for 55. The second line, whose outer resume is a tail
+//      call, captures nothing outside and was right.
+// parity-expected-stdout-begin
+// 55
+// 50
+// parity-expected-stdout-end
+
+effect Ask {
+    ask : () -> Int
+}
+
+effect Count {
+    tick : () -> Int
+}
+
+fn loop(n: Int, acc: Int) -> Int with Count {
+    if n == 0 { acc } else { loop(n - 1, acc + perform Count.tick()) }
+}
+
+fn counted(n: Int, never: Bool) -> Int with Ask {
+    loop(n, 0) handle Count {
+        tick(resume) -> if never { 0 } else { resume(perform Ask.ask()) }
+    }
+}
+
+fn main() with IO {
+    print(counted(5, false) handle Ask { ask(resume) -> resume(10) + 1 })
+    print(counted(5, false) handle Ask { ask(resume) -> resume(10) })
+}

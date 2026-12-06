@@ -1463,6 +1463,10 @@ impl Compiler {
         required_effects.sort_by_key(|symbol| self.sym(*symbol).to_string());
 
         for required_name in required_effects {
+            if self.reaches_own_clause_handler(required_name) {
+                let what = format!("Calling `{function_name}`, which performs it,");
+                return Err(self.own_clause_handler_error(required_name, what, function.span()));
+            }
             if !self.is_effect_available(required_name) {
                 let missing = self.sym(required_name).to_string();
                 return Err(Self::boxed(
@@ -4194,14 +4198,25 @@ impl Compiler {
             // compile_function_literal emits OpClosure, leaving a closure on the stack.
             // The arm's entry site is at the arm, not at the `handle`.
             let handle_span = self.current_span.replace(arm_span);
+            // @KI-226: a clause may perform what the enclosing function
+            // declares and what the handles around this one provide: the
+            // `ambient` row is both. The arm's own effect isn't among them
+            // yet (the handled expression is compiled under it below), as a
+            // clause runs outside its own handler.
+            let ambient = crate::syntax::effect_expr::EffectExpr::RowVar {
+                name: self.interner.intern("ambient"),
+                span: arm_span,
+            };
+            self.clause_effects.push((effect, self.handled_effects.len()));
             let compiled = self.compile_function_literal(
                 ExprId::UNSET,
                 &params,
                 &parameter_types,
                 &None,
-                &[],
+                std::slice::from_ref(&ambient),
                 &arm_block,
             );
+            self.clause_effects.pop();
             self.current_span = handle_span;
             compiled?;
         }
@@ -4211,8 +4226,24 @@ impl Compiler {
         }
 
         // Detect tail-resumptive handlers and emit the optimized opcode.
-        let is_direct = parameter.is_none()
-            && crate::compiler::tail_resumptive::is_handler_tail_resumptive(arms);
+        // @KI-243: a clause in place runs under its handle's evidence, which
+        // `OpPerform` installs. A direct one is called where the perform was,
+        // under the perform's, so only a clause that reads none is direct.
+        let tail_resumptive = crate::compiler::tail_resumptive::is_handler_tail_resumptive(arms);
+        // The default handlers' clauses call the routed intrinsics, which
+        // perform nothing.
+        let interner = &self.interner;
+        let reads_no_evidence =
+            crate::compiler::tail_resumptive::arms_perform_nothing(arms, &|name| {
+                let name = interner.resolve(name);
+                crate::ast::route_effectful_primops::routed_intrinsic_names().any(|n| n == name)
+            });
+        let is_direct = parameter.is_none() && tail_resumptive && reads_no_evidence;
+        let kind = match (tail_resumptive, reads_no_evidence) {
+            (true, true) => crate::aether::tail_resumptive::HandleKind::InPlacePure,
+            (true, false) => crate::aether::tail_resumptive::HandleKind::InPlace,
+            (false, _) => crate::aether::tail_resumptive::HandleKind::Captured,
+        };
         // Save operations for handler scope before moving into descriptor.
         let scope_ops = operations.clone();
 
@@ -4225,10 +4256,16 @@ impl Compiler {
             let mut ev_locals = vec![0usize; n];
             let mut ev_symbols = vec![Symbol::new(0); n];
             let effect_name = self.sym(effect).to_string();
+            // @KI-249: a name of this handle's own. A perform resolves the
+            // name, and an inner handle of the same operation leaves its
+            // locals defined after it ends, so a shared name sent the
+            // performs after it to its clauses.
+            let id = self.next_evidence_id;
+            self.next_evidence_id += 1;
             // Stack has [c0, c1, ..., cN-1]. Pop in reverse order into locals.
             for i in (0..n).rev() {
                 let op_name = self.sym(scope_ops[i]).to_string();
-                let ev_name = format!("__ev_{}_{}", effect_name, op_name);
+                let ev_name = format!("__ev_{}_{}#{}", effect_name, op_name, id);
                 let ev_symbol = self.interner.intern(&ev_name);
                 let binding = self.symbol_table.define(ev_symbol, Span::default());
                 self.emit(OpCode::OpSetLocal, &[binding.index]);
@@ -4259,6 +4296,9 @@ impl Compiler {
                 .collect(),
             has_state: parameter.is_some(),
             is_discard,
+            // @KI-233, @KI-243: as the native kind decides it, as near as
+            // the AST shows it.
+            kind,
         }));
 
         let desc_idx = self.add_constant(desc);

@@ -1125,6 +1125,9 @@ pub(super) struct HandlerScope {
     pub evidence_symbols: Option<Vec<Symbol>>,
 }
 
+/// Public and private member schemes, keyed by `(module, member)`.
+type LoweringMemberSchemes = (HashMap<(Symbol, Symbol), Scheme>, HashMap<(Symbol, Symbol), Scheme>);
+
 #[derive(Clone)]
 pub struct Compiler {
     constants: Vec<Value>,
@@ -1169,9 +1172,14 @@ pub struct Compiler {
     pub(super) function_param_effect_rows: Vec<HashMap<Symbol, effect_rows::EffectRow>>,
     // Effects currently handled by enclosing `handle ...` scopes.
     pub(super) handled_effects: Vec<Symbol>,
+    // The effect of each handler clause being compiled, with the length of
+    // `handled_effects` where the clause starts (KI-233).
+    pub(super) clause_effects: Vec<(Symbol, usize)>,
     // Compile-time handler scope stack for static handler resolution.
     // Tracks active handle blocks and their operations for OpPerformDirectIndexed.
     pub(super) handler_scopes: Vec<HandlerScope>,
+    // Numbers each direct handle's evidence locals (KI-249).
+    pub(super) next_evidence_id: usize,
     // For each active function scope track local indexes captured by nested closures.
     pub(super) captured_local_indices: Vec<HashSet<usize>>,
     // Program-level free-variable analysis result for the latest compile pass.
@@ -1243,6 +1251,14 @@ pub struct Compiler {
     /// can use type schemes from previously-compiled modules. Keyed by
     /// `(module_name, member_name)`.
     pub(super) cached_member_schemes: HashMap<(Symbol, Symbol), Scheme>,
+    /// @KI-217: Core lowering types a module function by the member schemes
+    /// of the inference whose types the program carries, never by the bare
+    /// name. A unit's own inference leaves them in `cached_member_schemes`
+    /// and `private_member_schemes`, so this is `None` and nothing is copied.
+    /// Lowering a program prepared by another inference sets it to that
+    /// inference's (public, private) maps, kept apart because other passes
+    /// read the maps above.
+    pub(super) lowering_member_schemes_override: Option<LoweringMemberSchemes>,
     pub(super) cached_member_borrow_signatures: HashMap<(Symbol, Symbol), BorrowSignature>,
     pub(super) cached_member_runtime_contracts: HashMap<(Symbol, Symbol), FunctionContract>,
     /// True when HM type inference produced diagnostics. Used to block CFG path
@@ -1792,7 +1808,9 @@ impl Compiler {
             function_effects: Vec::new(),
             function_param_effect_rows: Vec::new(),
             handled_effects: Vec::new(),
+            clause_effects: Vec::new(),
             handler_scopes: Vec::new(),
+            next_evidence_id: 0,
             captured_local_indices: Vec::new(),
             free_vars: HashSet::new(),
             tail_calls: Vec::new(),
@@ -1828,6 +1846,7 @@ impl Compiler {
             contextual_function_contracts: HashMap::new(),
             private_member_schemes: HashMap::new(),
             cached_member_schemes: HashMap::new(),
+            lowering_member_schemes_override: None,
             cached_member_borrow_signatures: HashMap::new(),
             cached_member_runtime_contracts: HashMap::new(),
             has_hm_diagnostics: false,
@@ -1907,6 +1926,7 @@ impl Compiler {
         self.function_effects.clear();
         self.function_param_effect_rows.clear();
         self.handled_effects.clear();
+        self.clause_effects.clear();
         self.effect_ops_registry.clear();
         self.effect_op_signatures.clear();
         self.effect_row_aliases.clear();
@@ -1965,6 +1985,8 @@ impl Compiler {
     fn apply_hm_final(&mut self, hm_final: &InferProgramResult) {
         self.type_env = hm_final.type_env.clone();
         self.hm_expr_types = hm_final.expr_types.clone();
+        self.lowering_member_schemes_override =
+            Some((hm_final.module_member_schemes.clone(), hm_final.private_member_schemes.clone()));
         // The program being lowered may not be the one the unit's inference
         // solved (a merged program has its ids shifted), so its evidence is
         // solved again with the types above. The diagnostics are dropped: each
@@ -1993,6 +2015,17 @@ impl Compiler {
     /// lowered, before any Core pass, in `pre_pass_core` when given: the
     /// debug-info model describes the program as the user wrote it. Returns
     /// with it the lambdas a debug build's simplifier inlined.
+    /// The schemes inference recorded for each module member, public (with
+    /// those of imported modules) and private, for lowering module functions
+    /// by their own types (KI-217).
+    pub(super) fn module_member_schemes(&self) -> crate::core::lower_ast::ModuleMemberSchemes<'_> {
+        let (public, private) = match &self.lowering_member_schemes_override {
+            Some((public, private)) => (public, private),
+            None => (&self.cached_member_schemes, &self.private_member_schemes),
+        };
+        crate::core::lower_ast::ModuleMemberSchemes { public, private }
+    }
+
     #[allow(clippy::result_large_err)]
     fn lower_core_from_program_capturing(
         &self,
@@ -2015,6 +2048,7 @@ impl Compiler {
             None,
             class_env_ref,
             Some(&self.evidence_map),
+            Some(self.module_member_schemes()),
         );
         if let Some(mut error) = errors.into_iter().next() {
             error.set_file(self.file_path.clone());
@@ -6447,6 +6481,7 @@ impl Compiler {
             Some(&self.type_env),
             class_env_ref,
             Some(&self.evidence_map),
+            Some(self.module_member_schemes()),
             None,
         )?;
         crate::cfg::run_ir_pass_pipeline(&mut ir_program, &crate::cfg::IrPassContext)?;
@@ -6522,8 +6557,8 @@ impl Compiler {
         let emit_main = emit_entry_main || has_named_main;
         // Derive an entry qualifier from the file path to prevent symbol
         // collisions with C runtime primops. E.g. "examples/day06.flx"
-        // yields qualifier "day06", so user's `fn sum` becomes `flux_day06_sum`
-        // instead of `flux_sum` (which clashes with libflux_rt.a).
+        // yields qualifier "day06", so user's `fn split` becomes `flux_day06_split`
+        // instead of `flux_split` (which clashes with libflux_rt.a).
         let entry_qualifier = std::path::Path::new(&self.file_path)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -7285,6 +7320,7 @@ impl Compiler {
                     op_names: desc.op_names.clone(),
                     has_state: desc.has_state,
                     is_discard: desc.is_discard,
+                    kind: desc.kind,
                 },
             )),
             Value::PerformDescriptor(desc) => Value::PerformDescriptor(std::rc::Rc::new(
@@ -7941,6 +7977,52 @@ impl Compiler {
             rows.insert(*param, effect_rows::EffectRow::from_effect_exprs(effects));
         }
         rows
+    }
+
+    /// Whether a call that performs `effect` here would reach the handler of
+    /// a clause being compiled: the effect is the clause's own, and no
+    /// `handle` inside the clause provides it.
+    ///
+    /// @KI-233: a clause runs outside its own handler, which the backends
+    /// arrange by keeping such a handler off their tail-resumptive paths.
+    /// They find it from a `perform` written in the clause; a call that
+    /// performs the effect they can't see, as Core carries no effect rows,
+    /// so such a call is still rejected here.
+    pub(super) fn reaches_own_clause_handler(&self, effect: Symbol) -> bool {
+        self.clause_effects.iter().any(|&(own, depth)| {
+            own == effect
+                && self.handled_effects.get(depth..).is_none_or(|inner| !inner.contains(&effect))
+        })
+    }
+
+    /// The error for `what` (a perform, or a call that performs) reaching its
+    /// own clause's handler; see [`Self::reaches_own_clause_handler`].
+    pub(super) fn own_clause_handler_error(
+        &self,
+        effect: Symbol,
+        what: String,
+        span: Span,
+    ) -> Box<Diagnostic> {
+        let effect_name = self.sym(effect).to_string();
+        Self::boxed(
+            Diagnostic::make_error_dynamic(
+                "E400",
+                "CLAUSE PERFORMS ITS OWN EFFECT",
+                ErrorType::Compiler,
+                format!(
+                    "{what} inside a clause of the `{effect_name}` handler would reach that same handler, which isn't supported yet."
+                ),
+                Some(format!(
+                    "Perform `{effect_name}` in the handled code instead, or handle it again inside the clause."
+                )),
+                self.file_path.clone(),
+                span,
+            )
+            .with_display_title("Clause Performs Its Own Effect")
+            .with_category(DiagnosticCategory::Effects)
+            .with_phase(crate::diagnostics::DiagnosticPhase::Effect)
+            .with_primary_label(span, "reaches its own handler"),
+        )
     }
 
     pub(super) fn with_handled_effect<F, R>(&mut self, effect: Symbol, f: F) -> R

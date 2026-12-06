@@ -593,10 +593,17 @@ fn pattern_variables(pat: &crate::core::CorePat, out: &mut Vec<CoreBinderId>) {
 }
 
 /// Whether evaluating `expr` makes a value with a reference of its own: a
-/// constructor, a closure, a collection literal, or what a Flux function
-/// returns. A runtime function's result can be a view of an argument.
+/// constructor, a closure, a collection literal, an Int box, or what a Flux
+/// function or a closure returns: a closure's body is Flux, and returns an
+/// owned value even when it ends in a runtime call. A runtime function called
+/// by name can return a view of an argument.
+/// A `let` chain gives what its tail gives, as when explicit boxing binds a
+/// call's boxed arguments around the call.
 fn makes_fresh_value(expr: &CoreExpr, registry: &BorrowRegistry) -> bool {
     match expr {
+        CoreExpr::Let { body, .. }
+        | CoreExpr::LetRec { body, .. }
+        | CoreExpr::LetRecGroup { body, .. } => makes_fresh_value(body, registry),
         CoreExpr::Con { .. } | CoreExpr::Lam { .. } => true,
         CoreExpr::PrimOp { op, .. } => matches!(
             op,
@@ -605,13 +612,25 @@ fn makes_fresh_value(expr: &CoreExpr, registry: &BorrowRegistry) -> bool {
                 | crate::core::CorePrimOp::MakeTuple
                 | crate::core::CorePrimOp::MakeHash
                 | crate::core::CorePrimOp::Interpolate
+                | crate::core::CorePrimOp::BoxInt
         ),
+        // @KI-234: a closure's result is the caller's too, as RC insertion
+        // already plans it (`calls_flux`, `insert.rs`), so a stream pulled by
+        // `sum(a, f())` gives each cell away and the call stays a jump.
         CoreExpr::App { func, .. } => match func.as_ref() {
-            CoreExpr::Var { var, .. } => !matches!(
-                registry.resolve_var_ref(var),
-                BorrowCallee::BaseRuntime(_) | BorrowCallee::Unknown
-            ),
-            _ => false,
+            CoreExpr::Var { var, .. } => match registry.resolve_var_ref(var) {
+                BorrowCallee::BaseRuntime(_) => false,
+                BorrowCallee::Unknown => var.binder.is_some(),
+                _ => true,
+            },
+            CoreExpr::MemberAccess { object, member, .. } => match object.as_ref() {
+                CoreExpr::Var { var, .. } => !matches!(
+                    registry.resolve_member_access_callee(var.name, *member),
+                    BorrowCallee::BaseRuntime(_) | BorrowCallee::Unknown
+                ),
+                _ => false,
+            },
+            _ => true,
         },
         _ => false,
     }
@@ -1459,8 +1478,44 @@ mod tests {
             span: span(),
         });
         assert_eq!(fresh, BorrowMode::Owned);
+        let boxed = lending_loop_mode(|n, _, _| CoreExpr::PrimOp {
+            op: crate::core::CorePrimOp::BoxInt,
+            args: vec![var_ref(n)],
+            span: span(),
+        });
+        assert_eq!(boxed, BorrowMode::Owned, "a BoxInt result is a fresh value");
+        // `let t = BoxInt(n); [t]`, as explicit boxing writes a call's boxed
+        // argument: the chain's value is its tail's.
+        let chained = lending_loop_mode(|n, _, t| CoreExpr::Let {
+            var: t,
+            rhs: Box::new(CoreExpr::PrimOp {
+                op: crate::core::CorePrimOp::BoxInt,
+                args: vec![var_ref(n)],
+                span: span(),
+            }),
+            body: Box::new(CoreExpr::PrimOp {
+                op: crate::core::CorePrimOp::MakeList,
+                args: vec![var_ref(t)],
+                span: span(),
+            }),
+            span: span(),
+        });
+        assert_eq!(chained, BorrowMode::Owned, "a let chain gives what its tail gives");
         assert_eq!(lending_loop_mode(|_, prev, _| var_ref(prev)), BorrowMode::Borrowed);
         assert_eq!(lending_loop_mode(|_, _, t| var_ref(t)), BorrowMode::Borrowed);
+    }
+
+    /// KI-234: what a closure returns is the caller's, as what a Flux function
+    /// returns is, so passing it on in a recursive tail call makes the
+    /// parameter owned, as a stream pulled by `sum(a, f())` needs.
+    #[test]
+    fn a_recursive_tail_call_passing_a_closure_calls_result_makes_the_parameter_owned_ki234() {
+        let called = lending_loop_mode(|_, _, t| CoreExpr::App {
+            func: Box::new(var_ref(t)),
+            args: Vec::new(),
+            span: span(),
+        });
+        assert_eq!(called, BorrowMode::Owned, "a closure call's result is a fresh value");
     }
 
     fn cons_alt(fields: Vec<crate::core::CorePat>, rhs: CoreExpr) -> crate::core::CoreAlt {

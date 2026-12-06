@@ -1,0 +1,9 @@
+aether_allocs	0
+aether_drops	38
+aether_dups	4
+aether_reuses	0
+bytecode_bytes	6127
+compiler_allocs	1983698
+core_size	254
+vm_allocs	48002993
+vm_instructions	44001905

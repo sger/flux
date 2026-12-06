@@ -66,16 +66,22 @@ typedef struct FluxEffectContext {
     int64_t  op_arg;               /* performed argument (unused for 0-arity) */
     int64_t  op_state;             /* current handler parameter, or 0 when absent */
     int32_t  op_arity;             /* user-visible arity of the op (0 or 1) */
-    int32_t  clause_tail_resumptive; /* the clause only resumes as its last act */
+    int32_t  clause_tail_resumptive; /* the clause only resumes as its last act:
+                                      * 1 under the perform's evidence, 2 under
+                                      * its handle's (EVV_KIND_LAST_ACT) */
     int64_t  conts[FLUX_EFFECT_CONTS_MAX]; /* accumulated continuation closures */
     int32_t  conts_count;
     int64_t  yield_evv;            /* current_evv at yield time (slice 5-tr-fix) */
     /* Evidence vector. */
-    int64_t  current_evv;          /* tagged ptr to EvvArray (0 = empty/FLUX_NONE) */
+    int64_t  current_evv;          /* tagged ptr to the newest evidence entry (0 = empty) */
     int32_t  marker_counter;
     /* Legacy direct-perform short-circuit detector. */
     int32_t  resume_called;
     int32_t  direct_resume_marker;
+    /* @KI-243: the state cell of the parameterized handler whose clause runs
+     * in place, which its `resume(v, s)` sets. Borrowed from the handler's
+     * evidence entry, and set again by whatever runs the clause's frames. */
+    int64_t  in_place_cell;
 } FluxEffectContext;
 
 static FLUX_TLS FluxEffectContext flux_thread_ctx;
@@ -230,16 +236,25 @@ void flux_effect_context_release(void *snapshot_raw) {
 /* ── Evidence vector ───────────────────────────────────────────────── */
 
 /*
- * Evidence vector: a heap-allocated array of evidence entries.
- * Each entry is 5 pointer-tagged words (40 bytes):
+ * Evidence: a list of entries, newest first. An evidence value points at its
+ * newest entry, or is 0 when empty. Each entry is a FLUX_OBJ_EVIDENCE object
+ * of EVV_ENTRY_WORDS pointer-tagged words:
  *   [0] htag       — effect tag (tagged int)
  *   [1] marker     — handler instance id (tagged int)
  *   [2] handler    — handler clause closure (tagged pointer)
- *   [3] parent_evv — saved evidence vector
- *   [4] state      — parameterized handler state, or 0 when absent
+ *   [3] parent_evv — the evidence the handle runs in: where it was
+ *                    installed, or where a resume entered it again. It is
+ *                    also the rest of the list.
+ *   [4] state      — a cell holding a parameterized handler's state, or 0
+ *                    when absent
+ *   [5] kind       — where its clauses run (EVV_KIND_*)
  *
- * The vector itself is stored as a FluxArray (obj_tag FLUX_OBJ_EVIDENCE)
- * with length = number of entries * 4 words.
+ * So the entries from a handle's down are the evidence its body runs under.
+ *
+ * @KI-246: an install adds one entry and shares the rest. The evidence was an
+ * array, and each install copied every entry outside it, so nested installs
+ * took time and memory in the square of their depth. Entries are never
+ * written once built, so lists share their tails.
  */
 
 #define EVV_ENTRY_WORDS  6
@@ -248,34 +263,54 @@ void flux_effect_context_release(void *snapshot_raw) {
 #define EVV_HANDLER_OFF  2
 #define EVV_PARENT_OFF   3
 #define EVV_STATE_OFF    4
-#define EVV_TAIL_OFF     5  /* tagged int: the clause is tail-resumptive */
+#define EVV_TAIL_OFF     5  /* tagged int: the handle's kind, one of: */
 
-/* Layout: { int32_t count; int64_t entries[]; } where entries are packed. */
-typedef struct {
-    int32_t count;  /* number of evidence entries */
-    int64_t data[]; /* count * EVV_ENTRY_WORDS words */
-} EvvArray;
+/* Where a handle's clauses run (`aether::tail_resumptive::HandleKind`). */
+#define EVV_KIND_CAPTURED      0 /* at the prompt, under the handle's evidence */
+#define EVV_KIND_LAST_ACT_PURE 1 /* at the prompt, under the perform's */
+#define EVV_KIND_IN_PLACE      2 /* at the perform, under the handle's */
+#define EVV_KIND_IN_PLACE_PURE 3 /* at the perform, under the perform's */
+#define EVV_KIND_LAST_ACT      4 /* at the prompt, under the handle's, flat resume */
+
+/* The `resume` a prompt gives a clause (compose_into_closure's `mode`). */
+#define RESUME_FLAT       0 /* runs the frames, under the caller's evidence */
+#define RESUME_DELIMITS   1 /* under the captured evidence, in a new prompt */
+#define RESUME_FLAT_UNDER 2 /* under the captured evidence, in no prompt */
 
 /* ── Helpers ───────────────────────────────────────────────────────── */
 
-static EvvArray *evv_unbox(int64_t evv) {
+/* The newest entry of `evv`, or NULL when it is empty. */
+static int64_t *evv_entry(int64_t evv) {
     if (evv == 0 || !flux_is_ptr(evv)) return NULL;
-    return (EvvArray *)flux_untag_ptr(evv);
+    return (int64_t *)flux_untag_ptr(evv);
 }
 
-static int64_t evv_box(EvvArray *arr) {
-    if (!arr) return 0;
-    return flux_tag_ptr(arr);
+/* The entry after `entry`, the newest of the evidence it was installed over. */
+static int64_t *evv_next(const int64_t *entry) {
+    return evv_entry(entry[EVV_PARENT_OFF]);
 }
 
-static EvvArray *evv_alloc(int32_t count) {
-    uint32_t size = (uint32_t)(sizeof(int32_t) + (size_t)count * EVV_ENTRY_WORDS * sizeof(int64_t));
-    /* Use scan_fsize=0: evidence entries have a custom scanner in rc.c
-     * because the payload starts with a 32-bit count and each packed entry
-     * mixes tagged ints with owned heap references. */
-    EvvArray *arr = (EvvArray *)flux_gc_alloc_header(size, 0, FLUX_OBJ_EVIDENCE);
-    arr->count = count;
-    return arr;
+/* An entry for the caller to fill. scan_fsize=0: rc.c's scanner releases the
+ * handler, parent and state, and not the tagged ints beside them. */
+static int64_t *evv_entry_alloc(void) {
+    return (int64_t *)flux_gc_alloc_header(EVV_ENTRY_WORDS * sizeof(int64_t), 0,
+                                           FLUX_OBJ_EVIDENCE);
+}
+
+/* @KI-236: a parameterized handler's state is one cell per handle. The
+ * entries copied into the evidence of a handle inside it share the cell, so a
+ * resume that sets the state there sets it for the handle itself, and it is
+ * still set when the inner handle returns. The cell takes the reference to
+ * `value`. */
+static int64_t state_cell_new(int64_t value) {
+    int64_t *cell = (int64_t *)flux_gc_alloc_header(sizeof(int64_t), 1, FLUX_OBJ_CELL);
+    cell[0] = value;
+    return flux_tag_ptr(cell);
+}
+
+/* The state in an entry's cell, borrowed; 0 for a handler without one. */
+static int64_t state_cell_value(int64_t slot) {
+    return slot ? ((int64_t *)flux_untag_ptr(slot))[0] : 0;
 }
 
 static void evv_dup_owned_fields(const int64_t *entry) {
@@ -339,72 +374,52 @@ int64_t flux_fresh_marker(void) {
 }
 
 /*
- * Insert an evidence entry into the evidence vector.
- * Returns a new evidence vector with the entry added.
- * Entries are appended (not sorted) for simplicity — linear lookup by htag.
+ * `evv` with an entry added in front: the evidence a handle's body runs
+ * under. @KI-246: one allocation, whatever is installed outside it.
  */
 int64_t flux_evv_insert(int64_t evv, int64_t htag, int64_t marker, int64_t handler, int64_t state,
                         int64_t tail_resumptive) {
-    EvvArray *old = evv_unbox(evv);
-    int32_t old_count = old ? old->count : 0;
-    int32_t new_count = old_count + 1;
-
-    EvvArray *arr = evv_alloc(new_count);
-
-    /* Copy existing entries. */
-    if (old && old_count > 0) {
-        memcpy(arr->data, old->data,
-               (size_t)old_count * EVV_ENTRY_WORDS * sizeof(int64_t));
-        for (int32_t i = 0; i < old_count; i++) {
-            evv_dup_owned_fields(&arr->data[i * EVV_ENTRY_WORDS]);
-        }
-    }
-
-    /* Append new entry at the end (most recent = highest priority). */
-    int64_t *entry = &arr->data[old_count * EVV_ENTRY_WORDS];
+    int64_t *entry = evv_entry_alloc();
     entry[EVV_HTAG_OFF]    = htag;
     entry[EVV_MARKER_OFF]  = marker;
     entry[EVV_HANDLER_OFF] = handler;
-    entry[EVV_PARENT_OFF]  = evv;  /* save parent evv for restoration */
-    entry[EVV_STATE_OFF]   = state;
+    entry[EVV_PARENT_OFF]  = evv;
+    entry[EVV_STATE_OFF]   = state ? state_cell_new(state) : 0;
     entry[EVV_TAIL_OFF]    = tail_resumptive;
     /* The handle gives the clause and the state; the parent stays the
      * caller's, so the entry takes a reference of its own. */
     flux_dup(evv);
-
-    return evv_box(arr);
+    return flux_tag_ptr(entry);
 }
 
-/*
- * Look up evidence by effect tag (htag).
- * Searches from the end (most recently installed handler first).
- * Returns the entry index or -1 if not found.
- */
-static int evv_lookup(EvvArray *arr, int64_t htag) {
-    if (!arr) return -1;
-    for (int i = arr->count - 1; i >= 0; i--) {
-        if (arr->data[i * EVV_ENTRY_WORDS + EVV_HTAG_OFF] == htag) {
-            return i;
-        }
+/* The newest entry of `evv` for effect tag `htag`, or NULL. */
+static int64_t *evv_lookup(int64_t evv, int64_t htag) {
+    for (int64_t *entry = evv_entry(evv); entry; entry = evv_next(entry)) {
+        if (entry[EVV_HTAG_OFF] == htag) return entry;
     }
-    return -1;
+    return NULL;
 }
 
-/*
- * Look up evidence by marker (raw, not tagged). Used by the prompt loop in
- * `flux_yield_prompt` to handle foreign-marker yields whose inner prompt has
- * already unwound (slice 5-tr-nested).
- */
-static int evv_lookup_by_marker(EvvArray *arr, int32_t marker) {
-    if (!arr) return -1;
-    for (int i = arr->count - 1; i >= 0; i--) {
-        int64_t entry_marker =
-            arr->data[i * EVV_ENTRY_WORDS + EVV_MARKER_OFF];
-        if ((int32_t)flux_untag_int(entry_marker) == marker) {
-            return i;
-        }
+/* The entry of `evv` for the handle with `marker` (raw, not tagged), or
+ * NULL. */
+static int64_t *evv_lookup_by_marker(int64_t evv, int32_t marker) {
+    for (int64_t *entry = evv_entry(evv); entry; entry = evv_next(entry)) {
+        if ((int32_t)flux_untag_int(entry[EVV_MARKER_OFF]) == marker) return entry;
     }
-    return -1;
+    return NULL;
+}
+
+/* @KI-238: `evv` with a copy of `entry` added, whose parent is `evv`: a
+ * handle entered again by a resume, in the context of whoever resumed it, as
+ * Koka's `evv-insert` sets `ev.hevv`. It shares the entry's handler and
+ * state cell. */
+static int64_t evv_insert_entry(int64_t evv, const int64_t *entry) {
+    /* @KI-246: one entry in front of `evv`, which it shares. */
+    int64_t *copy = evv_entry_alloc();
+    memcpy(copy, entry, EVV_ENTRY_WORDS * sizeof(int64_t));
+    copy[EVV_PARENT_OFF] = evv;
+    evv_dup_owned_fields(copy);
+    return flux_tag_ptr(copy);
 }
 
 /*
@@ -443,16 +458,10 @@ static int64_t evv_clause_for(int64_t handler, int64_t htag, int64_t optag) {
  * The caller must check flux_thread_ctx.yielding after every call and propagate
  * the sentinel + extend continuations as needed.
  */
-int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
-
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup(arr, htag);
-
-    if (idx < 0) {
-        flux_unhandled_effect("flux_yield_to", htag);
-    }
-
-    int64_t *entry = &arr->data[idx * EVV_ENTRY_WORDS];
+/* Yields to the handler whose evidence entry is `entry`. flux_perform
+ * calls it with the entry it has already looked up. */
+static inline __attribute__((always_inline)) int64_t yield_to_entry(int64_t *entry, int64_t htag, int64_t optag, int64_t arg,
+                                     int64_t arity) {
     int32_t m = (int32_t)flux_untag_int(entry[EVV_MARKER_OFF]);
     int64_t clause = evv_clause_for(entry[EVV_HANDLER_OFF], htag, optag);
 
@@ -465,11 +474,14 @@ int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
     flux_thread_ctx.op_arg      = arg;
     /* The clause gets a reference of its own to the state: a resume with a
      * new one releases the entry's while the clause may still read it. */
-    flux_thread_ctx.op_state    = entry[EVV_STATE_OFF];
+    flux_thread_ctx.op_state    = state_cell_value(entry[EVV_STATE_OFF]);
     flux_dup(flux_thread_ctx.op_state);
     flux_thread_ctx.op_arity    = (int32_t)flux_untag_int(arity);
+    /* @KI-243: only a clause that reads no evidence runs at the prompt under
+     * the perform's. flux_perform runs an in-place handle's clauses itself. */
+    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
     flux_thread_ctx.clause_tail_resumptive =
-        flux_untag_int(entry[EVV_TAIL_OFF]) != 0;
+        kind == EVV_KIND_LAST_ACT_PURE ? 1 : kind == EVV_KIND_LAST_ACT ? 2 : 0;
     flux_thread_ctx.conts_count = 0;
     /* Slice 5-tr-fix: capture the evv at yield time so the composed
      * continuation can re-install it on resume. Nested handlers rely on
@@ -479,6 +491,14 @@ int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
     flux_thread_ctx.yield_evv         = flux_thread_ctx.current_evv;
 
     return FLUX_YIELD_SENTINEL;
+}
+
+int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
+    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
+    if (!entry) {
+        flux_unhandled_effect("flux_yield_to", htag);
+    }
+    return yield_to_entry(entry, htag, optag, arg, arity);
 }
 
 /*
@@ -531,10 +551,12 @@ int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
  * does the clause's own reference, for a clause that reads it afterwards.
  */
 static void flux_update_state_for_marker(int32_t marker, int64_t next_state) {
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup_by_marker(arr, marker);
-    if (idx >= 0) {
-        int64_t *slot = &arr->data[idx * EVV_ENTRY_WORDS + EVV_STATE_OFF];
+    int64_t *entry = evv_lookup_by_marker(flux_thread_ctx.current_evv, marker);
+    int64_t cell = entry ? entry[EVV_STATE_OFF] : 0;
+    if (cell != 0) {
+        /* @KI-236: into the handle's cell, which every evidence vector that
+         * copied its entry shares. */
+        int64_t *slot = &((int64_t *)flux_untag_ptr(cell))[0];
         int64_t previous = *slot;
         *slot = next_state;
         flux_drop(previous);
@@ -589,19 +611,27 @@ int64_t flux_resume_mark_called_closure_entry(int64_t closure_raw, int64_t *args
     return flux_resume_mark_called(args_ptr[0]);
 }
 
+static int64_t perform_in_place(int64_t *entry, int64_t kind, int64_t htag, int64_t optag,
+                                int64_t arg_given, int64_t arity);
+
 int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t resume, int64_t arity) {
 
-    EvvArray *arr = evv_unbox(flux_thread_ctx.current_evv);
-    int idx = evv_lookup(arr, htag);
+    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
 
-    if (idx < 0) {
+    if (!entry) {
         flux_unhandled_effect("flux_perform_direct", htag);
     }
+    /* @KI-247: a clause that runs in place never calls its `resume`, so the
+     * count below would call it a short-circuit. It runs as flux_perform
+     * runs it, which gives it the cell it writes its state into. */
+    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    if (kind == EVV_KIND_IN_PLACE || kind == EVV_KIND_IN_PLACE_PURE) {
+        return perform_in_place(entry, kind, htag, optag, arg, arity);
+    }
 
-    int64_t *entry = &arr->data[idx * EVV_ENTRY_WORDS];
     int32_t marker = (int32_t)flux_untag_int(entry[EVV_MARKER_OFF]);
     int64_t clause = evv_clause_for(entry[EVV_HANDLER_OFF], htag, optag);
-    int64_t state = entry[EVV_STATE_OFF];
+    int64_t state = state_cell_value(entry[EVV_STATE_OFF]);
     /* As in flux_yield_to: the clause's own reference to the state. */
     flux_dup(state);
 
@@ -693,6 +723,8 @@ int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t re
     return result;
 }
 
+static int64_t compose_into_closure(int mode, int takes_state);
+
 /*
  * Extend the continuation chain during yield propagation.
  * Called by each function as it unwinds after detecting yield.
@@ -701,13 +733,250 @@ int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t re
  */
 int64_t flux_yield_extend(int64_t cont) {
     if (flux_thread_ctx.conts_count >= FLUX_EFFECT_CONTS_MAX) {
-        /* Overflow: compose existing conts into one, then add the new one. */
-        int64_t composed = flux_compose_conts();
+        /* Overflow: compose existing conts into one, then add the new one.
+         * @KI-224: the fold is a frame like the others, called with one
+         * value, so it never takes the handler's state, even when the
+         * resume built from all the frames later does. */
+        int64_t composed = compose_into_closure(RESUME_FLAT, 0);
         flux_thread_ctx.conts[0] = composed;
         flux_thread_ctx.conts_count = 1;
     }
     flux_thread_ctx.conts[flux_thread_ctx.conts_count++] = cont;
     return FLUX_YIELD_SENTINEL;
+}
+
+/* ── In-place clauses (proposal 0205, part A) ──────────────────────── */
+
+/*
+ * @KI-243, @KI-244: a clause that resumes exactly once, as its last act, runs
+ * where the perform was, called as a function under the evidence its handle
+ * was installed under, as Koka's `under1` does. Its `resume` gives back its
+ * argument, which is the perform's value, so nothing is captured, and a
+ * clause that forwards to an outer handler is a call that returns.
+ *
+ * The two `resume`s are static closures, laid out as the compiler lays out
+ * the closure of a function that captures nothing: a sticky count, so a copy
+ * or a release of one does nothing.
+ */
+typedef struct {
+    int32_t refcount;
+    uint8_t scan_fsize;
+    uint8_t obj_tag;
+    uint16_t pad;
+    void   *fn_ptr;
+    int32_t remaining_arity;
+    int32_t capture_count;
+    int32_t applied_count;
+    int32_t _pad;
+} FluxStaticClosure;
+
+static int64_t flux_resume_in_place_entry(int64_t closure_raw, int64_t *args_ptr, int32_t nargs) {
+    (void)closure_raw;
+    (void)nargs;
+    return args_ptr[0];
+}
+
+/* The cell of the clause running in place takes the reference to `state`.
+ * @KI-247: a clause that runs in place writes its state with this where it
+ * called `resume(v, s)`, and gives back `v` itself. The re-entry of a clause
+ * that yielded sets `in_place_cell` first, so the write lands in the cell of
+ * the entry it runs under (KI-236). */
+void flux_in_place_set_state(int64_t state) {
+    int64_t cell = flux_thread_ctx.in_place_cell;
+    if (cell != 0) {
+        int64_t *slot = &((int64_t *)flux_untag_ptr(cell))[0];
+        int64_t previous = *slot;
+        *slot = state;
+        flux_drop(previous);
+    } else {
+        flux_drop(state);
+    }
+}
+
+/* `resume(v, s)`: the cell takes the reference to `s`. */
+static int64_t flux_resume_in_place_state_entry(int64_t closure_raw, int64_t *args_ptr,
+                                                int32_t nargs) {
+    (void)closure_raw;
+    (void)nargs;
+    flux_in_place_set_state(args_ptr[1]);
+    return args_ptr[0];
+}
+
+static FluxStaticClosure flux_resume_in_place = {
+    0x40000000, 0, FLUX_OBJ_CLOSURE, 0, (void *)flux_resume_in_place_entry, 1, 0, 0, 0,
+};
+static FluxStaticClosure flux_resume_in_place_state = {
+    0x40000000, 0, FLUX_OBJ_CLOSURE, 0, (void *)flux_resume_in_place_state_entry, 2, 0, 0, 0,
+};
+
+static void in_place_wrap(int64_t marker, int64_t parent, int64_t cell, int64_t pure,
+                          int64_t resumer_evv);
+
+/*
+ * The continuation of an in-place clause that yielded: what is left of the
+ * clause, run again where it was. Koka's `under1x`. It runs the clause's
+ * frames under its handle's evidence, as found in the evidence it is called
+ * under, and puts that evidence back after them for the frames at the
+ * perform. Payload: [inner, parent, cell, marker, pure]; the first three are
+ * counted.
+ */
+static int64_t flux_in_place_reentry_entry(int64_t closure_raw, int64_t *args_ptr, int32_t nargs) {
+    (void)nargs;
+    int64_t *payload = (int64_t *)((char *)flux_untag_ptr(closure_raw) + 24);
+    int64_t inner  = payload[0];
+    int64_t parent = payload[1];
+    int64_t cell   = payload[2];
+    int64_t marker = payload[3];
+    int64_t pure   = payload[4];
+
+    int64_t w0 = flux_thread_ctx.current_evv;
+    int64_t saved_cell = flux_thread_ctx.in_place_cell;
+    /* The entry in the evidence this runs under, whose cell may be a copy
+     * of its own (KI-236); the captured ones if it isn't there. */
+    int64_t *entry = evv_lookup_by_marker(w0, (int32_t)flux_untag_int(marker));
+    int64_t run_parent = entry ? entry[EVV_PARENT_OFF] : parent;
+    int64_t run_cell = entry ? entry[EVV_STATE_OFF] : cell;
+    if (!flux_untag_int(pure)) flux_thread_ctx.current_evv = run_parent;
+    flux_thread_ctx.in_place_cell = run_cell;
+
+    int64_t result = args_ptr[0];
+    if (inner != 0) {
+        int64_t arg_slot[1] = { result };
+        result = flux_call_closure_c(inner, arg_slot, 1);
+    }
+    if (flux_thread_ctx.yielding != 0) {
+        in_place_wrap(marker, parent, cell, pure, w0);
+    }
+    flux_thread_ctx.current_evv = w0;
+    flux_thread_ctx.in_place_cell = saved_cell;
+    return result;
+}
+
+/*
+ * The clause yielded: the frames it extended are all its own, since the
+ * perform that yielded started the chain afresh. Fold them into one closure
+ * and put a re-entry around it, so whatever resumes them runs them in the
+ * clause's place again. `resumer_evv` is the evidence of the frames below
+ * the clause; a resumer installs the yield's evidence, so the yield takes it.
+ */
+static void in_place_wrap(int64_t marker, int64_t parent, int64_t cell, int64_t pure,
+                          int64_t resumer_evv) {
+    int64_t inner = 0;
+    if (flux_thread_ctx.conts_count == 1) {
+        inner = flux_thread_ctx.conts[0];
+        flux_thread_ctx.conts_count = 0;
+    } else if (flux_thread_ctx.conts_count > 1) {
+        /* A frame like the others, called with one value (KI-224). */
+        inner = compose_into_closure(RESUME_FLAT, 0);
+    }
+    uint32_t size = 24 + (uint32_t)(5 * sizeof(int64_t));
+    void *mem = flux_gc_alloc_header(size, 3 /* inner, parent, cell */, FLUX_OBJ_CLOSURE);
+    struct {
+        void   *fn_ptr;
+        int32_t remaining_arity;
+        int32_t capture_count;
+        int32_t applied_count;
+        int32_t _pad;
+        int64_t payload[5];
+    } *clo = mem;
+    clo->fn_ptr          = (void *)flux_in_place_reentry_entry;
+    clo->remaining_arity = 1;
+    clo->capture_count   = 3;
+    clo->applied_count   = 0;
+    clo->_pad            = 0;
+    clo->payload[0]      = inner;
+    clo->payload[1]      = parent;
+    clo->payload[2]      = cell;
+    clo->payload[3]      = marker;
+    clo->payload[4]      = pure;
+    flux_dup(parent);
+    flux_dup(cell);
+    flux_thread_ctx.conts[0] = flux_tag_ptr(mem);
+    flux_thread_ctx.conts_count = 1;
+    flux_thread_ctx.yield_evv = resumer_evv;
+}
+
+/* As the prompt's FLUX_RELEASED below: what the perform owns is released
+ * when a panic in the clause unwinds through it, on POSIX, where the runtime
+ * is built with `-fexceptions`. Windows releases it on the normal path only. */
+#ifdef _WIN32
+#define FLUX_PERFORM_RELEASED
+#else
+static void flux_perform_release(int64_t *val) { flux_drop(*val); }
+#define FLUX_PERFORM_RELEASED __attribute__((cleanup(flux_perform_release)))
+#endif
+
+/*
+ * Perform an effect. A handle whose clauses run in place has its clause
+ * called here, and its value is the perform's; any other is yielded to
+ * (flux_yield_to), and the caller's yield check takes it to the prompt.
+ */
+int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t arity) {
+    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
+    if (!entry) {
+        flux_unhandled_effect("flux_perform", htag);
+    }
+    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    if (kind != EVV_KIND_IN_PLACE && kind != EVV_KIND_IN_PLACE_PURE) {
+        return yield_to_entry(entry, htag, optag, arg_given, arity);
+    }
+    return perform_in_place(entry, kind, htag, optag, arg_given, arity);
+}
+
+/* Kept out of flux_perform, so that a perform that yields doesn't pay for
+ * this call's frame: its cleanups and argument arrays. */
+static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_t kind,
+                                                          int64_t htag, int64_t optag,
+                                                          int64_t arg_given, int64_t arity) {
+    /* The clause only borrows the argument the perform gave, and the state
+     * it is called with. */
+    int64_t arg FLUX_PERFORM_RELEASED = arg_given;
+    int64_t marker = entry[EVV_MARKER_OFF];
+    int64_t clause = evv_clause_for(entry[EVV_HANDLER_OFF], htag, optag);
+    int64_t parent = entry[EVV_PARENT_OFF];
+    int64_t cell = entry[EVV_STATE_OFF];
+    int64_t pure = kind == EVV_KIND_IN_PLACE_PURE;
+    /* As in flux_yield_to: the clause's own reference to the state. */
+    int64_t state FLUX_PERFORM_RELEASED = state_cell_value(cell);
+    flux_dup(state);
+
+    int64_t saved_evv = flux_thread_ctx.current_evv;
+    int64_t saved_cell = flux_thread_ctx.in_place_cell;
+    /* A clause runs in its handle's context: a perform in it reaches the
+     * handlers outside the handle, never this one or one installed between
+     * the handle and the perform. One that reads no evidence needs no
+     * switch. */
+    if (!pure) flux_thread_ctx.current_evv = parent;
+    flux_thread_ctx.in_place_cell = cell;
+    int64_t resume = flux_tag_ptr(cell != 0 ? (void *)&flux_resume_in_place_state.fn_ptr
+                                            : (void *)&flux_resume_in_place.fn_ptr);
+
+    int64_t argc = flux_untag_int(arity);
+    int64_t result;
+    if (state != 0 && argc <= 0) {
+        int64_t args[2] = { resume, state };
+        result = flux_call_closure_c(clause, args, 2);
+    } else if (state != 0) {
+        int64_t args[3] = { resume, arg, state };
+        result = flux_call_closure_c(clause, args, 3);
+    } else if (argc <= 0) {
+        int64_t args[1] = { resume };
+        result = flux_call_closure_c(clause, args, 1);
+    } else {
+        int64_t args[2] = { resume, arg };
+        result = flux_call_closure_c(clause, args, 2);
+    }
+#ifdef _WIN32
+    flux_drop(arg);
+    flux_drop(state);
+#endif
+
+    if (flux_thread_ctx.yielding != 0) {
+        in_place_wrap(marker, parent, cell, flux_tag_int(pure), saved_evv);
+    }
+    flux_thread_ctx.current_evv = saved_evv;
+    flux_thread_ctx.in_place_cell = saved_cell;
+    return result;
 }
 
 /*
@@ -747,28 +1016,57 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
      * flux_rt.c / llvm/codegen/closure.rs — 24-byte header then payload. */
     void *clo_ptr = flux_untag_ptr(closure_raw);
     int64_t *payload = (int64_t *)((char *)clo_ptr + 24);
-    int64_t conts_arr = payload[0];
-    int32_t marker = (int32_t)flux_untag_int(payload[1]);
-    int delimits = flux_untag_int(payload[2]) != 0;
+    /* [frame_0 .. frame_n-1, evidence, marker, mode]: the capture count, n
+     * + 1, follows the entry and the arity in the closure's header. */
+    int64_t count = ((int32_t *)((char *)clo_ptr + 12))[0] - 1;
+    int64_t *frames = payload;
+    int64_t captured_evv = payload[count];
+    int32_t marker = (int32_t)flux_untag_int(payload[count + 1]);
+    int mode = (int)flux_untag_int(payload[count + 2]);
+    int delimits = mode == RESUME_DELIMITS;
     int64_t entry_evv = flux_thread_ctx.current_evv;
+    int64_t run_evv = 0;
+
+    /* @KI-225: run with this handler installed again, so a perform reaches
+     * it even after its clause has returned, and a new state goes to its
+     * entry. The prompt below puts the caller's evidence back and releases
+     * this run's. @KI-238: only this handler's level, in the context of the
+     * caller: the handles inside the continuation are entered again by the
+     * re-entries their prompts left in it, each in the context of the one
+     * outside it. Inside the clause, where the caller's evidence is the
+     * handle's own parent, the captured evidence serves as it is. */
+    if (delimits && captured_evv != 0) {
+        int64_t *entry = evv_lookup_by_marker(captured_evv, marker);
+        if (entry && (entry != evv_entry(captured_evv) || entry[EVV_PARENT_OFF] != entry_evv)) {
+            run_evv = evv_insert_entry(entry_evv, entry);
+        } else {
+            run_evv = captured_evv;
+            flux_dup(run_evv);
+        }
+        flux_thread_ctx.current_evv = run_evv;
+    } else if (mode == RESUME_FLAT_UNDER) {
+        /* @KI-243, @KI-244: the clause ran under its handle's evidence; the
+         * frames it resumes run under the perform's, which hold this
+         * handler's entry and its cell, the same ones, not copies: no prompt
+         * comes after them, so a perform there goes on to the prompt that
+         * ran the clause, and the stack stays flat. */
+        flux_thread_ctx.current_evv = captured_evv;
+    }
 
     if (nargs >= 2) {
         flux_update_state_for_marker(marker, args_ptr[1]);
     }
 
-    int64_t count = flux_untag_int(flux_array_len(conts_arr));
     int64_t result = args_ptr[0];
     for (int64_t i = 0; i < count; i++) {
-        int64_t cont = flux_array_at(conts_arr, flux_tag_int(i));
         int64_t arg_slot[1] = { result };
-        result = flux_call_closure_c(cont, arg_slot, 1);
+        result = flux_call_closure_c(frames[i], arg_slot, 1);
         if (flux_thread_ctx.yielding != 0) {
             for (int64_t j = i + 1; j < count; j++) {
-                int64_t outer = flux_array_at(conts_arr, flux_tag_int(j));
-                /* The array keeps its own reference, for another resume of
-                 * this closure; the context needs one to give away. */
-                flux_dup(outer);
-                (void)flux_yield_extend(outer);
+                /* The closure keeps its own reference, for another resume
+                 * of it; the context needs one to give away. */
+                flux_dup(frames[j]);
+                (void)flux_yield_extend(frames[j]);
             }
             result = FLUX_YIELD_SENTINEL;
             break;
@@ -778,7 +1076,10 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
      * there is handled at this resume, and its clause's result is the value
      * `resume` returns, so the clause that called it goes on with that. */
     if (delimits) {
-        return flux_yield_prompt(flux_tag_int((int64_t)marker), entry_evv, result, 0);
+        return flux_yield_prompt(flux_tag_int((int64_t)marker), entry_evv, result, run_evv);
+    }
+    if (mode == RESUME_FLAT_UNDER && flux_thread_ctx.yielding == 0) {
+        flux_thread_ctx.current_evv = entry_evv;
     }
     return result;
 }
@@ -795,8 +1096,6 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
  * Single cont: returns it directly — no trampoline overhead.
  * Multiple conts: packages into an array and wraps in a trampoline closure.
  */
-static int64_t compose_into_closure(int delimits);
-
 int64_t flux_compose_conts(void) {
     if (flux_thread_ctx.conts_count == 0) {
         return flux_make_none();
@@ -806,7 +1105,7 @@ int64_t flux_compose_conts(void) {
         flux_thread_ctx.conts_count = 0;
         return result;
     }
-    return compose_into_closure(0);
+    return compose_into_closure(RESUME_FLAT, flux_thread_ctx.op_state != 0);
 }
 
 /*
@@ -818,28 +1117,41 @@ int64_t flux_compose_resume(void) {
     if (flux_thread_ctx.conts_count == 0) {
         return flux_make_none();
     }
-    return compose_into_closure(1);
+    return compose_into_closure(RESUME_DELIMITS, flux_thread_ctx.op_state != 0);
 }
 
-static int64_t compose_into_closure(int delimits) {
-    /* Package continuations into an array. */
-    int64_t *elems = flux_thread_ctx.conts;
-    int32_t count = flux_thread_ctx.conts_count;
-    int64_t arr = flux_array_new(elems, count);
-    flux_thread_ctx.conts_count = 0;
+/* The `resume` of a clause that resumes only as its last act but runs under
+ * its handle's evidence (EVV_KIND_LAST_ACT): flat, as flux_compose_conts's,
+ * with the perform's evidence put back for the frames it runs. */
+static int64_t flux_compose_flat_resume(void) {
+    if (flux_thread_ctx.conts_count == 0) {
+        return flux_make_none();
+    }
+    return compose_into_closure(RESUME_FLAT_UNDER, flux_thread_ctx.op_state != 0);
+}
 
-    /* Build a trampoline closure by hand. The FluxClosure layout
-     * (runtime/c/flux_rt.c lines 1025-1032):
-     *   { void *fn_ptr; int32_t remaining_arity; int32_t capture_count;
-     *     int32_t applied_count; int32_t _pad; int64_t payload[]; }
-     * Header size = 24 bytes; payload is i64-aligned. We stash the conts
-     * array (tagged pointer) as the single capture. */
+/* `mode`: RESUME_FLAT, RESUME_DELIMITS or RESUME_FLAT_UNDER. `takes_state`:
+ * the closure is a resume a parameterized handler's clause calls as
+ * resume(v, s). */
+static int64_t compose_into_closure(int mode, int takes_state) {
+    int32_t count = flux_thread_ctx.conts_count;
     int64_t marker = flux_tag_int((int64_t)flux_thread_ctx.marker);
-    /* conts + marker + delimits; only the first two are scanned. */
-    uint32_t payload_bytes = (uint32_t)(3 * sizeof(int64_t));
-    uint32_t size = 24 + payload_bytes;
-    void *mem = flux_gc_alloc_header(size, 2 /* scan_fsize = 2 captures */,
-                                     FLUX_OBJ_CLOSURE);
+    /* @KI-225: a delimiting resume keeps the evidence it was captured
+     * under, the handler's and those inside it, with a reference of its
+     * own: called after its clause has returned, it runs under them again,
+     * not under its caller's. */
+    int64_t evv = mode != RESUME_FLAT ? flux_thread_ctx.yield_evv : 0;
+    flux_dup(evv);
+
+    /* A trampoline closure built by hand, in the FluxClosure layout of
+     * flux_rt.c: a 24-byte header, then [frame_0 .. frame_n-1, evidence,
+     * marker, mode]. @KI-238: the frames are held in the closure itself,
+     * so a composed resume costs one allocation; the frames and the
+     * evidence are counted. tools/lldb/flux_lldb.py reads the frames from
+     * here. */
+    uint32_t words = (uint32_t)count + 3;
+    uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
+    void *mem = flux_gc_alloc_header(size, (uint32_t)count + 1, FLUX_OBJ_CLOSURE);
     struct FluxClosureLayout {
         void   *fn_ptr;
         int32_t remaining_arity;
@@ -850,13 +1162,18 @@ static int64_t compose_into_closure(int delimits) {
     };
     struct FluxClosureLayout *clo = (struct FluxClosureLayout *)mem;
     clo->fn_ptr          = (void *)flux_compose_trampoline_closure_entry;
-    clo->remaining_arity = (flux_thread_ctx.op_state != 0) ? 2 : 1;
-    clo->capture_count   = 2;
+    clo->remaining_arity = takes_state ? 2 : 1;
+    clo->capture_count   = count + 1;
     clo->applied_count   = 0;
     clo->_pad            = 0;
-    clo->payload[0]      = arr;
-    clo->payload[1]      = marker;
-    clo->payload[2]      = flux_tag_int(delimits);
+    /* The context's references to the frames move into the closure. */
+    for (int32_t i = 0; i < count; i++) {
+        clo->payload[i] = flux_thread_ctx.conts[i];
+    }
+    flux_thread_ctx.conts_count = 0;
+    clo->payload[count]     = evv;
+    clo->payload[count + 1] = marker;
+    clo->payload[count + 2] = flux_tag_int(mode);
 
     return flux_tag_ptr(mem);
 }
@@ -925,6 +1242,131 @@ static void flux_release_local(int64_t *val) { flux_drop(*val); }
 #endif
 
 /*
+ * @KI-238: a prompt passes a yield for an outer handler on, as Koka's do,
+ * with what it would have run wrapped in a re-entry: resuming it enters the
+ * handle again around the frames below the prompt, which then meet the
+ * prompt on their way out, as they would have. Koka's `yield-cont` in
+ * `prompt`. The frames are held in the closure itself and run from there,
+ * so a wrapped yield costs one allocation. Payload: [w1, w0, state,
+ * frame_0 .. frame_n-1, marker]; the first 3 + n are counted. `w1` is
+ * the evidence the handle's body ran under, whose last entry is the
+ * handle's; `w0` the evidence outside it; `state` the handler's state when
+ * the yield passed; frame_0 the innermost.
+ */
+#define REENTRY_FIXED 3
+static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr, int32_t nargs) {
+    (void)nargs;
+    int64_t *payload = (int64_t *)((char *)flux_untag_ptr(closure_raw) + 24);
+    int64_t w1     = payload[0];
+    int64_t w0     = payload[1];
+    int64_t state  = payload[2];
+    int64_t *frames = &payload[REENTRY_FIXED];
+    /* The capture count, after the entry and the arity in the closure's
+     * header, is REENTRY_FIXED + n; the marker follows the frames. */
+    int64_t count = ((int32_t *)((char *)flux_untag_ptr(closure_raw) + 12))[0] - REENTRY_FIXED;
+    int64_t marker = frames[count];
+
+    /* The handle runs in the context of whoever resumed it: Koka's
+     * `if evv-eq(w0, w0') then w1 else evv-insert(w0', ev)`. */
+    int64_t w0_now = flux_thread_ctx.current_evv;
+    int64_t run;
+    if (w0_now == w0) {
+        run = w1;
+        flux_dup(run);
+    } else {
+        run = evv_insert_entry(w0_now, evv_entry(w1));
+    }
+    /* @KI-236: each resume of a continuation starts with the state the
+     * handler inside it had when it was captured, as Koka's
+     * `prompt-local-var` writes it back. The cell is the handle's own. */
+    if (state != 0) {
+        int64_t cell = evv_entry(run)[EVV_STATE_OFF];
+        if (cell != 0) {
+            int64_t *slot = (int64_t *)flux_untag_ptr(cell);
+            int64_t old = slot[0];
+            flux_dup(state);
+            slot[0] = state;
+            flux_drop(old);
+        }
+    }
+    flux_thread_ctx.current_evv = run;
+
+    /* The frames, borrowed: the closure keeps them for another resume. */
+    int64_t result = args_ptr[0];
+    for (int64_t i = 0; i < count; i++) {
+        int64_t arg_slot[1] = { result };
+        result = flux_call_closure_c(frames[i], arg_slot, 1);
+        if (flux_thread_ctx.yielding != 0) {
+            for (int64_t j = i + 1; j < count; j++) {
+                flux_dup(frames[j]);
+                (void)flux_yield_extend(frames[j]);
+            }
+            result = FLUX_YIELD_SENTINEL;
+            break;
+        }
+    }
+    return flux_yield_prompt(marker, w0_now, result, run);
+}
+
+/* Wrap the frames extended so far in a re-entry of the handle `marker`
+ * names, whose body ran under `own` (the reference passes to the
+ * re-entry). Returns 0, taking nothing, if the handle's entry can't be
+ * found. */
+static int prompt_wrap(int64_t marker, int64_t saved_evv, int64_t own) {
+    int32_t m = (int32_t)flux_untag_int(marker);
+    int64_t w1 = 0;
+    int64_t *own_entry = evv_entry(own);
+    if (own_entry && (int32_t)flux_untag_int(own_entry[EVV_MARKER_OFF]) == m) {
+        w1 = own;
+    } else {
+        /* The handle's body runs under evidence it didn't make itself (a
+         * handle lowered without its own, or one whose entry isn't last):
+         * rebuild its level from wherever its entry is. */
+        int64_t *entry = evv_lookup_by_marker(own, m);
+        if (!entry) entry = evv_lookup_by_marker(flux_thread_ctx.yield_evv, m);
+        if (!entry) return 0;
+        w1 = evv_insert_entry(saved_evv, entry);
+        flux_drop(own);
+    }
+
+    int32_t count = flux_thread_ctx.conts_count;
+    int64_t state = state_cell_value(evv_entry(w1)[EVV_STATE_OFF]);
+    flux_dup(state);
+    flux_dup(saved_evv);
+
+    uint32_t words = (uint32_t)(REENTRY_FIXED + count + 1);
+    uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
+    void *mem = flux_gc_alloc_header(size, (uint32_t)(REENTRY_FIXED + count), FLUX_OBJ_CLOSURE);
+    struct {
+        void   *fn_ptr;
+        int32_t remaining_arity;
+        int32_t capture_count;
+        int32_t applied_count;
+        int32_t _pad;
+        int64_t payload[];
+    } *clo = mem;
+    clo->fn_ptr          = (void *)flux_prompt_reentry_entry;
+    clo->remaining_arity = 1;
+    clo->capture_count   = REENTRY_FIXED + count;
+    clo->applied_count   = 0;
+    clo->_pad            = 0;
+    clo->payload[0]      = w1;
+    clo->payload[1]      = saved_evv;
+    clo->payload[2]      = state;
+    /* The context's references to the frames move into the closure. */
+    for (int32_t i = 0; i < count; i++) {
+        clo->payload[REENTRY_FIXED + i] = flux_thread_ctx.conts[i];
+    }
+    clo->payload[REENTRY_FIXED + count] = marker;
+    flux_thread_ctx.conts[0] = flux_tag_ptr(mem);
+    flux_thread_ctx.conts_count = 1;
+    /* What resumes the frames above starts them in the evidence outside
+     * this handle; the re-entry adds the handle's level. */
+    flux_thread_ctx.yield_evv = saved_evv;
+    return 1;
+}
+
+/*
  * Prompt loop: check if a yield is targeted at this handler.
  *
  * marker:      this handler's marker (tagged int)
@@ -941,6 +1383,8 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
     int32_t m = (int32_t)flux_untag_int(marker);
     int64_t result = body_result;
     int64_t own FLUX_RELEASED = own_evv;
+    /* The mode of the last clause this loop ran, or -1 before any. */
+    int32_t clause_mode = -1;
 
     /* Prompt loop: handle re-yields that occur while invoking the clause.
      * A clause that calls `resume(v)` may trigger a nested perform inside
@@ -949,24 +1393,34 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
     while (flux_thread_ctx.yielding != 0) {
         int is_ours = (flux_thread_ctx.marker == m);
         int64_t yield_evv_local = flux_thread_ctx.yield_evv;
+        /* @KI-233: the evidence the handle was installed under. */
+        int64_t handle_evv = saved_evv;
 
         if (!is_ours) {
-            /* Slice 5-tr-nested: the re-yield targets a different handler.
-             * Its C prompt frame may have already unwound for nested shapes
-             * like `handle Inner {} handle Outer {}`. Look up the marker in
-             * the yield-site evv: if found, service it inline using its
-             * recorded clause and evv. Otherwise propagate. */
-            EvvArray *arr = evv_unbox(yield_evv_local);
-            int idx = evv_lookup_by_marker(arr, flux_thread_ctx.marker);
-            if (idx < 0) {
-                flux_thread_ctx.current_evv = saved_evv;
+            flux_thread_ctx.current_evv = saved_evv;
+            if (flux_thread_ctx.marker == FLUX_ASYNC_MARKER) {
+                /* A suspended fiber passes prompts as it did: the scheduler
+                 * resumes it under the evidence it suspended in (proposal
+                 * 0205, part C). That evidence may be this handle's. */
                 own = 0;
                 return FLUX_YIELD_SENTINEL;
             }
-            /* Service inline. The clause + evv come from the yield state
-             * itself — flux_thread_ctx.clause was set by flux_yield_to based on
-             * evv_lookup(htag) at the yield site, so it's the correct
-             * foreign handler's clause. */
+            if (clause_mode == 0) {
+                /* @KI-238: a clause that delimits runs outside its handle;
+                 * the frames below its resume met a prompt of their own, the
+                 * resume's, so what yields here is the clause's: it goes on
+                 * as it is, as a Koka clause runs in its prompt's tail.
+                 * @KI-251: the handle's evidence is released here, since
+                 * Windows has no cleanup to release it. */
+                flux_drop(own);
+                own = 0;
+                return FLUX_YIELD_SENTINEL;
+            }
+            /* @KI-238: the body's frames, or those a flat resume ran: they
+             * go on wrapped, to enter this handle again when resumed. */
+            (void)prompt_wrap(marker, saved_evv, own);
+            own = 0;
+            return FLUX_YIELD_SENTINEL;
         }
 
         /* Keep the yield-site evv active for the duration of the clause
@@ -979,13 +1433,16 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
         int32_t op_arity = flux_thread_ctx.op_arity;
         int32_t tail_resumptive = flux_thread_ctx.clause_tail_resumptive;
         int64_t yield_evv = yield_evv_local;
+        clause_mode = tail_resumptive;
 
         /* Build the resume closure from accumulated continuations. A clause
          * that only resumes as its last act has nothing to come back to, so
          * a perform inside its resume can go on to this loop instead of a
          * prompt of its own: a loop of such performs keeps a flat stack. */
         int64_t resume_cont FLUX_RELEASED =
-            tail_resumptive ? flux_compose_conts() : flux_compose_resume();
+            tail_resumptive == 1   ? flux_compose_conts()
+            : tail_resumptive == 2 ? flux_compose_flat_resume()
+                                   : flux_compose_resume();
 
         /* Clear yield state so the clause sees a clean slate (it may re-yield). */
         flux_thread_ctx.yielding    = 0;
@@ -1002,8 +1459,16 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
          * — including any resume it calls into the composed continuation —
          * sees the full handler chain the yield was performed under (slice
          * 5-tr-fix: matters for nested handlers where an inner handle may
-         * have unwound before the outer prompt decides to resume). */
-        flux_thread_ctx.current_evv = yield_evv;
+         * have unwound before the outer prompt decides to resume).
+         *
+         * @KI-233: only for a tail-resumptive clause that reads no evidence,
+         * whose resume above installs none of its own. Any other clause runs
+         * under the evidence its handle was installed under, as a deep
+         * handler's clause runs outside it: a perform there reaches the
+         * handlers outside the handle, its own effect's included, not this
+         * one or those between it and the perform. Its resume installs the
+         * yield-site evidence for the code it runs (KI-243). */
+        flux_thread_ctx.current_evv = tail_resumptive == 1 ? yield_evv : handle_evv;
 
         /* Call the handler clause: clause(resume, [arg], [state]).
          * op_arg carries the reference the perform gave flux_yield_to.
@@ -1037,9 +1502,8 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
     }
 
     /* No more yields — restore parent evv and return the final value. The
-     * handle's own evidence goes with it. On the way out with a yield for
-     * another handler it stays: a continuation may still run under it, and
-     * yield_evv names it. */
+     * handle's own evidence goes with it; a yield passed on above took it
+     * into the re-entry, or keeps it for a fiber suspended under it. */
     flux_thread_ctx.current_evv = saved_evv;
 #ifdef _WIN32
     flux_drop(own);
