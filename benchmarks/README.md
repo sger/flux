@@ -599,6 +599,20 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 
 ## Quicksort
 
+The ports don't all run the same algorithm, so compare their times with care:
+
+- Flux, Go, Erlang and Elixir take the first element as the pivot and build new
+  arrays or lists for each side. Flux and Go copy the accumulator for every element
+  they add (`Array.concat(acc, [|x|])`), so each partition takes time quadratic in
+  its length.
+- Rust, OCaml, Haskell and Python sort one array in place, with a Lomuto partition
+  and a median-of-three pivot.
+
+Native Flux compares fairly with Go here, not with the in-place ports. The Flux port
+stays as it is until Flux updates a unique array in place: today every `set`,
+`push` or `concat` copies the whole array (`runtime/c/array.c`), so an in-place port
+would copy it on every swap.
+
 Sources:
 
 - `benchmarks/flux/qsort.flx`
