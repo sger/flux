@@ -68,6 +68,31 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel
+
+**Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+In a program with yield sites, a call that may yield is followed by a call
+to `flux_is_yielding`, which reads the thread's context (on macOS through
+`_tlv_get_addr`, KI-255), then a branch. A perform already does without
+it: `flux_perform` gives back `FLUX_YIELD_SENTINEL` exactly when it
+yields, so `emit_yield_check_after_call` compares the result with the
+sentinel (`sentinel_result`, `src/lir/emit_llvm.rs:3198-3269`), as the
+comment there says a call to `flux_is_yielding` after every perform cost
+more than the perform saved. An ordinary call passes no sentinel result
+(`emit_llvm.rs:3292`), so it always takes the call.
+
+In `benchmarks/flux/product_early.flx` every one of the 1,000 recursive
+calls of each product is followed by `bl _flux_is_yielding` (KI-258 has the
+code); natively `flux_is_yielding` takes 5% of its samples, and
+`_tlv_get_addr` another 5%.
+
+Comparing with the sentinel needs every function that may yield to give
+back the sentinel exactly when it yields, and no ordinary value that
+reaches the check to equal it: the async primops may yield without giving
+it back. A fix starts by checking that for every call that reaches the
+check.
+
 ### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards
 
 **Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
