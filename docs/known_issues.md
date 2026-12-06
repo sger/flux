@@ -68,6 +68,34 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-254 — Natively, every runtime allocation zeroes its block, even when the caller writes every word next
+
+**Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+Every block the runtime allocates goes through `flux_gc_alloc_header`,
+then `take_block`, then `init_block`, which clears the payload with
+`memset` (`runtime/c/rc.c:567`). Most callers then write every word: a
+Float box its value, an install its evidence node, a yield its frame
+closure's entry and captures. Compiled code already avoids this:
+`flux_bump_alloc_filled` (`src/llvm/codegen/prelude.rs`) allocates inline
+from the bump pointer without zeroing, for blocks the caller fills.
+
+Sampled natively, `memset` and `bzero` take 11% of parsing_dollars and
+qsort, 11% of product_early, 10% of rec_fib, 9% of nbody, 6% of generator
+and 5% of resume_nontail. With `flux_gc_alloc_header`, `take_block` and
+the `memmove` of array copies, the allocation path takes from 19%
+(resume_nontail) to 41% (nbody, whose blocks are Float boxes) of those
+programs' samples.
+
+```sh
+cargo xtask bench rec_fib --full --no-vm --no-readme
+./target/bench/rec_fib_flux 40 & sample $! 3
+```
+
+A fix would add a filled allocation entry to the runtime, with no `memset`
+and an inline bump path, for the callers that write every word. The debug
+heap's poisoning would still catch a word a caller forgets.
+
 ### KI-253 — Natively, `flux_drop` and `flux_dup` save six register pairs before they test for an immediate, so a call that does nothing costs about 17 instructions
 
 **Severity:** Low (a constant cost on every runtime dup and drop) · **Area:** the native runtime's reference counts (`flux_drop` and `flux_dup` in `runtime/c/rc.c`, and their callers in `runtime/c/effects.c`, `array.c` and `flux_rt.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
