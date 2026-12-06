@@ -9,6 +9,12 @@ use crate::support::scratch;
 use scratch::Scratch;
 use scratch::workspace_root;
 
+/// The bound on a run whose winner or timer is done within 50 ms and whose
+/// losers or body sleep 2000 ms. A run that waits for them takes 2000 ms or
+/// more; one that cancels them finishes soon after the winner, though a
+/// Windows CI runner has taken 587 ms to.
+const LOSER_CANCELLED_MS: i64 = 1500;
+
 fn run_source(source: &str, tag: &str) -> (String, String, bool, Duration) {
     // Private cache root: `--no-cache` does not isolate native
     // builds, which write shared artifacts regardless (KI-010).
@@ -229,7 +235,10 @@ fn main() with IO, Clock {
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines[0], "2");
     let measured_ms: i64 = lines[1].parse().expect("elapsed ms");
-    assert!(measured_ms < 500, "native race waited for the slow loser: {measured_ms}ms");
+    assert!(
+        measured_ms < LOSER_CANCELLED_MS,
+        "native race waited for the slow loser: {measured_ms}ms"
+    );
 }
 
 #[test]
@@ -269,7 +278,7 @@ fn main() with IO, Clock {
     assert_eq!(lines[0], "2");
     let measured_ms: i64 = lines[1].parse().expect("elapsed ms");
     assert!(
-        measured_ms < 500,
+        measured_ms < LOSER_CANCELLED_MS,
         "cancelled running loser parked and kept run_async alive: {measured_ms}ms"
     );
 }
@@ -307,7 +316,7 @@ fn main() with IO, Clock {
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(&lines[..2], ["1", "2"]);
     let measured_ms: i64 = lines[2].parse().expect("elapsed ms");
-    assert!(measured_ms < 500, "first_of waited for slow losers: {measured_ms}ms");
+    assert!(measured_ms < LOSER_CANCELLED_MS, "first_of waited for slow losers: {measured_ms}ms");
 }
 
 #[test]
@@ -342,7 +351,7 @@ fn main() with IO, Clock {
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines[0], "7");
     let measured_ms: i64 = lines[1].parse().expect("elapsed ms");
-    assert!(measured_ms < 500, "first waited for slow losers: {measured_ms}ms");
+    assert!(measured_ms < LOSER_CANCELLED_MS, "first waited for slow losers: {measured_ms}ms");
 }
 
 #[test]
@@ -378,7 +387,10 @@ fn main() with IO, Clock {
     let lines: Vec<_> = stdout.lines().collect();
     assert_eq!(lines[0], "-1");
     let measured_ms: i64 = lines[1].parse().expect("elapsed ms");
-    assert!(measured_ms < 500, "native timeout waited for the slow body: {measured_ms}ms");
+    assert!(
+        measured_ms < LOSER_CANCELLED_MS,
+        "native timeout waited for the slow body: {measured_ms}ms"
+    );
 }
 
 #[test]
@@ -417,7 +429,7 @@ fn main() with IO, Clock {
     assert_eq!(lines[0], "-1");
     let measured_ms: i64 = lines[1].parse().expect("elapsed ms");
     assert!(
-        measured_ms < 500,
+        measured_ms < LOSER_CANCELLED_MS,
         "cancelled timeout body parked and kept run_async alive: {measured_ms}ms"
     );
 }
