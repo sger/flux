@@ -5,7 +5,7 @@ source: tests/debug/vm_debug_tests.rs
 breakpoint at async_step.flx:7
 > continue
 stopped: breakpoint at async_step.flx:7:5 in left (thread 2, position 14)
-     7 |     sleep(10)
+     7 |     sleep(500)
 > next
 stopped: step at async_step.flx:8:5 in left (thread 2, position 26)
      8 |     let b = a + 1

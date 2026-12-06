@@ -4,7 +4,7 @@ import Flow.Async exposing (..)
 
 fn left() -> Int with Async {
     let a = 1
-    sleep(10)
+    sleep(500)
     let b = a + 1
     b * 2
 }
