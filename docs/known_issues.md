@@ -68,6 +68,59 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards
+
+**Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn product(xs: List<Int>) -> Int with Abort {
+    match xs {
+        [] -> 0,
+        [y | ys] -> if y == 0 { perform Abort.done(0) } else { y * product(ys) },
+    }
+}
+
+fn run_product(xs: List<Int>) -> Int {
+    product(xs) handle Abort { done(resume, r) -> r }
+}
+```
+
+This is `benchmarks/flux/product_early.flx`: a list of 1000 down to 0, so
+each perform unwinds 1,000 frames to a clause that never resumes. When the
+perform yields, each frame on the way out runs:
+
+```
+bl   _flux_product_early_product   ; the recursive call
+mov  x19, x0
+bl   _flux_is_yielding             ; out of line, reads TLS (KI-259)
+cbz  w0, normal
+mov  w0, #0x20                     ; a 32-byte frame closure
+bl   _flux_gc_alloc_header         ; take_block, then memset (KI-254)
+...
+str  x19, [x0, #0x18]              ; captures the head
+bl   _flux_dup
+b    _flux_yield_extend
+```
+
+The clause then drops the continuation, which frees the 1,000 closures. At
+100,000 aborts this costs 305 instructions a frame over the direct-style
+twin, against 211 for Koka and 28 for OCaml 5; 1582 ms, against 1424 ms
+and 238 ms. Natively `flux_drop` takes 18% of the samples,
+`flux_yield_extend` 12%, `memset` 10%, `take_block` 8%, `_tlv_get_addr` 5%
+and `flux_is_yielding` 5%. OCaml's `discontinue` jumps to the trap pointer
+(`runtime/arm64.S:866` at 5.5.2); Koka also unwinds frame by frame, except
+for an operation declared `final ctl`.
+
+The clause names `resume` but never calls it. When a clause doesn't call
+`resume`, the perform could mark its yield as final: a frame that sees a
+final yield drops what it holds and returns without capturing, and the
+prompt gives back the clause's value. KI-230, the stack each such handle
+leaves behind, should be checked again with the fix.
+
 ### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again
 
 **Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
