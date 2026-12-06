@@ -1409,7 +1409,11 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
                 /* @KI-238: a clause that delimits runs outside its handle;
                  * the frames below its resume met a prompt of their own, the
                  * resume's, so what yields here is the clause's: it goes on
-                 * as it is, as a Koka clause runs in its prompt's tail. */
+                 * as it is, as a Koka clause runs in its prompt's tail.
+                 * @KI-251: the handle's evidence is released here, since
+                 * Windows has no cleanup to release it. */
+                flux_drop(own);
+                own = 0;
                 return FLUX_YIELD_SENTINEL;
             }
             /* @KI-238: the body's frames, or those a flat resume ran: they
