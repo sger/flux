@@ -68,6 +68,32 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-251 — On Windows, a prompt whose delimiting clause's yield goes on leaks its handle's evidence
+
+**Severity:** Medium (a leak on every such yield; three parity fixtures fail on Windows) · **Area:** native effects runtime, prompts (`flux_yield_prompt` in `runtime/c/effects.c`) · **Verified:** 2026-12-06 (6edd2a71: Windows CI, and macOS with the runtime built as on Windows) · **From:** the CI run of the `bench/effects` pull request
+
+`effect_multishot_through_nested_prompts_ki238.flx`,
+`effect_nontail_resume_then_outer_perform_ki238.flx` and
+`effect_outer_clause_works_after_resume_ki238.flx` print the right output
+on Windows. On `llvm_heap` each has 7 blocks live at exit, the first an
+effect handler (48 bytes) allocated at `main`. They declare no blocks live,
+so `parity_fixtures_run_the_same_natively_part_1`, `_part_3` and `_part_6`
+fail. On Linux and macOS they pass.
+
+`flux_yield_prompt` holds the handle's evidence in `own`, marked
+`FLUX_RELEASED`. On POSIX that is a cleanup that releases `own` when the
+function returns. Windows unwinds with SEH, which doesn't run cleanups, so
+there `FLUX_RELEASED` is empty, and the prompt releases `own` by hand at its
+normal exit. Every early return has to release `own` itself, or set it to 0
+when something else takes it. KI-238's return for a yield that goes on
+after a delimiting clause (`clause_mode == 0`) does neither. On POSIX the
+cleanup releases `own` there; on Windows nothing does.
+
+Reproduced on macOS by building the runtime as on Windows: the five
+`#ifdef _WIN32` around `FLUX_RELEASED`, `FLUX_PERFORM_RELEASED` and their hand
+releases in `effects.c` changed to `#if 1`. The 14 fixtures that run
+`llvm_heap` then fail in exactly those three, with 7 blocks each.
+
 ### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path
 
 **Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
