@@ -443,3 +443,25 @@ fn an_effect_context_crossing_threads_is_shared_ki134() {
     assert!(!stderr.contains("captured on one thread"), "{stderr}");
     assert_eq!((stdout.as_str(), code), ("3\n1\n", 0), "{stderr}");
 }
+
+/// A handle installed around every call to `odd`, nested half the depth
+/// deep (sandmark's rec_eff_evenodd). What an install allocates doesn't
+/// depend on how many handles are around it, so twice the depth allocates
+/// about twice the bytes. An install that copied the handles around it
+/// would allocate about four times as many.
+#[test]
+fn nested_installs_allocate_in_proportion_to_their_depth_ki246() {
+    let scratch = Scratch::new("debug-heap-nested-installs");
+    let program = |n: u64| {
+        format!(
+            "effect E {{\n    e : () -> Int\n}}\n\n\
+             fn even(n: Int) -> Bool {{\n    if n == 0 {{ true }} else {{ odd(n - 1) handle E {{ e(resume) -> false }} }}\n}}\n\n\
+             fn odd(n: Int) -> Bool {{\n    if n == 0 {{ false }} else {{ even(n - 1) }}\n}}\n\n\
+             fn main() with IO {{\n    print(even({n}))\n}}\n"
+        )
+    };
+    let none = bytes_of(&scratch, "depth_0.flx", &program(0));
+    let installs = |n: u64| bytes_of(&scratch, &format!("depth_{n}.flx"), &program(n)) - none;
+    let (once, twice) = (installs(2000), installs(4000));
+    assert!(twice < 3 * once, "2000 deep allocates {once} bytes, 4000 deep {twice}");
+}

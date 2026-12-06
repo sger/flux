@@ -24,11 +24,13 @@ const SHAPES: &[(&str, &str, (u64, u64, u64))] = &[
     print(keyed_size(keyed))",
         (8, 8, 0),
     ),
+    // Less the continuation each perform built until its clause, which resumes
+    // as its last act, ran in place (KI-244).
     (
         "effectful",
         "let noted = noted_walk(make_tree(1)) handle Note { note(resume) -> resume(1) }
     print(noted)",
-        (16, 16, 0),
+        (7, 7, 0),
     ),
     ("field_handed_on", "print(nodes(make_tree(2)))", (9, 9, 0)),
     (
@@ -46,11 +48,13 @@ const SHAPES: &[(&str, &str, (u64, u64, u64))] = &[
     print(read())",
         (7, 7, 0),
     ),
+    // Less the array each composed `resume` kept its frames in until they moved
+    // into the closure (KI-238).
     (
         "continuation",
         "let resumed = read_either_way(make_tree(1)) handle Flip { flip(resume) -> resume(true) + resume(false) }
     print(resumed)",
-        (11, 11, 0),
+        (10, 10, 0),
     ),
     (
         "tasks",

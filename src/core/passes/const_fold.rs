@@ -1,5 +1,5 @@
 use crate::core::{CoreAlt, CoreExpr, CoreLit, CorePrimOp};
-use crate::shared::opt_bisect;
+use crate::shared::{int_arith, opt_bisect};
 
 use super::helpers::{bind_pattern, select_known_arm};
 
@@ -54,20 +54,22 @@ fn fold_primop(
     use CoreLit::{Bool, Float, Int};
     use CorePrimOp::*;
     Some(match (op, args) {
+        // @KI-040: a folded Int means what it means at run time: it wraps,
+        // and MIN / -1 is MIN.
         (IAdd | Add, [CoreExpr::Lit(Int(a), _), CoreExpr::Lit(Int(b), _)]) => {
-            CoreExpr::Lit(Int(a + b), span)
+            CoreExpr::Lit(Int(int_arith::add(*a, *b)), span)
         }
         (ISub | Sub, [CoreExpr::Lit(Int(a), _), CoreExpr::Lit(Int(b), _)]) => {
-            CoreExpr::Lit(Int(a - b), span)
+            CoreExpr::Lit(Int(int_arith::sub(*a, *b)), span)
         }
         (IMul | Mul, [CoreExpr::Lit(Int(a), _), CoreExpr::Lit(Int(b), _)]) => {
-            CoreExpr::Lit(Int(a * b), span)
+            CoreExpr::Lit(Int(int_arith::mul(*a, *b)), span)
         }
         (IDiv | Div, [CoreExpr::Lit(Int(a), _), CoreExpr::Lit(Int(b), _)]) if *b != 0 => {
-            CoreExpr::Lit(Int(a / b), span)
+            CoreExpr::Lit(Int(int_arith::div(*a, *b)), span)
         }
         (IMod | Mod, [CoreExpr::Lit(Int(a), _), CoreExpr::Lit(Int(b), _)]) if *b != 0 => {
-            CoreExpr::Lit(Int(a % b), span)
+            CoreExpr::Lit(Int(int_arith::rem(*a, *b)), span)
         }
         (FAdd | Add, [CoreExpr::Lit(Float(a), _), CoreExpr::Lit(Float(b), _)]) => {
             CoreExpr::Lit(Float(a + b), span)
@@ -158,4 +160,27 @@ fn masked_shift_amount(value: i64) -> u32 {
 fn fold_case(scrutinee: &CoreExpr, alts: &[CoreAlt]) -> Option<CoreExpr> {
     let (alt, bindings) = select_known_arm(scrutinee, alts)?;
     Some(constant_fold(bind_pattern(alt.rhs.clone(), bindings, alt.span)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostics::position::Span;
+
+    fn lit(value: i64) -> CoreExpr {
+        CoreExpr::Lit(CoreLit::Int(value), Span::default())
+    }
+
+    fn folded(op: CorePrimOp, a: i64, b: i64) -> Option<i64> {
+        match fold_primop(op, &[lit(a), lit(b)], Span::default())? {
+            CoreExpr::Lit(CoreLit::Int(value), _) => Some(value),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn folds_min_divided_by_minus_one_ki040() {
+        assert_eq!(folded(CorePrimOp::IDiv, i64::MIN, -1), Some(i64::MIN));
+        assert_eq!(folded(CorePrimOp::IMod, i64::MIN, -1), Some(0));
+    }
 }

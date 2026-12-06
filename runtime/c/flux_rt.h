@@ -19,7 +19,8 @@
  *   8  = Uninit
  *   10 = YieldSentinel
  *
- * Floats are heap-boxed: pointer to { FluxHeader, double }.
+ * Floats are heap-boxed: pointer to { FluxHeader, double }. An Int outside
+ * 63 bits will be one too, { FluxHeader, int64_t } (see flux_make_int).
  */
 
 #ifndef FLUX_RT_H
@@ -45,26 +46,8 @@ extern "C" {
 
 /* ── Inline pointer-tag helpers ────────────────────────────────────── */
 
-/* 63-bit signed integer range (±4.6 quintillion). */
-#define FLUX_MAX_INLINE_INT  ((int64_t)((1LL << 62) - 1))
-#define FLUX_MIN_INLINE_INT  ((int64_t)(-(1LL << 62)))
-
-static inline int flux_is_int(int64_t val) {
-    return (int)(val & 1);
-}
-
 static inline int flux_is_ptr(int64_t val) {
     return !(val & 1) && (uint64_t)val >= FLUX_MIN_PTR;
-}
-
-static inline int64_t flux_tag_int(int64_t raw) {
-    /* Shifted unsigned: a left shift of a negative signed value is undefined
-     * in C (UBSan reports it, 0190 S15); the bits are the same. */
-    return (int64_t)(((uint64_t)raw << 1) | 1);
-}
-
-static inline int64_t flux_untag_int(int64_t val) {
-    return val >> 1;  /* arithmetic right shift — sign-extends */
 }
 
 /* Pointer tagging is zero-cost: heap pointers are naturally even. */
@@ -76,35 +59,10 @@ static inline void *flux_untag_ptr(int64_t val) {
     return (void *)(uintptr_t)val;
 }
 
-/* Booleans */
-static inline int64_t flux_make_bool(int b) {
-    return b ? FLUX_TRUE : FLUX_FALSE;
-}
-
-/* None / EmptyList */
-static inline int64_t flux_make_none(void) { return FLUX_NONE; }
-static inline int64_t flux_make_empty_list(void) { return FLUX_EMPTY_LIST; }
-
-/* Float boxing — floats are heap-allocated { FluxHeader, double }. */
-void *flux_gc_alloc_header(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
-
-static inline int64_t flux_box_float(double f) {
-    void *mem = flux_gc_alloc_header(sizeof(double), 0, 0xF8 /* FLUX_OBJ_FLOAT */);
-    memcpy(mem, &f, sizeof(double));
-    return flux_tag_ptr(mem);
-}
-
-static inline double flux_unbox_float(int64_t val) {
-    double f;
-    memcpy(&f, flux_untag_ptr(val), sizeof(double));
-    return f;
-}
-
 /* ── Heap object type tags ──────────────────────────────────────────── */
 /*
- * Every heap-allocated object starts with a uint8_t type tag so that
- * flux_print (and future GC) can identify the object kind at runtime.
- * The tag occupies the first byte; the remaining layout is type-specific.
+ * Every heap object's FluxHeader carries a uint8_t type tag, so that
+ * flux_print and the rest of the runtime can tell the object kind.
  */
 
 /* Tags are chosen to not collide with ADT constructor tags (0-255). */
@@ -118,12 +76,114 @@ static inline double flux_unbox_float(int64_t val) {
 #define FLUX_OBJ_FLOAT    0xF8
 #define FLUX_OBJ_THUNK    0xF9
 #define FLUX_OBJ_MAP      0xFA
+/* @KI-236: a parameterized handler's state, one scanned field that the
+ * evidence entries of the handle and of every handle inside it share. */
+#define FLUX_OBJ_CELL     0xFB
 
 static inline uint8_t flux_obj_tag(void *ptr) {
     /* Read obj_tag from the FluxHeader at ptr - 8.
      * Layout: { i32 refcount, u8 scan_fsize, u8 obj_tag, u8 progress, u8 size_class }
      * obj_tag is at offset 5 within the header. */
     return *((uint8_t *)ptr - 3);
+}
+
+void *flux_gc_alloc_header(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
+
+/* ── Ints ───────────────────────────────────────────────────────────── */
+
+/* 63-bit signed integer range (±4.6 quintillion). */
+#define FLUX_MAX_INLINE_INT  ((int64_t)((1LL << 62) - 1))
+#define FLUX_MIN_INLINE_INT  ((int64_t)(-(1LL << 62)))
+
+/* @KI-039: an Int outside 63 bits is a BIGINT box, { FluxHeader, int64_t },
+ * and one inside is always inline, so equal Ints have the same form. The
+ * runtime reads both forms; nothing makes a box until native code reads
+ * one too, when producers switch from flux_tag_int to flux_make_int. */
+static inline int flux_is_bigint(int64_t val) {
+    return flux_is_ptr(val) && flux_obj_tag(flux_untag_ptr(val)) == FLUX_OBJ_BIGINT;
+}
+
+static inline int flux_is_int(int64_t val) {
+    return (val & 1) || flux_is_bigint(val);
+}
+
+static inline int64_t flux_tag_int(int64_t raw) {
+    /* Shifted unsigned: a left shift of a negative signed value is undefined
+     * in C (UBSan reports it, 0190 S15); the bits are the same. */
+    return (int64_t)(((uint64_t)raw << 1) | 1);
+}
+
+static inline int64_t flux_untag_int(int64_t val) {
+    if (val & 1) return val >> 1;  /* arithmetic right shift — sign-extends */
+    if (flux_is_bigint(val)) {
+        int64_t raw;
+        memcpy(&raw, flux_untag_ptr(val), sizeof(raw));
+        return raw;
+    }
+    return val >> 1;
+}
+
+/* The canonical Int for `raw`: inline when it fits 63 bits, else a box. */
+static inline int64_t flux_make_int(int64_t raw) {
+    if (raw >= FLUX_MIN_INLINE_INT && raw <= FLUX_MAX_INLINE_INT) return flux_tag_int(raw);
+    void *mem = flux_gc_alloc_header(sizeof(raw), 0, FLUX_OBJ_BIGINT);
+    memcpy(mem, &raw, sizeof(raw));
+    return flux_tag_ptr(mem);
+}
+
+/* @KI-219: Int wraps on every backend (src/shared/int_arith.rs), but a
+ * signed overflow is undefined in C, and so is INT64_MIN / -1. These
+ * compute in uint64_t, which wraps by definition, and give a divisor of -1
+ * its wrapped answer instead of dividing. */
+static inline int64_t flux_int_add(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a + (uint64_t)b);
+}
+
+static inline int64_t flux_int_sub(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a - (uint64_t)b);
+}
+
+static inline int64_t flux_int_mul(int64_t a, int64_t b) {
+    return (int64_t)((uint64_t)a * (uint64_t)b);
+}
+
+static inline int64_t flux_int_neg(int64_t a) {
+    return (int64_t)(0 - (uint64_t)a);
+}
+
+static inline int64_t flux_int_abs(int64_t a) {
+    return a < 0 ? flux_int_neg(a) : a;
+}
+
+/* The divisor must not be 0; callers report that themselves. */
+static inline int64_t flux_int_div(int64_t a, int64_t b) {
+    return b == -1 ? flux_int_neg(a) : a / b;
+}
+
+static inline int64_t flux_int_rem(int64_t a, int64_t b) {
+    return b == -1 ? 0 : a % b;
+}
+
+/* Booleans */
+static inline int64_t flux_make_bool(int b) {
+    return b ? FLUX_TRUE : FLUX_FALSE;
+}
+
+/* None / EmptyList */
+static inline int64_t flux_make_none(void) { return FLUX_NONE; }
+static inline int64_t flux_make_empty_list(void) { return FLUX_EMPTY_LIST; }
+
+/* Float boxing — floats are heap-allocated { FluxHeader, double }. */
+static inline int64_t flux_box_float(double f) {
+    void *mem = flux_gc_alloc_header(sizeof(double), 0, FLUX_OBJ_FLOAT);
+    memcpy(mem, &f, sizeof(double));
+    return flux_tag_ptr(mem);
+}
+
+static inline double flux_unbox_float(int64_t val) {
+    double f;
+    memcpy(&f, flux_untag_ptr(val), sizeof(double));
+    return f;
 }
 
 /* Thunk detection — thunks are heap pointers with FLUX_OBJ_THUNK tag. */
@@ -155,7 +215,6 @@ static inline int flux_val_is_float(int64_t val) {
 void  flux_gc_init(size_t heap_size);
 void  flux_gc_shutdown(void);
 void *flux_gc_alloc(uint32_t size);
-void *flux_gc_alloc_header(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
 void *flux_bump_alloc_slow(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
 void *flux_bump_alloc_slow_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
 void  flux_gc_free(void *ptr);
@@ -756,10 +815,6 @@ int64_t flux_array_set(int64_t arr, int64_t index, int64_t value);
 int64_t flux_array_push(int64_t arr, int64_t value);
 int64_t flux_array_concat(int64_t a, int64_t b);
 int64_t flux_array_slice(int64_t arr, int64_t start, int64_t end);
-int64_t flux_array_reverse(int64_t arr);
-int64_t flux_array_contains(int64_t arr, int64_t value);
-int64_t flux_reverse(int64_t collection);
-int64_t flux_contains(int64_t collection, int64_t value);
 
 /* ── HAMT (persistent hash map) ─────────────────────────────────────── */
 
@@ -806,6 +861,9 @@ int64_t flux_rt_sub(int64_t a, int64_t b);
 int64_t flux_rt_mul(int64_t a, int64_t b);
 int64_t flux_rt_div(int64_t a, int64_t b);
 int64_t flux_rt_mod(int64_t a, int64_t b);
+/* Native Int division calls this for a zero divisor: the message carries
+ * the source position. It does not return. */
+void    flux_panic_division_by_zero_at(int64_t line, int64_t column);
 int64_t flux_rt_div_loc(int64_t a, int64_t b, int64_t line, int64_t column);
 int64_t flux_rt_mod_loc(int64_t a, int64_t b, int64_t line, int64_t column);
 int64_t flux_rt_neg(int64_t a);
@@ -917,12 +975,7 @@ int64_t flux_is_some(int64_t val);
 int64_t flux_unwrap(int64_t val);
 int64_t flux_unwrap_or(int64_t val, int64_t def);
 
-int64_t flux_sum(int64_t collection);
-int64_t flux_sort_default(int64_t collection);
 int64_t flux_split_ints(int64_t s, int64_t delim);
-int64_t flux_zip(int64_t a, int64_t b);
-int64_t flux_flatten(int64_t collection);
-int64_t flux_ho_flat_map(int64_t collection, int64_t func);
 int64_t flux_starts_with(int64_t s, int64_t prefix);
 int64_t flux_ends_with(int64_t s, int64_t suffix);
 
@@ -940,15 +993,6 @@ void flux_set_global(int64_t idx, int64_t val);
 extern int64_t flux_call_closure_c(int64_t closure, int64_t *args, int32_t nargs);
 int64_t flux_call_closure_exact(int64_t closure, int64_t *args, int32_t nargs);
 
-int64_t flux_ho_map(int64_t collection, int64_t func);
-int64_t flux_ho_filter(int64_t collection, int64_t func);
-int64_t flux_ho_sort(int64_t collection, int64_t func);
-int64_t flux_ho_any(int64_t collection, int64_t func);
-int64_t flux_ho_all(int64_t collection, int64_t func);
-int64_t flux_ho_fold(int64_t collection, int64_t init, int64_t func);
-int64_t flux_ho_each(int64_t collection, int64_t func);
-int64_t flux_ho_find(int64_t collection, int64_t func);
-
 /* ── Effect handlers (Koka-style yield model, Proposal 0134) ───────── */
 
 /* Yield state lives in a per-thread FluxEffectContext (proposal 0174 Phase
@@ -959,6 +1003,7 @@ int64_t flux_ho_find(int64_t collection, int64_t func);
 /* Evidence vector management. */
 int64_t flux_evv_get(void);
 void    flux_evv_set(int64_t evv);
+void    flux_in_place_set_state(int64_t state);
 int64_t flux_effect_catch_point(void);
 void    flux_effect_unwound(int64_t evv);
 int64_t flux_fresh_marker(void);
@@ -967,6 +1012,9 @@ int64_t flux_evv_insert(int64_t evv, int64_t htag, int64_t marker, int64_t handl
 
 /* Yield operations. */
 int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity);
+/* Runs an in-place handle's clause at the perform and gives back its value,
+ * or yields as flux_yield_to does (proposal 0205, part A). */
+int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg, int64_t arity);
 int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t resume, int64_t arity);
 int64_t flux_yield_extend(int64_t cont);
 int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result,

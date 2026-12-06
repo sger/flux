@@ -1,0 +1,51 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-238, proposal 0205 S2. A clause that runs in place switches to
+//      its handle's parent evidence, and after an escaped resume that parent
+//      is the evidence the resume runs under, not the evidence where the
+//      handle was installed. Get's clause performs Ask; the thunk is resumed
+//      under a second Ask handler, so it reaches that one: 50 + 1. Natively
+//      it reached the first, gone, Ask handler (2); the VM found no handler
+//      (E1009).
+// parity-expected-stdout-begin
+// 51
+// parity-expected-stdout-end
+
+effect Ask {
+    ask : () -> Int
+}
+
+effect Get {
+    get : () -> Int
+}
+
+effect Yld {
+    y : () -> ()
+}
+
+type Step = Done(Int) | More(() -> Step)
+
+fn stepped() -> Step with Yld, Get {
+    perform Yld.y()
+    Done(perform Get.get())
+}
+
+fn got() -> Step with Yld, Ask {
+    stepped() handle Get { get(resume) -> resume(perform Ask.ask() + 1) }
+}
+
+fn gen() -> Step with Ask {
+    got() handle Yld { y(resume) -> More(\() -> resume(())) }
+}
+
+fn run(s: Step) -> Int with Ask {
+    match s {
+        Done(v) -> v,
+        More(k) -> run(k()),
+    }
+}
+
+fn main() with IO {
+    let s = gen() handle Ask { ask(resume) -> resume(1) }
+    print(run(s) handle Ask { ask(resume) -> resume(50) })
+}

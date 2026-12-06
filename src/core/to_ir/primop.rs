@@ -331,6 +331,11 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                     metadata: meta,
                 });
             }
+            // The VM holds every Int the same way, so boxing is a copy.
+            CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => {
+                let v = self.lower_expr(&args[0]);
+                self.emit(IrInstr::Assign { dest, expr: IrExpr::Var(v), metadata: meta });
+            }
             CorePrimOp::Interpolate => {
                 let parts: Vec<IrStringPart> = args
                     .iter()
@@ -578,7 +583,8 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::YieldExtend
             | CorePrimOp::YieldPrompt
             | CorePrimOp::IsYielding
-            | CorePrimOp::PerformDirect => {
+            | CorePrimOp::PerformDirect
+            | CorePrimOp::InPlaceSetState => {
                 // These are emitted only by the LIR lowerer for the native backend.
                 // Emit a no-op constant for the VM path.
                 self.emit(IrInstr::Assign {

@@ -1052,6 +1052,7 @@ mod tests {
             op_names: vec!["op".into()],
             has_state: false,
             is_discard: false,
+            kind: crate::aether::tail_resumptive::HandleKind::Captured,
         }));
 
         let perform_descriptor = Value::PerformDescriptor(Rc::new(PerformDescriptor {
@@ -1105,6 +1106,8 @@ mod tests {
             entry_handler_stack_len: 0,
             is_direct: false,
             is_discard: false,
+            resume_boundary: false,
+            kind: crate::aether::tail_resumptive::HandleKind::Captured,
         });
         vm.context.cancel_scope = crate::runtime::r#async::context::CancelScope::Cancelled;
 

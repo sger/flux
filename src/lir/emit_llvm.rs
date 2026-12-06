@@ -221,10 +221,6 @@ pub fn emit_llvm_module_with_debug(
     let mut needed_closure_entry_decls: HashSet<String> = HashSet::new();
     let mut statics = StaticObjects::default();
 
-    // Build set of worker-eligible functions (Phase 10: Worker/Wrapper unboxing).
-    let worker_eligible: HashSet<LirFuncId> =
-        program.functions.iter().filter(|f| is_worker_eligible(f)).map(|f| f.id).collect();
-
     // Proposal 0162 Phase 3 (slice 3a + slice 5-gate). Yield-check emission
     // activates only when the env flag is on AND the program has at least
     // one yield site. Non-effect programs emit byte-identical IR to the
@@ -247,9 +243,7 @@ pub fn emit_llvm_module_with_debug(
             current_instrs: Vec::new(),
             extra_blocks: Vec::new(),
             closure_wrappers_needed: &mut closure_wrappers_needed,
-            worker_mode: false,
             direct_capture_mode: false,
-            worker_eligible: &worker_eligible,
             emit_yield_checks,
             track_locs: debug_builder.is_some(),
             lir_marks: Vec::new(),
@@ -261,38 +255,6 @@ pub fn emit_llvm_module_with_debug(
         let llvm_func = emitter.emit_function();
         let block_locs = std::mem::take(&mut emitter.block_locs);
         push_function(&mut module, debug_builder.as_mut(), llvm_func, func, &block_locs);
-    }
-
-    // Phase 10: Emit worker functions for eligible all-int functions.
-    for func in &program.functions {
-        if is_worker_eligible(func) {
-            let mut emitter = FnEmitter {
-                program,
-                func,
-                is_main: false,
-                next_tmp: 0,
-                needed_decls: &mut needed_decls,
-                needed_user_fastcc_decls: &mut needed_user_fastcc_decls,
-                needed_closure_entry_decls: &mut needed_closure_entry_decls,
-                statics: &mut statics,
-                current_instrs: Vec::new(),
-                extra_blocks: Vec::new(),
-                closure_wrappers_needed: &mut closure_wrappers_needed,
-                worker_mode: true,
-                direct_capture_mode: false,
-                worker_eligible: &worker_eligible,
-                emit_yield_checks,
-                track_locs: debug_builder.is_some(),
-                lir_marks: Vec::new(),
-                block_locs: Vec::new(),
-                invoke_at: None,
-                unwinds: false,
-                static_words: HashMap::new(),
-            };
-            let worker_func = emitter.emit_function();
-            let block_locs = std::mem::take(&mut emitter.block_locs);
-            push_function(&mut module, debug_builder.as_mut(), worker_func, func, &block_locs);
-        }
     }
 
     for func in &program.functions {
@@ -309,9 +271,7 @@ pub fn emit_llvm_module_with_debug(
                 current_instrs: Vec::new(),
                 extra_blocks: Vec::new(),
                 closure_wrappers_needed: &mut closure_wrappers_needed,
-                worker_mode: false,
                 direct_capture_mode: true,
-                worker_eligible: &worker_eligible,
                 emit_yield_checks,
                 track_locs: debug_builder.is_some(),
                 lir_marks: Vec::new(),
@@ -630,45 +590,6 @@ fn emit_closure_wrapper(func: &LirFunction, linkage: Linkage) -> LlvmFunction {
     }
 }
 
-// ── Worker/Wrapper eligibility (Proposal 0140 Phase 10) ────────────────────
-
-/// A function is eligible for worker/wrapper splitting when all parameters
-/// and the return value are `IntRep`, it has zero captures, and it is not main.
-fn is_worker_eligible(func: &LirFunction) -> bool {
-    if func.capture_vars.is_empty()
-        && func.qualified_name != "main"
-        && !func.param_reps.is_empty()
-        && func.param_reps.iter().all(|r| matches!(r, crate::core::FluxRep::IntRep))
-        && matches!(func.result_rep, crate::core::FluxRep::IntRep)
-    {
-        return true;
-    }
-
-    // Fallback: infer param types from LIR body.
-    // A function is worker-eligible if it has zero captures, is not main,
-    // has parameters, returns Int, and every parameter is immediately
-    // consumed by UntagInt in the entry block (indicating integer type).
-    if func.capture_vars.is_empty()
-        && func.qualified_name != "main"
-        && !func.params.is_empty()
-        && matches!(func.result_rep, crate::core::FluxRep::IntRep)
-    {
-        let entry = &func.blocks[0];
-        let param_set: HashSet<u32> = func.params.iter().map(|v| v.0).collect();
-        let mut untagged_params: HashSet<u32> = HashSet::new();
-        for instr in &entry.instrs {
-            if let LirInstr::UntagInt { val, .. } = instr
-                && param_set.contains(&val.0)
-            {
-                untagged_params.insert(val.0);
-            }
-        }
-        return untagged_params.len() == func.params.len();
-    }
-
-    false
-}
-
 // ── Per-function emitter ────────────────────────────────────────────────────
 
 /// The runtime's sticky count (`FLUX_RC_STICKY` in `runtime/c/rc.c`): a
@@ -854,10 +775,6 @@ struct FnEmitter<'a> {
     /// Set of LirFuncIds that need closure entry wrappers
     /// (top-level direct functions used as higher-order values via MakeClosure).
     closure_wrappers_needed: &'a mut HashSet<LirFuncId>,
-    /// When true, emit the worker variant (raw i64, no tag/untag overhead).
-    worker_mode: bool,
-    /// Set of LirFuncIds eligible for worker/wrapper splitting.
-    worker_eligible: &'a HashSet<LirFuncId>,
     direct_capture_mode: bool,
     /// Proposal 0162 Phase 3. When true, emit `flux_is_yielding` checks
     /// after each `Call` terminator, consuming the `yield_cont` populated by
@@ -933,8 +850,6 @@ impl<'a> FnEmitter<'a> {
             GlobalId("flux_main".to_string())
         } else if self.direct_capture_mode {
             GlobalId(format!("flux_{sanitized}$dc"))
-        } else if self.worker_mode {
-            GlobalId(format!("flux_{sanitized}$w"))
         } else {
             GlobalId(format!("flux_{sanitized}"))
         }
@@ -1174,14 +1089,7 @@ impl<'a> FnEmitter<'a> {
                         v.push(default.0);
                         v
                     }
-                    LirTerminator::Call { cont, kind, .. } => {
-                        // Slice 5-tr-fix: `CallKind::YieldTo` always returns
-                        // the sentinel (never falls through), so its cont
-                        // block is dead in the parent — emitting it would
-                        // reference `dst` which is only bound via the
-                        // synthesized continuation fn, not in this function.
-                        if matches!(kind, CallKind::YieldTo) { vec![] } else { vec![cont.0] }
-                    }
+                    LirTerminator::Call { cont, .. } => vec![cont.0],
                     LirTerminator::MatchCtor { arms, default, .. } => {
                         let mut v: Vec<_> = arms.iter().map(|a| a.target.0).collect();
                         v.push(default.0);
@@ -1599,8 +1507,8 @@ impl<'a> FnEmitter<'a> {
             LirInstr::IAnd { dst, a, b } => self.emit_binop(*dst, LlvmValueKind::And, *a, *b),
             LirInstr::IOr { dst, a, b } => self.emit_binop(*dst, LlvmValueKind::Or, *a, *b),
             LirInstr::IXor { dst, a, b } => self.emit_binop(*dst, LlvmValueKind::Xor, *a, *b),
-            LirInstr::IShl { dst, a, b } => self.emit_binop(*dst, LlvmValueKind::Shl, *a, *b),
-            LirInstr::IShr { dst, a, b } => self.emit_binop(*dst, LlvmValueKind::AShr, *a, *b),
+            LirInstr::IShl { dst, a, b } => self.emit_shift(*dst, LlvmValueKind::Shl, *a, *b),
+            LirInstr::IShr { dst, a, b } => self.emit_shift(*dst, LlvmValueKind::AShr, *a, *b),
 
             LirInstr::ICmp { dst, op, a, b } => {
                 let cmp_op = match op {
@@ -1629,55 +1537,35 @@ impl<'a> FnEmitter<'a> {
             }
 
             // ── Pointer-tag tag/untag ──────────────────────────────
-            LirInstr::TagInt { dst, raw } => {
-                if self.worker_mode {
-                    // Worker mode: identity copy, no tagging needed.
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::Add,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*raw),
-                        rhs: self.i64_const(0),
-                    });
-                } else {
-                    // Pointer-tag int: (raw << 1) | 1
-                    let shifted = self.tmp();
-                    self.emit(LlvmInstr::Binary {
-                        dst: shifted.clone(),
-                        op: LlvmValueKind::Shl,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*raw),
-                        rhs: self.i64_const(1),
-                    });
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::Or,
-                        ty: LlvmType::i64(),
-                        lhs: LlvmOperand::Local(shifted),
-                        rhs: self.i64_const(1),
-                    });
-                }
+            // @KI-039: a box is a tagged word until native code boxes big
+            // Ints, and `release` has nothing to let go.
+            LirInstr::TagInt { dst, raw } | LirInstr::BoxInt { dst, raw } => {
+                // Pointer-tag int: (raw << 1) | 1
+                let shifted = self.tmp();
+                self.emit(LlvmInstr::Binary {
+                    dst: shifted.clone(),
+                    op: LlvmValueKind::Shl,
+                    ty: LlvmType::i64(),
+                    lhs: self.var(*raw),
+                    rhs: self.i64_const(1),
+                });
+                self.emit(LlvmInstr::Binary {
+                    dst: self.var_local(*dst),
+                    op: LlvmValueKind::Or,
+                    ty: LlvmType::i64(),
+                    lhs: LlvmOperand::Local(shifted),
+                    rhs: self.i64_const(1),
+                });
             }
-            LirInstr::UntagInt { dst, val } => {
-                if self.worker_mode {
-                    // Worker mode: identity copy, no untagging needed.
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::Add,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*val),
-                        rhs: self.i64_const(0),
-                    });
-                } else {
-                    // Pointer-tag untag int: val >> 1 (arithmetic shift)
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::AShr,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*val),
-                        rhs: self.i64_const(1),
-                    });
-                }
+            LirInstr::UntagInt { dst, val } | LirInstr::UnboxInt { dst, val, .. } => {
+                // Pointer-tag untag int: val >> 1 (arithmetic shift)
+                self.emit(LlvmInstr::Binary {
+                    dst: self.var_local(*dst),
+                    op: LlvmValueKind::AShr,
+                    ty: LlvmType::i64(),
+                    lhs: self.var(*val),
+                    rhs: self.i64_const(1),
+                });
             }
             LirInstr::TagFloat { dst, raw } => {
                 // Floats are heap-boxed: call flux_box_float.
@@ -1715,63 +1603,41 @@ impl<'a> FnEmitter<'a> {
                 });
             }
             LirInstr::TagBool { dst, raw } => {
-                if self.worker_mode {
-                    // Worker mode: identity copy, raw 0/1 stays as 0/1.
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::Add,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*raw),
-                        rhs: self.i64_const(0),
-                    });
-                } else {
-                    // Pointer-tag bool: false=2, true=4.
-                    // raw is i64 0 or 1: result = raw * 2 + 2 = (raw << 1) + 2
-                    let shifted = self.tmp();
-                    self.emit(LlvmInstr::Binary {
-                        dst: shifted.clone(),
-                        op: LlvmValueKind::Shl,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*raw),
-                        rhs: self.i64_const(1),
-                    });
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::Add,
-                        ty: LlvmType::i64(),
-                        lhs: LlvmOperand::Local(shifted),
-                        rhs: self.i64_const(FLUX_FALSE),
-                    });
-                }
+                // Pointer-tag bool: false=2, true=4.
+                // raw is i64 0 or 1: result = raw * 2 + 2 = (raw << 1) + 2
+                let shifted = self.tmp();
+                self.emit(LlvmInstr::Binary {
+                    dst: shifted.clone(),
+                    op: LlvmValueKind::Shl,
+                    ty: LlvmType::i64(),
+                    lhs: self.var(*raw),
+                    rhs: self.i64_const(1),
+                });
+                self.emit(LlvmInstr::Binary {
+                    dst: self.var_local(*dst),
+                    op: LlvmValueKind::Add,
+                    ty: LlvmType::i64(),
+                    lhs: LlvmOperand::Local(shifted),
+                    rhs: self.i64_const(FLUX_FALSE),
+                });
             }
             LirInstr::UntagBool { dst, val } => {
-                if self.worker_mode {
-                    // Worker mode: identity copy, no untagging needed.
-                    self.emit(LlvmInstr::Binary {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::Add,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*val),
-                        rhs: self.i64_const(0),
-                    });
-                } else {
-                    // Pointer-tag untag bool: compare with FLUX_TRUE (4)
-                    let cmp_tmp = self.tmp();
-                    self.emit(LlvmInstr::Icmp {
-                        dst: cmp_tmp.clone(),
-                        op: LlvmCmpOp::Eq,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*val),
-                        rhs: self.i64_const(FLUX_TRUE),
-                    });
-                    self.emit(LlvmInstr::Cast {
-                        dst: self.var_local(*dst),
-                        op: LlvmValueKind::ZExt,
-                        from_ty: LlvmType::i1(),
-                        operand: LlvmOperand::Local(cmp_tmp),
-                        to_ty: LlvmType::i64(),
-                    });
-                }
+                // Pointer-tag untag bool: compare with FLUX_TRUE (4)
+                let cmp_tmp = self.tmp();
+                self.emit(LlvmInstr::Icmp {
+                    dst: cmp_tmp.clone(),
+                    op: LlvmCmpOp::Eq,
+                    ty: LlvmType::i64(),
+                    lhs: self.var(*val),
+                    rhs: self.i64_const(FLUX_TRUE),
+                });
+                self.emit(LlvmInstr::Cast {
+                    dst: self.var_local(*dst),
+                    op: LlvmValueKind::ZExt,
+                    from_ty: LlvmType::i1(),
+                    operand: LlvmOperand::Local(cmp_tmp),
+                    to_ty: LlvmType::i64(),
+                });
             }
             LirInstr::TagPtr { dst, ptr } => {
                 // Pointer-tag: raw pointer value IS the tagged value (even, >= 12).
@@ -1969,45 +1835,28 @@ impl<'a> FnEmitter<'a> {
 
             // ── Aether RC ───────────────────────────────────────────
             LirInstr::Dup { val } => {
-                // In worker mode, all values are raw integers — skip RC ops.
-                if !self.worker_mode {
-                    self.call_c(
-                        None,
-                        "flux_dup_inline",
-                        vec![(LlvmType::i64(), self.var(*val))],
-                        LlvmType::Void,
-                    );
-                }
+                self.call_c(
+                    None,
+                    "flux_dup_inline",
+                    vec![(LlvmType::i64(), self.var(*val))],
+                    LlvmType::Void,
+                );
             }
             LirInstr::Drop { val } => {
-                if !self.worker_mode {
-                    self.call_c(
-                        None,
-                        "flux_drop_inline",
-                        vec![(LlvmType::i64(), self.var(*val))],
-                        LlvmType::Void,
-                    );
-                }
+                self.call_c(
+                    None,
+                    "flux_drop_inline",
+                    vec![(LlvmType::i64(), self.var(*val))],
+                    LlvmType::Void,
+                );
             }
-            // A worker counts nothing, so its uniqueness check proves
-            // nothing either: the cell may be someone else's too.
             LirInstr::FreeShell { val } => {
-                if !self.worker_mode {
-                    // The helper calls the runtime for every case it does not
-                    // handle; `needed_decls` holding it adds the helper.
-                    self.needed_decls.insert("flux_free_shell".to_string());
-                    let callee = if INLINE_SHELL_FREE {
-                        "flux_free_shell_inline"
-                    } else {
-                        "flux_free_shell"
-                    };
-                    self.call_c(
-                        None,
-                        callee,
-                        vec![(LlvmType::i64(), self.var(*val))],
-                        LlvmType::Void,
-                    );
-                }
+                // The helper calls the runtime for every case it does not
+                // handle; `needed_decls` holding it adds the helper.
+                self.needed_decls.insert("flux_free_shell".to_string());
+                let callee =
+                    if INLINE_SHELL_FREE { "flux_free_shell_inline" } else { "flux_free_shell" };
+                self.call_c(None, callee, vec![(LlvmType::i64(), self.var(*val))], LlvmType::Void);
             }
             LirInstr::IsUnique { dst, val } => {
                 let bool_tmp = self.tmp();
@@ -2090,8 +1939,30 @@ impl<'a> FnEmitter<'a> {
         });
     }
 
-    /// Emit integer division with a zero-divisor guard.
-    /// Tags raw values, calls `flux_rt_div` (which panics on zero), and untags the result.
+    // @KI-218: LLVM makes a shift by 64 or more, or by a negative amount,
+    // poison. The VM and the constant folders take the amount modulo 64, so
+    // native code masks it too; x86-64 folds the `and` into the shift.
+    fn emit_shift(&mut self, dst: LirVar, op: LlvmValueKind, a: LirVar, b: LirVar) {
+        let amount = self.tmp();
+        self.emit(LlvmInstr::Binary {
+            dst: amount.clone(),
+            op: LlvmValueKind::And,
+            ty: LlvmType::i64(),
+            lhs: self.var(b),
+            rhs: self.i64_const(63),
+        });
+        self.emit(LlvmInstr::Binary {
+            dst: self.var_local(dst),
+            op,
+            ty: LlvmType::i64(),
+            lhs: self.var(a),
+            rhs: LlvmOperand::Local(amount),
+        });
+    }
+
+    /// Integer division of raw Ints, through the inlined `flux_idiv_at`
+    /// prelude helper: a zero check that panics with the position, and no
+    /// runtime call on the common path.
     fn emit_idiv_call(
         &mut self,
         dst: LirVar,
@@ -2099,10 +1970,10 @@ impl<'a> FnEmitter<'a> {
         b: LirVar,
         span: crate::diagnostics::position::Span,
     ) {
-        self.emit_checked_int_op(dst, a, b, span, "flux_rt_div_loc");
+        self.emit_int_div_at(dst, a, b, span, "flux_idiv_at");
     }
 
-    /// Emit integer modulo with a zero-divisor guard.
+    /// Integer remainder of raw Ints, through `flux_imod_at`.
     fn emit_irem_call(
         &mut self,
         dst: LirVar,
@@ -2110,81 +1981,36 @@ impl<'a> FnEmitter<'a> {
         b: LirVar,
         span: crate::diagnostics::position::Span,
     ) {
-        self.emit_checked_int_op(dst, a, b, span, "flux_rt_mod_loc");
+        self.emit_int_div_at(dst, a, b, span, "flux_imod_at");
     }
 
-    /// Tag raw integers, call a C runtime function, and untag the result.
-    fn emit_checked_int_op(
+    fn emit_int_div_at(
         &mut self,
         dst: LirVar,
         a: LirVar,
         b: LirVar,
         span: crate::diagnostics::position::Span,
-        c_name: &str,
+        helper: &str,
     ) {
-        // Reserve a fresh counter slot so multiple checked ops in the same
-        // LLVM function don't collide on `dz0_…` SSA names.
-        let n = self.next_tmp;
-        self.next_tmp += 1;
-        // Tag: (raw << 1) | 1
-        let a_tag = LlvmLocal(format!("dz{n}_a_tag"));
-        let a_tag2 = LlvmLocal(format!("dz{n}_a_tag2"));
-        self.emit(LlvmInstr::Binary {
-            dst: a_tag.clone(),
-            op: LlvmValueKind::Shl,
-            ty: LlvmType::i64(),
-            lhs: self.var(a),
-            rhs: self.i64_const(1),
-        });
-        self.emit(LlvmInstr::Binary {
-            dst: a_tag2.clone(),
-            op: LlvmValueKind::Or,
-            ty: LlvmType::i64(),
-            lhs: LlvmOperand::Local(a_tag),
-            rhs: self.i64_const(1),
-        });
-        let b_tag = LlvmLocal(format!("dz{n}_b_tag"));
-        let b_tag2 = LlvmLocal(format!("dz{n}_b_tag2"));
-        self.emit(LlvmInstr::Binary {
-            dst: b_tag.clone(),
-            op: LlvmValueKind::Shl,
-            ty: LlvmType::i64(),
-            lhs: self.var(b),
-            rhs: self.i64_const(1),
-        });
-        self.emit(LlvmInstr::Binary {
-            dst: b_tag2.clone(),
-            op: LlvmValueKind::Or,
-            ty: LlvmType::i64(),
-            lhs: LlvmOperand::Local(b_tag),
-            rhs: self.i64_const(1),
-        });
-        // Call the C runtime function (which checks for zero).
-        let tagged_result = LlvmLocal(format!("dz{n}_result"));
+        let result = self.var_local(dst);
         self.call_c(
-            Some(tagged_result.clone()),
-            c_name,
+            Some(result),
+            helper,
             vec![
-                (LlvmType::i64(), LlvmOperand::Local(a_tag2)),
-                (LlvmType::i64(), LlvmOperand::Local(b_tag2)),
+                (LlvmType::i64(), self.var(a)),
+                (LlvmType::i64(), self.var(b)),
                 (LlvmType::i64(), self.i64_const(span.start.line as i64)),
                 (LlvmType::i64(), self.i64_const((span.start.column + 1) as i64)),
             ],
             LlvmType::i64(),
         );
-        // Untag: result >> 1  (arithmetic shift right)
-        self.emit(LlvmInstr::Binary {
-            dst: self.var_local(dst),
-            op: LlvmValueKind::AShr,
-            ty: LlvmType::i64(),
-            lhs: LlvmOperand::Local(tagged_result),
-            rhs: self.i64_const(1),
-        });
     }
 
     fn emit_const(&mut self, dst: LirVar, value: &LirConst) {
         let word = match value {
-            LirConst::Int(n) => Some((*n << 1) | 1),
+            // A raw word is never a uniform one, so no static object holds it.
+            LirConst::Int(_) => None,
+            LirConst::BigInt(n) => Some((*n << 1) | 1),
             LirConst::Bool(b) => Some(if *b { FLUX_TRUE } else { FLUX_FALSE }),
             LirConst::None => Some(FLUX_NONE),
             LirConst::EmptyList => Some(FLUX_EMPTY_LIST),
@@ -2196,8 +2022,16 @@ impl<'a> FnEmitter<'a> {
         }
         match value {
             LirConst::Int(n) => {
-                // In worker mode, emit raw value; otherwise pointer-tag: (n << 1) | 1.
-                let value = if self.worker_mode { *n } else { (*n << 1) | 1 };
+                self.emit(LlvmInstr::Binary {
+                    dst: self.var_local(dst),
+                    op: LlvmValueKind::Add,
+                    ty: LlvmType::i64(),
+                    lhs: self.i64_const(*n),
+                    rhs: self.i64_const(0),
+                });
+            }
+            LirConst::BigInt(n) => {
+                let value = (*n << 1) | 1;
                 self.emit(LlvmInstr::Binary {
                     dst: self.var_local(dst),
                     op: LlvmValueKind::Add,
@@ -2213,14 +2047,7 @@ impl<'a> FnEmitter<'a> {
                 self.emit_static_ref(dst, gid);
             }
             LirConst::Bool(b) => {
-                // In worker mode, emit raw 0/1; otherwise tagged constants.
-                let value = if self.worker_mode {
-                    if *b { 1 } else { 0 }
-                } else if *b {
-                    FLUX_TRUE
-                } else {
-                    FLUX_FALSE
-                };
+                let value = if *b { FLUX_TRUE } else { FLUX_FALSE };
                 self.emit(LlvmInstr::Binary {
                     dst: self.var_local(dst),
                     op: LlvmValueKind::Add,
@@ -2272,9 +2099,7 @@ impl<'a> FnEmitter<'a> {
             && args.len() > 4
         {
             self.emit_primcall(dst, op, &args[..4]);
-            if UNWIND_CLEANUP
-                && !self.worker_mode
-                && matches!(self.current_instrs.last(), Some(LlvmInstr::Call { .. }))
+            if UNWIND_CLEANUP && matches!(self.current_instrs.last(), Some(LlvmInstr::Call { .. }))
             {
                 self.invoke_at = Some((self.current_instrs.len() - 1, args[4..].to_vec()));
             }
@@ -2767,15 +2592,13 @@ impl<'a> FnEmitter<'a> {
             );
             // The concat only borrows both strings, so only the last join
             // has an owner; this join's inputs are let go (KI-160).
-            if !self.worker_mode {
-                for val in [current, part_str] {
-                    self.call_c(
-                        None,
-                        "flux_drop",
-                        vec![(LlvmType::i64(), LlvmOperand::Local(val))],
-                        LlvmType::Void,
-                    );
-                }
+            for val in [current, part_str] {
+                self.call_c(
+                    None,
+                    "flux_drop",
+                    vec![(LlvmType::i64(), LlvmOperand::Local(val))],
+                    LlvmType::Void,
+                );
             }
             current = next;
         }
@@ -2809,16 +2632,8 @@ impl<'a> FnEmitter<'a> {
                 // The literal was given its keys and values, and each map
                 // counts its own references, so the previous map and the
                 // pair are let go.
-                if !self.worker_mode {
-                    for val in [LlvmOperand::Local(current), self.var(chunk[0]), self.var(chunk[1])]
-                    {
-                        self.call_c(
-                            None,
-                            "flux_drop",
-                            vec![(LlvmType::i64(), val)],
-                            LlvmType::Void,
-                        );
-                    }
+                for val in [LlvmOperand::Local(current), self.var(chunk[0]), self.var(chunk[1])] {
+                    self.call_c(None, "flux_drop", vec![(LlvmType::i64(), val)], LlvmType::Void);
                 }
                 current = next;
             }
@@ -2882,19 +2697,13 @@ impl<'a> FnEmitter<'a> {
         self.emit_adt_object(self.var_local(dst), ctor_tag, &fields);
     }
 
-    /// What `var` holds when it is the same constant on every run. A worker
-    /// holds its Ints untagged, so it reports none.
+    /// What `var` holds when it is the same constant on every run.
     fn static_word(&self, var: LirVar) -> Option<StaticWord> {
-        if self.worker_mode {
-            return None;
-        }
         self.static_words.get(&var).cloned()
     }
 
     fn note_static(&mut self, var: LirVar, word: StaticWord) {
-        if !self.worker_mode {
-            self.static_words.insert(var, word);
-        }
+        self.static_words.insert(var, word);
     }
 
     /// Builds `{i32 tag, i32 count, fields}` in a new block, storing each
@@ -3025,10 +2834,14 @@ impl<'a> FnEmitter<'a> {
     /// stub (`ret i64 FLUX_YIELD_SENTINEL`), which silently drops the
     /// continuation. The pre-pass runs whenever `FLUX_YIELD_CHECKS=1`, so in
     /// that configuration `yield_cont` is populated for every normal Call.
+    /// `sentinel_result`: the call's result, when the callee gives back
+    /// `FLUX_YIELD_SENTINEL` exactly when it yields, so the check compares it
+    /// instead of calling `flux_is_yielding`.
     fn emit_yield_check_after_call(
         &mut self,
         cont: BlockId,
         yield_cont: Option<&YieldCont>,
+        sentinel_result: Option<LlvmOperand>,
     ) -> LlvmTerminator {
         // Label ids unique per call site.
         let slot = self.next_tmp;
@@ -3036,30 +2849,40 @@ impl<'a> FnEmitter<'a> {
         let yield_label = LabelId(format!("yield.{slot}"));
         let cont_label = LabelId(format!("yield.cont.{slot}"));
 
-        // Declare C runtime helpers we rely on.
-        self.needed_decls.insert("flux_is_yielding".to_string());
-
-        // %y = call i32 @flux_is_yielding()
-        let y = self.tmp();
-        self.emit(LlvmInstr::Call {
-            dst: Some(y.clone()),
-            tail: false,
-            call_conv: Some(CallConv::Ccc),
-            ret_ty: LlvmType::i32(),
-            callee: LlvmOperand::Global(GlobalId("flux_is_yielding".to_string())),
-            args: Vec::new(),
-            attrs: Vec::new(),
-        });
-
-        // %y_nz = icmp ne i32 %y, 0
         let y_nz = self.tmp();
-        self.emit(LlvmInstr::Icmp {
-            dst: y_nz.clone(),
-            op: LlvmCmpOp::Ne,
-            ty: LlvmType::i32(),
-            lhs: LlvmOperand::Local(y),
-            rhs: LlvmOperand::Const(LlvmConst::Int { bits: 32, value: 0 }),
-        });
+        if let Some(result) = sentinel_result {
+            // %y_nz = icmp eq i64 %result, FLUX_YIELD_SENTINEL
+            self.emit(LlvmInstr::Icmp {
+                dst: y_nz.clone(),
+                op: LlvmCmpOp::Eq,
+                ty: LlvmType::i64(),
+                lhs: result,
+                rhs: self.i64_const(FLUX_YIELD_SENTINEL),
+            });
+        } else {
+            self.needed_decls.insert("flux_is_yielding".to_string());
+
+            // %y = call i32 @flux_is_yielding()
+            let y = self.tmp();
+            self.emit(LlvmInstr::Call {
+                dst: Some(y.clone()),
+                tail: false,
+                call_conv: Some(CallConv::Ccc),
+                ret_ty: LlvmType::i32(),
+                callee: LlvmOperand::Global(GlobalId("flux_is_yielding".to_string())),
+                args: Vec::new(),
+                attrs: Vec::new(),
+            });
+
+            // %y_nz = icmp ne i32 %y, 0
+            self.emit(LlvmInstr::Icmp {
+                dst: y_nz.clone(),
+                op: LlvmCmpOp::Ne,
+                ty: LlvmType::i32(),
+                lhs: LlvmOperand::Local(y),
+                rhs: LlvmOperand::Const(LlvmConst::Int { bits: 32, value: 0 }),
+            });
+        }
 
         // The yield block: build continuation closure + flux_yield_extend.
         let yield_block_instrs = self.build_yield_block_instrs(yield_cont);
@@ -3098,7 +2921,7 @@ impl<'a> FnEmitter<'a> {
         &mut self,
         yield_cont: Option<&YieldCont>,
     ) -> (Vec<LlvmInstr>, LlvmTerminator) {
-        let Some(YieldCont { func: func_id, captures, moved }) = yield_cont else {
+        let Some(YieldCont { func: func_id, captures, moved, boxed }) = yield_cont else {
             return (
                 Vec::new(),
                 LlvmTerminator::Ret {
@@ -3172,9 +2995,34 @@ impl<'a> FnEmitter<'a> {
                     base: LlvmOperand::Local(cap_arr.clone()),
                     indices: vec![(LlvmType::i32(), self.i32_const(i as i32))],
                 });
+                // A raw word goes into the closure as its box, which the
+                // continuation unboxes at its entry. @KI-039: a box is a
+                // tagged word, as `BoxInt` emits, until native code boxes
+                // big Ints.
+                let value = if boxed.contains(cap) {
+                    let shifted = self.tmp();
+                    instrs.push(LlvmInstr::Binary {
+                        dst: shifted.clone(),
+                        op: LlvmValueKind::Shl,
+                        ty: LlvmType::i64(),
+                        lhs: self.var(*cap),
+                        rhs: self.i64_const(1),
+                    });
+                    let tagged = self.tmp();
+                    instrs.push(LlvmInstr::Binary {
+                        dst: tagged.clone(),
+                        op: LlvmValueKind::Or,
+                        ty: LlvmType::i64(),
+                        lhs: LlvmOperand::Local(shifted),
+                        rhs: self.i64_const(1),
+                    });
+                    LlvmOperand::Local(tagged)
+                } else {
+                    self.var(*cap)
+                };
                 instrs.push(LlvmInstr::Store {
                     ty: LlvmType::i64(),
-                    value: self.var(*cap),
+                    value,
                     ptr: LlvmOperand::Local(gep),
                     align: Some(8),
                 });
@@ -3204,7 +3052,7 @@ impl<'a> FnEmitter<'a> {
 
         // The closure holds its own reference to each capture now: the frame
         // lets go of its own, which the continuation copies on each resume.
-        if !self.worker_mode && !moved.is_empty() {
+        if !moved.is_empty() {
             self.needed_decls.insert("flux_drop".to_string());
             for var in moved {
                 instrs.push(LlvmInstr::Call {
@@ -3283,6 +3131,7 @@ impl<'a> FnEmitter<'a> {
                 yield_cont,
                 held,
             } => {
+                let mut sentinel_result = None;
                 match kind {
                     CallKind::Direct { func_id } => {
                         // Direct call: call @flux_<name>(i64 %a0, i64 %a1, ...)
@@ -3290,16 +3139,9 @@ impl<'a> FnEmitter<'a> {
                             .program
                             .func_by_id(*func_id)
                             .expect("Direct call references unknown LirFuncId");
-                        // In worker mode, if the callee is also worker-eligible,
-                        // call the worker variant directly to bypass tag/untag.
-                        let use_worker = self.worker_mode && self.worker_eligible.contains(func_id);
                         let sanitized_target =
                             sanitize_llvm_symbol_fragment(&target.qualified_name);
-                        let target_name = if use_worker {
-                            format!("flux_{sanitized_target}$w")
-                        } else {
-                            format!("flux_{sanitized_target}")
-                        };
+                        let target_name = format!("flux_{sanitized_target}");
                         let call_args: Vec<(LlvmType, LlvmOperand)> =
                             args.iter().map(|a| (LlvmType::i64(), self.var(*a))).collect();
                         self.call_fastcc(
@@ -3354,39 +3196,90 @@ impl<'a> FnEmitter<'a> {
                         );
                     }
                     CallKind::YieldTo => {
-                        // Proposal 0162 Phase 3 slice 5-tr-fix: the YieldTo
-                        // PrimCall has already been emitted as the last
-                        // instruction of this block; no call to emit here.
-                        // The yield-check branch below handles propagation.
+                        // Proposal 0162 Phase 3 slice 5-tr-fix: the PrimCall
+                        // that performs or suspends is already the last
+                        // instruction of this block, and `func` is its
+                        // result. @KI-244: a perform whose clause runs in
+                        // place gives back the clause's value, which is the
+                        // perform's; otherwise it yields, and the check below
+                        // takes the yield path. `flux_perform` gives back the
+                        // sentinel exactly when it yields, which a call to
+                        // `flux_is_yielding` after every perform cost more
+                        // than the perform itself saved; the async primops
+                        // may yield without giving it back.
+                        let performed = self.var(*func);
+                        if matches!(
+                            self.current_instrs.last(),
+                            Some(LlvmInstr::Call {
+                                dst: Some(called),
+                                callee: LlvmOperand::Global(GlobalId(name)),
+                                ..
+                            }) if name == "flux_perform"
+                                && performed == LlvmOperand::Local(called.clone())
+                        ) {
+                            sentinel_result = Some(performed);
+                        }
+                        self.emit(LlvmInstr::Binary {
+                            dst: self.var_local(*dst),
+                            op: LlvmValueKind::Add,
+                            ty: LlvmType::i64(),
+                            lhs: self.var(*func),
+                            rhs: self.i64_const(0),
+                        });
+                    }
+                    CallKind::Prompt => {
+                        // @KI-238: the `flux_yield_prompt` call is the last
+                        // instruction of this block and `func` its result,
+                        // which is the sentinel exactly when the prompt
+                        // passed a yield on.
+                        sentinel_result = Some(self.var(*func));
+                        self.emit(LlvmInstr::Binary {
+                            dst: self.var_local(*dst),
+                            op: LlvmValueKind::Add,
+                            ty: LlvmType::i64(),
+                            lhs: self.var(*func),
+                            rhs: self.i64_const(0),
+                        });
                     }
                 }
                 // A frame that holds references across the call releases
                 // them if the call unwinds: `emit_function` makes the call an
                 // `invoke` whose landing pad does (KI-126). So do the scopes
-                // around it, whose ends the unwind skips (KI-133). Worker
-                // variants release nothing.
+                // around it, whose ends the unwind skips (KI-133).
+                // A prompt's call comes before the copy of its result.
+                let call_at = match kind {
+                    CallKind::Prompt => self.current_instrs.len().checked_sub(2),
+                    _ => self.current_instrs.len().checked_sub(1),
+                };
                 if let Some(held) = held
                     && !(held.owned.is_empty() && held.scoped.is_empty())
                     && UNWIND_CLEANUP
-                    && !self.worker_mode
                     && !matches!(kind, CallKind::YieldTo)
-                    && matches!(self.current_instrs.last(), Some(LlvmInstr::Call { .. }))
+                    && let Some(at) = call_at
+                    && matches!(self.current_instrs.get(at), Some(LlvmInstr::Call { .. }))
                 {
                     let released = held.owned.iter().chain(&held.scoped).copied().collect();
-                    self.invoke_at = Some((self.current_instrs.len() - 1, released));
+                    self.invoke_at = Some((at, released));
                 }
                 if matches!(kind, CallKind::YieldTo) {
-                    // Slice 5-tr-fix: YieldTo always yields by construction —
-                    // skip the is_yielding branch and go straight to the yield
-                    // path (extend the continuation + return the sentinel).
-                    // The parent's cont block is only ever entered via the
-                    // synthesized continuation fn, never via straight-line
-                    // fall-through, so %dst is never defined in the parent.
-                    let (instrs, term) = self.build_yield_block_instrs(yield_cont.as_ref());
-                    for instr in instrs {
-                        self.emit(instr);
+                    // @KI-244: a perform may give back a value now, so it
+                    // checks for a yield as a call does, even with yield
+                    // checks off: a parameterized effect's perform takes this
+                    // path regardless.
+                    self.emit_yield_check_after_call(*cont, yield_cont.as_ref(), sentinel_result)
+                } else if matches!(kind, CallKind::Prompt) {
+                    // @KI-238: only a prompt with a continuation checks; one
+                    // whose continuation returns its result hands the
+                    // sentinel back as it is.
+                    if !suppress_yield_check && yield_cont.is_some() {
+                        self.emit_yield_check_after_call(
+                            *cont,
+                            yield_cont.as_ref(),
+                            sentinel_result,
+                        )
+                    } else {
+                        LlvmTerminator::Br { target: self.label(*cont) }
                     }
-                    term
                 } else if self.emit_yield_checks && !suppress_yield_check && yield_cont.is_some() {
                     // Slice 3b-ii: emit `flux_is_yielding` + cond-br. On the
                     // yield path, build a closure over the synthesized
@@ -3396,7 +3289,7 @@ impl<'a> FnEmitter<'a> {
                     // continuation are known non-suspending call sites after
                     // cont_split filtering, so they must not observe a stale
                     // yielding flag and return a bare sentinel.
-                    self.emit_yield_check_after_call(*cont, yield_cont.as_ref())
+                    self.emit_yield_check_after_call(*cont, yield_cont.as_ref(), None)
                 } else {
                     // Default output (yield checks disabled): branch straight
                     // to `cont`. Byte-identical to pre-slice-3a IR.
@@ -3412,14 +3305,9 @@ impl<'a> FnEmitter<'a> {
                             .program
                             .func_by_id(*func_id)
                             .expect("Direct tail call references unknown LirFuncId");
-                        let use_worker = self.worker_mode && self.worker_eligible.contains(func_id);
                         let sanitized_target =
                             sanitize_llvm_symbol_fragment(&target.qualified_name);
-                        let target_name = if use_worker {
-                            format!("flux_{sanitized_target}$w")
-                        } else {
-                            format!("flux_{sanitized_target}")
-                        };
+                        let target_name = format!("flux_{sanitized_target}");
                         let call_args: Vec<(LlvmType, LlvmOperand)> =
                             args.iter().map(|a| (LlvmType::i64(), self.var(*a))).collect();
                         if !is_fastcc_prelude_helper(&target_name) {
@@ -3487,7 +3375,7 @@ impl<'a> FnEmitter<'a> {
                             LlvmType::i64(),
                         );
                     }
-                    CallKind::YieldTo => {
+                    CallKind::YieldTo | CallKind::Prompt => {
                         unreachable!("CallKind::YieldTo only appears on non-tail Call terminators")
                     }
                 }
@@ -3959,6 +3847,7 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
         | "flux_tag_boxed_ptr" | "flux_untag_boxed_ptr"
         // Integer arithmetic
         | "flux_iadd" | "flux_isub" | "flux_imul" | "flux_idiv" | "flux_imod" | "flux_ineg"
+        | "flux_idiv_at" | "flux_imod_at"
         // Float arithmetic
         | "flux_fadd" | "flux_fsub" | "flux_fmul" | "flux_fdiv" | "flux_fmod" | "flux_fneg"
         // Polymorphic arithmetic (mixed int/float)
@@ -3981,6 +3870,9 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
 fn primop_c_name(op: &CorePrimOp) -> String {
     // First try the promoted primop name → builtin mapping.
     let flux_name = match op {
+        CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => {
+            unreachable!("LIR lowers {op:?} itself; it is never a runtime call")
+        }
         CorePrimOp::Print => "print",
         CorePrimOp::Println => "println",
         // Emit the unprefixed Flux name; the lower loop prepends `flux_`.
@@ -4127,11 +4019,12 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         CorePrimOp::EvvSet => return "flux_evv_set".to_string(),
         CorePrimOp::FreshMarker => return "flux_fresh_marker".to_string(),
         CorePrimOp::EvvInsert => return "flux_evv_insert".to_string(),
-        CorePrimOp::YieldTo => return "flux_yield_to".to_string(),
+        CorePrimOp::YieldTo => return "flux_perform".to_string(),
         CorePrimOp::YieldExtend => return "flux_yield_extend".to_string(),
         CorePrimOp::YieldPrompt => return "flux_yield_prompt".to_string(),
         CorePrimOp::IsYielding => return "flux_is_yielding".to_string(),
         CorePrimOp::PerformDirect => return "flux_perform_direct".to_string(),
+        CorePrimOp::InPlaceSetState => return "flux_in_place_set_state".to_string(),
         CorePrimOp::Unwrap => return "flux_unwrap".to_string(),
         CorePrimOp::SafeDiv => return "flux_safe_div".to_string(),
         CorePrimOp::SafeMod => return "flux_safe_mod".to_string(),
@@ -4262,26 +4155,14 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
         "flux_free_shell" => (LlvmType::Void, vec![LlvmType::i64()]),
         "flux_drop_reuse" => (LlvmType::Ptr, vec![LlvmType::i64(), LlvmType::i32()]),
         // Collection helpers
-        "flux_try" | "flux_array_reverse" | "flux_sort_default" | "flux_flatten" => {
-            (LlvmType::i64(), vec![LlvmType::i64()])
-        }
+        "flux_try" => (LlvmType::i64(), vec![LlvmType::i64()]),
         "flux_rt_div_loc" | "flux_rt_mod_loc" => (
             LlvmType::i64(),
             vec![LlvmType::i64(), LlvmType::i64(), LlvmType::i64(), LlvmType::i64()],
         ),
-        "flux_safe_div"
-        | "flux_safe_mod"
-        | "flux_array_contains"
-        | "flux_ho_sort_by"
-        | "flux_ho_map"
-        | "flux_ho_filter"
-        | "flux_ho_any"
-        | "flux_ho_all"
-        | "flux_ho_each"
-        | "flux_ho_find"
-        | "flux_ho_count"
-        | "flux_ho_flat_map"
-        | "flux_zip" => (LlvmType::i64(), vec![LlvmType::i64(), LlvmType::i64()]),
+        "flux_safe_div" | "flux_safe_mod" => {
+            (LlvmType::i64(), vec![LlvmType::i64(), LlvmType::i64()])
+        }
         // Effect handlers (Koka-style yield model)
         "flux_evv_get" => (LlvmType::i64(), vec![]),
         "flux_evv_set" => (LlvmType::Void, vec![LlvmType::i64()]),
@@ -4297,7 +4178,7 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
                 LlvmType::i64(),
             ],
         ),
-        "flux_yield_to" => (
+        "flux_yield_to" | "flux_perform" => (
             LlvmType::i64(),
             vec![LlvmType::i64(), LlvmType::i64(), LlvmType::i64(), LlvmType::i64()],
         ),
@@ -4307,6 +4188,7 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
             vec![LlvmType::i64(), LlvmType::i64(), LlvmType::i64(), LlvmType::i64()],
         ),
         "flux_is_yielding" => (LlvmType::i32(), vec![]),
+        "flux_in_place_set_state" => (LlvmType::Void, vec![LlvmType::i64()]),
         "flux_perform_direct" => (
             LlvmType::i64(),
             vec![
@@ -4601,11 +4483,14 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
         ),
         _ => return None,
     };
+    // @KI-244: `flux_perform` runs a clause in place, Flux code a panic can
+    // unwind through.
+    let attrs = if name == "flux_perform" { flux_fn_attrs() } else { vec!["nounwind".to_string()] };
     Some(LlvmDecl {
         linkage: Linkage::External,
         name: GlobalId(name.to_string()),
         sig: LlvmFunctionSig { ret, params, varargs: false, call_conv: CallConv::Ccc },
-        attrs: vec!["nounwind".to_string()],
+        attrs,
     })
 }
 

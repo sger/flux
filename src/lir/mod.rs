@@ -54,8 +54,12 @@ pub struct BlockId(pub u32);
 /// Literal constant values that can appear inline in LIR instructions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LirConst {
-    /// Raw signed 64-bit integer (before tagging).
+    /// A raw Int: the word holds the number itself, untagged.
     Int(i64),
+    /// An Int literal outside the 63 bits a uniform word holds inline.
+    /// @KI-039: emitted as the truncated tagged word `(n << 1) | 1` until
+    /// native code boxes Ints that do not fit.
+    BigInt(i64),
     /// IEEE 754 double (before boxing).
     Float(f64),
     /// Boolean value.
@@ -83,8 +87,9 @@ pub enum CmpOp {
 
 // ── Instructions ─────────────────────────────────────────────────────────────
 
-/// A single LIR instruction.  All instructions operate on `LirVar` SSA values
-/// representing pointer-tagged `i64` words (the Flux runtime representation).
+/// A single LIR instruction.  All instructions operate on `LirVar` SSA values,
+/// each an `i64` word. A word is uniform (pointer-tagged, the Flux runtime
+/// representation) unless the function's `raw_ints` makes it a raw `Int`.
 #[derive(Debug, Clone)]
 pub enum LirInstr {
     // ── Memory ──────────────────────────────────────────────────────
@@ -127,6 +132,15 @@ pub enum LirInstr {
     TagBool { dst: LirVar, raw: LirVar },
     /// Untag a boolean to 0 or 1.
     UntagBool { dst: LirVar, val: LirVar },
+    /// A raw Int as a uniform word: inline when it fits 63 bits, otherwise
+    /// a box. Unlike `TagInt`, which is only for words known to fit.
+    /// @KI-039: emitted like `TagInt` until native code boxes big Ints.
+    BoxInt { dst: LirVar, raw: LirVar },
+    /// The raw Int a uniform word holds, inline or boxed. With `release`, the
+    /// word is given away here and a box it names is let go.
+    /// @KI-039: emitted like `UntagInt`, ignoring `release`, until native
+    /// code boxes big Ints.
+    UnboxInt { dst: LirVar, val: LirVar, release: bool },
 
     // ── Inline arithmetic (no C call overhead) ──────────────────────
     /// Integer addition on raw (untagged) i64 values.
@@ -269,6 +283,10 @@ pub struct YieldCont {
     /// resume copies them again, because the rest of the frame releases
     /// them. A borrowed capture is only read, from the closure.
     pub moved: Vec<LirVar>,
+    /// The raw words among `captures`. The yield stores each as a box, and
+    /// the continuation unboxes it at its entry, since a closure holds
+    /// uniform words. The closure owns the box, so nothing counts the word.
+    pub boxed: Vec<LirVar>,
 }
 
 /// The terminator of a basic block — exactly one per block.
@@ -380,6 +398,13 @@ pub enum CallKind {
     /// propagated. The LLVM emitter skips call-emission for this kind and
     /// goes straight to the yield check.
     YieldTo,
+    /// @KI-238: a `YieldPrompt` PrimCall has already been emitted inline in
+    /// this block, and `func` is its result. A prompt passes a yield for an
+    /// outer handler on, wrapped so that resuming it enters the prompt again,
+    /// and gives back the sentinel: the rest of the function is a
+    /// continuation like a call's. Only a function that may yield has one,
+    /// since its prompts see a yield only from its own handle bodies.
+    Prompt,
 }
 
 // ── Program structure ────────────────────────────────────────────────────────
@@ -514,6 +539,12 @@ pub struct LirFunction {
     pub param_reps: Vec<crate::core::FluxRep>,
     /// Return type representation (from CoreDef::result_ty).
     pub result_rep: crate::core::FluxRep,
+    /// Variables that hold a raw Int although no instruction made them raw:
+    /// a raw parameter or a raw call result. The verifier takes these with
+    /// the words it sees made raw (`UntagInt`, the `I*` ops and the like)
+    /// when it checks that a raw word never reaches a slot that holds a
+    /// uniform one.
+    pub raw_ints: std::collections::HashSet<LirVar>,
     /// Its name and place for a debugger, when lowering knew them.
     pub debug: Option<LirFnDebug>,
 }
@@ -650,6 +681,9 @@ pub fn call_kind_is_direct_async_in(
         }
         CallKind::Indirect { async_capable } => *async_capable,
         CallKind::YieldTo => true,
+        // A prompt only passes on what its body yields, which already makes
+        // the function one that may yield.
+        CallKind::Prompt => false,
     }
 }
 
@@ -680,6 +714,74 @@ pub fn direct_async_func_ids(program: &LirProgram) -> HashSet<LirFuncId> {
     }
 
     async_funcs
+}
+
+/// The "return tail" blocks of `func`: blocks whose one param flows to
+/// `Return` with no work on the way. A call whose continuation is one of
+/// them, taking the call's result as that param, only has its result
+/// returned.
+///
+/// A block is a return tail if:
+///   - it has exactly one param;
+///   - all its instructions are phi-bridge `Copy`s (into a block param);
+///   - its terminator is `Return(param)`, or `Return` of a copy of it;
+///   - OR its terminator is a `Jump` to another return tail whose param it
+///     copies its own param into. A jump that forwards some other value
+///     returns that value, not the call's result (KI-173).
+///
+/// Keyed by block id, which `cont_split`'s continuations don't keep equal to
+/// a block's position. @KI-241: shared by `promote_tail_calls` and
+/// `cont_split`, which gives such a call no continuation.
+pub(crate) fn return_tail_blocks(func: &LirFunction) -> HashSet<BlockId> {
+    let block_param_set: HashSet<LirVar> =
+        func.blocks.iter().flat_map(|b| b.params.iter().copied()).collect();
+    let by_id: HashMap<BlockId, &LirBlock> = func.blocks.iter().map(|b| (b.id, b)).collect();
+    let bridges_only = |block: &LirBlock| {
+        block.params.len() == 1
+            && block.instrs.iter().all(
+                |instr| matches!(instr, LirInstr::Copy { dst, .. } if block_param_set.contains(dst)),
+            )
+    };
+
+    let mut tails: HashSet<BlockId> = func
+        .blocks
+        .iter()
+        .filter(|block| {
+            bridges_only(block)
+                && matches!(&block.terminator, LirTerminator::Return(v)
+                    if *v == block.params[0] || forwards(block, block.params[0], *v))
+        })
+        .map(|block| block.id)
+        .collect();
+
+    // Fixed point: propagate through Copy+Jump chains.
+    loop {
+        let mut changed = false;
+        for block in &func.blocks {
+            if tails.contains(&block.id) || !bridges_only(block) {
+                continue;
+            }
+            if let LirTerminator::Jump(target) = &block.terminator
+                && tails.contains(target)
+                && by_id.get(target).is_some_and(|t| forwards(block, block.params[0], t.params[0]))
+            {
+                tails.insert(block.id);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    tails
+}
+
+/// Whether `block` leaves `from` in `to`: the last copy into `to` reads `from`.
+fn forwards(block: &LirBlock, from: LirVar, to: LirVar) -> bool {
+    block.instrs.iter().rev().find_map(|instr| match instr {
+        LirInstr::Copy { dst, src } if *dst == to => Some(*src == from),
+        _ => None,
+    }) == Some(true)
 }
 
 fn function_has_direct_async_site(
@@ -817,6 +919,13 @@ impl Default for LirProgram {
 }
 
 // ── Pointer-tag helpers for LIR constants ───────────────────────────────────
+
+/// The Ints a native word holds inline: 63 bits, the range of
+/// `FLUX_MIN_INLINE_INT..=FLUX_MAX_INLINE_INT` in `runtime/c/flux_rt.h`. The
+/// VM's NaN box holds fewer (`runtime::nanbox`), so its range must not be used
+/// here.
+pub const NATIVE_MIN_INLINE_INT: i64 = -(1 << 62);
+pub const NATIVE_MAX_INLINE_INT: i64 = (1 << 62) - 1;
 
 /// Produce a pre-tagged pointer-tagged integer literal (inline).
 /// Encoding: `(raw << 1) | 1` — LSB=1 marks an integer.

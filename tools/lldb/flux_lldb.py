@@ -69,6 +69,9 @@ OBJ_BIGINT = 0xF6
 OBJ_EVIDENCE = 0xF7
 OBJ_FLOAT = 0xF8
 OBJ_THUNK = 0xF9
+# A parameterized handler's state, in a cell its evidence entries share
+# (KI-236). It never reaches a Flux value.
+OBJ_CELL = 0xFB
 KNOWN_OBJECTS = {
     OBJ_STRING,
     OBJ_ADT,
@@ -583,12 +586,17 @@ def frame_variables(frame):
 # handler, each leaving a `$cont$` closure (named `f (resumed after L:C)` in
 # the DWARF) that runs the rest of it. The handler's arm gets them as
 # `resume`: one such closure, or the runtime's compose trampoline holding
-# an array of them, innermost first. While the arm runs, they are the
-# frames it suspended; while `resume` runs them, the ones still to run sit
-# in that array.
+# them, innermost first, as its first captures. A prompt that passed a yield
+# on holds the frames below it the same way, after three captures of its own
+# (@KI-238). While the arm runs, they are the frames it suspended; while
+# `resume` runs them, the ones still to run sit in that closure.
 
 RESUMED = re.compile(r"^(.*) \(resumed after (\d+):(\d+)\)$")
 TRAMPOLINE = "flux_compose_trampoline.closure_entry"
+# The closures that hold frames, and how many captures come before them:
+# the trampoline's are [frames.., evidence], a prompt re-entry's
+# [w1, w0, state, frames..].
+FRAME_HOLDERS = {TRAMPOLINE: (0, 1), "flux_prompt_reentry_entry": (3, 0)}
 CLOSURE_ENTRY = ".closure_entry"
 # The header before a closure's captures (`FluxClosure`, flux_rt.c).
 CLOSURE_PAYLOAD = 24
@@ -654,14 +662,14 @@ def continuations(memory, target, word, depth=0):
     if code is None:
         return []
     name, function = _function_at(target, code)
-    if name == TRAMPOLINE:
-        array = memory.word(word + CLOSURE_PAYLOAD)
-        if array is None or Value(memory, None, array).object_kind() != OBJ_ARRAY:
-            return []
-        count = min(memory.u32(array + 4) or 0, MAX_CONTINUATIONS)
+    if name in FRAME_HOLDERS:
+        before, after = FRAME_HOLDERS[name]
+        # The capture count follows the entry and the arity in the header.
+        captures = memory.u32(word + 12) or 0
+        count = min(max(captures - before - after, 0), MAX_CONTINUATIONS)
         found = []
         for index in range(count):
-            item = memory.word(array + 16 + 8 * index)
+            item = memory.word(word + CLOSURE_PAYLOAD + 8 * (before + index))
             if item is not None:
                 found.extend(continuations(memory, target, item, depth + 1))
         return found
@@ -1084,11 +1092,10 @@ def _command_thread(debugger, args, result):
 
 # ── Handlers (0188 S7) ──────────────────────────────────────────────────
 #
-# The runtime keeps the active handlers in the thread's evidence vector,
-# `flux_thread_ctx.current_evv` (effects.c): a count, then six words per
-# handler, oldest first.
+# The runtime keeps the active handlers in the thread's evidence,
+# `flux_thread_ctx.current_evv` (effects.c): its newest entry, six words, the
+# clause at +16, the parent entry at +24 and the state at +32.
 
-EVV_ENTRY_WORDS = 6
 # The effects the compiler handles around `main`: internals, as in
 # `flux debug`.
 DEFAULT_HANDLED = {
@@ -1110,6 +1117,84 @@ def _current_evidence(frame):
     return value.GetValueAsUnsigned()
 
 
+def _evidence_entries(memory, ctors, target, entry):
+    """The handlers in the evidence whose newest entry is `entry`, innermost
+    first, as (effect, arm, state Value or None)."""
+    found = []
+    # The evidence is a list (KI-246): each entry's parent, at +24, is the
+    # entry installed before it, so the walk goes innermost first.
+    while (entry and len(found) < 1024
+           and Value(memory, ctors, entry).object_kind() == OBJ_EVIDENCE):
+        clause = memory.word(entry + 16)
+        state = memory.word(entry + 32)
+        if (state and not state & 1 and state % 8 == 0 and MIN_PTR <= state < MAX_PTR
+                and memory.u8(state - 3) == OBJ_CELL):
+            state = memory.word(state)
+        code = memory.word(clause) if clause else None
+        _, function = _function_at(target, code) if code else (None, None)
+        arm = function.GetName() if function is not None else ""
+        effect = arm[len("<handler "):-1].rsplit(".", 1)[0] if _is_arm(arm) else "<effect>"
+        found.append((effect, arm, Value(memory, ctors, state) if state else None))
+        entry = memory.word(entry + 24)
+    return found
+
+
+# @KI-245: the runtime frame that runs an arm, and its variable holding
+# evidence with the arm's own handler in it: a prompt's handle, or the
+# evidence of the perform a clause runs in place for.
+ARM_RUNNERS = {
+    "flux_yield_prompt": ("own", "own_evv"),
+    "perform_in_place": ("saved_evv",),
+}
+
+
+def _runner_names(frame):
+    """The variables of `frame` that hold an arm's evidence, if the frame is
+    one of the ARM_RUNNERS. GCC renames a static function it clones, as
+    `perform_in_place.isra.0`, so the suffix after a dot is ignored."""
+    return ARM_RUNNERS.get((frame.GetFunctionName() or "").split(".")[0])
+
+
+def _frame_words(memory, thread, first, last):
+    """The words that may hold a runtime frame's locals: the registers of
+    the frames `first` to `last`, then the stack from `first`'s stack
+    pointer up to `last`'s canonical frame address."""
+    for index in range(first, last + 1):
+        for group in thread.GetFrameAtIndex(index).GetRegisters():
+            for register in group:
+                yield register.GetValueAsUnsigned()
+    low = thread.GetFrameAtIndex(first).GetSP()
+    high = thread.GetFrameAtIndex(last).GetCFA()
+    if 0 < low < high and high - low <= 1 << 16:
+        data = memory.read(low, high - low) or b""
+        for offset in range(0, len(data) - 7, 8):
+            yield struct.unpack_from("<Q", data, offset)[0]
+
+
+def _arm_evidence(thread, arm_frame, memory, ctors, current):
+    """The evidence that holds the handler of the arm in `arm_frame`, read
+    in the runtime frame that called the arm; None if it isn't found."""
+    for index in range(arm_frame.GetFrameID() + 1, thread.GetNumFrames()):
+        frame = thread.GetFrameAtIndex(index)
+        names = _runner_names(frame)
+        if names is None:
+            continue
+        for name in names:
+            value = frame.FindVariable(name)
+            if value.IsValid() and value.GetError().Success() and value.GetValueAsUnsigned():
+                return value.GetValueAsUnsigned()
+        # GCC's -O2 leaves lldb-18 no location for those variables. The arm
+        # runs under the evidence its handle was installed over, so its own
+        # entry is the evidence entry, somewhere in the runner's registers
+        # or stack, whose parent is the current evidence.
+        for word in _frame_words(memory, thread, arm_frame.GetFrameID() + 1, index):
+            if (current and Value(memory, ctors, word).object_kind() == OBJ_EVIDENCE
+                    and memory.word(word + 24) == current):
+                return word
+        return None
+    return None
+
+
 def handlers(thread):
     """The active handlers, innermost first, as (effect, state Value or
     None)."""
@@ -1118,28 +1203,25 @@ def handlers(thread):
     memory = Memory(process)
     ctors = Constructors.of(target)
     frame = thread.GetFrameAtIndex(0)
-    word = _current_evidence(frame)
-    if not word or Value(memory, ctors, word).object_kind() != OBJ_EVIDENCE:
-        return []
-    count = memory.i32(word) or 0
-    found = []
-    for index in range(min(count, 1024)):
-        base = word + 8 + 8 * EVV_ENTRY_WORDS * index
-        clause = memory.word(base + 16)
-        state = memory.word(base + 32)
-        code = memory.word(clause) if clause else None
-        _, function = _function_at(target, code) if code else (None, None)
-        arm = function.GetName() if function is not None else ""
-        effect = arm[len("<handler "):-1].rsplit(".", 1)[0] if _is_arm(arm) else "<effect>"
-        found.append((effect, arm, Value(memory, ctors, state) if state else None))
-    found.reverse()
+    found = _evidence_entries(memory, ctors, target, _current_evidence(frame))
     # In a handler's arm, the handlers inside it are suspended with the
-    # frames that performed: the arm runs under its own handler and those
-    # outside it.
+    # frames that performed: the arm is shown under its own handler and
+    # those outside it. An arm that runs in place (proposal 0205) suspends
+    # nothing, and one that performs nothing keeps the perform's evidence,
+    # which still holds the handlers inside its handle; it is shown the same
+    # way.
     shown = logical_stack(thread)
-    if len(shown) > 1 and shown[1].kind == "label" and shown[0].frame is not None:
+    if shown and shown[0].frame is not None:
         arm = shown[0].frame.GetFunctionName()
         arms = [entry[1] for entry in found]
+        if _is_arm(arm) and arm not in arms:
+            # @KI-245: an arm runs outside its own handler (KI-233), so the
+            # current evidence lacks it; the frame that runs the arm has it.
+            evidence = _arm_evidence(thread, shown[0].frame, memory, ctors,
+                                     _current_evidence(frame))
+            if evidence:
+                found = _evidence_entries(memory, ctors, target, evidence)
+                arms = [entry[1] for entry in found]
         if arm in arms:
             found = found[arms.index(arm):]
     return [

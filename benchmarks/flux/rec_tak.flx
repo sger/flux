@@ -1,0 +1,34 @@
+// OCaml sandmark's rec_eff_tak: Takeuchi's function on (x, 20, 11), with
+// a handler installed around each of its three inner calls, which nothing
+// performs to.
+import Flow.Env as Env
+import Flow.Array as Array
+
+// Never performed: what is measured is installing a handler at each call.
+effect E {
+    e : () -> Int
+}
+
+fn tak(x: Int, y: Int, z: Int) -> Int {
+    if y < x {
+        let a = tak(x - 1, y, z) handle E { e(resume) -> 0 }
+        let b = tak(y - 1, z, x) handle E { e(resume) -> 0 }
+        let c = tak(z - 1, x, y) handle E { e(resume) -> 0 }
+        tak(a, b, c)
+    } else {
+        z
+    }
+}
+
+// The workload size: the program's first argument, or the size the suite
+// was written with. `cargo xtask bench` passes a smaller one to the VM.
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(tak(size(40), 20, 11))
+}

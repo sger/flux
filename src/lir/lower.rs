@@ -80,6 +80,16 @@ fn rep_from_semantic_type(ty: Option<&CoreType>) -> FluxRep {
     ty.map(FluxRep::from_core_type).unwrap_or(FluxRep::TaggedRep)
 }
 
+/// A parameter's rep. Where Ints are raw words, explicit_boxing has made
+/// every parameter uniform, and the binder says so; elsewhere the type does.
+fn param_rep(
+    raw_ints_enabled: bool,
+    param: &CoreBinder,
+    ty: Option<&crate::core::CoreType>,
+) -> crate::core::FluxRep {
+    if raw_ints_enabled { param.rep } else { rep_for_typed_binder(param, ty) }
+}
+
 fn rep_for_typed_binder(binder: &CoreBinder, ty: Option<&CoreType>) -> FluxRep {
     ty.map(FluxRep::from_core_type).unwrap_or(binder.rep)
 }
@@ -304,37 +314,6 @@ fn remove_unread_closures(func: &mut LirFunction, vars: &[LirVar]) {
     }
 }
 
-/// Whether a handler clause uses `resume` only as a call it ends with: after
-/// such a call the clause has nothing left to do, so the resumed code needs no
-/// handler of its own around it.
-fn resumes_only_as_last_act(body: &AetherExpr, resume: CoreBinderId) -> bool {
-    let mentions = |expr: &AetherExpr| {
-        crate::aether::free_vars::collect_free_vars_aether(expr).contains(&resume)
-    };
-    let last = |expr: &AetherExpr| resumes_only_as_last_act(expr, resume);
-    match body {
-        AetherExpr::App { func, args, .. } | AetherExpr::AetherCall { func, args, .. } if matches!(func.as_ref(), AetherExpr::Var { var, .. } if var.binder == Some(resume)) => {
-            !args.iter().any(mentions)
-        }
-        AetherExpr::Let { rhs, body, .. } | AetherExpr::LetRec { rhs, body, .. } => {
-            !mentions(rhs) && last(body)
-        }
-        AetherExpr::Case { scrutinee, alts, .. } => {
-            !mentions(scrutinee)
-                && alts
-                    .iter()
-                    .all(|alt| !alt.guard.as_ref().is_some_and(mentions) && last(&alt.rhs))
-        }
-        AetherExpr::Dup { var, body, .. }
-        | AetherExpr::Drop { var, body, .. }
-        | AetherExpr::FreeShell { var, body, .. } => var.binder != Some(resume) && last(body),
-        AetherExpr::DropSpecialized { unique_body, shared_body, .. } => {
-            last(unique_body) && last(shared_body)
-        }
-        other => !mentions(other),
-    }
-}
-
 // ── Qualified name resolution ────────────────────────────────────────────────
 
 /// Walk the `CoreTopLevelItem` tree to build a module-qualified name for each
@@ -379,7 +358,7 @@ fn collect_module_paths(
                 && func_name != "main"
             {
                 // Entry-file functions get qualified to avoid collisions
-                // with C runtime primops (e.g., flux_sum in libflux_rt.a).
+                // with C runtime primops (e.g., flux_split in libflux_rt.a).
                 // The main function is excluded — it must remain "main" for
                 // the C runtime entry point.
                 //
@@ -434,7 +413,7 @@ fn is_generated_symbol_name(name: &str) -> bool {
 ///
 /// `entry_qualifier`: optional prefix for entry-file functions that have no
 /// `module` declaration. Prevents LLVM symbol collisions with C runtime primops
-/// (e.g., a user's `fn sum` would collide with `flux_sum` in libflux_rt.a
+/// (e.g., a user's `fn split` would collide with `flux_split` in libflux_rt.a
 /// without qualification).
 fn build_qualified_names(
     program: &CoreProgram,
@@ -504,7 +483,7 @@ fn build_qualified_names(
     // Step 3: Assign fallback names for defs not found in any module
     // (entry-file functions, anonymous lambdas, letrec bindings, etc.)
     // Entry-file functions get qualified with `entry_qualifier` to avoid
-    // symbol collisions with C runtime primops like `flux_sum`.
+    // symbol collisions with C runtime primops like `flux_split`.
     for def in &program.defs {
         if result.contains_key(&def.binder.id) {
             continue;
@@ -723,13 +702,6 @@ pub fn lower_program_with_interner_and_externs(
         name_binder_map.entry(def.name).or_default().push(def.binder.id);
     }
 
-    // Build set of function binders known to return Int for local type propagation.
-    let int_return_binders: HashSet<CoreBinderId> = program
-        .defs
-        .iter()
-        .filter(|def| matches!(def.result_ty, Some(crate::core::CoreType::Int)))
-        .map(|def| def.binder.id)
-        .collect();
     let parameterized_effects_in_program = collect_parameterized_effects(program);
     let async_effect_binders =
         collect_async_effect_binders(&program.defs, &program.top_level_items, interner);
@@ -748,7 +720,7 @@ pub fn lower_program_with_interner_and_externs(
             globals_map,
             extern_symbols,
             top_level_value_map: &top_level_value_map,
-            int_return_binders: &int_return_binders,
+            raw_ints_enabled: false,
             parameterized_effects_in_program: &parameterized_effects_in_program,
             async_effect_binders: &async_effect_binders,
         };
@@ -769,7 +741,7 @@ pub fn lower_program_with_interner_and_externs(
             globals_map,
             extern_symbols,
             top_level_value_map: &top_level_value_map,
-            int_return_binders: &int_return_binders,
+            raw_ints_enabled: false,
             parameterized_effects_in_program: &parameterized_effects_in_program,
             async_effect_binders: &async_effect_binders,
         };
@@ -785,7 +757,7 @@ pub fn lower_program_with_interner_and_externs(
             &name_binder_map,
             &binder_func_map,
             &qualified_names,
-            &int_return_binders,
+            false,
             &parameterized_effects_in_program,
         );
         lir.push_function(func);
@@ -895,12 +867,6 @@ fn lower_aether_program_inner(
         name_binder_map.entry(def.name).or_default().push(def.binder.id);
     }
 
-    let int_return_binders: HashSet<CoreBinderId> = program
-        .defs()
-        .iter()
-        .filter(|def| matches!(def.result_ty, Some(crate::core::CoreType::Int)))
-        .map(|def| def.binder.id)
-        .collect();
     let parameterized_effects_in_program = collect_parameterized_effects_aether(program);
     let async_effect_binders =
         collect_async_effect_binders(&program.core.defs, &program.top_level_items, interner);
@@ -918,7 +884,7 @@ fn lower_aether_program_inner(
             globals_map,
             extern_symbols,
             top_level_value_map: &top_level_value_map,
-            int_return_binders: &int_return_binders,
+            raw_ints_enabled: true,
             parameterized_effects_in_program: &parameterized_effects_in_program,
             async_effect_binders: &async_effect_binders,
         };
@@ -937,7 +903,7 @@ fn lower_aether_program_inner(
             globals_map,
             extern_symbols,
             top_level_value_map: &top_level_value_map,
-            int_return_binders: &int_return_binders,
+            raw_ints_enabled: true,
             parameterized_effects_in_program: &parameterized_effects_in_program,
             async_effect_binders: &async_effect_binders,
         };
@@ -953,7 +919,7 @@ fn lower_aether_program_inner(
             &name_binder_map,
             &binder_func_map,
             &qualified_names,
-            &int_return_binders,
+            true,
             &parameterized_effects_in_program,
         );
         lir.push_function(func);
@@ -972,7 +938,9 @@ fn lower_aether_program_inner(
 ///
 /// Only promotes direct-style calls. Indirect calls through
 /// `flux_call_closure` have a different prototype and must not be marked as
-/// tail calls (causes Bus errors on Apple clang).
+/// tail calls (causes Bus errors on Apple clang). A call to a local function
+/// that may yield is promoted like any other; one to another module's
+/// suspending function is not.
 fn promote_tail_calls(program: &mut LirProgram) {
     let async_funcs = direct_async_func_ids(program);
 
@@ -982,85 +950,9 @@ fn promote_tail_calls(program: &mut LirProgram) {
             continue;
         }
 
-        // Phase 1: identify "return tail" blocks — blocks where a value
-        // entering as the block param flows directly to Return.
-        //
-        // A block is a return tail if:
-        //   - it has exactly one param
-        //   - all instructions are phi-bridge Copies (Copy where dst is a
-        //     block param of a successor)
-        //   - terminator is Return(param) or Return(copy_dst)
-        //   - OR terminator is Jump to another return-tail block whose param
-        //     it copies its own param into. A jump that forwards some other
-        //     value returns that value, not the call's result (KI-173).
-        let mut is_return_tail = vec![false; num_blocks];
-
-        // Collect which vars are block params (for phi-bridge detection).
-        let block_param_set: HashSet<u32> =
-            func.blocks.iter().flat_map(|b| b.params.iter().map(|v| v.0)).collect();
-
-        // First pass: direct Return(param) with no non-phi instructions.
-        for (idx, block) in func.blocks.iter().enumerate() {
-            if block.params.len() != 1 {
-                continue;
-            }
-            let param = block.params[0];
-
-            // Check all instructions are phi-bridge Copies.
-            let all_phi_bridge = block.instrs.iter().all(|instr| {
-                matches!(instr, LirInstr::Copy { dst, .. } if block_param_set.contains(&dst.0))
-            });
-            if !all_phi_bridge {
-                continue;
-            }
-
-            // Find the "effective return value" — either param directly or
-            // a Copy destination that is then returned.
-            match &block.terminator {
-                LirTerminator::Return(v) if *v == param => {
-                    is_return_tail[idx] = true;
-                }
-                LirTerminator::Return(v) if forwards(block, param, *v) => {
-                    is_return_tail[idx] = true;
-                }
-                _ => {}
-            }
-        }
-
-        // Fixed-point: propagate through Copy+Jump chains.
-        loop {
-            let mut changed = false;
-            for idx in 0..num_blocks {
-                if is_return_tail[idx] {
-                    continue;
-                }
-                let block = &func.blocks[idx];
-                if block.params.len() != 1 {
-                    continue;
-                }
-
-                let all_phi_bridge = block.instrs.iter().all(|instr| {
-                    matches!(instr, LirInstr::Copy { dst, .. } if block_param_set.contains(&dst.0))
-                });
-                if !all_phi_bridge {
-                    continue;
-                }
-
-                if let LirTerminator::Jump(target) = &block.terminator {
-                    let target_idx = target.0 as usize;
-                    if target_idx < num_blocks
-                        && is_return_tail[target_idx]
-                        && forwards(block, block.params[0], func.blocks[target_idx].params[0])
-                    {
-                        is_return_tail[idx] = true;
-                        changed = true;
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        // Phase 1: the blocks a call's result flows through to `Return`
+        // with no work on the way.
+        let return_tails = return_tail_blocks(func);
 
         // Phase 2: promote eligible Call → TailCall.
         for idx in 0..num_blocks {
@@ -1071,7 +963,7 @@ fn promote_tail_calls(program: &mut LirProgram) {
                     let cont_idx = cont.0 as usize;
                     yield_cont.is_none()
                         && cont_idx < num_blocks
-                        && is_return_tail[cont_idx]
+                        && return_tails.contains(cont)
                         && func.blocks[cont_idx].params == [*dst]
                         && matches!(
                             kind,
@@ -1079,7 +971,16 @@ fn promote_tail_calls(program: &mut LirProgram) {
                                 | CallKind::DirectClosure { .. }
                                 | CallKind::DirectExtern { .. }
                         )
-                        && !call_kind_is_direct_async(kind, &async_funcs)
+                        // @KI-232: a local call that may yield is a tail call
+                        // too. Its continuation would only return the result,
+                        // so on a yield the callee's sentinel is what this
+                        // frame returns anyway, and keeping the frame left one
+                        // more pending continuation per call: a loop that
+                        // performs each turn took time growing with the square
+                        // of its turns. Another module's suspending function
+                        // is still called from a frame of its own.
+                        && !(matches!(kind, CallKind::DirectExtern { .. })
+                            && call_kind_is_direct_async(kind, &async_funcs))
                 } else {
                     false
                 };
@@ -1094,14 +995,6 @@ fn promote_tail_calls(program: &mut LirProgram) {
             }
         }
     }
-}
-
-/// Whether `block` leaves `from` in `to`: the last copy into `to` reads `from`.
-fn forwards(block: &LirBlock, from: LirVar, to: LirVar) -> bool {
-    block.instrs.iter().rev().find_map(|instr| match instr {
-        LirInstr::Copy { dst, src } if *dst == to => Some(*src == from),
-        _ => None,
-    }) == Some(true)
 }
 
 thread_local! {
@@ -1196,6 +1089,10 @@ struct FnLower<'a> {
     /// and the capture vars baked into that closure. Used to bypass closure
     /// dispatch for local recursive calls on the native path.
     direct_closure_vars: HashMap<LirVar, KnownClosureTarget>,
+    /// The `resume` of the clause this function is, when its handle runs it
+    /// in place. @KI-247: a call of it is lowered as the value it resumes
+    /// with, and a write of the state it resumes with.
+    in_place_resume: Option<CoreBinderId>,
     /// Maps CoreBinderId → LirFuncId for top-level functions.
     binder_func_id_map: &'a HashMap<CoreBinderId, LirFuncId>,
     /// Maps CoreBinderId → module-qualified name.
@@ -1203,17 +1100,22 @@ struct FnLower<'a> {
     /// Maps CoreBinderId → top-level non-function rhs so native lowering can
     /// use the value directly instead of fabricating a closure placeholder.
     top_level_value_map: &'a HashMap<CoreBinderId, &'a CoreExpr>,
-    /// Variables known to hold tagged integers at this point in lowering.
-    /// Used for local type propagation: when a generic `Add` sees both
-    /// operands in this set, it emits `IAdd` instead of a C runtime call.
-    int_vars: HashSet<LirVar>,
     /// Maps a TagBool destination to its raw i1 source.  When UntagBool is
     /// emitted on a variable in this map, we emit Copy instead of the
     /// full untag, eliminating the TagBool→UntagBool round-trip (Phase 6,
     /// Proposal 0140).
     bool_raw_source: HashMap<LirVar, LirVar>,
-    /// Function binders whose return type is known to be Int.
-    int_return_binders: &'a HashSet<CoreBinderId>,
+    /// The value of each Int literal lowered here, so a raw position can
+    /// take a raw constant in place of the uniform one.
+    lit_ints: HashMap<LirVar, i64>,
+    /// Whether the expression being lowered gives a raw word: the right side
+    /// of an `IntRep` let, and the tails it reaches. Taken on entry by each
+    /// expression; only tail positions pass it on.
+    want_raw: bool,
+    /// Whether an `IntRep` binder is a raw word here. Only Aether programs,
+    /// which explicit_boxing has made explicit, have them; dictionaries,
+    /// which it skips, and the Core-to-LIR path keep every Int tagged.
+    raw_ints_enabled: bool,
     /// Effects currently handled by a parameterized handler. Native lowering
     /// must use the yield path for these even when FLUX_YIELD_CHECKS is off,
     /// because the direct identity-resume fallback has no state slot.
@@ -1263,8 +1165,8 @@ struct FnLowerCtx<'a> {
     binder_func_id_map: &'a HashMap<CoreBinderId, LirFuncId>,
     qualified_names: &'a HashMap<CoreBinderId, String>,
     top_level_value_map: &'a HashMap<CoreBinderId, &'a CoreExpr>,
-    /// Function binders known to return Int (from `CoreDef::result_ty`).
-    int_return_binders: &'a HashSet<CoreBinderId>,
+    /// See `FnLower::raw_ints_enabled`.
+    raw_ints_enabled: bool,
     parameterized_effects_in_program: &'a HashSet<Identifier>,
     async_indirect_calls: bool,
 }
@@ -1300,6 +1202,7 @@ impl<'a> FnLower<'a> {
                 next_var: 0,
                 capture_vars: Vec::new(),
                 param_reps: Vec::new(),
+                raw_ints: std::collections::HashSet::new(),
                 result_rep: crate::core::FluxRep::TaggedRep,
             },
             current_block: 0,
@@ -1311,11 +1214,13 @@ impl<'a> FnLower<'a> {
             name_binder_map: ctx.name_binder_map,
             direct_func_vars: HashMap::new(),
             direct_closure_vars: HashMap::new(),
+            in_place_resume: None,
             binder_func_id_map: ctx.binder_func_id_map,
             qualified_names: ctx.qualified_names,
             top_level_value_map: ctx.top_level_value_map,
-            int_vars: HashSet::new(),
-            int_return_binders: ctx.int_return_binders,
+            raw_ints_enabled: ctx.raw_ints_enabled,
+            lit_ints: HashMap::new(),
+            want_raw: false,
             bool_raw_source: HashMap::new(),
             active_parameterized_effects: HashSet::new(),
             handle_evidence: Vec::new(),
@@ -1517,6 +1422,12 @@ impl<'a> FnLower<'a> {
             LirTerminator::Return(_) if !self.last_loc.is_none() => self.last_loc,
             _ => self.current_loc,
         };
+        // A call may yield, and `cont_split` then carries what is live past
+        // it in the continuation's closure, as uniform words. A raw i1 must
+        // not stand in for its Bool there, so an untag after a call untags.
+        if matches!(term, LirTerminator::Call { .. }) {
+            self.bool_raw_source.clear();
+        }
         let block = &mut self.func.blocks[self.current_block];
         block.terminator = term;
         block.term_loc = loc;
@@ -1571,6 +1482,8 @@ impl<'a> FnLower<'a> {
     fn emit_copy_to_join_param(&mut self, val: LirVar, target_block: BlockId) {
         let target_idx = target_block.0 as usize;
         if let Some(&param) = self.func.blocks[target_idx].params.first() {
+            // Every arm gives the join's word: raw for a raw join.
+            let val = if self.is_raw(param) { self.as_raw(val) } else { self.as_uniform(val) };
             self.emit(LirInstr::Copy { dst: param, src: val });
         }
     }
@@ -1609,8 +1522,13 @@ impl<'a> FnLower<'a> {
         else {
             return;
         };
-        let rep =
-            if self.int_vars.contains(&var) { crate::core::FluxRep::IntRep } else { binder.rep };
+        let rep = if self.is_raw(var) {
+            crate::core::FluxRep::IntRep
+        } else if binder.rep == crate::core::FluxRep::IntRep {
+            crate::core::FluxRep::TaggedRep
+        } else {
+            binder.rep
+        };
         if aether_fault_target().is_some_and(|(_, target)| target == name) {
             self.faulted_vars.insert(var);
         }
@@ -1677,7 +1595,7 @@ impl<'a> FnLower<'a> {
     // ── Expression lowering ──────────────────────────────────────────
 
     /// Lower a `CoreExpr` and return the `LirVar` holding the result.
-    /// The result is always a tagged i64 value.
+    /// The result is a uniform word unless it is marked raw (`is_raw`).
     /// The location of a node with `span`: its own, with the inlined lambda
     /// it belongs to, if any, or, for a node the compiler made without one,
     /// the enclosing node's.
@@ -1911,6 +1829,7 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
+                        raw_ints: std::collections::HashSet::new(),
                         result_rep: match rhs.as_ref() {
                             CoreExpr::Lam { result_ty, .. } => {
                                 lambda_result_rep(result_ty.as_ref())
@@ -1953,7 +1872,7 @@ impl<'a> FnLower<'a> {
                                 binder_func_id_map: self.binder_func_id_map,
                                 qualified_names: self.qualified_names,
                                 top_level_value_map: self.top_level_value_map,
-                                int_return_binders: self.int_return_binders,
+                                raw_ints_enabled: self.raw_ints_enabled,
                                 parameterized_effects_in_program: self
                                     .parameterized_effects_in_program,
                                 async_indirect_calls: self.async_indirect_calls,
@@ -2032,7 +1951,8 @@ impl<'a> FnLower<'a> {
                             let pv = inner.fresh_var();
                             inner.bind_param(param, pv);
                             inner.func.params.push(pv);
-                            inner.func.param_reps.push(rep_for_typed_binder(
+                            inner.func.param_reps.push(param_rep(
+                                inner.raw_ints_enabled,
                                 param,
                                 param_types.get(index).and_then(|ty| ty.as_ref()),
                             ));
@@ -2113,6 +2033,7 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
+                        raw_ints: std::collections::HashSet::new(),
                         result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
@@ -2131,7 +2052,7 @@ impl<'a> FnLower<'a> {
                             binder_func_id_map: self.binder_func_id_map,
                             qualified_names: self.qualified_names,
                             top_level_value_map: self.top_level_value_map,
-                            int_return_binders: self.int_return_binders,
+                            raw_ints_enabled: self.raw_ints_enabled,
                             parameterized_effects_in_program: self.parameterized_effects_in_program,
                             async_indirect_calls: self.async_indirect_calls,
                         },
@@ -2184,7 +2105,8 @@ impl<'a> FnLower<'a> {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(rep_for_typed_binder(
+                        inner.func.param_reps.push(param_rep(
+                            inner.raw_ints_enabled,
                             param,
                             param_types.get(index).and_then(|ty| ty.as_ref()),
                         ));
@@ -2261,7 +2183,7 @@ impl<'a> FnLower<'a> {
                             binder_func_id_map: self.binder_func_id_map,
                             qualified_names: self.qualified_names,
                             top_level_value_map: self.top_level_value_map,
-                            int_return_binders: self.int_return_binders,
+                            raw_ints_enabled: self.raw_ints_enabled,
                             parameterized_effects_in_program: self.parameterized_effects_in_program,
                             async_indirect_calls: self.async_indirect_calls,
                         },
@@ -2285,7 +2207,8 @@ impl<'a> FnLower<'a> {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(rep_for_typed_binder(
+                        inner.func.param_reps.push(param_rep(
+                            inner.raw_ints_enabled,
                             param,
                             param_types.get(index).and_then(|ty| ty.as_ref()),
                         ));
@@ -2503,6 +2426,8 @@ impl<'a> FnLower<'a> {
     }
 
     fn lower_expr_aether_here(&mut self, expr: &AetherExpr) -> LirVar {
+        // Only the tail positions below pass the want on.
+        let want = std::mem::take(&mut self.want_raw);
         match expr {
             AetherExpr::Lit(lit, _) => self.lower_lit(lit),
             AetherExpr::Var { var, .. } => {
@@ -2535,7 +2460,7 @@ impl<'a> FnLower<'a> {
                             binder_func_id_map: self.binder_func_id_map,
                             qualified_names: self.qualified_names,
                             top_level_value_map: self.top_level_value_map,
-                            int_return_binders: self.int_return_binders,
+                            raw_ints_enabled: self.raw_ints_enabled,
                             parameterized_effects_in_program: self.parameterized_effects_in_program,
                             async_indirect_calls: self.async_indirect_calls,
                         },
@@ -2554,7 +2479,8 @@ impl<'a> FnLower<'a> {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(rep_for_typed_binder(
+                        inner.func.param_reps.push(param_rep(
+                            inner.raw_ints_enabled,
                             param,
                             param_types.get(index).and_then(|ty| ty.as_ref()),
                         ));
@@ -2593,9 +2519,11 @@ impl<'a> FnLower<'a> {
                 Some(owned_after),
             ),
             AetherExpr::Let { var, rhs, body, .. } => {
-                let rhs_var = self.lower_expr_aether(rhs);
+                let raw = self.raw_ints_enabled && var.rep == crate::core::FluxRep::IntRep;
+                let rhs_var = self.lower_tail_aether(rhs, raw);
+                let rhs_var = if raw { self.as_raw(rhs_var) } else { self.as_uniform(rhs_var) };
                 self.bind_source(var, rhs_var, LirVarKind::Let);
-                self.lower_expr_aether(body)
+                self.lower_tail_aether(body, want)
             }
             AetherExpr::LetRecGroup { bindings, body, .. } => {
                 let group_binder_ids: HashSet<CoreBinderId> =
@@ -2643,6 +2571,7 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
+                        raw_ints: std::collections::HashSet::new(),
                         result_rep: match rhs.as_ref() {
                             AetherExpr::Lam { result_ty, .. } => {
                                 lambda_result_rep(result_ty.as_ref())
@@ -2682,7 +2611,7 @@ impl<'a> FnLower<'a> {
                                 binder_func_id_map: self.binder_func_id_map,
                                 qualified_names: self.qualified_names,
                                 top_level_value_map: self.top_level_value_map,
-                                int_return_binders: self.int_return_binders,
+                                raw_ints_enabled: self.raw_ints_enabled,
                                 parameterized_effects_in_program: self
                                     .parameterized_effects_in_program,
                                 async_indirect_calls: self.async_indirect_calls,
@@ -2753,7 +2682,8 @@ impl<'a> FnLower<'a> {
                             let pv = inner.fresh_var();
                             inner.bind_param(param, pv);
                             inner.func.params.push(pv);
-                            inner.func.param_reps.push(rep_for_typed_binder(
+                            inner.func.param_reps.push(param_rep(
+                                inner.raw_ints_enabled,
                                 param,
                                 param_types.get(index).and_then(|ty| ty.as_ref()),
                             ));
@@ -2785,7 +2715,7 @@ impl<'a> FnLower<'a> {
                         self.direct_func_vars.insert(dst, entry.synthetic_id);
                     }
                 }
-                self.lower_expr_aether(body)
+                self.lower_tail_aether(body, want)
             }
             AetherExpr::LetRec { var, rhs, body, .. } => {
                 if let AetherExpr::Lam { params, param_types, result_ty, body: lam_body, .. } =
@@ -2813,6 +2743,7 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
+                        raw_ints: std::collections::HashSet::new(),
                         result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
@@ -2830,7 +2761,7 @@ impl<'a> FnLower<'a> {
                             binder_func_id_map: self.binder_func_id_map,
                             qualified_names: self.qualified_names,
                             top_level_value_map: self.top_level_value_map,
-                            int_return_binders: self.int_return_binders,
+                            raw_ints_enabled: self.raw_ints_enabled,
                             parameterized_effects_in_program: self.parameterized_effects_in_program,
                             async_indirect_calls: self.async_indirect_calls,
                         },
@@ -2870,7 +2801,8 @@ impl<'a> FnLower<'a> {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(rep_for_typed_binder(
+                        inner.func.param_reps.push(param_rep(
+                            inner.raw_ints_enabled,
                             param,
                             param_types.get(index).and_then(|ty| ty.as_ref()),
                         ));
@@ -2897,18 +2829,20 @@ impl<'a> FnLower<'a> {
                     } else {
                         self.direct_func_vars.insert(dst, synthetic_id);
                     }
-                    self.lower_expr_aether(body)
+                    self.lower_tail_aether(body, want)
                 } else {
                     let placeholder = self.fresh_var();
                     self.emit(LirInstr::Const { dst: placeholder, value: LirConst::None });
                     self.bind(var.id, placeholder);
                     let rhs_var = self.lower_expr_aether(rhs);
                     self.bind_source(var, rhs_var, LirVarKind::Let);
-                    self.lower_expr_aether(body)
+                    self.lower_tail_aether(body, want)
                 }
             }
             AetherExpr::PrimOp { op, args, span } => self.lower_primop_aether(*op, args, *span),
-            AetherExpr::Case { scrutinee, alts, .. } => self.lower_case_aether(scrutinee, alts),
+            AetherExpr::Case { scrutinee, alts, .. } => {
+                self.lower_case_aether(scrutinee, alts, want)
+            }
             AetherExpr::Con { tag, fields, .. } => self.lower_con_from_aether(tag, fields),
             AetherExpr::Return { value, .. } => {
                 let val = self.lower_expr_aether(value);
@@ -2917,8 +2851,8 @@ impl<'a> FnLower<'a> {
                 self.switch_to_block(dead_idx);
                 val
             }
-            AetherExpr::Handle { body, effect, parameter, handlers, .. } => {
-                self.lower_handle_aether(body, *effect, parameter.as_deref(), handlers)
+            AetherExpr::Handle { body, effect, parameter, handlers, owned_after, .. } => {
+                self.lower_handle_aether(body, *effect, parameter.as_deref(), handlers, owned_after)
             }
             AetherExpr::Perform { effect, operation, args, owned_after, .. } => {
                 self.lower_perform_aether(*effect, *operation, args, owned_after)
@@ -3037,23 +2971,32 @@ impl<'a> FnLower<'a> {
             AetherExpr::Dup { var, body, .. } => {
                 if let Some(binder) = var.binder {
                     let v = self.lookup(binder);
+                    // Aether never counts an Int binder: a raw word read as a
+                    // pointer would be followed.
+                    debug_assert!(!self.is_raw(v), "dup of the raw word {v}");
                     self.emit(LirInstr::Dup { val: v });
                 }
-                self.lower_expr_aether(body)
+                self.lower_tail_aether(body, want)
             }
             AetherExpr::Drop { var, body, .. } => {
                 if let Some(binder) = var.binder {
                     let v = self.lookup(binder);
+                    // Aether never counts an Int binder: a raw word read as a
+                    // pointer would be followed.
+                    debug_assert!(!self.is_raw(v), "drop of the raw word {v}");
                     self.emit(LirInstr::Drop { val: v });
                 }
-                self.lower_expr_aether(body)
+                self.lower_tail_aether(body, want)
             }
             AetherExpr::FreeShell { var, body, .. } => {
                 if let Some(binder) = var.binder {
                     let v = self.lookup(binder);
+                    // Aether never counts an Int binder: a raw word read as a
+                    // pointer would be followed.
+                    debug_assert!(!self.is_raw(v), "freeshell of the raw word {v}");
                     self.emit(LirInstr::FreeShell { val: v });
                 }
-                self.lower_expr_aether(body)
+                self.lower_tail_aether(body, want)
             }
             AetherExpr::Reuse { token, tag, fields, field_mask, .. } => {
                 let field_vars: Vec<LirVar> =
@@ -3215,16 +3158,20 @@ impl<'a> FnLower<'a> {
 
     fn lower_lit(&mut self, lit: &CoreLit) -> LirVar {
         let dst = self.fresh_var();
-        let is_int = matches!(lit, CoreLit::Int(_));
+        if let CoreLit::Int(n) = lit {
+            self.lit_ints.insert(dst, *n);
+        }
         let value = match lit {
             CoreLit::Int(n) => {
                 let n = *n;
-                if (crate::runtime::nanbox::MIN_INLINE_INT..=crate::runtime::nanbox::MAX_INLINE_INT)
+                // @KI-039: every literal in 63 bits is inline natively, not
+                // only those the VM's NaN box holds inline.
+                if (crate::lir::NATIVE_MIN_INLINE_INT..=crate::lir::NATIVE_MAX_INLINE_INT)
                     .contains(&n)
                 {
                     LirConst::Tagged(crate::lir::nanbox_tag_int(n))
                 } else {
-                    LirConst::Int(n)
+                    LirConst::BigInt(n)
                 }
             }
             CoreLit::Float(f) => LirConst::Float(*f),
@@ -3236,10 +3183,59 @@ impl<'a> FnLower<'a> {
             CoreLit::Unit => LirConst::None,
         };
         self.emit(LirInstr::Const { dst, value });
-        if is_int {
-            self.int_vars.insert(dst);
-        }
         dst
+    }
+
+    // ── Raw Ints (KI-039) ────────────────────────────────────────────
+
+    /// Whether `var` holds a raw word.
+    fn is_raw(&self, var: LirVar) -> bool {
+        self.func.raw_ints.contains(&var)
+    }
+
+    fn mark_raw(&mut self, var: LirVar) {
+        self.func.raw_ints.insert(var);
+    }
+
+    /// `var` as a raw word. A literal becomes a raw constant. Anything else
+    /// explicit_boxing has already unboxed; a uniform Int that reaches here
+    /// all the same is unboxed, which is right, if slower.
+    fn as_raw(&mut self, var: LirVar) -> LirVar {
+        if self.is_raw(var) {
+            return var;
+        }
+        let dst = self.fresh_var();
+        match self.lit_ints.get(&var) {
+            Some(&n) => self.emit(LirInstr::Const { dst, value: LirConst::Int(n) }),
+            None => self.emit(LirInstr::UnboxInt { dst, val: var, release: false }),
+        }
+        self.mark_raw(dst);
+        dst
+    }
+
+    /// `var` as a uniform word: a raw one is boxed.
+    fn as_uniform(&mut self, var: LirVar) -> LirVar {
+        if !self.is_raw(var) {
+            return var;
+        }
+        let dst = self.fresh_var();
+        self.emit(LirInstr::BoxInt { dst, raw: var });
+        dst
+    }
+
+    /// Lowers `expr` in a tail position: it gives a raw word if the
+    /// expression it ends wanted one.
+    fn lower_tail_aether(&mut self, expr: &AetherExpr, want_raw: bool) -> LirVar {
+        self.want_raw = want_raw;
+        self.lower_expr_aether(expr)
+    }
+
+    /// Lowers a `match` arm for the join `join`, which takes raw words if
+    /// its parameter is raw.
+    fn lower_arm_aether(&mut self, rhs: &AetherExpr, join: BlockId) -> LirVar {
+        let want_raw =
+            self.func.blocks[join.0 as usize].params.first().is_some_and(|p| self.is_raw(*p));
+        self.lower_tail_aether(rhs, want_raw)
     }
 
     // ── Effect handler lowering (Proposal 0134) ─────────────────────
@@ -3350,6 +3346,7 @@ impl<'a> FnLower<'a> {
         effect: Identifier,
         parameter: Option<&AetherExpr>,
         handlers: &[AetherHandler],
+        owned_after: &[CoreBinderId],
     ) -> LirVar {
         use crate::core::CorePrimOp;
 
@@ -3360,12 +3357,14 @@ impl<'a> FnLower<'a> {
             args: vec![],
         });
 
+        let kind = crate::aether::tail_resumptive::handle_kind(handlers, parameter.is_some());
+        let in_place = kind.in_place();
         let handler_closure = if handlers.len() == 1 {
-            self.lower_handler_clause_aether(effect, &handlers[0])
+            self.lower_handler_clause_aether(effect, &handlers[0], in_place)
         } else {
             let clauses: Vec<(Identifier, LirVar)> = handlers
                 .iter()
-                .map(|h| (h.operation, self.lower_handler_clause_aether(effect, h)))
+                .map(|h| (h.operation, self.lower_handler_clause_aether(effect, h, in_place)))
                 .collect();
             self.make_clause_table(clauses)
         };
@@ -3391,13 +3390,12 @@ impl<'a> FnLower<'a> {
             none
         };
 
+        // @KI-243, @KI-244: the entry says where the runtime runs its
+        // clauses: in place at the perform, or at this handle's prompt.
         let tail_resumptive = self.fresh_var();
-        // @KI-185: the entry has one flag for all its clauses, so it is set
-        // only when every clause resumes as its last act.
-        let resumes_last = handlers.iter().all(|h| resumes_only_as_last_act(&h.body, h.resume.id));
         self.emit(LirInstr::Const {
             dst: tail_resumptive,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(i64::from(resumes_last))),
+            value: LirConst::Tagged(crate::lir::nanbox_tag_int(kind as i64)),
         });
 
         let new_evv = self.fresh_var();
@@ -3419,19 +3417,31 @@ impl<'a> FnLower<'a> {
         }
         self.suppress_yield_check_for_calls_into_block(BlockId(self.current_block as u32));
         // The prompt releases `new_evv` once the body is done; it holds the
-        // clause and the state, which the handle gave it. Inside other
-        // handles it also names their evidence, which the frame holds across
-        // the clause it runs, and ends the block so its landing pad has a
-        // block of its own (KI-133).
+        // clause and the state, which the handle gave it. @KI-238: it may
+        // pass a yield for an outer handler on, so it ends the block as a
+        // call does, whose continuation is the rest of the function. The
+        // evidence of the handles around it, which the frame holds across
+        // the clause it runs, is released by its landing pad (KI-133).
+        let prompted = self.fresh_var();
+        self.emit(LirInstr::PrimCall {
+            dst: Some(prompted),
+            op: CorePrimOp::YieldPrompt,
+            args: vec![marker, saved_evv, body_result, new_evv],
+        });
         let result = self.fresh_var();
-        let mut args = vec![marker, saved_evv, body_result, new_evv];
-        args.extend(self.handle_evidence.iter().copied());
-        self.emit(LirInstr::PrimCall { dst: Some(result), op: CorePrimOp::YieldPrompt, args });
-        if !self.handle_evidence.is_empty() {
-            let next = self.new_block();
-            self.set_terminator(LirTerminator::Jump(BlockId(next as u32)));
-            self.switch_to_block(next);
-        }
+        let cont_idx = self.new_block();
+        self.func.blocks[cont_idx].params.push(result);
+        self.set_terminator(LirTerminator::Call {
+            dst: result,
+            func: prompted,
+            args: Vec::new(),
+            cont: BlockId(cont_idx as u32),
+            kind: CallKind::Prompt,
+            suppress_yield_check: false,
+            yield_cont: None,
+            held: Some(self.held_across(owned_after, &[])),
+        });
+        self.switch_to_block(cont_idx);
 
         result
     }
@@ -3489,16 +3499,16 @@ impl<'a> FnLower<'a> {
             return dst;
         }
 
-        let (direct_func_id, callee_binder) = match func {
+        let direct_func_id = match func {
             CoreExpr::Var { var, .. } if var.binder.is_some() => {
                 let bid = var.binder.unwrap();
                 let preferred = self.prefer_same_module_binder(bid, var.name);
-                (self.binder_func_id_map.get(&preferred).copied(), Some(preferred))
+                self.binder_func_id_map.get(&preferred).copied()
             }
-            CoreExpr::Var { var, .. } if var.binder.is_none() => self
-                .direct_same_module_func_for_name(var.name)
-                .map_or((None, None), |(func_id, binder)| (Some(func_id), Some(binder))),
-            _ => (None, None),
+            CoreExpr::Var { var, .. } if var.binder.is_none() => {
+                self.direct_same_module_func_for_name(var.name).map(|(func_id, _)| func_id)
+            }
+            _ => None,
         };
         let direct_external_symbol = if direct_func_id.is_none() {
             match func {
@@ -3544,12 +3554,6 @@ impl<'a> FnLower<'a> {
                 held: None,
             });
             self.switch_to_block(cont_idx);
-            // Mark result as integer if the callee is known to return Int.
-            if let Some(bid) = callee_binder
-                && self.int_return_binders.contains(&bid)
-            {
-                self.int_vars.insert(result);
-            }
             return result;
         }
 
@@ -3573,11 +3577,6 @@ impl<'a> FnLower<'a> {
                 held: None,
             });
             self.switch_to_block(cont_idx);
-            if let Some(bid) = callee_binder
-                && self.int_return_binders.contains(&bid)
-            {
-                self.int_vars.insert(result);
-            }
             return result;
         }
 
@@ -3665,6 +3664,12 @@ impl<'a> FnLower<'a> {
         guarded_borrowed_args: Option<&[bool]>,
         owned_after: Option<&[CoreBinderId]>,
     ) -> LirVar {
+        if let AetherExpr::Var { var, .. } = func
+            && var.binder.is_some()
+            && var.binder == self.in_place_resume
+        {
+            return self.lower_in_place_resume(args, arg_modes);
+        }
         let resolved_name = match func {
             AetherExpr::Var { var, .. } if var.binder.is_none() => {
                 Some(self.resolve_name(var.name))
@@ -3695,16 +3700,16 @@ impl<'a> FnLower<'a> {
             return dst;
         }
 
-        let (direct_func_id, callee_binder) = match func {
+        let direct_func_id = match func {
             AetherExpr::Var { var, .. } if var.binder.is_some() => {
                 let bid = var.binder.unwrap();
                 let preferred = self.prefer_same_module_binder(bid, var.name);
-                (self.binder_func_id_map.get(&preferred).copied(), Some(preferred))
+                self.binder_func_id_map.get(&preferred).copied()
             }
-            AetherExpr::Var { var, .. } if var.binder.is_none() => self
-                .direct_same_module_func_for_name(var.name)
-                .map_or((None, None), |(func_id, binder)| (Some(func_id), Some(binder))),
-            _ => (None, None),
+            AetherExpr::Var { var, .. } if var.binder.is_none() => {
+                self.direct_same_module_func_for_name(var.name).map(|(func_id, _)| func_id)
+            }
+            _ => None,
         };
         let direct_external_symbol = if direct_func_id.is_none() {
             match func {
@@ -3752,11 +3757,6 @@ impl<'a> FnLower<'a> {
             });
             self.switch_to_block(cont_idx);
             self.drop_protected_borrowed_call_args(&protected_borrowed_args);
-            if let Some(bid) = callee_binder
-                && self.int_return_binders.contains(&bid)
-            {
-                self.int_vars.insert(result);
-            }
             return result;
         }
 
@@ -3856,6 +3856,36 @@ impl<'a> FnLower<'a> {
         result
     }
 
+    /// `resume(v)` or `resume(v, s)` in a clause that runs in place: `v`, and
+    /// `s` written as its handler's state, which is what the runtime's
+    /// in-place `resume` did when called. @KI-247: the call went through
+    /// three generic closure calls natively. The call consumed its
+    /// arguments, so `v` and `s` are owned here as there: one the caller
+    /// only lent is copied, since its caller still releases it.
+    fn lower_in_place_resume(
+        &mut self,
+        args: &[AetherExpr],
+        arg_modes: Option<&[crate::aether::borrow_infer::BorrowMode]>,
+    ) -> LirVar {
+        use crate::aether::borrow_infer::BorrowMode;
+        let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr_aether(a)).collect();
+        for (index, arg_var) in arg_vars.iter().enumerate() {
+            if arg_modes.and_then(|modes| modes.get(index)) == Some(&BorrowMode::Borrowed) {
+                self.emit(LirInstr::Dup { val: *arg_var });
+            }
+        }
+        if let [value, state] = arg_vars[..] {
+            self.emit(LirInstr::PrimCall {
+                dst: None,
+                op: CorePrimOp::InPlaceSetState,
+                args: vec![state],
+            });
+            value
+        } else {
+            arg_vars[0]
+        }
+    }
+
     /// Keep a temporary owning reference for borrowed arguments whose Aether
     /// provenance says that the caller still retains the value. Linear
     /// borrowed arguments stay unguarded so FBIP reuse remains available.
@@ -3892,8 +3922,13 @@ impl<'a> FnLower<'a> {
             .filter_map(|binder| self.env.get(binder).copied())
             .chain(guarded.iter().copied())
             .collect();
-        let mut lent: Vec<LirVar> =
-            self.env.values().copied().filter(|var| !owned.contains(var)).collect();
+        // A raw word is not counted, so nothing holds it across the call.
+        let mut lent: Vec<LirVar> = self
+            .env
+            .values()
+            .copied()
+            .filter(|var| !owned.contains(var) && !self.is_raw(*var))
+            .collect();
         lent.sort_by_key(|var| var.0);
         lent.dedup();
         Box::new(HeldAcross { owned, lent, scoped: self.handle_evidence.clone() })
@@ -3952,7 +3987,7 @@ impl<'a> FnLower<'a> {
                 binder_func_id_map: self.binder_func_id_map,
                 qualified_names: self.qualified_names,
                 top_level_value_map: self.top_level_value_map,
-                int_return_binders: self.int_return_binders,
+                raw_ints_enabled: self.raw_ints_enabled,
                 parameterized_effects_in_program: self.parameterized_effects_in_program,
                 async_indirect_calls: self.async_indirect_calls,
             },
@@ -4021,6 +4056,7 @@ impl<'a> FnLower<'a> {
         &mut self,
         effect: Identifier,
         handler: &AetherHandler,
+        in_place: bool,
     ) -> LirVar {
         let free = {
             let mut free = BTreeSet::new();
@@ -4059,7 +4095,7 @@ impl<'a> FnLower<'a> {
                 binder_func_id_map: self.binder_func_id_map,
                 qualified_names: self.qualified_names,
                 top_level_value_map: self.top_level_value_map,
-                int_return_binders: self.int_return_binders,
+                raw_ints_enabled: self.raw_ints_enabled,
                 parameterized_effects_in_program: self.parameterized_effects_in_program,
                 async_indirect_calls: self.async_indirect_calls,
             },
@@ -4081,6 +4117,9 @@ impl<'a> FnLower<'a> {
 
         let resume_var = inner.fresh_var();
         inner.bind_param(&handler.resume, resume_var);
+        if in_place {
+            inner.in_place_resume = Some(handler.resume.id);
+        }
         inner.func.params.push(resume_var);
         inner.func.param_reps.push(rep_from_semantic_type(handler.resume_ty.as_ref()));
 
@@ -4161,7 +4200,10 @@ impl<'a> FnLower<'a> {
         });
 
         let arity = self.fresh_var();
-        self.emit(LirInstr::Const { dst: arity, value: LirConst::Int(args.len() as i64) });
+        self.emit(LirInstr::Const {
+            dst: arity,
+            value: LirConst::Tagged(crate::lir::nanbox_tag_int(args.len() as i64)),
+        });
 
         let result = self.fresh_var();
         let use_yield_path = (native_yield_checks_enabled()
@@ -4172,13 +4214,14 @@ impl<'a> FnLower<'a> {
             ))
             || self.active_parameterized_effects.contains(&effect);
         if use_yield_path {
-            // Slice 5-tr-fix: emit the YieldTo PrimCall inline (its return
-            // value is the sentinel and isn't used), then close the current
-            // block with a Call-shaped terminator so `cont_split` synthesizes
-            // a continuation over "the rest of the work" and the emit
+            // Slice 5-tr-fix: emit the YieldTo PrimCall inline, then close
+            // the current block with a Call-shaped terminator, whose `func`
+            // is the PrimCall's result, so `cont_split` synthesizes a
+            // continuation over "the rest of the work" and the emit
             // pipeline's yield-check branch fires. `result` is bound as a
-            // block param of the cont block — it holds the resume value when
-            // the continuation is invoked.
+            // block param of the cont block: the resume value when the
+            // continuation is invoked, or, @KI-244, the value of a clause
+            // the runtime ran in place.
             let sink = self.fresh_var();
             self.emit(LirInstr::PrimCall {
                 dst: Some(sink),
@@ -4189,12 +4232,9 @@ impl<'a> FnLower<'a> {
             let cont_idx = self.new_block();
             let cont_id = BlockId(cont_idx as u32);
             self.func.blocks[cont_idx].params.push(result);
-
-            let dummy_func = self.fresh_var();
-            self.emit(LirInstr::Const { dst: dummy_func, value: LirConst::None });
             self.set_terminator(LirTerminator::Call {
                 dst: result,
-                func: dummy_func,
+                func: sink,
                 args: Vec::new(),
                 cont: cont_id,
                 kind: CallKind::YieldTo,
@@ -4245,7 +4285,10 @@ impl<'a> FnLower<'a> {
         });
 
         let arity = self.fresh_var();
-        self.emit(LirInstr::Const { dst: arity, value: LirConst::Int(args.len() as i64) });
+        self.emit(LirInstr::Const {
+            dst: arity,
+            value: LirConst::Tagged(crate::lir::nanbox_tag_int(args.len() as i64)),
+        });
 
         let result = self.fresh_var();
         let use_yield_path = (native_yield_checks_enabled()
@@ -4267,12 +4310,9 @@ impl<'a> FnLower<'a> {
             let cont_idx = self.new_block();
             let cont_id = BlockId(cont_idx as u32);
             self.func.blocks[cont_idx].params.push(result);
-
-            let dummy_func = self.fresh_var();
-            self.emit(LirInstr::Const { dst: dummy_func, value: LirConst::None });
             self.set_terminator(LirTerminator::Call {
                 dst: result,
-                func: dummy_func,
+                func: sink,
                 args: Vec::new(),
                 cont: cont_id,
                 kind: CallKind::YieldTo,
@@ -4335,6 +4375,26 @@ impl<'a> FnLower<'a> {
         span: crate::diagnostics::position::Span,
     ) -> LirVar {
         match op {
+            CorePrimOp::BoxInt if self.raw_ints_enabled => {
+                let raw = self.as_raw(arg_vars[0]);
+                let dst = self.fresh_var();
+                self.emit(LirInstr::BoxInt { dst, raw });
+                dst
+            }
+            CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove if self.raw_ints_enabled => {
+                let val = self.as_uniform(arg_vars[0]);
+                let dst = self.fresh_var();
+                let release = op == CorePrimOp::UnboxIntMove;
+                self.emit(LirInstr::UnboxInt { dst, val, release });
+                self.mark_raw(dst);
+                dst
+            }
+            // Where every Int is a tagged word, boxing and unboxing copy it.
+            CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => {
+                let dst = self.fresh_var();
+                self.emit(LirInstr::Copy { dst, src: arg_vars[0] });
+                dst
+            }
             // Typed integer arithmetic → inline LIR instructions.
             // Untag operands, compute, retag result.
             CorePrimOp::IAdd => self.lower_int_binop(LirIntOp::Add, &arg_vars, span),
@@ -4481,12 +4541,9 @@ impl<'a> FnLower<'a> {
                 let cont_idx = self.new_block();
                 let cont_id = BlockId(cont_idx as u32);
                 self.func.blocks[cont_idx].params.push(result);
-
-                let dummy_func = self.fresh_var();
-                self.emit(LirInstr::Const { dst: dummy_func, value: LirConst::None });
                 self.set_terminator(LirTerminator::Call {
                     dst: result,
-                    func: dummy_func,
+                    func: sink,
                     args: Vec::new(),
                     cont: cont_id,
                     kind: CallKind::YieldTo,
@@ -4498,44 +4555,6 @@ impl<'a> FnLower<'a> {
                 result
             }
 
-            // Generic arithmetic → specialize to inline integer ops when both
-            // operands are known integers (local type propagation, Phase 5).
-            CorePrimOp::Add
-                if arg_vars.len() == 2
-                    && self.int_vars.contains(&arg_vars[0])
-                    && self.int_vars.contains(&arg_vars[1]) =>
-            {
-                self.lower_int_binop(LirIntOp::Add, &arg_vars, span)
-            }
-            CorePrimOp::Sub
-                if arg_vars.len() == 2
-                    && self.int_vars.contains(&arg_vars[0])
-                    && self.int_vars.contains(&arg_vars[1]) =>
-            {
-                self.lower_int_binop(LirIntOp::Sub, &arg_vars, span)
-            }
-            CorePrimOp::Mul
-                if arg_vars.len() == 2
-                    && self.int_vars.contains(&arg_vars[0])
-                    && self.int_vars.contains(&arg_vars[1]) =>
-            {
-                self.lower_int_binop(LirIntOp::Mul, &arg_vars, span)
-            }
-            CorePrimOp::Div
-                if arg_vars.len() == 2
-                    && self.int_vars.contains(&arg_vars[0])
-                    && self.int_vars.contains(&arg_vars[1]) =>
-            {
-                self.lower_int_binop(LirIntOp::Div, &arg_vars, span)
-            }
-            CorePrimOp::Mod
-                if arg_vars.len() == 2
-                    && self.int_vars.contains(&arg_vars[0])
-                    && self.int_vars.contains(&arg_vars[1]) =>
-            {
-                self.lower_int_binop(LirIntOp::Rem, &arg_vars, span)
-            }
-
             // Everything else → C runtime call via PrimCall.
             _ => {
                 let dst = self.fresh_var();
@@ -4545,17 +4564,23 @@ impl<'a> FnLower<'a> {
         }
     }
 
-    /// Lower typed integer binary op: untag → compute → retag.
+    /// Lower typed integer binary op. On raw words it is the operation
+    /// alone; where Ints are tagged words, untag → compute → retag.
     fn lower_int_binop(
         &mut self,
         int_op: LirIntOp,
         args: &[LirVar],
         span: crate::diagnostics::position::Span,
     ) -> LirVar {
-        let a_raw = self.fresh_var();
-        let b_raw = self.fresh_var();
-        self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
-        self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+        let (a_raw, b_raw) = if self.raw_ints_enabled {
+            (self.as_raw(args[0]), self.as_raw(args[1]))
+        } else {
+            let a_raw = self.fresh_var();
+            let b_raw = self.fresh_var();
+            self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
+            self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+            (a_raw, b_raw)
+        };
 
         let result_raw = self.fresh_var();
         let instr = match int_op {
@@ -4571,19 +4596,28 @@ impl<'a> FnLower<'a> {
             LirIntOp::Shr => LirInstr::IShr { dst: result_raw, a: a_raw, b: b_raw },
         };
         self.emit(instr);
+        if self.raw_ints_enabled {
+            self.mark_raw(result_raw);
+            return result_raw;
+        }
 
         let dst = self.fresh_var();
         self.emit(LirInstr::TagInt { dst, raw: result_raw });
-        self.int_vars.insert(dst);
         dst
     }
 
-    /// Lower typed integer comparison: untag → ICmp → retag as bool.
+    /// Lower typed integer comparison: compare the raw words (untagging
+    /// them first where Ints are tagged), and tag the result as a Bool.
     fn lower_int_cmp(&mut self, cmp_op: CmpOp, args: &[LirVar]) -> LirVar {
-        let a_raw = self.fresh_var();
-        let b_raw = self.fresh_var();
-        self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
-        self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+        let (a_raw, b_raw) = if self.raw_ints_enabled {
+            (self.as_raw(args[0]), self.as_raw(args[1]))
+        } else {
+            let a_raw = self.fresh_var();
+            let b_raw = self.fresh_var();
+            self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
+            self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+            (a_raw, b_raw)
+        };
 
         let cmp_result = self.fresh_var();
         self.emit(LirInstr::ICmp { dst: cmp_result, op: cmp_op, a: a_raw, b: b_raw });
@@ -4644,11 +4678,17 @@ impl<'a> FnLower<'a> {
         result_var
     }
 
-    fn lower_case_aether(&mut self, scrutinee: &AetherExpr, alts: &[AetherAlt]) -> LirVar {
+    /// Lowers a `match`. With `want_raw` its arms join raw words.
+    fn lower_case_aether(
+        &mut self,
+        scrutinee: &AetherExpr,
+        alts: &[AetherAlt],
+        want_raw: bool,
+    ) -> LirVar {
         let scrut = self.lower_expr_aether(scrutinee);
 
         if alts.len() == 1 {
-            return self.lower_single_alt_aether(scrut, &alts[0]);
+            return self.lower_single_alt_aether(scrut, &alts[0], want_raw);
         }
 
         if alts.iter().any(|alt| alt.guard.is_some()) {
@@ -4656,6 +4696,9 @@ impl<'a> FnLower<'a> {
             let join_id = self.func.blocks[join_idx].id;
             let result_var = self.fresh_var();
             self.func.blocks[join_idx].params.push(result_var);
+            if want_raw {
+                self.mark_raw(result_var);
+            }
             self.lower_case_chain_aether(scrut, alts, join_id);
             self.switch_to_block(join_idx);
             return result_var;
@@ -4665,6 +4708,9 @@ impl<'a> FnLower<'a> {
         let join_id = self.func.blocks[join_idx].id;
         let result_var = self.fresh_var();
         self.func.blocks[join_idx].params.push(result_var);
+        if want_raw {
+            self.mark_raw(result_var);
+        }
 
         let has_lit = alts.iter().any(|a| matches!(a.pat, CorePat::Lit(_)));
         let has_con = alts
@@ -4676,7 +4722,7 @@ impl<'a> FnLower<'a> {
         } else if has_con {
             self.lower_case_con_aether(scrut, alts, join_id);
         } else {
-            let val = self.lower_single_alt_aether(scrut, &alts[0]);
+            let val = self.lower_single_alt_aether(scrut, &alts[0], want_raw);
             self.emit(LirInstr::Copy { dst: result_var, src: val });
             self.set_terminator(LirTerminator::Jump(join_id));
             self.switch_to_block(join_idx);
@@ -4698,12 +4744,17 @@ impl<'a> FnLower<'a> {
         self.lower_expr(&alt.rhs)
     }
 
-    fn lower_single_alt_aether(&mut self, scrut: LirVar, alt: &AetherAlt) -> LirVar {
+    fn lower_single_alt_aether(
+        &mut self,
+        scrut: LirVar,
+        alt: &AetherAlt,
+        want_raw: bool,
+    ) -> LirVar {
         self.bind_pattern(scrut, &alt.pat);
         if let Some(guard) = &alt.guard {
             let _guard_val = self.lower_expr_aether(guard);
         }
-        self.lower_expr_aether(&alt.rhs)
+        self.lower_tail_aether(&alt.rhs, want_raw)
     }
 
     fn lower_case_lit_aether(&mut self, scrut: LirVar, alts: &[AetherAlt], join_block: BlockId) {
@@ -4719,16 +4770,7 @@ impl<'a> FnLower<'a> {
                         self.emit(LirInstr::UntagBool { dst: raw, val: scrut });
                         (raw, true)
                     } else {
-                        let lit_var = self.lower_lit(lit);
-                        let cmp = self.fresh_var();
-                        self.emit(LirInstr::PrimCall {
-                            dst: Some(cmp),
-                            op: CorePrimOp::CmpEq,
-                            args: vec![scrut, lit_var],
-                        });
-                        let raw = self.fresh_var();
-                        self.emit(LirInstr::UntagBool { dst: raw, val: cmp });
-                        (raw, false)
+                        (self.literal_test(scrut, lit), false)
                     };
 
                     let then_idx = self.new_block();
@@ -4744,7 +4786,7 @@ impl<'a> FnLower<'a> {
 
                     self.switch_to_block(then_idx);
                     self.bind_pattern(scrut, &alt.pat);
-                    let val = self.lower_expr_aether(&alt.rhs);
+                    let val = self.lower_arm_aether(&alt.rhs, join_block);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
 
@@ -4752,13 +4794,17 @@ impl<'a> FnLower<'a> {
                 }
                 CorePat::Wildcard | CorePat::Var(_) => {
                     self.bind_pattern(scrut, &alt.pat);
-                    let val = self.lower_expr_aether(&alt.rhs);
+                    let val = self.lower_arm_aether(&alt.rhs, join_block);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
                     return;
                 }
                 _ => {
-                    let val = self.lower_single_alt_aether(scrut, alt);
+                    let want_raw = self.func.blocks[join_block.0 as usize]
+                        .params
+                        .first()
+                        .is_some_and(|p| self.is_raw(*p));
+                    let val = self.lower_single_alt_aether(scrut, alt, want_raw);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
                 }
@@ -4785,16 +4831,7 @@ impl<'a> FnLower<'a> {
                         self.emit(LirInstr::UntagBool { dst: raw, val: scrut });
                         (raw, true)
                     } else {
-                        let lit_var = self.lower_lit(lit);
-                        let cmp = self.fresh_var();
-                        self.emit(LirInstr::PrimCall {
-                            dst: Some(cmp),
-                            op: CorePrimOp::CmpEq,
-                            args: vec![scrut, lit_var],
-                        });
-                        let raw = self.fresh_var();
-                        self.emit(LirInstr::UntagBool { dst: raw, val: cmp });
-                        (raw, false)
+                        (self.literal_test(scrut, lit), false)
                     };
 
                     let then_idx = self.new_block();
@@ -5043,7 +5080,7 @@ impl<'a> FnLower<'a> {
                 }
             }
 
-            let val = self.lower_expr_aether(&alt.rhs);
+            let val = self.lower_arm_aether(&alt.rhs, join_block);
             self.emit_copy_to_join_param(val, join_block);
             self.set_terminator(LirTerminator::Jump(join_block));
         }
@@ -5175,9 +5212,34 @@ impl<'a> FnLower<'a> {
             self.switch_to_block(body_idx);
         }
 
-        let val = self.lower_expr_aether(&alt.rhs);
+        let val = self.lower_arm_aether(&alt.rhs, join_block);
         self.emit_copy_to_join_param(val, join_block);
         self.set_terminator(LirTerminator::Jump(join_block));
+    }
+
+    /// The raw `i1` of `scrut == lit`, for a literal other than a Bool. A raw
+    /// Int is compared as a word; anything else asks the runtime.
+    fn literal_test(&mut self, scrut: LirVar, lit: &CoreLit) -> LirVar {
+        if let CoreLit::Int(n) = lit
+            && self.is_raw(scrut)
+        {
+            let lit_raw = self.fresh_var();
+            self.emit(LirInstr::Const { dst: lit_raw, value: LirConst::Int(*n) });
+            self.mark_raw(lit_raw);
+            let raw = self.fresh_var();
+            self.emit(LirInstr::ICmp { dst: raw, op: CmpOp::Eq, a: scrut, b: lit_raw });
+            return raw;
+        }
+        let lit_var = self.lower_lit(lit);
+        let cmp = self.fresh_var();
+        self.emit(LirInstr::PrimCall {
+            dst: Some(cmp),
+            op: CorePrimOp::CmpEq,
+            args: vec![scrut, lit_var],
+        });
+        let raw = self.fresh_var();
+        self.emit(LirInstr::UntagBool { dst: raw, val: cmp });
+        raw
     }
 
     fn emit_pattern_check(
@@ -5192,15 +5254,7 @@ impl<'a> FnLower<'a> {
                 self.set_terminator(LirTerminator::Jump(success));
             }
             CorePat::Lit(lit) => {
-                let lit_var = self.lower_lit(lit);
-                let cmp = self.fresh_var();
-                self.emit(LirInstr::PrimCall {
-                    dst: Some(cmp),
-                    op: CorePrimOp::CmpEq,
-                    args: vec![scrut, lit_var],
-                });
-                let raw_cmp = self.fresh_var();
-                self.emit(LirInstr::UntagBool { dst: raw_cmp, val: cmp });
+                let raw_cmp = self.literal_test(scrut, lit);
                 self.set_terminator(LirTerminator::Branch {
                     cond: raw_cmp,
                     then_block: success,
@@ -5424,7 +5478,8 @@ struct LowerDefCtx<'a> {
     globals_map: Option<&'a HashMap<String, usize>>,
     extern_symbols: Option<&'a HashMap<String, ImportedNativeSymbol>>,
     top_level_value_map: &'a HashMap<CoreBinderId, &'a CoreExpr>,
-    int_return_binders: &'a HashSet<CoreBinderId>,
+    /// See `FnLower::raw_ints_enabled`.
+    raw_ints_enabled: bool,
     parameterized_effects_in_program: &'a HashSet<Identifier>,
     async_effect_binders: &'a HashSet<CoreBinderId>,
 }
@@ -5459,7 +5514,7 @@ fn lower_def(def: &CoreDef, ctx: LowerDefCtx<'_>) -> LirFunction {
             binder_func_id_map: ctx.binder_func_map,
             qualified_names: ctx.qualified_names,
             top_level_value_map: ctx.top_level_value_map,
-            int_return_binders: ctx.int_return_binders,
+            raw_ints_enabled: ctx.raw_ints_enabled,
             parameterized_effects_in_program: ctx.parameterized_effects_in_program,
             async_indirect_calls: ctx.async_effect_binders.contains(&def.binder.id),
         },
@@ -5491,7 +5546,8 @@ fn lower_def(def: &CoreDef, ctx: LowerDefCtx<'_>) -> LirFunction {
                 let pv = ctx.fresh_var();
                 ctx.bind_param(param, pv);
                 ctx.func.params.push(pv);
-                ctx.func.param_reps.push(rep_for_typed_binder(
+                ctx.func.param_reps.push(param_rep(
+                    ctx.raw_ints_enabled,
                     param,
                     param_types.get(index).and_then(|ty| ty.as_ref()),
                 ));
@@ -5512,6 +5568,8 @@ fn lower_aether_def(def: &crate::aether::AetherDef, ctx: LowerDefCtx<'_>) -> Lir
     let debug_name = format!("def_{}", def.binder.id.0);
     let qualified_name =
         lir_symbol_name_for_def(def.binder.id, def.is_anonymous, ctx.qualified_names, &debug_name);
+    let is_dict_def =
+        def.is_dict_def || crate::types::class_env::is_dictionary_name(&qualified_name);
     let mut ctx = FnLower::new(
         debug_name,
         func_id,
@@ -5525,13 +5583,14 @@ fn lower_aether_def(def: &crate::aether::AetherDef, ctx: LowerDefCtx<'_>) -> Lir
             binder_func_id_map: ctx.binder_func_map,
             qualified_names: ctx.qualified_names,
             top_level_value_map: ctx.top_level_value_map,
-            int_return_binders: ctx.int_return_binders,
+            // explicit_boxing leaves dictionaries alone, so their Ints stay
+            // tagged words.
+            raw_ints_enabled: ctx.raw_ints_enabled && !is_dict_def,
             parameterized_effects_in_program: ctx.parameterized_effects_in_program,
             async_indirect_calls: ctx.async_effect_binders.contains(&def.binder.id),
         },
     );
-    ctx.func.is_dict_def =
-        def.is_dict_def || crate::types::class_env::is_dictionary_name(&ctx.func.qualified_name);
+    ctx.func.is_dict_def = is_dict_def;
     let name =
         if def.is_anonymous { ctx.func.qualified_name.clone() } else { ctx.name_of(def.name) };
     ctx.place(LirFnKind::Named(name), LirLoc::from_span(def.span));
@@ -5547,7 +5606,8 @@ fn lower_aether_def(def: &crate::aether::AetherDef, ctx: LowerDefCtx<'_>) -> Lir
                 let pv = ctx.fresh_var();
                 ctx.bind_param(param, pv);
                 ctx.func.params.push(pv);
-                ctx.func.param_reps.push(rep_for_typed_binder(
+                ctx.func.param_reps.push(param_rep(
+                    ctx.raw_ints_enabled,
                     param,
                     param_types.get(index).and_then(|ty| ty.as_ref()),
                 ));
@@ -5573,7 +5633,7 @@ fn lower_synthetic_main_core(
     name_binder_map: &HashMap<crate::syntax::Identifier, Vec<CoreBinderId>>,
     binder_func_map: &HashMap<CoreBinderId, LirFuncId>,
     qualified_names: &HashMap<CoreBinderId, String>,
-    int_return_binders: &HashSet<CoreBinderId>,
+    raw_ints_enabled: bool,
     parameterized_effects_in_program: &HashSet<Identifier>,
 ) -> LirFunction {
     let synthetic_id = LirFuncId(
@@ -5593,7 +5653,7 @@ fn lower_synthetic_main_core(
             binder_func_id_map: binder_func_map,
             qualified_names,
             top_level_value_map: &empty_values,
-            int_return_binders,
+            raw_ints_enabled,
             parameterized_effects_in_program,
             async_indirect_calls: false,
         },
@@ -5630,7 +5690,7 @@ fn lower_synthetic_main_aether(
     name_binder_map: &HashMap<crate::syntax::Identifier, Vec<CoreBinderId>>,
     binder_func_map: &HashMap<CoreBinderId, LirFuncId>,
     qualified_names: &HashMap<CoreBinderId, String>,
-    int_return_binders: &HashSet<CoreBinderId>,
+    raw_ints_enabled: bool,
     parameterized_effects_in_program: &HashSet<Identifier>,
 ) -> LirFunction {
     let synthetic_id = LirFuncId(
@@ -5650,7 +5710,7 @@ fn lower_synthetic_main_aether(
             binder_func_id_map: binder_func_map,
             qualified_names,
             top_level_value_map: &empty_values,
-            int_return_binders,
+            raw_ints_enabled,
             parameterized_effects_in_program,
             async_indirect_calls: false,
         },
@@ -5739,6 +5799,11 @@ fn display_instr(instr: &LirInstr) -> String {
         }
         LirInstr::TagInt { dst, raw } => format!("{dst} = tag_int({raw})"),
         LirInstr::UntagInt { dst, val } => format!("{dst} = untag_int({val})"),
+        LirInstr::BoxInt { dst, raw } => format!("{dst} = box_int({raw})"),
+        LirInstr::UnboxInt { dst, val, release } => {
+            let how = if *release { "unbox_int_move" } else { "unbox_int" };
+            format!("{dst} = {how}({val})")
+        }
         LirInstr::TagFloat { dst, raw } => format!("{dst} = tag_float({raw})"),
         LirInstr::UntagFloat { dst, val } => format!("{dst} = untag_float({val})"),
         LirInstr::GetTag { dst, val } => format!("{dst} = get_tag({val})"),
@@ -5831,6 +5896,7 @@ fn display_terminator(term: &LirTerminator) -> String {
                 CallKind::DirectExtern { symbol } => format!(" [extern {}]", symbol),
                 CallKind::Indirect { .. } => String::new(),
                 CallKind::YieldTo => " [yield-to]".to_string(),
+                CallKind::Prompt => " [prompt]".to_string(),
             };
             format!("tailcall {func}({}){kind_str}", args_str.join(", "))
         }
@@ -5845,6 +5911,7 @@ fn display_terminator(term: &LirTerminator) -> String {
                 CallKind::DirectExtern { symbol } => format!(" [extern {}]", symbol),
                 CallKind::Indirect { .. } => String::new(),
                 CallKind::YieldTo => " [yield-to]".to_string(),
+                CallKind::Prompt => " [prompt]".to_string(),
             };
             let suppress_str = if *suppress_yield_check { " [suppress-yield-check]" } else { "" };
             format!(
@@ -6209,10 +6276,10 @@ fn suppress_yield_check_for_calls_into_block(blocks: &mut [LirBlock], target: Bl
 mod tests {
     use super::{
         build_qualified_names, lir_symbol_name_for_def, result_rep_for_aether_def_expr,
-        result_rep_for_def_expr, resumes_only_as_last_act,
-        suppress_yield_check_for_calls_into_block,
+        result_rep_for_def_expr, suppress_yield_check_for_calls_into_block,
     };
     use crate::aether::AetherExpr;
+    use crate::aether::tail_resumptive::resumes_only_as_last_act;
     use crate::core::{
         CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreLit, CoreProgram, CoreTopLevelItem,
         CoreType, FluxRep,
@@ -6239,6 +6306,146 @@ mod tests {
             args: vec![left, right],
             span: Span::default(),
         }
+    }
+
+    /// In an Aether program an Int let is a raw word, so the boxing primops
+    /// lower to the instructions that box and unbox one; an unbox that
+    /// consumes its word says so.
+    #[test]
+    fn the_int_boxing_primops_lower_to_the_box_and_unbox_instructions() {
+        use crate::aether::{AetherDef, AetherProgram};
+        use crate::core::CorePrimOp;
+        let span = Span::default();
+        for op in [CorePrimOp::BoxInt, CorePrimOp::UnboxInt, CorePrimOp::UnboxIntMove] {
+            let [f, x] = [1, 2].map(|id| mk_binder(id, Identifier::new(id)));
+            let expr = AetherExpr::Lam {
+                params: vec![x],
+                param_types: vec![],
+                result_ty: None,
+                body: Box::new(AetherExpr::PrimOp {
+                    op,
+                    args: vec![AetherExpr::bound_var(x, span)],
+                    span,
+                }),
+                span,
+            };
+            let def = AetherDef::from_core(CoreDef::new(
+                f,
+                CoreExpr::Lit(CoreLit::Int(0), span),
+                false,
+                span,
+            ));
+            let program = AetherProgram::new(
+                CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+                vec![AetherDef { expr, ..def }],
+                Vec::new(),
+            );
+            let lowered = super::lower_aether_program(&program);
+            let function = &lowered.functions[0];
+            let param = function.params[0];
+            let instrs: Vec<_> = function.blocks.iter().flat_map(|b| b.instrs.iter()).collect();
+            let lowered_to = |i: &&crate::lir::LirInstr| match (op, i) {
+                (CorePrimOp::BoxInt, crate::lir::LirInstr::BoxInt { .. }) => true,
+                (CorePrimOp::UnboxInt, crate::lir::LirInstr::UnboxInt { val, release, .. }) => {
+                    *val == param && !*release
+                }
+                (CorePrimOp::UnboxIntMove, crate::lir::LirInstr::UnboxInt { val, release, .. }) => {
+                    *val == param && *release
+                }
+                _ => false,
+            };
+            assert!(instrs.iter().any(lowered_to), "{op:?}: {instrs:?}");
+            assert!(
+                !instrs.iter().any(|i| matches!(i, crate::lir::LirInstr::PrimCall { .. })),
+                "{op:?}: {instrs:?}"
+            );
+        }
+    }
+
+    /// KI-039: native code holds an Int inline in 63 bits, so a literal of
+    /// 2^50, past the VM's inline range but well inside native's, is an
+    /// inline constant.
+    #[test]
+    fn a_literal_inside_63_bits_is_inline_ki039() {
+        use crate::aether::{AetherDef, AetherProgram};
+        let span = Span::default();
+        let [f, x] = [1, 2].map(|id| mk_binder(id, Identifier::new(id)));
+        let value = 1i64 << 50;
+        let expr = AetherExpr::Lam {
+            params: vec![x],
+            param_types: vec![],
+            result_ty: None,
+            body: Box::new(AetherExpr::Lit(CoreLit::Int(value), span)),
+            span,
+        };
+        let def = AetherDef::from_core(CoreDef::new(
+            f,
+            CoreExpr::Lit(CoreLit::Int(0), span),
+            false,
+            span,
+        ));
+        let def = AetherDef { expr, ..def };
+        let program = AetherProgram::new(
+            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+            vec![def],
+            Vec::new(),
+        );
+        let lowered = super::lower_aether_program(&program);
+        let consts: Vec<_> = lowered
+            .functions
+            .iter()
+            .flat_map(|func| func.blocks.iter())
+            .flat_map(|block| block.instrs.iter())
+            .filter_map(|instr| match instr {
+                crate::lir::LirInstr::Const { value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            consts.contains(&crate::lir::LirConst::Tagged(crate::lir::nanbox_tag_int(value))),
+            "{consts:?}"
+        );
+    }
+
+    /// KI-039: a literal outside 63 bits is a `BigInt`, which native code
+    /// will box; until then it is truncated, as before.
+    #[test]
+    fn a_literal_outside_63_bits_is_a_big_int_ki039() {
+        use crate::aether::{AetherDef, AetherProgram};
+        let span = Span::default();
+        let [f, x] = [1, 2].map(|id| mk_binder(id, Identifier::new(id)));
+        let value = 1i64 << 62;
+        let expr = AetherExpr::Lam {
+            params: vec![x],
+            param_types: vec![],
+            result_ty: None,
+            body: Box::new(AetherExpr::Lit(CoreLit::Int(value), span)),
+            span,
+        };
+        let def = AetherDef::from_core(CoreDef::new(
+            f,
+            CoreExpr::Lit(CoreLit::Int(0), span),
+            false,
+            span,
+        ));
+        let def = AetherDef { expr, ..def };
+        let program = AetherProgram::new(
+            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+            vec![def],
+            Vec::new(),
+        );
+        let lowered = super::lower_aether_program(&program);
+        let consts: Vec<_> = lowered
+            .functions
+            .iter()
+            .flat_map(|func| func.blocks.iter())
+            .flat_map(|block| block.instrs.iter())
+            .filter_map(|instr| match instr {
+                crate::lir::LirInstr::Const { value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(consts.contains(&crate::lir::LirConst::BigInt(value)), "{consts:?}");
     }
 
     /// `case xs of [h | t] -> drop_spec xs { unique -> free_shell xs in h,
@@ -6364,6 +6571,62 @@ mod tests {
             resume.id
         ));
         assert!(resumes_only_as_last_act(&AetherExpr::bound_var(v, Span::default()), resume.id));
+    }
+
+    /// A clause runs in place only if each path ends in one call of `resume`
+    /// with the handle's arity, and `resume` appears nowhere else: not in a
+    /// branch that never resumes, not in a `let` before the call, not in its
+    /// arguments (KI-243).
+    #[test]
+    fn a_clause_runs_in_place_only_if_it_resumes_once_as_its_last_act_ki243() {
+        use crate::aether::tail_resumptive::resumes_once_as_last_act;
+        let [resume, v, x] = [1, 2, 3].map(|id| mk_binder(id, Identifier::new(id)));
+        let span = Span::default();
+        let call = |args: Vec<AetherExpr>| AetherExpr::App {
+            func: Box::new(AetherExpr::bound_var(resume, span)),
+            args,
+            span,
+        };
+        assert!(resumes_once_as_last_act(&resume_call(resume, v), resume.id, 1));
+        assert!(!resumes_once_as_last_act(&resume_call(resume, v), resume.id, 2));
+        assert!(!resumes_once_as_last_act(&AetherExpr::bound_var(v, span), resume.id, 1));
+        assert!(!resumes_once_as_last_act(
+            &call(vec![AetherExpr::bound_var(resume, span)]),
+            resume.id,
+            1
+        ));
+        let resumed_before = AetherExpr::Let {
+            var: x,
+            rhs: Box::new(resume_call(resume, v)),
+            body: Box::new(resume_call(resume, x)),
+            span,
+        };
+        assert!(!resumes_once_as_last_act(&resumed_before, resume.id, 1));
+        assert!(resumes_only_as_last_act(&AetherExpr::bound_var(v, span), resume.id));
+    }
+
+    /// A clause that performs its handle's own effect isn't tail-resumptive,
+    /// even when it ends with its resume; one that performs another is
+    /// (KI-233).
+    #[test]
+    fn a_clause_that_performs_its_handles_effect_is_not_tail_resumptive_ki233() {
+        use crate::aether::tail_resumptive::performs_effect;
+        let [resume, v] = [1, 2].map(|id| mk_binder(id, Identifier::new(id)));
+        let perform = |effect: u32| AetherExpr::Perform {
+            effect: Identifier::new(effect),
+            operation: Identifier::new(901),
+            args: Vec::new(),
+            owned_after: Vec::new(),
+            span: Span::default(),
+        };
+        let forwards = AetherExpr::App {
+            func: Box::new(AetherExpr::bound_var(resume, Span::default())),
+            args: vec![perform(900)],
+            span: Span::default(),
+        };
+        assert!(performs_effect(&forwards, Identifier::new(900)));
+        assert!(!performs_effect(&forwards, Identifier::new(950)));
+        assert!(!performs_effect(&resume_call(resume, v), Identifier::new(900)));
     }
 
     /// `main` puts `inc` in a tuple twice. Both uses share the block's one
@@ -6641,6 +6904,7 @@ mod tests {
             next_var: 4,
             capture_vars: Vec::new(),
             param_reps: vec![FluxRep::TaggedRep],
+            raw_ints: std::collections::HashSet::new(),
             result_rep: FluxRep::TaggedRep,
         };
         let mut program = LirProgram::new();

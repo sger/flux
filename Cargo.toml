@@ -83,6 +83,12 @@ debug = 1
 debug-assertions = false
 overflow-checks = false
 
+# Release code with line tables, so a profiler such as samply can name the
+# VM's Rust functions in a profile of the code that `--release` times.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+
 [[bench]]
 name = "lexer_bench"
 harness = false
@@ -182,6 +188,82 @@ path = "benchmarks/rust/sfib.rs"
 [[bin]]
 name = "tak_rust"
 path = "benchmarks/rust/tak.rs"
+
+[[bin]]
+name = "countdown_rust"
+path = "benchmarks/rust/countdown.rs"
+
+[[bin]]
+name = "counter_rust"
+path = "benchmarks/rust/counter.rs"
+
+[[bin]]
+name = "iterator_rust"
+path = "benchmarks/rust/iterator.rs"
+
+[[bin]]
+name = "generator_rust"
+path = "benchmarks/rust/generator.rs"
+
+[[bin]]
+name = "triples_rust"
+path = "benchmarks/rust/triples.rs"
+
+[[bin]]
+name = "tree_explore_rust"
+path = "benchmarks/rust/tree_explore.rs"
+
+[[bin]]
+name = "parsing_dollars_rust"
+path = "benchmarks/rust/parsing_dollars.rs"
+
+[[bin]]
+name = "product_early_rust"
+path = "benchmarks/rust/product_early.rs"
+
+[[bin]]
+name = "resume_nontail_rust"
+path = "benchmarks/rust/resume_nontail.rs"
+
+[[bin]]
+name = "handler_sieve_rust"
+path = "benchmarks/rust/handler_sieve.rs"
+
+[[bin]]
+name = "mstate_rust"
+path = "benchmarks/rust/mstate.rs"
+
+[[bin]]
+name = "rec_ack_rust"
+path = "benchmarks/rust/rec_ack.rs"
+
+[[bin]]
+name = "rec_fib_rust"
+path = "benchmarks/rust/rec_fib.rs"
+
+[[bin]]
+name = "rec_tak_rust"
+path = "benchmarks/rust/rec_tak.rs"
+
+[[bin]]
+name = "rec_motzkin_rust"
+path = "benchmarks/rust/rec_motzkin.rs"
+
+[[bin]]
+name = "rec_sudan_rust"
+path = "benchmarks/rust/rec_sudan.rs"
+
+[[bin]]
+name = "rec_evenodd_rust"
+path = "benchmarks/rust/rec_evenodd.rs"
+
+[[bin]]
+name = "nqueens_choice_rust"
+path = "benchmarks/rust/nqueens_choice.rs"
+
+[[bin]]
+name = "fibonacci_recursive_rust"
+path = "benchmarks/rust/fibonacci_recursive.rs"
 
 # The child the `Flow.Process` fixture spawns. A program of our own rather
 # than a system command: Windows ships nothing that passes an argument vector

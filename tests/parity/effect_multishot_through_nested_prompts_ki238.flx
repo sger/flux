@@ -1,0 +1,37 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-238. A choice performed inside another handler's body, resumed
+//      twice at each choice, in the shape of GHC's cont_nondet_handler.hs.
+//      The inner Tell clause works after resume, so each of the four paths
+//      adds its tell: [110, 120, 230, 240]. Natively the choices were served
+//      inline at the Tell prompt, which crashed.
+// parity-expected-stdout-begin
+// [110, 120, 230, 240]
+// parity-expected-stdout-end
+
+effect Choose {
+    choose : () -> Bool
+}
+
+effect Tell {
+    tell : (Int) -> ()
+}
+
+fn prog() -> Int with Choose, Tell {
+    let a = perform Choose.choose()
+    perform Tell.tell(if a { 1 } else { 2 })
+    let b = perform Choose.choose()
+    if a { if b { 10 } else { 20 } } else { if b { 30 } else { 40 } }
+}
+
+fn told() -> Int with Choose {
+    prog() handle Tell { tell(resume, x) -> resume(()) + x * 100 }
+}
+
+fn one() -> List<Int> with Choose {
+    [told()]
+}
+
+fn main() with IO {
+    print(one() handle Choose { choose(resume) -> concat([resume(true), resume(false)]) })
+}

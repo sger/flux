@@ -1,0 +1,32 @@
+// parity: vm, llvm
+// expect: success
+// bug: OCaml sandmark's rec_eff_fib and its direct-style twin at 15, where
+//      both give 610: a handler that nothing performs to is installed around
+//      each recursive call.
+// parity-expected-stdout-begin
+// 610
+// 610
+// parity-expected-stdout-end
+
+effect E {
+    e : () -> Int
+}
+
+fn fib(n: Int) -> Int {
+    if n < 2 {
+        n
+    } else {
+        let a = fib(n - 1) handle E { e(resume) -> 0 }
+        let b = fib(n - 2) handle E { e(resume) -> 0 }
+        a + b
+    }
+}
+
+fn direct_fib(n: Int) -> Int {
+    if n < 2 { n } else { direct_fib(n - 1) + direct_fib(n - 2) }
+}
+
+fn main() with IO {
+    print(fib(15))
+    print(direct_fib(15))
+}

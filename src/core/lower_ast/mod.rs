@@ -115,6 +115,7 @@ pub fn lower_program_ast_with_class_env(
         effect_op_sigs,
         class_env,
         None,
+        None,
     )
     .0
 }
@@ -126,6 +127,7 @@ pub fn lower_program_ast_with_class_env(
 /// no dictionaries are passed at all. Dictionary parameters, arguments and
 /// method calls come from it alone (0.0.8 plan, step 1e), and a site it gives
 /// no usable answer for is one of the returned internal errors.
+#[allow(clippy::too_many_arguments)]
 pub fn lower_program_ast_with_evidence(
     program: &Program,
     hm_expr_types: &HashMap<ExprId, InferType>,
@@ -134,9 +136,11 @@ pub fn lower_program_ast_with_evidence(
     effect_op_sigs: Option<&EffectOpSigs>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
     evidence: Option<&crate::types::evidence::EvidenceMap>,
+    member_schemes: Option<ModuleMemberSchemes<'_>>,
 ) -> (CoreProgram, Vec<crate::diagnostics::Diagnostic>) {
     let mut lowerer =
         AstLowerer::new(hm_expr_types, interner, type_env, effect_op_sigs, class_env, evidence);
+    lowerer.member_schemes = member_schemes;
     lowerer.collect_ctor_field_names(program);
     lowerer.collect_local_function_names(program);
     lowerer.collect_specializations(program);
@@ -200,6 +204,14 @@ fn with_dict_params(
     (dict_params, param_types)
 }
 
+/// The schemes type inference recorded for each module member while the
+/// module's scope was open: `(module, name)` to scheme, public and private.
+#[derive(Clone, Copy)]
+pub struct ModuleMemberSchemes<'a> {
+    pub public: &'a HashMap<(Identifier, Identifier), crate::types::scheme::Scheme>,
+    pub private: &'a HashMap<(Identifier, Identifier), crate::types::scheme::Scheme>,
+}
+
 /// Call-site instantiations seen for one name.
 enum Seen {
     One(InferType),
@@ -246,21 +258,36 @@ impl<'ast> crate::ast::visit::Visitor<'ast> for CallSiteInstantiations<'_> {
 
     fn visit_expr(&mut self, expr: &'ast crate::syntax::expression::Expression) {
         use crate::syntax::expression::Expression;
-        if let Expression::Call { function, .. } = expr
+        if let Expression::Call { function, arguments, .. } = expr
             && let Expression::Identifier { name, .. } = function.as_ref()
             && self.user_fns.contains(name)
-            && Some(*name) != self.enclosing
-            && let Some(callee_ty) = self.hm_expr_types.get(&function.expr_id())
         {
-            match self.seen.get(name) {
-                None => {
-                    self.seen.insert(*name, Seen::One(callee_ty.clone()));
+            if Some(*name) != self.enclosing
+                && let Some(callee_ty) = self.hm_expr_types.get(&function.expr_id())
+            {
+                match self.seen.get(name) {
+                    None => {
+                        self.seen.insert(*name, Seen::One(callee_ty.clone()));
+                    }
+                    Some(Seen::One(first)) if first != callee_ty => {
+                        self.seen.insert(*name, Seen::Conflicting);
+                    }
+                    _ => {}
                 }
-                Some(Seen::One(first)) if first != callee_ty => {
-                    self.seen.insert(*name, Seen::Conflicting);
-                }
-                _ => {}
             }
+            // The callee is a call, not a value: only the arguments are walked.
+            for argument in arguments {
+                self.visit_expr(argument);
+            }
+            return;
+        }
+        // @KI-216: a function named anywhere but as a callee is a value, and a
+        // value can be called at any type, so its call sites don't decide its
+        // parameters' reps.
+        if let Expression::Identifier { name, .. } = expr
+            && self.user_fns.contains(name)
+        {
+            self.seen.insert(*name, Seen::Conflicting);
         }
         if let Expression::Identifier { name, .. } = expr
             && let Some(enclosing) = self.enclosing
@@ -317,6 +344,8 @@ pub(super) struct AstLowerer<'a> {
     pub(super) next_body_constrained: Option<Identifier>,
     pub(super) current_function_name: Option<Identifier>,
     current_module_name: Option<Identifier>,
+    /// Each module member's own scheme, when the caller has them (KI-217).
+    member_schemes: Option<ModuleMemberSchemes<'a>>,
     /// Proposal 0152: variant name → declared field names in declaration
     /// order. Used to desugar named-field constructor expressions, spread
     /// expressions, and named-field patterns into positional form.
@@ -383,6 +412,7 @@ impl<'a> AstLowerer<'a> {
             next_body_constrained: None,
             current_function_name: None,
             current_module_name: None,
+            member_schemes: None,
             ctor_field_names: std::collections::HashMap::new(),
             adt_variants: std::collections::HashMap::new(),
             ctor_field_types: std::collections::HashMap::new(),
@@ -703,21 +733,46 @@ impl<'a> AstLowerer<'a> {
 
     /// Look up a function's parameter types from the TypeEnv and create
     /// typed binders. Falls back to untyped binders if TypeEnv is unavailable.
+    /// The scheme of the function named `fn_name` that is being lowered.
+    ///
+    /// @KI-217: a module function's scheme is the one inference recorded for
+    /// it as a member of its module. The final type environment's binding of
+    /// the bare name is whatever was bound last under that name, an exposed,
+    /// prelude or top-level function's, so it is never used inside a module;
+    /// without member schemes the function's parameters stay untyped.
+    fn function_scheme(
+        &self,
+        fn_name: crate::syntax::Identifier,
+    ) -> Option<&'a crate::types::scheme::Scheme> {
+        match self.current_module_name {
+            Some(module) => self.member_schemes.and_then(|members| {
+                members
+                    .public
+                    .get(&(module, fn_name))
+                    .or_else(|| members.private.get(&(module, fn_name)))
+            }),
+            None => self.type_env.and_then(|env| env.lookup(fn_name)),
+        }
+    }
+
     fn bind_fn_params(
         &mut self,
         fn_name: crate::syntax::Identifier,
         parameters: &[crate::syntax::Identifier],
     ) -> Vec<CoreBinder> {
         // Try to get parameter types from the function's HM scheme.
-        if let Some(scheme) = self.type_env.and_then(|env| env.lookup(fn_name)) {
+        if let Some(scheme) = self.function_scheme(fn_name) {
             let param_types = scheme.infer_type.param_types();
             if param_types.len() == parameters.len() && !param_types.is_empty() {
-                let param_types: Vec<InferType> = match self.active_subst.as_ref() {
-                    Some(subst) => {
-                        param_types.iter().map(|ty| ty.apply_type_subst(subst)).collect()
-                    }
-                    None => param_types.to_vec(),
-                };
+                let param_types: std::borrow::Cow<'_, [InferType]> =
+                    match self.active_subst.as_ref() {
+                        Some(subst) => param_types
+                            .iter()
+                            .map(|ty| ty.apply_type_subst(subst))
+                            .collect::<Vec<_>>()
+                            .into(),
+                        None => param_types.into(),
+                    };
                 return parameters
                     .iter()
                     .zip(param_types.iter())
@@ -778,7 +833,7 @@ impl<'a> AstLowerer<'a> {
         fn_name: crate::syntax::Identifier,
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
         self.lambda_signature_from_infer_type(
-            self.type_env.and_then(|env| env.lookup(fn_name)).map(|scheme| &scheme.infer_type),
+            self.function_scheme(fn_name).map(|scheme| &scheme.infer_type),
         )
     }
 
@@ -786,8 +841,7 @@ impl<'a> AstLowerer<'a> {
         &self,
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
-        self.type_env
-            .and_then(|env| env.lookup(fn_name))
+        self.function_scheme(fn_name)
             .and_then(|scheme| super::CoreType::try_from_infer(&scheme.infer_type))
     }
 
@@ -1505,6 +1559,34 @@ mod tests {
         (program, types, interner)
     }
 
+    fn parse_and_infer_full(
+        src: &str,
+    ) -> (crate::syntax::program::Program, crate::ast::type_infer::InferProgramResult, Interner)
+    {
+        let mut parser = Parser::new(Lexer::new(src));
+        let program = parser.parse_program();
+        let mut interner = parser.take_interner();
+        let flow_sym = interner.intern("Flow");
+        let hm = infer_program(
+            &program,
+            &interner,
+            InferProgramConfig {
+                file_path: None,
+                preloaded_base_schemes: HashMap::new(),
+                preloaded_module_member_schemes: HashMap::new(),
+                task_module_bindings: std::collections::HashSet::new(),
+                task_spawn_exposed: false,
+                known_flow_names: std::collections::HashSet::new(),
+                flow_module_symbol: flow_sym,
+                preloaded_effect_op_signatures: HashMap::new(),
+                effect_row_aliases: HashMap::new(),
+                class_env: None,
+                preloaded_adt_data: Vec::new(),
+            },
+        );
+        (program, hm, interner)
+    }
+
     fn collect_primops(
         program: &crate::syntax::program::Program,
         types: &HashMap<ExprId, InferType>,
@@ -1675,6 +1757,90 @@ fn main() {
             refs.into_iter().filter(|var| interner.try_resolve(var.name) == Some("x")).collect();
         let last = x_refs.last().unwrap();
         assert!(last.binder.is_some(), "expected lexical x reference to be resolved");
+    }
+
+    /// KI-216: `twice` is called directly at Int but also passed as a value,
+    /// so Strings reach it too. Specialising it to its one direct call gave
+    /// its parameter `IntRep`, and Aether then stored a String twice without
+    /// counting it again.
+    #[test]
+    fn a_function_also_used_as_a_value_is_not_specialised_ki216() {
+        let src = r#"
+fn apply(f, v) { f(v) }
+fn twice(x) { (x, x) }
+fn main() {
+    let a = twice(1)
+    apply(twice, "s")
+}
+"#;
+        let mut parser = Parser::new(Lexer::new(src));
+        let prog = parser.parse_program();
+        let mut interner = parser.take_interner();
+        let flow_sym = interner.intern("Flow");
+        let hm = infer_program(
+            &prog,
+            &interner,
+            InferProgramConfig {
+                file_path: None,
+                preloaded_base_schemes: HashMap::new(),
+                preloaded_module_member_schemes: HashMap::new(),
+                task_module_bindings: std::collections::HashSet::new(),
+                task_spawn_exposed: false,
+                known_flow_names: std::collections::HashSet::new(),
+                flow_module_symbol: flow_sym,
+                preloaded_effect_op_signatures: HashMap::new(),
+                effect_row_aliases: HashMap::new(),
+                class_env: None,
+                preloaded_adt_data: Vec::new(),
+            },
+        );
+        let twice = interner.intern("twice");
+        // With the type environment, as the compiler lowers: the parameter
+        // reps come from each function's scheme under its specialisation.
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let def = core.defs.iter().find(|def| def.name == twice).expect("twice");
+        let CoreExpr::Lam { params, .. } = &def.expr else {
+            panic!("twice is not a lambda: {:?}", def.expr);
+        };
+        assert_ne!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+    }
+
+    /// KI-217: a module function's parameters came from a bare-name lookup
+    /// in the final type environment, which returns the last binding of that
+    /// name, here the top-level `size(x: Int)`. `M.size` takes Strings.
+    #[test]
+    fn a_module_function_takes_its_own_scheme_not_a_same_named_one_ki217() {
+        let src = r#"
+module M {
+    public fn size(x) { (x, x) }
+}
+fn size(n: Int) -> Int { n }
+fn main() {
+    M.size("s")
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let size = interner.intern("size");
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let pair = core
+            .defs
+            .iter()
+            .filter(|def| def.name == size)
+            .find_map(|def| match &def.expr {
+                CoreExpr::Lam { params, body, .. }
+                    if matches!(
+                        body.as_ref(),
+                        CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, .. }
+                    ) =>
+                {
+                    Some(params[0])
+                }
+                _ => None,
+            })
+            .expect("M.size");
+        assert_ne!(pair.rep, crate::core::FluxRep::IntRep, "{pair:?}");
     }
 
     #[test]
