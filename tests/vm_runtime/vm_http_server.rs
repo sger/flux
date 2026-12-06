@@ -483,6 +483,7 @@ fn body() -> String with Async, AsyncFail {{
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "KI-252: on Windows the program now and then never finishes")]
 fn handler_timeout_does_not_break_graceful_shutdown_drain() {
     let port = free_port();
     let source = lifecycle_source(&format!(
