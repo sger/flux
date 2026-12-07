@@ -159,7 +159,7 @@ mov  x19, x0
 bl   _flux_is_yielding             ; out of line, reads TLS (KI-259)
 cbz  w0, normal
 mov  w0, #0x20                     ; a 32-byte frame closure
-bl   _flux_gc_alloc_header         ; take_block, then memset (KI-254)
+bl   _flux_gc_alloc_header         ; take_block, then memset (KI-254, since fixed)
 ...
 str  x19, [x0, #0x18]              ; captures the head
 bl   _flux_dup
@@ -305,34 +305,6 @@ pointer to the helpers it calls. If that leaves a large share, compiled
 code could pass the context, as Koka does, starting with the perform and
 install paths (proposal 0207's S2 lists one context read per perform).
 Linux and Windows aren't measured.
-
-### KI-254 — Natively, every runtime allocation zeroes its block, even when the caller writes every word next
-
-**Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
-
-Every block the runtime allocates goes through `flux_gc_alloc_header`,
-then `take_block`, then `init_block`, which clears the payload with
-`memset` (`runtime/c/rc.c:567`). Most callers then write every word: a
-Float box its value, an install its evidence node, a yield its frame
-closure's entry and captures. Compiled code already avoids this:
-`flux_bump_alloc_filled` (`src/llvm/codegen/prelude.rs`) allocates inline
-from the bump pointer without zeroing, for blocks the caller fills.
-
-Sampled natively, `memset` and `bzero` take 11% of parsing_dollars and
-qsort, 11% of product_early, 10% of rec_fib, 9% of nbody, 6% of generator
-and 5% of resume_nontail. With `flux_gc_alloc_header`, `take_block` and
-the `memmove` of array copies, the allocation path takes from 19%
-(resume_nontail) to 41% (nbody, whose blocks are Float boxes) of those
-programs' samples.
-
-```sh
-cargo xtask bench rec_fib --full --no-vm --no-readme
-./target/bench/rec_fib_flux 40 & sample $! 3
-```
-
-A fix would add a filled allocation entry to the runtime, with no `memset`
-and an inline bump path, for the callers that write every word. The debug
-heap's poisoning would still catch a word a caller forgets.
 
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
@@ -4280,6 +4252,55 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-254 — Natively, every runtime allocation zeroed its block, even when the caller wrote every word next — FIXED 2026-12-07
+
+**Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+Every block the runtime allocates goes through `flux_gc_alloc_header`,
+then `take_block`, then `init_block`, which clears the payload with
+`memset` (`runtime/c/rc.c:567`). Most callers then write every word: a
+Float box its value, an install its evidence node, a yield its frame
+closure's entry and captures. Compiled code already avoids this:
+`flux_bump_alloc_filled` (`src/llvm/codegen/prelude.rs`) allocates inline
+from the bump pointer without zeroing, for blocks the caller fills.
+
+Sampled natively, `memset` and `bzero` take 11% of parsing_dollars and
+qsort, 11% of product_early, 10% of rec_fib, 9% of nbody, 6% of generator
+and 5% of resume_nontail. With `flux_gc_alloc_header`, `take_block` and
+the `memmove` of array copies, the allocation path takes from 19%
+(resume_nontail) to 41% (nbody, whose blocks are Float boxes) of those
+programs' samples.
+
+```sh
+cargo xtask bench rec_fib --full --no-vm --no-readme
+./target/bench/rec_fib_flux 40 & sample $! 3
+```
+
+A fix would add a filled allocation entry to the runtime, with no `memset`
+and an inline bump path, for the callers that write every word. The debug
+heap's poisoning would still catch a word a caller forgets.
+
+**Fixed 2026-12-07.** `flux_gc_alloc_filled` (`runtime/c/rc.c`) takes a
+block without the `memset`; under the debug heap it fills the block with
+`FLUX_POISON`, as `flux_bump_alloc_slow_filled` does, and the two share one
+helper. The runtime's callers that write every word use it: Float boxes
+(`flux_box_float`), Some, Left and Right, the cons cells of an array's
+list, `flux_io_make_adt` when it is given fields (`runtime/c/flux_rt.c`),
+evidence entries, state cells, and the in-place re-entry, composed resume
+and prompt re-entry closures (`runtime/c/effects.c`). Compiled code's
+`flux_make_closure` (`src/llvm/codegen/closure.rs`), which builds every
+yield's frame closure, uses it too and stores `_pad`, the one word it left
+to the zeroing. Arrays, strings and tuples still zero: an array's capacity
+past its length, a string's tail bytes and a tuple's first four bytes are
+never written. The inline bump path the entry above suggests isn't done.
+With `-O`, against the same programs built before the fix, at their full
+sizes: nbody retires 11.2% fewer instructions, rec_fib 10.1%, product_early
+12.1%, resume_nontail 7.0%, generator 5.9% and qsort 3.0%; parsing_dollars,
+whose Read clause runs in place since its rewrite, is unchanged. `memset`
+and `bzero` no longer show in the samples of nbody, rec_fib and
+product_early, and the allocation path's share falls from 46% to 31%, 33%
+to 18% and 27% to 16%. The examples pass on `vm`, `llvm` and `llvm_heap`.
 
 ### KI-253 — Natively, `flux_drop` saved six register pairs before it tested for an immediate, so a drop that did nothing cost about 17 instructions — FIXED 2026-12-06
 
