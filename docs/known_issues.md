@@ -109,7 +109,7 @@ the handle with a value, which KI-258's final yield would give.
 
 In a program with yield sites, a call that may yield is followed by a call
 to `flux_is_yielding`, which reads the thread's context (on macOS through
-`_tlv_get_addr`, KI-255), then a branch. A perform already does without
+`_tlv_get_addr` until KI-255's fix), then a branch. A perform already does without
 it: `flux_perform` gives back `FLUX_YIELD_SENTINEL` exactly when it
 yields, so `emit_yield_check_after_call` compares the result with the
 sentinel (`sentinel_result`, `src/lir/emit_llvm.rs:3198-3269`), as the
@@ -275,36 +275,6 @@ Two fixes, the first smaller: give an Int call result the parameter's
 takes and returns raw i64 for direct calls, with a tagged wrapper for
 closure and indirect calls (GHC's worker/wrapper). The second needs a
 proposal, which has to settle how a BigInt reaches the worker.
-
-### KI-255 — Natively on macOS, every runtime entry reads thread-local state through `_tlv_get_addr`, several times per perform or install
-
-**Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
-
-On ELF, `flux_heap` is declared `initial-exec`, so a read is an offset from
-the thread pointer. Mach-O has no such model: every read of
-`flux_thread_ctx` or `flux_heap` is a call to the thread-local thunk,
-`_tlv_get_addr`, and each runtime entry reads them again for itself. A
-tail-resumptive perform reads them about three times (in `flux_perform`,
-`perform_in_place` and `flux_in_place_set_state`), and a handler install
-six or seven times.
-
-Sampled natively on macOS, `_tlv_get_addr` takes 26% of rec_fib, 10.5% of
-countdown, 8% of nbody, 6% of parsing_dollars, 5% of product_early and
-generator, and 3% to 4% of handler_sieve, resume_nontail and rbtree. Koka
-reads no thread-local state on these paths: every generated function takes
-the context as an argument, `kk_context_t* _ctx`
-(`kklib/include/kklib.h` at Koka v3.2.9).
-
-```sh
-cargo xtask bench rec_fib --full --no-vm --no-readme
-./target/bench/rec_fib_flux 40 & sample $! 3
-```
-
-A fix would first read the context once per runtime entry and pass the
-pointer to the helpers it calls. If that leaves a large share, compiled
-code could pass the context, as Koka does, starting with the perform and
-install paths (proposal 0207's S2 lists one context read per perform).
-Linux and Windows aren't measured.
 
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
@@ -4252,6 +4222,63 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-255 — Natively on macOS, every runtime entry read thread-local state through `_tlv_get_addr`, several times per perform or install — FIXED 2026-12-07
+
+**Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+On ELF, `flux_heap` is declared `initial-exec`, so a read is an offset from
+the thread pointer. Mach-O has no such model: every read of
+`flux_thread_ctx` or `flux_heap` is a call to the thread-local thunk,
+`_tlv_get_addr`, and each runtime entry reads them again for itself. A
+tail-resumptive perform reads them about three times (in `flux_perform`,
+`perform_in_place` and `flux_in_place_set_state`), and a handler install
+six or seven times.
+
+Sampled natively on macOS, `_tlv_get_addr` takes 26% of rec_fib, 10.5% of
+countdown, 8% of nbody, 6% of parsing_dollars, 5% of product_early and
+generator, and 3% to 4% of handler_sieve, resume_nontail and rbtree. Koka
+reads no thread-local state on these paths: every generated function takes
+the context as an argument, `kk_context_t* _ctx`
+(`kklib/include/kklib.h` at Koka v3.2.9).
+
+```sh
+cargo xtask bench rec_fib --full --no-vm --no-readme
+./target/bench/rec_fib_flux 40 & sample $! 3
+```
+
+A fix would first read the context once per runtime entry and pass the
+pointer to the helpers it calls. If that leaves a large share, compiled
+code could pass the context, as Koka does, starting with the perform and
+install paths (proposal 0207's S2 lists one context read per perform).
+Linux and Windows aren't measured.
+
+**Fixed 2026-12-07.** The entry's premise was half right: clang already
+read each thread-local once per function, so every effects entry made one
+`_tlv_get_addr` call. The cost was the number of entries an operation runs
+through, about one per perform and eight to ten per handler install with
+its allocations and frees, each paying the thunk. On macOS arm64 the thread
+that starts the runtime now finds its heap and its effect context without
+it, by comparing `TPIDRRO_EL0` with a plain global, as compiled code's
+inline shell free already found the heap (0189, P1-3): `owner_heap` reads
+`flux_heap_owner` (`runtime/c/rc.c`), and `ctx_here` reads a new
+`flux_ctx_owner`, set by `flux_effects_init` from `flux_rt_init`
+(`runtime/c/effects.c`). Every other thread, a task worker or the timer,
+reads its thread-local as before, and Linux and Windows are unchanged.
+`ctx_here` is out of line and declared `const`, so clang computes it once
+per function; inlined, each use kept its own test and call, and generator
+retired 8% more instructions. `flux_drop_free` finds the heap once and
+passes it to every block it frees, and `flux_gc_shutdown` now clears
+`flux_heap_owner`, which it used to leave naming the old heap. With `-O`,
+against the same programs built before the fix: `_tlv_get_addr` falls from
+11.1% of rec_fib's samples, 9.8% of countdown's and 7.3% of nbody's to
+none. Instructions: product_early 0.918×, nbody 0.920×, rec_fib 0.934×,
+generator 0.963×, parsing_dollars 0.964×, countdown, counter and
+resume_nontail 0.975×, handler_sieve 0.984×, rbtree 0.994×. Time: rec_fib
+−6.7%, product_early −5.6%, nbody −5%, countdown −2.4%. Code on a worker
+thread pays a call and a failed test before the thunk: an example that
+performs on two workers retires 1.7% more. The examples and the 44 task,
+async, channel, fiber and scope fixtures pass on `llvm` and `llvm_heap`.
 
 ### KI-254 — Natively, every runtime allocation zeroed its block, even when the caller wrote every word next — FIXED 2026-12-07
 
