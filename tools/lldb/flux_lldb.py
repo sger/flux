@@ -1093,7 +1093,7 @@ def _command_thread(debugger, args, result):
 # ── Handlers (0188 S7) ──────────────────────────────────────────────────
 #
 # The runtime keeps the active handlers in the thread's evidence,
-# `flux_thread_ctx.current_evv` (effects.c): its newest entry, six words, the
+# `flux_thread_ctx_tls.current_evv` (effects.c): its newest entry, six words, the
 # clause at +16, the parent entry at +24 and the state at +32.
 
 # The effects the compiler handles around `main`: internals, as in
@@ -1105,13 +1105,13 @@ SHOW_INTERNALS = [False]
 
 
 def _current_evidence(frame):
-    """`flux_thread_ctx.current_evv`, a thread-local, read in this frame's
+    """`flux_thread_ctx_tls.current_evv`, a thread-local, read in this frame's
     thread. The runtime is built with debug information, so the expression
     is a read lldb answers itself, running nothing in the program."""
     options = lldb.SBExpressionOptions()
     options.SetTryAllThreads(False)
     options.SetUnwindOnError(True)
-    value = frame.EvaluateExpression("flux_thread_ctx.current_evv", options)
+    value = frame.EvaluateExpression("flux_thread_ctx_tls.current_evv", options)
     if not value.IsValid() or not value.GetError().Success():
         return None
     return value.GetValueAsUnsigned()
@@ -1790,7 +1790,7 @@ MAX_STEPS = 256
 
 
 def _context_word(frame, field):
-    """A field of the thread's `flux_thread_ctx`, read in the first frame
+    """A field of the thread's `flux_thread_ctx_tls`, read in the first frame
     from `frame` down that can name it: a closure's entry wrapper has no
     debug information to read it in."""
     options = lldb.SBExpressionOptions()
@@ -1798,7 +1798,7 @@ def _context_word(frame, field):
     thread = frame.GetThread()
     for index in range(frame.GetFrameID(), min(thread.GetNumFrames(), frame.GetFrameID() + 16)):
         value = thread.GetFrameAtIndex(index).EvaluateExpression(
-            "flux_thread_ctx.%s" % field, options
+            "flux_thread_ctx_tls.%s" % field, options
         )
         if value.IsValid() and value.GetError().Success():
             return value.GetValueAsUnsigned()
