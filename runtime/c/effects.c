@@ -969,6 +969,26 @@ int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t ari
     return perform_in_place(entry, kind, htag, optag, arg_given, arity);
 }
 
+/* What a closure's pointer points at: its entry, then the arguments it still
+ * takes (src/llvm/codegen/closure.rs). */
+typedef struct {
+    int64_t (*fn_ptr)(int64_t, int64_t *, int32_t);
+    int32_t remaining_arity;
+} FluxClosureHead;
+
+/* @KI-247: an in-place clause is called on every perform, and nearly always
+ * with exactly the arguments it takes. flux_call_closure_c would then only
+ * branch to its entry, after the frame and arity dispatch its other paths
+ * need. Entries use the C convention, so the runtime calls the entry itself,
+ * as flux_call_closure's exact path does, and leaves any other case to it. */
+static inline int64_t call_clause(int64_t clause, int64_t *args, int32_t nargs) {
+    const FluxClosureHead *head = flux_untag_ptr(clause);
+    if (__builtin_expect(head->remaining_arity == nargs, 1)) {
+        return head->fn_ptr(clause, args, nargs);
+    }
+    return flux_call_closure_c(clause, args, nargs);
+}
+
 /* Kept out of flux_perform, so that a perform that yields doesn't pay for
  * this call's frame: its cleanups and argument arrays. */
 static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_t kind,
@@ -1001,16 +1021,16 @@ static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_
     int64_t result;
     if (state != 0 && argc <= 0) {
         int64_t args[2] = { resume, state };
-        result = flux_call_closure_c(clause, args, 2);
+        result = call_clause(clause, args, 2);
     } else if (state != 0) {
         int64_t args[3] = { resume, arg, state };
-        result = flux_call_closure_c(clause, args, 3);
+        result = call_clause(clause, args, 3);
     } else if (argc <= 0) {
         int64_t args[1] = { resume };
-        result = flux_call_closure_c(clause, args, 1);
+        result = call_clause(clause, args, 1);
     } else {
         int64_t args[2] = { resume, arg };
-        result = flux_call_closure_c(clause, args, 2);
+        result = call_clause(clause, args, 2);
     }
 #ifdef _WIN32
     flux_drop(arg);
