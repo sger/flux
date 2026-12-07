@@ -293,7 +293,8 @@ static int64_t *evv_next(const int64_t *entry) {
 /* An entry for the caller to fill. scan_fsize=0: rc.c's scanner releases the
  * handler, parent and state, and not the tagged ints beside them. */
 static int64_t *evv_entry_alloc(void) {
-    return (int64_t *)flux_gc_alloc_header(EVV_ENTRY_WORDS * sizeof(int64_t), 0,
+    /* @KI-254: both callers write every word. */
+    return (int64_t *)flux_gc_alloc_filled(EVV_ENTRY_WORDS * sizeof(int64_t), 0,
                                            FLUX_OBJ_EVIDENCE);
 }
 
@@ -303,7 +304,8 @@ static int64_t *evv_entry_alloc(void) {
  * still set when the inner handle returns. The cell takes the reference to
  * `value`. */
 static int64_t state_cell_new(int64_t value) {
-    int64_t *cell = (int64_t *)flux_gc_alloc_header(sizeof(int64_t), 1, FLUX_OBJ_CELL);
+    /* @KI-254: every word is written below. */
+    int64_t *cell = (int64_t *)flux_gc_alloc_filled(sizeof(int64_t), 1, FLUX_OBJ_CELL);
     cell[0] = value;
     return flux_tag_ptr(cell);
 }
@@ -870,7 +872,8 @@ static void in_place_wrap(int64_t marker, int64_t parent, int64_t cell, int64_t 
         inner = compose_into_closure(RESUME_FLAT, 0);
     }
     uint32_t size = 24 + (uint32_t)(5 * sizeof(int64_t));
-    void *mem = flux_gc_alloc_header(size, 3 /* inner, parent, cell */, FLUX_OBJ_CLOSURE);
+    /* @KI-254: every word is written below, _pad included. */
+    void *mem = flux_gc_alloc_filled(size, 3 /* inner, parent, cell */, FLUX_OBJ_CLOSURE);
     struct {
         void   *fn_ptr;
         int32_t remaining_arity;
@@ -1151,7 +1154,8 @@ static int64_t compose_into_closure(int mode, int takes_state) {
      * here. */
     uint32_t words = (uint32_t)count + 3;
     uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
-    void *mem = flux_gc_alloc_header(size, (uint32_t)count + 1, FLUX_OBJ_CLOSURE);
+    /* @KI-254: every word is written below, _pad included. */
+    void *mem = flux_gc_alloc_filled(size, (uint32_t)count + 1, FLUX_OBJ_CLOSURE);
     struct FluxClosureLayout {
         void   *fn_ptr;
         int32_t remaining_arity;
@@ -1336,7 +1340,8 @@ static int prompt_wrap(int64_t marker, int64_t saved_evv, int64_t own) {
 
     uint32_t words = (uint32_t)(REENTRY_FIXED + count + 1);
     uint32_t size = 24 + words * (uint32_t)sizeof(int64_t);
-    void *mem = flux_gc_alloc_header(size, (uint32_t)(REENTRY_FIXED + count), FLUX_OBJ_CLOSURE);
+    /* @KI-254: every word is written below, _pad included. */
+    void *mem = flux_gc_alloc_filled(size, (uint32_t)(REENTRY_FIXED + count), FLUX_OBJ_CLOSURE);
     struct {
         void   *fn_ptr;
         int32_t remaining_arity;

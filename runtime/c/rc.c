@@ -628,13 +628,14 @@ void *flux_bump_alloc_slow(uint32_t payload_size, uint8_t scan_fsize, uint8_t ob
 }
 
 /* For a caller that writes every payload word before anything reads the
- * block (`flux_bump_alloc_filled`), so zeroing it would be wasted. The debug
- * heap fills it with FLUX_POISON instead, so a word the caller forgot reads
- * as a stray Int and shows up as a heap-parity mismatch. */
-void *flux_bump_alloc_slow_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag) {
+ * block, so zeroing it would be wasted. The debug heap fills it with
+ * FLUX_POISON instead, so a word the caller forgot reads as a stray Int and
+ * shows up as a heap-parity mismatch. */
+static inline void *alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag,
+                                 const char *who) {
     size_t aligned = align_up((size_t)payload_size, FLUX_ALIGN);
     int from_chunk;
-    FluxHeader *hdr = take_block(payload_size, aligned, &from_chunk, "flux_bump_alloc_slow");
+    FluxHeader *hdr = take_block(payload_size, aligned, &from_chunk, who);
     void *payload = init_header(hdr, aligned, scan_fsize, obj_tag, from_chunk);
 #ifdef FLUX_DEBUG_HEAP
     uint64_t *words = (uint64_t *)payload;
@@ -643,6 +644,18 @@ void *flux_bump_alloc_slow_filled(uint32_t payload_size, uint8_t scan_fsize, uin
     }
 #endif
     return payload;
+}
+
+/* The slow path of compiled code's `flux_bump_alloc_filled`. */
+void *flux_bump_alloc_slow_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag) {
+    return alloc_filled(payload_size, scan_fsize, obj_tag, "flux_bump_alloc_slow");
+}
+
+/* @KI-254: for the runtime's own blocks and compiled code's closures, whose
+ * callers write every word. Through flux_gc_alloc_header each paid a memset
+ * call, since the size isn't a constant there. */
+void *flux_gc_alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag) {
+    return alloc_filled(payload_size, scan_fsize, obj_tag, "flux_gc_alloc");
 }
 
 void flux_gc_free(void *ptr) {

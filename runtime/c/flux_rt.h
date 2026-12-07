@@ -88,6 +88,9 @@ static inline uint8_t flux_obj_tag(void *ptr) {
 }
 
 void *flux_gc_alloc_header(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
+/* As flux_gc_alloc_header, but the payload isn't zeroed: the caller writes
+ * every word (rc.c). */
+void *flux_gc_alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
 
 /* ── Ints ───────────────────────────────────────────────────────────── */
 
@@ -175,7 +178,8 @@ static inline int64_t flux_make_empty_list(void) { return FLUX_EMPTY_LIST; }
 
 /* Float boxing — floats are heap-allocated { FluxHeader, double }. */
 static inline int64_t flux_box_float(double f) {
-    void *mem = flux_gc_alloc_header(sizeof(double), 0, FLUX_OBJ_FLOAT);
+    /* @KI-254: every word is written below. */
+    void *mem = flux_gc_alloc_filled(sizeof(double), 0, FLUX_OBJ_FLOAT);
     memcpy(mem, &f, sizeof(double));
     return flux_tag_ptr(mem);
 }
