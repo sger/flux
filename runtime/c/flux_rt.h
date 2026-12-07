@@ -1028,6 +1028,7 @@ int32_t flux_is_yielding(void);
 void   *flux_effect_context_capture(void);
 void    flux_effect_context_restore(void *snapshot);
 void    flux_effect_context_reset(void);
+void    flux_effects_init(void);
 void    flux_effect_context_release(void *snapshot);
 
 /* Proposal 0162 Phase 3 (partial): short-circuit detection for non-TR

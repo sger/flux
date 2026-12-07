@@ -457,6 +457,27 @@ static inline uint8_t size_class_of(size_t aligned) {
     return aligned <= FLUX_SMALL_MAX ? (uint8_t)(aligned / FLUX_ALIGN) : 0;
 }
 
+/* This thread's heap if it is the owner, else NULL.
+ * @KI-255: on macOS arm64 every read of flux_heap is a call to the
+ * thread-local thunk, and an allocation or a free made one or more. The
+ * owner is found the way the inline shell free finds it, by comparing
+ * TPIDRRO_EL0 with flux_heap_owner (see its comment): flux_heap_owner.thread
+ * is set exactly when flux_heap.owner is, and only on the owner. */
+static inline FluxHeap *owner_heap(void) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    /* Read by asm with no memory clobber, so a function that frees on
+     * several paths reads it once: it changes only in arena_init and
+     * flux_gc_shutdown, which don't free. */
+    uintptr_t thread, owner;
+    FluxHeap *heap;
+    __asm__("mrs %0, TPIDRRO_EL0" : "=r"(thread));
+    __asm__("ldp %0, %1, [%2]" : "=r"(owner), "=r"(heap) : "r"(&flux_heap_owner));
+    return thread == owner ? heap : NULL;
+#else
+    return flux_heap.owner ? &flux_heap : NULL;
+#endif
+}
+
 #ifndef FLUX_DEBUG_HEAP
 
 /* The owner's chunks, linked through their first word. */
@@ -467,18 +488,18 @@ static inline FluxHeader **free_link(FluxHeader *hdr) {
     return (FluxHeader **)((char *)hdr + FLUX_HEADER_SIZE);
 }
 
-static inline FluxHeader *free_list_pop(uint8_t size_class) {
-    FluxHeader *hdr = flux_heap.free[size_class];
+static inline FluxHeader *free_list_pop(FluxHeap *heap, uint8_t size_class) {
+    FluxHeader *hdr = heap->free[size_class];
     if (hdr) {
-        flux_heap.free[size_class] = *free_link(hdr);
+        heap->free[size_class] = *free_link(hdr);
     }
     return hdr;
 }
 
-static inline void free_list_push(FluxHeader *hdr) {
+static inline void free_list_push(FluxHeap *heap, FluxHeader *hdr) {
     uint8_t size_class = hdr->size_class & FLUX_CLASS_MASK;
-    *free_link(hdr) = flux_heap.free[size_class];
-    flux_heap.free[size_class] = hdr;
+    *free_link(hdr) = heap->free[size_class];
+    heap->free[size_class] = hdr;
 }
 
 static void remote_push(FluxHeader *hdr) {
@@ -491,20 +512,20 @@ static void remote_push(FluxHeader *hdr) {
 }
 
 /* Takes the whole stack at once, so with one taker there is no ABA. */
-static void remote_drain(void) {
+static void remote_drain(FluxHeap *heap) {
     if (!atomic_load_explicit(&remote_free, memory_order_relaxed)) return;
     FluxHeader *hdr = atomic_exchange_explicit(&remote_free, NULL, memory_order_acquire);
     while (hdr) {
         FluxHeader *next = *free_link(hdr);
-        free_list_push(hdr);
+        free_list_push(heap, hdr);
         hdr = next;
     }
 }
 
 /* A block of `total` bytes from the current chunk, or from a new one. */
-static FluxHeader *chunk_bump(size_t total) {
-    char *hp = flux_heap.hp;
-    if (total > (size_t)(flux_heap.limit - hp)) {
+static FluxHeader *chunk_bump(FluxHeap *heap, size_t total) {
+    char *hp = heap->hp;
+    if (total > (size_t)(heap->limit - hp)) {
         char *chunk = (char *)malloc(FLUX_CHUNK_SIZE);
         if (!chunk) {
             fprintf(stderr, "flux: out of memory (a %zu-byte heap chunk)\n",
@@ -514,9 +535,9 @@ static FluxHeader *chunk_bump(size_t total) {
         *(char **)chunk = chunks;
         chunks = chunk;
         hp = chunk + FLUX_ALIGN;
-        flux_heap.limit = chunk + FLUX_CHUNK_SIZE;
+        heap->limit = chunk + FLUX_CHUNK_SIZE;
     }
-    flux_heap.hp = hp + total;
+    heap->hp = hp + total;
     return (FluxHeader *)hp;
 }
 
@@ -534,19 +555,26 @@ static void arena_init(void) {
 #endif
 }
 
-static inline void flux_block_free(void *ptr) {
+/* `heap` is owner_heap(), found by the caller: one that frees many blocks
+ * finds it once. */
+static inline void heap_block_free(FluxHeap *heap, void *ptr) {
     FluxHeader *hdr = header_of(ptr);
 #ifdef FLUX_DEBUG_HEAP
+    (void)heap;
     debug_free(hdr);
 #else
     if (!(hdr->size_class & FLUX_FROM_CHUNK)) {
         free(hdr);
-    } else if (flux_heap.owner) {
-        free_list_push(hdr);
+    } else if (heap) {
+        free_list_push(heap, hdr);
     } else {
         remote_push(hdr);
     }
 #endif
+}
+
+static inline void flux_block_free(void *ptr) {
+    heap_block_free(owner_heap(), ptr);
 }
 
 /* ── Allocation ────────────────────────────────────────────────────── */
@@ -580,14 +608,15 @@ static FluxHeader *take_block(uint32_t payload_size, size_t aligned, int *from_c
     return debug_alloc(aligned);
 #else
     uint8_t size_class = size_class_of(aligned);
-    if (flux_heap.owner && size_class) {
-        FluxHeader *hdr = free_list_pop(size_class);
+    FluxHeap *heap = size_class ? owner_heap() : NULL;
+    if (heap) {
+        FluxHeader *hdr = free_list_pop(heap, size_class);
         if (!hdr) {
-            remote_drain();
-            hdr = free_list_pop(size_class);
+            remote_drain(heap);
+            hdr = free_list_pop(heap, size_class);
         }
         *from_chunk = 1;
-        return hdr ? hdr : chunk_bump(FLUX_HEADER_SIZE + aligned);
+        return hdr ? hdr : chunk_bump(heap, FLUX_HEADER_SIZE + aligned);
     }
     *from_chunk = 0;
     FluxHeader *hdr = (FluxHeader *)malloc(FLUX_HEADER_SIZE + aligned);
@@ -750,13 +779,13 @@ static inline void *flux_field_should_free(void *ptr, int field_idx);
 /* @KI-246: an entry's parent is the rest of the evidence list. It is
  * released in a loop, so a long list freed at once takes no stack per
  * entry. */
-static void flux_drop_evidence(void *ptr) {
+static void flux_drop_evidence(FluxHeap *heap, void *ptr) {
     while (ptr) {
         int64_t *entry = (int64_t *)ptr;
         flux_drop(entry[FLUX_EVV_HANDLER_OFF]);
         flux_drop(entry[FLUX_EVV_STATE_OFF]);
         void *parent = flux_field_should_free(entry, FLUX_EVV_PARENT_OFF);
-        flux_block_free(ptr);
+        heap_block_free(heap, ptr);
         ptr = parent;
     }
 }
@@ -820,7 +849,7 @@ static inline void *flux_field_should_free(void *ptr, int field_idx) {
  * This prevents stack overflow when freeing deep structures like long
  * lists (100K+ Cons cells).
  */
-static void flux_drop_free_recx(void *ptr) {
+static void flux_drop_free_recx(FluxHeap *heap, void *ptr) {
     void *parent = NULL;
     uint32_t scan_fsize;
     uint32_t i;
@@ -838,16 +867,16 @@ move_down:
          * but a scanner of its own, as in flux_drop. A resume closure holds
          * one, and freed as a leaf here it kept its handlers, states and
          * parent alive. */
-        flux_drop_evidence(ptr);
+        flux_drop_evidence(heap, ptr);
     }
     else if (scan_fsize == 0) {
         /* Leaf node: free directly. */
-        flux_block_free(ptr);
+        heap_block_free(heap, ptr);
     }
     else if (scan_fsize == 1) {
         /* Single child: free block and tail-call into child. */
         void *child = flux_field_should_free(fields, 0);
-        flux_block_free(ptr);
+        heap_block_free(heap, ptr);
         if (child) { ptr = child; goto move_down; }
     }
     else {
@@ -868,13 +897,13 @@ move_down:
                 }
                 else {
                     /* Last field: free block, continue with child. */
-                    flux_block_free(ptr);
+                    heap_block_free(heap, ptr);
                 }
                 ptr = child;
                 goto move_down;
             }
         } while (i < scan_fsize);
-        flux_block_free(ptr);
+        heap_block_free(heap, ptr);
     }
 
     /* Move up along the parent chain. */
@@ -894,12 +923,14 @@ move_down:
  * before the immediate test. It isn't marked cold: compiled for size, it
  * made a program whose drops mostly free, rbtree, retire 3% more. */
 static __attribute__((noinline)) void flux_drop_free(void *ptr, FluxHeader *hdr) {
+    /* @KI-255: found once for every block this drop frees. */
+    FluxHeap *heap = owner_heap();
     if (hdr->obj_tag == FLUX_OBJ_EVIDENCE) {
-        flux_drop_evidence(ptr);
+        flux_drop_evidence(heap, ptr);
     } else if (scan_count(ptr) > 0) {
-        flux_drop_free_recx(ptr);
+        flux_drop_free_recx(heap, ptr);
     } else {
-        flux_block_free(ptr);
+        heap_block_free(heap, ptr);
     }
 }
 
@@ -1075,6 +1106,10 @@ void flux_gc_shutdown(void) {
     }
 #endif
     memset(&flux_heap, 0, sizeof flux_heap);
+    /* @KI-255: the owner is found through flux_heap_owner too, so it must
+     * stop naming a heap that no longer owns anything. */
+    flux_heap_owner.thread = 0;
+    flux_heap_owner.heap = NULL;
 }
 
 void flux_gc_collect(void) {

@@ -175,6 +175,7 @@ void flux_rt_init(void) {
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     flux_gc_init(0);
+    flux_effects_init();
 }
 
 void flux_rt_shutdown(void) {

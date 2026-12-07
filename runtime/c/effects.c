@@ -84,7 +84,50 @@ typedef struct FluxEffectContext {
     int64_t  in_place_cell;
 } FluxEffectContext;
 
-static FLUX_TLS FluxEffectContext flux_thread_ctx;
+static FLUX_TLS FluxEffectContext flux_thread_ctx_tls;
+
+/* @KI-255: on macOS arm64 every read of a thread-local is a call to its
+ * thunk, and every runtime entry that touches the context made one: about
+ * one per perform and several per handler install. The thread that starts
+ * the runtime finds its context through this plain global, by comparing
+ * TPIDRRO_EL0, as the inline shell free finds the heap (rc.c's
+ * flux_heap_owner); every other thread reads its thread-local as before.
+ * Set once in flux_effects_init, before any other thread starts. */
+#if defined(__APPLE__) && defined(__aarch64__)
+static struct {
+    uintptr_t thread;
+    FluxEffectContext *ctx;
+} flux_ctx_owner;
+
+/* Out of line and declared const, so clang computes the context once per
+ * function, as it did the thunk's address: inlined, each use kept its own
+ * test and its own call for another thread, and clang read the
+ * thread-local on every path, since it may run the thunk early. The value
+ * can't change on a thread once flux_effects_init has run, before any
+ * effect code. It saves every register, as the thunk does, so a caller
+ * keeps none free for it. */
+static __attribute__((noinline, const, preserve_all)) FluxEffectContext *ctx_here(void) {
+    uintptr_t thread;
+    __asm__("mrs %0, TPIDRRO_EL0" : "=r"(thread));
+    if (__builtin_expect(thread == flux_ctx_owner.thread, 1)) return flux_ctx_owner.ctx;
+    return &flux_thread_ctx_tls;
+}
+#else
+static inline FluxEffectContext *ctx_here(void) {
+    return &flux_thread_ctx_tls;
+}
+#endif
+
+#define flux_thread_ctx (*ctx_here())
+
+void flux_effects_init(void) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    uintptr_t thread;
+    __asm__("mrs %0, TPIDRRO_EL0" : "=r"(thread));
+    flux_ctx_owner.ctx = &flux_thread_ctx_tls;
+    flux_ctx_owner.thread = thread;
+#endif
+}
 #ifdef FLUX_DEBUG
 static FLUX_TLS int flux_thread_ctx_capture_transferred;
 #endif
