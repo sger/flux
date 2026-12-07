@@ -821,6 +821,43 @@ static int64_t flux_resume_in_place_entry(int64_t closure_raw, int64_t *args_ptr
     return args_ptr[0];
 }
 
+/* @KI-247: an in-place perform copies and releases its state and argument,
+ * and its clause releases the state it replaces: four reference-count
+ * changes a perform, mostly on Ints, or on a block that stays alive. As
+ * compiled code's flux_dup_inline and flux_drop_inline do
+ * (src/llvm/codegen/prelude.rs), these skip an immediate and change a count
+ * one thread owns in place, and call the runtime only for a shared or sticky
+ * count, or a last reference. The count is the first word of the 8-byte
+ * header before the payload (rc.c); a block the debug heap has freed has
+ * count 0, so it still reaches the runtime's check. */
+#define PERFORM_RC_STICKY 0x40000000 /* rc.c's FLUX_RC_STICKY */
+
+static inline int32_t *perform_rc_word(int64_t val) {
+    return (int32_t *)((char *)flux_untag_ptr(val) - 8);
+}
+
+static inline void perform_dup(int64_t val) {
+    if (!flux_is_ptr(val)) return;
+    int32_t *word = perform_rc_word(val);
+    int32_t rc = __atomic_load_n(word, __ATOMIC_RELAXED);
+    if (rc > 0 && rc < PERFORM_RC_STICKY) {
+        __atomic_store_n(word, rc + 1, __ATOMIC_RELAXED);
+        return;
+    }
+    flux_dup(val);
+}
+
+static inline void perform_drop(int64_t val) {
+    if (!flux_is_ptr(val)) return;
+    int32_t *word = perform_rc_word(val);
+    int32_t rc = __atomic_load_n(word, __ATOMIC_RELAXED);
+    if (rc > 1 && rc < PERFORM_RC_STICKY) {
+        __atomic_store_n(word, rc - 1, __ATOMIC_RELAXED);
+        return;
+    }
+    flux_drop(val);
+}
+
 /* The cell of the clause running in place takes the reference to `state`.
  * @KI-247: a clause that runs in place writes its state with this where it
  * called `resume(v, s)`, and gives back `v` itself. The re-entry of a clause
@@ -832,9 +869,9 @@ void flux_in_place_set_state(int64_t state) {
         int64_t *slot = &((int64_t *)flux_untag_ptr(cell))[0];
         int64_t previous = *slot;
         *slot = state;
-        flux_drop(previous);
+        perform_drop(previous);
     } else {
-        flux_drop(state);
+        perform_drop(state);
     }
 }
 
@@ -948,7 +985,7 @@ static void in_place_wrap(int64_t marker, int64_t parent, int64_t cell, int64_t 
 #ifdef _WIN32
 #define FLUX_PERFORM_RELEASED
 #else
-static void flux_perform_release(int64_t *val) { flux_drop(*val); }
+static void flux_perform_release(int64_t *val) { perform_drop(*val); }
 #define FLUX_PERFORM_RELEASED __attribute__((cleanup(flux_perform_release)))
 #endif
 
@@ -962,7 +999,8 @@ int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t ari
     if (!entry) {
         flux_unhandled_effect("flux_perform", htag);
     }
-    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    /* The compiler writes the kind as a small tagged Int. */
+    int64_t kind = entry[EVV_TAIL_OFF] >> 1;
     if (kind != EVV_KIND_IN_PLACE && kind != EVV_KIND_IN_PLACE_PURE) {
         return yield_to_entry(entry, htag, optag, arg_given, arity);
     }
@@ -1004,7 +1042,7 @@ static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_
     int64_t pure = kind == EVV_KIND_IN_PLACE_PURE;
     /* As in flux_yield_to: the clause's own reference to the state. */
     int64_t state FLUX_PERFORM_RELEASED = state_cell_value(cell);
-    flux_dup(state);
+    perform_dup(state);
 
     int64_t saved_evv = flux_thread_ctx.current_evv;
     int64_t saved_cell = flux_thread_ctx.in_place_cell;
@@ -1017,7 +1055,7 @@ static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_
     int64_t resume = flux_tag_ptr(cell != 0 ? (void *)&flux_resume_in_place_state.fn_ptr
                                             : (void *)&flux_resume_in_place.fn_ptr);
 
-    int64_t argc = flux_untag_int(arity);
+    int64_t argc = arity >> 1; /* a small tagged Int, from the compiler */
     int64_t result;
     if (state != 0 && argc <= 0) {
         int64_t args[2] = { resume, state };
@@ -1033,8 +1071,8 @@ static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_
         result = call_clause(clause, args, 2);
     }
 #ifdef _WIN32
-    flux_drop(arg);
-    flux_drop(state);
+    perform_drop(arg);
+    perform_drop(state);
 #endif
 
     if (flux_thread_ctx.yielding != 0) {
