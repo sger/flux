@@ -656,8 +656,8 @@ int64_t flux_resume_mark_called_closure_entry(int64_t closure_raw, int64_t *args
     return flux_resume_mark_called(args_ptr[0]);
 }
 
-static int64_t perform_in_place(int64_t *entry, int64_t kind, int64_t htag, int64_t optag,
-                                int64_t arg_given, int64_t arity);
+static int64_t perform_in_place(FluxEffectContext *ctx, int64_t *entry, int64_t kind,
+                                int64_t htag, int64_t optag, int64_t arg_given, int64_t arity);
 
 int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t resume, int64_t arity) {
 
@@ -671,7 +671,7 @@ int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t re
      * runs it, which gives it the cell it writes its state into. */
     int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
     if (kind == EVV_KIND_IN_PLACE || kind == EVV_KIND_IN_PLACE_PURE) {
-        return perform_in_place(entry, kind, htag, optag, arg, arity);
+        return perform_in_place(&flux_thread_ctx, entry, kind, htag, optag, arg, arity);
     }
 
     int32_t marker = (int32_t)flux_untag_int(entry[EVV_MARKER_OFF]);
@@ -995,7 +995,9 @@ static void flux_perform_release(int64_t *val) { perform_drop(*val); }
  * (flux_yield_to), and the caller's yield check takes it to the prompt.
  */
 int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t arity) {
-    int64_t *entry = evv_lookup(flux_thread_ctx.current_evv, htag);
+    /* @KI-247: read once, and handed to perform_in_place. */
+    FluxEffectContext *ctx = &flux_thread_ctx;
+    int64_t *entry = evv_lookup(ctx->current_evv, htag);
     if (!entry) {
         flux_unhandled_effect("flux_perform", htag);
     }
@@ -1004,7 +1006,7 @@ int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t ari
     if (kind != EVV_KIND_IN_PLACE && kind != EVV_KIND_IN_PLACE_PURE) {
         return yield_to_entry(entry, htag, optag, arg_given, arity);
     }
-    return perform_in_place(entry, kind, htag, optag, arg_given, arity);
+    return perform_in_place(ctx, entry, kind, htag, optag, arg_given, arity);
 }
 
 /* What a closure's pointer points at: its entry, then the arguments it still
@@ -1027,11 +1029,23 @@ static inline int64_t call_clause(int64_t clause, int64_t *args, int32_t nargs) 
     return flux_call_closure_c(clause, args, nargs);
 }
 
+/* @KI-247: the argument arrays below have a fixed size and only the runtime
+ * writes them, so the stack protector their presence brings in guards
+ * nothing, and costs a load and a compare on every perform. */
+#if defined(__has_attribute)
+#  if __has_attribute(no_stack_protector)
+#    define FLUX_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#  endif
+#endif
+#ifndef FLUX_NO_STACK_PROTECTOR
+#  define FLUX_NO_STACK_PROTECTOR
+#endif
+
 /* Kept out of flux_perform, so that a perform that yields doesn't pay for
  * this call's frame: its cleanups and argument arrays. */
-static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_t kind,
-                                                          int64_t htag, int64_t optag,
-                                                          int64_t arg_given, int64_t arity) {
+static __attribute__((noinline)) FLUX_NO_STACK_PROTECTOR int64_t
+perform_in_place(FluxEffectContext *ctx, int64_t *entry, int64_t kind, int64_t htag,
+                 int64_t optag, int64_t arg_given, int64_t arity) {
     /* The clause only borrows the argument the perform gave, and the state
      * it is called with. */
     int64_t arg FLUX_PERFORM_RELEASED = arg_given;
@@ -1044,14 +1058,14 @@ static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_
     int64_t state FLUX_PERFORM_RELEASED = state_cell_value(cell);
     perform_dup(state);
 
-    int64_t saved_evv = flux_thread_ctx.current_evv;
-    int64_t saved_cell = flux_thread_ctx.in_place_cell;
+    int64_t saved_evv = ctx->current_evv;
+    int64_t saved_cell = ctx->in_place_cell;
     /* A clause runs in its handle's context: a perform in it reaches the
      * handlers outside the handle, never this one or one installed between
      * the handle and the perform. One that reads no evidence needs no
      * switch. */
-    if (!pure) flux_thread_ctx.current_evv = parent;
-    flux_thread_ctx.in_place_cell = cell;
+    if (!pure) ctx->current_evv = parent;
+    ctx->in_place_cell = cell;
     int64_t resume = flux_tag_ptr(cell != 0 ? (void *)&flux_resume_in_place_state.fn_ptr
                                             : (void *)&flux_resume_in_place.fn_ptr);
 
@@ -1075,11 +1089,11 @@ static __attribute__((noinline)) int64_t perform_in_place(int64_t *entry, int64_
     perform_drop(state);
 #endif
 
-    if (flux_thread_ctx.yielding != 0) {
+    if (ctx->yielding != 0) {
         in_place_wrap(marker, parent, cell, flux_tag_int(pure), saved_evv);
     }
-    flux_thread_ctx.current_evv = saved_evv;
-    flux_thread_ctx.in_place_cell = saved_cell;
+    ctx->current_evv = saved_evv;
+    ctx->in_place_cell = saved_cell;
     return result;
 }
 
