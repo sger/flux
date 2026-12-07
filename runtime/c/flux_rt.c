@@ -644,7 +644,10 @@ int64_t flux_read_file(int64_t path) {
  */
 int64_t flux_io_make_adt(int32_t ctor_tag, const int64_t *fields, int32_t count) {
     uint8_t scan = count <= 255 ? (uint8_t)count : 255;
-    void *mem = flux_gc_alloc_header((uint32_t)(8 + count * 8), scan, FLUX_OBJ_ADT);
+    uint32_t size = (uint32_t)(8 + count * 8);
+    /* @KI-254: zeroed only when the caller gives no fields to copy in. */
+    void *mem = (fields || count == 0) ? flux_gc_alloc_filled(size, scan, FLUX_OBJ_ADT)
+                                       : flux_gc_alloc_header(size, scan, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = ctor_tag;
     hdr[1] = count;
@@ -2179,7 +2182,8 @@ int64_t flux_rt_neg(int64_t a) {
 /* ── Some-wrapping helper ───────────────────────────────────────────── */
 
 int64_t flux_wrap_some(int64_t val) {
-    void *mem = flux_gc_alloc_header(8 + 8, 1, FLUX_OBJ_ADT);
+    /* @KI-254: every word is written below. */
+    void *mem = flux_gc_alloc_filled(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = 1; /* ctor_tag = Some */
     hdr[1] = 1; /* field_count = 1 */
@@ -2215,7 +2219,8 @@ int64_t flux_safe_mod(int64_t a, int64_t b) {
 }
 
 int64_t flux_make_left(int64_t val) {
-    void *mem = flux_gc_alloc_header(8 + 8, 1, FLUX_OBJ_ADT);
+    /* @KI-254: every word is written below. */
+    void *mem = flux_gc_alloc_filled(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = 2; /* ctor_tag = Left */
     hdr[1] = 1; /* field_count = 1 */
@@ -2225,7 +2230,8 @@ int64_t flux_make_left(int64_t val) {
 }
 
 int64_t flux_make_right(int64_t val) {
-    void *mem = flux_gc_alloc_header(8 + 8, 1, FLUX_OBJ_ADT);
+    /* @KI-254: every word is written below. */
+    void *mem = flux_gc_alloc_filled(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = 3; /* ctor_tag = Right */
     hdr[1] = 1; /* field_count = 1 */
@@ -3473,7 +3479,8 @@ int64_t flux_to_list(int64_t arr_val) {
     /* Build cons list from back to front. */
     int64_t list = flux_make_empty_list();
     for (int32_t i = (int32_t)len - 1; i >= 0; i--) {
-        void *mem = flux_gc_alloc_header(8 + 2 * 8, 2, FLUX_OBJ_ADT);
+        /* @KI-254: every word is written below. */
+        void *mem = flux_gc_alloc_filled(8 + 2 * 8, 2, FLUX_OBJ_ADT);
         *(int32_t *)mem = 4; /* CONS tag */
         *((int32_t *)mem + 1) = 2;
         int64_t *fields = (int64_t *)((char *)mem + 8);
