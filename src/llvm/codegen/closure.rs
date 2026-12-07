@@ -13,6 +13,7 @@ pub const FLUX_CLOSURE_FN_FIELD: u32 = 0;
 pub const FLUX_CLOSURE_REMAINING_ARITY_FIELD: u32 = 1;
 pub const FLUX_CLOSURE_CAPTURE_COUNT_FIELD: u32 = 2;
 pub const FLUX_CLOSURE_APPLIED_COUNT_FIELD: u32 = 3;
+pub const FLUX_CLOSURE_PAD_FIELD: u32 = 4;
 pub const FLUX_CLOSURE_PAYLOAD_FIELD: u32 = 5;
 pub const FLUX_OBJ_CLOSURE_TAG: i32 = 0xF5;
 
@@ -23,7 +24,7 @@ pub fn flux_closure_symbol(name: &str) -> GlobalId {
 pub fn emit_closure_support(module: &mut LlvmModule) {
     emit_closure_type(module);
     emit_gc_alloc_decl(module);
-    emit_gc_alloc_header_decl(module);
+    emit_gc_alloc_filled_decl(module);
     emit_dup_decl(module);
     emit_copy_helper(module);
     emit_retain_helper(module);
@@ -98,8 +99,8 @@ fn emit_gc_alloc_decl(module: &mut LlvmModule) {
     });
 }
 
-fn emit_gc_alloc_header_decl(module: &mut LlvmModule) {
-    let name = "flux_gc_alloc_header";
+fn emit_gc_alloc_filled_decl(module: &mut LlvmModule) {
+    let name = "flux_gc_alloc_filled";
     if module.declarations.iter().any(|decl| decl.name.0 == name) {
         return;
     }
@@ -459,7 +460,9 @@ fn emit_make_closure(module: &mut LlvmModule) {
                     tail: false,
                     call_conv: Some(CallConv::Ccc),
                     ret_ty: LlvmType::ptr(),
-                    callee: LlvmOperand::Global(flux_closure_symbol("flux_gc_alloc_header")),
+                    // @KI-254: every word is stored below, `_pad` included, so the
+                    // block isn't zeroed first.
+                    callee: LlvmOperand::Global(flux_closure_symbol("flux_gc_alloc_filled")),
                     args: vec![
                         (LlvmType::i32(), local("size")),
                         (LlvmType::i32(), local("payload_count")),
@@ -538,6 +541,22 @@ fn emit_make_closure(module: &mut LlvmModule) {
                     ty: LlvmType::i32(),
                     value: local("applied_count"),
                     ptr: local("applied.slot"),
+                    align: Some(4),
+                },
+                LlvmInstr::GetElementPtr {
+                    dst: LlvmLocal("pad.slot".into()),
+                    inbounds: true,
+                    element_ty: closure_type(),
+                    base: local("mem"),
+                    indices: vec![
+                        (LlvmType::i32(), const_i32_operand(0)),
+                        (LlvmType::i32(), const_i32_operand(FLUX_CLOSURE_PAD_FIELD as i32)),
+                    ],
+                },
+                LlvmInstr::Store {
+                    ty: LlvmType::i32(),
+                    value: const_i32_operand(0),
+                    ptr: local("pad.slot"),
                     align: Some(4),
                 },
                 LlvmInstr::GetElementPtr {
@@ -1005,8 +1024,9 @@ mod tests {
 
         assert!(rendered.contains("define internal fastcc i64 @flux_make_closure("));
         assert!(rendered.contains(
-            "call ccc ptr @flux_gc_alloc_header(i32 %size, i32 %payload_count, i32 245)"
+            "call ccc ptr @flux_gc_alloc_filled(i32 %size, i32 %payload_count, i32 245)"
         ));
+        assert!(rendered.contains("store i32 0, ptr %pad.slot"));
         assert!(rendered.contains("call fastcc void @flux_copy_i64s("));
         assert!(rendered.contains("define internal fastcc i64 @flux_call_closure(i64 %closure_value, ptr %args, i32 %nargs)"));
         assert!(
