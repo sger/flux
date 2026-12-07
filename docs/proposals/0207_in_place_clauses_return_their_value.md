@@ -203,6 +203,60 @@ countdown's instructions without raising another program's:
 - The evidence pass's `ev_lam` copies of a clause, called with an identity
   `resume`, aren't under a handle and so aren't rewritten.
 
+### S2 as built
+
+Built on `bench/perf-gaps` (Perf Gaps task T7), after two runtime fixes
+there had already cut countdown from 277 instructions a perform to 229.5:
+KI-253 (`flux_drop`'s frame) and KI-255 (the thread's context on macOS).
+All three steps are in `runtime/c/effects.c`; the compiler is unchanged.
+Measured with `-O` at the full sizes, instructions retired, each step
+against the one before:
+
+| Step | Commit | countdown, a perform | Also |
+|---|---|---:|---|
+| Before | 72efb89c | 229.5 | |
+| The clause's entry called directly | 5a9d98d0 | 210.5 | handler_sieve −10%, parsing_dollars −5% |
+| Counts changed in place | 3755f7a7 | 197.9 | handler_sieve −6.5%, parsing_dollars −1.7% |
+| One context read, no stack protector | 7c8b44e5 | 178.0 | handler_sieve −12.6%, parsing_dollars −5.7% |
+
+- **The entry, directly.** Closure entries use the C convention
+  (`src/llvm/codegen/closure.rs`), so `perform_in_place` reads the clause's
+  entry and remaining arity and calls the entry itself when the arity is
+  the number of arguments it passes (`call_clause`). Anything else still
+  goes through `flux_call_closure_c`. Every clause the benchmarks and the
+  in-place fixtures run takes exactly its arguments; whether the compiler
+  ever makes one that doesn't wasn't checked, and it would still run
+  correctly. This needed no compiler change, so `src/lir/` isn't touched.
+- **Counts in place.** The perform's copy and release of the state and the
+  argument, and `flux_in_place_set_state`'s release of the state it
+  replaces, skip an immediate and change a count one thread owns in place
+  (`perform_dup`, `perform_drop`), as compiled code's `flux_dup_inline` and
+  `flux_drop_inline` do; a shared or sticky count, or a last reference,
+  still reaches the runtime. Skipping only the immediate, and calling
+  `flux_drop` otherwise, made parsing_dollars 1.7% slower, since its state
+  is a tuple and the test then ran twice. The entry's kind and the arity are
+  small tagged Ints, read with a shift.
+- **One context read.** `flux_perform` reads the context and passes it to
+  `perform_in_place`, which no longer reads it itself. The argument arrays
+  brought in a stack protector, a load and a compare on every perform;
+  `perform_in_place` is now built without one where the compiler offers
+  `no_stack_protector`.
+
+Over the three steps countdown, counter and iterator retire 22% fewer
+instructions, handler_sieve 26.5%, parsing_dollars 11.9% and tree_explore
+3.2%. rec_fib, generator, resume_nontail and product_early, which have no
+in-place handle, move by under 0.05%. Now 56% of countdown's samples are
+`perform_in_place`, 18% `ctx_here`, 9% `flux_in_place_set_state` and 8%
+`flux_perform`.
+
+Not done:
+
+- **The VM step.** The VM runs no handle with a state in place (see "S1 as
+  built"), so countdown never reaches its in-place branch.
+- **`flux_call_closure`'s own frame.** Its exact path saves six register
+  pairs that only its other paths need. It is off the perform path now, but
+  every other closure call pays it; it is KI-262.
+
 ## Drawbacks
 [drawbacks]: #drawbacks
 
@@ -258,8 +312,9 @@ countdown's instructions without raising another program's:
 - Whether the VM should run a handle with a state in place, as the native
   backend does, and so whether its AST compiler should take the rewrite
   (see "S1 as built").
-- How far S2 gets, and whether reading the thread's context once is
-  possible without changing how the runtime declares it.
+- How far a perform can go below 178 instructions without the compiler's
+  help (S2 as built). KI-255's fix made the context's declaration no
+  obstacle.
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
