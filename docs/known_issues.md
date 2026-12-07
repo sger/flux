@@ -68,6 +68,44 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call
+
+**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
+
+`flux_call_closure` takes a closure, an argument array and a count. When
+the count is the closure's remaining arity, the common case, all it does is
+branch to the closure's entry. Its other paths, a partial application that
+builds a new closure and an over-application that calls twice, keep values
+in callee-saved registers across calls, and the prologue that saves them
+comes before the test, so the exact path runs it too:
+
+```
+stp x28, x27, [sp, #-0x60]!   ; six pairs saved
+...
+add x29, sp, #0x50
+sub sp, sp, #0x10
+ldr x3, [x0]                  ; the entry
+ldrsw x21, [x0, #0x8]         ; the remaining arity
+cmp w21, w2
+b.ne <not exact>
+sub sp, x29, #0x50
+ldp x29, x30, [sp, #0x50]     ; six pairs restored
+...
+br x3
+```
+
+That is 22 instructions where about 6 do the work. It takes 6.6% of
+generator's samples and 7.2% of resume_nontail's. KI-247's fix took it off
+the in-place perform by calling the clause's entry from the runtime; every
+other call still pays it: compiled code's calls of a closure value, and the
+runtime's calls through `flux_call_closure_c` (resume, compose and prompt
+trampolines).
+
+The fix to try: move the under- and over-application paths into a separate
+`noinline` function, so the exact path needs no saved registers, as KI-253's
+fix did for `flux_drop`. It changes emitted IR, and
+`tests/snapshots/llvm/adt_list_tuple_module.snap` holds the function.
+
 ### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
 
 **Severity:** Low (a clause that could run in place goes through the prompt; rewriting it is a workaround when the other effect never resumes) · **Area:** the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
@@ -470,6 +508,33 @@ tree_explore 3.6% fewer. No other effects benchmark moves by more than
 0.02%, and every one prints what it did. The VM is unchanged, since none
 of its handles with a state runs in place. Open: proposal 0207's S2, the
 runtime's own share of a perform.
+
+**S2, 2026-12-07 (5a9d98d0, 3755f7a7, 7c8b44e5), Perf Gaps task T7.** After
+KI-253's and KI-255's fixes countdown retired 9.18 G instructions with
+`-O`, 229.5 a perform. Three changes to `perform_in_place` and
+`flux_in_place_set_state` in `runtime/c/effects.c`, each measured alone:
+
+- the runtime calls the clause's entry itself when the clause takes exactly
+  the arguments it is given (`call_clause`), not through
+  `flux_call_closure_c` and `flux_call_closure`: 210.5 a perform;
+- the perform's copy and release of the state and the argument, and the
+  clause's release of the state it replaces, skip an immediate and change a
+  count one thread owns in place, as compiled code's `flux_dup_inline` and
+  `flux_drop_inline` do; the entry's kind and the arity are read with a
+  shift: 197.9. A first version that only skipped the call for an
+  immediate made parsing_dollars, whose state is a tuple, 1.7% slower;
+- `flux_perform` reads the thread's context once and hands it on, and
+  `perform_in_place` has no stack protector: 178.0.
+
+countdown retires 7.12 G, counter and iterator 22% fewer too, handler_sieve
+26.5% fewer, parsing_dollars 11.9% and tree_explore 3.2%; rec_fib,
+generator, resume_nontail and product_early move by under 0.05%. Every
+program prints what it did. countdown's samples are now 56%
+`perform_in_place`, 18% `ctx_here` (read by `flux_perform` and
+`flux_in_place_set_state`), 9% `flux_in_place_set_state` and 8% `flux_perform`;
+`flux_drop`, `flux_dup` and `flux_call_closure` are gone from them. Still
+open: a perform costs more than OCaml 5's 136 and Koka's 85. The
+trampoline's frame that every other closure call pays is KI-262.
 
 ### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()"
 
