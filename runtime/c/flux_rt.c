@@ -2726,11 +2726,14 @@ int64_t flux_try(int64_t thunk) {
     flux_try_depth--;
 
     if (!caught) {
+        flux_try_error_msg = saved_msg;
+        /* @KI-259: compiled code reads a yield from the sentinel, so a
+         * thunk that yields is not wrapped in an ("ok", _) tuple. */
+        if (flux_is_yielding()) return FLUX_YIELD_SENTINEL;
         int64_t ok_str = flux_string_new("ok", 2);
         int64_t fields[2];
         fields[0] = ok_str;
         fields[1] = result;
-        flux_try_error_msg = saved_msg;
         return make_tuple(fields, 2);
     }
     flux_effect_unwound(evv);
@@ -2823,6 +2826,9 @@ int64_t flux_try(int64_t thunk) {
         /* Normal path: call the thunk with 0 args. */
         result = flux_call_closure_c(thunk, NULL, 0);
         flux_try_jmp = prev;
+        /* @KI-259: compiled code reads a yield from the sentinel, so a
+         * thunk that yields is not wrapped in an ("ok", _) tuple. */
+        if (flux_is_yielding()) return FLUX_YIELD_SENTINEL;
         /* Return ("ok", result) as a 2-tuple. */
         int64_t ok_str = flux_string_new("ok", 2);
         int64_t fields[2];
