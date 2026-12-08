@@ -345,6 +345,32 @@ fn a_value_live_across_a_yielding_call_is_released() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+const ABORT_THROUGH_FRAMES: &str = r"effect Abort {
+    done : (Int) -> Int
+}
+
+fn deep(n: Int) -> Int with Abort {
+    if n == 0 { perform Abort.done(7) } else { 1 + deep(n - 1) }
+}
+
+fn main() with IO {
+    print(deep(SIZE) handle Abort {
+        done(resume, r) -> r
+    })
+}
+";
+
+/// A clause that never resumes gets no continuation, so the frames a perform
+/// unwinds to reach it build none: deepening the recursion by 1000 frames
+/// allocates nothing more (KI-258). Each frame used to build a closure over
+/// its continuation, folded into the `resume` the clause then dropped.
+#[test]
+fn an_abort_builds_no_closure_for_the_frames_it_unwinds_ki258() {
+    let scratch = Scratch::new("debug-heap-abort-through-frames");
+    let (allocs, _, live) = per_thousand_cells(&scratch, "abort_frames", ABORT_THROUGH_FRAMES);
+    assert_eq!((allocs, live), (0, 0), "blocks allocated and left live per 1000 frames");
+}
+
 const HANDLE_PER_TURN: &str = r"effect Ask {
     ask : (Int) -> Int
 }
