@@ -100,6 +100,7 @@ fn runs(program: &str) -> bool {
             | "refs.flx"
             | "shells.flx"
             | "clones.flx"
+            | "workers.flx"
     )
 }
 
@@ -312,6 +313,7 @@ const FIXTURES: &[&str] = &[
     "refs.flx",
     "shells.flx",
     "clones.flx",
+    "workers.flx",
 ];
 
 /// The errors `llvm-dwarfdump --verify` reports in Flux's compile units.
@@ -494,6 +496,41 @@ fn lldb_breaks_at_a_flux_line_and_shows_flux_frames() {
     assert!(shown("square", "calls.flx:3"), "{session}");
     assert!(shown("sum_squares", "calls.flx:8"), "{session}");
     assert!(shown("main", "calls.flx:14"), "{session}");
+}
+
+/// A raw Int worker (proposal 0209) is shown as its function: its frames
+/// are `fib`'s, at `fib`'s lines, and its raw parameter is an Int.
+// @KI-256: part b, raw Int workers for direct calls.
+#[test]
+fn lldb_shows_a_raw_int_worker_as_its_function() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("workers.flx");
+    let session = lldb_session(
+        &lldb,
+        &scratch,
+        "app",
+        // The fifth stop is fib(1), under fib(5) to fib(2).
+        &[
+            "breakpoint set --file workers.flx --line 6 --ignore-count 4",
+            "run",
+            "bt",
+            "frame variable n",
+        ],
+    );
+    let frames = frames(&session);
+    for frame in [
+        "fib(n=1) at workers.flx:6",
+        "fib(n=2) at workers.flx:9",
+        "fib(n=5) at workers.flx:9",
+        "main at workers.flx:16",
+    ] {
+        assert!(frames.iter().any(|shown| shown.contains(frame)), "no `{frame}`:\n{session}");
+    }
+    assert!(!frames.iter().any(|frame| frame.contains("$w")), "{session}");
+    assert!(session.contains("(FluxInt) n = 1"), "{session}");
 }
 
 #[test]

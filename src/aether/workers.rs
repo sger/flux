@@ -55,7 +55,7 @@ pub fn worker_call(
 /// a tail call. A function left with nothing raw isn't a worker.
 // @KI-256: part b, raw Int workers for direct calls.
 pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
-    let effect_free = owned_clone::effect_free_functions(core);
+    let returning = returning_functions(core);
     let mut name_uses: HashMap<Identifier, usize> = HashMap::new();
     for def in &core.defs {
         *name_uses.entry(def.name).or_insert(0) += 1;
@@ -66,10 +66,9 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
     let mut workers: WorkerMap = core
         .defs
         .iter()
-        .filter(|def| effect_free.contains(&def.binder.id))
+        .filter(|def| returning.contains(&def.binder.id))
         .filter(|def| owned_clone::is_named_function(def, interner))
         .filter(|def| name_uses[&def.name] == 1)
-        .filter(|def| only_primops_that_return(&def.expr))
         .filter_map(|def| {
             let CoreExpr::Lam { params, .. } = &def.expr else { return None };
             let raw_params = params.iter().map(|param| param.rep == FluxRep::IntRep).collect();
@@ -135,6 +134,37 @@ pub(super) fn own_raw_params(
 
 fn has_raw(abi: &WorkerAbi) -> bool {
     abi.raw_result || abi.raw_params.iter().any(|&raw| raw)
+}
+
+/// The effect-free functions that always return to their caller: no primop
+/// in them can suspend, and neither can any function they call.
+// @KI-256: `effect_free_functions` admits a call to an intrinsic like
+// `Flow.Event.event_wait_id`, whose body is a yielding primop.
+fn returning_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
+    let mut returning = owned_clone::effect_free_functions(core);
+    let bodies: HashMap<CoreBinderId, &CoreExpr> =
+        core.defs.iter().map(|def| (def.binder.id, &def.expr)).collect();
+    returning.retain(|id| bodies.get(id).is_some_and(|body| only_primops_that_return(body)));
+    loop {
+        let before = returning.len();
+        let kept = returning.clone();
+        returning.retain(|id| {
+            let mut ok = true;
+            visit(bodies[id], &mut |node| {
+                if let CoreExpr::App { func, .. } = node
+                    && let CoreExpr::Var { var, .. } = func.as_ref()
+                    && let Some(callee) = var.binder
+                    && bodies.contains_key(&callee)
+                {
+                    ok &= kept.contains(&callee);
+                }
+            });
+            ok
+        });
+        if returning.len() == before {
+            return returning;
+        }
+    }
 }
 
 fn only_primops_that_return(expr: &CoreExpr) -> bool {

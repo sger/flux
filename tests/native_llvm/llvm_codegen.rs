@@ -372,6 +372,8 @@ fn boxing_instructions_emit_the_tag_and_untag() {
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
         raw_ints: std::collections::HashSet::new(),
+        raw_result: false,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -411,6 +413,8 @@ fn an_int_constant_is_raw_and_a_big_int_keeps_its_tagged_word() {
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
         raw_ints: std::collections::HashSet::new(),
+        raw_result: false,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -452,6 +456,8 @@ fn a_shell_free_pushes_an_owned_chunk_block_inline() {
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
         raw_ints: std::collections::HashSet::new(),
+        raw_result: false,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -526,6 +532,8 @@ fn outlines_excess_run_async_with_calls_before_llvm_rendering() {
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
         raw_ints: std::collections::HashSet::new(),
+        raw_result: false,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -648,8 +656,9 @@ fn lir_of(source: &str, label: &str, name: &str) -> String {
 }
 
 /// An Int let is a raw word natively: a chain of Int operations on lets
-/// neither untags nor tags between them. The parameters are unboxed once,
-/// the result is boxed once, and the literal operand is a raw constant.
+/// neither untags nor tags between them. The literal operand is a raw
+/// constant, and in the raw worker the parameters arrive raw and the result
+/// leaves raw; the wrapper unboxes and boxes them (KI-256).
 #[test]
 fn int_arithmetic_on_lets_has_no_tag_or_untag_between_operations() {
     let lir = lir_of(
@@ -665,11 +674,11 @@ fn main() with IO {
 }
 "#,
         "raw_int_chain",
-        "mix",
+        "mix$w",
     );
     assert!(!lir.contains("tag_int("), "{lir}");
-    assert_eq!(lir.matches("unbox_int_move(").count(), 2, "{lir}");
-    assert_eq!(lir.matches("= box_int(").count(), 1, "{lir}");
+    assert_eq!(lir.matches("unbox_int_move(").count(), 0, "{lir}");
+    assert_eq!(lir.matches("= box_int(").count(), 0, "{lir}");
     assert!(lir.contains("const Int(2)"), "{lir}");
 }
 
@@ -689,7 +698,7 @@ fn main() with IO {
 }
 "#,
         "raw_int_join",
-        "pick",
+        "pick$w",
     );
     assert!(!lir.contains("tag_int("), "{lir}");
     assert!(lir.contains("const Int(7)"), "{lir}");
@@ -714,7 +723,7 @@ fn main() with IO {
 }
 "#,
         "raw_int_match",
-        "named",
+        "named$w",
     );
     assert!(!lir.contains("call CmpEq("), "{lir}");
     assert_eq!(lir.matches("icmp eq").count(), 2, "{lir}");

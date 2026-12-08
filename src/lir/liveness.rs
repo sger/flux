@@ -367,6 +367,8 @@ mod tests {
             capture_vars: Vec::new(),
             param_reps: Vec::new(),
             raw_ints: std::collections::HashSet::new(),
+            raw_result: false,
+            is_worker: false,
             result_rep: FluxRep::TaggedRep,
         }
     }

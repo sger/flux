@@ -871,24 +871,53 @@ fn lower_aether_program_inner(
     let async_effect_binders =
         collect_async_effect_binders(&program.core.defs, &program.top_level_items, interner);
 
+    // @KI-256: part b. Every worker has its id before any call to one is
+    // lowered.
+    lir.workers = program.workers.clone();
+    for def in program.defs() {
+        if program.workers.contains_key(&def.binder.id) {
+            let id = if def.owned_clone_of.is_some() {
+                LirFuncId(def.binder.id.0)
+            } else {
+                lir.alloc_synthetic_func_id()
+            };
+            lir.worker_ids.insert(def.binder.id, id);
+        }
+    }
+
     for (i, def) in program.defs().iter().enumerate() {
         if main_idx.is_some_and(|idx| i == idx) {
             continue;
         }
-        let ctx = LowerDefCtx {
-            program: &mut lir,
-            binder_func_map: &binder_func_map,
-            qualified_names: &qualified_names,
-            name_binder_map: &name_binder_map,
-            interner,
-            globals_map,
-            extern_symbols,
-            top_level_value_map: &top_level_value_map,
-            raw_ints_enabled: true,
-            parameterized_effects_in_program: &parameterized_effects_in_program,
-            async_effect_binders: &async_effect_binders,
-        };
-        let func = lower_aether_def(def, ctx);
+        macro_rules! ctx {
+            () => {
+                LowerDefCtx {
+                    program: &mut lir,
+                    binder_func_map: &binder_func_map,
+                    qualified_names: &qualified_names,
+                    name_binder_map: &name_binder_map,
+                    interner,
+                    globals_map,
+                    extern_symbols,
+                    top_level_value_map: &top_level_value_map,
+                    raw_ints_enabled: true,
+                    parameterized_effects_in_program: &parameterized_effects_in_program,
+                    async_effect_binders: &async_effect_binders,
+                }
+            };
+        }
+        let worker = program.workers.get(&def.binder.id).map(|abi| AsWorker {
+            id: lir.worker_ids[&def.binder.id],
+            abi: abi.clone(),
+            wrapped: def.owned_clone_of.is_none(),
+        });
+        if let Some(worker) = &worker
+            && worker.wrapped
+        {
+            let wrapper = lower_worker_wrapper(def, ctx!(), worker);
+            lir.push_function(wrapper);
+        }
+        let func = lower_aether_def(def, ctx!(), worker.as_ref());
         lir.push_function(func);
     }
 
@@ -907,7 +936,7 @@ fn lower_aether_program_inner(
             parameterized_effects_in_program: &parameterized_effects_in_program,
             async_effect_binders: &async_effect_binders,
         };
-        let func = lower_aether_def(main_def, ctx);
+        let func = lower_aether_def(main_def, ctx, None);
         lir.push_function(func);
     } else if emit_main {
         let func = lower_synthetic_main_aether(
@@ -928,6 +957,18 @@ fn lower_aether_program_inner(
     super::verify::check_stage(&lir, "lowering");
     promote_tail_calls(&mut lir);
     super::verify::check_stage(&lir, "promote_tail_calls");
+    // @KI-256: a worker's result word is never the yield sentinel, so a
+    // worker that could yield would hand a yield on as a value. The choice of
+    // workers rules that out; a gap in it stops compilation here.
+    let async_funcs = super::direct_async_func_ids(&lir);
+    if let Some(func) =
+        lir.functions.iter().find(|func| func.is_worker && async_funcs.contains(&func.id))
+    {
+        panic!(
+            "internal error: the raw Int worker `{}` can yield (proposal 0209)",
+            func.qualified_name
+        );
+    }
     lir
 }
 
@@ -1203,6 +1244,8 @@ impl<'a> FnLower<'a> {
                 capture_vars: Vec::new(),
                 param_reps: Vec::new(),
                 raw_ints: std::collections::HashSet::new(),
+                raw_result: false,
+                is_worker: false,
                 result_rep: crate::core::FluxRep::TaggedRep,
             },
             current_block: 0,
@@ -1536,6 +1579,20 @@ impl<'a> FnLower<'a> {
         self.record_var(var, name, kind, rep);
     }
 
+    /// Binds explicit boxing's unboxed copy of a variable, which keeps the
+    /// variable's name. The debugger already shows the variable it copies,
+    /// so it gets no second entry of that name.
+    // @KI-256: a worker takes more Ints raw, so its callers unbox more
+    // parameters, and each one showed up twice in a debugger.
+    fn bind_unboxed(&mut self, binder: &CoreBinder, var: LirVar) {
+        self.bind(binder.id, var);
+        if let Some(name) =
+            self.interner.and_then(|interner| interner.try_resolve(binder.name)).map(str::to_string)
+        {
+            self.binder_names.insert(binder.id, (name, crate::core::FluxRep::IntRep));
+        }
+    }
+
     /// Binds a parameter. The emitter takes its representation from
     /// `param_reps`.
     fn bind_param(&mut self, binder: &CoreBinder, var: LirVar) {
@@ -1830,6 +1887,8 @@ impl<'a> FnLower<'a> {
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
                         raw_ints: std::collections::HashSet::new(),
+                        raw_result: false,
+                        is_worker: false,
                         result_rep: match rhs.as_ref() {
                             CoreExpr::Lam { result_ty, .. } => {
                                 lambda_result_rep(result_ty.as_ref())
@@ -2034,6 +2093,8 @@ impl<'a> FnLower<'a> {
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
                         raw_ints: std::collections::HashSet::new(),
+                        raw_result: false,
+                        is_worker: false,
                         result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
@@ -2522,7 +2583,11 @@ impl<'a> FnLower<'a> {
                 let raw = self.raw_ints_enabled && var.rep == crate::core::FluxRep::IntRep;
                 let rhs_var = self.lower_tail_aether(rhs, raw);
                 let rhs_var = if raw { self.as_raw(rhs_var) } else { self.as_uniform(rhs_var) };
-                self.bind_source(var, rhs_var, LirVarKind::Let);
+                if is_unbox_of_same_name(var, rhs) {
+                    self.bind_unboxed(var, rhs_var);
+                } else {
+                    self.bind_source(var, rhs_var, LirVarKind::Let);
+                }
                 self.lower_tail_aether(body, want)
             }
             AetherExpr::LetRecGroup { bindings, body, .. } => {
@@ -2572,6 +2637,8 @@ impl<'a> FnLower<'a> {
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
                         raw_ints: std::collections::HashSet::new(),
+                        raw_result: false,
+                        is_worker: false,
                         result_rep: match rhs.as_ref() {
                             AetherExpr::Lam { result_ty, .. } => {
                                 lambda_result_rep(result_ty.as_ref())
@@ -2744,6 +2811,8 @@ impl<'a> FnLower<'a> {
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
                         raw_ints: std::collections::HashSet::new(),
+                        raw_result: false,
+                        is_worker: false,
                         result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
@@ -2845,7 +2914,13 @@ impl<'a> FnLower<'a> {
             }
             AetherExpr::Con { tag, fields, .. } => self.lower_con_from_aether(tag, fields),
             AetherExpr::Return { value, .. } => {
-                let val = self.lower_expr_aether(value);
+                // @KI-256: a worker with a raw result returns raw words.
+                let val = if self.func.raw_result {
+                    let val = self.lower_tail_aether(value, true);
+                    self.as_raw(val)
+                } else {
+                    self.lower_expr_aether(value)
+                };
                 self.set_terminator(LirTerminator::Return(val));
                 let dead_idx = self.new_block();
                 self.switch_to_block(dead_idx);
@@ -3127,6 +3202,12 @@ impl<'a> FnLower<'a> {
 
                 let result = self.fresh_var();
                 self.func.blocks[join_idx].params.push(result);
+                // @KI-256: in a raw worker's tail both bodies join raw words,
+                // so a self-call in a clone's unique body stays a tail call
+                // and isn't boxed and unboxed again on the way out.
+                if want {
+                    self.mark_raw(result);
+                }
 
                 self.set_terminator(LirTerminator::Branch {
                     cond: is_unique,
@@ -3136,7 +3217,7 @@ impl<'a> FnLower<'a> {
 
                 self.switch_to_block(unique_idx);
                 self.unique_cells.extend(scrutinee.binder);
-                let unique_val = self.lower_expr_aether(unique_body);
+                let unique_val = self.lower_arm_aether(unique_body, join_id);
                 if scrutinee.binder.is_some() {
                     self.unique_cells.pop();
                 }
@@ -3144,7 +3225,7 @@ impl<'a> FnLower<'a> {
                 self.set_terminator(LirTerminator::Jump(join_id));
 
                 self.switch_to_block(shared_idx);
-                let shared_val = self.lower_expr_aether(shared_body);
+                let shared_val = self.lower_arm_aether(shared_body, join_id);
                 self.emit_copy_to_join_param(shared_val, join_id);
                 self.set_terminator(LirTerminator::Jump(join_id));
 
@@ -3211,6 +3292,60 @@ impl<'a> FnLower<'a> {
         }
         self.mark_raw(dst);
         dst
+    }
+
+    /// The worker a call of `binder` with `nargs` arguments goes to, and its
+    /// ABI, decided by the binder as written: a worker's name is defined
+    /// once, so resolving it by name could only find the same function.
+    fn worker_target(
+        &self,
+        binder: Option<CoreBinderId>,
+        nargs: usize,
+    ) -> Option<(LirFuncId, crate::aether::workers::WorkerAbi)> {
+        let abi = crate::aether::workers::worker_call(&self.program.workers, binder, nargs)?;
+        let id = *self.program.worker_ids.get(&binder?)?;
+        Some((id, abi.clone()))
+    }
+
+    /// `args` in the words the worker takes: raw at its raw positions.
+    fn worker_args(
+        &mut self,
+        abi: &crate::aether::workers::WorkerAbi,
+        args: Vec<LirVar>,
+    ) -> Vec<LirVar> {
+        args.into_iter()
+            .zip(&abi.raw_params)
+            .map(|(var, &raw)| if raw { self.as_raw(var) } else { self.as_uniform(var) })
+            .collect()
+    }
+
+    fn emit_worker_call(
+        &mut self,
+        worker_id: LirFuncId,
+        abi: &crate::aether::workers::WorkerAbi,
+        args: Vec<LirVar>,
+        held: Option<Box<HeldAcross>>,
+    ) -> LirVar {
+        let cont_idx = self.new_block();
+        let result = self.fresh_var();
+        self.func.blocks[cont_idx].params.push(result);
+        let dummy = self.fresh_var();
+        self.emit(LirInstr::Const { dst: dummy, value: LirConst::None });
+        self.set_terminator(LirTerminator::Call {
+            dst: result,
+            func: dummy,
+            args,
+            cont: BlockId(cont_idx as u32),
+            kind: CallKind::Direct { func_id: worker_id },
+            suppress_yield_check: false,
+            yield_cont: None,
+            held,
+        });
+        self.switch_to_block(cont_idx);
+        if abi.raw_result {
+            self.mark_raw(result);
+        }
+        result
     }
 
     /// `var` as a uniform word: a raw one is boxed.
@@ -3506,6 +3641,16 @@ impl<'a> FnLower<'a> {
             return dst;
         }
 
+        // @KI-256: a top-level value inlined from its boxed Core passes a
+        // worker raw words, as the Aether path does.
+        if let CoreExpr::Var { var, .. } = func
+            && let Some((worker_id, abi)) = self.worker_target(var.binder, args.len())
+        {
+            let arg_vars: Vec<LirVar> = args.iter().map(|arg| self.lower_expr(arg)).collect();
+            let arg_vars = self.worker_args(&abi, arg_vars);
+            return self.emit_worker_call(worker_id, &abi, arg_vars, None);
+        }
+
         let direct_func_id = match func {
             CoreExpr::Var { var, .. } if var.binder.is_some() => {
                 let bid = var.binder.unwrap();
@@ -3705,6 +3850,21 @@ impl<'a> FnLower<'a> {
                 field_reps: Vec::new(),
             });
             return dst;
+        }
+
+        // @KI-256: a known call of a worker's exact arity calls the worker.
+        if let AetherExpr::Var { var, .. } = func
+            && let Some((worker_id, abi)) = self.worker_target(var.binder, args.len())
+        {
+            let arg_vars: Vec<LirVar> =
+                args.iter().map(|arg| self.lower_expr_aether(arg)).collect();
+            let arg_vars = self.worker_args(&abi, arg_vars);
+            let protected_borrowed_args =
+                self.dup_guarded_borrowed_call_args(&arg_vars, arg_modes, guarded_borrowed_args);
+            let held = owned_after.map(|owned| self.held_across(owned, &protected_borrowed_args));
+            let result = self.emit_worker_call(worker_id, &abi, arg_vars, held);
+            self.drop_protected_borrowed_call_args(&protected_borrowed_args);
+            return result;
         }
 
         let direct_func_id = match func {
@@ -5570,11 +5730,37 @@ fn lower_def(def: &CoreDef, ctx: LowerDefCtx<'_>) -> LirFunction {
     ctx.func
 }
 
-fn lower_aether_def(def: &crate::aether::AetherDef, ctx: LowerDefCtx<'_>) -> LirFunction {
-    let func_id = LirFuncId(def.binder.id.0);
+/// Whether `rhs` unboxes a variable of `var`'s own name: explicit boxing's
+/// `let x = UnboxIntMove(x)`.
+fn is_unbox_of_same_name(var: &CoreBinder, rhs: &AetherExpr) -> bool {
+    matches!(
+        rhs,
+        AetherExpr::PrimOp { op: CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove, args, .. }
+            if matches!(args.as_slice(), [AetherExpr::Var { var: source, .. }] if source.name == var.name)
+    )
+}
+
+/// How a def is lowered as a raw Int worker (proposal 0209).
+struct AsWorker {
+    id: LirFuncId,
+    abi: crate::aether::workers::WorkerAbi,
+    /// Whether the def keeps its own function as a tagged wrapper, which
+    /// makes the worker `X$w`. A consuming clone has no wrapper.
+    wrapped: bool,
+}
+
+fn lower_aether_def(
+    def: &crate::aether::AetherDef,
+    ctx: LowerDefCtx<'_>,
+    worker: Option<&AsWorker>,
+) -> LirFunction {
+    let func_id = worker.map_or(LirFuncId(def.binder.id.0), |worker| worker.id);
     let debug_name = format!("def_{}", def.binder.id.0);
-    let qualified_name =
+    let mut qualified_name =
         lir_symbol_name_for_def(def.binder.id, def.is_anonymous, ctx.qualified_names, &debug_name);
+    if worker.is_some_and(|worker| worker.wrapped) {
+        qualified_name.push_str("$w");
+    }
     let is_dict_def =
         def.is_dict_def || crate::types::class_env::is_dictionary_name(&qualified_name);
     let mut ctx = FnLower::new(
@@ -5606,11 +5792,19 @@ fn lower_aether_def(def: &crate::aether::AetherDef, ctx: LowerDefCtx<'_>) -> Lir
     }
 
     ctx.func.result_rep = result_rep_for_aether_def_expr(&def.expr, def.result_ty.as_ref());
+    // @KI-256: part b, raw Int workers for direct calls.
+    if let Some(worker) = worker {
+        ctx.func.is_worker = true;
+        ctx.func.raw_result = worker.abi.raw_result;
+    }
 
     let body = match &def.expr {
         AetherExpr::Lam { params, param_types, body, .. } => {
             for (index, param) in params.iter().enumerate() {
                 let pv = ctx.fresh_var();
+                if worker.is_some_and(|worker| worker.abi.raw_params[index]) {
+                    ctx.mark_raw(pv);
+                }
                 ctx.bind_param(param, pv);
                 ctx.func.params.push(pv);
                 ctx.func.param_reps.push(param_rep(
@@ -5624,9 +5818,99 @@ fn lower_aether_def(def: &crate::aether::AetherDef, ctx: LowerDefCtx<'_>) -> Lir
         other => other,
     };
 
-    let result = ctx.lower_expr_aether(body);
+    let result = if ctx.func.raw_result {
+        let result = ctx.lower_tail_aether(body, true);
+        ctx.as_raw(result)
+    } else {
+        ctx.lower_expr_aether(body)
+    };
     ctx.set_terminator(LirTerminator::Return(result));
 
+    ctx.func
+}
+
+/// The tagged function a worker's def keeps (proposal 0209): it unboxes the
+/// raw positions, calls the worker and boxes a raw result. Closures, other
+/// modules and the runtime call it by the def's id and symbol, as before. It
+/// has no debug information, so a debugger stops in the worker only.
+// @KI-256: part b, raw Int workers for direct calls.
+fn lower_worker_wrapper(
+    def: &crate::aether::AetherDef,
+    ctx: LowerDefCtx<'_>,
+    worker: &AsWorker,
+) -> LirFunction {
+    let func_id = LirFuncId(def.binder.id.0);
+    let debug_name = format!("def_{}", def.binder.id.0);
+    let qualified_name =
+        lir_symbol_name_for_def(def.binder.id, def.is_anonymous, ctx.qualified_names, &debug_name);
+    let mut ctx = FnLower::new(
+        debug_name,
+        func_id,
+        qualified_name,
+        FnLowerCtx {
+            program: ctx.program,
+            interner: ctx.interner,
+            globals_map: ctx.globals_map,
+            extern_symbols: ctx.extern_symbols,
+            name_binder_map: ctx.name_binder_map,
+            binder_func_id_map: ctx.binder_func_map,
+            qualified_names: ctx.qualified_names,
+            top_level_value_map: ctx.top_level_value_map,
+            raw_ints_enabled: ctx.raw_ints_enabled,
+            parameterized_effects_in_program: ctx.parameterized_effects_in_program,
+            async_indirect_calls: false,
+        },
+    );
+    // A closure of the def enters here, and the debugger names a fiber by
+    // its entry, so the wrapper keeps the def's name. Artificial, with its
+    // code at line 0, it is no place for a breakpoint to bind.
+    let name = ctx.name_of(def.name);
+    ctx.place(LirFnKind::Named(name), LirLoc::from_span(def.span));
+    if let Some(debug) = ctx.func.debug.as_mut() {
+        debug.artificial = true;
+    }
+    ctx.current_loc = LirLoc::NONE;
+    ctx.func.result_rep = result_rep_for_aether_def_expr(&def.expr, def.result_ty.as_ref());
+    let AetherExpr::Lam { params, .. } = &def.expr else {
+        unreachable!("a worker is a function");
+    };
+    let mut args = Vec::with_capacity(params.len());
+    for (param, &raw) in params.iter().zip(&worker.abi.raw_params) {
+        let pv = ctx.fresh_var();
+        ctx.func.params.push(pv);
+        if raw {
+            // Its borrow mode is `Owned`, so the unbox consumes the word.
+            ctx.func.param_reps.push(crate::core::FluxRep::TaggedRep);
+            let dst = ctx.fresh_var();
+            ctx.emit(LirInstr::UnboxInt { dst, val: pv, release: true });
+            ctx.mark_raw(dst);
+            args.push(dst);
+        } else {
+            ctx.func.param_reps.push(param.rep);
+            args.push(pv);
+        }
+    }
+    let cont_idx = ctx.new_block();
+    let result = ctx.fresh_var();
+    ctx.func.blocks[cont_idx].params.push(result);
+    let dummy = ctx.fresh_var();
+    ctx.emit(LirInstr::Const { dst: dummy, value: LirConst::None });
+    ctx.set_terminator(LirTerminator::Call {
+        dst: result,
+        func: dummy,
+        args,
+        cont: BlockId(cont_idx as u32),
+        kind: CallKind::Direct { func_id: worker.id },
+        suppress_yield_check: false,
+        yield_cont: None,
+        held: None,
+    });
+    ctx.switch_to_block(cont_idx);
+    if worker.abi.raw_result {
+        ctx.mark_raw(result);
+    }
+    let result = ctx.as_uniform(result);
+    ctx.set_terminator(LirTerminator::Return(result));
     ctx.func
 }
 
@@ -6912,6 +7196,8 @@ mod tests {
             capture_vars: Vec::new(),
             param_reps: vec![FluxRep::TaggedRep],
             raw_ints: std::collections::HashSet::new(),
+            raw_result: false,
+            is_worker: false,
             result_rep: FluxRep::TaggedRep,
         };
         let mut program = LirProgram::new();

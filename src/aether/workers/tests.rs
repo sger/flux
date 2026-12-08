@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::{WorkerAbi, worker_call};
 use crate::compiler::Compiler;
-use crate::core::{CoreBinderId, CoreExpr, CoreProgram};
+use crate::core::{CoreBinderId, CoreExpr, CorePrimOp, CoreProgram};
 use crate::syntax::{lexer::Lexer, parser::Parser};
 
 /// The workers a native plan of `src` picks, by function name, as
@@ -154,6 +154,42 @@ fn a_call_to_another_module_rules_a_function_out() {
         rebind_calls(&mut fib.expr, own, CoreBinderId(u32::MAX - 1));
     });
     assert!(!chosen.contains_key("fib"), "{chosen:?}");
+}
+
+#[test]
+fn a_call_to_a_function_that_can_yield_rules_a_function_out() {
+    // @KI-256: `Flow.Event.sync_id` calls the intrinsic `event_wait_id`,
+    // whose body is `primop EventWait`; the yield is one call away.
+    let src = r#"
+fn helper(n: Int) -> Int { n + 1 }
+fn caller(n: Int) -> Int { if n < 0 { n } else { helper(n) } }
+fn main() with IO { print(caller(1)) }
+"#;
+    let chosen = chosen_after(src, |core, compiler| {
+        let helper = core
+            .defs
+            .iter_mut()
+            .find(|def| compiler.interner.resolve(def.name) == "helper")
+            .expect("helper");
+        set_primops(&mut helper.expr, CorePrimOp::EventWait);
+    });
+    assert!(!chosen.contains_key("helper"), "{chosen:?}");
+    assert!(!chosen.contains_key("caller"), "{chosen:?}");
+}
+
+fn set_primops(expr: &mut CoreExpr, to: CorePrimOp) {
+    match expr {
+        CoreExpr::PrimOp { op, args, .. } => {
+            *op = to;
+            args.iter_mut().for_each(|arg| set_primops(arg, to));
+        }
+        CoreExpr::Lam { body, .. } => set_primops(body, to),
+        CoreExpr::Let { rhs, body, .. } => {
+            set_primops(rhs, to);
+            set_primops(body, to);
+        }
+        _ => {}
+    }
 }
 
 fn rebind_calls(expr: &mut CoreExpr, from: CoreBinderId, to: CoreBinderId) {
