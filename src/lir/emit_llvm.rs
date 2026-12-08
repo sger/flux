@@ -2816,8 +2816,7 @@ impl<'a> FnEmitter<'a> {
     /// `dst`), insert the yield-check shape:
     ///
     /// ```llvm
-    ///   %y = call i32 @flux_is_yielding()
-    ///   %y_nz = icmp ne i32 %y, 0
+    ///   %y_nz = icmp eq i64 %dst, 10          ; FLUX_YIELD_SENTINEL
     ///   br i1 %y_nz, label %yield.N, label %yield.cont.N
     /// yield.N:
     ///   ; when Call.yield_cont is Some (slice 3b-ii):
@@ -2836,7 +2835,8 @@ impl<'a> FnEmitter<'a> {
     /// that configuration `yield_cont` is populated for every normal Call.
     /// `sentinel_result`: the call's result, when the callee gives back
     /// `FLUX_YIELD_SENTINEL` exactly when it yields, so the check compares it
-    /// instead of calling `flux_is_yielding`.
+    /// instead of calling `flux_is_yielding`. Every call but an async
+    /// primop's passes it (@KI-259).
     fn emit_yield_check_after_call(
         &mut self,
         cont: BlockId,
@@ -3281,7 +3281,7 @@ impl<'a> FnEmitter<'a> {
                         LlvmTerminator::Br { target: self.label(*cont) }
                     }
                 } else if self.emit_yield_checks && !suppress_yield_check && yield_cont.is_some() {
-                    // Slice 3b-ii: emit `flux_is_yielding` + cond-br. On the
+                    // Slice 3b-ii: test for a yield and cond-br. On the
                     // yield path, build a closure over the synthesized
                     // continuation function (populated in Call.yield_cont by
                     // the `cont_split` pre-pass) and hand it to
@@ -3289,7 +3289,12 @@ impl<'a> FnEmitter<'a> {
                     // continuation are known non-suspending call sites after
                     // cont_split filtering, so they must not observe a stale
                     // yielding flag and return a bare sentinel.
-                    self.emit_yield_check_after_call(*cont, yield_cont.as_ref(), None)
+                    // @KI-259: a Flux function, and `flux_call_closure_exact`,
+                    // gives back the sentinel exactly when it yields, and no
+                    // value is 10, so the test compares the call's result
+                    // instead of calling `flux_is_yielding`.
+                    let result = self.var(*dst);
+                    self.emit_yield_check_after_call(*cont, yield_cont.as_ref(), Some(result))
                 } else {
                     // Default output (yield checks disabled): branch straight
                     // to `cont`. Byte-identical to pre-slice-3a IR.
