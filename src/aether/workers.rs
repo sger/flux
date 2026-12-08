@@ -1,0 +1,212 @@
+//! Which functions get a raw Int worker (proposal 0209, S1).
+//!
+//! A worker takes the Int parameters its body reads raw as raw words, and may
+//! return a raw Int. Known calls of exactly its arity in the same program call
+//! it; the function's own symbol stays a wrapper in the uniform ABI, for
+//! closures, other modules and the runtime. This module only decides: boxing
+//! lowers worker calls and bodies from the map, its checker and LIR read the
+//! same map, and nothing works the answer out again.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::core::{CoreBinderId, CoreExpr, CoreProgram, FluxRep, passes::scalar_result_reps};
+use crate::syntax::{Identifier, interner::Interner};
+
+use super::{
+    borrow_infer::{BorrowMode, BorrowRegistry},
+    explicit_boxing, owned_clone,
+};
+
+/// Which of a worker's positions are raw words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerAbi {
+    pub raw_params: Vec<bool>,
+    pub raw_result: bool,
+}
+
+/// Each worker's raw positions, by the function's binder.
+pub type WorkerMap = HashMap<CoreBinderId, WorkerAbi>;
+
+/// The worker a call reaches, if any: its callee is a worker and the call
+/// passes exactly the worker's arguments. A partial or an over-application
+/// goes through the wrapper, as any closure call does.
+pub fn worker_call(
+    workers: &WorkerMap,
+    callee: Option<CoreBinderId>,
+    nargs: usize,
+) -> Option<&WorkerAbi> {
+    workers.get(&callee?).filter(|abi| abi.raw_params.len() == nargs)
+}
+
+/// The workers of `core`, before explicit boxing.
+///
+/// A function qualifies if it is named, top level and not `main` or a
+/// dictionary; its name is defined once, so LIR's name-based resolution can't
+/// send a worker call elsewhere; and it can't yield. Core keeps no effect rows,
+/// so that is a property of the body: `effect_free_functions` already rejects
+/// performs, handlers, lambdas and calls it can't name, and every primop must
+/// be one that can't suspend.
+///
+/// Then two fixpoints shrink the choice together, as GHC's boxity and CPR
+/// analyses do. A parameter is raw if it is `IntRep` and the body reads it raw,
+/// a worker call's raw argument included: one only passed on tagged would have
+/// to be boxed again. The result is raw if the function returns an Int and no
+/// tail of it calls something whose result isn't raw, which would no longer be
+/// a tail call. A function left with nothing raw isn't a worker.
+// @KI-256: part b, raw Int workers for direct calls.
+pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
+    let effect_free = owned_clone::effect_free_functions(core);
+    let mut name_uses: HashMap<Identifier, usize> = HashMap::new();
+    for def in &core.defs {
+        *name_uses.entry(def.name).or_insert(0) += 1;
+    }
+    let result_reps = scalar_result_reps(core);
+    let globals: HashSet<CoreBinderId> = core.defs.iter().map(|def| def.binder.id).collect();
+
+    let mut workers: WorkerMap = core
+        .defs
+        .iter()
+        .filter(|def| effect_free.contains(&def.binder.id))
+        .filter(|def| owned_clone::is_named_function(def, interner))
+        .filter(|def| name_uses[&def.name] == 1)
+        .filter(|def| only_primops_that_return(&def.expr))
+        .filter_map(|def| {
+            let CoreExpr::Lam { params, .. } = &def.expr else { return None };
+            let raw_params = params.iter().map(|param| param.rep == FluxRep::IntRep).collect();
+            let raw_result =
+                result_reps.get(&def.binder.id) == Some(&(params.len(), FluxRep::IntRep));
+            Some((def.binder.id, WorkerAbi { raw_params, raw_result }))
+        })
+        .filter(|(_, abi)| has_raw(abi))
+        .collect();
+
+    loop {
+        let mut next = workers.clone();
+        for def in &core.defs {
+            let Some(abi) = next.get_mut(&def.binder.id) else { continue };
+            let CoreExpr::Lam { params, body, .. } = &def.expr else { continue };
+            for (index, param) in params.iter().enumerate() {
+                if abi.raw_params[index]
+                    && !explicit_boxing::reads_param_raw(&globals, params, body, param.id, &workers)
+                {
+                    abi.raw_params[index] = false;
+                }
+            }
+            if abi.raw_result && !tails_raw(body, &workers) {
+                abi.raw_result = false;
+            }
+        }
+        next.retain(|_, abi| has_raw(abi));
+        if next == workers {
+            return workers;
+        }
+        workers = next;
+    }
+}
+
+/// Fixes each raw parameter's borrow mode at `Owned`, after inference. A raw
+/// word holds nothing to count, so inside the worker the mode means nothing.
+/// It does mean something to the wrapper, whose unbox then consumes the
+/// uniform word, and the module interface shows the mode a parameter read raw
+/// already had: its unbox consumed it.
+pub(super) fn own_raw_params(
+    core: &mut CoreProgram,
+    registry: &mut BorrowRegistry,
+    workers: &WorkerMap,
+) {
+    for def in &mut core.defs {
+        let (Some(abi), Some(signature)) =
+            (workers.get(&def.binder.id), def.borrow_signature.as_mut())
+        else {
+            continue;
+        };
+        let mut changed = false;
+        for (mode, &raw) in signature.params.iter_mut().zip(&abi.raw_params) {
+            if raw && *mode != BorrowMode::Owned {
+                *mode = BorrowMode::Owned;
+                changed = true;
+            }
+        }
+        if changed {
+            registry.upsert_user_signature(def.binder, signature.clone());
+        }
+    }
+}
+
+fn has_raw(abi: &WorkerAbi) -> bool {
+    abi.raw_result || abi.raw_params.iter().any(|&raw| raw)
+}
+
+fn only_primops_that_return(expr: &CoreExpr) -> bool {
+    let mut ok = true;
+    visit(expr, &mut |node| {
+        if let CoreExpr::PrimOp { op, .. } = node {
+            ok &= op.cannot_suspend();
+        }
+    });
+    ok
+}
+
+/// Whether every value `body` returns can be a raw word without costing a
+/// tail call: no tail calls a function whose result isn't raw. A tail that
+/// names a call's `let` (`let r = f(x); r`) counts as that call, since LIR
+/// makes it one, and so does every `return`.
+fn tails_raw(body: &CoreExpr, workers: &WorkerMap) -> bool {
+    let mut calls: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
+    visit(body, &mut |node| {
+        if let CoreExpr::Let { var, rhs, .. } = node {
+            calls.insert(var.id, tail(rhs));
+        }
+    });
+    let mut returns = Vec::new();
+    visit(body, &mut |node| {
+        if let CoreExpr::Return { value, .. } = node {
+            returns.push(value.as_ref());
+        }
+    });
+    returns.into_iter().chain(std::iter::once(body)).all(|value| tail_raw(value, &calls, workers))
+}
+
+fn tail_raw(
+    expr: &CoreExpr,
+    calls: &HashMap<CoreBinderId, &CoreExpr>,
+    workers: &WorkerMap,
+) -> bool {
+    match expr {
+        CoreExpr::Let { body, .. }
+        | CoreExpr::LetRec { body, .. }
+        | CoreExpr::LetRecGroup { body, .. } => tail_raw(body, calls, workers),
+        CoreExpr::Case { alts, .. } => alts.iter().all(|alt| tail_raw(&alt.rhs, calls, workers)),
+        CoreExpr::App { func, args, .. } => match func.as_ref() {
+            CoreExpr::Var { var, .. } => {
+                worker_call(workers, var.binder, args.len()).is_some_and(|abi| abi.raw_result)
+            }
+            _ => false,
+        },
+        CoreExpr::Var { var, .. } => match var.binder.and_then(|id| calls.get(&id)) {
+            Some(call @ CoreExpr::App { .. }) => tail_raw(call, calls, workers),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+fn tail(expr: &CoreExpr) -> &CoreExpr {
+    match expr {
+        CoreExpr::Let { body, .. }
+        | CoreExpr::LetRec { body, .. }
+        | CoreExpr::LetRecGroup { body, .. } => tail(body),
+        other => other,
+    }
+}
+
+/// Calls `f` on `expr` and every expression inside it.
+fn visit<'a>(expr: &'a CoreExpr, f: &mut impl FnMut(&'a CoreExpr)) {
+    f(expr);
+    for child in owned_clone::children(expr) {
+        visit(child, f);
+    }
+}
+
+#[cfg(test)]
+mod tests;

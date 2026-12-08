@@ -1277,6 +1277,9 @@ pub struct Compiler {
     /// can't intern, and which functions get a clone is only known once it has run
     /// (0200 C1).
     pub owned_clone_names: HashMap<Identifier, Identifier>,
+    /// Whether plans give functions raw Int workers (proposal 0209). Only a
+    /// native plan does: the VM's unboxes are copies.
+    raw_int_workers: bool,
     /// One entry per module this compiler lowered while `debug_level` was
     /// enabled, in lowering order.
     debug_infos: Vec<crate::debuginfo::ProgramDebugInfo>,
@@ -1856,6 +1859,7 @@ impl Compiler {
             strict_mode: false,
             debug_level: crate::debuginfo::DebugLevel::None,
             owned_clone_names: HashMap::new(),
+            raw_int_workers: false,
             debug_infos: Vec::new(),
             left_debug_tables: None,
             pipe_sites: debug_sites::PipeSites::default(),
@@ -2107,6 +2111,7 @@ impl Compiler {
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
+            self.raw_int_workers,
         )?;
         if crate::aether::verify::contract_gate() {
             crate::core::passes::verify_aether_program_contract(&aether, Some(&self.interner))?;
@@ -2169,6 +2174,12 @@ impl Compiler {
     /// traces have none.
     pub fn enable_owned_clones(&mut self, program: &Program) {
         self.intern_owned_clone_names(&program.statements);
+    }
+
+    /// Plans from here on give functions raw Int workers (proposal 0209). Only a
+    /// native plan wants them: the VM's unboxes are copies.
+    pub fn enable_raw_int_workers(&mut self) {
+        self.raw_int_workers = true;
     }
 
     fn intern_owned_clone_names(&mut self, statements: &[Statement]) {

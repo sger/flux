@@ -37,6 +37,7 @@ pub mod reuse_analysis;
 pub mod reuse_spec;
 pub mod tail_resumptive;
 pub mod verify;
+pub mod workers;
 
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
@@ -236,13 +237,16 @@ pub struct AetherProgram {
     /// The lambdas a debug build's simplifier inlined (proposal 0188 S9c),
     /// for debug information.
     pub inline_sites: Vec<crate::core::InlineSite>,
+    /// The functions with a raw Int worker, consuming clones included
+    /// (proposal 0209). Empty but for a native build.
+    pub workers: workers::WorkerMap,
 }
 
 impl AetherProgram {
     pub fn from_core(core: CoreProgram) -> Self {
         let defs = core.defs.iter().cloned().map(AetherDef::from_core).collect();
         let top_level_items = core.top_level_items.clone();
-        Self { core, defs, top_level_items, inline_sites: Vec::new() }
+        Self { core, defs, top_level_items, inline_sites: Vec::new(), workers: Default::default() }
     }
 
     pub fn as_core(&self) -> &CoreProgram {
@@ -266,7 +270,7 @@ impl AetherProgram {
         defs: Vec<AetherDef>,
         top_level_items: Vec<CoreTopLevelItem>,
     ) -> Self {
-        Self { core, defs, top_level_items, inline_sites: Vec::new() }
+        Self { core, defs, top_level_items, inline_sites: Vec::new(), workers: Default::default() }
     }
 }
 
@@ -1030,8 +1034,9 @@ pub fn lower_core_to_native_aether_program(
     interner: Option<&Interner>,
     preloaded_registry: borrow_infer::BorrowRegistry,
     clone_names: &std::collections::HashMap<crate::syntax::Identifier, crate::syntax::Identifier>,
+    workers: bool,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
-    lower_with_clone_names(core, interner, preloaded_registry, Some(clone_names))
+    lower_with_clone_names(core, interner, preloaded_registry, Some(clone_names), workers)
 }
 
 #[allow(clippy::result_large_err)]
@@ -1040,7 +1045,7 @@ pub fn lower_core_to_aether_program(
     interner: Option<&Interner>,
     preloaded_registry: borrow_infer::BorrowRegistry,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
-    lower_with_clone_names(core, interner, preloaded_registry, None)
+    lower_with_clone_names(core, interner, preloaded_registry, None, false)
 }
 
 #[allow(clippy::result_large_err)]
@@ -1051,18 +1056,25 @@ fn lower_with_clone_names(
     clone_names: Option<
         &std::collections::HashMap<crate::syntax::Identifier, crate::syntax::Identifier>,
     >,
+    workers: bool,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
     let mut warnings = Vec::new();
     // A failure kept by an earlier pipeline run that nobody reported must
     // not be blamed on this program.
     let _ = take_pass_failure();
     let mut semantic_core = core.clone();
-    explicit_boxing::run(&mut semantic_core, interner)?;
+    // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
+    let mut worker_map = match (workers, interner) {
+        (true, Some(interner)) => workers::choose(&semantic_core, interner),
+        _ => workers::WorkerMap::new(),
+    };
+    explicit_boxing::run(&mut semantic_core, interner, &worker_map)?;
     let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
         &mut semantic_core,
         interner,
         preloaded_registry,
     );
+    workers::own_raw_params(&mut semantic_core, &mut borrow_registry, &worker_map);
     // Clones first: planning the originals chooses among them.
     let mut clones = match (clone_names, interner) {
         (Some(names), Some(interner)) => {
@@ -1130,6 +1142,12 @@ fn lower_with_clone_names(
     let mut defs: Vec<AetherDef> = lowered.into_iter().flatten().collect();
 
     owned_clone::keep_reached(&defs, &mut clones);
+    // A clone copies its original's boxed body, raw positions and all.
+    for clone in &clones {
+        if let Some(abi) = clone.owned_clone_of.and_then(|of| worker_map.get(&of)).cloned() {
+            worker_map.insert(clone.binder.id, abi);
+        }
+    }
     defs.append(&mut clones);
 
     if let Some(interner) = interner {
@@ -1141,5 +1159,7 @@ fn lower_with_clone_names(
     }
 
     let top_level_items = semantic_core.top_level_items.clone();
-    Ok((AetherProgram::new(semantic_core, defs, top_level_items), warnings))
+    let mut program = AetherProgram::new(semantic_core, defs, top_level_items);
+    program.workers = worker_map;
+    Ok((program, warnings))
 }

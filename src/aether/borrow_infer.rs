@@ -188,7 +188,11 @@ impl BorrowRegistry {
         self.by_name.entry(name).or_insert(signature);
     }
 
-    fn upsert_user_signature(&mut self, binder: CoreBinder, signature: BorrowSignature) -> bool {
+    pub(super) fn upsert_user_signature(
+        &mut self,
+        binder: CoreBinder,
+        signature: BorrowSignature,
+    ) -> bool {
         let binder_changed = self.by_binder.get(&binder.id) != Some(&signature);
         let name_changed = self.by_name.get(&binder.name) != Some(&signature);
         self.by_binder.insert(binder.id, signature.clone());
