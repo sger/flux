@@ -1,6 +1,6 @@
 - Feature Name: An inline perform, a static evidence index, and a clause branch that leaves its handle
 - Start Date: 2026-12-08
-- Status: Draft
+- Status: Accepted (2026-12-08)
 - Proposal PR:
 - Flux Issue: KI-247, KI-260 (Perf Gaps task T10)
 
