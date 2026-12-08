@@ -621,6 +621,8 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
         let mut log = open_log(&log_path).map_err(io)?;
         let mut counts = ParityCounts::default();
         let mut failed_runs = 0;
+        // A run that exits non-zero with no failing fixture to account for it.
+        let mut unexplained_runs = 0;
         let dirs = ["tests/parity", "examples/aether"];
         for dir in dirs {
             println!("{}", Paint::detect().bold(&format!("=== {dir}")));
@@ -631,17 +633,40 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
                     .map_err(io)?;
             if run.exit != 0 {
                 failed_runs += 1;
+                if run.failures.is_empty() {
+                    unexplained_runs += 1;
+                }
             }
             counts.absorb(run);
         }
         let took = started.elapsed();
         println!("took {}", format_duration(took));
-        let ok = counts.mismatches == 0 && counts.expected == 0 && failed_runs == 0;
+        // With a base, a fixture that failed there too is the base's state,
+        // not this change's: only a new failure fails the step, as metrics
+        // and behaviour compare with the base.
+        let base_log = match (&options.base, &base_out) {
+            (Some(base), Some(base_out)) => fs::read_to_string(base_out.join("parity_heap.txt"))
+                .ok()
+                .map(|text| (base.as_str(), text)),
+            _ => None,
+        };
+        let (new, known) = match &base_log {
+            Some((_, text)) => split_by_base(&counts.failures, text),
+            None => (counts.failures.clone(), Vec::new()),
+        };
+        let ok = match &base_log {
+            Some(_) => new.is_empty() && unexplained_runs == 0,
+            None => counts.mismatches == 0 && counts.expected == 0 && failed_runs == 0,
+        };
+        let as_in_base = match &base_log {
+            Some((base, _)) => format!(", {} as in {base}", known.len()),
+            None => String::new(),
+        };
         let entry = outcome.record(
         "heap parity",
         ok,
         format!(
-            "heap parity ({} MISMATCH, {} EXPECTED_OUTPUT_MISMATCH, {} file(s) leak, {failed_runs} of {} dir(s) exited non-zero)",
+            "heap parity ({} MISMATCH, {} EXPECTED_OUTPUT_MISMATCH{as_in_base}, {} file(s) leak, {failed_runs} of {} dir(s) exited non-zero)",
             counts.mismatches,
             counts.expected,
             counts.leaks.len(),
@@ -650,7 +675,13 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
         took,
     );
         if !ok {
-            entry.details = capped(&counts.failures, &log_path);
+            entry.details = capped(&new, &log_path);
+        }
+        if let Some((base, _)) = &base_log
+            && let Some(line) =
+                listed_note(&known, "", &format!("failure(s) as in {base}"), &log_path)
+        {
+            outcome.note("heap parity", line, None);
         }
         note_unexpected_passes(&mut outcome, "heap parity", &counts, &log_path);
         if let Some(line) = listed_note(&counts.leaks, "LEAK ", "file(s) leak", &log_path) {
@@ -659,6 +690,22 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
     }
 
     Ok(finish(&mut outcome, &out, base_out.as_deref(), options))
+}
+
+/// `failures` split into those `base_log` (a base run's `parity_heap.txt`)
+/// does not have and those it has, each matched by its verdict and file.
+fn split_by_base(failures: &[String], base_log: &str) -> (Vec<String>, Vec<String>) {
+    let key = |line: &str| -> Option<(String, String)> {
+        let mut words = line.split_whitespace();
+        let verdict = words.next()?;
+        if !matches!(verdict, "MISMATCH" | "EXPECTED_OUTPUT_MISMATCH") {
+            return None;
+        }
+        Some((verdict.to_string(), words.next()?.to_string()))
+    };
+    let in_base: std::collections::HashSet<(String, String)> =
+        base_log.lines().filter_map(key).collect();
+    failures.iter().cloned().partition(|line| key(line).is_none_or(|k| !in_base.contains(&k)))
 }
 
 /// The directories the behaviour check runs: main parity's, the guide and
@@ -1101,6 +1148,25 @@ mod tests {
         assert_eq!(shuffle_seed("s6"), shuffle_seed("s6"));
         assert_ne!(shuffle_seed("s6"), shuffle_seed("s7"));
         assert_eq!(shuffle_seed("s6"), sweep::fnv64(b"s6"));
+    }
+
+    #[test]
+    fn a_heap_failure_the_base_had_is_not_new() {
+        let base_log = "=== tests/parity\nPASS tests/parity/a.flx\nMISMATCH tests/parity/b.flx\n  diagnosis: timeout\nEXPECTED_OUTPUT_MISMATCH tests/parity/c.flx\n";
+        let failures = [
+            "MISMATCH tests/parity/b.flx".to_string(),
+            "MISMATCH tests/parity/c.flx".to_string(),
+            "EXPECTED_OUTPUT_MISMATCH tests/parity/c.flx".to_string(),
+            "MISMATCH tests/parity/d.flx".to_string(),
+        ];
+        let (new, known) = split_by_base(&failures, base_log);
+        assert_eq!(new, ["MISMATCH tests/parity/c.flx", "MISMATCH tests/parity/d.flx"]);
+        assert_eq!(
+            known,
+            ["MISMATCH tests/parity/b.flx", "EXPECTED_OUTPUT_MISMATCH tests/parity/c.flx"]
+        );
+        let (new, known) = split_by_base(&failures, "");
+        assert_eq!((new.len(), known.len()), (4, 0));
     }
 
     #[test]
