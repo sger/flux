@@ -230,6 +230,52 @@ fn main() with IO {
     assert!(workers.is_empty(), "worker copies emitted: {workers:?}");
 }
 
+// @KI-259: a callee that yields returns the sentinel (10), so the caller tests
+// the call's result and does not call `flux_is_yielding`.
+#[test]
+fn a_call_that_may_yield_compares_its_result_with_the_sentinel() {
+    let ran = crate::support::flux_runner::flux_source(
+        r#"
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn product(xs: List<Int>) -> Int with Abort {
+    match xs {
+        [] -> 0,
+        [y | ys] -> if y == 0 { perform Abort.done(0) } else { y * product(ys) },
+    }
+}
+
+fn main() with IO {
+    print(product([3, 2, 1, 0, 5]) handle Abort { done(resume, r) -> r })
+}
+"#,
+        "yield_check_sentinel",
+    )
+    .native()
+    .no_cache()
+    .args(&["--emit-llvm"])
+    .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let product = llvm_function_text(&ran.stdout, "flux_product");
+    let lines: Vec<&str> = product.lines().map(str::trim).collect();
+    let call = lines
+        .iter()
+        .position(|line| line.contains("call fastcc i64 @flux_product("))
+        .unwrap_or_else(|| panic!("no recursive call in product:\n{product}"));
+    let result = lines[call].split(" = ").next().expect("the call has a result");
+    let compare = format!("icmp eq i64 {result}, 10");
+    assert!(
+        lines[call + 1..].iter().take(3).any(|line| line.contains(&compare)),
+        "the recursive call's result is not compared with the sentinel:\n{product}"
+    );
+    assert!(
+        !product.contains("@flux_is_yielding"),
+        "product still calls flux_is_yielding:\n{product}"
+    );
+}
+
 #[test]
 fn emitted_factorial_module_verifies_with_opt_when_available() {
     if Command::new("opt").arg("--version").output().is_err() {
