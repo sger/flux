@@ -301,8 +301,10 @@ pub fn emit_llvm_module_with_debug(
     // Emit closure entry wrappers for direct functions used as higher-order values.
     // These thin wrappers convert (i64 closure_raw, ptr args, i32 nargs) → direct call.
     for func in &program.functions {
+        // @KI-256: a raw Int worker is never a closure; its tagged wrapper is.
         if func.capture_vars.is_empty()
             && func.qualified_name != "main"
+            && !func.is_worker
             && !crate::lir::run_async_outline::is_run_async_with_outline_helper(func)
         {
             let linkage =
@@ -1298,7 +1300,11 @@ impl<'a> FnEmitter<'a> {
             let is_outline_helper =
                 crate::lir::run_async_outline::is_run_async_with_outline_helper(self.func);
             LlvmFunction {
-                linkage: if is_outline_helper || is_dict_lir_function(self.func) {
+                // @KI-256: only its own module's known calls reach a worker.
+                linkage: if is_outline_helper
+                    || is_dict_lir_function(self.func)
+                    || self.func.is_worker
+                {
                     Linkage::Internal
                 } else {
                     Linkage::External

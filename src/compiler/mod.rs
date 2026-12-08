@@ -2174,6 +2174,8 @@ impl Compiler {
     /// traces have none.
     pub fn enable_owned_clones(&mut self, program: &Program) {
         self.intern_owned_clone_names(&program.statements);
+        // @KI-256: part b. A native plan gives functions raw Int workers too.
+        self.raw_int_workers = true;
     }
 
     /// Plans from here on give functions raw Int workers (proposal 0209). Only a
@@ -6553,6 +6555,8 @@ impl Compiler {
         let mut pre_pass_core = None;
         let capture = self.debug_level.is_enabled().then_some(&mut pre_pass_core);
         self.intern_owned_clone_names(&effective_program.statements);
+        // @KI-256: part b. A native module gives functions raw Int workers.
+        self.raw_int_workers = true;
         let aether = self.lower_aether_from_program(&effective_program, optimize, true, capture)?;
         if let Some(core) = &pre_pass_core {
             self.record_debug_info(core);

@@ -1,0 +1,18 @@
+// Raw Int workers (proposal 0209): `fib`'s known calls go to its worker,
+// which keeps its name, so a backtrace shows `fib` frames and its raw
+// parameter shows as an Int. `apply` calls it as a closure, which reaches
+// the tagged wrapper, and the wrapper has no line to stop on.
+fn fib(n: Int) -> Int {
+    if n < 2 {
+        n
+    } else {
+        fib(n - 1) + fib(n - 2)
+    }
+}
+
+fn apply(f, x: Int) -> Int { f(x) }
+
+fn main() {
+    print(fib(5))
+    print(apply(fib, 3))
+}

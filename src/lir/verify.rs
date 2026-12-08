@@ -55,6 +55,9 @@ pub enum Rule {
     /// The values copied into one block parameter are raw on some edges and
     /// uniform on others.
     JoinReps,
+    /// A raw Int worker (proposal 0209) is made into a closure, or a call's
+    /// result or a tail call's does not have the rep its callee returns.
+    Worker,
 }
 
 impl Rule {
@@ -71,6 +74,7 @@ impl Rule {
             Rule::RawInUniform => "raw word in a uniform place",
             Rule::UniformInRaw => "uniform word in a raw place",
             Rule::JoinReps => "join of raw and uniform words",
+            Rule::Worker => "raw Int worker",
         }
     }
 }
@@ -183,6 +187,11 @@ fn verify_function(program: &LirProgram, function: &LirFunction, errors: &mut Ve
             }
         }
         for instr in &block.instrs {
+            if let LirInstr::MakeClosure { func_id, .. } = instr
+                && program.func_by_id(*func_id).is_some_and(|callee| callee.is_worker)
+            {
+                report(at, Rule::Worker, format!("a closure of the worker {}", func_id.0));
+            }
             if let LirInstr::MakeClosure { func_id, captures, .. } = instr {
                 match program.func_by_id(*func_id) {
                     None => report(at, Rule::Callee, missing(*func_id, "a closure")),
@@ -214,7 +223,12 @@ fn verify_function(program: &LirProgram, function: &LirFunction, errors: &mut Ve
         };
         let (func_id, captures) = match kind {
             CallKind::Direct { func_id } => (*func_id, 0),
-            CallKind::DirectClosure { func_id, captures } => (*func_id, captures.len()),
+            CallKind::DirectClosure { func_id, captures } => {
+                if program.func_by_id(*func_id).is_some_and(|callee| callee.is_worker) {
+                    report(at, Rule::Worker, format!("a closure call of the worker {}", func_id.0));
+                }
+                (*func_id, captures.len())
+            }
             _ => continue,
         };
         match program.func_by_id(func_id) {
@@ -586,9 +600,52 @@ fn check_reps(
                 check_rep(&raw, at, var, need, place, report);
             }
         }
-        for (var, need, place) in terminator_operand_reps(program, &block.terminator) {
+        for (var, need, place) in terminator_operand_reps(program, function, &block.terminator) {
             check_rep(&raw, at, var, need, place, report);
         }
+        check_result_reps(program, function, &raw, block, report);
+    }
+}
+
+/// The rep of what a call gives back is its callee's: a raw Int worker's
+/// raw result is raw (proposal 0209), and every other is uniform. A tail
+/// call returns its callee's result as the caller's, so the two agree.
+// @KI-256: part b, raw Int workers for direct calls.
+fn check_result_reps(
+    program: &LirProgram,
+    function: &LirFunction,
+    raw: &HashSet<LirVar>,
+    block: &super::LirBlock,
+    report: &mut impl FnMut(Option<BlockId>, Rule, String),
+) {
+    let callee_raw = |kind: &CallKind| match *kind {
+        CallKind::Direct { func_id } | CallKind::DirectClosure { func_id, .. } => {
+            program.func_by_id(func_id).is_some_and(|callee| callee.raw_result)
+        }
+        _ => false,
+    };
+    let at = Some(block.id);
+    match &block.terminator {
+        LirTerminator::Call { dst, kind, .. } if callee_raw(kind) != raw.contains(dst) => report(
+            at,
+            Rule::Worker,
+            format!(
+                "the call's result v{} is {}, and its callee returns {}",
+                dst.0,
+                if raw.contains(dst) { "raw" } else { "uniform" },
+                if callee_raw(kind) { "a raw word" } else { "a uniform word" }
+            ),
+        ),
+        LirTerminator::TailCall { kind, .. } if callee_raw(kind) != function.raw_result => report(
+            at,
+            Rule::Worker,
+            format!(
+                "a tail call to a function returning {} from one returning {}",
+                if callee_raw(kind) { "a raw word" } else { "a uniform word" },
+                if function.raw_result { "a raw word" } else { "a uniform word" }
+            ),
+        ),
+        _ => {}
     }
 }
 
@@ -674,6 +731,7 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
 /// alone: lowering emits none.
 fn terminator_operand_reps(
     program: &LirProgram,
+    function: &LirFunction,
     terminator: &LirTerminator,
 ) -> Vec<(LirVar, Rep, &'static str)> {
     use Rep::{Raw, Uniform};
@@ -697,7 +755,10 @@ fn terminator_operand_reps(
         reps
     };
     match terminator {
-        LirTerminator::Return(var) => vec![(*var, Uniform, "the returned value")],
+        // @KI-256: a worker whose result is raw returns raw words.
+        LirTerminator::Return(var) => {
+            vec![(*var, if function.raw_result { Raw } else { Uniform }, "the returned value")]
+        }
         LirTerminator::Branch { cond, .. } => vec![(*cond, Raw, "the condition")],
         LirTerminator::MatchCtor { scrutinee, .. } => {
             vec![(*scrutinee, Uniform, "the matched value")]
@@ -770,6 +831,8 @@ mod tests {
             capture_vars: Vec::new(),
             param_reps: Vec::new(),
             raw_ints: std::collections::HashSet::new(),
+            raw_result: false,
+            is_worker: false,
             result_rep: FluxRep::TaggedRep,
         }
     }
@@ -1290,6 +1353,96 @@ mod tests {
         };
         assert_eq!(with_arg(1), Vec::<Rule>::new());
         assert_eq!(with_arg(0), vec![Rule::UniformInRaw]);
+    }
+
+    /// `g(n) = n`, a raw Int worker over a raw parameter, whose result is
+    /// raw when `raw_result` says.
+    fn raw_worker(raw_result: bool) -> LirFunction {
+        let mut g =
+            function(2, "g$w", &[0], vec![block(0, &[], vec![], LirTerminator::Return(v(0)))]);
+        g.raw_ints.insert(v(0));
+        g.is_worker = true;
+        g.raw_result = raw_result;
+        g
+    }
+
+    #[test]
+    fn a_worker_with_a_raw_result_returns_a_raw_word() {
+        assert_eq!(rules(&program(vec![raw_worker(true)])), Vec::<Rule>::new());
+        assert_eq!(rules(&program(vec![raw_worker(false)])), vec![Rule::RawInUniform]);
+    }
+
+    #[test]
+    fn a_call_to_a_raw_result_gives_a_raw_word() {
+        // f(x) = { let n = untag(x); let r = g(n); tag(r) }
+        let caller = |declared_raw: bool| {
+            let mut f = function(
+                1,
+                "f",
+                &[0],
+                vec![
+                    block(
+                        0,
+                        &[],
+                        vec![untag()],
+                        call(2, 0, &[1], 1, CallKind::Direct { func_id: LirFuncId(2) }),
+                    ),
+                    block(
+                        1,
+                        &[2],
+                        vec![LirInstr::TagInt { dst: v(3), raw: v(2) }],
+                        LirTerminator::Return(v(3)),
+                    ),
+                ],
+            );
+            if declared_raw {
+                f.raw_ints.insert(v(2));
+            }
+            rules(&program(vec![f, raw_worker(true)]))
+        };
+        assert_eq!(caller(true), Vec::<Rule>::new());
+        assert!(caller(false).contains(&Rule::Worker), "{:?}", caller(false));
+    }
+
+    #[test]
+    fn a_tail_call_returns_what_its_caller_returns() {
+        // f(x) = g(untag(x)), with f returning a uniform word and g a raw one.
+        let f = function(
+            1,
+            "f",
+            &[0],
+            vec![block(
+                0,
+                &[],
+                vec![untag()],
+                LirTerminator::TailCall {
+                    func: v(0),
+                    args: vec![v(1)],
+                    kind: CallKind::Direct { func_id: LirFuncId(2) },
+                },
+            )],
+        );
+        assert_eq!(rules(&program(vec![f, raw_worker(true)])), vec![Rule::Worker]);
+    }
+
+    #[test]
+    fn a_worker_is_never_made_into_a_closure() {
+        let f = function(
+            1,
+            "f",
+            &[],
+            vec![block(
+                0,
+                &[],
+                vec![LirInstr::MakeClosure {
+                    dst: v(1),
+                    func_id: LirFuncId(2),
+                    captures: Vec::new(),
+                }],
+                LirTerminator::Return(v(1)),
+            )],
+        );
+        assert_eq!(rules(&program(vec![f, raw_worker(true)])), vec![Rule::Worker]);
     }
 
     #[test]

@@ -545,6 +545,12 @@ pub struct LirFunction {
     /// when it checks that a raw word never reaches a slot that holds a
     /// uniform one.
     pub raw_ints: std::collections::HashSet<LirVar>,
+    /// Whether the function returns a raw Int: a raw Int worker whose result
+    /// is raw (proposal 0209). Every other function returns a uniform word.
+    pub raw_result: bool,
+    /// A raw Int worker (proposal 0209): internal, called only by known
+    /// calls of its own module, and never made into a closure.
+    pub is_worker: bool,
     /// Its name and place for a debugger, when lowering knew them.
     pub debug: Option<LirFnDebug>,
 }
@@ -578,6 +584,13 @@ pub struct LirProgram {
     pub suspending_extern_symbols: std::collections::HashSet<String>,
     /// Monotonic allocator for synthetic nested-function IDs.
     next_synthetic_func_id: u32,
+    /// The raw positions of each function with a raw Int worker, by the
+    /// binder its known calls name (proposal 0209).
+    pub workers: crate::aether::workers::WorkerMap,
+    /// The function a known call of each of `workers` reaches. A consuming
+    /// clone is its own worker; any other worker has a synthetic id, beside
+    /// its def's tagged wrapper.
+    pub worker_ids: HashMap<crate::core::CoreBinderId, LirFuncId>,
 }
 
 /// True for direct imported symbols whose native execution can suspend through
@@ -872,6 +885,8 @@ impl LirProgram {
             constructor_fields: HashMap::new(),
             suspending_extern_symbols: std::collections::HashSet::new(),
             next_synthetic_func_id: u32::MAX,
+            workers: HashMap::new(),
+            worker_ids: HashMap::new(),
         }
     }
 
