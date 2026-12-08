@@ -314,6 +314,18 @@ void flux_effect_context_release(void *snapshot_raw) {
 #define EVV_KIND_IN_PLACE      2 /* at the perform, under the handle's */
 #define EVV_KIND_IN_PLACE_PURE 3 /* at the perform, under the perform's */
 #define EVV_KIND_LAST_ACT      4 /* at the prompt, under the handle's, flat resume */
+/* @KI-258: added to the kind when no clause names `resume`
+ * (`aether::tail_resumptive::FINAL_BIT`). A yield to such a handle is final:
+ * the frames it unwinds build no continuation, and the clause gets none. */
+#define EVV_KIND_FINAL         8
+#define EVV_KIND_MASK          7
+
+/* What code passing a yield on gives back: FLUX_YIELD_FINAL for a final
+ * yield, so the compiled frames above take its path without a call (KI-258),
+ * and the sentinel for any other. */
+static inline int64_t yield_unwinds_with(void) {
+    return flux_thread_ctx.yielding == 2 ? FLUX_YIELD_FINAL : FLUX_YIELD_SENTINEL;
+}
 
 /* The `resume` a prompt gives a clause (compose_into_closure's `mode`). */
 #define RESUME_FLAT       0 /* runs the frames, under the caller's evidence */
@@ -513,7 +525,9 @@ static inline __attribute__((always_inline)) int64_t yield_to_entry(int64_t *ent
     /* The perform gives `arg` to the context: the caller holds no reference
      * of its own afterwards, so the context's is the only one, released by
      * flux_yield_prompt after the clause call. */
-    flux_thread_ctx.yielding    = 1;
+    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    int is_final = (kind & EVV_KIND_FINAL) != 0;
+    flux_thread_ctx.yielding    = is_final ? 2 : 1;
     flux_thread_ctx.marker      = m;
     flux_thread_ctx.clause      = clause;
     flux_thread_ctx.op_arg      = arg;
@@ -524,7 +538,7 @@ static inline __attribute__((always_inline)) int64_t yield_to_entry(int64_t *ent
     flux_thread_ctx.op_arity    = (int32_t)flux_untag_int(arity);
     /* @KI-243: only a clause that reads no evidence runs at the prompt under
      * the perform's. flux_perform runs an in-place handle's clauses itself. */
-    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    kind &= EVV_KIND_MASK;
     flux_thread_ctx.clause_tail_resumptive =
         kind == EVV_KIND_LAST_ACT_PURE ? 1 : kind == EVV_KIND_LAST_ACT ? 2 : 0;
     flux_thread_ctx.conts_count = 0;
@@ -535,7 +549,7 @@ static inline __attribute__((always_inline)) int64_t yield_to_entry(int64_t *ent
      * scope. */
     flux_thread_ctx.yield_evv         = flux_thread_ctx.current_evv;
 
-    return FLUX_YIELD_SENTINEL;
+    return is_final ? FLUX_YIELD_FINAL : FLUX_YIELD_SENTINEL;
 }
 
 int64_t flux_yield_to(int64_t htag, int64_t optag, int64_t arg, int64_t arity) {
@@ -669,7 +683,7 @@ int64_t flux_perform_direct(int64_t htag, int64_t optag, int64_t arg, int64_t re
     /* @KI-247: a clause that runs in place never calls its `resume`, so the
      * count below would call it a short-circuit. It runs as flux_perform
      * runs it, which gives it the cell it writes its state into. */
-    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]);
+    int64_t kind = flux_untag_int(entry[EVV_TAIL_OFF]) & EVV_KIND_MASK;
     if (kind == EVV_KIND_IN_PLACE || kind == EVV_KIND_IN_PLACE_PURE) {
         return perform_in_place(&flux_thread_ctx, entry, kind, htag, optag, arg, arity);
     }
@@ -776,7 +790,21 @@ static int64_t compose_into_closure(int mode, int takes_state);
  *
  * cont: a closure representing "the rest of this function's computation"
  */
-int64_t flux_yield_extend(int64_t cont) {
+/* @KI-258: nothing resumes a final yield, so a frame's continuation is let
+ * go at once. A compiled frame builds one only when the final yield reached
+ * it as the plain sentinel, from a runtime function that tests the flag
+ * (flux_try); the frames above take FLUX_YIELD_FINAL's path. Out of line, so
+ * flux_yield_extend's own path keeps the shape it had: with the call inline,
+ * every extend paid for a frame of its own. */
+static __attribute__((noinline, cold)) int64_t extend_final(int64_t cont) {
+    flux_drop(cont);
+    return FLUX_YIELD_FINAL;
+}
+
+/* Adds `cont` to the frames of a yield that isn't final. Inlined into the
+ * trampolines' loops, as flux_yield_extend was before it tested for a
+ * final yield (KI-258). */
+static inline __attribute__((always_inline)) void extend_frames(int64_t cont) {
     if (flux_thread_ctx.conts_count >= FLUX_EFFECT_CONTS_MAX) {
         /* Overflow: compose existing conts into one, then add the new one.
          * @KI-224: the fold is a frame like the others, called with one
@@ -787,6 +815,13 @@ int64_t flux_yield_extend(int64_t cont) {
         flux_thread_ctx.conts_count = 1;
     }
     flux_thread_ctx.conts[flux_thread_ctx.conts_count++] = cont;
+}
+
+int64_t flux_yield_extend(int64_t cont) {
+    if (__builtin_expect(flux_thread_ctx.yielding == 2, 0)) {
+        return extend_final(cont);
+    }
+    extend_frames(cont);
     return FLUX_YIELD_SENTINEL;
 }
 
@@ -943,6 +978,8 @@ static int64_t flux_in_place_reentry_entry(int64_t closure_raw, int64_t *args_pt
  */
 static void in_place_wrap(int64_t marker, int64_t parent, int64_t cell, int64_t pure,
                           int64_t resumer_evv) {
+    /* @KI-258: a final yield has no frames to wrap. */
+    if (flux_thread_ctx.yielding == 2) return;
     int64_t inner = 0;
     if (flux_thread_ctx.conts_count == 1) {
         inner = flux_thread_ctx.conts[0];
@@ -1002,7 +1039,7 @@ int64_t flux_perform(int64_t htag, int64_t optag, int64_t arg_given, int64_t ari
         flux_unhandled_effect("flux_perform", htag);
     }
     /* The compiler writes the kind as a small tagged Int. */
-    int64_t kind = entry[EVV_TAIL_OFF] >> 1;
+    int64_t kind = (entry[EVV_TAIL_OFF] >> 1) & EVV_KIND_MASK;
     if (kind != EVV_KIND_IN_PLACE && kind != EVV_KIND_IN_PLACE_PURE) {
         return yield_to_entry(entry, htag, optag, arg_given, arity);
     }
@@ -1180,13 +1217,16 @@ int64_t flux_compose_trampoline_closure_entry(int64_t closure_raw, int64_t *args
         int64_t arg_slot[1] = { result };
         result = flux_call_closure_c(frames[i], arg_slot, 1);
         if (flux_thread_ctx.yielding != 0) {
-            for (int64_t j = i + 1; j < count; j++) {
-                /* The closure keeps its own reference, for another resume
-                 * of it; the context needs one to give away. */
-                flux_dup(frames[j]);
-                (void)flux_yield_extend(frames[j]);
+            /* @KI-258: a final yield takes none of the frames left. */
+            if (flux_thread_ctx.yielding != 2) {
+                for (int64_t j = i + 1; j < count; j++) {
+                    /* The closure keeps its own reference, for another
+                     * resume of it; the context needs one to give away. */
+                    flux_dup(frames[j]);
+                    extend_frames(frames[j]);
+                }
             }
-            result = FLUX_YIELD_SENTINEL;
+            result = yield_unwinds_with();
             break;
         }
     }
@@ -1416,11 +1456,14 @@ static int64_t flux_prompt_reentry_entry(int64_t closure_raw, int64_t *args_ptr,
         int64_t arg_slot[1] = { result };
         result = flux_call_closure_c(frames[i], arg_slot, 1);
         if (flux_thread_ctx.yielding != 0) {
-            for (int64_t j = i + 1; j < count; j++) {
-                flux_dup(frames[j]);
-                (void)flux_yield_extend(frames[j]);
+            /* @KI-258: a final yield takes none of the frames left. */
+            if (flux_thread_ctx.yielding != 2) {
+                for (int64_t j = i + 1; j < count; j++) {
+                    flux_dup(frames[j]);
+                    extend_frames(frames[j]);
+                }
             }
-            result = FLUX_YIELD_SENTINEL;
+            result = yield_unwinds_with();
             break;
         }
     }
@@ -1525,8 +1568,10 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
                 own = 0;
                 return FLUX_YIELD_SENTINEL;
             }
-            if (clause_mode == 0) {
-                /* @KI-238: a clause that delimits runs outside its handle;
+            if (clause_mode == 0 || flux_thread_ctx.yielding == 2) {
+                /* @KI-258: a final yield takes no frames, so there are none
+                 * to wrap in a re-entry.
+                 * @KI-238: a clause that delimits runs outside its handle;
                  * the frames below its resume met a prompt of their own, the
                  * resume's, so what yields here is the clause's: it goes on
                  * as it is, as a Koka clause runs in its prompt's tail.
@@ -1534,7 +1579,7 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
                  * Windows has no cleanup to release it. */
                 flux_drop(own);
                 own = 0;
-                return FLUX_YIELD_SENTINEL;
+                return yield_unwinds_with();
             }
             /* @KI-238: the body's frames, or those a flat resume ran: they
              * go on wrapped, to enter this handle again when resumed. */
@@ -1553,6 +1598,10 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
         int32_t op_arity = flux_thread_ctx.op_arity;
         int32_t tail_resumptive = flux_thread_ctx.clause_tail_resumptive;
         int64_t yield_evv = yield_evv_local;
+        /* @KI-258: a final yield's frames are gone, and the evidence they
+         * held may be with them, so its clause, which gets no resume, runs
+         * under its handle's. */
+        int is_final = flux_thread_ctx.yielding == 2;
         clause_mode = tail_resumptive;
 
         /* Build the resume closure from accumulated continuations. A clause
@@ -1588,7 +1637,7 @@ int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result
          * handlers outside the handle, its own effect's included, not this
          * one or those between it and the perform. Its resume installs the
          * yield-site evidence for the code it runs (KI-243). */
-        flux_thread_ctx.current_evv = tail_resumptive == 1 ? yield_evv : handle_evv;
+        flux_thread_ctx.current_evv = tail_resumptive == 1 && !is_final ? yield_evv : handle_evv;
 
         /* Call the handler clause: clause(resume, [arg], [state]).
          * op_arg carries the reference the perform gave flux_yield_to.

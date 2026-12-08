@@ -42,6 +42,11 @@ extern "C" {
 #define FLUX_EMPTY_LIST        ((int64_t)6)
 #define FLUX_UNINIT            ((int64_t)8)
 #define FLUX_YIELD_SENTINEL    ((int64_t)10)
+/* @KI-258: what a final yield unwinds with in place of the sentinel, so a
+ * frame tells it apart from the value it compares with no call: no value is
+ * 26, as none is 10 (an odd tagged Int, a constant below, or an 8-byte
+ * aligned pointer of FLUX_MIN_PTR or more). */
+#define FLUX_YIELD_FINAL       ((int64_t)26)
 #define FLUX_MIN_PTR           ((uint64_t)12)
 
 /* ── Inline pointer-tag helpers ────────────────────────────────────── */
