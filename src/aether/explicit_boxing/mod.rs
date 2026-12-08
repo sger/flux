@@ -34,7 +34,7 @@ use crate::diagnostics::{
 };
 use crate::syntax::{Identifier, interner::Interner, symbol::Symbol};
 
-use super::workers::{WorkerMap, worker_call};
+use super::workers::{WorkerAbi, WorkerMap, worker_call};
 
 /// Names of the binders this pass makes, after ANF's 4_000_000 and
 /// evidence's 6_000_000 ranges.
@@ -53,7 +53,7 @@ pub(crate) fn run(
         return Ok(());
     }
     crate::core::passes::core_lint_stage(program, PASS, interner)?;
-    check::check_program(program).map_err(|violations| {
+    check::check_program(program, workers).map_err(|violations| {
         let detail = violations
             .iter()
             .map(|violation| {
@@ -80,13 +80,14 @@ pub(crate) fn explicit_boxing(program: &mut CoreProgram, workers: &WorkerMap) {
         workers,
         env: HashMap::new(),
         sources: Vec::new(),
+        result: Rep::Uniform,
     };
     for def in program.defs.iter_mut().filter(|def| !def.is_dict_def) {
         boxer.env.clear();
         boxer.sources.clear();
         let span = def.expr.span();
         let expr = std::mem::replace(&mut def.expr, CoreExpr::Lit(CoreLit::Unit, span));
-        def.expr = boxer.def_body(expr);
+        def.expr = boxer.def_body(expr, workers.get(&def.binder.id));
     }
 }
 
@@ -124,6 +125,9 @@ struct Boxer<'a> {
     workers: &'a WorkerMap,
     env: HashMap<CoreBinderId, Slot>,
     sources: Vec<Source>,
+    /// What the function being lowered returns: a raw word from a worker
+    /// whose result is raw, else the uniform word.
+    result: Rep,
 }
 
 /// Whether `body`, of a function with `params`, reads the parameter `id` raw,
@@ -137,8 +141,14 @@ pub(crate) fn reads_param_raw(
     id: CoreBinderId,
     workers: &WorkerMap,
 ) -> bool {
-    let mut boxer =
-        Boxer { next_id: 0, globals, workers, env: HashMap::new(), sources: Vec::new() };
+    let mut boxer = Boxer {
+        next_id: 0,
+        globals,
+        workers,
+        env: HashMap::new(),
+        sources: Vec::new(),
+        result: Rep::Uniform,
+    };
     for param in params.iter().filter(|param| param.rep == FluxRep::IntRep) {
         boxer.bind(param);
     }
@@ -146,15 +156,52 @@ pub(crate) fn reads_param_raw(
 }
 
 impl Boxer<'_> {
-    fn def_body(&mut self, expr: CoreExpr) -> CoreExpr {
-        match expr {
-            CoreExpr::Lam { params, param_types, result_ty, body, span } => {
+    fn def_body(&mut self, expr: CoreExpr, worker: Option<&WorkerAbi>) -> CoreExpr {
+        match (expr, worker) {
+            (CoreExpr::Lam { params, param_types, result_ty, body, span }, Some(worker)) => {
+                self.worker(params, param_types, result_ty, *body, span, worker)
+            }
+            (CoreExpr::Lam { params, param_types, result_ty, body, span }, None) => {
                 let mut lets = Vec::new();
                 let lam = self.lam(params, param_types, result_ty, *body, span, &mut lets);
                 wrap(lets, lam)
             }
-            other => self.expr(other, Rep::Uniform),
+            (other, _) => self.expr(other, Rep::Uniform),
         }
+    }
+
+    /// A worker (proposal 0209): its raw parameters stay `IntRep` binders,
+    /// which its callers fill with raw words, and its body gives its result
+    /// rep. Its other parameters are sources, as any function's are. A
+    /// worker defines no lambda, so it captures nothing.
+    // @KI-256: part b, raw Int workers for direct calls.
+    fn worker(
+        &mut self,
+        mut params: Vec<CoreBinder>,
+        param_types: Vec<Option<crate::core::CoreType>>,
+        result_ty: Option<crate::core::CoreType>,
+        body: CoreExpr,
+        span: Span,
+        worker: &WorkerAbi,
+    ) -> CoreExpr {
+        let mut sources = Vec::new();
+        for (param, &raw) in params.iter_mut().zip(&worker.raw_params) {
+            if raw {
+                self.bind(param);
+            } else if let Some(index) = self.param_source(param) {
+                sources.push(index);
+            }
+        }
+        for &index in &sources {
+            let id = self.sources[index].tagged.id;
+            let int = self.sources[index].int;
+            self.sources[index].rebox = self.reads_raw(&body, id, int, &mut HashSet::new());
+        }
+        self.result = if worker.raw_result { Rep::Raw } else { Rep::Uniform };
+        let body = self.expr(body, self.result);
+        let body = self.with_raw_copies(&sources, body);
+        self.result = Rep::Uniform;
+        CoreExpr::Lam { params, param_types, result_ty, body: Box::new(body), span }
     }
 
     fn mint(&mut self, rep: FluxRep, name: Option<Identifier>) -> CoreBinder {
@@ -369,11 +416,32 @@ impl Boxer<'_> {
             }
             CoreExpr::App { func, args, span } => {
                 let mut lets = Vec::new();
-                let args = self.atoms(args, Rep::Uniform, &mut lets);
+                // @KI-256: a worker takes its raw positions as raw words, and
+                // may give a raw result.
+                let worker = match func.as_ref() {
+                    CoreExpr::Var { var, .. } => {
+                        worker_call(self.workers, var.binder, args.len()).cloned()
+                    }
+                    _ => None,
+                };
+                let (args, have) = match worker {
+                    Some(worker) => {
+                        let args = args
+                            .into_iter()
+                            .zip(&worker.raw_params)
+                            .map(|(arg, &raw)| {
+                                let want = if raw { Rep::Raw } else { Rep::Uniform };
+                                self.atom(arg, want, &mut lets)
+                            })
+                            .collect();
+                        (args, if worker.raw_result { Rep::Raw } else { Rep::Uniform })
+                    }
+                    None => (self.atoms(args, Rep::Uniform, &mut lets), Rep::Uniform),
+                };
                 let fresh =
                     matches!(func.as_ref(), CoreExpr::Var { var, .. } if var.binder.is_some());
                 let call = CoreExpr::App { func, args, span };
-                wrap(lets, self.convert(call, Rep::Uniform, want, fresh))
+                wrap(lets, self.convert(call, have, want, fresh))
             }
             CoreExpr::Con { tag, fields, span } => {
                 let mut lets = Vec::new();
@@ -404,10 +472,11 @@ impl Boxer<'_> {
                 let read = CoreExpr::TupleField { object, index, span };
                 wrap(lets, self.convert(read, Rep::Uniform, want, false))
             }
-            // A function's result is uniform, whatever the context of the
-            // `return` wants, and control does not come back.
+            // A `return` gives the function's result rep, whatever its
+            // context wants, and control does not come back.
             CoreExpr::Return { value, span } => {
-                CoreExpr::Return { value: Box::new(self.expr(*value, Rep::Uniform)), span }
+                let result = self.result;
+                CoreExpr::Return { value: Box::new(self.expr(*value, result)), span }
             }
             CoreExpr::Perform { effect, operation, args, span } => {
                 let mut lets = Vec::new();
@@ -493,9 +562,17 @@ impl Boxer<'_> {
     /// so an unbox may consume it. A `let` chain gives what its tail gives.
     fn uniform_producer(&self, expr: &CoreExpr) -> Option<bool> {
         match expr {
-            CoreExpr::App { func, .. } => {
-                Some(matches!(func.as_ref(), CoreExpr::Var { var, .. } if var.binder.is_some()))
-            }
+            CoreExpr::App { func, args, .. } => match func.as_ref() {
+                // @KI-256: a worker's raw result needs no unbox.
+                CoreExpr::Var { var, .. }
+                    if worker_call(self.workers, var.binder, args.len())
+                        .is_some_and(|worker| worker.raw_result) =>
+                {
+                    None
+                }
+                CoreExpr::Var { var, .. } => Some(var.binder.is_some()),
+                _ => Some(false),
+            },
             CoreExpr::Con { .. } => Some(true),
             CoreExpr::PrimOp { op, args, .. } => {
                 let op = self.typed_op(*op, args);
@@ -603,6 +680,8 @@ impl Boxer<'_> {
     ) -> CoreExpr {
         let bound: Vec<_> = params.iter().map(|param| param.id).collect();
         let (restore, mut sources) = self.capture(&body, &bound, span, lets);
+        // A lambda returns a uniform word, inside a worker too.
+        let result = std::mem::replace(&mut self.result, Rep::Uniform);
         for param in &mut params {
             if let Some(index) = self.param_source(param) {
                 let int = self.sources[index].int;
@@ -614,6 +693,7 @@ impl Boxer<'_> {
         let body = self.expr(body, Rep::Uniform);
         let body = self.with_raw_copies(&sources, body);
         self.env.extend(restore);
+        self.result = result;
         CoreExpr::Lam { params, param_types, result_ty, body: Box::new(body), span }
     }
 

@@ -61,6 +61,11 @@ fn cons(head: CorePat, tail: CorePat) -> CorePat {
 /// result with the checker and Core lint, checks that a second run changes
 /// nothing, and prints `f`.
 fn boxed(params: Vec<CoreBinder>, body: CoreExpr) -> String {
+    boxed_with(params, body, &WorkerMap::new())
+}
+
+/// [`boxed`], with `workers` saying which of `f` and `g` are raw Int workers.
+fn boxed_with(params: Vec<CoreBinder>, body: CoreExpr, workers: &WorkerMap) -> String {
     let mut program = CoreProgram {
         defs: vec![
             CoreDef::new(tagged(GLOBAL), int(0), false, s()),
@@ -68,15 +73,15 @@ fn boxed(params: Vec<CoreBinder>, body: CoreExpr) -> String {
         ],
         top_level_items: Vec::new(),
     };
-    explicit_boxing(&mut program, &Default::default());
-    if let Err(violations) = check::check_program(&program) {
+    explicit_boxing(&mut program, workers);
+    if let Err(violations) = check::check_program(&program, workers) {
         panic!("the checker rejects the output: {violations:?}\n{}", show(&program.defs[1].expr));
     }
     if let Err(errors) = crate::core::passes::lint::lint_core_program(&program) {
         panic!("Core lint rejects the output: {errors:?}\n{}", show(&program.defs[1].expr));
     }
     let once = format!("{:?}", program.defs);
-    explicit_boxing(&mut program, &Default::default());
+    explicit_boxing(&mut program, workers);
     assert_eq!(format!("{:?}", program.defs), once, "a second run changes the program");
     show(&program.defs[1].expr)
 }
@@ -465,4 +470,80 @@ fn a_dictionary_is_left_alone() {
     let before = format!("{:?}", program.defs);
     explicit_boxing(&mut program, &Default::default());
     assert_eq!(format!("{:?}", program.defs), before);
+}
+
+/// `f` (and `g`, when `g_too`) as a worker whose parameters are raw where
+/// `raw` says, with a raw result.
+fn workers(raw: &[bool], g_too: bool) -> WorkerMap {
+    let abi = WorkerAbi { raw_params: raw.to_vec(), raw_result: true };
+    let mut map = WorkerMap::new();
+    map.insert(CoreBinderId(FUNCTION), abi.clone());
+    if g_too {
+        map.insert(CoreBinderId(GLOBAL), abi);
+    }
+    map
+}
+
+/// A call to `f` itself.
+fn call_self(args: Vec<CoreExpr>) -> CoreExpr {
+    CoreExpr::apply(v(tagged(FUNCTION)), args, s())
+}
+
+#[test]
+fn a_worker_keeps_its_raw_parameter_and_gives_a_raw_result() {
+    // fn f(n: Int) -> Int = n + 1, a worker
+    let n = int_binder(1);
+    let body = op(CorePrimOp::IAdd, vec![v(n), int(1)]);
+    assert_eq!(boxed_with(vec![n], body, &workers(&[true], false)), "\\(v1:I) -> IAdd(v1, 1)");
+}
+
+#[test]
+fn a_recursive_worker_call_passes_and_takes_raw_words() {
+    // fn f(n: Int) -> Int = { let a = n - 1; let r = f(a); r + n }: no box
+    // before the call and no unbox after it.
+    let (n, a, r) = (int_binder(1), int_binder(2), int_binder(3));
+    let body = let_(
+        a,
+        op(CorePrimOp::ISub, vec![v(n), int(1)]),
+        let_(r, call_self(vec![v(a)]), op(CorePrimOp::IAdd, vec![v(r), v(n)])),
+    );
+    assert_eq!(
+        boxed_with(vec![n], body, &workers(&[true], false)),
+        "\\(v1:I) -> let v2:I = ISub(v1, 1); let v3:I = v901(v2); IAdd(v3, v1)"
+    );
+}
+
+#[test]
+fn a_worker_tail_call_stays_last() {
+    // fn f(n: Int) -> Int = f(n - 1), a worker: the call is still the tail.
+    let (n, a) = (int_binder(1), int_binder(2));
+    let body = let_(a, op(CorePrimOp::ISub, vec![v(n), int(1)]), call_self(vec![v(a)]));
+    assert_eq!(
+        boxed_with(vec![n], body, &workers(&[true], false)),
+        "\\(v1:I) -> let v2:I = ISub(v1, 1); v901(v2)"
+    );
+}
+
+#[test]
+fn a_caller_that_is_not_a_worker_passes_raw_and_boxes_the_result() {
+    // fn f(n: Int) = g(n), where only `g` is a worker: `n` is read raw, so
+    // its unbox consumes it, and the raw result is boxed for `f`'s caller.
+    let n = int_binder(1);
+    let mut map = WorkerMap::new();
+    map.insert(CoreBinderId(GLOBAL), WorkerAbi { raw_params: vec![true], raw_result: true });
+    assert_eq!(
+        boxed_with(vec![n], call(vec![v(n)]), &map),
+        "\\(v1) -> let v902:I = UnboxIntMove(v1); let v903:I = g(v902); BoxInt(v903)"
+    );
+}
+
+#[test]
+fn a_worker_parameter_left_tagged_is_a_source() {
+    // fn f(n: Int, k: Int) -> Int = g(n) + k, where `n` stays tagged.
+    let (n, k, r) = (int_binder(1), int_binder(2), int_binder(3));
+    let body = let_(r, call(vec![v(n)]), op(CorePrimOp::IAdd, vec![v(r), v(k)]));
+    assert_eq!(
+        boxed_with(vec![n, k], body, &workers(&[false, true], false)),
+        "\\(v1, v2:I) -> let v3 = g(v1); let v902:I = UnboxIntMove(v3); IAdd(v902, v2)"
+    );
 }
