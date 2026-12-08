@@ -1995,6 +1995,70 @@ impl CorePrimOp {
         }
     }
 
+    /// Whether the primop surely returns to its caller without yielding:
+    /// arithmetic, comparisons, bit operations, the Int boxes and `Panic`.
+    /// A raw Int worker (proposal 0209) may call only these, since natively
+    /// a yield comes back as a sentinel in the uniform result word. The list
+    /// is short on purpose: a primop left off it only costs a worker.
+    // @KI-256: part b, which functions get a raw Int worker.
+    pub fn cannot_suspend(self) -> bool {
+        matches!(
+            self,
+            Self::Add
+                | Self::Sub
+                | Self::Mul
+                | Self::Div
+                | Self::Mod
+                | Self::IAdd
+                | Self::ISub
+                | Self::IMul
+                | Self::IDiv
+                | Self::IMod
+                | Self::FAdd
+                | Self::FSub
+                | Self::FMul
+                | Self::FDiv
+                | Self::Abs
+                | Self::Min
+                | Self::Max
+                | Self::Neg
+                | Self::Not
+                | Self::And
+                | Self::Or
+                | Self::Eq
+                | Self::NEq
+                | Self::Lt
+                | Self::Le
+                | Self::Gt
+                | Self::Ge
+                | Self::ICmpEq
+                | Self::ICmpNe
+                | Self::ICmpLt
+                | Self::ICmpLe
+                | Self::ICmpGt
+                | Self::ICmpGe
+                | Self::FCmpEq
+                | Self::FCmpNe
+                | Self::FCmpLt
+                | Self::FCmpLe
+                | Self::FCmpGt
+                | Self::FCmpGe
+                | Self::CmpEq
+                | Self::CmpNe
+                | Self::SafeDiv
+                | Self::SafeMod
+                | Self::BitAnd
+                | Self::BitOr
+                | Self::BitXor
+                | Self::BitShl
+                | Self::BitShr
+                | Self::BoxInt
+                | Self::UnboxInt
+                | Self::UnboxIntMove
+                | Self::Panic
+        )
+    }
+
     /// Look up borrow modes for a named function that may be a primop.
     /// Returns whether each argument is borrowed if the name resolves at any
     /// arity. Used by Aether borrow inference.

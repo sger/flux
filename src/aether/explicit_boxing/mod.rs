@@ -34,6 +34,8 @@ use crate::diagnostics::{
 };
 use crate::syntax::{Identifier, interner::Interner, symbol::Symbol};
 
+use super::workers::{WorkerMap, worker_call};
+
 /// Names of the binders this pass makes, after ANF's 4_000_000 and
 /// evidence's 6_000_000 ranges.
 const SYNTHETIC_NAMES: u32 = 8_000_000;
@@ -44,8 +46,9 @@ const SYNTHETIC_NAMES: u32 = 8_000_000;
 pub(crate) fn run(
     program: &mut CoreProgram,
     interner: Option<&Interner>,
+    workers: &WorkerMap,
 ) -> Result<(), Diagnostic> {
-    explicit_boxing(program);
+    explicit_boxing(program, workers);
     if !crate::shared::verify_each::is_active() {
         return Ok(());
     }
@@ -69,11 +72,12 @@ const PASS: &str = "explicit_boxing";
 
 /// Makes every Int box and unbox in `program` explicit. Dictionaries are left
 /// alone: later passes match their shape.
-pub(crate) fn explicit_boxing(program: &mut CoreProgram) {
+pub(crate) fn explicit_boxing(program: &mut CoreProgram, workers: &WorkerMap) {
     let globals: HashSet<CoreBinderId> = program.defs.iter().map(|def| def.binder.id).collect();
     let mut boxer = Boxer {
         next_id: reps::next_binder_id(program),
-        globals,
+        globals: &globals,
+        workers,
         env: HashMap::new(),
         sources: Vec::new(),
     };
@@ -114,14 +118,34 @@ struct Source {
 
 type Lets = Vec<(CoreBinder, CoreExpr)>;
 
-struct Boxer {
+struct Boxer<'a> {
     next_id: u32,
-    globals: HashSet<CoreBinderId>,
+    globals: &'a HashSet<CoreBinderId>,
+    workers: &'a WorkerMap,
     env: HashMap<CoreBinderId, Slot>,
     sources: Vec<Source>,
 }
 
-impl Boxer {
+/// Whether `body`, of a function with `params`, reads the parameter `id` raw,
+/// as boxing decides which parameters to consume at entry. `workers` says
+/// which call arguments are raw.
+// @KI-256: part b, a worker's parameter is raw only if its body reads it raw.
+pub(crate) fn reads_param_raw(
+    globals: &HashSet<CoreBinderId>,
+    params: &[CoreBinder],
+    body: &CoreExpr,
+    id: CoreBinderId,
+    workers: &WorkerMap,
+) -> bool {
+    let mut boxer =
+        Boxer { next_id: 0, globals, workers, env: HashMap::new(), sources: Vec::new() };
+    for param in params.iter().filter(|param| param.rep == FluxRep::IntRep) {
+        boxer.bind(param);
+    }
+    boxer.reads_raw(body, id, true, &mut HashSet::new())
+}
+
+impl Boxer<'_> {
     fn def_body(&mut self, expr: CoreExpr) -> CoreExpr {
         match expr {
             CoreExpr::Lam { params, param_types, result_ty, body, span } => {
@@ -704,7 +728,16 @@ impl Boxer {
                     || args.iter().any(|arg| self.reads_raw(arg, id, int, ints))
             }
             CoreExpr::App { func, args, .. } => {
-                self.reads_raw(func, id, int, ints)
+                // @KI-256: a worker takes its raw positions as raw words.
+                let raw_arg = match func.as_ref() {
+                    CoreExpr::Var { var, .. } => worker_call(self.workers, var.binder, args.len())
+                        .is_some_and(|abi| {
+                            args.iter().zip(&abi.raw_params).any(|(arg, &raw)| raw && is_var(arg))
+                        }),
+                    _ => false,
+                };
+                raw_arg
+                    || self.reads_raw(func, id, int, ints)
                     || args.iter().any(|arg| self.reads_raw(arg, id, int, ints))
             }
             CoreExpr::Con { fields: args, .. } | CoreExpr::Perform { args, .. } => {

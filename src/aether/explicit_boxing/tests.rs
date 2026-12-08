@@ -68,7 +68,7 @@ fn boxed(params: Vec<CoreBinder>, body: CoreExpr) -> String {
         ],
         top_level_items: Vec::new(),
     };
-    explicit_boxing(&mut program);
+    explicit_boxing(&mut program, &Default::default());
     if let Err(violations) = check::check_program(&program) {
         panic!("the checker rejects the output: {violations:?}\n{}", show(&program.defs[1].expr));
     }
@@ -76,7 +76,7 @@ fn boxed(params: Vec<CoreBinder>, body: CoreExpr) -> String {
         panic!("Core lint rejects the output: {errors:?}\n{}", show(&program.defs[1].expr));
     }
     let once = format!("{:?}", program.defs);
-    explicit_boxing(&mut program);
+    explicit_boxing(&mut program, &Default::default());
     assert_eq!(format!("{:?}", program.defs), once, "a second run changes the program");
     show(&program.defs[1].expr)
 }
@@ -463,6 +463,6 @@ fn a_dictionary_is_left_alone() {
     dict.is_dict_def = true;
     let mut program = CoreProgram { defs: vec![dict], top_level_items: Vec::new() };
     let before = format!("{:?}", program.defs);
-    explicit_boxing(&mut program);
+    explicit_boxing(&mut program, &Default::default());
     assert_eq!(format!("{:?}", program.defs), before);
 }
