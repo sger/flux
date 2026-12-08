@@ -269,7 +269,8 @@ more instructions than OCaml or Koka, but at half their rate: an IPC of
   tagged fib(0) to fib(4) are below 12, so the predictor can't learn it.
   The drop of the first result also makes the second call an `invoke` with
   a landing pad, so the frame is built on every path. The drop is there
-  because an Int could be a BigInt (KI-219).
+  because an Int could be a BigInt (KI-039; this entry said KI-219 until
+  part a was fixed).
 - **Tagged arguments and results.** Each call untags and retags. The tagged
   `and`, `add` and `orr` also hide the associative add from LLVM's
   tail-call elimination, which turns Rust's `fib(n-1) + fib(n-2)` into one
@@ -293,6 +294,20 @@ Two fixes, the first smaller: give an Int call result the parameter's
 takes and returns raw i64 for direct calls, with a tagged wrapper for
 closure and indirect calls (GHC's worker/wrapper). The second needs a
 proposal, which has to settle how a BigInt reaches the worker.
+
+**Part a fixed 2026-12-08.** Boxing already gives an owned call result
+`UnboxIntMove` and no drop, but only when the call's `let` has the callee's
+result representation. `anf::type_call_results` (`src/core/passes/anf.rs`)
+gave it only to a `let` whose right-hand side is the call itself, and ANF
+puts a computed argument's `let` there first:
+`let r = (let a = n - 1; fibonacci(a))`. It now follows the `let` chain to
+the call. With `-O`, against the same programs before: fibonacci_recursive
+at 42 retires 0.682× the instructions, 15.19 G to 10.36 G, and takes 0.67 s
+from 0.91 s; fib's IR has no `invoke`; nqueens 0.994×; tak, the rec_*
+programs, qsort, deriv, countdown and generator within 0.01%. Natively
+`UnboxInt`'s `release` is still ignored (`src/lir/mod.rs`, KI-039), which is
+right while nothing makes a BigInt box. Part b, raw `i64` workers for direct
+calls, is still open (proposal 0209).
 
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
