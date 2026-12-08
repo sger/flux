@@ -231,7 +231,9 @@ fn main() with IO {
 }
 
 // @KI-259: a callee that yields returns the sentinel (10), so the caller tests
-// the call's result and does not call `flux_is_yielding`.
+// the call's result and does not call `flux_is_yielding`. @KI-258: a final
+// yield returns 26, one bit away: one test takes either, and the yield block
+// tells them apart by the result too.
 #[test]
 fn a_call_that_may_yield_compares_its_result_with_the_sentinel() {
     let ran = crate::support::flux_runner::flux_source(
@@ -265,10 +267,22 @@ fn main() with IO {
         .position(|line| line.contains("call fastcc i64 @flux_product("))
         .unwrap_or_else(|| panic!("no recursive call in product:\n{product}"));
     let result = lines[call].split(" = ").next().expect("the call has a result");
-    let compare = format!("icmp eq i64 {result}, 10");
+    let merge = format!("or i64 {result}, 16");
+    let merged = lines[call + 1..]
+        .iter()
+        .take(3)
+        .find(|line| line.contains(&merge))
+        .and_then(|line| line.split(" = ").next())
+        .unwrap_or_else(|| panic!("the recursive call's result is not merged:\n{product}"));
+    let compare = format!("icmp eq i64 {merged}, 26");
     assert!(
-        lines[call + 1..].iter().take(3).any(|line| line.contains(&compare)),
-        "the recursive call's result is not compared with the sentinel:\n{product}"
+        lines[call + 1..].iter().take(4).any(|line| line.contains(&compare)),
+        "the recursive call's result is not compared with the sentinels:\n{product}"
+    );
+    let is_final = format!("icmp eq i64 {result}, 26");
+    assert!(
+        lines.iter().any(|line| line.contains(&is_final)),
+        "the yield block doesn't test for a final yield:\n{product}"
     );
     assert!(
         !product.contains("@flux_is_yielding"),

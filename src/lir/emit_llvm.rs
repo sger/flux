@@ -30,6 +30,9 @@ const FLUX_MIN_PTR: i64 = 12;
 const FLUX_UNINIT: i64 = 8;
 #[allow(dead_code)]
 const FLUX_YIELD_SENTINEL: i64 = 10;
+/// What a final yield unwinds with in place of the sentinel
+/// (`FLUX_YIELD_FINAL` in `runtime/c/flux_rt.h`, KI-258).
+const FLUX_YIELD_FINAL: i64 = 26;
 
 /// Object tag for floats in the heap header (must match FLUX_OBJ_FLOAT in flux_rt.h).
 #[allow(dead_code)]
@@ -226,6 +229,7 @@ pub fn emit_llvm_module_with_debug(
     // one yield site. Non-effect programs emit byte-identical IR to the
     // pre-slice-3a baseline even with FLUX_YIELD_CHECKS=1 set.
     let emit_yield_checks = yield_active;
+    let keep_frames = debug.is_some_and(|debug| !debug.lines_only);
 
     // Emit each LIR function.
     let mut closure_wrappers_needed: HashSet<LirFuncId> = HashSet::new();
@@ -246,6 +250,7 @@ pub fn emit_llvm_module_with_debug(
             direct_capture_mode: false,
             emit_yield_checks,
             track_locs: debug_builder.is_some(),
+            keep_frames,
             lir_marks: Vec::new(),
             block_locs: Vec::new(),
             invoke_at: None,
@@ -274,6 +279,7 @@ pub fn emit_llvm_module_with_debug(
                 direct_capture_mode: true,
                 emit_yield_checks,
                 track_locs: debug_builder.is_some(),
+                keep_frames,
                 lir_marks: Vec::new(),
                 block_locs: Vec::new(),
                 invoke_at: None,
@@ -786,6 +792,10 @@ struct FnEmitter<'a> {
     emit_yield_checks: bool,
     /// Note where each instruction came from, for a debug build.
     track_locs: bool,
+    /// A `-g` build: its handles never get the final bit, so a yield to one
+    /// that never resumes still captures the frames it unwinds, and a
+    /// debugger stopped in the clause shows them.
+    keep_frames: bool,
     /// For the LLVM block being built: (first instruction, LIR location).
     lir_marks: Vec<(usize, LirLoc)>,
     /// For each LLVM block emitted, in order: its marks and the
@@ -2384,6 +2394,23 @@ impl<'a> FnEmitter<'a> {
 
         let mut llvm_args: Vec<(LlvmType, LlvmOperand)> =
             args.iter().map(|a| (LlvmType::i64(), self.var(*a))).collect();
+        // @KI-258: a `-g` build gives no handle the final bit, so its frames
+        // are captured as before (`tests/parity_debug/effect_discard.flx`).
+        // The kind is a tagged Int: the bit is shifted once.
+        if let CorePrimOp::EvvInsert = op
+            && self.keep_frames
+            && let Some((_, kind)) = llvm_args.get_mut(5)
+        {
+            let masked = self.tmp();
+            self.emit(LlvmInstr::Binary {
+                dst: masked.clone(),
+                op: LlvmValueKind::And,
+                ty: LlvmType::i64(),
+                lhs: kind.clone(),
+                rhs: self.i64_const(!(crate::aether::tail_resumptive::FINAL_BIT << 1)),
+            });
+            *kind = LlvmOperand::Local(masked);
+        }
         // `flux_assert_throws` always takes the expected message; without
         // one, the runtime would read whatever the second argument register
         // holds as a string.
@@ -2816,13 +2843,14 @@ impl<'a> FnEmitter<'a> {
     /// `dst`), insert the yield-check shape:
     ///
     /// ```llvm
-    ///   %y_nz = icmp eq i64 %dst, 10          ; FLUX_YIELD_SENTINEL
+    ///   %y_nz = icmp eq i64 (or %dst, 16), 26 ; either sentinel (KI-258)
     ///   br i1 %y_nz, label %yield.N, label %yield.cont.N
     /// yield.N:
     ///   ; when Call.yield_cont is Some (slice 3b-ii):
     ///   %captures = alloca [M x i64]
     ///   ; store each capture into the array...
     ///   %closure = call @flux_make_closure(ptr @<synth>$dc, i32 1, ptr %captures, i32 M, null, 0)
+    ///   ; release the captures the frame owned
     ///   %sentinel = call @flux_yield_extend(i64 %closure)
     ///   ret i64 %sentinel
     /// yield.cont.N:
@@ -2850,14 +2878,24 @@ impl<'a> FnEmitter<'a> {
         let cont_label = LabelId(format!("yield.cont.{slot}"));
 
         let y_nz = self.tmp();
-        if let Some(result) = sentinel_result {
-            // %y_nz = icmp eq i64 %result, FLUX_YIELD_SENTINEL
+        if let Some(result) = sentinel_result.clone() {
+            // @KI-258: FLUX_YIELD_SENTINEL and FLUX_YIELD_FINAL differ in
+            // one bit, so one test takes either:
+            // %y_nz = icmp eq i64 (or i64 %result, 16), FLUX_YIELD_FINAL
+            let merged = self.tmp();
+            self.emit(LlvmInstr::Binary {
+                dst: merged.clone(),
+                op: LlvmValueKind::Or,
+                ty: LlvmType::i64(),
+                lhs: result,
+                rhs: self.i64_const(FLUX_YIELD_FINAL ^ FLUX_YIELD_SENTINEL),
+            });
             self.emit(LlvmInstr::Icmp {
                 dst: y_nz.clone(),
                 op: LlvmCmpOp::Eq,
                 ty: LlvmType::i64(),
-                lhs: result,
-                rhs: self.i64_const(FLUX_YIELD_SENTINEL),
+                lhs: LlvmOperand::Local(merged),
+                rhs: self.i64_const(FLUX_YIELD_FINAL),
             });
         } else {
             self.needed_decls.insert("flux_is_yielding".to_string());
@@ -2885,7 +2923,7 @@ impl<'a> FnEmitter<'a> {
         }
 
         // The yield block: build continuation closure + flux_yield_extend.
-        let yield_block_instrs = self.build_yield_block_instrs(yield_cont);
+        let yield_block_instrs = self.build_yield_block_instrs(yield_cont, sentinel_result);
         self.extra_blocks.push(LlvmBlock {
             label: yield_label.clone(),
             instrs: yield_block_instrs.0,
@@ -2913,28 +2951,25 @@ impl<'a> FnEmitter<'a> {
     ///
     /// - `Some((func_id, captures))`: allocate a captures array, store each
     ///   live var into it, build a closure over the synthesized continuation
-    ///   function, call `flux_yield_extend`, return the sentinel.
+    ///   function, call `flux_yield_extend`, return the sentinel. A final
+    ///   yield (`FLUX_YIELD_FINAL`) branches to a block that only releases
+    ///   the captures the frame owned (KI-258).
     /// - `None`: emit the slice-3a stub — just return the sentinel. This path
     ///   is only reached if the pre-pass didn't synthesize a continuation
     ///   (e.g. the cont subgraph was trivially empty).
     fn build_yield_block_instrs(
         &mut self,
         yield_cont: Option<&YieldCont>,
+        sentinel_result: Option<LlvmOperand>,
     ) -> (Vec<LlvmInstr>, LlvmTerminator) {
         let Some(YieldCont { func: func_id, captures, moved, boxed }) = yield_cont else {
-            return (
-                Vec::new(),
-                LlvmTerminator::Ret {
-                    ty: LlvmType::i64(),
-                    value: LlvmOperand::Const(LlvmConst::Int {
-                        bits: 64,
-                        value: FLUX_YIELD_SENTINEL as i128,
-                    }),
-                },
-            );
+            // The sentinel the call gave back, final or not, goes on as it is.
+            let value = sentinel_result.unwrap_or(LlvmOperand::Const(LlvmConst::Int {
+                bits: 64,
+                value: FLUX_YIELD_SENTINEL as i128,
+            }));
+            return (Vec::new(), LlvmTerminator::Ret { ty: LlvmType::i64(), value });
         };
-
-        self.needed_decls.insert("flux_yield_extend".to_string());
 
         let func_id = *func_id;
         let target = self
@@ -3052,22 +3087,25 @@ impl<'a> FnEmitter<'a> {
 
         // The closure holds its own reference to each capture now: the frame
         // lets go of its own, which the continuation copies on each resume.
-        if !moved.is_empty() {
+        let drops: Vec<LlvmInstr> = moved
+            .iter()
+            .map(|var| LlvmInstr::Call {
+                dst: None,
+                tail: false,
+                call_conv: Some(CallConv::Ccc),
+                ret_ty: LlvmType::Void,
+                callee: LlvmOperand::Global(GlobalId("flux_drop".to_string())),
+                args: vec![(LlvmType::i64(), self.var(*var))],
+                attrs: Vec::new(),
+            })
+            .collect();
+        if !drops.is_empty() {
             self.needed_decls.insert("flux_drop".to_string());
-            for var in moved {
-                instrs.push(LlvmInstr::Call {
-                    dst: None,
-                    tail: false,
-                    call_conv: Some(CallConv::Ccc),
-                    ret_ty: LlvmType::Void,
-                    callee: LlvmOperand::Global(GlobalId("flux_drop".to_string())),
-                    args: vec![(LlvmType::i64(), self.var(*var))],
-                    attrs: Vec::new(),
-                });
-            }
         }
+        instrs.extend(drops.iter().cloned());
 
         // %sentinel = call i64 @flux_yield_extend(i64 %closure)
+        self.needed_decls.insert("flux_yield_extend".to_string());
         let sentinel = self.tmp();
         instrs.push(LlvmInstr::Call {
             dst: Some(sentinel.clone()),
@@ -3078,8 +3116,49 @@ impl<'a> FnEmitter<'a> {
             args: vec![(LlvmType::i64(), LlvmOperand::Local(closure))],
             attrs: Vec::new(),
         });
+        let capture_term =
+            LlvmTerminator::Ret { ty: LlvmType::i64(), value: LlvmOperand::Local(sentinel) };
 
-        (instrs, LlvmTerminator::Ret { ty: LlvmType::i64(), value: LlvmOperand::Local(sentinel) })
+        // @KI-258: a final yield comes back as FLUX_YIELD_FINAL. Nothing will
+        // run this frame again, so it lets go of what it owns and passes the
+        // yield on, with no closure built. A `-g` build captures every frame
+        // (`keep_frames`).
+        let Some(result) = sentinel_result.filter(|_| !self.keep_frames) else {
+            return (instrs, capture_term);
+        };
+        let slot = self.next_tmp;
+        self.next_tmp += 1;
+        let final_label = LabelId(format!("yield.final.{slot}"));
+        let capture_label = LabelId(format!("yield.capture.{slot}"));
+        self.extra_blocks.push(LlvmBlock {
+            label: capture_label.clone(),
+            instrs,
+            term: capture_term,
+        });
+        self.extra_blocks.push(LlvmBlock {
+            label: final_label.clone(),
+            instrs: drops,
+            term: LlvmTerminator::Ret {
+                ty: LlvmType::i64(),
+                value: self.i64_const(FLUX_YIELD_FINAL),
+            },
+        });
+        let is_final = self.tmp();
+        (
+            vec![LlvmInstr::Icmp {
+                dst: is_final.clone(),
+                op: LlvmCmpOp::Eq,
+                ty: LlvmType::i64(),
+                lhs: result,
+                rhs: self.i64_const(FLUX_YIELD_FINAL),
+            }],
+            LlvmTerminator::CondBr {
+                cond_ty: LlvmType::i1(),
+                cond: LlvmOperand::Local(is_final),
+                then_label: final_label,
+                else_label: capture_label,
+            },
+        )
     }
 
     // ── Terminator emission ─────────────────────────────────────────
