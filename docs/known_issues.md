@@ -199,59 +199,6 @@ gives it to `read`'s caller. So the compiler can't rewrite it; to run such
 a clause in place it needs a way for a branch without a `resume` to leave
 the handle with a value, which KI-258's final yield would give.
 
-### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards
-
-**Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
-
-```flux
-effect Abort {
-    done : (Int) -> Int
-}
-
-fn product(xs: List<Int>) -> Int with Abort {
-    match xs {
-        [] -> 0,
-        [y | ys] -> if y == 0 { perform Abort.done(0) } else { y * product(ys) },
-    }
-}
-
-fn run_product(xs: List<Int>) -> Int {
-    product(xs) handle Abort { done(resume, r) -> r }
-}
-```
-
-This is `benchmarks/flux/product_early.flx`: a list of 1000 down to 0, so
-each perform unwinds 1,000 frames to a clause that never resumes. When the
-perform yields, each frame on the way out runs:
-
-```
-bl   _flux_product_early_product   ; the recursive call
-mov  x19, x0
-bl   _flux_is_yielding             ; out of line, reads TLS (KI-259)
-cbz  w0, normal
-mov  w0, #0x20                     ; a 32-byte frame closure
-bl   _flux_gc_alloc_header         ; take_block, then memset (KI-254, since fixed)
-...
-str  x19, [x0, #0x18]              ; captures the head
-bl   _flux_dup
-b    _flux_yield_extend
-```
-
-The clause then drops the continuation, which frees the 1,000 closures. At
-100,000 aborts this costs 305 instructions a frame over the direct-style
-twin, against 211 for Koka and 28 for OCaml 5; 1582 ms, against 1424 ms
-and 238 ms. Natively `flux_drop` takes 18% of the samples,
-`flux_yield_extend` 12%, `memset` 10%, `take_block` 8%, `_tlv_get_addr` 5%
-and `flux_is_yielding` 5%. OCaml's `discontinue` jumps to the trap pointer
-(`runtime/arm64.S:866` at 5.5.2); Koka also unwinds frame by frame, except
-for an operation declared `final ctl`.
-
-The clause names `resume` but never calls it. When a clause doesn't call
-`resume`, the perform could mark its yield as final: a frame that sees a
-final yield drops what it holds and returns without capturing, and the
-prompt gives back the clause's value. KI-230, the stack each such handle
-leaves behind, should be checked again with the fix.
-
 ### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again
 
 **Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
@@ -829,53 +776,6 @@ A fix would keep a fold from being walked again by each perform inside it.
 A loop under another handler stayed quadratic for another reason: its
 clause's `resume` kept a continuation that only returned the result
 ([KI-241](#ki-241), fixed).
-
-### KI-230 — Natively, each `handle` whose clause doesn't resume leaves stack behind, and about a million of them overflow it
-
-**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (6463f738, and `main` at 64005292) · **From:** sizing the product_early benchmark
-
-```flux
-import Flow.Env as Env
-import Flow.Array as Array
-
-effect Abort {
-    done : (Int) -> Int
-}
-
-fn one() -> Int with Abort {
-    perform Abort.done(1)
-}
-
-fn caught() -> Int {
-    one() handle Abort { done(resume, r) -> r }
-}
-
-fn run(i: Int, a: Int) -> Int {
-    if i == 0 { a } else { run(i - 1, a + caught()) }
-}
-
-fn main() with IO {
-    let n = match Array.get(Env.args(), 1) { Some(s) -> parse_int(s), None -> 5 }
-    print(run(n, 0))
-}
-```
-
-Built with `--native -O --emit-binary` and run with an argument:
-
-| n | Exit | Peak RSS |
-|---:|:---|---:|
-| 100,000 | 0, prints `100000` | 10 MB |
-| 1,000,000 | 138 (SIGBUS) | 69 MB |
-| 4,000,000 | 138 (SIGBUS) | 69 MB |
-
-The VM prints `n`. `run` is a tail call, and `--leak-check` finds no block
-live at exit, so the growth looks like the stack: each `handle` whose clause
-returns without resuming seems to leave its frames, about 60 bytes, until
-the stack runs out. Not confirmed in the code.
-
-effect-handlers-bench's product_early runs one such `handle` per turn. It
-crashes the same way at 1,000,000 turns, and runs at its suite size of
-100,000.
 
 ### KI-229 — A function annotated `-> ()` is rejected, even when its body is `()`
 
@@ -4320,6 +4220,157 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards — FIXED 2026-12-08
+
+**Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn product(xs: List<Int>) -> Int with Abort {
+    match xs {
+        [] -> 0,
+        [y | ys] -> if y == 0 { perform Abort.done(0) } else { y * product(ys) },
+    }
+}
+
+fn run_product(xs: List<Int>) -> Int {
+    product(xs) handle Abort { done(resume, r) -> r }
+}
+```
+
+This is `benchmarks/flux/product_early.flx`: a list of 1000 down to 0, so
+each perform unwinds 1,000 frames to a clause that never resumes. When the
+perform yields, each frame on the way out runs:
+
+```
+bl   _flux_product_early_product   ; the recursive call
+mov  x19, x0
+bl   _flux_is_yielding             ; out of line, reads TLS (KI-259)
+cbz  w0, normal
+mov  w0, #0x20                     ; a 32-byte frame closure
+bl   _flux_gc_alloc_header         ; take_block, then memset (KI-254, since fixed)
+...
+str  x19, [x0, #0x18]              ; captures the head
+bl   _flux_dup
+b    _flux_yield_extend
+```
+
+The clause then drops the continuation, which frees the 1,000 closures. At
+100,000 aborts this costs 305 instructions a frame over the direct-style
+twin, against 211 for Koka and 28 for OCaml 5; 1582 ms, against 1424 ms
+and 238 ms. Natively `flux_drop` takes 18% of the samples,
+`flux_yield_extend` 12%, `memset` 10%, `take_block` 8%, `_tlv_get_addr` 5%
+and `flux_is_yielding` 5%. OCaml's `discontinue` jumps to the trap pointer
+(`runtime/arm64.S:866` at 5.5.2); Koka also unwinds frame by frame, except
+for an operation declared `final ctl`.
+
+The clause names `resume` but never calls it. When a clause doesn't call
+`resume`, the perform could mark its yield as final: a frame that sees a
+final yield drops what it holds and returns without capturing, and the
+prompt gives back the clause's value. KI-230, the stack each such handle
+leaves behind, should be checked again with the fix.
+
+**Fixed 2026-12-08.** A handle none of whose clauses names `resume`
+(`never_resumes`, `src/aether/tail_resumptive.rs`) is final: `lower.rs`
+sets bit 8 of the kind it writes into the evidence entry. A perform to a
+final handle sets `yielding` to 2 and gives back a second sentinel,
+`FLUX_YIELD_FINAL` (26), which differs from `FLUX_YIELD_SENTINEL` (10) only
+in bit 16. No value can be 26 for the same reasons none can be 10 (KI-259).
+A frame tests `(r | 16) == 26` after a call that may yield, so the normal
+path pays one `orr`. Its yield block then tests `r == 26`: a final yield
+drops the frame's `moved` captures and returns 26, without a closure or a
+call to `flux_yield_extend`. Prompts pass a final yield on without wrapping
+it, and the target prompt runs the clause with `resume` = none under the
+handle's own evidence, since no frame is left to keep the yield's evidence
+alive. A final yield that reaches a frame as 10, from `flux_try`, still
+works: the frame captures, and `flux_yield_extend` drops the closure and
+gives back 26.
+
+A first version had each frame call a runtime function to ask whether the
+yield was final; that added about 14% to generator, which captures on
+every yield. A second cost came from the runtime: the final test in
+`flux_yield_extend` stopped clang from inlining it into the compose
+trampoline's and the prompt re-entry's loops. They now call an
+always-inline `extend_frames`, and skip the loop under a final yield
+(`runtime/c/effects.c`).
+
+A `-g` build keeps capturing: the emitter clears the final bit of the kind
+it passes to `EvvInsert`, and its yield blocks have no final branch, so
+lldb still shows the frames under a clause that doesn't resume
+(`tests/parity_debug/effect_discard.flx`).
+
+With `-O`, against the same programs at 7dfba6b7: product_early costs 11.6
+instructions a frame over its direct-style twin, from 225 (23.14 G to
+1.78 G instructions; 1.03 s to 0.50 s), against 28 for OCaml 5. The
+debug-heap test counts no block allocated per 1,000 frames, from 1,143.
+triples 0.942×; nqueens_choice 1.015×, generator 1.014× and
+resume_nontail 1.017× in instructions, of which about 0.25 points are the
+frame's extra test and the rest the runtime's yield path, with wall time
+unchanged; tree_explore 1.005×, rec_fib 0.998×, and the twin,
+parsing_dollars, handler_sieve and countdown within 0.01%.
+
+What stays: finality is per handle, like its kind (KI-185). A handle with
+one clause that resumes and one that doesn't still captures on every
+yield, aborts included. KI-230 no longer reproduces, and did not before
+this fix either.
+
+### KI-230 — Natively, each `handle` whose clause doesn't resume leaves stack behind, and about a million of them overflow it — FIXED 2026-12-08
+
+**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (6463f738, and `main` at 64005292) · **From:** sizing the product_early benchmark
+
+```flux
+import Flow.Env as Env
+import Flow.Array as Array
+
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn one() -> Int with Abort {
+    perform Abort.done(1)
+}
+
+fn caught() -> Int {
+    one() handle Abort { done(resume, r) -> r }
+}
+
+fn run(i: Int, a: Int) -> Int {
+    if i == 0 { a } else { run(i - 1, a + caught()) }
+}
+
+fn main() with IO {
+    let n = match Array.get(Env.args(), 1) { Some(s) -> parse_int(s), None -> 5 }
+    print(run(n, 0))
+}
+```
+
+Built with `--native -O --emit-binary` and run with an argument:
+
+| n | Exit | Peak RSS |
+|---:|:---|---:|
+| 100,000 | 0, prints `100000` | 10 MB |
+| 1,000,000 | 138 (SIGBUS) | 69 MB |
+| 4,000,000 | 138 (SIGBUS) | 69 MB |
+
+The VM prints `n`. `run` is a tail call, and `--leak-check` finds no block
+live at exit, so the growth looks like the stack: each `handle` whose clause
+returns without resuming seems to leave its frames, about 60 bytes, until
+the stack runs out. Not confirmed in the code.
+
+effect-handlers-bench's product_early runs one such `handle` per turn. It
+crashes the same way at 1,000,000 turns, and runs at its suite size of
+100,000.
+
+**Fixed by 2026-12-08.** Retested at 567087fa with `--native -O
+--emit-binary`: 1,000,000 and 4,000,000 turns print `n` and exit 0, at
+2 MB peak RSS. It already ran so at f38e3d26, before KI-258's fix, so an
+earlier change on the Perf Gaps branch fixed it; which one was not
+bisected. KI-258's fix changed the path such a `handle` takes, and the
+program still runs.
 
 ### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel — FIXED 2026-12-08
 
