@@ -102,8 +102,9 @@ called one and no wrapper did, so no program ran them, and `eea071ca`
 removed them: "a raw calling convention that callers use comes with the
 raw-Int work (KI-039)". That work since made `IntRep` binders raw words
 inside a function (`2a6cfe0b`) and added `LirFunction.raw_ints` for "a raw
-parameter or a raw call result" (`aecca487`, `src/lir/mod.rs:547`), which
-nothing declares yet. The LIR verifier already requires a raw argument
+parameter or a raw call result" (`aecca487`, `src/lir/mod.rs:547`). So far
+it holds only lowering's own raw temporaries (`mark_raw`,
+`src/lir/lower.rs:3196`); no parameter or call result is raw. The LIR verifier already requires a raw argument
 where the callee's parameter is raw (`src/lir/verify.rs:675-695`). This
 proposal is that calling convention.
 
@@ -184,17 +185,25 @@ def is a worker if:
    body: `owned_clone::effect_free_functions`
    (`src/aether/owned_clone.rs:499`) already rejects a perform, a handle, a
    lambda, local recursion, a closure call and a call it can't resolve,
-   with a fixpoint over the callees. It doesn't look at primops, and
-   natively the file-system, fiber, task and TCP primops yield
-   (`src/lir/mod.rs:798-812`). A whitelist, `CorePrimOp::cannot_suspend`,
-   is added: arithmetic, comparisons, bit operations, the boxing primops
-   and `Panic`. A def that calls any other primop isn't a worker.
+   with a fixpoint over the callees. It doesn't look at primops. Natively
+   the file-system primops yield (`src/lir/mod.rs:799-813`), and the fiber,
+   task and TCP primops yield through their runtime functions
+   (`is_direct_async_extern_symbol`, `src/lir/mod.rs:586-656`). A
+   whitelist, `CorePrimOp::cannot_suspend`, is added: arithmetic,
+   comparisons, bit operations, the boxing primops and `Panic`. A def that
+   calls any other primop isn't a worker.
 
-A parameter is raw if its binder is `IntRep`. The result is raw if the
-def's result type is Int and every call in a tail position (counting
-`let r = f(x); r`) is to a def whose result is raw: a greatest fixpoint, so
-mutual recursion through tail calls keeps its tail calls. Only a call with
-exactly the def's arity is a worker call.
+A parameter is raw if its binder is `IntRep` and the body reads it raw: in
+a raw primop, as a scrutinee matched against Int literals, or as a raw
+argument of a worker call. A parameter the body only passes on tagged, to
+a field, a closure or another module, stays tagged, so the worker never
+has to box it again. This is GHC's boxity rule, and it is a fixpoint over
+the worker calls, started with every `IntRep` parameter raw. The result is
+raw if the def's result type is Int and every tail (counting
+`let r = f(x); r`) is a raw Int value, a `Panic`, or a call to a def whose
+result is raw: a greatest fixpoint, so mutual recursion through tail calls
+keeps its tail calls. A def left with no raw parameter and no raw result
+isn't a worker. Only a call with exactly the def's arity is a worker call.
 
 The map is computed in `lower_with_clone_names` before
 `explicit_boxing::run` (`src/aether/mod.rs:1060`), only when the caller
@@ -203,7 +212,7 @@ says it is a native build, and is kept on `AetherProgram`, never on
 
 **Boxing** (`src/aether/explicit_boxing/`). Today every parameter is a
 uniform *source* and every call takes uniform arguments and gives a uniform
-result (`mod.rs:1-18`, `:162`, `:340-352`). With the worker map:
+result (`mod.rs:1-18`, `:162`, `:346-353`). With the worker map:
 
 - a worker's Int parameters stay raw `IntRep` binders, not sources;
 - its body, and every return from it, is boxed for its own result rep;
@@ -234,7 +243,7 @@ retargeted to it were worker calls. The clone takes the worker's
 **LIR** (`src/lir/`).
 
 - The wrapper keeps the def's `LirFuncId` and name. Closures,
-  `.closure_entry` (`emit_llvm.rs:533`), calls by name and other modules'
+  `.closure_entry` (`src/lir/emit_llvm.rs:533`), calls by name and other modules'
   `DirectExtern` calls reach it unchanged. Its body unboxes the Int
   parameters with `UnboxInt { release: true }`, calls the worker, and boxes
   a raw result.
@@ -257,7 +266,7 @@ sides; no closure and no `DirectClosure` names a worker.
 
 **Emitter.** A worker has internal linkage and no `.closure_entry`. It
 keeps the def's debug info and name, so a backtrace shows `fibonacci` and
-its raw parameters show as `FluxInt` (`emit_debug.rs`, through
+its raw parameters show as `FluxInt` (`src/lir/emit_debug.rs`, through
 `raw_words`); `tools/lldb/flux_lldb.py` already renders `FluxInt`. The
 wrapper's debug info is artificial, with no location, so a breakpoint on
 the def's line stops once.
@@ -281,7 +290,9 @@ that consumes the box is the caller's.
   `fn fibonacci(n: Int) -> Int`, the module defines
   `internal fastcc i64 @"flux_..._fibonacci$w"(i64`, its recursive calls
   name the worker, and the wrapper has one `ashr`, one call and one
-  `shl`/`or`. Today the recursive calls take a tagged word.
+  `shl`/`or`. Today the recursive calls take a tagged word. It replaces
+  `an_int_function_has_no_unused_worker_copy`, which asserts that no `$w`
+  function is emitted, from the time 0140's workers were removed.
 - Unit tests:
   - `workers.rs`: a perform, a closure call, a yielding primop, `main`, a
     name defined twice and an imported call each disqualify; the
@@ -333,15 +344,46 @@ that consumes the box is the caller's.
 ## Prior art
 [prior-art]: #prior-art
 
-- **GHC**: the worker/wrapper transformation after demand analysis, with
-  CPR analysis for unboxed results. The worker is `$wf`, and the wrapper
-  is inlined at every call site the simplifier can see. Flux's split is
-  simpler, since an `Int` is always a value and never a thunk.
-- **OCaml** keeps tagged 63-bit ints across calls and untags inside a
-  function. **Koka**'s `int` is arbitrary precision with a small-int fast
-  path, also tagged across calls. Neither gets fib's accumulator loop:
-  OCaml 5's port takes 687 ms and Koka's 593 ms on the same machine
-  (KI-256).
+Read from the compilers' sources (GHC at `853d113a7f`; paths relative to
+`compiler/GHC/`, OCaml's `asmcomp/` and `middle_end/`, Koka's `src/`):
+
+- **GHC** splits after demand analysis (`Core/Opt/WorkWrap.hs`, `tryWW`
+  and `splitFun`). Three of its rules carry over:
+  - *Boxity.* A strict argument is unboxed only if no use in the body needs
+    the box (Note [Boxity analysis], `Types/Demand.hs`), so a worker
+    doesn't box it again. Flux's raw parameter rule is the same.
+  - *CPR.* `cprFix` (`Core/Opt/CprAnal.hs`) starts every binder at bottom
+    and joins over the branches. A branch that diverges is bottom, and a
+    tail call to an unknown function or one without CPR loses it. Flux's
+    raw result is the same fixpoint, with `Panic` as the branch that
+    diverges.
+  - *One decision.* A CPR property promised must be delivered (Note
+    [Always do CPR w/w], `Core/Opt/WorkWrap/Utils.hs`). Flux's `WorkerMap`
+    is the one record boxing, its checker and LIR all read.
+
+  GHC never rewrites a call: the wrapper gets an unfolding the simplifier
+  always inlines (`mkWWBindPair`), case-of-known-constructor cancels the
+  box against the unbox, and recursive calls in the worker reach `$wf` the
+  same way. An importer reaches the worker by inlining the wrapper's
+  unfolding from the interface; there is no "worker of" field. Flux
+  rewrites the known calls in boxing instead, which needs no inliner, and
+  S2 would need that interface record.
+- **OCaml** never unboxes an int across a call. It does arithmetic on the
+  tagged word instead: `a + b` is `a + b - 1`, a comparison compares the
+  tagged words, and a tag cancels an untag (`asmcomp/cmm_helpers.ml`,
+  `add_int_caml`, `int_comp_caml`, `tag_int`). Flambda has Flux's split
+  for another purpose: `remove_unused_arguments.ml` keeps a function's
+  name as a stub that is always inlined and calls a worker with fewer
+  arguments, and `direct_call_surrogates` (`flambda.mli`) sends known calls
+  to the worker. Closures and `caml_curryN` see only the stub.
+- **Koka** chooses the representation from the static type: an `int64` is
+  an `int64_t` in a monomorphic function, and is boxed only at a
+  polymorphic position (`Backend/C/Box.hs`, `bcoerceX`). A function value
+  that reaches a boxed position is wrapped there in a lambda that boxes
+  and unboxes (`boxCoerceFun`). Koka's `int` is arbitrary precision with a
+  small-int fast path, tagged across calls.
+- Neither OCaml nor Koka gets fib's accumulator loop: OCaml 5's port takes
+  687 ms and Koka's 593 ms on the same machine (KI-256).
 - **Flux**: proposal 0140 Phase 10 (removed), proposal 0200's consuming
   clones, whose selection and name rule this reuses, and the raw-Int work
   for KI-039.
