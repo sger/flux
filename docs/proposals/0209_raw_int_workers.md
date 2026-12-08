@@ -1,6 +1,6 @@
 - Feature Name: Raw Int workers for direct calls
 - Start Date: 2026-12-08
-- Status: Accepted (2026-12-08)
+- Status: Implemented (on `bench/perf-gaps`, see [As built](#as-built))
 - Proposal PR:
 - Flux Issue: KI-256 part b (Perf Gaps task T12)
 
@@ -309,6 +309,43 @@ that consumes the box is the caller's.
 - An lldb test: a breakpoint on fib, `bt`, and `frame variable n`.
 - `cargo xtask verify` against the base, since boxing and counting change:
   the Aether, LIR and LLVM dumps of every file with a worker change.
+
+### As built
+[as-built]: #as-built
+
+On `bench/perf-gaps`: the prior art (`c223d107`), the tests (`e0dddeaa`),
+choosing workers (`e4df4508`), boxing (`07a7c38b`) and LIR (`8cce5bcd`).
+The design is as written above, with these differences:
+
+- A function can't suspend only if no function it calls can either.
+  `Flow.Event.sync_id` has no primop that yields, but calls the intrinsic
+  `event_wait_id`, whose body is `primop EventWait`; LIR's check after
+  `promote_tail_calls` caught it (`returning_functions`, `workers.rs`).
+- The wrapper has debug info: the def's name, artificial, its code at line
+  0. A fiber is named by its entry, which is the wrapper for a closure of
+  a worker; `flux bt` hides the frame.
+- A top-level value inlined where it's used is lowered from its boxed
+  Core, so the Core call path calls workers too.
+- In a raw worker's tail, a clone's `is_unique` branch joins raw words, as
+  a `match` does; otherwise the clone's self-call stops being a jump.
+- Explicit boxing's `let x = UnboxIntMove(x)` declares no second debug
+  variable. Every parameter read raw showed twice in a debugger before;
+  workers made it common.
+- Left as it is: drop insertion names a call result with a `TaggedRep`
+  temporary (`insert.rs`), so a clone's shared path boxes a raw-result
+  worker's result and unboxes it again, once a call.
+- No cache key moves: with `FLUX_BUILD_ID` pinned, the 40 `lib/Flow`
+  interfaces are byte-identical to the base's.
+- `-g` keeps workers, and the debugger suites pass. One change shows: a
+  line that only returns a raw Int has no code of its own, so a breakpoint
+  there binds to the next line.
+
+The census: `lib/Flow` has 20 workers (Numeric and NonZero 5 each, List,
+Primops, Fs and Tcp 2, Async and Process 1); the benchmark programs have
+88 of their own, in 33 of 51. With `-O` on an Apple M5 Pro, hyperfine -N,
+10 runs: fib(42) 399 ms and 7.12 G instructions (Rust 389 ms, 7.55 G),
+tak(33) 337 ms and 9.72 G (Rust 347 ms, 10.21 G), the prototype's W
+counts exactly.
 
 ## Drawbacks
 [drawbacks]: #drawbacks

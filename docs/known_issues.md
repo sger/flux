@@ -246,69 +246,6 @@ the shell and moves the fields without a dup, so the child stays unique all
 the way down. That is Perceus's drop-reuse specialisation; here
 `DropSpecs` is 0. rbtree_ck, rbtree_del and rbtree2 have the same shape.
 
-### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time
-
-**Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
-
-```flux
-fn fibonacci(n: Int) -> Int {
-    if n == 0 { 0 } else if n == 1 { 1 } else { fibonacci(n - 1) + fibonacci(n - 2) }
-}
-```
-
-This is `benchmarks/flux/fibonacci_recursive.flx`. At fib(42), 866,988,873
-calls, native Flux takes 1057 ms and 15.21 G instructions, Rust 432 ms and
-7.55 G, OCaml 687 ms and 16.60 G, Koka 593 ms and 19.73 G. Flux retires no
-more instructions than OCaml or Koka, but at half their rate: an IPC of
-3.45, against 5.63 and 7.73. Two things in its code cost it:
-
-- **The drop of each call result.** Aether unboxes a call's result with
-  `UnboxInt` and then drops it, where a parameter gets `UnboxIntMove` and
-  no drop (`--dump-aether`). Each drop is inline, `cmp x, #0xc` then the
-  Int tag bit then the count, and its first branch depends on the value:
-  tagged fib(0) to fib(4) are below 12, so the predictor can't learn it.
-  The drop of the first result also makes the second call an `invoke` with
-  a landing pad, so the frame is built on every path. The drop is there
-  because an Int could be a BigInt (KI-039; this entry said KI-219 until
-  part a was fixed).
-- **Tagged arguments and results.** Each call untags and retags. The tagged
-  `and`, `add` and `orr` also hide the associative add from LLVM's
-  tail-call elimination, which turns Rust's `fib(n-1) + fib(n-2)` into one
-  call and a loop.
-
-The same function four ways, from a C harness at fib(42):
-
-| Variant | Time | |
-|:---|---:|---:|
-| Flux's machine code as built | 931.7 ms | |
-| the two drop checks skipped | 733.0 ms | −21% |
-| Flux's IR without the drops and the landing pad, through `clang -O2` | 689.3 ms | −26% |
-| raw i64 argument and result | 369.6 ms | −60% |
-| Rust | 370.9 ms | |
-
-The raw i64 variant gets Rust's one-call loop. tak is level with Rust (371
-ms against 341) because its results feed tail calls and are never added.
-
-Two fixes, the first smaller: give an Int call result the parameter's
-`UnboxIntMove`, with a BigInt result still released; then a worker that
-takes and returns raw i64 for direct calls, with a tagged wrapper for
-closure and indirect calls (GHC's worker/wrapper). The second needs a
-proposal, which has to settle how a BigInt reaches the worker.
-
-**Part a fixed 2026-12-08.** Boxing already gives an owned call result
-`UnboxIntMove` and no drop, but only when the call's `let` has the callee's
-result representation. `anf::type_call_results` (`src/core/passes/anf.rs`)
-gave it only to a `let` whose right-hand side is the call itself, and ANF
-puts a computed argument's `let` there first:
-`let r = (let a = n - 1; fibonacci(a))`. It now follows the `let` chain to
-the call. With `-O`, against the same programs before: fibonacci_recursive
-at 42 retires 0.682× the instructions, 15.19 G to 10.36 G, and takes 0.67 s
-from 0.91 s; fib's IR has no `invoke`; nqueens 0.994×; tak, the rec_*
-programs, qsort, deriv, countdown and generator within 0.01%. Natively
-`UnboxInt`'s `release` is still ignored (`src/lir/mod.rs`, KI-039), which is
-right while nothing makes a BigInt box. Part b, raw `i64` workers for direct
-calls, is still open (proposal 0209).
-
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
 **Severity:** Medium (CI fails on a flaky test; the cause is unknown) · **Area:** VM HTTP server and TCP on Windows (`lib/Flow/Http.flx`, `src/runtime/async/backends/mio.rs`), or the tests (`tests/vm_runtime/vm_http_server.rs`) · **Verified:** 2026-12-06, from two Windows CI runs of the `bench/effects` pull request (6edd2a71 and b46afd55); not reproduced on macOS, where all of `vm_http_server` passed 10 runs in 10 · **From:** that pull request's CI
@@ -3594,6 +3531,11 @@ but native `flux_tag_int` has no equivalent fallback. For example, `2^62`
 round-trips on the VM and becomes truncated garbage natively. Reproduce by
 printing that value under both backends.
 
+Since KI-256 part b, an Int that a raw worker takes or returns stays a raw
+word through direct calls, so a value past 63 bits truncates only where it
+reaches a uniform position: a wrapper, a closure, a data field
+(`tests/parity/arith_int_workers.flx` prints the VM's values).
+
 ### KI-040 — `i64::MIN / -1` is unguarded
 
 **Severity:** High · **Area:** arithmetic · **Verified:** 2026-08-26
@@ -4235,6 +4177,93 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time — FIXED 2026-12-08
+
+**Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn fibonacci(n: Int) -> Int {
+    if n == 0 { 0 } else if n == 1 { 1 } else { fibonacci(n - 1) + fibonacci(n - 2) }
+}
+```
+
+This is `benchmarks/flux/fibonacci_recursive.flx`. At fib(42), 866,988,873
+calls, native Flux takes 1057 ms and 15.21 G instructions, Rust 432 ms and
+7.55 G, OCaml 687 ms and 16.60 G, Koka 593 ms and 19.73 G. Flux retires no
+more instructions than OCaml or Koka, but at half their rate: an IPC of
+3.45, against 5.63 and 7.73. Two things in its code cost it:
+
+- **The drop of each call result.** Aether unboxes a call's result with
+  `UnboxInt` and then drops it, where a parameter gets `UnboxIntMove` and
+  no drop (`--dump-aether`). Each drop is inline, `cmp x, #0xc` then the
+  Int tag bit then the count, and its first branch depends on the value:
+  tagged fib(0) to fib(4) are below 12, so the predictor can't learn it.
+  The drop of the first result also makes the second call an `invoke` with
+  a landing pad, so the frame is built on every path. The drop is there
+  because an Int could be a BigInt (KI-039; this entry said KI-219 until
+  part a was fixed).
+- **Tagged arguments and results.** Each call untags and retags. The tagged
+  `and`, `add` and `orr` also hide the associative add from LLVM's
+  tail-call elimination, which turns Rust's `fib(n-1) + fib(n-2)` into one
+  call and a loop.
+
+The same function four ways, from a C harness at fib(42):
+
+| Variant | Time | |
+|:---|---:|---:|
+| Flux's machine code as built | 931.7 ms | |
+| the two drop checks skipped | 733.0 ms | −21% |
+| Flux's IR without the drops and the landing pad, through `clang -O2` | 689.3 ms | −26% |
+| raw i64 argument and result | 369.6 ms | −60% |
+| Rust | 370.9 ms | |
+
+The raw i64 variant gets Rust's one-call loop. tak is level with Rust (371
+ms against 341) because its results feed tail calls and are never added.
+
+Two fixes, the first smaller: give an Int call result the parameter's
+`UnboxIntMove`, with a BigInt result still released; then a worker that
+takes and returns raw i64 for direct calls, with a tagged wrapper for
+closure and indirect calls (GHC's worker/wrapper). The second needs a
+proposal, which has to settle how a BigInt reaches the worker.
+
+**Part a fixed 2026-12-08.** Boxing already gives an owned call result
+`UnboxIntMove` and no drop, but only when the call's `let` has the callee's
+result representation. `anf::type_call_results` (`src/core/passes/anf.rs`)
+gave it only to a `let` whose right-hand side is the call itself, and ANF
+puts a computed argument's `let` there first:
+`let r = (let a = n - 1; fibonacci(a))`. It now follows the `let` chain to
+the call. With `-O`, against the same programs before: fibonacci_recursive
+at 42 retires 0.682× the instructions, 15.19 G to 10.36 G, and takes 0.67 s
+from 0.91 s; fib's IR has no `invoke`; nqueens 0.994×; tak, the rec_*
+programs, qsort, deriv, countdown and generator within 0.01%. Natively
+`UnboxInt`'s `release` is still ignored (`src/lir/mod.rs`, KI-039), which is
+right while nothing makes a BigInt box. Part b, raw `i64` workers for direct
+calls, was left to proposal 0209.
+
+**Part b fixed 2026-12-08** (proposal 0209 S1, native only).
+`src/aether/workers.rs` picks the workers: a named function of the
+program, defined once, effect-free, in which no primop can suspend, nor in
+any function it calls, with an Int parameter its body reads raw or an Int
+result whose every tail is raw. Explicit boxing passes such a function's
+Int arguments raw at known calls and lowers its body at its result's
+representation (`src/aether/explicit_boxing/`, checked by `check.rs`).
+LIR emits the body as `X$w`, internal and `fastcc` over raw `i64`, and
+keeps `X`'s symbol as a tagged wrapper that closures and other modules
+call; a consuming `$own` clone is its own worker (`src/lir/lower.rs`,
+`src/lir/emit_llvm.rs`, and `Rule::Worker` in `src/lir/verify.rs`). The
+interfaces don't change: the 40 `lib/Flow` interfaces are byte-identical
+to the base's, so no cache key moves. With `-O` on the same machine,
+fibonacci_recursive at 42 takes 399 ms from 703 ms and 7.12 G
+instructions from 10.36 G (Rust 389 ms and 7.55 G); fib's worker compiles
+to one call and a loop, as Rust's does. tak at 33 takes 337 ms from 366
+ms (Rust 347 ms). `lib/Flow` has 20 workers, the benchmark programs 88 of
+their own, in 33 programs of 51. `tests/parity/arith_int_workers.flx`
+covers closures, partial application, a clone, mutual tail calls over
+2,000,000 steps and Ints past 63 bits; `an_int_function_calls_its_raw_worker`
+(`tests/native_llvm/llvm_codegen.rs`) checks fib's IR, and
+`lldb_shows_a_raw_int_worker_as_its_function` its frames. Cross-module
+workers (S2) and Bool and Float positions (S3) are not done.
 
 ### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards — FIXED 2026-12-08
 
