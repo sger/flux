@@ -1,0 +1,85 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap, llvm_g
+// expect: success
+// bug: KI-256. A function that can't yield and takes or returns an Int gets
+//      a worker over raw words (proposal 0209); its own name stays a tagged
+//      wrapper for closures and other modules. `quarter` and `is_pos` are
+//      handed a value beyond 63 bits: native code without -O tagged it on
+//      the way in and printed 0 and false (KI-039), where the VM prints the
+//      64-bit result.
+// parity-expected-stdout-begin
+// 42
+// 10
+// 11
+// 1000000
+// 10
+// 61
+// [10, 7]
+// 4
+// 8
+// -2305843009213693952
+// true
+// 2305843009213693952
+// parity-expected-stdout-end
+
+// Called directly, through a closure and from a lambda.
+fn double(n: Int) -> Int { n * 2 }
+
+fn apply(f, x: Int) -> Int { f(x) }
+
+// Mutual tail recursion between raw results.
+fn even_steps(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { odd_steps(n - 1, acc + 2) }
+}
+
+fn odd_steps(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { even_steps(n - 1, acc - 1) }
+}
+
+// A list and an Int; `main` hands `dead` over by its last reference, so its
+// walk runs the consuming clone.
+fn sum_from(xs: List<Int>, acc: Int) -> Int {
+    match xs {
+        [h | t] -> sum_from(t, acc + h),
+        _ -> acc,
+    }
+}
+
+// `n` is only stored, so it stays tagged.
+fn keep(n: Int, xs: List<Int>) -> List<Int> {
+    match xs {
+        [h | t] -> [h, n],
+        _ -> [n],
+    }
+}
+
+// Prints, so it isn't a worker; its tail call to one boxes the result.
+fn report(n: Int) -> Int with IO {
+    print(n)
+    double(n)
+}
+
+fn quarter(x: Int) -> Int { x / 4 }
+
+fn is_pos(x: Int) -> Bool { x > 0 }
+
+fn up(x: Int) -> Int { x + 4611686018427387904 }
+
+fn back(x: Int) -> Int { x - 4611686018427387904 }
+
+fn main() with IO {
+    print(double(21))
+    print(apply(double, 5))
+    print(apply(\v -> double(v) + 1, 5))
+    print(even_steps(2000000, 0))
+    let dead = [1, 2, 3, 4]
+    let kept = [10, 20]
+    print(sum_from(dead, 0))
+    print(sum_from(kept, 0) + sum_from(kept, 1))
+    print(keep(7, kept))
+    print(report(4))
+    let n = 2305843009213693952
+    print(quarter(n * 4))
+    let m = 3000000000000000000
+    print(is_pos(m * 2))
+    print(back(up(n)))
+}
