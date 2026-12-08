@@ -63,6 +63,18 @@ fn returned_type(ty: &CoreType) -> Option<&CoreType> {
     }
 }
 
+/// The expression a `let` chain gives: its innermost body.
+/// @KI-256: ANF puts a computed argument's `let` inside the call's own
+/// right-hand side, `let r = (let a = n - 1; f(a))`, so the call is there.
+fn tail_call(expr: &CoreExpr) -> &CoreExpr {
+    match expr {
+        CoreExpr::Let { body, .. }
+        | CoreExpr::LetRec { body, .. }
+        | CoreExpr::LetRecGroup { body, .. } => tail_call(body),
+        other => other,
+    }
+}
+
 /// ANF names a call's result before knowing its type. A `let` that names a
 /// full call of one of `reps`'s definitions takes that definition's result
 /// representation, so Aether does not count an Int or a Bool.
@@ -70,7 +82,7 @@ pub fn type_call_results(expr: &mut CoreExpr, reps: &HashMap<CoreBinderId, (usiz
     match expr {
         CoreExpr::Let { var, rhs, body, .. } => {
             if var.rep == FluxRep::TaggedRep
-                && let CoreExpr::App { func, args, .. } = rhs.as_ref()
+                && let CoreExpr::App { func, args, .. } = tail_call(rhs)
                 && let CoreExpr::Var { var: callee, .. } = func.as_ref()
                 && let Some(&(arity, rep)) = callee.binder.and_then(|id| reps.get(&id))
                 && args.len() == arity
