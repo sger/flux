@@ -3,14 +3,16 @@ Aether fixture: raw Int and Bool values are never reference counted.
 
 Each function below handles only integers and booleans apart from the tree it
 walks. Arithmetic, comparisons and Int call results are raw or Bool, so they
-are never copied or released. An Int that stays a uniform word, a field read
-out of the tree or a parameter passed on, is counted like any uniform word.
+are never copied or released, the result of a call whose argument is computed
+included (`fib`). An Int that stays a uniform word, a field read out of the
+tree or a parameter passed on, is counted like any uniform word.
 */
 
 // parity-expected-stdout-begin
 // 33
 // 3775
 // (50, false)
+// 6765
 // parity-expected-stdout-end
 
 type Color = Red | Black
@@ -43,6 +45,10 @@ fn root_entry(tree: Tree) -> (Int, Bool) {
     }
 }
 
+fn fib(n: Int) -> Int {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
 fn build(n: Int) -> Tree {
     fn build_go(lo: Int, hi: Int) -> Tree {
         if lo > hi {
@@ -60,4 +66,5 @@ fn main() with IO {
     print(count_true(tree));
     print(keys_above(tree, 50));
     print(root_entry(tree));
+    print(fib(20));
 }

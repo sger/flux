@@ -315,6 +315,18 @@ fn raw_int_and_bool_values_are_not_reference_counted() {
 }
 
 #[test]
+fn an_int_call_result_with_a_computed_argument_is_not_counted_ki256() {
+    let file = example_path("aether/scalar_rc.flx");
+    let dump = run_flux(&["--dump-aether", file.to_str().unwrap()]);
+    // `fib(n - 1) + fib(n - 2)`: each call's argument is computed first, and
+    // its result is read raw by the add, so the unbox consumes it. With
+    // nothing to count, the dump leaves `fib` out.
+    if let Some(counts) = aether_counts(&dump, "fib") {
+        assert!(counts.starts_with("Dups: 0  Drops: 0 "), "fib: {counts}\n{dump}");
+    }
+}
+
+#[test]
 fn snapshot_bench_reuse_enabled_dump_aether() {
     assert_cli_snapshot("aether/bench_reuse_enabled.flx", &["--dump-aether"], "dump_aether");
 }
