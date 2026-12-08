@@ -12,7 +12,8 @@
 //!     vm_opt runs keep their counts in metrics.tsv; with --base, a count
 //!     worse than the base's fails, unless --accept-metrics (`metrics.rs`),
 //!     and each fixture runs on the VM again with the base's kept compiler,
-//!     whose stdout and exit kind must match (behaviour, 0190 §11);
+//!     whose stdout and exit kind must match (behaviour, 0190 §11), and
+//!     heap parity fails only on a fixture the base's heap parity passed;
 //!     --only runs just the checks it names and --skip all but those, from
 //!     fmt, clippy, suite, sweeps, parity, metrics, behaviour,
 //!     debug-build-parity, debug-parity and heap-parity (--skip-suite and --skip-sweeps are
