@@ -10,6 +10,8 @@ use super::reps::{
 use crate::core::{CoreBinder, CoreBinderId, CoreExpr, CoreLit, CorePat, CoreProgram, FluxRep};
 use crate::syntax::Identifier;
 
+use super::super::workers::{WorkerAbi, WorkerMap, worker_call};
+
 /// A word in the wrong representation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BoxingViolation {
@@ -18,7 +20,11 @@ pub(crate) struct BoxingViolation {
 }
 
 /// Checks every definition but dictionaries, which the pass leaves alone.
-pub(crate) fn check_program(program: &CoreProgram) -> Result<(), Vec<BoxingViolation>> {
+/// `workers` says which functions take or give raw words (proposal 0209).
+pub(crate) fn check_program(
+    program: &CoreProgram,
+    workers: &WorkerMap,
+) -> Result<(), Vec<BoxingViolation>> {
     let globals: HashSet<CoreBinderId> = program.defs.iter().map(|def| def.binder.id).collect();
     let mut violations = Vec::new();
     for def in program.defs.iter().filter(|def| !def.is_dict_def) {
@@ -28,8 +34,19 @@ pub(crate) fn check_program(program: &CoreProgram) -> Result<(), Vec<BoxingViola
                 reps.insert(binder.id, rep_of(&binder));
             }
         });
-        let mut checker = Checker { reps, globals: &globals, messages: Vec::new() };
-        checker.expr(&def.expr, Want::Is(Rep::Uniform));
+        let mut checker = Checker {
+            reps,
+            globals: &globals,
+            workers,
+            result: Rep::Uniform,
+            messages: Vec::new(),
+        };
+        match (&def.expr, workers.get(&def.binder.id)) {
+            (CoreExpr::Lam { params, body, .. }, Some(worker)) => {
+                checker.worker(params, body, worker);
+            }
+            _ => checker.expr(&def.expr, Want::Is(Rep::Uniform)),
+        }
         violations.extend(
             checker.messages.into_iter().map(|message| BoxingViolation { def: def.name, message }),
         );
@@ -51,10 +68,39 @@ enum Want {
 struct Checker<'a> {
     reps: HashMap<CoreBinderId, Rep>,
     globals: &'a HashSet<CoreBinderId>,
+    workers: &'a WorkerMap,
+    /// What a `return` gives: the function's result rep.
+    result: Rep,
     messages: Vec<String>,
 }
 
 impl Checker<'_> {
+    /// A worker: each parameter is raw exactly where its ABI says, and its
+    /// body and every `return` give its result rep.
+    // @KI-256: part b, raw Int workers for direct calls.
+    fn worker(&mut self, params: &[CoreBinder], body: &CoreExpr, worker: &WorkerAbi) {
+        if params.len() != worker.raw_params.len() {
+            self.report(format!(
+                "a worker of {} parameters has an ABI for {}",
+                params.len(),
+                worker.raw_params.len()
+            ));
+        }
+        for (param, &raw) in params.iter().zip(&worker.raw_params) {
+            let want = if raw { Rep::Raw } else { Rep::Uniform };
+            if rep_of(param) != want {
+                self.report(format!(
+                    "worker parameter {:?} is {:?} but its ABI says {want:?}",
+                    param.id,
+                    rep_of(param)
+                ));
+            }
+        }
+        self.result = if worker.raw_result { Rep::Raw } else { Rep::Uniform };
+        self.expr(body, Want::Is(self.result));
+        self.result = Rep::Uniform;
+    }
+
     /// The rep of a variable: a global is a uniform word even when its
     /// binder is `IntRep`, since globals are stored uniform.
     fn var_rep(&self, id: Option<CoreBinderId>) -> Rep {
@@ -88,19 +134,30 @@ impl Checker<'_> {
             CoreExpr::Lit(..) => self.gives(Rep::Uniform, want, "a literal"),
             CoreExpr::Lam { params, body, .. } => {
                 self.closure(params, &[], expr, "lambda");
+                let result = std::mem::replace(&mut self.result, Rep::Uniform);
                 self.expr(body, Want::Is(Rep::Uniform));
+                self.result = result;
                 self.gives(Rep::Uniform, want, "a lambda");
             }
             CoreExpr::App { func, args, .. } => {
-                if let CoreExpr::Var { var, .. } = func.as_ref()
-                    && self.var_rep(var.binder) == Rep::Raw
-                {
-                    self.report(format!("a raw word {:?} is called", var.binder));
+                let mut worker = None;
+                if let CoreExpr::Var { var, .. } = func.as_ref() {
+                    if self.var_rep(var.binder) == Rep::Raw {
+                        self.report(format!("a raw word {:?} is called", var.binder));
+                    }
+                    worker = worker_call(self.workers, var.binder, args.len()).cloned();
                 }
-                for arg in args {
-                    self.expr(arg, Want::Is(Rep::Uniform));
+                let raw_params = worker.as_ref().map(|worker| worker.raw_params.as_slice());
+                for (index, arg) in args.iter().enumerate() {
+                    let raw = raw_params.is_some_and(|raw| raw[index]);
+                    self.expr(arg, Want::Is(if raw { Rep::Raw } else { Rep::Uniform }));
                 }
-                self.gives(Rep::Uniform, want, "a call");
+                let have = if worker.is_some_and(|worker| worker.raw_result) {
+                    Rep::Raw
+                } else {
+                    Rep::Uniform
+                };
+                self.gives(have, want, "a call");
             }
             CoreExpr::Let { var, rhs, body, .. } => {
                 self.expr(rhs, Want::Is(rep_of(var)));
@@ -185,9 +242,9 @@ impl Checker<'_> {
                 self.expr(object, Want::Is(Rep::Uniform));
                 self.gives(Rep::Uniform, want, "a field read");
             }
-            // A function's result is uniform, whatever the context around the
-            // `return` wants, and control does not come back.
-            CoreExpr::Return { value, .. } => self.expr(value, Want::Is(Rep::Uniform)),
+            // A `return` gives the function's result rep, whatever the context
+            // around it wants, and control does not come back.
+            CoreExpr::Return { value, .. } => self.expr(value, Want::Is(self.result)),
             CoreExpr::Perform { args, .. } => {
                 for arg in args {
                     self.expr(arg, Want::Is(Rep::Uniform));
@@ -307,6 +364,15 @@ mod tests {
         params: Vec<CoreBinder>,
         body: CoreExpr,
     ) -> Vec<String> {
+        check_with_workers(global, params, body, &WorkerMap::new())
+    }
+
+    fn check_with_workers(
+        global: CoreBinder,
+        params: Vec<CoreBinder>,
+        body: CoreExpr,
+        workers: &WorkerMap,
+    ) -> Vec<String> {
         let program = CoreProgram {
             defs: vec![
                 CoreDef::new(global, int(0), false, s()),
@@ -314,7 +380,7 @@ mod tests {
             ],
             top_level_items: Vec::new(),
         };
-        match check_program(&program) {
+        match check_program(&program, workers) {
             Ok(()) => Vec::new(),
             Err(violations) => violations.into_iter().map(|v| v.message).collect(),
         }
@@ -474,5 +540,51 @@ mod tests {
         // uniform, so passing it to a call needs no box.
         let body = call(vec![v(raw(GLOBAL))]);
         assert_eq!(check_with_global(raw(GLOBAL), Vec::new(), body), Vec::<String>::new());
+    }
+
+    fn worker(raw_params: Vec<bool>) -> WorkerAbi {
+        WorkerAbi { raw_params, raw_result: true }
+    }
+
+    #[test]
+    fn a_worker_with_raw_words_in_and_out_is_accepted() {
+        // fn f(n: Int) -> Int = g(n) + 1, both workers
+        let (n, r) = (raw(1), raw(2));
+        let mut workers = WorkerMap::new();
+        workers.insert(CoreBinderId(901), worker(vec![true]));
+        workers.insert(CoreBinderId(GLOBAL), worker(vec![true]));
+        let body = let_in(r, call(vec![v(n)]), prim(CorePrimOp::IAdd, vec![v(r), int(1)]));
+        assert_eq!(
+            check_with_workers(tagged(GLOBAL), vec![n], body, &workers),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_worker_parameter_against_its_abi_is_rejected() {
+        // The ABI says `n` is tagged, but the binder is IntRep.
+        let n = raw(1);
+        let mut workers = WorkerMap::new();
+        workers.insert(CoreBinderId(901), worker(vec![false]));
+        rejected(
+            check_with_workers(
+                tagged(GLOBAL),
+                vec![n],
+                prim(CorePrimOp::IAdd, vec![v(n), int(1)]),
+                &workers,
+            ),
+            "its ABI says Uniform",
+        );
+    }
+
+    #[test]
+    fn a_uniform_word_passed_to_a_raw_worker_parameter_is_rejected() {
+        let n = tagged(1);
+        let mut workers = WorkerMap::new();
+        workers.insert(CoreBinderId(GLOBAL), worker(vec![true]));
+        rejected(
+            check_with_workers(tagged(GLOBAL), vec![n], call(vec![v(n)]), &workers),
+            "a Uniform word where a Raw one is wanted",
+        );
     }
 }
