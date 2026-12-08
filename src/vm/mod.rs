@@ -43,6 +43,7 @@ const STACK_PREGROW_HEADROOM: usize = 256;
 const STACK_GROW_MIN_CHUNK: usize = 4096;
 
 static VMS_CREATED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static CLOCK_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // ── Slot-type abstraction ─────────────────────────────────────────────────────
 //
@@ -180,6 +181,18 @@ impl VM {
     /// VM, where its counts would depend on scheduling.
     pub fn vms_created() -> usize {
         VMS_CREATED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Times a program has read the wall clock so far in this process: an
+    /// `after` deadline, a sleep, `clock_now` or `time`. `--metrics` compares
+    /// it before and after a run, since what such a run executes depends on
+    /// the machine's load.
+    pub fn clock_reads() -> usize {
+        CLOCK_READS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn note_clock_read() {
+        CLOCK_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Run the **full** top-level instruction buffer on this live VM, but start

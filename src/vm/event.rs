@@ -68,6 +68,7 @@ fn active_waits() -> &'static Mutex<HashSet<u64>> {
 /// exactly.
 fn now() -> Instant {
     if !replay::is_active() {
+        super::VM::note_clock_read();
         return Instant::now();
     }
     static START: OnceLock<Instant> = OnceLock::new();
