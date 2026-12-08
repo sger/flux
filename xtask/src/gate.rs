@@ -209,30 +209,32 @@ pub fn run_gate(root: &Path, options: &Options) -> Result<bool, String> {
     let xtask = std::env::current_exe().map_err(|e| format!("this xtask binary: {e}"))?;
     let mut outcome = Outcome::new();
     let mut steps = Steps::new(planned.len());
+    let mut failed = false;
+    // The summary lists the stages in their order, whether they ran or not.
     for stage in Stage::ALL {
         if !options.stages.contains(&stage) {
             outcome.skip(stage.name(), format!("{}: --skip or --only", stage.name()));
-        }
-    }
-    for (stage, why) in &empty {
-        outcome.skip(stage.name(), format!("{}: {why}", stage.name()));
-    }
-    let mut failed = false;
-    for step in &planned {
-        let line = format!("{} {}", step.stage.name(), step.args.join(" "));
-        if failed {
-            outcome.skip(step.stage.name(), format!("{line}: an earlier step failed"));
             continue;
         }
-        let mut cmd = match step.program {
-            Program::Cargo => verify::cargo(),
-            Program::Xtask => Command::new(&xtask),
-        };
-        cmd.current_dir(root).args(&step.args);
-        let started = steps.start(&line);
-        let code = proc::run(&mut cmd).map_err(|e| format!("{line}: {e}"))?;
-        outcome.record(step.stage.name(), code == 0, line, started.elapsed());
-        failed = code != 0;
+        for (_, why) in empty.iter().filter(|(s, _)| *s == stage) {
+            outcome.skip(stage.name(), format!("{}: {why}", stage.name()));
+        }
+        for step in planned.iter().filter(|p| p.stage == stage) {
+            let line = format!("{} {}", stage.name(), step.args.join(" "));
+            if failed {
+                outcome.skip(stage.name(), format!("{line}: an earlier step failed"));
+                continue;
+            }
+            let mut cmd = match step.program {
+                Program::Cargo => verify::cargo(),
+                Program::Xtask => Command::new(&xtask),
+            };
+            cmd.current_dir(root).args(&step.args);
+            let started = steps.start(&line);
+            let code = proc::run(&mut cmd).map_err(|e| format!("{line}: {e}"))?;
+            outcome.record(stage.name(), code == 0, line, started.elapsed());
+            failed = code != 0;
+        }
     }
     let logs = store::display(&root.join(".verify").join(&options.tag));
     outcome.print(&format!("gate {}", options.tag), &logs, None);
