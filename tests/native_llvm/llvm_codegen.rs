@@ -203,20 +203,37 @@ fn rem(x: Int, y: Int) -> Int { x % y }
     }
 }
 
-/// A function over Ints is emitted once. Proposal 0140's `$w` worker copy
-/// was never called by anything but another worker, so it only added code
-/// and a second debug location for each line.
+/// The text of the function `@name` defines, found by its `define` line
+/// rather than its first mention, which may be a call.
+fn defined_function<'a>(ll: &'a str, name: &str) -> &'a str {
+    let marker = format!("@{name}(");
+    let start = ll
+        .match_indices("define ")
+        .map(|(at, _)| at)
+        .find(|&at| ll[at..].lines().next().is_some_and(|line| line.contains(&marker)))
+        .unwrap_or_else(|| panic!("no definition of {name}:\n{ll}"));
+    let rest = &ll[start..];
+    &rest[..rest.find("\n}").map_or(rest.len(), |end| end + 2)]
+}
+
+/// An Int function's known calls go to a worker over raw words, and its own
+/// symbol stays a tagged wrapper (proposal 0209). Before, every recursive
+/// call tagged its argument and untagged its result, which also hid fib's
+/// associative add from LLVM's tail-recursion elimination.
+// @KI-256: part b, raw Int workers for direct calls.
 #[test]
-fn an_int_function_has_no_unused_worker_copy() {
+fn an_int_function_calls_its_raw_worker() {
     let ran = crate::support::flux_runner::flux_source(
         r#"
-fn add(x: Int, y: Int) -> Int { x + y }
+fn fibonacci(n: Int) -> Int {
+    if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) }
+}
 
 fn main() with IO {
-    print(add(1, 2))
+    print(fibonacci(20))
 }
 "#,
-        "no_worker_copy",
+        "raw_int_worker",
     )
     .native()
     .no_cache()
@@ -224,10 +241,19 @@ fn main() with IO {
     .run();
     assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
     let ll = &ran.stdout;
-    assert!(ll.contains("_add("), "no add function in the emitted IR:\n{ll}");
-    let workers: Vec<&str> =
-        ll.lines().filter(|line| line.starts_with("define") && line.contains("$w(")).collect();
-    assert!(workers.is_empty(), "worker copies emitted: {workers:?}");
+    let worker = defined_function(ll, "flux_fibonacci$w");
+    assert!(
+        worker.starts_with("define internal fastcc i64 @flux_fibonacci$w(i64"),
+        "the worker isn't internal over a raw word:\n{worker}"
+    );
+    let recursive = worker.matches("call fastcc i64 @flux_fibonacci$w(i64").count();
+    assert_eq!(recursive, 2, "the worker's recursive calls don't name it:\n{worker}");
+    assert!(!worker.contains("@flux_fibonacci("), "the worker calls the tagged wrapper:\n{worker}");
+    let wrapper = defined_function(ll, "flux_fibonacci");
+    let count = |op: &str| wrapper.lines().filter(|line| line.contains(op)).count();
+    assert_eq!(count("ashr i64"), 1, "the wrapper doesn't untag once:\n{wrapper}");
+    assert_eq!(count("@flux_fibonacci$w("), 1, "the wrapper doesn't call the worker:\n{wrapper}");
+    assert_eq!(count("shl i64"), 1, "the wrapper doesn't retag once:\n{wrapper}");
 }
 
 // @KI-259: a callee that yields returns the sentinel (10), so the caller tests
