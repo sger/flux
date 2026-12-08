@@ -68,6 +68,64 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-264 — A thunk passed to `try_catch` that performs an effect handled outside it fails on both backends when the clause is not tail-resumptive
+
+**Severity:** Medium (a loud failure; a tail-resumptive clause, or a handle inside the thunk, works) · **Area:** `flux_try` (`runtime/c/flux_rt.c`) natively, the VM's try boundary · **Verified:** 2026-12-08, at 61d638ae, without `-O`, on the VM and natively · **From:** Perf Gaps task T8, auditing the callees of a yield check (KI-259)
+
+```flux
+import Flow.Assert as Assert
+
+effect Ask {
+    ask : (Int) -> Int
+}
+
+fn thunk() -> String with Ask {
+    to_string(perform Ask.ask(1) + 1)
+}
+
+fn body() -> (String, String) with Ask {
+    Assert.try_catch(thunk)
+}
+
+fn main() with IO {
+    let r = body() handle Ask { ask(resume, x) -> match resume(x * 40) { (t, v) -> (t, v + "!") } }
+    match r {
+        (tag, v) -> print(tag + " " + v)
+    }
+}
+```
+
+It should print `ok 41!`. The VM panics, `index out of bounds: the len is
+848 but the index is 56492053` at `src/vm/mod.rs:740`. Natively it stops
+with `E1009 Cannot add None and String values` in the clause. With the
+clause `resume(x * 40)`, which runs in place, both print `ok 41`. A lambda
+can't perform an effect handled outside it (E400), so the thunk has to be a
+named function.
+
+The perform yields out of `flux_try`, and the continuation it captures ends
+at the try: the frames between the perform and the try are kept, and the
+try itself is not. When the clause resumes, the thunk's rest runs and its
+value has nowhere to go. KI-259's fix made `flux_try` give back the
+sentinel when its thunk yields, not an `("ok", 10)` tuple, so its caller
+takes the yield path as it did when it read the flag. That keeps the
+failure as it was, and does not fix it. A fix needs the try to be a frame
+the continuation keeps, as a prompt is, or the type checker to refuse an
+effect that escapes `try_catch`'s thunk. Examples: `.verify/ki264/`.
+
+### KI-263 — Natively, `flux_call_closure`'s over-application path calls the sentinel when its first call yields
+
+**Severity:** Low (a crash, reached only when the runtime calls a closure with more arguments than its arity) · **Area:** the over-application path of `flux_call_closure` (`emit_call_closure`, `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-08, at 61d638ae, by reading the code · **From:** Perf Gaps task T8, auditing the callees of a yield check (KI-259)
+
+When `flux_call_closure` gets more arguments than the closure's remaining
+arity, it calls the closure with the first ones and then calls the result
+with the rest (the `over` block). If the first call yields, its result is
+`FLUX_YIELD_SENTINEL`, and the second call treats 10 as a closure. Compiled
+code doesn't reach this path: its calls of a closure value go through
+`flux_call_closure_exact`, which rejects a mismatched count. The runtime's
+calls through `flux_call_closure_c` can. No program is known to reach it.
+The fix is a test of the first call's result, which gives back the sentinel
+as it is.
+
 ### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call
 
 **Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
@@ -140,31 +198,6 @@ the original gives its value back as the handle's result, and the rewrite
 gives it to `read`'s caller. So the compiler can't rewrite it; to run such
 a clause in place it needs a way for a branch without a `resume` to leave
 the handle with a value, which KI-258's final yield would give.
-
-### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel
-
-**Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
-
-In a program with yield sites, a call that may yield is followed by a call
-to `flux_is_yielding`, which reads the thread's context (on macOS through
-`_tlv_get_addr` until KI-255's fix), then a branch. A perform already does without
-it: `flux_perform` gives back `FLUX_YIELD_SENTINEL` exactly when it
-yields, so `emit_yield_check_after_call` compares the result with the
-sentinel (`sentinel_result`, `src/lir/emit_llvm.rs:3198-3269`), as the
-comment there says a call to `flux_is_yielding` after every perform cost
-more than the perform saved. An ordinary call passes no sentinel result
-(`emit_llvm.rs:3292`), so it always takes the call.
-
-In `benchmarks/flux/product_early.flx` every one of the 1,000 recursive
-calls of each product is followed by `bl _flux_is_yielding` (KI-258 has the
-code); natively `flux_is_yielding` takes 5% of its samples, and
-`_tlv_get_addr` another 5%.
-
-Comparing with the sentinel needs every function that may yield to give
-back the sentinel exactly when it yields, and no ordinary value that
-reaches the check to equal it: the async primops may yield without giving
-it back. A fix starts by checking that for every call that reaches the
-check.
 
 ### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards
 
@@ -4287,6 +4320,69 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel — FIXED 2026-12-08
+
+**Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+In a program with yield sites, a call that may yield is followed by a call
+to `flux_is_yielding`, which reads the thread's context (on macOS through
+`_tlv_get_addr` until KI-255's fix), then a branch. A perform already does without
+it: `flux_perform` gives back `FLUX_YIELD_SENTINEL` exactly when it
+yields, so `emit_yield_check_after_call` compares the result with the
+sentinel (`sentinel_result`, `src/lir/emit_llvm.rs:3198-3269`), as the
+comment there says a call to `flux_is_yielding` after every perform cost
+more than the perform saved. An ordinary call passes no sentinel result
+(`emit_llvm.rs:3292`), so it always takes the call.
+
+In `benchmarks/flux/product_early.flx` every one of the 1,000 recursive
+calls of each product is followed by `bl _flux_is_yielding` (KI-258 has the
+code); natively `flux_is_yielding` takes 5% of its samples, and
+`_tlv_get_addr` another 5%.
+
+Comparing with the sentinel needs every function that may yield to give
+back the sentinel exactly when it yields, and no ordinary value that
+reaches the check to equal it: the async primops may yield without giving
+it back. A fix starts by checking that for every call that reaches the
+check.
+
+**Fixed 2026-12-08.** The check was done first, by reading every callee
+that reaches an ordinary call's yield check. No value there can be 10: a
+function gives back a uniform word, a tagged Int (odd), a pointer of 12 or
+more, or one of the constants 0 to 8, and a C primop is a `PrimCall`, which
+gets no check. Every callee that yields gives back the sentinel: compiled
+yield blocks, `flux_yield_extend`, `flux_call_closure_exact`, the perform
+and prompt entries, the re-entry trampolines and the async suspends. Two
+runtime functions did not, and only one needed changing:
+
+- `flux_try` (`runtime/c/flux_rt.c`, both versions) gave back an
+  `("ok", 10)` tuple when its thunk yielded, and `Flow.Assert.try_catch`
+  returns it as it is. It now gives back the sentinel. Such a yield already
+  fails on both backends, before and after (KI-264); this keeps it as it
+  was.
+- `flux_event_poll` gives back `Ready(10)` when a wrap closure yields. It
+  stays: `Flow.Event.sync_id` unwraps the `Ready` and returns the 10 itself,
+  so the call of `sync` sees the sentinel.
+
+An ordinary call, `Direct`, `DirectClosure`, `DirectExtern` or `Indirect`,
+now compares its result with the sentinel (`src/lir/emit_llvm.rs`, the
+`Call` arm). Before committing, a build that ran both tests at every check
+and aborted when they disagreed passed the parity fixtures on `llvm` and
+`llvm_opt`, the 300 saved fuzz cases (`effects`, `effects,async`,
+`classes,values,effects`, seeds 1 and 2) on `vm,llvm`, and the examples in
+`.verify/t8/` on `vm,llvm,llvm_heap`, with no disagreement. The async
+primops (a `YieldTo` other than `flux_perform`) still call
+`flux_is_yielding`; they give back the sentinel when they suspend, so they
+could compare too, but no benchmark runs them. The native cache needed no
+new key: `compiler_build_id()` changes with every compiler build.
+
+With `-O`, against the same programs built before the fix: no
+`flux_is_yielding` call is left in the ten programs measured, which had 0
+to 10 call sites each. Instructions: product_early 0.939× (1.10 s to
+1.03 s), tree_explore 0.992×, generator 0.994×, and resume_nontail,
+nqueens_choice, triples, rec_fib, countdown and parsing_dollars within
+0.02%; mstate, a 0.03 s run, 1.0015×. In product_early's samples
+`ctx_here` falls from 11.2% to 4.1%, and `flux_is_yielding`, 4.5%, is gone.
 
 ### KI-255 — Natively on macOS, every runtime entry read thread-local state through `_tlv_get_addr`, several times per perform or install — FIXED 2026-12-07
 
