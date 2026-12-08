@@ -84,6 +84,21 @@ pub fn handle_kind(handlers: &[AetherHandler], parameterized: bool) -> HandleKin
     }
 }
 
+/// The bit a handle's evidence entry adds to its kind when no clause of the
+/// handle names `resume` (`EVV_KIND_FINAL` in `runtime/c/effects.c`).
+///
+/// @KI-258: a perform to such a handle yields as final, and the frames it
+/// unwinds build no continuation, which the clause would only drop.
+pub const FINAL_BIT: i64 = 8;
+
+/// Whether no clause of a handle names its `resume`, in a lambda or
+/// anywhere else: the handle never resumes the code it handles.
+pub fn never_resumes(handlers: &[AetherHandler]) -> bool {
+    handlers.iter().all(|h| {
+        !crate::aether::free_vars::collect_free_vars_aether(&h.body).contains(&h.resume.id)
+    })
+}
+
 /// Whether every path through a clause ends in exactly one call of `resume`
 /// with `arity` arguments, and `resume` appears nowhere else: the clause can
 /// run as a function at the perform, with `resume` giving back its argument.

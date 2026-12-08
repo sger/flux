@@ -3392,10 +3392,17 @@ impl<'a> FnLower<'a> {
 
         // @KI-243, @KI-244: the entry says where the runtime runs its
         // clauses: in place at the perform, or at this handle's prompt.
+        // @KI-258: and whether they never resume, so a yield to them
+        // captures nothing.
+        let final_bit = if crate::aether::tail_resumptive::never_resumes(handlers) {
+            crate::aether::tail_resumptive::FINAL_BIT
+        } else {
+            0
+        };
         let tail_resumptive = self.fresh_var();
         self.emit(LirInstr::Const {
             dst: tail_resumptive,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(kind as i64)),
+            value: LirConst::Tagged(crate::lir::nanbox_tag_int(kind as i64 | final_bit)),
         });
 
         let new_evv = self.fresh_var();
