@@ -3458,12 +3458,14 @@ pub fn execute_core_primop(
             }
         }
         ClockNow => {
+            crate::vm::VM::note_clock_read();
             let now = SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_err(|e| format!("clock_now failed: {}", e))?;
             Ok(Value::Integer(now.as_millis() as i64))
         }
         Time => {
+            crate::vm::VM::note_clock_read();
             let start = Instant::now();
             let _ = ctx
                 .invoke_value(args[0].clone(), vec![])
@@ -3750,6 +3752,7 @@ pub fn execute_core_primop(
                 use crate::runtime::r#async::backend::AsyncBackend;
                 let backend = vm_async::backend()?;
                 let req = vm_async::alloc_request_id();
+                crate::vm::VM::note_clock_read();
                 backend.timer_start(req, *ms as u64);
                 if let Some((boundary_frame, boundary_sp)) = vm_fibers::boundary() {
                     // Inside Async.run_async: capture continuation, signal
