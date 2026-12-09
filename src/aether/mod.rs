@@ -245,6 +245,9 @@ pub struct AetherProgram {
     // @KI-257: inside one, a cell found unique at its match is still unique
     // when its arm reuses it; a yield could resume a continuation twice.
     pub cannot_yield: std::collections::HashSet<CoreBinderId>,
+    /// How many trailing Float fields each constructor's cell stores raw
+    /// (proposal 0210 S2). Empty but for a native build.
+    pub constructor_raw: std::collections::HashMap<crate::syntax::Identifier, u8>,
 }
 
 impl AetherProgram {
@@ -258,6 +261,7 @@ impl AetherProgram {
             inline_sites: Vec::new(),
             workers: Default::default(),
             cannot_yield: Default::default(),
+            constructor_raw: Default::default(),
         }
     }
 
@@ -289,6 +293,7 @@ impl AetherProgram {
             inline_sites: Vec::new(),
             workers: Default::default(),
             cannot_yield: Default::default(),
+            constructor_raw: Default::default(),
         }
     }
 }
@@ -1047,6 +1052,9 @@ fn plan_def_until_held(
 /// [`lower_core_to_aether_program`] for a native build, which also makes consuming
 /// clones (proposal 0200). `clone_names` holds each function's clone name. The VM's
 /// values are `Rc`s, so a clone gains nothing there.
+///
+/// `constructor_raw` is the program-wide table of raw Float fields; without
+/// one, the constructors `core` declares are the only ones known.
 #[allow(clippy::result_large_err)]
 pub fn lower_core_to_native_aether_program(
     core: &CoreProgram,
@@ -1054,8 +1062,23 @@ pub fn lower_core_to_native_aether_program(
     preloaded_registry: borrow_infer::BorrowRegistry,
     clone_names: &std::collections::HashMap<crate::syntax::Identifier, crate::syntax::Identifier>,
     workers: bool,
+    constructor_raw: Option<&std::collections::HashMap<crate::syntax::Identifier, u8>>,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
-    lower_with_clone_names(core, interner, preloaded_registry, Some(clone_names), workers)
+    let constructor_raw = match (constructor_raw, interner) {
+        (Some(table), _) => table.clone(),
+        (None, Some(interner)) => {
+            crate::core::raw_float_fields_of_items(&core.top_level_items, interner)
+        }
+        (None, None) => Default::default(),
+    };
+    lower_with_clone_names(
+        core,
+        interner,
+        preloaded_registry,
+        Some(clone_names),
+        workers,
+        constructor_raw,
+    )
 }
 
 #[allow(clippy::result_large_err)]
@@ -1064,7 +1087,7 @@ pub fn lower_core_to_aether_program(
     interner: Option<&Interner>,
     preloaded_registry: borrow_infer::BorrowRegistry,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
-    lower_with_clone_names(core, interner, preloaded_registry, None, false)
+    lower_with_clone_names(core, interner, preloaded_registry, None, false, Default::default())
 }
 
 #[allow(clippy::result_large_err)]
@@ -1076,6 +1099,7 @@ fn lower_with_clone_names(
         &std::collections::HashMap<crate::syntax::Identifier, crate::syntax::Identifier>,
     >,
     workers: bool,
+    constructor_raw: std::collections::HashMap<crate::syntax::Identifier, u8>,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
     let mut warnings = Vec::new();
     // A failure kept by an earlier pipeline run that nobody reported must
@@ -1207,5 +1231,6 @@ fn lower_with_clone_names(
     let mut program = AetherProgram::new(semantic_core, defs, top_level_items);
     program.workers = worker_map;
     program.cannot_yield = cannot_yield;
+    program.constructor_raw = constructor_raw;
     Ok((program, warnings))
 }

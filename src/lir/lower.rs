@@ -554,6 +554,24 @@ fn collect_ctor_tags_inner(
 }
 
 /// Collect the field names of each constructor the program declares.
+/// Keys a table of raw Float fields by name, as `collect_constructor_tags`
+/// keys tags. A constructor with no raw field is left out.
+fn constructor_raw_by_name(
+    table: &HashMap<crate::syntax::Identifier, u8>,
+    interner: Option<&Interner>,
+) -> HashMap<String, u8> {
+    table
+        .iter()
+        .filter(|(_, raw)| **raw > 0)
+        .map(|(name, raw)| {
+            let name = interner
+                .map(|i| i.resolve(*name).to_string())
+                .unwrap_or_else(|| format!("ctor_{}", name.as_u32()));
+            (name, *raw)
+        })
+        .collect()
+}
+
 fn collect_constructor_fields(
     items: &[CoreTopLevelItem],
     fields: &mut HashMap<String, Vec<Option<String>>>,
@@ -666,6 +684,10 @@ pub fn lower_program_with_interner_and_externs(
     // Then number any constructor the program declares that the compiler-wide
     // map did not cover.
     collect_constructor_tags(&program.top_level_items, &mut lir.constructor_tags, interner);
+    if let Some(interner) = interner {
+        let table = crate::core::raw_float_fields_of_items(&program.top_level_items, interner);
+        lir.constructor_raw = constructor_raw_by_name(&table, Some(interner));
+    }
 
     // Find the main def — it could be at any position in defs[].
     let main_idx = if emit_main {
@@ -832,6 +854,7 @@ fn lower_aether_program_inner(
         }
     }
     collect_constructor_tags(&core.top_level_items, &mut lir.constructor_tags, interner);
+    lir.constructor_raw = constructor_raw_by_name(&program.constructor_raw, interner);
     if let Some(interner) = interner {
         collect_constructor_fields(&core.top_level_items, &mut lir.constructor_fields, interner);
     }

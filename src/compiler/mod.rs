@@ -1200,6 +1200,9 @@ pub struct Compiler {
     pub(super) module_adt_visibility: HashMap<(Symbol, Symbol), bool>,
     pub(super) native_constructor_tags: HashMap<Symbol, i32>,
     pub(super) next_native_constructor_tag: i32,
+    /// How many trailing Float fields each constructor's native cell stores
+    /// raw (proposal 0210 S2). Collected with the tags, from every module.
+    pub(super) native_constructor_raw: HashMap<Symbol, u8>,
     pub(super) preloaded_ctor_field_names: HashMap<Symbol, Vec<Symbol>>,
     /// Constructor type metadata from imported interfaces, keyed by
     /// constructor name. Seeds HM inference so imported constructor
@@ -1826,6 +1829,7 @@ impl Compiler {
             module_adt_visibility: HashMap::new(),
             native_constructor_tags: HashMap::new(),
             next_native_constructor_tag: 5,
+            native_constructor_raw: HashMap::new(),
             preloaded_ctor_field_names: HashMap::new(),
             preloaded_ctor_types: HashMap::new(),
             preloaded_adt_variants: HashMap::new(),
@@ -2112,6 +2116,7 @@ impl Compiler {
             preloaded_registry,
             &self.owned_clone_names,
             self.raw_int_workers,
+            Some(&self.native_constructor_raw),
         )?;
         if crate::aether::verify::contract_gate() {
             crate::core::passes::verify_aether_program_contract(&aether, Some(&self.interner))?;
@@ -2232,6 +2237,7 @@ impl Compiler {
             preloaded_adt_visibility,
             preloaded_ctor_tags,
             preloaded_next_ctor_tag,
+            preloaded_ctor_raw,
             preloaded_ctor_field_names,
             preloaded_adt_variants,
             preloaded_effect_ops,
@@ -2249,6 +2255,7 @@ impl Compiler {
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
+                HashMap::new(),
             ),
             LoweringPreparationMode::WithPreloaded => (
                 self.module_contracts.clone(),
@@ -2258,6 +2265,7 @@ impl Compiler {
                 self.module_adt_visibility.clone(),
                 self.native_constructor_tags.clone(),
                 self.next_native_constructor_tag,
+                self.native_constructor_raw.clone(),
                 self.preloaded_ctor_field_names.clone(),
                 self.preloaded_adt_variants.clone(),
                 self.effect_ops_registry.clone(),
@@ -2283,6 +2291,7 @@ impl Compiler {
         self.module_adt_visibility = preloaded_adt_visibility;
         self.native_constructor_tags = preloaded_ctor_tags;
         self.next_native_constructor_tag = preloaded_next_ctor_tag;
+        self.native_constructor_raw = preloaded_ctor_raw;
         self.preloaded_ctor_field_names = preloaded_ctor_field_names;
         self.preloaded_adt_variants = preloaded_adt_variants;
         self.type_env = TypeEnv::new();
@@ -3780,13 +3789,20 @@ impl Compiler {
 
     fn collect_native_constructor_tags_from_statement(&mut self, statement: &Statement) {
         match statement {
-            Statement::Data { variants, .. } => {
+            Statement::Data { type_params, variants, .. } => {
                 for variant in variants {
                     self.native_constructor_tags.entry(variant.name).or_insert_with(|| {
                         let tag = self.next_native_constructor_tag;
                         self.next_native_constructor_tag += 1;
                         tag
                     });
+                    let raw =
+                        crate::core::raw_float_fields(&variant.fields, type_params, &self.interner);
+                    crate::core::record_raw_float_fields(
+                        &mut self.native_constructor_raw,
+                        variant.name,
+                        raw,
+                    );
                 }
             }
             Statement::Module { body, .. } => {
