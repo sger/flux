@@ -20,6 +20,14 @@ fn int_binder(id: u32) -> CoreBinder {
     binder(id, FluxRep::IntRep)
 }
 
+fn float_binder(id: u32) -> CoreBinder {
+    binder(id, FluxRep::FloatRep)
+}
+
+fn float(x: f64) -> CoreExpr {
+    CoreExpr::Lit(CoreLit::Float(x), s())
+}
+
 fn v(binder: CoreBinder) -> CoreExpr {
     CoreExpr::bound_var(&binder, s())
 }
@@ -96,6 +104,7 @@ fn show(expr: &CoreExpr) -> String {
             None => "?".to_string(),
         },
         CoreExpr::Lit(CoreLit::Int(n), _) => n.to_string(),
+        CoreExpr::Lit(CoreLit::Float(x), _) => format!("{x:?}"),
         CoreExpr::Lit(lit, _) => format!("{lit:?}"),
         CoreExpr::Lam { params, body, .. } => {
             let params: Vec<_> = params.iter().map(show_binder).collect();
@@ -140,6 +149,7 @@ fn show_all(exprs: &[CoreExpr]) -> String {
 fn show_binder(binder: &CoreBinder) -> String {
     match binder.rep {
         FluxRep::IntRep => format!("v{}:I", binder.id.0),
+        FluxRep::FloatRep => format!("v{}:F", binder.id.0),
         FluxRep::BoolRep => format!("v{}:B", binder.id.0),
         _ => format!("v{}", binder.id.0),
     }
@@ -152,6 +162,7 @@ fn show_pat(pat: &CorePat) -> String {
             format!("{tag:?}({})", fields.iter().map(show_pat).collect::<Vec<_>>().join(", "))
         }
         CorePat::Lit(CoreLit::Int(n)) => n.to_string(),
+        CorePat::Lit(CoreLit::Float(x)) => format!("{x:?}"),
         CorePat::Wildcard => "_".to_string(),
         other => format!("{other:?}"),
     }
@@ -459,6 +470,81 @@ fn a_variable_pattern_on_a_raw_scrutinee_is_raw() {
         "\\(v1) -> let v902:I = UnboxIntMove(v1); let v2:I = IAdd(v902, 1); \
          case v2 { v3:I -> let v903 = BoxInt(v3); g(v903) }"
     );
+}
+
+// ── Floats (proposal 0210) ──────────────────────────────────────────────
+
+#[test]
+fn a_float_parameter_read_raw_stays_borrowed() {
+    // fn f(x: Float) = g(x, -(x * 2.0))
+    let (x, y, z) = (float_binder(1), float_binder(2), float_binder(3));
+    let body = let_(
+        y,
+        op(CorePrimOp::FMul, vec![v(x), float(2.0)]),
+        let_(z, op(CorePrimOp::Neg, vec![v(y)]), call(vec![v(x), v(z)])),
+    );
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v902:F = UnboxFloat(v1); let v2:F = FMul(v902, 2.0); \
+         let v3:F = FNeg(v2); let v903 = BoxFloat(v3); g(v1, v903)"
+    );
+}
+
+#[test]
+fn a_float_call_result_stays_a_box_until_read_raw() {
+    // fn f(x) = { let r: Float = g(x); let s = r + r; g(r, s) }
+    let (x, r, sum) = (tagged(1), float_binder(2), float_binder(3));
+    let body = let_(
+        r,
+        call(vec![v(x)]),
+        let_(sum, op(CorePrimOp::FAdd, vec![v(r), v(r)]), call(vec![v(r), v(sum)])),
+    );
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v2 = g(v1); let v902:F = UnboxFloat(v2); let v3:F = FAdd(v902, v902); \
+         let v903 = BoxFloat(v3); g(v2, v903)"
+    );
+}
+
+#[test]
+fn a_lambda_capturing_a_raw_float_gets_a_box() {
+    // fn f(x: Float) = { let y = x * x; fn(z) { y } }
+    let (x, y, k, z) = (float_binder(1), float_binder(2), tagged(3), tagged(4));
+    let body = let_(y, op(CorePrimOp::FMul, vec![v(x), v(x)]), let_(k, lam(vec![z], v(y)), v(k)));
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v902:F = UnboxFloat(v1); let v2:F = FMul(v902, v902); \
+         let v903 = BoxFloat(v2); let v3 = \\(v4) -> v903; v3"
+    );
+}
+
+#[test]
+fn a_float_parameter_matched_against_literals_is_read_raw() {
+    // fn f(x: Float) = match x { 0.0 -> 1.0, _ -> x }
+    let x = float_binder(1);
+    let body = case(
+        v(x),
+        vec![
+            alt(CorePat::Lit(CoreLit::Float(0.0)), None, float(1.0)),
+            alt(CorePat::Wildcard, None, v(x)),
+        ],
+    );
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v902:F = UnboxFloat(v1); case v902 { 0.0 -> 1.0 | _ -> v1 }"
+    );
+}
+
+#[test]
+fn a_dictionarys_floats_stay_boxed() {
+    let x = float_binder(1);
+    let mut dict = CoreDef::new(tagged(FUNCTION), lam(vec![x], v(x)), false, s());
+    dict.is_dict_def = true;
+    let mut program = CoreProgram { defs: vec![dict], top_level_items: Vec::new() };
+    explicit_boxing(&mut program, &Default::default());
+    assert_eq!(check::check_program(&program, &Default::default()), Ok(()));
+    let CoreExpr::Lam { params, .. } = &program.defs[0].expr else { panic!("not a lambda") };
+    assert_eq!(params[0].rep, FluxRep::BoxedRep);
 }
 
 #[test]

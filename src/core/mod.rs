@@ -349,10 +349,11 @@ impl FluxRep {
         matches!(self, FluxRep::IntRep | FluxRep::FloatRep | FluxRep::BoolRep)
     }
 
-    /// Whether this rep needs reference counting (Aether dup/drop). A Float
-    /// does: the native backend keeps every Float in a heap box.
+    /// Whether this rep needs reference counting (Aether dup/drop). A
+    /// `FloatRep` binder is a raw double after explicit boxing, which retags
+    /// every Float it keeps boxed `BoxedRep` (proposal 0210).
     pub fn needs_rc(self) -> bool {
-        matches!(self, FluxRep::BoxedRep | FluxRep::TaggedRep | FluxRep::FloatRep)
+        matches!(self, FluxRep::BoxedRep | FluxRep::TaggedRep)
     }
 
     /// The raw word a binder of this rep holds after explicit boxing, if it
@@ -360,6 +361,7 @@ impl FluxRep {
     pub fn raw_kind(self) -> Option<RawKind> {
         match self {
             FluxRep::IntRep => Some(RawKind::Int),
+            FluxRep::FloatRep => Some(RawKind::Float),
             _ => None,
         }
     }

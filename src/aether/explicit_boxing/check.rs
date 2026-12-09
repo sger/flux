@@ -19,14 +19,27 @@ pub(crate) struct BoxingViolation {
     pub message: String,
 }
 
-/// Checks every definition but dictionaries, which the pass leaves alone.
-/// `workers` says which functions take or give raw words (proposal 0209).
+/// Checks every definition but dictionaries, which the pass leaves alone but
+/// for their Floats, which it keeps boxed. `workers` says which functions
+/// take or give raw words (proposal 0209).
 pub(crate) fn check_program(
     program: &CoreProgram,
     workers: &WorkerMap,
 ) -> Result<(), Vec<BoxingViolation>> {
     let globals: HashSet<CoreBinderId> = program.defs.iter().map(|def| def.binder.id).collect();
     let mut violations = Vec::new();
+    for def in program.defs.iter().filter(|def| def.is_dict_def) {
+        walk(&def.expr, &mut |node| {
+            if let Node::Bind(binder) = node
+                && binder.rep.raw_kind() == Some(crate::core::RawKind::Float)
+            {
+                violations.push(BoxingViolation {
+                    def: def.name,
+                    message: format!("dictionary binder {:?} is a raw Float", binder.id),
+                });
+            }
+        });
+    }
     for def in program.defs.iter().filter(|def| !def.is_dict_def) {
         let mut reps = HashMap::new();
         walk(&def.expr, &mut |node| {
