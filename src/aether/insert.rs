@@ -1725,6 +1725,7 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
     *op == CorePrimOp::Neg
         // A new uniform word: an inline Int, or a box of its own.
         || *op == CorePrimOp::BoxInt
+        || *op == CorePrimOp::BoxFloat
         || crate::core::passes::primop_result_rep(op) == FluxRep::FloatRep
         || matches!(
             op,

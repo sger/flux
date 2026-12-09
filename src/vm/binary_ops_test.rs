@@ -94,14 +94,22 @@ fn core(op: crate::core::CorePrimOp, args: Vec<i64>) -> Value {
     super::core_dispatch::execute_core_primop(&mut vm, op, args).unwrap()
 }
 
-/// The VM holds every Int the same way, so the boxing primops of native raw
-/// Ints return their argument.
+/// The VM holds every Int and Float the same way, so the boxing primops of
+/// native raw Ints and Floats return their argument.
 #[test]
-fn int_boxing_primops_are_the_identity_on_the_vm() {
+fn boxing_primops_are_the_identity_on_the_vm() {
     use crate::core::CorePrimOp::*;
     for op in [BoxInt, UnboxInt, UnboxIntMove] {
         assert_eq!(core(op, vec![i64::MIN]), Value::Integer(i64::MIN), "{op:?}");
     }
+    let float = |op, x: f64| {
+        let mut vm = new_vm();
+        super::core_dispatch::execute_core_primop(&mut vm, op, vec![Value::Float(x)]).unwrap()
+    };
+    for op in [BoxFloat, UnboxFloat, UnboxFloatMove] {
+        assert_eq!(float(op, -0.5), Value::Float(-0.5), "{op:?}");
+    }
+    assert!(matches!(float(FNeg, 0.0), Value::Float(z) if z == 0.0 && z.is_sign_negative()));
 }
 
 #[test]
