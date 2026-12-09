@@ -1,6 +1,6 @@
 - Feature Name: Unboxed Float
 - Start Date: 2026-12-09
-- Status: Accepted (2026-12-09)
+- Status: Implemented, S1 (on `bench/perf-gaps`, see [S1 as built](#s1-as-built)); S2 open
 - Proposal PR:
 - Flux Issue: Perf Gaps task T14
 
@@ -443,6 +443,85 @@ cargo xtask gate t14 --base t13 --fuzz-with classes,values,effects,async
 ```
 
 S2's gate takes S1's run as its base.
+
+### S1 as built
+[s1-as-built]: #s1-as-built
+
+On `bench/perf-gaps`, these commits:
+- the tests (`dbf25aa4`);
+- the primops (`1a0a3aaa`);
+- raw kinds (`26e81166`);
+- LIR (`e29bf6e9`), and the continuation fix (`9f495f2d`);
+- boxing (`f1a7e558`), and the lldb test's line (`2eb904f6`);
+- workers (`9d2c82ee`).
+
+The design is as written above, with these differences:
+
+- **`scalar_result_reps` is unchanged.** It feeds `type_call_results` in
+  the normalize passes both backends share, so a `FloatRep` there would
+  change the VM's Core. `workers.rs` reads `def_result_rep` instead.
+  Boxing then retags a worker call's binder raw when the worker's result
+  is raw.
+- **Dictionaries.** Boxing still skips them, so a final sweep retags their
+  `FloatRep` binders `BoxedRep`. The checker rejects a raw Float in a
+  dictionary.
+- **A Float parameter is never consumed**, even when it is read raw.
+  - 0209 consumes a raw Int parameter and reboxes each uniform use. A
+    Float's rebox is a heap cell.
+  - The first build did consume them, and changed `Flow.Add`'s Float
+    `add` from Borrowed to Owned in its interface.
+  - A worker's Float position keeps the wrapper's mode.
+- **Raw words at borrowed positions.** LIR's guard for a borrowed argument
+  (`dup_guarded_borrowed_call_args`) skips raw words, since a raw Float
+  at a borrowed position has nothing to count. Without the skip, nbody
+  counted a double's bits as a pointer and crashed.
+- **The instructions.** The four binary operations are one `FBin { op }`.
+  The dead `TagFloat` and `UntagFloat` are gone.
+- **A raw capture across a yield.**
+  - `cont_split` boxed every raw capture as a tagged Int, which would
+    corrupt a Float. `YieldCont.boxed` now carries the kind, and a Float
+    goes through `BoxFloat` and `UnboxFloat`.
+  - `flux_make_closure` retains each capture, so the yield drops the box
+    it made (`9f495f2d`). A multi-shot continuation on `llvm_heap` showed
+    the leak.
+- **The invoke split.** `split_at_invoke` copied a call's result with
+  `add`, which is invalid for `double`. A double result is copied with a
+  bitcast instead.
+- **Drop insertion's result temporary.**
+  - A full call of a worker with a raw result now has a raw temporary
+    (`BorrowRegistry.raw_results`, `result_rep` in `insert.rs`).
+  - Before, a Float result was boxed into a uniform temporary and unboxed
+    again, and the box leaked. KI-161's test found it.
+  - The map holds Int results too, so 0209's leftover, an Int boxed and
+    unboxed once a call, is gone.
+- No cache key moves. With `FLUX_BUILD_ID` pinned, the 40 `lib/Flow`
+  interfaces are byte-identical to the base's.
+- `-g` keeps workers, and the debugger suites pass. As with 0209, a line
+  that only returns a raw Float has no code of its own, so a breakpoint
+  there binds to the next line.
+
+**The census.**
+- `lib/Flow` has 36 workers. The 16 with a `double` position are all in
+  `Flow.Math`: `sqrt`, `exp`, `log`, the trigonometric and hyperbolic
+  functions, `floor`, `ceil`, `round` and `truncate`.
+- The benchmark programs have 100 workers of their own, in 34 of 51. The
+  10 with a `double` position are all in nbody.
+
+**nbody** at 250,000 steps, with `-O` on an Apple M5 Pro, hyperfine -N, 2
+warmups and 10 runs:
+
+| Build | Wall mean | Min | Instructions | Cycles | Allocations a step |
+|:---|---:|---:|---:|---:|---:|
+| Before (the prototype's A0) | 534.1 ms | 523.9 ms | 18.07 G | 2.38 G | 440 |
+| The prototype's W | 52.0 ms | 50.7 ms | 1.63 G | 0.23 G | 40 |
+| S1 | 54.9 ms | 52.8 ms | 1.48 G | 0.23 G | 40 |
+
+- S1's run started at a load average of 4. Its cycles equal W's, and it
+  retires fewer instructions.
+- OCaml takes 18.1 ms, so S1 is within the T14 card's target of 3× OCaml
+  (56 ms).
+- The energies match the Rust port's at 250,000 steps, and the VM's at
+  1,000.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
