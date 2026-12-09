@@ -28,6 +28,9 @@ pub(crate) fn takes(op: CorePrimOp) -> Option<RawKind> {
     match op {
         IAdd | ISub | IMul | IDiv | IMod | ICmpEq | ICmpNe | ICmpLt | ICmpLe | ICmpGt | ICmpGe
         | BitAnd | BitOr | BitXor | BitShl | BitShr | BoxInt => Some(RawKind::Int),
+        FAdd | FSub | FMul | FDiv | FCmpEq | FCmpNe | FCmpLt | FCmpLe | FCmpGt | FCmpGe | FNeg
+        | FSqrt | FSin | FCos | FTan | FExp | FLog | FFloor | FCeil | FRound | FAsin | FAcos
+        | FAtan | FSinh | FCosh | FTanh | FTruncate | BoxFloat => Some(RawKind::Float),
         _ => None,
     }
 }
@@ -38,6 +41,9 @@ pub(crate) fn gives(op: CorePrimOp) -> Option<RawKind> {
     match op {
         IAdd | ISub | IMul | IDiv | IMod | BitAnd | BitOr | BitXor | BitShl | BitShr | UnboxInt
         | UnboxIntMove => Some(RawKind::Int),
+        FAdd | FSub | FMul | FDiv | FNeg | FSqrt | FSin | FCos | FTan | FExp | FLog | FFloor
+        | FCeil | FRound | FAsin | FAcos | FAtan | FSinh | FCosh | FTanh | FTruncate
+        | UnboxFloat | UnboxFloatMove => Some(RawKind::Float),
         _ => None,
     }
 }
@@ -235,6 +241,76 @@ pub(crate) fn walk(expr: &CoreExpr, visit: &mut impl FnMut(Node)) {
                 walk(&handler.body, visit);
             }
         }
+    }
+}
+
+/// Visits every binder in `expr`, mutably.
+pub(crate) fn binders_mut(expr: &mut CoreExpr, visit: &mut impl FnMut(&mut CoreBinder)) {
+    match expr {
+        CoreExpr::Var { .. } | CoreExpr::Lit(..) => {}
+        CoreExpr::Lam { params, body, .. } => {
+            params.iter_mut().for_each(&mut *visit);
+            binders_mut(body, visit);
+        }
+        CoreExpr::App { func, args, .. } => {
+            binders_mut(func, visit);
+            args.iter_mut().for_each(|arg| binders_mut(arg, visit));
+        }
+        CoreExpr::Let { var, rhs, body, .. } | CoreExpr::LetRec { var, rhs, body, .. } => {
+            visit(var);
+            binders_mut(rhs, visit);
+            binders_mut(body, visit);
+        }
+        CoreExpr::LetRecGroup { bindings, body, .. } => {
+            for (binder, rhs) in bindings {
+                visit(binder);
+                binders_mut(rhs, visit);
+            }
+            binders_mut(body, visit);
+        }
+        CoreExpr::Case { scrutinee, alts, .. } => {
+            binders_mut(scrutinee, visit);
+            for alt in alts {
+                pat_binders_mut(&mut alt.pat, visit);
+                if let Some(guard) = &mut alt.guard {
+                    binders_mut(guard, visit);
+                }
+                binders_mut(&mut alt.rhs, visit);
+            }
+        }
+        CoreExpr::Con { fields: args, .. }
+        | CoreExpr::PrimOp { args, .. }
+        | CoreExpr::Perform { args, .. } => {
+            args.iter_mut().for_each(|arg| binders_mut(arg, visit));
+        }
+        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+            binders_mut(object, visit);
+        }
+        CoreExpr::Return { value, .. } => binders_mut(value, visit),
+        CoreExpr::Handle { body, parameter, handlers, .. } => {
+            binders_mut(body, visit);
+            if let Some(parameter) = parameter {
+                binders_mut(parameter, visit);
+            }
+            for handler in handlers {
+                handler.params.iter_mut().for_each(&mut *visit);
+                if let Some(state) = &mut handler.state {
+                    visit(state);
+                }
+                visit(&mut handler.resume);
+                binders_mut(&mut handler.body, visit);
+            }
+        }
+    }
+}
+
+fn pat_binders_mut(pat: &mut CorePat, visit: &mut impl FnMut(&mut CoreBinder)) {
+    match pat {
+        CorePat::Var(binder) => visit(binder),
+        CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
+            fields.iter_mut().for_each(|field| pat_binders_mut(field, visit));
+        }
+        CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
     }
 }
 

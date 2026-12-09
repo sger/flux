@@ -15,7 +15,9 @@
 //! not reboxed. A parameter read raw is consumed by its unbox instead, and
 //! each uniform use gets a fresh box: reading the parameter's own word would
 //! have Aether count it, a copy per use and natively an unwind cleanup
-//! around every call it is live across.
+//! around every call it is live across. A Float parameter is borrowed
+//! instead, as a field is (proposal 0210): a Float's box is a heap cell, so
+//! a fresh one per use would cost an allocation each.
 
 pub(crate) mod check;
 pub(crate) mod reps;
@@ -70,8 +72,10 @@ pub(crate) fn run(
 
 const PASS: &str = "explicit_boxing";
 
-/// Makes every Int box and unbox in `program` explicit. Dictionaries are left
-/// alone: later passes match their shape.
+/// Makes every Int and Float box and unbox in `program` explicit.
+/// Dictionaries are left alone, since later passes match their shape, but a
+/// Float in one is a box, so its binders are retagged `BoxedRep`: a
+/// `FloatRep` binder is raw, and uncounted, everywhere.
 pub(crate) fn explicit_boxing(program: &mut CoreProgram, workers: &WorkerMap) {
     let globals: HashSet<CoreBinderId> = program.defs.iter().map(|def| def.binder.id).collect();
     let mut boxer = Boxer {
@@ -88,6 +92,13 @@ pub(crate) fn explicit_boxing(program: &mut CoreProgram, workers: &WorkerMap) {
         let span = def.expr.span();
         let expr = std::mem::replace(&mut def.expr, CoreExpr::Lit(CoreLit::Unit, span));
         def.expr = boxer.def_body(expr, workers.get(&def.binder.id));
+    }
+    for def in program.defs.iter_mut().filter(|def| def.is_dict_def) {
+        reps::binders_mut(&mut def.expr, &mut |binder| {
+            if binder.rep == FluxRep::FloatRep {
+                binder.rep = FluxRep::BoxedRep;
+            }
+        });
     }
 }
 
@@ -198,7 +209,8 @@ impl Boxer<'_> {
         for &index in &sources {
             let id = self.sources[index].tagged.id;
             let kind = self.sources[index].kind;
-            self.sources[index].rebox = self.reads_raw(&body, id, kind, &mut HashMap::new());
+            self.sources[index].rebox =
+                self.sources[index].movable && self.reads_raw(&body, id, kind, &mut HashMap::new());
         }
         self.result = Rep::of(worker.raw_result);
         let body = self.expr(body, self.result);
@@ -241,6 +253,10 @@ impl Boxer<'_> {
             return None;
         };
         binder.rep = kind.uniform_rep();
+        // A Float parameter stays borrowed (proposal 0210): consuming it
+        // would rebox each uniform use, a heap box where an Int's is a
+        // shift, and would change the borrow signature interfaces carry.
+        let movable = movable && kind == RawKind::Int;
         let index = self.new_source(*binder, movable, Some(kind));
         self.env.insert(binder.id, Slot::Source(index));
         Some(index)
@@ -719,8 +735,8 @@ impl Boxer<'_> {
         for param in &mut params {
             if let Some(index) = self.param_source(param) {
                 let kind = self.sources[index].kind;
-                self.sources[index].rebox =
-                    self.reads_raw(&body, param.id, kind, &mut HashMap::new());
+                self.sources[index].rebox = self.sources[index].movable
+                    && self.reads_raw(&body, param.id, kind, &mut HashMap::new());
                 sources.push(index);
             }
         }
