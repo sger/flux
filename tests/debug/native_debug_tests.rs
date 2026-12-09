@@ -533,6 +533,30 @@ fn lldb_shows_a_raw_int_worker_as_its_function() {
     assert!(session.contains("(FluxInt) n = 1"), "{session}");
 }
 
+/// A raw Float worker (proposal 0210) is shown as its function, and its raw
+/// double parameter as a Float.
+#[test]
+fn lldb_shows_a_raw_float_worker_parameter_as_a_float() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("workers.flx");
+    let session = lldb_session(
+        &lldb,
+        &scratch,
+        "app",
+        &["breakpoint set --file workers.flx --line 25", "run", "bt", "frame variable x"],
+    );
+    let frames = frames(&session);
+    assert!(
+        frames.iter().any(|frame| frame.contains("halve(") && frame.contains("workers.flx:25")),
+        "no `halve` frame at line 25:\n{session}"
+    );
+    assert!(!frames.iter().any(|frame| frame.contains("$w")), "{session}");
+    assert!(session.contains("(FluxFloat) x = 0.3125"), "{session}");
+}
+
 #[test]
 fn lldb_steps_over_and_into_flux_lines() {
     let Some(lldb) = lldb() else {
