@@ -1,0 +1,14 @@
+// Constructors with raw Float fields (proposal 0210, S2), for lldb's
+// `flux print`: a cell of Floats alone, and one that ends in a Float.
+data Shape { Rect(Float, Float), Named(String, Float), Square(Int) }
+
+fn show(rect, named) {
+    print(rect)
+    print(named)
+}
+
+fn main() {
+    let rect = Rect(2.5, 4.25)
+    let named = Named("a", 1.5)
+    show(rect, named)
+}

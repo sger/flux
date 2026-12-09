@@ -404,15 +404,16 @@ fn main() {
 }
 ";
 
-/// Proposal 0210: nbody's Floats are raw in bodies and worker positions, so a
-/// step allocates only what it keeps: five new bodies, each with six new
-/// boxed fields, and five list cells. Every Float operation boxed its
-/// result before, 440 allocations a step.
+/// Proposal 0210: nbody's Floats are raw in bodies, worker positions and
+/// `Body`'s fields, so a step allocates only the cells it keeps: five new
+/// bodies and five list cells. Every Float operation boxed its result
+/// before (440 a step), and with raw bodies alone each new body's six new
+/// fields were boxed (40 a step).
 #[test]
 fn an_nbody_step_allocates_only_the_bodies_it_builds() {
     let scratch = Scratch::new("debug-heap-nbody-steps");
     let (allocs, _, live) = per_thousand_cells(&scratch, "nbody_steps", NBODY_STEPS);
-    assert_eq!((allocs, live), (40_000, 0), "(allocs, live) per 1000 more steps");
+    assert_eq!((allocs, live), (10_000, 0), "(allocs, live) per 1000 more steps");
 }
 
 const ARRAY_TO_LIST: &str = r"fn to_list(arr, idx) {
