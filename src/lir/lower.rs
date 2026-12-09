@@ -4109,8 +4109,12 @@ impl<'a> FnLower<'a> {
 
         let mut protected = Vec::new();
         for (index, arg_var) in arg_vars.iter().enumerate() {
+            // A worker's raw Float position keeps the wrapper's borrowed
+            // mode (proposal 0210), but its word is read already and counted
+            // by nobody.
             if arg_modes.get(index) == Some(&BorrowMode::Borrowed)
                 && guard_mask.get(index) == Some(&true)
+                && !self.is_raw(*arg_var)
             {
                 self.emit(LirInstr::Dup { val: *arg_var });
                 protected.push(*arg_var);
