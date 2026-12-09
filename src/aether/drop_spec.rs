@@ -49,16 +49,32 @@ struct FieldNames {
 const FIRST_FIELD_ID: u32 = 0xE000_0000;
 const FIRST_FIELD_SYMBOL: u32 = 7_500_000;
 
+/// A field the arm only tests against a nullary constructor or `[]`, binding
+/// nothing.
+// @KI-257: such a field needs no name for a unique path, though the cell
+// still owns it. It is usually a static object or an immediate, but the
+// runtime builds some nullary constructors on the heap (`flux_io_make_adt`,
+// `flux_async_make_adt0`, JSON), so the native backend releases it where the
+// unique path starts (`tested_fields` in `src/lir/lower.rs`). On the VM each
+// pattern field holds its own `Rc`.
+pub(crate) fn is_tested_without_binding(pat: &CorePat) -> bool {
+    matches!(pat, CorePat::EmptyList)
+        || matches!(pat, CorePat::Con { fields, .. } if fields.is_empty())
+}
+
 impl FieldNames {
-    /// `pat` with each wildcard field named, and every field's binder in
-    /// order, or `None` when a field is matched by an inner pattern.
+    /// `pat` with each wildcard field named, and the binder of every field
+    /// that holds one, in order, or `None` when a field is matched by an
+    /// inner pattern that binds names. A field only tested against a
+    /// nullary constructor keeps its test and has no binder.
     fn name_fields(&mut self, pat: &CorePat) -> Option<(CorePat, Vec<CoreBinder>)> {
         let (CorePat::Con { fields: pats, .. } | CorePat::Tuple(pats)) = pat else {
             return None;
         };
         let mut binders = Vec::with_capacity(pats.len());
+        let mut fields = Vec::with_capacity(pats.len());
         for field in pats {
-            binders.push(match field {
+            let binder = match field {
                 CorePat::Var(binder) => *binder,
                 CorePat::Wildcard => {
                     let n = self.made;
@@ -68,10 +84,15 @@ impl FieldNames {
                         crate::syntax::symbol::Symbol::new(FIRST_FIELD_SYMBOL + n),
                     )
                 }
+                tested if is_tested_without_binding(tested) => {
+                    fields.push(tested.clone());
+                    continue;
+                }
                 _ => return None,
-            });
+            };
+            binders.push(binder);
+            fields.push(CorePat::Var(binder));
         }
-        let fields = binders.iter().copied().map(CorePat::Var).collect();
         let named = match pat {
             CorePat::Con { tag, .. } => CorePat::Con { tag: tag.clone(), fields },
             _ => CorePat::Tuple(fields),
@@ -105,7 +126,9 @@ fn transform(expr: CoreExpr, fresh: &mut FieldNames) -> CoreExpr {
                     // path releases each field it is not handed, so each one
                     // needs a name: a field matched by an inner pattern is
                     // held by a cell nothing names, and keeps the plain
-                    // release (audit L1).
+                    // release (audit L1). A field only tested against a
+                    // nullary constructor is the exception
+                    // (`is_tested_without_binding`).
                     if let Some(binder) = &scrut_binder
                         && pat_field_binder_ids(&alt.pat)
                             .is_some_and(|ids| ids.iter().any(Option::is_some))
@@ -546,8 +569,9 @@ pub(super) fn can_split_a_head_release(
     let (CorePat::Con { fields, .. } | CorePat::Tuple(fields)) = pat else {
         return false;
     };
-    fields.iter().all(|field| matches!(field, CorePat::Var(_) | CorePat::Wildcard))
-        && validate_after_drop_body(rhs, scrutinee).is_ok()
+    fields.iter().all(|field| {
+        matches!(field, CorePat::Var(_) | CorePat::Wildcard) || is_tested_without_binding(field)
+    }) && validate_after_drop_body(rhs, scrutinee).is_ok()
 }
 
 fn validate_after_drop_body(
