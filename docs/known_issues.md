@@ -234,6 +234,61 @@ The fix to try: move the under- and over-application paths into a separate
 fix did for `flux_drop`. It changes emitted IR, and
 `tests/snapshots/llvm/adt_list_tuple_module.snap` holds the function.
 
+### KI-261 — `Array.update`, `push` and `concat` copy the whole array even when it is unique, on both backends, and `Array.get` allocates a `Some`
+
+**Severity:** Medium (a loop that changes or builds an array is quadratic; rewriting it as a list is the workaround) · **Area:** the array primops natively (`runtime/c/array.c`, the borrow modes in `CorePrimOp::takes_arg`, `src/core/mod.rs`) and on the VM (`src/vm/core_dispatch.rs`, the intrinsic wrapper in `src/compiler/statement.rs`, local loads in `src/compiler/`) · **Verified:** 2026-12-09, at acf8c694, with `--debug-heap` natively and `--metrics` on the VM · **From:** Perf Gaps task T15
+
+An array is persistent, and every change builds a new one, even when the
+old one has no other reference and dies at the call:
+
+```flux
+import Flow.Array as Array
+
+fn turns(n, xs) {
+    if n == 0 { xs } else { turns(n - 1, Array.update(xs, n % 100, n)) }
+}
+
+fn main() with IO {
+    print(Array.sum(turns(1000, Array.range(0, 100))))   // 5050
+}
+```
+
+Natively, on the debug heap, per 1,000 turns:
+
+| Loop | Allocations | Bytes, 1,000 turns | Bytes, 2,000 turns |
+|---|---:|---:|---:|
+| `Array.update` of a 100-element array | 1,000 | 0.86 MB | 1.68 MB |
+| `Array.push` onto the result | 1,000 | 4.0 MB | 16.0 MB |
+| `Array.concat(xs, [\|n\|])` | 2,000 | 4.0 MB | 16.1 MB |
+| `unwrap_or(Array.get(xs, i), 0)` | 1,000 | | |
+
+- **Natively** the array primops borrow their array (`array.c`: "lent
+  their arguments"), so the runtime can't tell a dying array from a live
+  one. Each call allocates `len` slots exactly, copies, and dups every
+  element; `push` has no spare capacity. `CorePrimOp::borrows_args` calls
+  `push`'s and `concat`'s arguments consumed for a call by name, which
+  `array.c` doesn't do.
+- **On the VM** `Value::Array` is an `Rc<Vec>`, and `ArrayPush` already
+  uses `Rc::make_mut`, which writes in place when the count is 1. It never
+  is: `ArraySet` and `ArrayConcat` clone the `Rc` out of their arguments
+  first, the intrinsic wrapper (`intrinsic fn update … = primop ArraySet`)
+  loads its parameter with a copy, and the caller's local keeps its copy
+  unless it is read exactly once in the whole function.
+- **`Array.get`** returns `Option<a>`, so every hit allocates a `Some`,
+  natively (`flux_wrap_some`) and on the VM, which the caller unwraps at
+  once.
+
+So `Array.map`, `filter`, `zip`, `enumerate`, `tabulate` and `range`, which
+push in a loop, are quadratic, as are `swap` and `update_many`. qsort's port
+builds new arrays, and so isn't comparable with the in-place ports (Perf
+Gaps T3).
+
+The fix to try: the primops take their array (`takes_arg`), and the runtime
+writes in place when the count is exactly 1, growing a `push` by doubling;
+on the VM the primops take the `Rc`, the wrapper moves its parameter, and a
+local moves at its last use; and an `Array.get_or` returns the element or a
+default.
+
 ### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
 
 **Severity:** Low (a clause that could run in place goes through the prompt; rewriting it is a workaround when the other effect never resumes) · **Area:** the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
