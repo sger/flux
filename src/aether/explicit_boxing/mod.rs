@@ -24,7 +24,11 @@ pub(crate) mod reps;
 
 use std::collections::{HashMap, HashSet};
 
-use reps::{Rep, boxes, free_locals, gives, lit_kind, literal_kind, matches_structure, takes};
+pub(crate) use reps::ConstructorRaw;
+use reps::{
+    Rep, boxes, call_raw, field_rep, free_locals, gives, lit_kind, literal_kind, matches_structure,
+    tag_raw, takes,
+};
 
 use crate::core::{
     CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreProgram,
@@ -49,13 +53,14 @@ pub(crate) fn run(
     program: &mut CoreProgram,
     interner: Option<&Interner>,
     workers: &WorkerMap,
+    ctor_raw: &ConstructorRaw,
 ) -> Result<(), Diagnostic> {
-    explicit_boxing(program, workers);
+    explicit_boxing(program, workers, ctor_raw);
     if !crate::shared::verify_each::is_active() {
         return Ok(());
     }
     crate::core::passes::core_lint_stage(program, PASS, interner)?;
-    check::check_program(program, workers).map_err(|violations| {
+    check::check_program(program, workers, ctor_raw).map_err(|violations| {
         let detail = violations
             .iter()
             .map(|violation| {
@@ -75,13 +80,19 @@ const PASS: &str = "explicit_boxing";
 /// Makes every Int and Float box and unbox in `program` explicit.
 /// Dictionaries are left alone, since later passes match their shape, but a
 /// Float in one is a box, so its binders are retagged `BoxedRep`: a
-/// `FloatRep` binder is raw, and uncounted, everywhere.
-pub(crate) fn explicit_boxing(program: &mut CoreProgram, workers: &WorkerMap) {
+/// `FloatRep` binder is raw, and uncounted, everywhere. `ctor_raw` says
+/// which constructor fields take and give raw Floats.
+pub(crate) fn explicit_boxing(
+    program: &mut CoreProgram,
+    workers: &WorkerMap,
+    ctor_raw: &ConstructorRaw,
+) {
     let globals: HashSet<CoreBinderId> = program.defs.iter().map(|def| def.binder.id).collect();
     let mut boxer = Boxer {
         next_id: reps::next_binder_id(program),
         globals: &globals,
         workers,
+        ctor_raw,
         env: HashMap::new(),
         sources: Vec::new(),
         result: Rep::Uniform,
@@ -136,6 +147,7 @@ struct Boxer<'a> {
     next_id: u32,
     globals: &'a HashSet<CoreBinderId>,
     workers: &'a WorkerMap,
+    ctor_raw: &'a ConstructorRaw,
     env: HashMap<CoreBinderId, Slot>,
     sources: Vec<Source>,
     /// What the function being lowered returns: a raw word from a worker
@@ -153,11 +165,13 @@ pub(crate) fn reads_param_raw(
     body: &CoreExpr,
     id: CoreBinderId,
     workers: &WorkerMap,
+    ctor_raw: &ConstructorRaw,
 ) -> bool {
     let mut boxer = Boxer {
         next_id: 0,
         globals,
         workers,
+        ctor_raw,
         env: HashMap::new(),
         sources: Vec::new(),
         result: Rep::Uniform,
@@ -386,6 +400,16 @@ impl Boxer<'_> {
         args.into_iter().map(|arg| self.atom(arg, want, lets)).collect()
     }
 
+    /// A constructor's fields: its last `raw` raw Floats, the rest uniform.
+    fn fields(&mut self, fields: Vec<CoreExpr>, raw: u8, lets: &mut Lets) -> Vec<CoreExpr> {
+        let count = fields.len();
+        fields
+            .into_iter()
+            .enumerate()
+            .map(|(index, field)| self.atom(field, field_rep(raw, count, index), lets))
+            .collect()
+    }
+
     /// The kind of raw word a generic operator's arguments all are, at least
     /// one of them a variable, so the typed operation can take its place.
     fn raw_args(&self, args: &[CoreExpr]) -> Option<RawKind> {
@@ -482,7 +506,10 @@ impl Boxer<'_> {
                             .collect();
                         (args, Rep::of(worker.raw_result))
                     }
-                    None => (self.atoms(args, Rep::Uniform, &mut lets), Rep::Uniform),
+                    None => {
+                        let raw = call_raw(self.ctor_raw, &func);
+                        (self.fields(args, raw, &mut lets), Rep::Uniform)
+                    }
                 };
                 let fresh =
                     matches!(func.as_ref(), CoreExpr::Var { var, .. } if var.binder.is_some());
@@ -491,7 +518,8 @@ impl Boxer<'_> {
             }
             CoreExpr::Con { tag, fields, span } => {
                 let mut lets = Vec::new();
-                let fields = self.atoms(fields, Rep::Uniform, &mut lets);
+                let raw = tag_raw(self.ctor_raw, &tag);
+                let fields = self.fields(fields, raw, &mut lets);
                 wrap(
                     lets,
                     self.convert(CoreExpr::Con { tag, fields, span }, Rep::Uniform, want, true),
@@ -730,11 +758,31 @@ impl Boxer<'_> {
     }
 
     /// Binds a pattern's variables. Each one holds a uniform word: a field,
-    /// or the scrutinee itself when it is uniform.
+    /// or the scrutinee itself when it is uniform. A raw Float field binds
+    /// the raw word the cell holds. A wildcard there gets a raw binder of
+    /// its own, so drop specialization, which names every field it
+    /// releases, never names that one as a counted word.
     fn pattern(&mut self, pat: &mut CorePat, sources: &mut Vec<usize>) {
         match pat {
             CorePat::Var(binder) => sources.extend(self.source(binder, false)),
-            CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
+            CorePat::Con { tag, fields } => {
+                let raw = tag_raw(self.ctor_raw, tag);
+                let count = fields.len();
+                for (index, field) in fields.iter_mut().enumerate() {
+                    match (field_rep(raw, count, index), field) {
+                        (Rep::Raw(_), CorePat::Var(binder)) => {
+                            binder.rep = FluxRep::FloatRep;
+                            self.bind(binder);
+                        }
+                        (Rep::Raw(_), field @ CorePat::Wildcard) => {
+                            *field = CorePat::Var(self.mint(FluxRep::FloatRep, None));
+                        }
+                        (Rep::Raw(_), _) => {}
+                        (Rep::Uniform, field) => self.pattern(field, sources),
+                    }
+                }
+            }
+            CorePat::Tuple(fields) => {
                 for field in fields {
                     self.pattern(field, sources);
                 }
@@ -901,11 +949,18 @@ impl Boxer<'_> {
                         }),
                     _ => false,
                 };
+                let raw_field =
+                    self.reads_raw_field(args, call_raw(self.ctor_raw, func), read_as, id);
                 raw_arg
+                    || raw_field
                     || self.reads_raw(func, id, kind, locals)
                     || args.iter().any(|arg| self.reads_raw(arg, id, kind, locals))
             }
-            CoreExpr::Con { fields: args, .. } | CoreExpr::Perform { args, .. } => {
+            CoreExpr::Con { tag, fields, .. } => {
+                self.reads_raw_field(fields, tag_raw(self.ctor_raw, tag), read_as, id)
+                    || fields.iter().any(|arg| self.reads_raw(arg, id, kind, locals))
+            }
+            CoreExpr::Perform { args, .. } => {
                 args.iter().any(|arg| self.reads_raw(arg, id, kind, locals))
             }
             CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
@@ -942,6 +997,22 @@ impl Boxer<'_> {
                     || parameter.as_ref().is_some_and(|p| self.reads_raw(p, id, kind, locals))
             }
         }
+    }
+
+    /// Whether a constructor of `fields`, its last `raw` raw Floats, reads
+    /// the variable `id` raw as `read_as`.
+    fn reads_raw_field(
+        &self,
+        fields: &[CoreExpr],
+        raw: u8,
+        read_as: RawKind,
+        id: CoreBinderId,
+    ) -> bool {
+        read_as == RawKind::Float
+            && fields.iter().enumerate().any(|(index, field)| {
+                field_rep(raw, fields.len(), index) != Rep::Uniform
+                    && matches!(field, CoreExpr::Var { var, .. } if var.binder == Some(id))
+            })
     }
 
     /// `body` after the raw copies its sources needed. A copy consumes its

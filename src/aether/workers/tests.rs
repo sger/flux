@@ -54,9 +54,12 @@ fn chosen_after(
 ) -> BTreeMap<String, (Vec<bool>, bool)> {
     let (aether, compiler) = native_plan(src);
     let mut core = aether.core;
-    assert!(!super::choose(&core, &compiler.interner).is_empty(), "nothing to rule out");
+    assert!(
+        !super::choose(&core, &compiler.interner, &Default::default()).is_empty(),
+        "nothing to rule out"
+    );
     edit(&mut core, &compiler);
-    let chosen = super::choose(&core, &compiler.interner);
+    let chosen = super::choose(&core, &compiler.interner, &Default::default());
     named(&core, &chosen, &compiler)
 }
 

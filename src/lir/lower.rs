@@ -554,10 +554,6 @@ fn collect_ctor_tags_inner(
 }
 
 /// Collect the field names of each constructor the program declares.
-/// Whether cells store raw Float fields (proposal 0210 S2): not until
-/// explicit boxing hands constructors raw Floats.
-const RAW_FLOAT_FIELDS: bool = false;
-
 /// Keys a table of raw Float fields by name, as `collect_constructor_tags`
 /// keys tags. A constructor with no raw field is left out.
 fn constructor_raw_by_name(
@@ -854,9 +850,7 @@ fn lower_aether_program_inner(
         }
     }
     collect_constructor_tags(&core.top_level_items, &mut lir.constructor_tags, interner);
-    if RAW_FLOAT_FIELDS {
-        lir.constructor_raw = constructor_raw_by_name(&program.constructor_raw, interner);
-    }
+    lir.constructor_raw = constructor_raw_by_name(&program.constructor_raw, interner);
     if let Some(interner) = interner {
         collect_constructor_fields(&core.top_level_items, &mut lir.constructor_fields, interner);
     }

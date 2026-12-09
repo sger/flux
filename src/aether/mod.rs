@@ -1108,7 +1108,7 @@ fn lower_with_clone_names(
     let mut semantic_core = core.clone();
     // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
     let mut worker_map = match (workers, interner) {
-        (true, Some(interner)) => workers::choose(&semantic_core, interner),
+        (true, Some(interner)) => workers::choose(&semantic_core, interner, &constructor_raw),
         _ => workers::WorkerMap::new(),
     };
     let mut cannot_yield = if workers && interner.is_some() {
@@ -1116,7 +1116,7 @@ fn lower_with_clone_names(
     } else {
         std::collections::HashSet::new()
     };
-    explicit_boxing::run(&mut semantic_core, interner, &worker_map)?;
+    explicit_boxing::run(&mut semantic_core, interner, &worker_map, &constructor_raw)?;
     let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
         &mut semantic_core,
         interner,
