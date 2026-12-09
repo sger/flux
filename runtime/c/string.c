@@ -113,7 +113,10 @@ int64_t flux_int_to_string(int64_t n) {
 }
 
 int64_t flux_float_to_string(int64_t f) {
-    double d = flux_unbox_float(f);
+    return flux_double_to_string(flux_unbox_float(f));
+}
+
+int64_t flux_double_to_string(double d) {
     char buf[64];
     int len = snprintf(buf, sizeof(buf), "%.15g", d);
     if (len < 0) len = 0;

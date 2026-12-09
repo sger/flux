@@ -220,18 +220,25 @@ class Value:
         return False
 
     def adt(self):
-        """(tag, field count) of an ADT, or None."""
+        """(tag, field count, raw Float count) of an ADT, or None. The
+        payload's first word is { i32 tag, u16 count, u16 raw }, and the
+        last `raw` fields hold a Float's bits (proposal 0210 S2)."""
         if not self.tagged() or self.object_kind() != OBJ_ADT:
             return None
         tag = self.memory.i32(self.word)
-        count = self.memory.i32(self.word + 4)
-        if tag is None or count is None or count < 0 or count > 1 << 16:
+        counts = self.memory.u32(self.word + 4)
+        if tag is None or counts is None:
             return None
-        return tag, count
+        count, raw = counts & 0xFFFF, counts >> 16
+        if raw > count:
+            return None
+        return tag, count, raw
 
-    def at(self, address):
+    def at(self, address, raw=False):
         word = self.memory.word(address)
-        return None if word is None else Value(self.memory, self.ctors, word)
+        if word is None:
+            return None
+        return Value(self.memory, self.ctors, word, "FluxFloat" if raw else "FluxValue")
 
     # ── Parts ────────────────────────────────────────────────────────
 
@@ -253,11 +260,14 @@ class Value:
             shape = self.adt()
             if shape is None:
                 return []
-            tag, count = shape
+            tag, count, raw = shape
             if tag == CONS:
                 items = self.list_items(limit)
             else:
-                items = [self.at(self.word + 8 + 8 * index) for index in range(min(count, limit))]
+                items = [
+                    self.at(self.word + 8 + 8 * index, raw=index >= count - raw)
+                    for index in range(min(count, limit))
+                ]
                 names = self.ctors.field_names(self.ctors.names.get(tag, "")) if named else None
                 if names and len(names) == len(items):
                     return [(name, item) for name, item in zip(names, items) if item is not None]
@@ -368,7 +378,7 @@ class Value:
             if shape is None:
                 put("<invalid adt>")
                 return
-            tag, count = shape
+            tag, count, _ = shape
             if tag == CONS:
                 put("[")
                 self._sequence(self.list_items(CHILD_LIMIT), out, length, depth, put)
