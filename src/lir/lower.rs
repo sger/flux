@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::aether::drop_spec::is_tested_without_binding;
 use crate::aether::{AetherAlt, AetherExpr, AetherHandler};
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
@@ -1195,6 +1196,11 @@ struct FnLower<'a> {
     /// already released the fields such a cell was not handed, so a reuse of
     /// one writes over the rest.
     unique_cells: Vec<CoreBinderId>,
+    /// The fields of each matched cell that its arm only tested against a
+    /// nullary constructor, which drop specialization leaves unnamed.
+    // @KI-257: the cell still owns them, and such a field can be a counted
+    // cell the runtime built, so a unique path releases them.
+    tested_fields: HashMap<LirVar, Vec<LirVar>>,
 }
 
 struct FnLowerCtx<'a> {
@@ -1277,6 +1283,7 @@ impl<'a> FnLower<'a> {
             binder_names: HashMap::new(),
             faulted_vars: HashSet::new(),
             unique_cells: Vec::new(),
+            tested_fields: HashMap::new(),
         }
     }
 
@@ -3216,6 +3223,10 @@ impl<'a> FnLower<'a> {
                 });
 
                 self.switch_to_block(unique_idx);
+                // @KI-257: a unique cell owns its unnamed tested fields.
+                for field in self.tested_fields.get(&scrut_var).cloned().unwrap_or_default() {
+                    self.emit(LirInstr::Drop { val: field });
+                }
                 self.unique_cells.extend(scrutinee.binder);
                 let unique_val = self.lower_arm_aether(unique_body, join_id);
                 if scrutinee.binder.is_some() {
@@ -5237,11 +5248,16 @@ impl<'a> FnLower<'a> {
                 CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
                     if arm_idx < arms.len() {
                         let arm = &arms[arm_idx];
+                        let mut tested = Vec::new();
                         for (j, field_pat) in fields.iter().enumerate() {
                             if j < arm.field_binders.len() {
+                                if is_tested_without_binding(field_pat) {
+                                    tested.push(arm.field_binders[j]);
+                                }
                                 self.bind_pattern(arm.field_binders[j], field_pat);
                             }
                         }
+                        self.note_tested_fields(scrut, tested);
                     }
                     arm_idx += 1;
                 }
@@ -5517,6 +5533,17 @@ impl<'a> FnLower<'a> {
     }
 
     /// Bind pattern variables to LIR vars by extracting fields from scrutinee.
+    /// Records the fields of `cell` its current arm only tested, for a
+    /// unique path of that arm to release; an arm with none clears an
+    /// earlier arm's.
+    fn note_tested_fields(&mut self, cell: LirVar, tested: Vec<LirVar>) {
+        if tested.is_empty() {
+            self.tested_fields.remove(&cell);
+        } else {
+            self.tested_fields.insert(cell, tested);
+        }
+    }
+
     fn bind_pattern(&mut self, scrut: LirVar, pat: &CorePat) {
         match pat {
             CorePat::Wildcard => {}
@@ -5532,22 +5559,32 @@ impl<'a> FnLower<'a> {
                 // Untag the pointer to access heap fields.
                 let ptr = self.fresh_var();
                 self.emit(LirInstr::UntagPtr { dst: ptr, val: scrut });
+                let mut tested = Vec::new();
                 for (i, field_pat) in fields.iter().enumerate() {
                     let field_val = self.fresh_var();
                     let offset = ADT_HEADER_SIZE + (i as i32) * 8;
                     self.emit(LirInstr::Load { dst: field_val, ptr, offset });
+                    if is_tested_without_binding(field_pat) {
+                        tested.push(field_val);
+                    }
                     self.bind_pattern(field_val, field_pat);
                 }
+                self.note_tested_fields(scrut, tested);
             }
             CorePat::Tuple(fields) => {
                 if fields.is_empty() {
                     return;
                 }
+                let mut tested = Vec::new();
                 for (i, field_pat) in fields.iter().enumerate() {
                     let field_val = self.fresh_var();
                     self.emit(LirInstr::TupleGet { dst: field_val, tuple: scrut, index: i });
+                    if is_tested_without_binding(field_pat) {
+                        tested.push(field_val);
+                    }
                     self.bind_pattern(field_val, field_pat);
                 }
+                self.note_tested_fields(scrut, tested);
             }
         }
     }
