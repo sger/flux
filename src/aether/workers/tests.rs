@@ -6,8 +6,8 @@ use crate::core::{CoreBinderId, CoreExpr, CorePrimOp, CoreProgram};
 use crate::syntax::{lexer::Lexer, parser::Parser};
 
 /// The workers a native plan of `src` picks, by function name, as
-/// `(raw parameters, raw result)`. The plan is the compiler's own, since the
-/// binders' reps come from its types.
+/// `(raw parameters, raw result)`, raw of whichever kind. The plan is the
+/// compiler's own, since the binders' reps come from its types.
 fn workers(src: &str) -> BTreeMap<String, (Vec<bool>, bool)> {
     let (aether, compiler) = native_plan(src);
     named(&aether.core, &aether.workers, &compiler)
@@ -26,7 +26,8 @@ fn named(
     workers
         .iter()
         .filter_map(|(id, abi)| {
-            Some((names.get(id)?.clone(), (abi.raw_params.clone(), abi.raw_result)))
+            let params = abi.raw_params.iter().map(Option::is_some).collect();
+            Some((names.get(id)?.clone(), (params, abi.raw_result.is_some())))
         })
         .collect()
 }
@@ -247,7 +248,8 @@ fn main() with IO { print(relay(1)) }
 #[test]
 fn a_worker_call_needs_exactly_its_arity() {
     let mut map = super::WorkerMap::new();
-    map.insert(CoreBinderId(7), WorkerAbi { raw_params: vec![true, false], raw_result: true });
+    let int = Some(crate::core::RawKind::Int);
+    map.insert(CoreBinderId(7), WorkerAbi { raw_params: vec![int, None], raw_result: int });
     assert!(worker_call(&map, Some(CoreBinderId(7)), 2).is_some());
     assert!(worker_call(&map, Some(CoreBinderId(7)), 1).is_none());
     assert!(worker_call(&map, Some(CoreBinderId(7)), 3).is_none());

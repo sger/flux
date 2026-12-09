@@ -1254,8 +1254,8 @@ impl<'a> FnLower<'a> {
                 next_var: 0,
                 capture_vars: Vec::new(),
                 param_reps: Vec::new(),
-                raw_ints: std::collections::HashSet::new(),
-                raw_result: false,
+                raw_words: std::collections::HashMap::new(),
+                raw_result: None,
                 is_worker: false,
                 result_rep: crate::core::FluxRep::TaggedRep,
             },
@@ -1899,8 +1899,8 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
-                        raw_ints: std::collections::HashSet::new(),
-                        raw_result: false,
+                        raw_words: std::collections::HashMap::new(),
+                        raw_result: None,
                         is_worker: false,
                         result_rep: match rhs.as_ref() {
                             CoreExpr::Lam { result_ty, .. } => {
@@ -2105,8 +2105,8 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
-                        raw_ints: std::collections::HashSet::new(),
-                        raw_result: false,
+                        raw_words: std::collections::HashMap::new(),
+                        raw_result: None,
                         is_worker: false,
                         result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
@@ -2649,8 +2649,8 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
-                        raw_ints: std::collections::HashSet::new(),
-                        raw_result: false,
+                        raw_words: std::collections::HashMap::new(),
+                        raw_result: None,
                         is_worker: false,
                         result_rep: match rhs.as_ref() {
                             AetherExpr::Lam { result_ty, .. } => {
@@ -2823,8 +2823,8 @@ impl<'a> FnLower<'a> {
                         next_var: 0,
                         capture_vars: Vec::new(),
                         param_reps: Vec::new(),
-                        raw_ints: std::collections::HashSet::new(),
-                        raw_result: false,
+                        raw_words: std::collections::HashMap::new(),
+                        raw_result: None,
                         is_worker: false,
                         result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
@@ -2928,7 +2928,7 @@ impl<'a> FnLower<'a> {
             AetherExpr::Con { tag, fields, .. } => self.lower_con_from_aether(tag, fields),
             AetherExpr::Return { value, .. } => {
                 // @KI-256: a worker with a raw result returns raw words.
-                let val = if self.func.raw_result {
+                let val = if self.func.raw_result.is_some() {
                     let val = self.lower_tail_aether(value, true);
                     self.as_raw(val)
                 } else {
@@ -3276,11 +3276,11 @@ impl<'a> FnLower<'a> {
 
     /// Whether `var` holds a raw word.
     fn is_raw(&self, var: LirVar) -> bool {
-        self.func.raw_ints.contains(&var)
+        self.func.raw_words.contains_key(&var)
     }
 
     fn mark_raw(&mut self, var: LirVar) {
-        self.func.raw_ints.insert(var);
+        self.func.raw_words.insert(var, crate::core::RawKind::Int);
     }
 
     /// `var` as a raw word. A literal becomes a raw constant. Anything else
@@ -3320,7 +3320,7 @@ impl<'a> FnLower<'a> {
     ) -> Vec<LirVar> {
         args.into_iter()
             .zip(&abi.raw_params)
-            .map(|(var, &raw)| if raw { self.as_raw(var) } else { self.as_uniform(var) })
+            .map(|(var, &raw)| if raw.is_some() { self.as_raw(var) } else { self.as_uniform(var) })
             .collect()
     }
 
@@ -3347,7 +3347,7 @@ impl<'a> FnLower<'a> {
             held,
         });
         self.switch_to_block(cont_idx);
-        if abi.raw_result {
+        if abi.raw_result.is_some() {
             self.mark_raw(result);
         }
         result
@@ -5879,7 +5879,7 @@ fn lower_aether_def(
         AetherExpr::Lam { params, param_types, body, .. } => {
             for (index, param) in params.iter().enumerate() {
                 let pv = ctx.fresh_var();
-                if worker.is_some_and(|worker| worker.abi.raw_params[index]) {
+                if worker.is_some_and(|worker| worker.abi.raw_params[index].is_some()) {
                     ctx.mark_raw(pv);
                 }
                 ctx.bind_param(param, pv);
@@ -5895,7 +5895,7 @@ fn lower_aether_def(
         other => other,
     };
 
-    let result = if ctx.func.raw_result {
+    let result = if ctx.func.raw_result.is_some() {
         let result = ctx.lower_tail_aether(body, true);
         ctx.as_raw(result)
     } else {
@@ -5955,7 +5955,7 @@ fn lower_worker_wrapper(
     for (param, &raw) in params.iter().zip(&worker.abi.raw_params) {
         let pv = ctx.fresh_var();
         ctx.func.params.push(pv);
-        if raw {
+        if raw.is_some() {
             // Its borrow mode is `Owned`, so the unbox consumes the word.
             ctx.func.param_reps.push(crate::core::FluxRep::TaggedRep);
             let dst = ctx.fresh_var();
@@ -5983,7 +5983,7 @@ fn lower_worker_wrapper(
         held: None,
     });
     ctx.switch_to_block(cont_idx);
-    if worker.abi.raw_result {
+    if worker.abi.raw_result.is_some() {
         ctx.mark_raw(result);
     }
     let result = ctx.as_uniform(result);
@@ -7272,8 +7272,8 @@ mod tests {
             next_var: 4,
             capture_vars: Vec::new(),
             param_reps: vec![FluxRep::TaggedRep],
-            raw_ints: std::collections::HashSet::new(),
-            raw_result: false,
+            raw_words: std::collections::HashMap::new(),
+            raw_result: None,
             is_worker: false,
             result_rep: FluxRep::TaggedRep,
         };

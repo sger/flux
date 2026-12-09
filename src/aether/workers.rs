@@ -9,7 +9,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::core::{CoreBinderId, CoreExpr, CoreProgram, FluxRep, passes::scalar_result_reps};
+use crate::core::{
+    CoreBinderId, CoreExpr, CoreProgram, FluxRep, RawKind, passes::scalar_result_reps,
+};
 use crate::syntax::{Identifier, interner::Interner};
 
 use super::{
@@ -17,11 +19,11 @@ use super::{
     explicit_boxing, owned_clone,
 };
 
-/// Which of a worker's positions are raw words.
+/// Which of a worker's positions are raw words, and of which kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerAbi {
-    pub raw_params: Vec<bool>,
-    pub raw_result: bool,
+    pub raw_params: Vec<Option<RawKind>>,
+    pub raw_result: Option<RawKind>,
 }
 
 /// Each worker's raw positions, by the function's binder.
@@ -71,9 +73,13 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
         .filter(|def| name_uses[&def.name] == 1)
         .filter_map(|def| {
             let CoreExpr::Lam { params, .. } = &def.expr else { return None };
-            let raw_params = params.iter().map(|param| param.rep == FluxRep::IntRep).collect();
-            let raw_result =
-                result_reps.get(&def.binder.id) == Some(&(params.len(), FluxRep::IntRep));
+            let raw_params = params
+                .iter()
+                .map(|param| (param.rep == FluxRep::IntRep).then_some(RawKind::Int))
+                .collect();
+            let raw_result = (result_reps.get(&def.binder.id)
+                == Some(&(params.len(), FluxRep::IntRep)))
+            .then_some(RawKind::Int);
             Some((def.binder.id, WorkerAbi { raw_params, raw_result }))
         })
         .filter(|(_, abi)| has_raw(abi))
@@ -85,14 +91,14 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
             let Some(abi) = next.get_mut(&def.binder.id) else { continue };
             let CoreExpr::Lam { params, body, .. } = &def.expr else { continue };
             for (index, param) in params.iter().enumerate() {
-                if abi.raw_params[index]
+                if abi.raw_params[index].is_some()
                     && !explicit_boxing::reads_param_raw(&globals, params, body, param.id, &workers)
                 {
-                    abi.raw_params[index] = false;
+                    abi.raw_params[index] = None;
                 }
             }
-            if abi.raw_result && !tails_raw(body, &workers) {
-                abi.raw_result = false;
+            if abi.raw_result.is_some() && !tails_raw(body, &workers) {
+                abi.raw_result = None;
             }
         }
         next.retain(|_, abi| has_raw(abi));
@@ -121,7 +127,7 @@ pub(super) fn own_raw_params(
         };
         let mut changed = false;
         for (mode, &raw) in signature.params.iter_mut().zip(&abi.raw_params) {
-            if raw && *mode != BorrowMode::Owned {
+            if raw.is_some() && *mode != BorrowMode::Owned {
                 *mode = BorrowMode::Owned;
                 changed = true;
             }
@@ -133,7 +139,7 @@ pub(super) fn own_raw_params(
 }
 
 fn has_raw(abi: &WorkerAbi) -> bool {
-    abi.raw_result || abi.raw_params.iter().any(|&raw| raw)
+    abi.raw_result.is_some() || abi.raw_params.iter().any(Option::is_some)
 }
 
 /// The effect-free functions that always return to their caller: no primop
@@ -208,9 +214,8 @@ fn tail_raw(
         | CoreExpr::LetRecGroup { body, .. } => tail_raw(body, calls, workers),
         CoreExpr::Case { alts, .. } => alts.iter().all(|alt| tail_raw(&alt.rhs, calls, workers)),
         CoreExpr::App { func, args, .. } => match func.as_ref() {
-            CoreExpr::Var { var, .. } => {
-                worker_call(workers, var.binder, args.len()).is_some_and(|abi| abi.raw_result)
-            }
+            CoreExpr::Var { var, .. } => worker_call(workers, var.binder, args.len())
+                .is_some_and(|abi| abi.raw_result.is_some()),
             _ => false,
         },
         CoreExpr::Var { var, .. } => match var.binder.and_then(|id| calls.get(&id)) {
