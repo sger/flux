@@ -199,53 +199,6 @@ gives it to `read`'s caller. So the compiler can't rewrite it; to run such
 a clause in place it needs a way for a branch without a `resume` to leave
 the handle with a value, which KI-258's final yield would give.
 
-### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again
-
-**Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
-
-```flux
-fn ins(tree: Tree, kx: Int, vx: Bool) -> Tree {
-    match tree {
-        Leaf -> Node(Red, Leaf, kx, vx, Leaf),
-        Node(Red, a, ky, vy, b) ->
-            if kx < ky {
-                Node(Red, ins(a, kx, vx), ky, vy, b)
-            ...
-```
-
-This is `benchmarks/flux/rbtree.flx`. Aether (`--dump-aether`) dups the
-fields the arm keeps, then calls `ins(a, …)`, and reuses `tree` only after
-the call:
-
-```
-── fn ins ──
-  Dups: 6  Drops: 5  Reuses: 6  DropSpecs: 0
-    Node(Red, a, ky, vy, b) ->
-      dup a in
-        dup b in
-          dup ky in
-            ...
-            ins(a, kx, vx)
-            reuse tree as Node mask=0x3(Red, <new a>, ky, vy, b)
-```
-
-While `ins(a, …)` runs, `a` has a count of 2, so no node below the root is
-ever unique there. Each level allocates a new node, and the reuse of `tree`
-then drops the old child through the out-of-line `flux_drop`. The debug
-heap (`FLUX_HEAP_STATS=1 … --native --debug-heap -O`) counts 13,906
-allocations at 1,000 keys, 30,813 at 2,000 and 67,628 at 4,000: 13.9, 15.4
-and 16.9 per insert, about 1.5 more for each doubling, as the depth grows.
-
-At 1,000,000 keys native Flux takes 295 ms and 8.80 G instructions, and
-OCaml 112 ms and 2.35 G. Koka's own `test/bench/koka/rbtree.kk`, which
-uses `int32` keys, takes 63 ms. Natively 41% of Flux's samples are in
-`flux_drop`, most of it freeing the old nodes.
-
-Koka takes the reuse token at the match: when the node is unique, it frees
-the shell and moves the fields without a dup, so the child stays unique all
-the way down. That is Perceus's drop-reuse specialisation; here
-`DropSpecs` is 0. rbtree_ck, rbtree_del and rbtree2 have the same shape.
-
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
 **Severity:** Medium (CI fails on a flaky test; the cause is unknown) · **Area:** VM HTTP server and TCP on Windows (`lib/Flow/Http.flx`, `src/runtime/async/backends/mio.rs`), or the tests (`tests/vm_runtime/vm_http_server.rs`) · **Verified:** 2026-12-06, from two Windows CI runs of the `bench/effects` pull request (6edd2a71 and b46afd55); not reproduced on macOS, where all of `vm_http_server` passed 10 runs in 10 · **From:** that pull request's CI
@@ -4177,6 +4130,81 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again — FIXED 2026-12-09
+
+**Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn ins(tree: Tree, kx: Int, vx: Bool) -> Tree {
+    match tree {
+        Leaf -> Node(Red, Leaf, kx, vx, Leaf),
+        Node(Red, a, ky, vy, b) ->
+            if kx < ky {
+                Node(Red, ins(a, kx, vx), ky, vy, b)
+            ...
+```
+
+This is `benchmarks/flux/rbtree.flx`. Aether (`--dump-aether`) dups the
+fields the arm keeps, then calls `ins(a, …)`, and reuses `tree` only after
+the call:
+
+```
+── fn ins ──
+  Dups: 6  Drops: 5  Reuses: 6  DropSpecs: 0
+    Node(Red, a, ky, vy, b) ->
+      dup a in
+        dup b in
+          dup ky in
+            ...
+            ins(a, kx, vx)
+            reuse tree as Node mask=0x3(Red, <new a>, ky, vy, b)
+```
+
+While `ins(a, …)` runs, `a` has a count of 2, so no node below the root is
+ever unique there. Each level allocates a new node, and the reuse of `tree`
+then drops the old child through the out-of-line `flux_drop`. The debug
+heap (`FLUX_HEAP_STATS=1 … --native --debug-heap -O`) counts 13,906
+allocations at 1,000 keys, 30,813 at 2,000 and 67,628 at 4,000: 13.9, 15.4
+and 16.9 per insert, about 1.5 more for each doubling, as the depth grows.
+
+At 1,000,000 keys native Flux takes 295 ms and 8.80 G instructions, and
+OCaml 112 ms and 2.35 G. Koka's own `test/bench/koka/rbtree.kk`, which
+uses `int32` keys, takes 63 ms. Natively 41% of Flux's samples are in
+`flux_drop`, most of it freeing the old nodes.
+
+Koka takes the reuse token at the match: when the node is unique, it frees
+the shell and moves the fields without a dup, so the child stays unique all
+the way down. That is Perceus's drop-reuse specialisation; here
+`DropSpecs` is 0. rbtree_ck, rbtree_del and rbtree2 have the same shape.
+
+**Fixed 2026-12-09.** The cause was narrower than the reuse placement.
+Drop specialisation (`src/aether/drop_spec.rs`) already takes a unique cell
+at its match and hands its fields over without copies, as Koka does, but it
+skipped every arm with an inner pattern (audit L1): a unique path releases
+each field it isn't handed, and an inner pattern leaves that field
+unnamed. `ins` matches `Node(Red, a, ky, vy, b)`, so the `Red` alone kept
+the plain release. A field only tested against a nullary constructor or
+`[]` now needs no name (`is_tested_without_binding`). The cell still owns
+it, and the runtime builds some nullary constructors on the heap
+(`flux_io_make_adt`, `flux_async_make_adt0`, JSON), so the native unique
+path releases it where it starts (`tested_fields` in `src/lir/lower.rs`);
+on the VM each pattern field holds its own `Rc`. Both of `ins`'s arms now
+split, and the debug heap counts 2,998 allocations for each 1,000 more
+keys, at any depth (`an_rbtree_insert_allocates_the_same_per_key_at_any_depth`).
+A reuse on a unique path also no longer tests the cell again when nothing
+in its function can yield (`cannot_yield`, from
+`workers::returning_functions`); where something can, a continuation
+resumed twice would share the cell, so the test stays
+(`a_reuse_on_a_unique_path_tests_again_only_where_a_yield_can_share_the_cell`).
+With `-O` at 1,000,000 keys: rbtree 8.62 G instructions to 4.20 G and
+304 ms to 134 ms; rbtree_ck and rbtree2 the same; rbtree_del 8.77 G to
+5.03 G and 316 ms to 184 ms. OCaml takes 110 ms. What remains is in
+`ins` itself (58% of samples) and `balance1` (34%), whose arms match inner
+patterns that bind names, `Node(_, Node(Red, l, kx, vx, r1), ky, vy, r2)`,
+and keep L1's plain release; `flux_drop_free` is down to 4%.
+`tests/parity/reuse_nullary_inner_pattern_ki257.flx` runs the unique and
+shared paths, and an arm that tests `[]`, on every way with `llvm_heap`.
 
 ### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time — FIXED 2026-12-08
 
