@@ -682,6 +682,70 @@ fn main() with IO {
     assert!(lir.contains("const Int(2)"), "{lir}");
 }
 
+/// A Float let is a raw double natively (proposal 0210): a chain of Float
+/// operations neither boxes nor unboxes between them, and calls no runtime
+/// helper. In the worker the parameters arrive raw and the result leaves
+/// raw, so nothing is counted either.
+#[test]
+fn float_arithmetic_on_lets_has_no_box_or_unbox_between_operations() {
+    let lir = lir_of(
+        r#"
+fn mix(x: Float, y: Float) -> Float {
+    let a = x * 2.0
+    let b = a + y
+    b - 1.5
+}
+
+fn main() with IO {
+    print(mix(3.0, 4.0))
+}
+"#,
+        "raw_float_chain",
+        "mix$w",
+    );
+    for absent in ["box_float(", "unbox_float", "call F", "drop ", "dup "] {
+        assert!(!lir.contains(absent), "`{absent}` in:\n{lir}");
+    }
+    for op in ["fmul(", "fadd(", "fsub("] {
+        assert_eq!(lir.matches(op).count(), 1, "`{op}` in:\n{lir}");
+    }
+}
+
+/// A Float function's known calls go to a worker whose Float positions are
+/// LLVM doubles (proposal 0210); its own symbol stays the boxing wrapper.
+#[test]
+fn a_float_function_calls_its_double_worker() {
+    let ran = crate::support::flux_runner::flux_source(
+        r#"
+fn mix(x: Float, y: Float, n: Int) -> Float {
+    if n == 0 { x } else { mix(x * 0.5 + y, y, n - 1) }
+}
+
+fn main() with IO {
+    print(mix(3.0, 4.0, 10))
+}
+"#,
+        "raw_float_worker",
+    )
+    .native()
+    .no_cache()
+    .args(&["--emit-llvm"])
+    .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let ll = &ran.stdout;
+    let worker = defined_function(ll, "flux_mix$w");
+    assert!(
+        worker.starts_with("define internal fastcc double @flux_mix$w(double"),
+        "the worker isn't internal over doubles:\n{worker}"
+    );
+    for absent in ["flux_box_float_rt", "flux_unbox_float_rt", "flux_bump_alloc"] {
+        assert!(!worker.contains(absent), "the worker calls `{absent}`:\n{worker}");
+    }
+    let wrapper = defined_function(ll, "flux_mix");
+    let calls = wrapper.lines().filter(|line| line.contains("@flux_mix$w(")).count();
+    assert_eq!(calls, 1, "the wrapper doesn't call the worker:\n{wrapper}");
+}
+
 /// Both arms of an Int let's `if` give a raw word: the literal arm is a raw
 /// constant, and nothing is tagged on the way into the join.
 #[test]
