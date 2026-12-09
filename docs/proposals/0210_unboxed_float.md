@@ -1,6 +1,6 @@
 - Feature Name: Unboxed Float
 - Start Date: 2026-12-09
-- Status: Implemented, S1 (on `bench/perf-gaps`, see [S1 as built](#s1-as-built)); S2 open
+- Status: Implemented (on `bench/perf-gaps`, see [S1 as built](#s1-as-built) and [S2 as built](#s2-as-built))
 - Proposal PR:
 - Flux Issue: Perf Gaps task T14
 
@@ -530,6 +530,96 @@ warmups and 10 runs:
   retires fewer instructions.
 - OCaml takes 18.1 ms, so S1 is within the T14 card's target of 3× OCaml
   (56 ms).
+- The energies match the Rust port's at 250,000 steps, and the VM's at
+  1,000.
+
+### S2 as built
+[s2-as-built]: #s2-as-built
+
+On `bench/perf-gaps`, these commits:
+- the tests (`0df33fe5`);
+- the table of raw fields (`b6817aa0`);
+- the runtime's readers and lldb (`fcfa5d81`);
+- LIR and the emitter (`549f23d9`);
+- boxing and `JsonFloat` (`d11a9020`).
+
+The design is as written above, with these differences:
+
+- **The table is seeded like the tags.** LIR and Aether see only their own
+  module's `Data` items, but a constructor can be imported. So
+  `Compiler::native_constructor_raw` is filled in the walk that seeds
+  `native_constructor_tags`, over every module's AST, and handed to
+  explicit boxing, workers and LIR (`AetherProgram.constructor_raw`,
+  `LirProgram.constructor_raw`). One rule, `raw_float_fields` in
+  `src/core/mod.rs`, computes it:
+  - the field must be written `Float`, so a type alias of `Float` is not
+    raw;
+  - when two declarations of one constructor name disagree, the name gets
+    no raw fields. Tags are keyed by name too, and taking the first would
+    read one module's `Circle(Int)` as raw;
+  - a single module with no seeding, as in unit tests, reads its own
+    items.
+
+  The VM's lowering gets an empty table, so the Aether the VM compiles
+  doesn't change. `--metrics` counts the Aether that `--dump-aether`
+  shows (`program_metrics`), which takes the full table. So the VM's
+  counts move where a program's own code reads a raw field. In
+  `json_derived_codecs.flx`, `ToString(r)` on `Circle(r)` now boxes `r`
+  once: `core_size` grows by 3 and `aether_drops` by 1, on `vm` and
+  `vm_opt` alike. `verify` takes `--accept-metrics` for it.
+- **Reuse writes no header.** Reuse only ever overwrites a cell with the
+  same constructor (`reuse.rs` requires `tag == pat_tag`), so the cell's
+  `scan_fsize` is already right. `write_over_cell` writes the same packed
+  count word, and its `release_old` skips raw fields. The fixture's
+  "reuse between two constructors with different raw counts" can't occur.
+- **`JsonFloat` is raw in C.** `JsonFloat(Float)` (`lib/Flow/Json.flx`)
+  gets a raw field, and the C parser builds it. `json_make_float` writes
+  the bits, scan 0 and `raw` = 1, and the stringifier reads them back. The
+  other C builders write `raw` = 0, as planned.
+- **Statics.** A constant constructor with a Float literal field is static
+  for the first time. `StaticWord::Raw` holds the bits, and the static
+  header's scan and count word come from the layout.
+- **Drop specialisation is unchanged.** Boxing gives a wildcard at a raw
+  position a minted `FloatRep` binder, so drop specialisation never names
+  a raw field as a counted word.
+- **The Core path.** LIR lowered straight from Core (tests only) reads
+  every value as uniform, so it boxes a raw field when it binds it.
+- **`MakeCtor` carries `raw`**, the count of trailing raw fields, in place
+  of the always-empty `field_reps`.
+- **The LIR verifier** checks `MakeCtor`'s positions and `MatchCtor`'s
+  binders against `raw`. A `Store` may carry a raw Float, never a raw Int
+  (`Rep::Stored`).
+- **Debug info** gives the count word two u16 members, `count` and `raw`,
+  and types a raw field `FluxFloat`.
+- **Equality.** `flux_rt_eq` requires equal counts and equal `raw`
+  halves, and compares raw fields as doubles, as the VM does. It still
+  returns true at once when both sides are one object, so natively a cell
+  holding a NaN equals itself. That was true of boxed Floats before S2.
+  It is KI-266, filed separately, and its fixture skips the native ways.
+- **Interfaces.** With `FLUX_BUILD_ID` pinned, 39 of the 40 `lib/Flow`
+  interfaces are byte-identical to S1's. In `Flow.Json`,
+  `Encode<Float>.encode` takes its parameter Borrowed, not Owned, since
+  the Float is unboxed into `JsonFloat`'s raw field, not moved into a box.
+- No cache key moves.
+- **Heap parity** over `tests/parity` and `examples/aether` is unchanged
+  from S1's run: the same two KI-234 and KI-235 mismatches and the same
+  leaks. The new `json_float_raw_field.flx` leaks 12 blocks, within the
+  bound of KI-209, which the other Json fixtures already show.
+
+**nbody** at 250,000 steps, with `-O` on an Apple M5 Pro, hyperfine -N, 3
+warmups and 20 runs:
+
+| Build | Wall mean | Min | Instructions | Cycles | Allocations a step |
+|:---|---:|---:|---:|---:|---:|
+| S1 | 54.8 ms | 52.8 ms | 1.48 G | 0.23 G | 40 |
+| The prototype's F | 19.8 ms | | 0.64 G | 0.09 G | 10 |
+| S2 | 19.7 ms | 18.9 ms | 0.59 G | 0.08 G | 10 |
+| OCaml 5.5.2 | 18.1 ms | | 0.51 G | 0.08 G | |
+
+- The run started at a load average of 8, though no other heavy process
+  was running. S1 and S2 were timed side by side.
+- S2 retires fewer instructions than F, and the same cycles as OCaml. The
+  debug-heap test counts 10 allocations a step, the ten `Body` cells.
 - The energies match the Rust port's at 250,000 steps, and the VM's at
   1,000.
 
