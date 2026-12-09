@@ -1,6 +1,6 @@
 - Feature Name: Unboxed Float
 - Start Date: 2026-12-09
-- Status: Proposed
+- Status: Accepted (2026-12-09)
 - Proposal PR:
 - Flux Issue: Perf Gaps task T14
 
