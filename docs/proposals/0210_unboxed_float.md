@@ -606,6 +606,10 @@ The design is as written above, with these differences:
   leaks. The new `json_float_raw_field.flx` leaks 12 blocks, within the
   bound of KI-209, which the other Json fixtures already show.
 
+**The census.** `lib/Flow` has one constructor with raw fields,
+`JsonFloat` with 1. The benchmark programs have one, nbody's `Body` with
+all 7.
+
 **nbody** at 250,000 steps, with `-O` on an Apple M5 Pro, hyperfine -N, 3
 warmups and 20 runs:
 
@@ -728,14 +732,29 @@ Read from the sources, cloned at Koka `v3.2.9`, OCaml `5.5.2` and Lean 4
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
+All three are resolved by the stages as built.
+
 - **Interfaces.** Whether S1 keeps every module interface byte-identical.
   The proposal requires it, and S1 checks it.
+  - *Resolved.* S1 kept all 40 `lib/Flow` interfaces byte-identical. S2
+    kept 39; `Flow.Json`'s `Encode<Float>.encode` now borrows its
+    parameter, since the Float goes into a raw field rather than a box
+    ([S2 as built](#s2-as-built)).
 - **Imported types.** Whether every module that matches or builds a
   constructor sees its `Data` declaration in Core. LIR's tag numbering
   assumes it does (`collect_constructor_tags`). S2 checks it with a type
   declared in one module and matched in another, before relying on it.
+  - *Resolved.* It doesn't: LIR and Aether see only their own module's
+    `Data` items. S2 computes the raw fields in the walk that seeds the
+    constructor tags, over every module, and hands the table to boxing,
+    workers and LIR ([S2 as built](#s2-as-built)).
 - **The census.** How many Float workers, and how many constructors with raw
   fields, `lib/Flow` and the benchmarks have. Each stage reports one.
+  - *Resolved.* Float workers: 16 in `lib/Flow` (all `Flow.Math`) and 10
+    in the benchmarks (all nbody) ([S1 as built](#s1-as-built)).
+    Constructors with raw fields: one in `lib/Flow`, `JsonFloat` with 1,
+    and one in the benchmarks, nbody's `Body` with all 7
+    ([S2 as built](#s2-as-built)).
 
 ## Future possibilities
 [future-possibilities]: #future-possibilities
