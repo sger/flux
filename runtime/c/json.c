@@ -49,6 +49,17 @@ static int64_t json_make_adt_scan(int32_t ctor_tag, const int64_t *fields, int32
     return flux_tag_ptr(mem);
 }
 
+/* `JsonFloat(Float)` stores its one field raw, as the compiler lays out any
+ * constructor whose last fields are declared `Float` (proposal 0210 S2): the
+ * double's bits, which the header does not scan. */
+static int64_t json_make_float(int32_t ctor_tag, double d) {
+    int64_t bits;
+    memcpy(&bits, &d, sizeof bits);
+    int64_t value = json_make_adt_scan(ctor_tag, &bits, 1, 0);
+    flux_adt_set_counts(flux_untag_ptr(value), 1, 1);
+    return value;
+}
+
 static int64_t json_make_adt(int32_t ctor_tag, const int64_t *fields, int32_t count) {
     uint8_t scan = count <= 255 ? (uint8_t)count : 255;
     return json_make_adt_scan(ctor_tag, fields, count, scan);
@@ -365,8 +376,7 @@ static int64_t json_parse_number(JsonParser *p) {
             return json_make_adt(p->tags.json_number_tag, &payload, 1);
         }
     }
-    int64_t f = flux_box_float(d);
-    int64_t payload = json_make_adt(p->tags.json_float_tag, &f, 1);
+    int64_t payload = json_make_float(p->tags.json_float_tag, d);
     return json_make_adt(p->tags.json_number_tag, &payload, 1);
 }
 
@@ -506,8 +516,9 @@ static void json_stringify_value(JsonBuf *buf, JsonTags tags, int64_t value) {
         int64_t *payload_fields = json_adt_fields(fields[0], &payload_tag, &payload_count);
         if (payload_tag == tags.json_int_tag && payload_fields && payload_count >= 1 && flux_is_int(payload_fields[0])) {
             snprintf(tmp, sizeof(tmp), "%lld", (long long)flux_untag_int(payload_fields[0]));
-        } else if (payload_tag == tags.json_float_tag && payload_fields && payload_count >= 1 && flux_val_is_float(payload_fields[0])) {
-            snprintf(tmp, sizeof(tmp), "%.17g", flux_unbox_float(payload_fields[0]));
+        } else if (payload_tag == tags.json_float_tag && payload_fields && payload_count >= 1 &&
+                   flux_adt_raw(flux_untag_ptr(fields[0])) == 1) {
+            snprintf(tmp, sizeof(tmp), "%.17g", flux_raw_float(payload_fields[0]));
         } else if (flux_val_is_float(fields[0])) {
             snprintf(tmp, sizeof(tmp), "%.17g", flux_unbox_float(fields[0]));
         } else if (flux_is_int(fields[0])) {

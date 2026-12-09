@@ -1,11 +1,13 @@
 //! What `explicit_boxing` and its checker agree on: which words are raw, of
 //! which kind, and which positions take them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::core::{
-    CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreLit, CorePat, CorePrimOp, CoreProgram, RawKind,
+    CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreLit, CorePat, CorePrimOp, CoreProgram,
+    CoreTag, RawKind,
 };
+use crate::syntax::Identifier;
 
 /// How a value is held: a raw Int or Float, or the uniform word every other
 /// position takes. Bool and Unit binders count as uniform here.
@@ -19,6 +21,36 @@ impl Rep {
     /// A position that takes `kind` raw, or the uniform word.
     pub(crate) fn of(kind: Option<RawKind>) -> Rep {
         kind.map_or(Rep::Uniform, Rep::Raw)
+    }
+}
+
+/// How many trailing fields of each constructor a native cell stores as
+/// raw Floats (proposal 0210 S2), by name. Empty for the VM.
+pub(crate) type ConstructorRaw = HashMap<Identifier, u8>;
+
+/// What field `index` of a constructor of `count` fields takes, the last
+/// `raw` of them raw Floats.
+pub(crate) fn field_rep(raw: u8, count: usize, index: usize) -> Rep {
+    if index + usize::from(raw) >= count { Rep::Raw(RawKind::Float) } else { Rep::Uniform }
+}
+
+/// How many raw Float fields a cell of `tag` has. A built-in constructor's
+/// fields are typed by a parameter, so it has none.
+pub(crate) fn tag_raw(table: &ConstructorRaw, tag: &CoreTag) -> u8 {
+    match tag {
+        CoreTag::Named(name) => table.get(name).copied().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The same for the constructor a call of `func` builds: LIR builds a cell
+/// for a call of a constructor's name, which has no binder.
+pub(crate) fn call_raw(table: &ConstructorRaw, func: &CoreExpr) -> u8 {
+    match func {
+        CoreExpr::Var { var, .. } if var.binder.is_none() => {
+            table.get(&var.name).copied().unwrap_or(0)
+        }
+        _ => 0,
     }
 }
 

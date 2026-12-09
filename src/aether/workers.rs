@@ -59,7 +59,11 @@ pub fn worker_call(
 /// `scalar_result_reps`, which shared normalization reads: a Float there
 /// would change the VM's Core.
 // @KI-256: part b, raw Int workers for direct calls.
-pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
+pub fn choose(
+    core: &CoreProgram,
+    interner: &Interner,
+    ctor_raw: &explicit_boxing::ConstructorRaw,
+) -> WorkerMap {
     let returning = returning_functions(core);
     let mut name_uses: HashMap<Identifier, usize> = HashMap::new();
     for def in &core.defs {
@@ -91,7 +95,9 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
             let CoreExpr::Lam { params, body, .. } = &def.expr else { continue };
             for (index, param) in params.iter().enumerate() {
                 if abi.raw_params[index].is_some()
-                    && !explicit_boxing::reads_param_raw(&globals, params, body, param.id, &workers)
+                    && !explicit_boxing::reads_param_raw(
+                        &globals, params, body, param.id, &workers, ctor_raw,
+                    )
                 {
                     abi.raw_params[index] = None;
                 }

@@ -5,7 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::reps::{
-    Node, Rep, free_locals, gives, lit_kind, matches_structure, takes, unboxes, walk, walk_pat,
+    ConstructorRaw, Node, Rep, call_raw, field_rep, free_locals, gives, lit_kind,
+    matches_structure, tag_raw, takes, unboxes, walk,
 };
 use crate::core::{CoreBinder, CoreBinderId, CoreExpr, CorePat, CoreProgram};
 use crate::syntax::Identifier;
@@ -21,10 +22,12 @@ pub(crate) struct BoxingViolation {
 
 /// Checks every definition but dictionaries, which the pass leaves alone but
 /// for their Floats, which it keeps boxed. `workers` says which functions
-/// take or give raw words (proposal 0209).
+/// take or give raw words (proposal 0209), and `ctor_raw` which constructor
+/// fields are raw Floats (proposal 0210 S2).
 pub(crate) fn check_program(
     program: &CoreProgram,
     workers: &WorkerMap,
+    ctor_raw: &ConstructorRaw,
 ) -> Result<(), Vec<BoxingViolation>> {
     let globals: HashSet<CoreBinderId> = program.defs.iter().map(|def| def.binder.id).collect();
     let mut violations = Vec::new();
@@ -51,6 +54,7 @@ pub(crate) fn check_program(
             reps,
             globals: &globals,
             workers,
+            ctor_raw,
             result: Rep::Uniform,
             messages: Vec::new(),
         };
@@ -82,6 +86,7 @@ struct Checker<'a> {
     reps: HashMap<CoreBinderId, Rep>,
     globals: &'a HashSet<CoreBinderId>,
     workers: &'a WorkerMap,
+    ctor_raw: &'a ConstructorRaw,
     /// What a `return` gives: the function's result rep.
     result: Rep,
     messages: Vec<String>,
@@ -168,9 +173,13 @@ impl Checker<'_> {
                     worker = worker_call(self.workers, var.binder, args.len()).cloned();
                 }
                 let raw_params = worker.as_ref().map(|worker| worker.raw_params.as_slice());
+                let raw_fields = call_raw(self.ctor_raw, func);
                 for (index, arg) in args.iter().enumerate() {
-                    let raw = raw_params.and_then(|raw| raw[index]);
-                    self.expr(arg, Want::Is(Rep::of(raw)));
+                    let want = match raw_params {
+                        Some(raw) => Rep::of(raw[index]),
+                        None => field_rep(raw_fields, args.len(), index),
+                    };
+                    self.expr(arg, Want::Is(want));
                 }
                 let have = Rep::of(worker.and_then(|worker| worker.raw_result));
                 self.gives(have, want, "a call");
@@ -212,17 +221,7 @@ impl Checker<'_> {
                                 ));
                             }
                         }
-                        nested => {
-                            let mut fields = Vec::new();
-                            walk_pat(nested, &mut |node| {
-                                if let Node::Bind(binder) = node {
-                                    fields.push(binder);
-                                }
-                            });
-                            for field in fields {
-                                self.uniform_binder(&field, "a field binder");
-                            }
-                        }
+                        nested => self.field_binders(nested),
                     }
                     if let Some(guard) = &alt.guard {
                         self.expr(guard, Want::Is(Rep::Uniform));
@@ -230,9 +229,10 @@ impl Checker<'_> {
                     self.expr(&alt.rhs, want);
                 }
             }
-            CoreExpr::Con { fields, .. } => {
-                for field in fields {
-                    self.expr(field, Want::Is(Rep::Uniform));
+            CoreExpr::Con { tag, fields, .. } => {
+                let raw = tag_raw(self.ctor_raw, tag);
+                for (index, field) in fields.iter().enumerate() {
+                    self.expr(field, Want::Is(field_rep(raw, fields.len(), index)));
                 }
                 self.gives(Rep::Uniform, want, "a constructor");
             }
@@ -287,6 +287,37 @@ impl Checker<'_> {
                 }
                 self.gives(Rep::Uniform, want, "a handle");
             }
+        }
+    }
+
+    /// A field binder holds what its cell holds: a raw Float in one of the
+    /// constructor's raw fields, a uniform word anywhere else.
+    fn field_binders(&mut self, pat: &CorePat) {
+        if let CorePat::Con { tag, fields } = pat {
+            let raw = tag_raw(self.ctor_raw, tag);
+            for (index, field) in fields.iter().enumerate() {
+                match (field_rep(raw, fields.len(), index), field) {
+                    (Rep::Raw(kind), CorePat::Var(binder)) if rep_of(binder) != Rep::Raw(kind) => {
+                        self.report(format!(
+                            "field binder {:?} of a raw Float field is {:?}",
+                            binder.id,
+                            rep_of(binder)
+                        ));
+                    }
+                    (Rep::Raw(_), _) => {}
+                    (Rep::Uniform, field) => self.field_binders(field),
+                }
+            }
+            return;
+        }
+        match pat {
+            CorePat::Tuple(fields) => {
+                for field in fields {
+                    self.field_binders(field);
+                }
+            }
+            CorePat::Var(binder) => self.uniform_binder(binder, "a field binder"),
+            _ => {}
         }
     }
 
@@ -395,7 +426,7 @@ mod tests {
             ],
             top_level_items: Vec::new(),
         };
-        match check_program(&program, workers) {
+        match check_program(&program, workers, &Default::default()) {
             Ok(()) => Vec::new(),
             Err(violations) => violations.into_iter().map(|v| v.message).collect(),
         }
