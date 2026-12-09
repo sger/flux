@@ -1647,6 +1647,48 @@ mod tests {
         );
     }
 
+    /// KI-257: a field matched by a nullary constructor holds no counted
+    /// cell, so the arm splits though nothing names that field. The unique
+    /// path takes the cell at the match and hands its fields over without a
+    /// copy, as rbtree's `Node(Red, a, k, b)` needs.
+    #[test]
+    fn a_field_matched_by_a_nullary_constructor_still_splits() {
+        let mut interner = Interner::new();
+        let xs = binder(&mut interner, 1, "xs");
+        let a = binder(&mut interner, 2, "a");
+        let b = binder(&mut interner, 3, "b");
+        let node = CoreTag::Named(interner.intern("Node"));
+        let red = CoreTag::Named(interner.intern("Red"));
+
+        let pat = CorePat::Con {
+            tag: node.clone(),
+            fields: vec![
+                CorePat::Con { tag: red.clone(), fields: vec![] },
+                CorePat::Var(a),
+                CorePat::Var(b),
+            ],
+        };
+        let rebuilt = CoreExpr::Con {
+            tag: node,
+            fields: vec![
+                CoreExpr::Con { tag: red, fields: vec![], span: Span::default() },
+                var(b),
+                var(a),
+            ],
+            span: Span::default(),
+        };
+        let rhs = dup_in(a, dup_in(b, drop_in(xs, rebuilt)));
+        let (unique, shared) = specialized_paths(xs, pat, rhs);
+        let drops =
+            |expr: &CoreExpr| count_matching(expr, &|expr| matches!(expr, CoreExpr::Drop { .. }));
+        assert_eq!(
+            (dups_of(&unique, a), dups_of(&unique, b), drops(&unique)),
+            (0, 0, 0),
+            "{unique:?}"
+        );
+        assert_eq!((dups_of(&shared, a), dups_of(&shared, b)), (1, 1), "{shared:?}");
+    }
+
     /// Of two copies of a field above the release, only the last is the one
     /// the unique cell's reference stands in for.
     #[test]
