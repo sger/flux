@@ -347,9 +347,9 @@ static void flux_print_value(int64_t val) {
             /* Thunks should never escape to user code; print for debugging. */
             flux_out_printf("<thunk>");
         } else if (obj == FLUX_OBJ_ADT) {
-            /* ADT: { i32 tag, i32 field_count, i64 fields[] } */
+            /* ADT: { i32 tag, u16 count, u16 raw, i64 fields[] } */
             int32_t ctor_tag = *(int32_t *)ptr;
-            int32_t field_count = *((int32_t *)ptr + 1);
+            int32_t field_count = flux_adt_count(ptr);
             int64_t *fields = (int64_t *)((char *)ptr + 8);
 
             switch (ctor_tag) {
@@ -413,7 +413,11 @@ static void flux_print_value(int64_t val) {
                     }
                     for (int32_t i = 0; i < field_count; i++) {
                         if (i > 0) flux_out_printf(", ");
-                        flux_print_value(fields[i]);
+                        if (flux_adt_field_is_raw(ptr, i)) {
+                            flux_out_printf("%.15g", flux_raw_float(fields[i]));
+                        } else {
+                            flux_print_value(fields[i]);
+                        }
                     }
                     flux_out_printf(")");
                 }
@@ -651,7 +655,7 @@ int64_t flux_io_make_adt(int32_t ctor_tag, const int64_t *fields, int32_t count)
                                        : flux_gc_alloc_header(size, scan, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = ctor_tag;
-    hdr[1] = count;
+    flux_adt_set_counts(mem, count, 0);
     if (count > 0 && fields) {
         memcpy((char *)mem + 8, fields, (size_t)count * sizeof(int64_t));
     }
@@ -2187,7 +2191,7 @@ int64_t flux_wrap_some(int64_t val) {
     void *mem = flux_gc_alloc_filled(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = 1; /* ctor_tag = Some */
-    hdr[1] = 1; /* field_count = 1 */
+    flux_adt_set_counts(mem, 1, 0);
     int64_t *fields = (int64_t *)((char *)mem + 8);
     fields[0] = val;
     return flux_tag_ptr(mem);
@@ -2224,7 +2228,7 @@ int64_t flux_make_left(int64_t val) {
     void *mem = flux_gc_alloc_filled(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = 2; /* ctor_tag = Left */
-    hdr[1] = 1; /* field_count = 1 */
+    flux_adt_set_counts(mem, 1, 0);
     int64_t *fields = (int64_t *)((char *)mem + 8);
     fields[0] = val;
     return flux_tag_ptr(mem);
@@ -2235,7 +2239,7 @@ int64_t flux_make_right(int64_t val) {
     void *mem = flux_gc_alloc_filled(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = 3; /* ctor_tag = Right */
-    hdr[1] = 1; /* field_count = 1 */
+    flux_adt_set_counts(mem, 1, 0);
     int64_t *fields = (int64_t *)((char *)mem + 8);
     fields[0] = val;
     return flux_tag_ptr(mem);
@@ -2309,14 +2313,19 @@ int64_t flux_rt_eq(int64_t a, int64_t b) {
         if (tag_a == FLUX_OBJ_ADT) {
             int32_t ctor_a = *(int32_t *)pa;
             int32_t ctor_b = *(int32_t *)pb;
-            int32_t field_count_a = *((int32_t *)pa + 1);
-            int32_t field_count_b = *((int32_t *)pb + 1);
-            if (ctor_a != ctor_b || field_count_a != field_count_b) {
+            int32_t field_count_a = flux_adt_count(pa);
+            if (ctor_a != ctor_b || field_count_a != flux_adt_count(pb) ||
+                flux_adt_raw(pa) != flux_adt_raw(pb)) {
                 return flux_make_bool(0);
             }
             int64_t *fa = (int64_t *)((char *)pa + 8);
             int64_t *fb = (int64_t *)((char *)pb + 8);
             for (int32_t i = 0; i < field_count_a; i++) {
+                /* As the VM compares Floats: NaN is unequal, -0.0 equals 0.0. */
+                if (flux_adt_field_is_raw(pa, i)) {
+                    if (flux_raw_float(fa[i]) != flux_raw_float(fb[i])) return flux_make_bool(0);
+                    continue;
+                }
                 int64_t eq = flux_rt_eq(fa[i], fb[i]);
                 if (eq == FLUX_FALSE) return flux_make_bool(0);
             }
@@ -2490,7 +2499,7 @@ int64_t flux_type_of(int64_t val) {
         case FLUX_OBJ_MAP:     return flux_string_new("Map", 3);
         case FLUX_OBJ_ADT: {
             int32_t first_i32 = *(int32_t *)ptr;
-            int32_t second_i32 = *((int32_t *)ptr + 1);
+            int32_t second_i32 = flux_adt_count(ptr);
             if (first_i32 >= 0 && first_i32 <= 255 && second_i32 >= 0 && second_i32 <= 100) {
                 switch (first_i32) {
                 case 0: return (second_i32 == 0) ? flux_string_new("None", 4) : flux_string_new("Adt", 3);
@@ -2586,7 +2595,7 @@ const char *flux_value_kind_name(int64_t val) {
     case FLUX_OBJ_CLOSURE: return "Closure";
     case FLUX_OBJ_ADT: {
         int32_t ctor_tag = *(int32_t *)ptr;
-        int32_t field_count = *((int32_t *)ptr + 1);
+        int32_t field_count = flux_adt_count(ptr);
         if (ctor_tag == 0 && field_count == 0) return "None";
         if (ctor_tag == 1) return "Some";
         if (ctor_tag == 2) return "Left";
@@ -3277,7 +3286,7 @@ int64_t flux_to_string(int64_t val) {
         }
         if (obj == FLUX_OBJ_ADT) {
             int32_t ctor_tag = *(int32_t *)ptr;
-            int32_t field_count = *((int32_t *)ptr + 1);
+            int32_t field_count = flux_adt_count(ptr);
             const char *ctor_name = flux_lookup_user_ctor_name(ctor_tag);
             /* Some/Left/Right/None */
             if (ctor_tag == 1 && field_count >= 1) {
@@ -3325,7 +3334,9 @@ int64_t flux_to_string(int64_t val) {
                     pos += snprintf(buf + pos, sizeof(buf) - pos, "(");
                     for (int32_t i = 0; i < field_count && pos < (int)sizeof(buf) - 20; i++) {
                         if (i > 0) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
-                        int64_t s = flux_to_string(fields[i]);
+                        int64_t s = flux_adt_field_is_raw(ptr, i)
+                                        ? flux_double_to_string(flux_raw_float(fields[i]))
+                                        : flux_to_string(fields[i]);
                         const char *sd = flux_string_data(s);
                         uint32_t sl = flux_string_len(s);
                         if (pos + sl < sizeof(buf) - 10) {
@@ -3348,7 +3359,7 @@ int64_t flux_to_string(int64_t val) {
                 while (flux_is_ptr(cur)) {
                     void *cp = flux_untag_ptr(cur);
                     int32_t ct = *(int32_t *)cp;
-                    int32_t fc = *((int32_t *)cp + 1);
+                    int32_t fc = flux_adt_count(cp);
                     if (ct != 4 || fc != 2) break;
                     int64_t *fields = (int64_t *)((char *)cp + 8);
                     if (!first_elem) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
@@ -3397,7 +3408,7 @@ int64_t flux_to_string_value(int64_t val) {
         }
         if (obj == FLUX_OBJ_ADT) {
             int32_t ctor_tag = *(int32_t *)ptr;
-            int32_t field_count = *((int32_t *)ptr + 1);
+            int32_t field_count = flux_adt_count(ptr);
             int64_t *fields = (int64_t *)((char *)ptr + 8);
             char buf[4096];
             int pos = 0;
@@ -3489,7 +3500,7 @@ int64_t flux_to_list(int64_t arr_val) {
         /* @KI-254: every word is written below. */
         void *mem = flux_gc_alloc_filled(8 + 2 * 8, 2, FLUX_OBJ_ADT);
         *(int32_t *)mem = 4; /* CONS tag */
-        *((int32_t *)mem + 1) = 2;
+        flux_adt_set_counts(mem, 2, 0);
         int64_t *fields = (int64_t *)((char *)mem + 8);
         fields[0] = elems[i];
         fields[1] = list;

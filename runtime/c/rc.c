@@ -709,7 +709,7 @@ void flux_gc_free(void *ptr) {
  * FluxTuple:  { uint8_t tag, pad[3], uint32_t arity, i64 elements[] }
  *   → prefix = 8 bytes = 1 word, elements at offset 1
  *
- * ADT:        { int32_t ctor_tag, int32_t field_count, i64 fields[] }
+ * ADT:        { int32_t ctor_tag, uint16_t count, uint16_t raw, i64 fields[] }
  *   → prefix = 8 bytes = 1 word, fields at offset 1
  *
  * BigInt:     { int64_t value }, tagged FLUX_OBJ_BIGINT in the header
@@ -719,7 +719,7 @@ static int flux_scan_offset(uint8_t obj_tag) {
     switch (obj_tag) {
         case FLUX_OBJ_ARRAY:  return 2;  /* skip tag+pad+len+cap+pad2 (16 bytes) */
         case FLUX_OBJ_TUPLE:  return 1;  /* skip tag+pad+arity (8 bytes) */
-        case FLUX_OBJ_ADT:    return 1;  /* skip ctor_tag+field_count (8 bytes) */
+        case FLUX_OBJ_ADT:    return 1;  /* skip ctor_tag+count+raw (8 bytes) */
         case FLUX_OBJ_CLOSURE: return 3; /* skip fn_ptr + arity/count metadata (24 bytes) */
         case FLUX_OBJ_MAP:    return 2;  /* skip kind+nfields+hash (16 bytes) */
         default:              return 0;

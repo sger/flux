@@ -195,6 +195,31 @@ static inline double flux_unbox_float(int64_t val) {
     return f;
 }
 
+/* An ADT's payload starts with { i32 tag, u16 count, u16 raw } and holds
+ * `count` fields. The last `raw` of them are a Float's f64 bits, not values
+ * (proposal 0210 S2), so the header scans only the first `count - raw`. */
+static inline int32_t flux_adt_count(const void *payload) {
+    return (int32_t)(((const uint32_t *)payload)[1] & 0xFFFFu);
+}
+
+static inline int32_t flux_adt_raw(const void *payload) {
+    return (int32_t)(((const uint32_t *)payload)[1] >> 16);
+}
+
+static inline void flux_adt_set_counts(void *payload, int32_t count, int32_t raw) {
+    ((uint32_t *)payload)[1] = ((uint32_t)count & 0xFFFFu) | ((uint32_t)raw << 16);
+}
+
+static inline int flux_adt_field_is_raw(const void *payload, int32_t i) {
+    return i >= flux_adt_count(payload) - flux_adt_raw(payload);
+}
+
+static inline double flux_raw_float(int64_t bits) {
+    double f;
+    memcpy(&f, &bits, sizeof(double));
+    return f;
+}
+
 /* Thunk detection — thunks are heap pointers with FLUX_OBJ_THUNK tag. */
 static inline int flux_is_thunk(int64_t val) {
     return flux_is_ptr(val) && flux_obj_tag(flux_untag_ptr(val)) == FLUX_OBJ_THUNK;
@@ -807,6 +832,7 @@ int64_t flux_string_slice(int64_t s, int64_t start, int64_t end);
 int64_t flux_string_length(int64_t s);
 int64_t flux_int_to_string(int64_t n);
 int64_t flux_float_to_string(int64_t f);
+int64_t flux_double_to_string(double d);
 int64_t flux_string_to_int(int64_t s);
 int     flux_string_eq(int64_t a, int64_t b);
 
