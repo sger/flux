@@ -405,6 +405,76 @@ impl FluxRep {
     }
 }
 
+// ── Raw Float fields ─────────────────────────────────────────────────────────
+
+/// How many of a constructor's fields a native cell stores as raw f64 bits
+/// (proposal 0210 S2): the longest run of trailing fields declared `Float`.
+///
+/// The declared type decides, not the instance: a field typed by a parameter
+/// holds whatever the instance holds, so `Some(1.5)` keeps its box. An alias
+/// of `Float` is not resolved, so it gives no raw field in every module.
+pub fn raw_float_fields(
+    fields: &[TypeExpr],
+    type_params: &[Identifier],
+    interner: &crate::syntax::interner::Interner,
+) -> u8 {
+    let is_float = |field: &TypeExpr| {
+        matches!(field, TypeExpr::Named { name, args, .. }
+            if args.is_empty()
+                && !type_params.contains(name)
+                && interner.try_resolve(*name) == Some("Float"))
+    };
+    let run = fields.iter().rev().take_while(|field| is_float(field)).count();
+    u8::try_from(run).unwrap_or(u8::MAX)
+}
+
+/// Records `raw` for the constructor `name`. Constructors are keyed by name,
+/// as their tags are, so two declarations that disagree get no raw field:
+/// a cell built by one must read the same in the other.
+pub fn record_raw_float_fields(
+    table: &mut std::collections::HashMap<Identifier, u8>,
+    name: Identifier,
+    raw: u8,
+) {
+    table
+        .entry(name)
+        .and_modify(|known| {
+            if *known != raw {
+                *known = 0;
+            }
+        })
+        .or_insert(raw);
+}
+
+/// The raw Float fields of the constructors `items` declare, for a build
+/// that has no table for the whole program.
+pub fn raw_float_fields_of_items(
+    items: &[CoreTopLevelItem],
+    interner: &crate::syntax::interner::Interner,
+) -> std::collections::HashMap<Identifier, u8> {
+    fn walk(
+        items: &[CoreTopLevelItem],
+        interner: &crate::syntax::interner::Interner,
+        table: &mut std::collections::HashMap<Identifier, u8>,
+    ) {
+        for item in items {
+            match item {
+                CoreTopLevelItem::Data { type_params, variants, .. } => {
+                    for variant in variants {
+                        let raw = raw_float_fields(&variant.fields, type_params, interner);
+                        record_raw_float_fields(table, variant.name, raw);
+                    }
+                }
+                CoreTopLevelItem::Module { body, .. } => walk(body, interner, table),
+                _ => {}
+            }
+        }
+    }
+    let mut table = std::collections::HashMap::new();
+    walk(items, interner, &mut table);
+    table
+}
+
 // ── Literals ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2601,6 +2671,64 @@ mod tests {
         assert!(CorePrimOp::UnboxFloatMove.takes_arg(0));
         assert!(!CorePrimOp::UnboxFloat.takes_arg(0));
         assert!(CorePrimOp::FSqrt.cannot_suspend());
+    }
+
+    /// Only the trailing run of fields declared `Float` is raw (proposal 0210
+    /// S2): not a parameter, not an alias, not a Float before a boxed field.
+    #[test]
+    fn a_constructor_s_raw_floats_are_its_trailing_declared_floats() {
+        let lexer = Lexer::new(
+            r#"
+alias Real = Float
+data Body { Body(Float, Float, Float) }
+data Item { Named(String, Float), Mixed(Float, Int, Float), Lead(Float, Int) }
+data Box<a> { Boxed(a), Tail(Int, a, Float) }
+data Aliased { Aliased(Real) }
+data Nested { Nested(Option<Float>, List<Float>) }
+fn main() { 0 }
+"#,
+        );
+        let mut parser = Parser::new(lexer);
+        let program = parser.parse_program();
+        assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
+        let core = super::lower_ast::lower_program_ast(&program, &HashMap::new());
+        let interner = parser.take_interner();
+        let table = super::raw_float_fields_of_items(&core.top_level_items, &interner);
+        let raw = |name: &str| {
+            table
+                .iter()
+                .find(|(ctor, _)| interner.resolve(**ctor) == name)
+                .map(|(_, raw)| *raw)
+                .unwrap_or_else(|| panic!("no entry for {name}"))
+        };
+        assert_eq!(raw("Body"), 3);
+        assert_eq!(raw("Named"), 1);
+        assert_eq!(raw("Mixed"), 1);
+        assert_eq!(raw("Lead"), 0);
+        assert_eq!(raw("Boxed"), 0);
+        assert_eq!(raw("Tail"), 1);
+        assert_eq!(raw("Aliased"), 0);
+        assert_eq!(raw("Nested"), 0);
+    }
+
+    /// Two declarations of one constructor name that disagree store no raw
+    /// field, whichever is seen first.
+    #[test]
+    fn constructors_that_share_a_name_and_disagree_store_no_raw_float() {
+        let mut interner = crate::syntax::interner::Interner::new();
+        let circle = interner.intern("Circle");
+        let rect = interner.intern("Rect");
+        for order in [[1, 0], [0, 1]] {
+            let mut table = HashMap::new();
+            for raw in order {
+                super::record_raw_float_fields(&mut table, circle, raw);
+            }
+            super::record_raw_float_fields(&mut table, rect, 2);
+            super::record_raw_float_fields(&mut table, rect, 2);
+            super::record_raw_float_fields(&mut table, circle, 1);
+            assert_eq!(table[&circle], 0, "{order:?}");
+            assert_eq!(table[&rect], 2);
+        }
     }
 
     #[test]

@@ -2225,6 +2225,7 @@ fn lowered_with_clones(src: impl AsRef<str>) -> (AetherProgram, Interner) {
         preloaded_registry,
         &names,
         false,
+        None,
     )
     .expect("aether lowering should succeed");
     (aether, interner)

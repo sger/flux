@@ -596,6 +596,10 @@ pub struct LirProgram {
     /// Built-in constructors (Some=1, Left=2, Right=3, Cons=4) are implicit.
     /// User constructors start at 5 and are assigned sequentially.
     pub constructor_tags: HashMap<String, i32>,
+    /// How many trailing Float fields each constructor's cell stores raw
+    /// (proposal 0210 S2), keyed like `constructor_tags`. A constructor not
+    /// listed stores none.
+    pub constructor_raw: HashMap<String, u8>,
     /// The field names of each constructor this module declares: `None`
     /// for a positional field. A debugger shows a value's fields by them.
     pub constructor_fields: HashMap<String, Vec<Option<String>>>,
@@ -912,6 +916,7 @@ impl LirProgram {
             string_pool: Vec::new(),
             func_index: HashMap::new(),
             constructor_tags: HashMap::new(),
+            constructor_raw: HashMap::new(),
             constructor_fields: HashMap::new(),
             suspending_extern_symbols: std::collections::HashSet::new(),
             next_synthetic_func_id: u32::MAX,
