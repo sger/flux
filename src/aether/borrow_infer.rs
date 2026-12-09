@@ -617,6 +617,7 @@ fn makes_fresh_value(expr: &CoreExpr, registry: &BorrowRegistry) -> bool {
                 | crate::core::CorePrimOp::MakeHash
                 | crate::core::CorePrimOp::Interpolate
                 | crate::core::CorePrimOp::BoxInt
+                | crate::core::CorePrimOp::BoxFloat
         ),
         // @KI-234: a closure's result is the caller's too, as RC insertion
         // already plans it (`calls_flux`, `insert.rs`), so a stream pulled by

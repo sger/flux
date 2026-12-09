@@ -309,7 +309,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                     metadata: meta,
                 });
             }
-            CorePrimOp::Neg => {
+            CorePrimOp::Neg | CorePrimOp::FNeg => {
                 let v = self.lower_expr(&args[0]);
                 self.emit(IrInstr::Assign {
                     dest,
@@ -331,8 +331,14 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                     metadata: meta,
                 });
             }
-            // The VM holds every Int the same way, so boxing is a copy.
-            CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => {
+            // The VM holds every Int and Float the same way, so boxing is a
+            // copy.
+            CorePrimOp::BoxInt
+            | CorePrimOp::UnboxInt
+            | CorePrimOp::UnboxIntMove
+            | CorePrimOp::BoxFloat
+            | CorePrimOp::UnboxFloat
+            | CorePrimOp::UnboxFloatMove => {
                 let v = self.lower_expr(&args[0]);
                 self.emit(IrInstr::Assign { dest, expr: IrExpr::Var(v), metadata: meta });
             }

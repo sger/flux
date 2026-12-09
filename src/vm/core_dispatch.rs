@@ -3070,6 +3070,7 @@ pub fn execute_core_primop(
         },
         Min => numeric_min_max(&args, "min", true),
         Max => numeric_min_max(&args, "max", false),
+        FNeg => float1(&args, |a| Value::Float(-a), "fneg"),
         Neg => match &args[0] {
             Value::Integer(v) => Ok(Value::Integer(int_arith::neg(*v))),
             Value::Float(v) => Ok(Value::Float(-v)),
@@ -3285,7 +3286,9 @@ pub fn execute_core_primop(
         // ── Type tag inspection ───────────────────────────────────────
         IsInt => Ok(Value::Boolean(matches!(args[0], Value::Integer(_)))),
         // The VM holds every Int the same way, so boxing returns its argument.
-        BoxInt | UnboxInt | UnboxIntMove => Ok(args[0].clone()),
+        BoxInt | UnboxInt | UnboxIntMove | BoxFloat | UnboxFloat | UnboxFloatMove => {
+            Ok(args[0].clone())
+        }
         IsFloat => Ok(Value::Boolean(matches!(args[0], Value::Float(_)))),
         IsString => Ok(Value::Boolean(matches!(args[0], Value::String(_)))),
         IsBool => Ok(Value::Boolean(matches!(args[0], Value::Boolean(_)))),

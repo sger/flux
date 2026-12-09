@@ -237,6 +237,7 @@ pub fn primop_result_rep(op: &CorePrimOp) -> FluxRep {
         | CorePrimOp::UnboxInt
         | CorePrimOp::UnboxIntMove => FluxRep::IntRep,
         CorePrimOp::BoxInt => FluxRep::TaggedRep,
+        CorePrimOp::BoxFloat => FluxRep::BoxedRep,
 
         // Typed float arithmetic → FloatRep
         CorePrimOp::FAdd
@@ -258,7 +259,10 @@ pub fn primop_result_rep(op: &CorePrimOp) -> FluxRep {
         | CorePrimOp::FSinh
         | CorePrimOp::FCosh
         | CorePrimOp::FTanh
-        | CorePrimOp::FTruncate => FluxRep::FloatRep,
+        | CorePrimOp::FTruncate
+        | CorePrimOp::FNeg
+        | CorePrimOp::UnboxFloat
+        | CorePrimOp::UnboxFloatMove => FluxRep::FloatRep,
 
         // Comparisons → BoolRep
         CorePrimOp::Eq

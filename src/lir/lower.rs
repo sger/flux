@@ -4562,7 +4562,13 @@ impl<'a> FnLower<'a> {
                 dst
             }
             // Where every Int is a tagged word, boxing and unboxing copy it.
-            CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => {
+            // A Float box is a copy until LIR has raw Floats.
+            CorePrimOp::BoxInt
+            | CorePrimOp::UnboxInt
+            | CorePrimOp::UnboxIntMove
+            | CorePrimOp::BoxFloat
+            | CorePrimOp::UnboxFloat
+            | CorePrimOp::UnboxFloatMove => {
                 let dst = self.fresh_var();
                 self.emit(LirInstr::Copy { dst, src: arg_vars[0] });
                 dst

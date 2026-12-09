@@ -892,7 +892,18 @@ pub enum CorePrimOp {
     /// clause is running. Args: (s). Only the LIR lowerer emits it
     /// (@KI-247).
     InPlaceSetState = 248,
-    // ── Next free ID: 249 ─────────────────────────────────────────────
+
+    // ── Float boxing (native raw Floats, proposal 0210) ───────────────
+    // Compiler-only, as the Int boxes are. Each takes one Float.
+    /// A raw Float as a uniform word. The result is fresh.
+    BoxFloat = 249,
+    /// A uniform word's Float, raw. Borrows its argument.
+    UnboxFloat = 250,
+    /// A uniform word's Float, raw. Consumes its argument.
+    UnboxFloatMove = 251,
+    /// Negates a Float: explicit boxing's name for `Neg` on a raw Float.
+    FNeg = 252,
+    // ── Next free ID: 253 ─────────────────────────────────────────────
 }
 
 impl CorePrimOp {
@@ -1281,6 +1292,10 @@ impl CorePrimOp {
             246 => UnboxInt,
             247 => UnboxIntMove,
             248 => InPlaceSetState,
+            249 => BoxFloat,
+            250 => UnboxFloat,
+            251 => UnboxFloatMove,
+            252 => FNeg,
             51 => WriteFile,
             52 => ReadStdin,
             53 => ReadLines,
@@ -1718,6 +1733,10 @@ impl CorePrimOp {
             | BoxInt
             | UnboxInt
             | UnboxIntMove
+            | BoxFloat
+            | UnboxFloat
+            | UnboxFloatMove
+            | FNeg
             | DebugTrace
             | IsArray
             | IsBool
@@ -1984,7 +2003,7 @@ impl CorePrimOp {
             Self::Panic | Self::FiberFail => index == 0,
             Self::TaskSpawnMove => index == 0,
             // The box it reads goes with it, released by the unboxing.
-            Self::UnboxIntMove => index == 0,
+            Self::UnboxIntMove | Self::UnboxFloatMove => index == 0,
             // The handler's state takes the new value.
             Self::InPlaceSetState => index == 0,
             Self::TaskSpawnScopedMove
@@ -1996,7 +2015,8 @@ impl CorePrimOp {
     }
 
     /// Whether the primop surely returns to its caller without yielding:
-    /// arithmetic, comparisons, bit operations, the Int boxes and `Panic`.
+    /// arithmetic, float math, comparisons, bit operations, the Int and
+    /// Float boxes and `Panic`.
     /// A raw Int worker (proposal 0209) may call only these, since natively
     /// a yield comes back as a sentinel in the uniform result word. The list
     /// is short on purpose: a primop left off it only costs a worker.
@@ -2055,6 +2075,26 @@ impl CorePrimOp {
                 | Self::BoxInt
                 | Self::UnboxInt
                 | Self::UnboxIntMove
+                | Self::FNeg
+                | Self::FSqrt
+                | Self::FSin
+                | Self::FCos
+                | Self::FExp
+                | Self::FLog
+                | Self::FFloor
+                | Self::FCeil
+                | Self::FRound
+                | Self::FTan
+                | Self::FAsin
+                | Self::FAcos
+                | Self::FAtan
+                | Self::FSinh
+                | Self::FCosh
+                | Self::FTanh
+                | Self::FTruncate
+                | Self::BoxFloat
+                | Self::UnboxFloat
+                | Self::UnboxFloatMove
                 | Self::Panic
         )
     }
@@ -2481,6 +2521,29 @@ mod tests {
         }
         assert!(CorePrimOp::UnboxIntMove.takes_arg(0));
         assert!(!CorePrimOp::UnboxInt.takes_arg(0));
+    }
+
+    /// The same for the Float boxes and `FNeg` (proposal 0210), which none
+    /// of them may stop a worker.
+    #[test]
+    fn the_float_boxing_primops_are_compiler_only() {
+        use super::CorePrimOp;
+        for op in [
+            CorePrimOp::BoxFloat,
+            CorePrimOp::UnboxFloat,
+            CorePrimOp::UnboxFloatMove,
+            CorePrimOp::FNeg,
+        ] {
+            assert_eq!(CorePrimOp::from_id(op.id()), Some(op));
+            assert_eq!(op.arity(), 1, "{op:?}");
+            assert!(op.cannot_suspend(), "{op:?}");
+        }
+        for name in ["box_float", "unbox_float", "unbox_float_move", "fneg", "BoxFloat"] {
+            assert_eq!(CorePrimOp::from_name(name, 1), None, "{name}");
+        }
+        assert!(CorePrimOp::UnboxFloatMove.takes_arg(0));
+        assert!(!CorePrimOp::UnboxFloat.takes_arg(0));
+        assert!(CorePrimOp::FSqrt.cannot_suspend());
     }
 
     #[test]
