@@ -1,7 +1,7 @@
-//! Which functions get a raw Int worker (proposal 0209, S1).
+//! Which functions get a raw worker (proposals 0209 S1 and 0210 S1).
 //!
-//! A worker takes the Int parameters its body reads raw as raw words, and may
-//! return a raw Int. Known calls of exactly its arity in the same program call
+//! A worker takes the Int and Float parameters its body reads raw as raw
+//! words, and may return a raw Int or Float. Known calls of exactly its arity in the same program call
 //! it; the function's own symbol stays a wrapper in the uniform ABI, for
 //! closures, other modules and the runtime. This module only decides: boxing
 //! lowers worker calls and bodies from the map, its checker and LIR read the
@@ -9,9 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::core::{
-    CoreBinderId, CoreExpr, CoreProgram, FluxRep, RawKind, passes::scalar_result_reps,
-};
+use crate::core::{CoreBinderId, CoreExpr, CoreProgram, RawKind, passes::def_result_rep};
 use crate::syntax::{Identifier, interner::Interner};
 
 use super::{
@@ -50,11 +48,16 @@ pub fn worker_call(
 /// be one that can't suspend.
 ///
 /// Then two fixpoints shrink the choice together, as GHC's boxity and CPR
-/// analyses do. A parameter is raw if it is `IntRep` and the body reads it raw,
-/// a worker call's raw argument included: one only passed on tagged would have
-/// to be boxed again. The result is raw if the function returns an Int and no
-/// tail of it calls something whose result isn't raw, which would no longer be
-/// a tail call. A function left with nothing raw isn't a worker.
+/// analyses do. A parameter is raw if it is `IntRep` or `FloatRep` and the body
+/// reads it raw, a worker call's raw argument included: one only passed on
+/// uniform would have to be boxed again. The result is raw if the function
+/// returns an Int or a Float and no tail of it calls something whose result
+/// isn't raw, which would no longer be a tail call. A function left with
+/// nothing raw isn't a worker.
+///
+/// The result's type comes from the function's HM type here, not from
+/// `scalar_result_reps`, which shared normalization reads: a Float there
+/// would change the VM's Core.
 // @KI-256: part b, raw Int workers for direct calls.
 pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
     let returning = returning_functions(core);
@@ -62,7 +65,6 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
     for def in &core.defs {
         *name_uses.entry(def.name).or_insert(0) += 1;
     }
-    let result_reps = scalar_result_reps(core);
     let globals: HashSet<CoreBinderId> = core.defs.iter().map(|def| def.binder.id).collect();
 
     let mut workers: WorkerMap = core
@@ -73,13 +75,10 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
         .filter(|def| name_uses[&def.name] == 1)
         .filter_map(|def| {
             let CoreExpr::Lam { params, .. } = &def.expr else { return None };
-            let raw_params = params
-                .iter()
-                .map(|param| (param.rep == FluxRep::IntRep).then_some(RawKind::Int))
-                .collect();
-            let raw_result = (result_reps.get(&def.binder.id)
-                == Some(&(params.len(), FluxRep::IntRep)))
-            .then_some(RawKind::Int);
+            let raw_params = params.iter().map(|param| param.rep.raw_kind()).collect();
+            let raw_result = def_result_rep(def)
+                .filter(|&(arity, _)| arity == params.len())
+                .and_then(|(_, rep)| rep.raw_kind());
             Some((def.binder.id, WorkerAbi { raw_params, raw_result }))
         })
         .filter(|(_, abi)| has_raw(abi))
@@ -109,11 +108,13 @@ pub fn choose(core: &CoreProgram, interner: &Interner) -> WorkerMap {
     }
 }
 
-/// Fixes each raw parameter's borrow mode at `Owned`, after inference. A raw
-/// word holds nothing to count, so inside the worker the mode means nothing.
-/// It does mean something to the wrapper, whose unbox then consumes the
-/// uniform word, and the module interface shows the mode a parameter read raw
-/// already had: its unbox consumed it.
+/// Fixes each raw Int parameter's borrow mode at `Owned`, after inference. A
+/// raw word holds nothing to count, so inside the worker the mode means
+/// nothing. It does mean something to the wrapper, whose unbox then consumes
+/// the uniform word, and the module interface shows the mode a parameter read
+/// raw already had: its unbox consumed it. A raw Float parameter keeps its
+/// inferred mode, which the interface already shows: its wrapper's unbox
+/// borrows a borrowed box, so the caller's box is not handed over.
 pub(super) fn own_raw_params(
     core: &mut CoreProgram,
     registry: &mut BorrowRegistry,
@@ -127,7 +128,7 @@ pub(super) fn own_raw_params(
         };
         let mut changed = false;
         for (mode, &raw) in signature.params.iter_mut().zip(&abi.raw_params) {
-            if raw.is_some() && *mode != BorrowMode::Owned {
+            if raw == Some(RawKind::Int) && *mode != BorrowMode::Owned {
                 *mode = BorrowMode::Owned;
                 changed = true;
             }

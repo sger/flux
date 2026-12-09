@@ -538,6 +538,13 @@ impl Boxer<'_> {
                         var.rep = primop_result_rep(&typed);
                     }
                 }
+                // A worker's raw result stays raw: ANF types a call's binder
+                // from `scalar_result_reps`, which has no Floats.
+                if var.rep == FluxRep::TaggedRep
+                    && let Some(kind) = self.raw_call_result(&rhs)
+                {
+                    var.rep = kind.rep();
+                }
                 // An Int or Float a call or a read hands back stays the
                 // uniform word it came as, and is unboxed only for its raw
                 // uses: a binder that only goes back out (`let r = f(x); r`)
@@ -601,6 +608,23 @@ impl Boxer<'_> {
                 let handle = CoreExpr::Handle { body, effect, parameter, handlers, span };
                 wrap(lets, self.convert(handle, Rep::Uniform, want, false))
             }
+        }
+    }
+
+    /// The raw word `expr` gives when its tail is a full call of a worker
+    /// whose result is raw.
+    fn raw_call_result(&self, expr: &CoreExpr) -> Option<RawKind> {
+        match expr {
+            CoreExpr::App { func, args, .. } => match func.as_ref() {
+                CoreExpr::Var { var, .. } => {
+                    worker_call(self.workers, var.binder, args.len())?.raw_result
+                }
+                _ => None,
+            },
+            CoreExpr::Let { body, .. }
+            | CoreExpr::LetRec { body, .. }
+            | CoreExpr::LetRecGroup { body, .. } => self.raw_call_result(body),
+            _ => None,
         }
     }
 
