@@ -875,6 +875,7 @@ fn lower_aether_program_inner(
     // @KI-256: part b. Every worker has its id before any call to one is
     // lowered.
     lir.workers = program.workers.clone();
+    lir.cannot_yield = program.cannot_yield.clone();
     for def in program.defs() {
         if program.workers.contains_key(&def.binder.id) {
             let id = if def.owned_clone_of.is_some() {
@@ -1196,6 +1197,10 @@ struct FnLower<'a> {
     /// already released the fields such a cell was not handed, so a reuse of
     /// one writes over the rest.
     unique_cells: Vec<CoreBinderId>,
+    /// Whether nothing in this function can yield (Aether's `cannot_yield`).
+    // @KI-257: then a cell in `unique_cells` is still unique when its arm
+    // reuses it, so the reuse writes in place without testing again.
+    cannot_yield: bool,
     /// The fields of each matched cell that its arm only tested against a
     /// nullary constructor, which drop specialization leaves unnamed.
     // @KI-257: the cell still owns them, and such a field can be a counted
@@ -1283,6 +1288,7 @@ impl<'a> FnLower<'a> {
             binder_names: HashMap::new(),
             faulted_vars: HashSet::new(),
             unique_cells: Vec::new(),
+            cannot_yield: false,
             tested_fields: HashMap::new(),
         }
     }
@@ -3110,6 +3116,20 @@ impl<'a> FnLower<'a> {
                     v
                 };
 
+                let in_unique_path =
+                    token.binder.is_some_and(|cell| self.unique_cells.contains(&cell));
+                if in_unique_path && self.cannot_yield {
+                    // Drop specialization already released the fields the
+                    // arm was not handed.
+                    return self.write_over_cell(
+                        token_var,
+                        ctor_tag,
+                        &field_vars,
+                        *field_mask,
+                        false,
+                    );
+                }
+
                 let is_reusable = self.fresh_var();
                 self.emit(LirInstr::IsUnique { dst: is_reusable, val: token_var });
 
@@ -3130,41 +3150,15 @@ impl<'a> FnLower<'a> {
                 });
 
                 self.switch_to_block(reuse_idx);
-                let reuse_ptr = self.fresh_var();
-                self.emit(LirInstr::UntagPtr { dst: reuse_ptr, val: token_var });
                 // This reuse replaced a plain release, which would have
                 // released each field: the arm copied what it keeps.
-                if !token.binder.is_some_and(|cell| self.unique_cells.contains(&cell)) {
-                    for i in 0..field_vars.len() {
-                        let old = self.fresh_var();
-                        self.emit(LirInstr::Load {
-                            dst: old,
-                            ptr: reuse_ptr,
-                            offset: ADT_HEADER_SIZE + (i as i32) * 8,
-                        });
-                        self.emit(LirInstr::Drop { val: old });
-                    }
-                }
-                self.emit(LirInstr::StoreI32 { ptr: reuse_ptr, offset: 0, value: ctor_tag });
-                self.emit(LirInstr::StoreI32 {
-                    ptr: reuse_ptr,
-                    offset: 4,
-                    value: field_vars.len() as i32,
-                });
-                for (i, fv) in field_vars.iter().enumerate() {
-                    if let Some(mask) = field_mask
-                        && mask & (1 << i) == 0
-                    {
-                        continue;
-                    }
-                    self.emit(LirInstr::Store {
-                        ptr: reuse_ptr,
-                        offset: ADT_HEADER_SIZE + (i as i32) * 8,
-                        val: *fv,
-                    });
-                }
-                let reuse_tagged = self.fresh_var();
-                self.emit(LirInstr::TagPtr { dst: reuse_tagged, ptr: reuse_ptr });
+                let reuse_tagged = self.write_over_cell(
+                    token_var,
+                    ctor_tag,
+                    &field_vars,
+                    *field_mask,
+                    !in_unique_path,
+                );
                 self.emit_copy_to_join_param(reuse_tagged, join_id);
                 self.set_terminator(LirTerminator::Jump(join_id));
 
@@ -5533,6 +5527,45 @@ impl<'a> FnLower<'a> {
     }
 
     /// Bind pattern variables to LIR vars by extracting fields from scrutinee.
+    /// Writes a constructor over the unique `cell`, the fields `field_mask`
+    /// leaves out kept as they are, releasing the old fields first if
+    /// `release_old`.
+    fn write_over_cell(
+        &mut self,
+        cell: LirVar,
+        ctor_tag: i32,
+        field_vars: &[LirVar],
+        field_mask: Option<u64>,
+        release_old: bool,
+    ) -> LirVar {
+        let ptr = self.fresh_var();
+        self.emit(LirInstr::UntagPtr { dst: ptr, val: cell });
+        if release_old {
+            for i in 0..field_vars.len() {
+                let old = self.fresh_var();
+                self.emit(LirInstr::Load {
+                    dst: old,
+                    ptr,
+                    offset: ADT_HEADER_SIZE + (i as i32) * 8,
+                });
+                self.emit(LirInstr::Drop { val: old });
+            }
+        }
+        self.emit(LirInstr::StoreI32 { ptr, offset: 0, value: ctor_tag });
+        self.emit(LirInstr::StoreI32 { ptr, offset: 4, value: field_vars.len() as i32 });
+        for (i, fv) in field_vars.iter().enumerate() {
+            if let Some(mask) = field_mask
+                && mask & (1 << i) == 0
+            {
+                continue;
+            }
+            self.emit(LirInstr::Store { ptr, offset: ADT_HEADER_SIZE + (i as i32) * 8, val: *fv });
+        }
+        let tagged = self.fresh_var();
+        self.emit(LirInstr::TagPtr { dst: tagged, ptr });
+        tagged
+    }
+
     /// Records the fields of `cell` its current arm only tested, for a
     /// unique path of that arm to release; an arm with none clears an
     /// earlier arm's.
@@ -5821,6 +5854,7 @@ fn lower_aether_def(
         },
     );
     ctx.func.is_dict_def = is_dict_def;
+    ctx.cannot_yield = ctx.program.cannot_yield.contains(&def.binder.id);
     let name =
         if def.is_anonymous { ctx.func.qualified_name.clone() } else { ctx.name_of(def.name) };
     ctx.place(LirFnKind::Named(name), LirLoc::from_span(def.span));

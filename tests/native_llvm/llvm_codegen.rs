@@ -825,3 +825,44 @@ fn main() with IO {
     let worked = clause("worked");
     assert!(worked.contains("@flux_yield_extend"), "{worked}");
 }
+
+/// A reuse on the unique path of a function that can't yield writes in
+/// place without testing the cell again. In one that can yield it tests
+/// again: a continuation resumed twice shares the cell (KI-257).
+#[test]
+fn a_reuse_on_a_unique_path_tests_again_only_where_a_yield_can_share_the_cell() {
+    let source = r#"
+effect Tick {
+    tick : () -> Int
+}
+
+fn next() -> Int with Tick {
+    perform Tick.tick()
+}
+
+fn bump(xs: List<Int>) -> List<Int> {
+    match xs {
+        [h | t] -> [h + 1 | bump(t)],
+        _ -> [],
+    }
+}
+
+fn bump_ticking(xs: List<Int>) -> List<Int> with Tick {
+    match xs {
+        [h | t] -> [h + next() | bump_ticking(t)],
+        _ -> [],
+    }
+}
+
+fn main() with IO {
+    let ys = bump_ticking(bump([1, 2, 3])) handle Tick {
+        tick(resume) -> resume(1)
+    }
+    print(ys)
+}
+"#;
+    let returning = lir_of(source, "reuse_in_place", "bump");
+    assert_eq!(returning.matches("is_unique(").count(), 1, "{returning}");
+    let yielding = lir_of(source, "reuse_tested_again", "bump_ticking");
+    assert_eq!(yielding.matches("is_unique(").count(), 2, "{yielding}");
+}
