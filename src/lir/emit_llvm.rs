@@ -3179,6 +3179,7 @@ impl<'a> FnEmitter<'a> {
         // on the stack, store each capture, and pass the array pointer to
         // flux_make_closure. For empty captures, pass a null pointer.
         let mut instrs: Vec<LlvmInstr> = Vec::new();
+        let mut float_boxes: Vec<LlvmOperand> = Vec::new();
         let (cap_ptr, cap_count) = if captures.is_empty() {
             (LlvmOperand::Const(LlvmConst::Null), 0i32)
         } else {
@@ -3246,6 +3247,7 @@ impl<'a> FnEmitter<'a> {
                             args: vec![(LlvmType::Double, LlvmOperand::Local(dbl))],
                             attrs: Vec::new(),
                         });
+                        float_boxes.push(LlvmOperand::Local(box_word.clone()));
                         LlvmOperand::Local(box_word)
                     }
                     None => self.var(*cap),
@@ -3282,22 +3284,23 @@ impl<'a> FnEmitter<'a> {
 
         // The closure holds its own reference to each capture now: the frame
         // lets go of its own, which the continuation copies on each resume.
-        let drops: Vec<LlvmInstr> = moved
-            .iter()
-            .map(|var| LlvmInstr::Call {
-                dst: None,
-                tail: false,
-                call_conv: Some(CallConv::Ccc),
-                ret_ty: LlvmType::Void,
-                callee: LlvmOperand::Global(GlobalId("flux_drop".to_string())),
-                args: vec![(LlvmType::i64(), self.var(*var))],
-                attrs: Vec::new(),
-            })
-            .collect();
-        if !drops.is_empty() {
+        let drop_of = |value| LlvmInstr::Call {
+            dst: None,
+            tail: false,
+            call_conv: Some(CallConv::Ccc),
+            ret_ty: LlvmType::Void,
+            callee: LlvmOperand::Global(GlobalId("flux_drop".to_string())),
+            args: vec![(LlvmType::i64(), value)],
+            attrs: Vec::new(),
+        };
+        let drops: Vec<LlvmInstr> = moved.iter().map(|var| drop_of(self.var(*var))).collect();
+        if !drops.is_empty() || !float_boxes.is_empty() {
             self.needed_decls.insert("flux_drop".to_string());
         }
         instrs.extend(drops.iter().cloned());
+        // A Float's box was made for the closure alone, which retained it.
+        // A final yield builds no closure, so its frame has no box to drop.
+        instrs.extend(float_boxes.into_iter().map(drop_of));
 
         // %sentinel = call i64 @flux_yield_extend(i64 %closure)
         self.needed_decls.insert("flux_yield_extend".to_string());
