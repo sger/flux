@@ -197,8 +197,12 @@ pub(crate) fn instr_def(instr: &LirInstr) -> Option<LirVar> {
         | LirInstr::UntagInt { dst, .. }
         | LirInstr::BoxInt { dst, .. }
         | LirInstr::UnboxInt { dst, .. }
-        | LirInstr::TagFloat { dst, .. }
-        | LirInstr::UntagFloat { dst, .. }
+        | LirInstr::BoxFloat { dst, .. }
+        | LirInstr::UnboxFloat { dst, .. }
+        | LirInstr::FBin { dst, .. }
+        | LirInstr::FNeg { dst, .. }
+        | LirInstr::FCmp { dst, .. }
+        | LirInstr::FUnary { dst, .. }
         | LirInstr::GetTag { dst, .. }
         | LirInstr::TagPtr { dst, .. }
         | LirInstr::UntagPtr { dst, .. }
@@ -247,12 +251,14 @@ pub(crate) fn instr_uses(instr: &LirInstr) -> Vec<LirVar> {
         LirInstr::Alloc { .. } => Vec::new(),
         LirInstr::TagInt { raw, .. }
         | LirInstr::BoxInt { raw, .. }
-        | LirInstr::TagFloat { raw, .. }
+        | LirInstr::BoxFloat { raw, .. }
+        | LirInstr::FNeg { a: raw, .. }
+        | LirInstr::FUnary { a: raw, .. }
         | LirInstr::TagPtr { ptr: raw, .. }
         | LirInstr::TagBool { raw, .. } => vec![*raw],
         LirInstr::UntagInt { val, .. }
         | LirInstr::UnboxInt { val, .. }
-        | LirInstr::UntagFloat { val, .. }
+        | LirInstr::UnboxFloat { val, .. }
         | LirInstr::GetTag { val, .. }
         | LirInstr::UntagPtr { val, .. }
         | LirInstr::UntagBool { val, .. } => vec![*val],
@@ -266,7 +272,9 @@ pub(crate) fn instr_uses(instr: &LirInstr) -> Vec<LirVar> {
         | LirInstr::IXor { a, b, .. }
         | LirInstr::IShl { a, b, .. }
         | LirInstr::IShr { a, b, .. }
-        | LirInstr::ICmp { a, b, .. } => vec![*a, *b],
+        | LirInstr::ICmp { a, b, .. }
+        | LirInstr::FBin { a, b, .. }
+        | LirInstr::FCmp { a, b, .. } => vec![*a, *b],
         LirInstr::PrimCall { args, .. } => args.clone(),
         LirInstr::Dup { val }
         | LirInstr::Drop { val }

@@ -983,12 +983,24 @@ impl<'a> FnEmitter<'a> {
         let result = dst.as_ref().map(|dst| LlvmLocal(format!("{}.inv", dst.0)));
         let mut after_instrs = Vec::with_capacity(rest.len() + 1);
         if let (Some(dst), Some(result)) = (dst, result.clone()) {
-            after_instrs.push(LlvmInstr::Binary {
-                dst,
-                op: LlvmValueKind::Add,
-                ty: ret_ty.clone(),
-                lhs: LlvmOperand::Local(result),
-                rhs: self.i64_const(0),
+            // A raw Float worker's `double` (proposal 0210) is copied by a
+            // bitcast to its own type: `add` takes integers only.
+            after_instrs.push(if ret_ty == LlvmType::i64() {
+                LlvmInstr::Binary {
+                    dst,
+                    op: LlvmValueKind::Add,
+                    ty: ret_ty.clone(),
+                    lhs: LlvmOperand::Local(result),
+                    rhs: self.i64_const(0),
+                }
+            } else {
+                LlvmInstr::Cast {
+                    dst,
+                    op: LlvmValueKind::Bitcast,
+                    from_ty: ret_ty.clone(),
+                    operand: LlvmOperand::Local(result),
+                    to_ty: ret_ty.clone(),
+                }
             });
         }
         after_instrs.extend(rest);
@@ -1168,6 +1180,24 @@ impl<'a> FnEmitter<'a> {
                 }
             }
 
+            // A worker's Float parameters arrive as doubles (proposal 0210);
+            // the body reads each as the raw word of its bits.
+            if block.id.0 == 0 {
+                for &param in &self.func.params {
+                    if is_float_param(self.func, param) {
+                        let local = self.var_local(param);
+                        let arrived = float_param_local(&local);
+                        self.emit(LlvmInstr::Cast {
+                            dst: local,
+                            op: LlvmValueKind::Bitcast,
+                            from_ty: LlvmType::Double,
+                            operand: LlvmOperand::Local(arrived),
+                            to_ty: LlvmType::i64(),
+                        });
+                    }
+                }
+            }
+
             // Emit instructions (skip Copy to block params — handled by phi).
             for (index, instr) in block.instrs.iter().enumerate() {
                 if let LirInstr::Copy { dst, .. } = instr
@@ -1292,10 +1322,17 @@ impl<'a> FnEmitter<'a> {
             // ── Direct calling convention (GHC-style known calls) ──────
             // Top-level function with no captures: takes individual i64 params.
             // No closure preamble needed — params are used directly.
-            let param_locals: Vec<LlvmLocal> =
-                self.func.params.iter().map(|p| self.var_local(*p)).collect();
+            let param_locals: Vec<LlvmLocal> = self
+                .func
+                .params
+                .iter()
+                .map(|&p| {
+                    let local = self.var_local(p);
+                    if is_float_param(self.func, p) { float_param_local(&local) } else { local }
+                })
+                .collect();
             let param_types: Vec<LlvmType> =
-                self.func.params.iter().map(|_| LlvmType::i64()).collect();
+                self.func.params.iter().map(|&p| param_llvm_type(self.func, p)).collect();
 
             let is_outline_helper =
                 crate::lir::run_async_outline::is_run_async_with_outline_helper(self.func);
@@ -1311,7 +1348,7 @@ impl<'a> FnEmitter<'a> {
                 },
                 name: self.func_name(),
                 sig: LlvmFunctionSig {
-                    ret: LlvmType::i64(),
+                    ret: result_llvm_type(self.func),
                     params: param_types,
                     varargs: false,
                     call_conv: CallConv::Fastcc,
@@ -1583,40 +1620,116 @@ impl<'a> FnEmitter<'a> {
                     rhs: self.i64_const(1),
                 });
             }
-            LirInstr::TagFloat { dst, raw } => {
-                // Floats are heap-boxed: call flux_box_float.
-                // raw is i64 (IEEE 754 bits), bitcast to double first.
-                let dbl_tmp = self.tmp();
-                self.emit(LlvmInstr::Cast {
-                    dst: dbl_tmp.clone(),
-                    op: LlvmValueKind::Bitcast,
-                    from_ty: LlvmType::i64(),
-                    operand: self.var(*raw),
-                    to_ty: LlvmType::Double,
-                });
-                self.call_c(
-                    Some(self.var_local(*dst)),
-                    "flux_box_float_rt",
-                    vec![(LlvmType::Double, LlvmOperand::Local(dbl_tmp))],
-                    LlvmType::i64(),
+            // Proposal 0210: a Float box is an inline allocation and a
+            // store, and its unbox a load, where `flux_box_float_rt` and
+            // `flux_unbox_float_rt` were calls.
+            LirInstr::BoxFloat { dst, raw } => {
+                let mem = self.tmp();
+                self.call_fastcc(
+                    Some(mem.clone()),
+                    "flux_bump_alloc_filled",
+                    vec![
+                        (LlvmType::i32(), self.i32_const(8)),
+                        (LlvmType::i32(), self.i32_const(0)),
+                        (LlvmType::i32(), self.i32_const(FLUX_OBJ_FLOAT as i32)),
+                    ],
+                    LlvmType::Ptr,
                 );
+                self.emit_store_at(LlvmType::i64(), self.var(*raw), &mem, 0);
+                self.emit_tag_block(self.var_local(*dst), mem);
             }
-            LirInstr::UntagFloat { dst, val } => {
-                // Floats are heap-boxed: call flux_unbox_float_rt.
-                let dbl_tmp = self.tmp();
-                self.call_c(
-                    Some(dbl_tmp.clone()),
-                    "flux_unbox_float_rt",
-                    vec![(LlvmType::i64(), self.var(*val))],
-                    LlvmType::Double,
-                );
+            LirInstr::UnboxFloat { dst, val, release } => {
+                let ptr = self.tmp();
+                self.emit(LlvmInstr::Cast {
+                    dst: ptr.clone(),
+                    op: LlvmValueKind::IntToPtr,
+                    from_ty: LlvmType::i64(),
+                    operand: self.var(*val),
+                    to_ty: LlvmType::Ptr,
+                });
+                self.emit(LlvmInstr::Load {
+                    dst: self.var_local(*dst),
+                    ty: LlvmType::i64(),
+                    ptr: LlvmOperand::Local(ptr),
+                    align: Some(8),
+                });
+                if *release {
+                    self.call_c(
+                        None,
+                        "flux_drop_inline",
+                        vec![(LlvmType::i64(), self.var(*val))],
+                        LlvmType::Void,
+                    );
+                }
+            }
+            LirInstr::FBin { dst, op, a, b } => {
+                let kind = match op {
+                    LirFloatOp::Add => LlvmValueKind::FAdd,
+                    LirFloatOp::Sub => LlvmValueKind::FSub,
+                    LirFloatOp::Mul => LlvmValueKind::FMul,
+                    LirFloatOp::Div => LlvmValueKind::FDiv,
+                };
+                let (lhs, rhs) = (self.as_double(*a), self.as_double(*b));
+                let result = self.tmp();
+                self.emit(LlvmInstr::Binary {
+                    dst: result.clone(),
+                    op: kind,
+                    ty: LlvmType::Double,
+                    lhs,
+                    rhs,
+                });
+                self.store_double(*dst, LlvmOperand::Local(result));
+            }
+            // `fsub -0.0, x` flips the sign, as `fneg` does, so `-0.0` is not
+            // `0.0` (`fsub 0.0, x` would give `0.0` for both).
+            LirInstr::FNeg { dst, a } => {
+                let operand = self.as_double(*a);
+                let result = self.tmp();
+                self.emit(LlvmInstr::Binary {
+                    dst: result.clone(),
+                    op: LlvmValueKind::FSub,
+                    ty: LlvmType::Double,
+                    lhs: LlvmOperand::Const(LlvmConst::Float(-0.0)),
+                    rhs: operand,
+                });
+                self.store_double(*dst, LlvmOperand::Local(result));
+            }
+            LirInstr::FCmp { dst, op, a, b } => {
+                let cmp_op = match op {
+                    CmpOp::Eq => LlvmCmpOp::Oeq,
+                    CmpOp::Ne => LlvmCmpOp::Une,
+                    CmpOp::Slt => LlvmCmpOp::Olt,
+                    CmpOp::Sle => LlvmCmpOp::Ole,
+                    CmpOp::Sgt => LlvmCmpOp::Ogt,
+                    CmpOp::Sge => LlvmCmpOp::Oge,
+                };
+                let (lhs, rhs) = (self.as_double(*a), self.as_double(*b));
+                let cmp_tmp = self.tmp();
+                self.emit(LlvmInstr::Fcmp {
+                    dst: cmp_tmp.clone(),
+                    op: cmp_op,
+                    ty: LlvmType::Double,
+                    lhs,
+                    rhs,
+                });
                 self.emit(LlvmInstr::Cast {
                     dst: self.var_local(*dst),
-                    op: LlvmValueKind::Bitcast,
-                    from_ty: LlvmType::Double,
-                    operand: LlvmOperand::Local(dbl_tmp),
+                    op: LlvmValueKind::ZExt,
+                    from_ty: LlvmType::i1(),
+                    operand: LlvmOperand::Local(cmp_tmp),
                     to_ty: LlvmType::i64(),
                 });
+            }
+            LirInstr::FUnary { dst, op, a } => {
+                let operand = self.as_double(*a);
+                let result = self.tmp();
+                self.call_c(
+                    Some(result.clone()),
+                    float_math_symbol(*op),
+                    vec![(LlvmType::Double, operand)],
+                    LlvmType::Double,
+                );
+                self.store_double(*dst, LlvmOperand::Local(result));
             }
             LirInstr::TagBool { dst, raw } => {
                 // Pointer-tag bool: false=2, true=4.
@@ -1945,6 +2058,49 @@ impl<'a> FnEmitter<'a> {
 
     // ── Instruction helpers ─────────────────────────────────────────
 
+    /// The arguments of a known call to `target`: a word each, and a double
+    /// at a worker's raw Float position (proposal 0210).
+    fn direct_call_args(
+        &mut self,
+        target: &LirFunction,
+        args: &[LirVar],
+    ) -> Vec<(LlvmType, LlvmOperand)> {
+        args.iter()
+            .zip(target.params.iter().map(Some).chain(std::iter::repeat(None)))
+            .map(|(&arg, param)| {
+                if param.is_some_and(|&param| is_float_param(target, param)) {
+                    (LlvmType::Double, self.as_double(arg))
+                } else {
+                    (LlvmType::i64(), self.var(arg))
+                }
+            })
+            .collect()
+    }
+
+    /// A raw Float word as a `double`.
+    fn as_double(&mut self, var: LirVar) -> LlvmOperand {
+        let dbl = self.tmp();
+        self.emit(LlvmInstr::Cast {
+            dst: dbl.clone(),
+            op: LlvmValueKind::Bitcast,
+            from_ty: LlvmType::i64(),
+            operand: self.var(var),
+            to_ty: LlvmType::Double,
+        });
+        LlvmOperand::Local(dbl)
+    }
+
+    /// Defines `dst` as the raw word of the `double` `value`.
+    fn store_double(&mut self, dst: LirVar, value: LlvmOperand) {
+        self.emit(LlvmInstr::Cast {
+            dst: self.var_local(dst),
+            op: LlvmValueKind::Bitcast,
+            from_ty: LlvmType::Double,
+            operand: value,
+            to_ty: LlvmType::i64(),
+        });
+    }
+
     fn emit_binop(&mut self, dst: LirVar, op: LlvmValueKind, a: LirVar, b: LirVar) {
         self.emit(LlvmInstr::Binary {
             dst: self.var_local(dst),
@@ -2025,7 +2181,7 @@ impl<'a> FnEmitter<'a> {
     fn emit_const(&mut self, dst: LirVar, value: &LirConst) {
         let word = match value {
             // A raw word is never a uniform one, so no static object holds it.
-            LirConst::Int(_) => None,
+            LirConst::Int(_) | LirConst::RawFloat(_) => None,
             LirConst::BigInt(n) => Some((*n << 1) | 1),
             LirConst::Bool(b) => Some(if *b { FLUX_TRUE } else { FLUX_FALSE }),
             LirConst::None => Some(FLUX_NONE),
@@ -2043,6 +2199,15 @@ impl<'a> FnEmitter<'a> {
                     op: LlvmValueKind::Add,
                     ty: LlvmType::i64(),
                     lhs: self.i64_const(*n),
+                    rhs: self.i64_const(0),
+                });
+            }
+            LirConst::RawFloat(f) => {
+                self.emit(LlvmInstr::Binary {
+                    dst: self.var_local(dst),
+                    op: LlvmValueKind::Add,
+                    ty: LlvmType::i64(),
+                    lhs: self.i64_const(f.to_bits() as i64),
                     rhs: self.i64_const(0),
                 });
             }
@@ -3037,29 +3202,53 @@ impl<'a> FnEmitter<'a> {
                     indices: vec![(LlvmType::i32(), self.i32_const(i as i32))],
                 });
                 // A raw word goes into the closure as its box, which the
-                // continuation unboxes at its entry. @KI-039: a box is a
-                // tagged word, as `BoxInt` emits, until native code boxes
-                // big Ints.
-                let value = if boxed.contains(cap) {
-                    let shifted = self.tmp();
-                    instrs.push(LlvmInstr::Binary {
-                        dst: shifted.clone(),
-                        op: LlvmValueKind::Shl,
-                        ty: LlvmType::i64(),
-                        lhs: self.var(*cap),
-                        rhs: self.i64_const(1),
-                    });
-                    let tagged = self.tmp();
-                    instrs.push(LlvmInstr::Binary {
-                        dst: tagged.clone(),
-                        op: LlvmValueKind::Or,
-                        ty: LlvmType::i64(),
-                        lhs: LlvmOperand::Local(shifted),
-                        rhs: self.i64_const(1),
-                    });
-                    LlvmOperand::Local(tagged)
-                } else {
-                    self.var(*cap)
+                // continuation unboxes at its entry. @KI-039: an Int's box is
+                // a tagged word, as `BoxInt` emits, until native code boxes
+                // big Ints. A raw Float (proposal 0210) gets a heap box: a
+                // yield is rare enough for the runtime's call.
+                let value = match boxed.iter().find(|(boxed, _)| boxed == cap) {
+                    Some((_, crate::core::RawKind::Int)) => {
+                        let shifted = self.tmp();
+                        instrs.push(LlvmInstr::Binary {
+                            dst: shifted.clone(),
+                            op: LlvmValueKind::Shl,
+                            ty: LlvmType::i64(),
+                            lhs: self.var(*cap),
+                            rhs: self.i64_const(1),
+                        });
+                        let tagged = self.tmp();
+                        instrs.push(LlvmInstr::Binary {
+                            dst: tagged.clone(),
+                            op: LlvmValueKind::Or,
+                            ty: LlvmType::i64(),
+                            lhs: LlvmOperand::Local(shifted),
+                            rhs: self.i64_const(1),
+                        });
+                        LlvmOperand::Local(tagged)
+                    }
+                    Some((_, crate::core::RawKind::Float)) => {
+                        let dbl = self.tmp();
+                        instrs.push(LlvmInstr::Cast {
+                            dst: dbl.clone(),
+                            op: LlvmValueKind::Bitcast,
+                            from_ty: LlvmType::i64(),
+                            operand: self.var(*cap),
+                            to_ty: LlvmType::Double,
+                        });
+                        let box_word = self.tmp();
+                        self.needed_decls.insert("flux_box_float_rt".to_string());
+                        instrs.push(LlvmInstr::Call {
+                            dst: Some(box_word.clone()),
+                            tail: false,
+                            call_conv: Some(CallConv::Ccc),
+                            ret_ty: LlvmType::i64(),
+                            callee: LlvmOperand::Global(GlobalId("flux_box_float_rt".into())),
+                            args: vec![(LlvmType::Double, LlvmOperand::Local(dbl))],
+                            attrs: Vec::new(),
+                        });
+                        LlvmOperand::Local(box_word)
+                    }
+                    None => self.var(*cap),
                 };
                 instrs.push(LlvmInstr::Store {
                     ty: LlvmType::i64(),
@@ -3172,6 +3361,10 @@ impl<'a> FnEmitter<'a> {
     fn emit_terminator(&mut self, term: &LirTerminator) -> LlvmTerminator {
         match term {
             LirTerminator::Return(val) => {
+                if self.func.raw_result == Some(crate::core::RawKind::Float) {
+                    let value = self.as_double(*val);
+                    return LlvmTerminator::Ret { ty: LlvmType::Double, value };
+                }
                 LlvmTerminator::Ret { ty: LlvmType::i64(), value: self.var(*val) }
             }
 
@@ -3217,6 +3410,7 @@ impl<'a> FnEmitter<'a> {
                 held,
             } => {
                 let mut sentinel_result = None;
+                let mut result_cast = false;
                 match kind {
                     CallKind::Direct { func_id } => {
                         // Direct call: call @flux_<name>(i64 %a0, i64 %a1, ...)
@@ -3227,14 +3421,30 @@ impl<'a> FnEmitter<'a> {
                         let sanitized_target =
                             sanitize_llvm_symbol_fragment(&target.qualified_name);
                         let target_name = format!("flux_{sanitized_target}");
-                        let call_args: Vec<(LlvmType, LlvmOperand)> =
-                            args.iter().map(|a| (LlvmType::i64(), self.var(*a))).collect();
-                        self.call_fastcc(
-                            Some(self.var_local(*dst)),
-                            &target_name,
-                            call_args,
-                            LlvmType::i64(),
-                        );
+                        let call_args = self.direct_call_args(target, args);
+                        let ret = result_llvm_type(target);
+                        if ret == LlvmType::i64() {
+                            self.call_fastcc(
+                                Some(self.var_local(*dst)),
+                                &target_name,
+                                call_args,
+                                ret,
+                            );
+                        } else {
+                            // A raw Float result (proposal 0210) comes back a
+                            // double, made the raw word after the call.
+                            let local = self.var_local(*dst);
+                            let returned = float_param_local(&local);
+                            self.call_fastcc(Some(returned.clone()), &target_name, call_args, ret);
+                            self.emit(LlvmInstr::Cast {
+                                dst: local,
+                                op: LlvmValueKind::Bitcast,
+                                from_ty: LlvmType::Double,
+                                operand: LlvmOperand::Local(returned),
+                                to_ty: LlvmType::i64(),
+                            });
+                            result_cast = true;
+                        }
                     }
                     CallKind::DirectClosure { func_id, captures } => {
                         let target = self
@@ -3332,8 +3542,10 @@ impl<'a> FnEmitter<'a> {
                 // `invoke` whose landing pad does (KI-126). So do the scopes
                 // around it, whose ends the unwind skips (KI-133).
                 // A prompt's call comes before the copy of its result.
+                // So does a raw Float result's bitcast.
                 let call_at = match kind {
                     CallKind::Prompt => self.current_instrs.len().checked_sub(2),
+                    _ if result_cast => self.current_instrs.len().checked_sub(2),
                     _ => self.current_instrs.len().checked_sub(1),
                 };
                 if let Some(held) = held
@@ -3398,11 +3610,29 @@ impl<'a> FnEmitter<'a> {
                         let sanitized_target =
                             sanitize_llvm_symbol_fragment(&target.qualified_name);
                         let target_name = format!("flux_{sanitized_target}");
-                        let call_args: Vec<(LlvmType, LlvmOperand)> =
-                            args.iter().map(|a| (LlvmType::i64(), self.var(*a))).collect();
+                        let call_args = self.direct_call_args(target, args);
                         if !is_fastcc_prelude_helper(&target_name) {
                             self.needed_user_fastcc_decls
                                 .insert((target_name.clone(), call_args.len()));
+                        }
+                        // The verifier keeps a tail call's result rep the
+                        // caller's, so a raw Float worker returns its
+                        // callee's double as it is (proposal 0210).
+                        let ret = result_llvm_type(target);
+                        if ret != LlvmType::i64() {
+                            self.emit(LlvmInstr::Call {
+                                dst: Some(result.clone()),
+                                tail: true,
+                                call_conv: Some(CallConv::Fastcc),
+                                ret_ty: ret.clone(),
+                                callee: LlvmOperand::Global(GlobalId(target_name)),
+                                args: call_args,
+                                attrs: Vec::new(),
+                            });
+                            return LlvmTerminator::Ret {
+                                ty: ret,
+                                value: LlvmOperand::Local(result),
+                            };
                         }
                         self.emit(LlvmInstr::Call {
                             dst: Some(result.clone()),
@@ -4229,9 +4459,61 @@ fn primop_c_name(op: &CorePrimOp) -> String {
     }
 }
 
+/// Whether `param` of `function` is a worker's raw Float position, which
+/// LLVM passes as a `double` (proposal 0210).
+fn is_float_param(function: &LirFunction, param: LirVar) -> bool {
+    function.is_worker && function.raw_words.get(&param) == Some(&crate::core::RawKind::Float)
+}
+
+fn param_llvm_type(function: &LirFunction, param: LirVar) -> LlvmType {
+    if is_float_param(function, param) { LlvmType::Double } else { LlvmType::i64() }
+}
+
+fn result_llvm_type(function: &LirFunction) -> LlvmType {
+    if function.raw_result == Some(crate::core::RawKind::Float) {
+        LlvmType::Double
+    } else {
+        LlvmType::i64()
+    }
+}
+
+/// The name a double arrives under, beside the raw word `local` it becomes.
+fn float_param_local(local: &LlvmLocal) -> LlvmLocal {
+    LlvmLocal(format!("{}.d", local.0))
+}
+
+/// The function a raw Float math primop calls: an LLVM intrinsic where one
+/// exists, so LLVM can fold and vectorise it, and the C library's otherwise.
+/// Each rounds as the VM's `f64` methods do (`llvm.round` and C's `round`
+/// round half away from zero).
+fn float_math_symbol(op: CorePrimOp) -> &'static str {
+    match op {
+        CorePrimOp::FSqrt => "llvm.sqrt.f64",
+        CorePrimOp::FFloor => "llvm.floor.f64",
+        CorePrimOp::FCeil => "llvm.ceil.f64",
+        CorePrimOp::FRound => "llvm.round.f64",
+        CorePrimOp::FTruncate => "llvm.trunc.f64",
+        CorePrimOp::FSin => "sin",
+        CorePrimOp::FCos => "cos",
+        CorePrimOp::FTan => "tan",
+        CorePrimOp::FExp => "exp",
+        CorePrimOp::FLog => "log",
+        CorePrimOp::FAsin => "asin",
+        CorePrimOp::FAcos => "acos",
+        CorePrimOp::FAtan => "atan",
+        CorePrimOp::FSinh => "sinh",
+        CorePrimOp::FCosh => "cosh",
+        CorePrimOp::FTanh => "tanh",
+        other => unreachable!("{other:?} is not a one-argument float primop"),
+    }
+}
+
 /// Return a proper declaration for known C runtime functions.
 fn known_c_decl(name: &str) -> Option<LlvmDecl> {
     let (ret, params) = match name {
+        "llvm.sqrt.f64" | "llvm.floor.f64" | "llvm.ceil.f64" | "llvm.round.f64"
+        | "llvm.trunc.f64" | "sin" | "cos" | "tan" | "exp" | "log" | "asin" | "acos" | "atan"
+        | "sinh" | "cosh" | "tanh" => (LlvmType::Double, vec![LlvmType::Double]),
         "flux_string_new" => (LlvmType::i64(), vec![LlvmType::Ptr, LlvmType::i32()]),
         "flux_gc_alloc_header" => {
             (LlvmType::Ptr, vec![LlvmType::i32(), LlvmType::i32(), LlvmType::i32()])

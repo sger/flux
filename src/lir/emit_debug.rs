@@ -268,8 +268,10 @@ impl DebugBuilder {
         // The declares of variables of inlined lambdas, which need a location
         // inlined as their scope is (0188 S9c).
         let mut inlined_declares = Vec::new();
-        // A raw Int is a plain number, which flux_lldb.py shows as `FluxInt`.
+        // A raw Int is a plain number, which flux_lldb.py shows as `FluxInt`,
+        // and a raw Float a double, `FluxFloat` (proposal 0210).
         let raw = crate::lir::verify::raw_words(func);
+        let floats = crate::lir::verify::float_words(func);
         for (index, var) in debug.vars.iter().enumerate() {
             let value = format!("v{}", var.var.0);
             if !defined.contains(value.as_str()) {
@@ -278,6 +280,8 @@ impl DebugBuilder {
             let param = func.params.iter().position(|param| *param == var.var);
             let ty = if var.kind == LirVarKind::Captured {
                 self.word_type("FluxCaptured")
+            } else if floats.contains(&var.var) {
+                self.float_type()
             } else if raw.contains(&var.var) {
                 self.word_type("FluxInt")
             } else {
@@ -406,6 +410,23 @@ impl DebugBuilder {
     }
 
     /// The typedef `name` of a 64-bit word.
+    /// `FluxFloat`: a typedef of an 8-byte DWARF float, so a debugger reads
+    /// a raw Float's word as the double it holds.
+    fn float_type(&mut self) -> u32 {
+        if let Some(node) = self.types.get("FluxFloat") {
+            return *node;
+        }
+        let double = self
+            .debug
+            .node("!DIBasicType(name: \"double\", size: 64, encoding: DW_ATE_float)".to_string());
+        let node = self.debug.node(format!(
+            "!DIDerivedType(tag: DW_TAG_typedef, name: \"FluxFloat\", file: !{}, baseType: !{double})",
+            self.file
+        ));
+        self.types.insert("FluxFloat", node);
+        node
+    }
+
     fn word_type(&mut self, name: &'static str) -> u32 {
         if let Some(node) = self.types.get(name) {
             return *node;

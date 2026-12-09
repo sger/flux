@@ -10,7 +10,7 @@ use crate::aether::drop_spec::is_tested_without_binding;
 use crate::aether::{AetherAlt, AetherExpr, AetherHandler};
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
-    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, FluxRep,
+    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, FluxRep, RawKind,
 };
 use crate::lir::*;
 use crate::syntax::Identifier;
@@ -1151,10 +1151,12 @@ struct FnLower<'a> {
     /// The value of each Int literal lowered here, so a raw position can
     /// take a raw constant in place of the uniform one.
     lit_ints: HashMap<LirVar, i64>,
-    /// Whether the expression being lowered gives a raw word: the right side
-    /// of an `IntRep` let, and the tails it reaches. Taken on entry by each
-    /// expression; only tail positions pass it on.
-    want_raw: bool,
+    /// The same for Float literals (proposal 0210).
+    lit_floats: HashMap<LirVar, f64>,
+    /// The raw word the expression being lowered gives, if it gives one: the
+    /// right side of an `IntRep` or `FloatRep` let, and the tails it reaches.
+    /// Taken on entry by each expression; only tail positions pass it on.
+    want_raw: Option<RawKind>,
     /// Whether an `IntRep` binder is a raw word here. Only Aether programs,
     /// which explicit_boxing has made explicit, have them; dictionaries,
     /// which it skips, and the Core-to-LIR path keep every Int tagged.
@@ -1274,7 +1276,8 @@ impl<'a> FnLower<'a> {
             top_level_value_map: ctx.top_level_value_map,
             raw_ints_enabled: ctx.raw_ints_enabled,
             lit_ints: HashMap::new(),
-            want_raw: false,
+            lit_floats: HashMap::new(),
+            want_raw: None,
             bool_raw_source: HashMap::new(),
             active_parameterized_effects: HashSet::new(),
             handle_evidence: Vec::new(),
@@ -1539,7 +1542,7 @@ impl<'a> FnLower<'a> {
         let target_idx = target_block.0 as usize;
         if let Some(&param) = self.func.blocks[target_idx].params.first() {
             // Every arm gives the join's word: raw for a raw join.
-            let val = if self.is_raw(param) { self.as_raw(val) } else { self.as_uniform(val) };
+            let val = self.as_rep(val, self.raw_kind(param));
             self.emit(LirInstr::Copy { dst: param, src: val });
         }
     }
@@ -1578,12 +1581,10 @@ impl<'a> FnLower<'a> {
         else {
             return;
         };
-        let rep = if self.is_raw(var) {
-            crate::core::FluxRep::IntRep
-        } else if binder.rep == crate::core::FluxRep::IntRep {
-            crate::core::FluxRep::TaggedRep
-        } else {
-            binder.rep
+        let rep = match (self.raw_kind(var), binder.rep.raw_kind()) {
+            (Some(kind), _) => kind.rep(),
+            (None, Some(kind)) => kind.uniform_rep(),
+            (None, None) => binder.rep,
         };
         if aether_fault_target().is_some_and(|(_, target)| target == name) {
             self.faulted_vars.insert(var);
@@ -1602,7 +1603,8 @@ impl<'a> FnLower<'a> {
         if let Some(name) =
             self.interner.and_then(|interner| interner.try_resolve(binder.name)).map(str::to_string)
         {
-            self.binder_names.insert(binder.id, (name, crate::core::FluxRep::IntRep));
+            let rep = self.raw_kind(var).map_or(binder.rep, RawKind::rep);
+            self.binder_names.insert(binder.id, (name, rep));
         }
     }
 
@@ -2593,9 +2595,9 @@ impl<'a> FnLower<'a> {
                 Some(owned_after),
             ),
             AetherExpr::Let { var, rhs, body, .. } => {
-                let raw = self.raw_ints_enabled && var.rep == crate::core::FluxRep::IntRep;
+                let raw = if self.raw_ints_enabled { var.rep.raw_kind() } else { None };
                 let rhs_var = self.lower_tail_aether(rhs, raw);
-                let rhs_var = if raw { self.as_raw(rhs_var) } else { self.as_uniform(rhs_var) };
+                let rhs_var = self.as_rep(rhs_var, raw);
                 if is_unbox_of_same_name(var, rhs) {
                     self.bind_unboxed(var, rhs_var);
                 } else {
@@ -2928,9 +2930,9 @@ impl<'a> FnLower<'a> {
             AetherExpr::Con { tag, fields, .. } => self.lower_con_from_aether(tag, fields),
             AetherExpr::Return { value, .. } => {
                 // @KI-256: a worker with a raw result returns raw words.
-                let val = if self.func.raw_result.is_some() {
-                    let val = self.lower_tail_aether(value, true);
-                    self.as_raw(val)
+                let val = if let Some(kind) = self.func.raw_result {
+                    let val = self.lower_tail_aether(value, Some(kind));
+                    self.as_raw(val, kind)
                 } else {
                     self.lower_expr_aether(value)
                 };
@@ -3206,8 +3208,8 @@ impl<'a> FnLower<'a> {
                 // @KI-256: in a raw worker's tail both bodies join raw words,
                 // so a self-call in a clone's unique body stays a tail call
                 // and isn't boxed and unboxed again on the way out.
-                if want {
-                    self.mark_raw(result);
+                if let Some(kind) = want {
+                    self.mark_raw(result, kind);
                 }
 
                 self.set_terminator(LirTerminator::Branch {
@@ -3244,8 +3246,14 @@ impl<'a> FnLower<'a> {
 
     fn lower_lit(&mut self, lit: &CoreLit) -> LirVar {
         let dst = self.fresh_var();
-        if let CoreLit::Int(n) = lit {
-            self.lit_ints.insert(dst, *n);
+        match lit {
+            CoreLit::Int(n) => {
+                self.lit_ints.insert(dst, *n);
+            }
+            CoreLit::Float(f) => {
+                self.lit_floats.insert(dst, *f);
+            }
+            _ => {}
         }
         let value = match lit {
             CoreLit::Int(n) => {
@@ -3272,31 +3280,57 @@ impl<'a> FnLower<'a> {
         dst
     }
 
-    // ── Raw Ints (KI-039) ────────────────────────────────────────────
+    // ── Raw words: Ints (KI-039) and Floats (proposal 0210) ──────────
 
     /// Whether `var` holds a raw word.
     fn is_raw(&self, var: LirVar) -> bool {
         self.func.raw_words.contains_key(&var)
     }
 
-    fn mark_raw(&mut self, var: LirVar) {
-        self.func.raw_words.insert(var, crate::core::RawKind::Int);
+    /// The raw word `var` holds, if it holds one.
+    fn raw_kind(&self, var: LirVar) -> Option<RawKind> {
+        self.func.raw_words.get(&var).copied()
     }
 
-    /// `var` as a raw word. A literal becomes a raw constant. Anything else
-    /// explicit_boxing has already unboxed; a uniform Int that reaches here
-    /// all the same is unboxed, which is right, if slower.
-    fn as_raw(&mut self, var: LirVar) -> LirVar {
+    fn mark_raw(&mut self, var: LirVar, kind: RawKind) {
+        self.func.raw_words.insert(var, kind);
+    }
+
+    /// Whether Floats are raw words here: where Ints are, once explicit
+    /// boxing keeps `FloatRep` binders raw. Until then a Float primop is a
+    /// runtime call on boxes.
+    fn raw_floats(&self) -> bool {
+        self.raw_ints_enabled && crate::core::FluxRep::FloatRep.raw_kind().is_some()
+    }
+
+    /// `var` as a raw word of `kind`. A literal becomes a raw constant.
+    /// Anything else explicit_boxing has already unboxed; a uniform word that
+    /// reaches here all the same is unboxed, which is right, if slower.
+    fn as_raw(&mut self, var: LirVar, kind: RawKind) -> LirVar {
         if self.is_raw(var) {
             return var;
         }
         let dst = self.fresh_var();
-        match self.lit_ints.get(&var) {
-            Some(&n) => self.emit(LirInstr::Const { dst, value: LirConst::Int(n) }),
-            None => self.emit(LirInstr::UnboxInt { dst, val: var, release: false }),
+        match kind {
+            RawKind::Int => match self.lit_ints.get(&var) {
+                Some(&n) => self.emit(LirInstr::Const { dst, value: LirConst::Int(n) }),
+                None => self.emit(LirInstr::UnboxInt { dst, val: var, release: false }),
+            },
+            RawKind::Float => match self.lit_floats.get(&var) {
+                Some(&f) => self.emit(LirInstr::Const { dst, value: LirConst::RawFloat(f) }),
+                None => self.emit(LirInstr::UnboxFloat { dst, val: var, release: false }),
+            },
         }
-        self.mark_raw(dst);
+        self.mark_raw(dst, kind);
         dst
+    }
+
+    /// `var` as a raw word of `kind`, or as a uniform word.
+    fn as_rep(&mut self, var: LirVar, kind: Option<RawKind>) -> LirVar {
+        match kind {
+            Some(kind) => self.as_raw(var, kind),
+            None => self.as_uniform(var),
+        }
     }
 
     /// The worker a call of `binder` with `nargs` arguments goes to, and its
@@ -3318,10 +3352,7 @@ impl<'a> FnLower<'a> {
         abi: &crate::aether::workers::WorkerAbi,
         args: Vec<LirVar>,
     ) -> Vec<LirVar> {
-        args.into_iter()
-            .zip(&abi.raw_params)
-            .map(|(var, &raw)| if raw.is_some() { self.as_raw(var) } else { self.as_uniform(var) })
-            .collect()
+        args.into_iter().zip(&abi.raw_params).map(|(var, &raw)| self.as_rep(var, raw)).collect()
     }
 
     fn emit_worker_call(
@@ -3347,25 +3378,28 @@ impl<'a> FnLower<'a> {
             held,
         });
         self.switch_to_block(cont_idx);
-        if abi.raw_result.is_some() {
-            self.mark_raw(result);
+        if let Some(kind) = abi.raw_result {
+            self.mark_raw(result, kind);
         }
         result
     }
 
     /// `var` as a uniform word: a raw one is boxed.
     fn as_uniform(&mut self, var: LirVar) -> LirVar {
-        if !self.is_raw(var) {
+        let Some(kind) = self.raw_kind(var) else {
             return var;
-        }
+        };
         let dst = self.fresh_var();
-        self.emit(LirInstr::BoxInt { dst, raw: var });
+        match kind {
+            RawKind::Int => self.emit(LirInstr::BoxInt { dst, raw: var }),
+            RawKind::Float => self.emit(LirInstr::BoxFloat { dst, raw: var }),
+        }
         dst
     }
 
     /// Lowers `expr` in a tail position: it gives a raw word if the
     /// expression it ends wanted one.
-    fn lower_tail_aether(&mut self, expr: &AetherExpr, want_raw: bool) -> LirVar {
+    fn lower_tail_aether(&mut self, expr: &AetherExpr, want_raw: Option<RawKind>) -> LirVar {
         self.want_raw = want_raw;
         self.lower_expr_aether(expr)
     }
@@ -3374,7 +3408,7 @@ impl<'a> FnLower<'a> {
     /// its parameter is raw.
     fn lower_arm_aether(&mut self, rhs: &AetherExpr, join: BlockId) -> LirVar {
         let want_raw =
-            self.func.blocks[join.0 as usize].params.first().is_some_and(|p| self.is_raw(*p));
+            self.func.blocks[join.0 as usize].params.first().and_then(|p| self.raw_kind(*p));
         self.lower_tail_aether(rhs, want_raw)
     }
 
@@ -4548,7 +4582,7 @@ impl<'a> FnLower<'a> {
     ) -> LirVar {
         match op {
             CorePrimOp::BoxInt if self.raw_ints_enabled => {
-                let raw = self.as_raw(arg_vars[0]);
+                let raw = self.as_raw(arg_vars[0], RawKind::Int);
                 let dst = self.fresh_var();
                 self.emit(LirInstr::BoxInt { dst, raw });
                 dst
@@ -4558,11 +4592,98 @@ impl<'a> FnLower<'a> {
                 let dst = self.fresh_var();
                 let release = op == CorePrimOp::UnboxIntMove;
                 self.emit(LirInstr::UnboxInt { dst, val, release });
-                self.mark_raw(dst);
+                self.mark_raw(dst, RawKind::Int);
+                dst
+            }
+            CorePrimOp::BoxFloat if self.raw_floats() => {
+                let raw = self.as_raw(arg_vars[0], RawKind::Float);
+                let dst = self.fresh_var();
+                self.emit(LirInstr::BoxFloat { dst, raw });
+                dst
+            }
+            CorePrimOp::UnboxFloat | CorePrimOp::UnboxFloatMove if self.raw_floats() => {
+                let val = self.as_uniform(arg_vars[0]);
+                let dst = self.fresh_var();
+                let release = op == CorePrimOp::UnboxFloatMove;
+                self.emit(LirInstr::UnboxFloat { dst, val, release });
+                self.mark_raw(dst, RawKind::Float);
+                dst
+            }
+            // Proposal 0210: Float arithmetic on raw words.
+            CorePrimOp::FAdd | CorePrimOp::FSub | CorePrimOp::FMul | CorePrimOp::FDiv
+                if self.raw_floats() =>
+            {
+                let op = match op {
+                    CorePrimOp::FAdd => LirFloatOp::Add,
+                    CorePrimOp::FSub => LirFloatOp::Sub,
+                    CorePrimOp::FMul => LirFloatOp::Mul,
+                    _ => LirFloatOp::Div,
+                };
+                let a = self.as_raw(arg_vars[0], RawKind::Float);
+                let b = self.as_raw(arg_vars[1], RawKind::Float);
+                let dst = self.fresh_var();
+                self.emit(LirInstr::FBin { dst, op, a, b });
+                self.mark_raw(dst, RawKind::Float);
+                dst
+            }
+            CorePrimOp::FCmpEq
+            | CorePrimOp::FCmpNe
+            | CorePrimOp::FCmpLt
+            | CorePrimOp::FCmpLe
+            | CorePrimOp::FCmpGt
+            | CorePrimOp::FCmpGe
+                if self.raw_floats() =>
+            {
+                let op = match op {
+                    CorePrimOp::FCmpEq => CmpOp::Eq,
+                    CorePrimOp::FCmpNe => CmpOp::Ne,
+                    CorePrimOp::FCmpLt => CmpOp::Slt,
+                    CorePrimOp::FCmpLe => CmpOp::Sle,
+                    CorePrimOp::FCmpGt => CmpOp::Sgt,
+                    _ => CmpOp::Sge,
+                };
+                let a = self.as_raw(arg_vars[0], RawKind::Float);
+                let b = self.as_raw(arg_vars[1], RawKind::Float);
+                let cmp = self.fresh_var();
+                self.emit(LirInstr::FCmp { dst: cmp, op, a, b });
+                let dst = self.fresh_var();
+                self.emit(LirInstr::TagBool { dst, raw: cmp });
+                dst
+            }
+            // Explicit boxing makes `FNeg` only of a raw Float.
+            CorePrimOp::FNeg => {
+                let a = self.as_raw(arg_vars[0], RawKind::Float);
+                let dst = self.fresh_var();
+                self.emit(LirInstr::FNeg { dst, a });
+                self.mark_raw(dst, RawKind::Float);
+                dst
+            }
+            CorePrimOp::FSqrt
+            | CorePrimOp::FSin
+            | CorePrimOp::FCos
+            | CorePrimOp::FExp
+            | CorePrimOp::FLog
+            | CorePrimOp::FFloor
+            | CorePrimOp::FCeil
+            | CorePrimOp::FRound
+            | CorePrimOp::FTan
+            | CorePrimOp::FAsin
+            | CorePrimOp::FAcos
+            | CorePrimOp::FAtan
+            | CorePrimOp::FSinh
+            | CorePrimOp::FCosh
+            | CorePrimOp::FTanh
+            | CorePrimOp::FTruncate
+                if self.raw_floats() =>
+            {
+                let a = self.as_raw(arg_vars[0], RawKind::Float);
+                let dst = self.fresh_var();
+                self.emit(LirInstr::FUnary { dst, op, a });
+                self.mark_raw(dst, RawKind::Float);
                 dst
             }
             // Where every Int is a tagged word, boxing and unboxing copy it.
-            // A Float box is a copy until LIR has raw Floats.
+            // A Float box is a copy where Floats are not raw words.
             CorePrimOp::BoxInt
             | CorePrimOp::UnboxInt
             | CorePrimOp::UnboxIntMove
@@ -4751,7 +4872,7 @@ impl<'a> FnLower<'a> {
         span: crate::diagnostics::position::Span,
     ) -> LirVar {
         let (a_raw, b_raw) = if self.raw_ints_enabled {
-            (self.as_raw(args[0]), self.as_raw(args[1]))
+            (self.as_raw(args[0], RawKind::Int), self.as_raw(args[1], RawKind::Int))
         } else {
             let a_raw = self.fresh_var();
             let b_raw = self.fresh_var();
@@ -4775,7 +4896,7 @@ impl<'a> FnLower<'a> {
         };
         self.emit(instr);
         if self.raw_ints_enabled {
-            self.mark_raw(result_raw);
+            self.mark_raw(result_raw, RawKind::Int);
             return result_raw;
         }
 
@@ -4788,7 +4909,7 @@ impl<'a> FnLower<'a> {
     /// them first where Ints are tagged), and tag the result as a Bool.
     fn lower_int_cmp(&mut self, cmp_op: CmpOp, args: &[LirVar]) -> LirVar {
         let (a_raw, b_raw) = if self.raw_ints_enabled {
-            (self.as_raw(args[0]), self.as_raw(args[1]))
+            (self.as_raw(args[0], RawKind::Int), self.as_raw(args[1], RawKind::Int))
         } else {
             let a_raw = self.fresh_var();
             let b_raw = self.fresh_var();
@@ -4861,7 +4982,7 @@ impl<'a> FnLower<'a> {
         &mut self,
         scrutinee: &AetherExpr,
         alts: &[AetherAlt],
-        want_raw: bool,
+        want_raw: Option<RawKind>,
     ) -> LirVar {
         let scrut = self.lower_expr_aether(scrutinee);
 
@@ -4874,8 +4995,8 @@ impl<'a> FnLower<'a> {
             let join_id = self.func.blocks[join_idx].id;
             let result_var = self.fresh_var();
             self.func.blocks[join_idx].params.push(result_var);
-            if want_raw {
-                self.mark_raw(result_var);
+            if let Some(kind) = want_raw {
+                self.mark_raw(result_var, kind);
             }
             self.lower_case_chain_aether(scrut, alts, join_id);
             self.switch_to_block(join_idx);
@@ -4886,8 +5007,8 @@ impl<'a> FnLower<'a> {
         let join_id = self.func.blocks[join_idx].id;
         let result_var = self.fresh_var();
         self.func.blocks[join_idx].params.push(result_var);
-        if want_raw {
-            self.mark_raw(result_var);
+        if let Some(kind) = want_raw {
+            self.mark_raw(result_var, kind);
         }
 
         let has_lit = alts.iter().any(|a| matches!(a.pat, CorePat::Lit(_)));
@@ -4926,7 +5047,7 @@ impl<'a> FnLower<'a> {
         &mut self,
         scrut: LirVar,
         alt: &AetherAlt,
-        want_raw: bool,
+        want_raw: Option<RawKind>,
     ) -> LirVar {
         self.bind_pattern(scrut, &alt.pat);
         if let Some(guard) = &alt.guard {
@@ -4981,7 +5102,7 @@ impl<'a> FnLower<'a> {
                     let want_raw = self.func.blocks[join_block.0 as usize]
                         .params
                         .first()
-                        .is_some_and(|p| self.is_raw(*p));
+                        .and_then(|p| self.raw_kind(*p));
                     let val = self.lower_single_alt_aether(scrut, alt, want_raw);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5401,17 +5522,27 @@ impl<'a> FnLower<'a> {
     }
 
     /// The raw `i1` of `scrut == lit`, for a literal other than a Bool. A raw
-    /// Int is compared as a word; anything else asks the runtime.
+    /// Int is compared as a word, and a raw Float as a double; anything else
+    /// asks the runtime.
     fn literal_test(&mut self, scrut: LirVar, lit: &CoreLit) -> LirVar {
-        if let CoreLit::Int(n) = lit
-            && self.is_raw(scrut)
-        {
-            let lit_raw = self.fresh_var();
-            self.emit(LirInstr::Const { dst: lit_raw, value: LirConst::Int(*n) });
-            self.mark_raw(lit_raw);
-            let raw = self.fresh_var();
-            self.emit(LirInstr::ICmp { dst: raw, op: CmpOp::Eq, a: scrut, b: lit_raw });
-            return raw;
+        match (lit, self.raw_kind(scrut)) {
+            (CoreLit::Int(n), Some(RawKind::Int)) => {
+                let lit_raw = self.fresh_var();
+                self.emit(LirInstr::Const { dst: lit_raw, value: LirConst::Int(*n) });
+                self.mark_raw(lit_raw, RawKind::Int);
+                let raw = self.fresh_var();
+                self.emit(LirInstr::ICmp { dst: raw, op: CmpOp::Eq, a: scrut, b: lit_raw });
+                return raw;
+            }
+            (CoreLit::Float(f), Some(RawKind::Float)) => {
+                let lit_raw = self.fresh_var();
+                self.emit(LirInstr::Const { dst: lit_raw, value: LirConst::RawFloat(*f) });
+                self.mark_raw(lit_raw, RawKind::Float);
+                let raw = self.fresh_var();
+                self.emit(LirInstr::FCmp { dst: raw, op: CmpOp::Eq, a: scrut, b: lit_raw });
+                return raw;
+            }
+            _ => {}
         }
         let lit_var = self.lower_lit(lit);
         let cmp = self.fresh_var();
@@ -5807,11 +5938,18 @@ fn lower_def(def: &CoreDef, ctx: LowerDefCtx<'_>) -> LirFunction {
 }
 
 /// Whether `rhs` unboxes a variable of `var`'s own name: explicit boxing's
-/// `let x = UnboxIntMove(x)`.
+/// `let x = UnboxIntMove(x)`, or its Float twin.
 fn is_unbox_of_same_name(var: &CoreBinder, rhs: &AetherExpr) -> bool {
     matches!(
         rhs,
-        AetherExpr::PrimOp { op: CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove, args, .. }
+        AetherExpr::PrimOp {
+            op: CorePrimOp::UnboxInt
+                | CorePrimOp::UnboxIntMove
+                | CorePrimOp::UnboxFloat
+                | CorePrimOp::UnboxFloatMove,
+            args,
+            ..
+        }
             if matches!(args.as_slice(), [AetherExpr::Var { var: source, .. }] if source.name == var.name)
     )
 }
@@ -5879,8 +6017,8 @@ fn lower_aether_def(
         AetherExpr::Lam { params, param_types, body, .. } => {
             for (index, param) in params.iter().enumerate() {
                 let pv = ctx.fresh_var();
-                if worker.is_some_and(|worker| worker.abi.raw_params[index].is_some()) {
-                    ctx.mark_raw(pv);
+                if let Some(kind) = worker.and_then(|worker| worker.abi.raw_params[index]) {
+                    ctx.mark_raw(pv, kind);
                 }
                 ctx.bind_param(param, pv);
                 ctx.func.params.push(pv);
@@ -5895,9 +6033,9 @@ fn lower_aether_def(
         other => other,
     };
 
-    let result = if ctx.func.raw_result.is_some() {
-        let result = ctx.lower_tail_aether(body, true);
-        ctx.as_raw(result)
+    let result = if let Some(kind) = ctx.func.raw_result {
+        let result = ctx.lower_tail_aether(body, Some(kind));
+        ctx.as_raw(result, kind)
     } else {
         ctx.lower_expr_aether(body)
     };
@@ -5952,15 +6090,28 @@ fn lower_worker_wrapper(
         unreachable!("a worker is a function");
     };
     let mut args = Vec::with_capacity(params.len());
-    for (param, &raw) in params.iter().zip(&worker.abi.raw_params) {
+    for (index, (param, &raw)) in params.iter().zip(&worker.abi.raw_params).enumerate() {
         let pv = ctx.fresh_var();
         ctx.func.params.push(pv);
-        if raw.is_some() {
-            // Its borrow mode is `Owned`, so the unbox consumes the word.
-            ctx.func.param_reps.push(crate::core::FluxRep::TaggedRep);
+        if let Some(kind) = raw {
+            ctx.func.param_reps.push(kind.uniform_rep());
             let dst = ctx.fresh_var();
-            ctx.emit(LirInstr::UnboxInt { dst, val: pv, release: true });
-            ctx.mark_raw(dst);
+            match kind {
+                // Its borrow mode is `Owned`, so the unbox consumes the word.
+                RawKind::Int => ctx.emit(LirInstr::UnboxInt { dst, val: pv, release: true }),
+                // A Float parameter keeps the mode inference gave it
+                // (proposal 0210): an owned box is let go after the read,
+                // and a borrowed one is the caller's.
+                RawKind::Float => {
+                    let owned = def
+                        .borrow_signature
+                        .as_ref()
+                        .and_then(|signature| signature.params.get(index))
+                        .is_none_or(|mode| *mode == crate::aether::borrow_infer::BorrowMode::Owned);
+                    ctx.emit(LirInstr::UnboxFloat { dst, val: pv, release: owned });
+                }
+            }
+            ctx.mark_raw(dst, kind);
             args.push(dst);
         } else {
             ctx.func.param_reps.push(param.rep);
@@ -5983,8 +6134,8 @@ fn lower_worker_wrapper(
         held: None,
     });
     ctx.switch_to_block(cont_idx);
-    if worker.abi.raw_result.is_some() {
-        ctx.mark_raw(result);
+    if let Some(kind) = worker.abi.raw_result {
+        ctx.mark_raw(result, kind);
     }
     let result = ctx.as_uniform(result);
     ctx.set_terminator(LirTerminator::Return(result));
@@ -6172,8 +6323,23 @@ fn display_instr(instr: &LirInstr) -> String {
             let how = if *release { "unbox_int_move" } else { "unbox_int" };
             format!("{dst} = {how}({val})")
         }
-        LirInstr::TagFloat { dst, raw } => format!("{dst} = tag_float({raw})"),
-        LirInstr::UntagFloat { dst, val } => format!("{dst} = untag_float({val})"),
+        LirInstr::BoxFloat { dst, raw } => format!("{dst} = box_float({raw})"),
+        LirInstr::UnboxFloat { dst, val, release } => {
+            let how = if *release { "unbox_float_move" } else { "unbox_float" };
+            format!("{dst} = {how}({val})")
+        }
+        LirInstr::FBin { dst, op, a, b } => {
+            let name = match op {
+                crate::lir::LirFloatOp::Add => "fadd",
+                crate::lir::LirFloatOp::Sub => "fsub",
+                crate::lir::LirFloatOp::Mul => "fmul",
+                crate::lir::LirFloatOp::Div => "fdiv",
+            };
+            format!("{dst} = {name}({a}, {b})")
+        }
+        LirInstr::FNeg { dst, a } => format!("{dst} = fneg({a})"),
+        LirInstr::FCmp { dst, op, a, b } => format!("{dst} = fcmp {op}({a}, {b})"),
+        LirInstr::FUnary { dst, op, a } => format!("{dst} = {op:?}({a})"),
         LirInstr::GetTag { dst, val } => format!("{dst} = get_tag({val})"),
         LirInstr::TagPtr { dst, ptr } => format!("{dst} = tag_ptr({ptr})"),
         LirInstr::UntagPtr { dst, val } => format!("{dst} = untag_ptr({val})"),

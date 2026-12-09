@@ -62,6 +62,8 @@ pub enum LirConst {
     BigInt(i64),
     /// IEEE 754 double (before boxing).
     Float(f64),
+    /// A raw Float: the word holds the double's bits (proposal 0210).
+    RawFloat(f64),
     /// Boolean value.
     Bool(bool),
     /// Interned string reference (index into string table).
@@ -83,6 +85,15 @@ pub enum CmpOp {
     Sle,
     Sgt,
     Sge,
+}
+
+/// A binary operation on raw Floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LirFloatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
 }
 
 // ── Instructions ─────────────────────────────────────────────────────────────
@@ -118,10 +129,6 @@ pub enum LirInstr {
     TagInt { dst: LirVar, raw: LirVar },
     /// Untag an integer to raw i64: an arithmetic shift right by 1.
     UntagInt { dst: LirVar, val: LirVar },
-    /// Box a raw f64 on the heap (`flux_box_float`).
-    TagFloat { dst: LirVar, raw: LirVar },
-    /// Read the raw f64 out of a boxed float.
-    UntagFloat { dst: LirVar, val: LirVar },
     /// Load the constructor tag (`i32` at offset 0) of an ADT value.
     GetTag { dst: LirVar, val: LirVar },
     /// Tag a raw heap pointer: a copy, since an aligned address is already
@@ -142,6 +149,12 @@ pub enum LirInstr {
     /// @KI-039: emitted like `UntagInt`, ignoring `release`, until native
     /// code boxes big Ints.
     UnboxInt { dst: LirVar, val: LirVar, release: bool },
+    /// A raw Float, the double's bits, as a uniform word: a fresh box
+    /// (proposal 0210).
+    BoxFloat { dst: LirVar, raw: LirVar },
+    /// The raw Float a boxed one holds. With `release`, the box is given
+    /// away here and let go after the read.
+    UnboxFloat { dst: LirVar, val: LirVar, release: bool },
 
     // ── Inline arithmetic (no C call overhead) ──────────────────────
     /// Integer addition on raw (untagged) i64 values.
@@ -166,6 +179,19 @@ pub enum LirInstr {
     IShr { dst: LirVar, a: LirVar, b: LirVar },
     /// Integer comparison on raw i64 values.  Result is 0 or 1.
     ICmp { dst: LirVar, op: CmpOp, a: LirVar, b: LirVar },
+
+    // ── Raw Float arithmetic (proposal 0210) ────────────────────────
+    // Each operand and result is a raw word holding a double's bits.
+    /// `+ - * /` on raw Floats.
+    FBin { dst: LirVar, op: LirFloatOp, a: LirVar, b: LirVar },
+    /// The negation of a raw Float: its sign flipped, so `-0.0` stays apart.
+    FNeg { dst: LirVar, a: LirVar },
+    /// An ordered comparison of raw Floats (`Ne` is unordered, true for a
+    /// NaN), as the VM's `f64` gives. Result is 0 or 1. The signed ops
+    /// stand for `<`, `<=`, `>` and `>=`.
+    FCmp { dst: LirVar, op: CmpOp, a: LirVar, b: LirVar },
+    /// A one-argument math primop on a raw Float: `FSqrt` to `FTruncate`.
+    FUnary { dst: LirVar, op: CorePrimOp, a: LirVar },
 
     // ── C runtime calls (CorePrimOp dispatch) ───────────────────────
     /// Call a C runtime function identified by `CorePrimOp`.
@@ -284,10 +310,11 @@ pub struct YieldCont {
     /// resume copies them again, because the rest of the frame releases
     /// them. A borrowed capture is only read, from the closure.
     pub moved: Vec<LirVar>,
-    /// The raw words among `captures`. The yield stores each as a box, and
-    /// the continuation unboxes it at its entry, since a closure holds
-    /// uniform words. The closure owns the box, so nothing counts the word.
-    pub boxed: Vec<LirVar>,
+    /// The raw words among `captures`, with their kinds. The yield stores
+    /// each as a box, and the continuation unboxes it at its entry, since a
+    /// closure holds uniform words. The closure owns the box, so nothing
+    /// counts the word.
+    pub boxed: Vec<(LirVar, crate::core::RawKind)>,
 }
 
 /// The terminator of a basic block — exactly one per block.

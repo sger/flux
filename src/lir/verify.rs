@@ -58,6 +58,9 @@ pub enum Rule {
     /// A raw Int worker (proposal 0209) is made into a closure, or a call's
     /// result or a tail call's does not have the rep its callee returns.
     Worker,
+    /// A raw Float reaches a place that takes another raw word, or another
+    /// raw word one that takes a raw Float (proposal 0210).
+    RawKind,
 }
 
 impl Rule {
@@ -75,6 +78,7 @@ impl Rule {
             Rule::UniformInRaw => "uniform word in a raw place",
             Rule::JoinReps => "join of raw and uniform words",
             Rule::Worker => "raw Int worker",
+            Rule::RawKind => "raw word of the wrong kind",
         }
     }
 }
@@ -568,11 +572,62 @@ fn check_counting(function: &LirFunction, report: &mut impl FnMut(Option<BlockId
     }
 }
 
-/// What a place needs of the word that reaches it.
+/// The raw Floats among `function`'s raw words: what `raw_words` declares a
+/// Float, what the Float instructions define, and every copy of either.
+pub(crate) fn float_words(function: &LirFunction) -> HashSet<LirVar> {
+    let mut floats: HashSet<LirVar> = function
+        .raw_words
+        .iter()
+        .filter(|(_, kind)| **kind == crate::core::RawKind::Float)
+        .map(|(var, _)| *var)
+        .collect();
+    for block in &function.blocks {
+        for instr in &block.instrs {
+            if let LirInstr::UnboxFloat { dst, .. }
+            | LirInstr::FBin { dst, .. }
+            | LirInstr::FNeg { dst, .. }
+            | LirInstr::FUnary { dst, .. }
+            | LirInstr::Const { dst, value: LirConst::RawFloat(_) } = instr
+            {
+                floats.insert(*dst);
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for block in &function.blocks {
+            for instr in &block.instrs {
+                if let LirInstr::Copy { dst, src } = instr
+                    && floats.contains(src)
+                    && floats.insert(*dst)
+                {
+                    changed = true;
+                }
+            }
+        }
+    }
+    floats
+}
+
+/// What a place needs of the word that reaches it: any raw word (an
+/// address, a condition), a raw Int, a raw Float, or a uniform word.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Rep {
     Raw,
+    Int,
+    Float,
     Uniform,
+}
+
+impl Rep {
+    fn of(kind: Option<crate::core::RawKind>) -> Rep {
+        match kind {
+            Some(crate::core::RawKind::Int) => Rep::Int,
+            Some(crate::core::RawKind::Float) => Rep::Float,
+            None => Rep::Uniform,
+        }
+    }
 }
 
 /// Every operand reaches a place that needs a raw word or one that needs a
@@ -584,6 +639,7 @@ fn check_reps(
     report: &mut impl FnMut(Option<BlockId>, Rule, String),
 ) {
     let raw = raw_words(function);
+    let floats = float_words(function);
     for block in &function.blocks {
         let at = Some(block.id);
         for instr in &block.instrs {
@@ -597,13 +653,13 @@ fn check_reps(
                 );
             }
             for (var, need, place) in instr_operand_reps(instr) {
-                check_rep(&raw, at, var, need, place, report);
+                check_rep(&raw, &floats, at, var, need, place, report);
             }
         }
         for (var, need, place) in terminator_operand_reps(program, function, &block.terminator) {
-            check_rep(&raw, at, var, need, place, report);
+            check_rep(&raw, &floats, at, var, need, place, report);
         }
-        check_result_reps(program, function, &raw, block, report);
+        check_result_reps(program, function, &raw, &floats, block, report);
     }
 }
 
@@ -615,16 +671,35 @@ fn check_result_reps(
     program: &LirProgram,
     function: &LirFunction,
     raw: &HashSet<LirVar>,
+    floats: &HashSet<LirVar>,
     block: &super::LirBlock,
     report: &mut impl FnMut(Option<BlockId>, Rule, String),
 ) {
-    let callee_raw = |kind: &CallKind| match *kind {
+    let callee_result = |kind: &CallKind| match *kind {
         CallKind::Direct { func_id } | CallKind::DirectClosure { func_id, .. } => {
-            program.func_by_id(func_id).is_some_and(|callee| callee.raw_result.is_some())
+            program.func_by_id(func_id).and_then(|callee| callee.raw_result)
         }
-        _ => false,
+        _ => None,
     };
+    let callee_raw = |kind: &CallKind| callee_result(kind).is_some();
     let at = Some(block.id);
+    if let LirTerminator::Call { dst, kind, .. } = &block.terminator
+        && raw.contains(dst)
+        && (callee_result(kind) == Some(crate::core::RawKind::Float)) != floats.contains(dst)
+    {
+        report(
+            at,
+            Rule::RawKind,
+            format!("the call's result v{} and its callee's disagree on a raw Float", dst.0),
+        );
+    }
+    if let LirTerminator::TailCall { kind, .. } = &block.terminator
+        && callee_raw(kind)
+        && function.raw_result.is_some()
+        && callee_result(kind) != function.raw_result
+    {
+        report(at, Rule::RawKind, "a tail call returns another kind of raw word".to_string());
+    }
     match &block.terminator {
         LirTerminator::Call { dst, kind, .. } if callee_raw(kind) != raw.contains(dst) => report(
             at,
@@ -655,6 +730,7 @@ fn check_result_reps(
 
 fn check_rep(
     raw: &HashSet<LirVar>,
+    floats: &HashSet<LirVar>,
     at: Option<BlockId>,
     var: LirVar,
     need: Rep,
@@ -665,8 +741,13 @@ fn check_rep(
         (Rep::Uniform, true) => {
             report(at, Rule::RawInUniform, format!("{place} v{} is raw", var.0))
         }
-        (Rep::Raw, false) => {
-            report(at, Rule::UniformInRaw, format!("{place} v{} is not raw", var.0))
+        (Rep::Uniform, false) => {}
+        (_, false) => report(at, Rule::UniformInRaw, format!("{place} v{} is not raw", var.0)),
+        (Rep::Float, true) if !floats.contains(&var) => {
+            report(at, Rule::RawKind, format!("{place} v{} is not a raw Float", var.0))
+        }
+        (Rep::Raw | Rep::Int, true) if floats.contains(&var) => {
+            report(at, Rule::RawKind, format!("{place} v{} is a raw Float", var.0))
         }
         _ => {}
     }
@@ -675,7 +756,7 @@ fn check_rep(
 /// What each operand of `instr` must be. Reference counting is
 /// `check_counting`'s, and a `Copy` is checked as a join.
 fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
-    use Rep::{Raw, Uniform};
+    use Rep::{Float, Int, Raw, Uniform};
     let all = |vars: &[LirVar], need: Rep, place: &'static str| {
         vars.iter().map(|var| (*var, need, place)).collect::<Vec<_>>()
     };
@@ -686,14 +767,15 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
         LirInstr::Store { ptr, val, .. } => {
             vec![(*ptr, Raw, "the address"), (*val, Uniform, "the stored value")]
         }
-        LirInstr::TagInt { raw, .. }
-        | LirInstr::TagFloat { raw, .. }
-        | LirInstr::TagBool { raw, .. } => vec![(*raw, Raw, "the word to tag")],
-        LirInstr::BoxInt { raw, .. } => vec![(*raw, Raw, "the Int to box")],
-        LirInstr::UnboxInt { val, .. } => vec![(*val, Uniform, "the word to unbox")],
+        LirInstr::TagInt { raw, .. } => vec![(*raw, Int, "the word to tag")],
+        LirInstr::TagBool { raw, .. } => vec![(*raw, Raw, "the word to tag")],
+        LirInstr::BoxInt { raw, .. } => vec![(*raw, Int, "the Int to box")],
+        LirInstr::BoxFloat { raw, .. } => vec![(*raw, Float, "the Float to box")],
+        LirInstr::UnboxInt { val, .. } | LirInstr::UnboxFloat { val, .. } => {
+            vec![(*val, Uniform, "the word to unbox")]
+        }
         LirInstr::TagPtr { ptr, .. } => vec![(*ptr, Raw, "the pointer to tag")],
         LirInstr::UntagInt { val, .. }
-        | LirInstr::UntagFloat { val, .. }
         | LirInstr::UntagBool { val, .. }
         | LirInstr::UntagPtr { val, .. }
         | LirInstr::GetTag { val, .. } => vec![(*val, Uniform, "the word to untag")],
@@ -707,7 +789,13 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
         | LirInstr::IXor { a, b, .. }
         | LirInstr::IShl { a, b, .. }
         | LirInstr::IShr { a, b, .. }
-        | LirInstr::ICmp { a, b, .. } => vec![(*a, Raw, "the operand"), (*b, Raw, "the operand")],
+        | LirInstr::ICmp { a, b, .. } => vec![(*a, Int, "the operand"), (*b, Int, "the operand")],
+        LirInstr::FBin { a, b, .. } | LirInstr::FCmp { a, b, .. } => {
+            vec![(*a, Float, "the operand"), (*b, Float, "the operand")]
+        }
+        LirInstr::FNeg { a, .. } | LirInstr::FUnary { a, .. } => {
+            vec![(*a, Float, "the operand")]
+        }
         LirInstr::PrimCall { args, .. } => all(args, Uniform, "the primop argument"),
         LirInstr::MakeClosure { captures, .. } => all(captures, Uniform, "the capture"),
         LirInstr::MakeArray { elements, .. }
@@ -748,10 +836,10 @@ fn terminator_operand_reps(
         };
         let mut reps = vec![(*func, Uniform, "the callee")];
         for (index, arg) in args.iter().enumerate() {
-            let raw = callee
-                .and_then(|callee| callee.params.get(index))
-                .is_some_and(|param| callee.is_some_and(|c| c.raw_words.contains_key(param)));
-            reps.push((*arg, if raw { Raw } else { Uniform }, "the argument"));
+            let kind = callee.and_then(|callee| {
+                callee.params.get(index).and_then(|param| callee.raw_words.get(param)).copied()
+            });
+            reps.push((*arg, Rep::of(kind), "the argument"));
         }
         if let CallKind::DirectClosure { captures, .. } = kind {
             reps.extend(captures.iter().map(|var| (*var, Uniform, "the capture")));
@@ -761,8 +849,7 @@ fn terminator_operand_reps(
     match terminator {
         // @KI-256: a worker whose result is raw returns raw words.
         LirTerminator::Return(var) => {
-            let need = if function.raw_result.is_some() { Raw } else { Uniform };
-            vec![(*var, need, "the returned value")]
+            vec![(*var, Rep::of(function.raw_result), "the returned value")]
         }
         LirTerminator::Branch { cond, .. } => vec![(*cond, Raw, "the condition")],
         LirTerminator::MatchCtor { scrutinee, .. } => {
@@ -773,7 +860,11 @@ fn terminator_operand_reps(
             let mut reps = call(func, args, kind);
             if let Some(cont) = yield_cont {
                 reps.extend(cont.captures.iter().map(|var| {
-                    let rep = if cont.boxed.contains(var) { Raw } else { Uniform };
+                    let rep = match cont.boxed.iter().find(|(boxed, _)| boxed == var) {
+                        Some((_, crate::core::RawKind::Float)) => Rep::Float,
+                        Some(_) => Raw,
+                        None => Uniform,
+                    };
                     (*var, rep, "the yield capture")
                 }));
             }
@@ -794,7 +885,11 @@ fn raw_result(instr: &LirInstr) -> Option<LirVar> {
         LirInstr::Alloc { dst, .. }
         | LirInstr::UntagInt { dst, .. }
         | LirInstr::UnboxInt { dst, .. }
-        | LirInstr::UntagFloat { dst, .. }
+        | LirInstr::UnboxFloat { dst, .. }
+        | LirInstr::FBin { dst, .. }
+        | LirInstr::FNeg { dst, .. }
+        | LirInstr::FCmp { dst, .. }
+        | LirInstr::FUnary { dst, .. }
         | LirInstr::UntagBool { dst, .. }
         | LirInstr::UntagPtr { dst, .. }
         | LirInstr::GetTag { dst, .. }
@@ -811,7 +906,7 @@ fn raw_result(instr: &LirInstr) -> Option<LirVar> {
         | LirInstr::ICmp { dst, .. }
         | LirInstr::IsUnique { dst, .. }
         | LirInstr::DropReuse { dst, .. }
-        | LirInstr::Const { dst, value: LirConst::Int(_) } => Some(*dst),
+        | LirInstr::Const { dst, value: LirConst::Int(_) | LirConst::RawFloat(_) } => Some(*dst),
         _ => None,
     }
 }
@@ -1185,13 +1280,19 @@ mod tests {
     }
 
     /// A yield stores a capture it boxes as a box: the frame's word is raw,
-    /// and a uniform one listed there is a mistake.
+    /// and a uniform one listed there is a mistake. A raw Float is boxed as a
+    /// Float (proposal 0210).
     #[test]
     fn a_yield_boxes_the_raw_captures_it_lists() {
+        use crate::core::RawKind::{Float, Int};
+        let unbox_float = || LirInstr::UnboxFloat { dst: v(1), val: v(0), release: false };
         for (word, boxed, expected) in [
-            (untag(), vec![v(1)], Vec::new()),
+            (untag(), vec![(v(1), Int)], Vec::new()),
             (untag(), Vec::new(), vec![Rule::RawInUniform]),
-            (LirInstr::Copy { dst: v(1), src: v(0) }, vec![v(1)], vec![Rule::UniformInRaw]),
+            (LirInstr::Copy { dst: v(1), src: v(0) }, vec![(v(1), Int)], vec![Rule::UniformInRaw]),
+            (unbox_float(), vec![(v(1), Float)], Vec::new()),
+            (unbox_float(), vec![(v(1), Int)], vec![Rule::RawKind]),
+            (untag(), vec![(v(1), Float)], vec![Rule::RawKind]),
         ] {
             let g = function(
                 2,
@@ -1310,6 +1411,50 @@ mod tests {
         let program =
             single(vec![LirInstr::BoxInt { dst: v(2), raw: v(0) }], LirTerminator::Return(v(2)));
         assert_eq!(rules(&program), vec![Rule::UniformInRaw]);
+    }
+
+    /// A raw Float is unboxed, worked on and boxed again; a comparison gives a
+    /// raw word a branch takes.
+    #[test]
+    fn float_instructions_take_and_give_raw_floats() {
+        let instrs = vec![
+            LirInstr::UnboxFloat { dst: v(2), val: v(0), release: false },
+            LirInstr::Const { dst: v(3), value: LirConst::RawFloat(0.5) },
+            LirInstr::FBin { dst: v(4), op: crate::lir::LirFloatOp::Mul, a: v(2), b: v(3) },
+            LirInstr::FNeg { dst: v(5), a: v(4) },
+            LirInstr::FUnary { dst: v(6), op: CorePrimOp::FSqrt, a: v(5) },
+            LirInstr::FCmp { dst: v(7), op: crate::lir::CmpOp::Slt, a: v(6), b: v(2) },
+            LirInstr::BoxFloat { dst: v(8), raw: v(6) },
+        ];
+        let program = single(
+            instrs,
+            LirTerminator::Branch { cond: v(7), then_block: BlockId(0), else_block: BlockId(0) },
+        );
+        assert_eq!(rules(&program), Vec::<Rule>::new());
+    }
+
+    /// An Int instruction never takes a raw Float, nor a Float one a raw Int.
+    #[test]
+    fn a_raw_word_of_the_wrong_kind_is_reported() {
+        let ret = || LirTerminator::Return(v(0));
+        let float = LirInstr::UnboxFloat { dst: v(1), val: v(0), release: false };
+        let cases: Vec<(&str, LirInstr, LirInstr)> = vec![
+            ("Int arithmetic", float.clone(), LirInstr::IAdd { dst: v(2), a: v(1), b: v(1) }),
+            ("an Int box", float.clone(), LirInstr::BoxInt { dst: v(2), raw: v(1) }),
+            ("a tag", float, LirInstr::TagInt { dst: v(2), raw: v(1) }),
+            (
+                "Float arithmetic",
+                untag(),
+                LirInstr::FBin { dst: v(2), op: crate::lir::LirFloatOp::Add, a: v(1), b: v(1) },
+            ),
+            ("a Float box", untag(), LirInstr::BoxFloat { dst: v(2), raw: v(1) }),
+            ("a negation", untag(), LirInstr::FNeg { dst: v(2), a: v(1) }),
+        ];
+        for (what, def, use_) in cases {
+            let mut found = rules(&single(vec![def, use_], ret()));
+            found.dedup();
+            assert_eq!(found, vec![Rule::RawKind], "{what}");
+        }
     }
 
     /// `LirConst::Int` is a raw word: arithmetic takes it, a return does not.

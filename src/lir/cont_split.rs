@@ -243,7 +243,13 @@ fn collect_call_sites(
 
 /// A synthesized continuation: `(function, live_capture_vars, moved, boxed,
 /// blocks)`.
-type Synthesized = (LirFunction, Vec<LirVar>, Vec<LirVar>, Vec<LirVar>, HashMap<BlockId, BlockId>);
+type Synthesized = (
+    LirFunction,
+    Vec<LirVar>,
+    Vec<LirVar>,
+    Vec<(LirVar, crate::core::RawKind)>,
+    HashMap<BlockId, BlockId>,
+);
 
 /// Synthesize a continuation LirFunction for one call site. Returns
 /// `(function, live_capture_vars, moved, boxed, blocks)`, where `moved` are
@@ -297,24 +303,49 @@ fn synthesize_continuation(
     // A closure holds uniform words, so a raw word reaches it boxed, under a
     // capture of its own. The entry unboxes it into the word the copied
     // blocks read; the closure keeps the box, so every resume reads it.
+    // A raw Float (proposal 0210) is boxed as a Float; every other raw word,
+    // a condition or a tag as well as an Int, as an Int.
     let raw = crate::lir::verify::raw_words(parent);
-    let boxed: Vec<LirVar> = capture_vars.iter().copied().filter(|v| raw.contains(v)).collect();
+    let floats = crate::lir::verify::float_words(parent);
+    let boxed: Vec<(LirVar, crate::core::RawKind)> = capture_vars
+        .iter()
+        .copied()
+        .filter(|v| raw.contains(v))
+        .map(|v| {
+            let kind = if floats.contains(&v) {
+                crate::core::RawKind::Float
+            } else {
+                crate::core::RawKind::Int
+            };
+            (v, kind)
+        })
+        .collect();
     let mut next_var = parent.next_var;
     let mut unboxes = Vec::new();
     let closure_vars: Vec<LirVar> = capture_vars
         .iter()
         .map(|&var| {
-            if !boxed.contains(&var) {
+            let Some(&(_, kind)) = boxed.iter().find(|(boxed, _)| *boxed == var) else {
                 return var;
-            }
+            };
             let slot = LirVar(next_var);
             next_var += 1;
-            unboxes.push(LirInstr::UnboxInt { dst: var, val: slot, release: false });
+            unboxes.push(match kind {
+                crate::core::RawKind::Int => {
+                    LirInstr::UnboxInt { dst: var, val: slot, release: false }
+                }
+                crate::core::RawKind::Float => {
+                    LirInstr::UnboxFloat { dst: var, val: slot, release: false }
+                }
+            });
             slot
         })
         .collect();
-    let counted: Vec<LirVar> =
-        capture_vars.iter().copied().filter(|v| !boxed.contains(v)).collect();
+    let counted: Vec<LirVar> = capture_vars
+        .iter()
+        .copied()
+        .filter(|v| !boxed.iter().any(|(boxed, _)| boxed == v))
+        .collect();
 
     // The native emitter relies on the invariant `blocks[i].id == BlockId(i)`
     // — its per-function reachability walk indexes `blocks` by `BlockId.0`.
@@ -782,7 +813,7 @@ mod tests {
             held: None,
         };
         let (synth, _, _, boxed, _) = synthesize_continuation(&program, 0, &site, &live).unwrap();
-        assert_eq!(boxed, vec![v_arg]);
+        assert_eq!(boxed, vec![(v_arg, RawKind::Int)]);
         assert_eq!(synth.capture_vars, vec![v_func, LirVar(5)]);
         let int = |v| (v, RawKind::Int);
         assert_eq!(synth.raw_words, [int(v_arg), int(v_raw)].into_iter().collect());
