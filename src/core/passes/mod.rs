@@ -28,7 +28,7 @@ mod tail_resumptive;
 pub(crate) use helpers::is_primop_pure;
 
 pub use algebraic::algebraic_simplify;
-pub use anf::{anf_normalize, primop_result_rep, scalar_result_reps};
+pub use anf::{anf_normalize, def_result_rep, primop_result_rep, scalar_result_reps};
 pub use beta::beta_reduce;
 pub use canonicalize::call_and_case_canonicalize;
 pub use case_of_case::case_of_case;

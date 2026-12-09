@@ -20,7 +20,9 @@
 use std::collections::HashMap;
 
 use crate::{
-    core::{CoreBinder, CoreBinderId, CoreExpr, CorePrimOp, CoreProgram, CoreType, FluxRep},
+    core::{
+        CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, CoreProgram, CoreType, FluxRep,
+    },
     diagnostics::position::Span,
 };
 
@@ -39,20 +41,24 @@ pub fn scalar_result_reps(program: &CoreProgram) -> HashMap<CoreBinderId, (usize
     program
         .defs
         .iter()
-        .filter_map(|def| {
-            let (arity, ret) = match &def.expr {
-                CoreExpr::Lam { params, result_ty: Some(ret), .. } => (params.len(), ret),
-                CoreExpr::Lam { params, .. } => {
-                    (params.len(), returned_type(def.result_ty.as_ref()?)?)
-                }
-                _ => return None,
-            };
-            match FluxRep::from_core_type(ret) {
-                rep @ (FluxRep::IntRep | FluxRep::BoolRep) => Some((def.binder.id, (arity, rep))),
-                _ => None,
+        .filter_map(|def| match def_result_rep(def)? {
+            (arity, rep @ (FluxRep::IntRep | FluxRep::BoolRep)) => {
+                Some((def.binder.id, (arity, rep)))
             }
+            _ => None,
         })
         .collect()
+}
+
+/// How many arguments a full call of the function `def` takes, and the
+/// representation its HM result type has.
+pub fn def_result_rep(def: &CoreDef) -> Option<(usize, FluxRep)> {
+    let (arity, ret) = match &def.expr {
+        CoreExpr::Lam { params, result_ty: Some(ret), .. } => (params.len(), ret),
+        CoreExpr::Lam { params, .. } => (params.len(), returned_type(def.result_ty.as_ref()?)?),
+        _ => return None,
+    };
+    Some((arity, FluxRep::from_core_type(ret)))
 }
 
 fn returned_type(ty: &CoreType) -> Option<&CoreType> {

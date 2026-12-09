@@ -1106,6 +1106,21 @@ fn lower_with_clone_names(
         }
         _ => Vec::new(),
     };
+    // A raw result boxed into a uniform temporary would be unboxed again
+    // and the box never released: a Float's is a heap cell. A clone gives
+    // what its original gives.
+    for (binder, abi) in &worker_map {
+        if let Some(kind) = abi.raw_result {
+            borrow_registry.raw_results.insert(*binder, (abi.raw_params.len(), kind.rep()));
+        }
+    }
+    for clone in &clones {
+        if let Some(&result) =
+            clone.owned_clone_of.and_then(|of| borrow_registry.raw_results.get(&of))
+        {
+            borrow_registry.raw_results.insert(clone.binder.id, result);
+        }
+    }
     if let Some((pass, errors)) = take_pass_failure() {
         return Err(crate::core::passes::aether_contract_error_common(
             "a consuming clone",

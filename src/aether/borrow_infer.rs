@@ -81,6 +81,9 @@ pub struct BorrowRegistry {
     /// natively (`CorePrimOp::for_unbound_call`), so Aether knows what such
     /// a call returns.
     pub library_primops: HashMap<Identifier, crate::core::CorePrimOp>,
+    /// Each worker that gives a raw result (proposals 0209, 0210), with its
+    /// arity, so a temporary that names a full call's result is raw too.
+    pub raw_results: HashMap<CoreBinderId, (usize, crate::core::FluxRep)>,
 }
 
 /// A consuming copy of a function, and the parameters it owns that the original
@@ -99,6 +102,7 @@ impl Default for BorrowRegistry {
             by_member_access: HashMap::new(),
             owned_clones: HashMap::new(),
             library_primops: HashMap::new(),
+            raw_results: HashMap::new(),
             unknown_callee_signature: BorrowSignature::new(Vec::new(), BorrowProvenance::Unknown),
         }
     }
