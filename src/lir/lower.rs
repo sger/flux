@@ -554,6 +554,10 @@ fn collect_ctor_tags_inner(
 }
 
 /// Collect the field names of each constructor the program declares.
+/// Whether cells store raw Float fields (proposal 0210 S2): not until
+/// explicit boxing hands constructors raw Floats.
+const RAW_FLOAT_FIELDS: bool = false;
+
 /// Keys a table of raw Float fields by name, as `collect_constructor_tags`
 /// keys tags. A constructor with no raw field is left out.
 fn constructor_raw_by_name(
@@ -684,10 +688,6 @@ pub fn lower_program_with_interner_and_externs(
     // Then number any constructor the program declares that the compiler-wide
     // map did not cover.
     collect_constructor_tags(&program.top_level_items, &mut lir.constructor_tags, interner);
-    if let Some(interner) = interner {
-        let table = crate::core::raw_float_fields_of_items(&program.top_level_items, interner);
-        lir.constructor_raw = constructor_raw_by_name(&table, Some(interner));
-    }
 
     // Find the main def — it could be at any position in defs[].
     let main_idx = if emit_main {
@@ -854,7 +854,9 @@ fn lower_aether_program_inner(
         }
     }
     collect_constructor_tags(&core.top_level_items, &mut lir.constructor_tags, interner);
-    lir.constructor_raw = constructor_raw_by_name(&program.constructor_raw, interner);
+    if RAW_FLOAT_FIELDS {
+        lir.constructor_raw = constructor_raw_by_name(&program.constructor_raw, interner);
+    }
     if let Some(interner) = interner {
         collect_constructor_fields(&core.top_level_items, &mut lir.constructor_fields, interner);
     }
@@ -1822,7 +1824,7 @@ impl<'a> FnLower<'a> {
                             ctor_tag,
                             ctor_name: Some(name),
                             fields: Vec::new(),
-                            field_reps: Vec::new(),
+                            raw: 0,
                         });
                         dst
                     } else if let Some(binders) = self.name_binder_map.get(&var.name) {
@@ -3133,6 +3135,9 @@ impl<'a> FnLower<'a> {
                     }
                 };
 
+                let raw = self.tag_raw(tag);
+                let field_vars = self.ctor_field_words(raw, field_vars);
+
                 let token_var = if let Some(b) = token.binder {
                     self.lookup(b)
                 } else {
@@ -3152,6 +3157,7 @@ impl<'a> FnLower<'a> {
                         &field_vars,
                         *field_mask,
                         false,
+                        raw,
                     );
                 }
 
@@ -3183,6 +3189,7 @@ impl<'a> FnLower<'a> {
                     &field_vars,
                     *field_mask,
                     !in_unique_path,
+                    raw,
                 );
                 self.emit_copy_to_join_param(reuse_tagged, join_id);
                 self.set_terminator(LirTerminator::Jump(join_id));
@@ -3199,7 +3206,7 @@ impl<'a> FnLower<'a> {
                     ctor_tag,
                     ctor_name,
                     fields: field_vars.clone(),
-                    field_reps: Vec::new(),
+                    raw,
                 });
                 self.emit_copy_to_join_param(fresh_val, join_id);
                 self.set_terminator(LirTerminator::Jump(join_id));
@@ -3692,13 +3699,15 @@ impl<'a> FnLower<'a> {
             && let Some(&ctor_tag) = self.program.constructor_tags.get(name.as_str())
         {
             let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr(a)).collect();
+            let raw = self.ctor_raw(name);
+            let arg_vars = self.ctor_field_words(raw, arg_vars);
             let dst = self.fresh_var();
             self.emit(LirInstr::MakeCtor {
                 dst,
                 ctor_tag,
                 ctor_name: Some(name.clone()),
                 fields: arg_vars,
-                field_reps: Vec::new(),
+                raw,
             });
             return dst;
         }
@@ -3903,13 +3912,15 @@ impl<'a> FnLower<'a> {
             && let Some(&ctor_tag) = self.program.constructor_tags.get(name.as_str())
         {
             let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr_aether(a)).collect();
+            let raw = self.ctor_raw(name);
+            let arg_vars = self.ctor_field_words(raw, arg_vars);
             let dst = self.fresh_var();
             self.emit(LirInstr::MakeCtor {
                 dst,
                 ctor_tag,
                 ctor_name: Some(name.clone()),
                 fields: arg_vars,
-                field_reps: Vec::new(),
+                raw,
             });
             return dst;
         }
@@ -5061,7 +5072,7 @@ impl<'a> FnLower<'a> {
 
     /// Lower a single case alternative (bind pattern vars, evaluate body).
     fn lower_single_alt(&mut self, scrut: LirVar, alt: &CoreAlt) -> LirVar {
-        self.bind_pattern(scrut, &alt.pat);
+        self.bind_pattern(scrut, &alt.pat, true);
         if let Some(guard) = &alt.guard {
             // Guards: evaluate guard, if false fall through.
             // For now, just evaluate guard and ignore it (Phase 3 simplification).
@@ -5076,7 +5087,7 @@ impl<'a> FnLower<'a> {
         alt: &AetherAlt,
         want_raw: Option<RawKind>,
     ) -> LirVar {
-        self.bind_pattern(scrut, &alt.pat);
+        self.bind_pattern(scrut, &alt.pat, false);
         if let Some(guard) = &alt.guard {
             let _guard_val = self.lower_expr_aether(guard);
         }
@@ -5111,7 +5122,7 @@ impl<'a> FnLower<'a> {
                     });
 
                     self.switch_to_block(then_idx);
-                    self.bind_pattern(scrut, &alt.pat);
+                    self.bind_pattern(scrut, &alt.pat, false);
                     let val = self.lower_arm_aether(&alt.rhs, join_block);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5119,7 +5130,7 @@ impl<'a> FnLower<'a> {
                     self.switch_to_block(else_idx);
                 }
                 CorePat::Wildcard | CorePat::Var(_) => {
-                    self.bind_pattern(scrut, &alt.pat);
+                    self.bind_pattern(scrut, &alt.pat, false);
                     let val = self.lower_arm_aether(&alt.rhs, join_block);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5175,7 +5186,7 @@ impl<'a> FnLower<'a> {
 
                     // Then: evaluate body, jump to join.
                     self.switch_to_block(then_idx);
-                    self.bind_pattern(scrut, &alt.pat);
+                    self.bind_pattern(scrut, &alt.pat, true);
                     let val = self.lower_expr(&alt.rhs);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5184,7 +5195,7 @@ impl<'a> FnLower<'a> {
                     self.switch_to_block(else_idx);
                 }
                 CorePat::Wildcard | CorePat::Var(_) => {
-                    self.bind_pattern(scrut, &alt.pat);
+                    self.bind_pattern(scrut, &alt.pat, true);
                     let val = self.lower_expr(&alt.rhs);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5244,6 +5255,7 @@ impl<'a> FnLower<'a> {
 
             // Create field binder LirVars for this arm.
             let field_binders: Vec<LirVar> = field_pats.iter().map(|_| self.fresh_var()).collect();
+            self.mark_raw_binders(&ctor_tag, &field_binders);
 
             arms.push(CtorArm {
                 tag: ctor_tag,
@@ -5292,10 +5304,12 @@ impl<'a> FnLower<'a> {
                 CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
                     // Bind field binders from the MatchCtor arm.
                     if arm_idx < arms.len() {
-                        let arm = &arms[arm_idx];
+                        let binders = arms[arm_idx].field_binders.clone();
                         for (j, field_pat) in fields.iter().enumerate() {
-                            if j < arm.field_binders.len() {
-                                self.bind_pattern(arm.field_binders[j], field_pat);
+                            if let Some(&binder) = binders.get(j) {
+                                // A raw Float field reaches Core code as a box.
+                                let binder = self.as_uniform(binder);
+                                self.bind_pattern(binder, field_pat, true);
                             }
                         }
                     }
@@ -5356,6 +5370,7 @@ impl<'a> FnLower<'a> {
             };
 
             let field_binders: Vec<LirVar> = field_pats.iter().map(|_| self.fresh_var()).collect();
+            self.mark_raw_binders(&ctor_tag, &field_binders);
 
             arms.push(CtorArm {
                 tag: ctor_tag,
@@ -5399,10 +5414,11 @@ impl<'a> FnLower<'a> {
                         let mut tested = Vec::new();
                         for (j, field_pat) in fields.iter().enumerate() {
                             if j < arm.field_binders.len() {
-                                if is_tested_without_binding(field_pat) {
-                                    tested.push(arm.field_binders[j]);
+                                let binder = arm.field_binders[j];
+                                if is_tested_without_binding(field_pat) && !self.is_raw(binder) {
+                                    tested.push(binder);
                                 }
-                                self.bind_pattern(arm.field_binders[j], field_pat);
+                                self.bind_pattern(binder, field_pat, false);
                             }
                         }
                         self.note_tested_fields(scrut, tested);
@@ -5427,7 +5443,7 @@ impl<'a> FnLower<'a> {
             self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
 
             self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat);
+            self.bind_pattern(scrut, &alt.pat, true);
             self.lower_alt_success_with_guard(alt, join_block, fail_id);
 
             self.switch_to_block(fail_id.0 as usize);
@@ -5451,7 +5467,7 @@ impl<'a> FnLower<'a> {
             self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
 
             self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat);
+            self.bind_pattern(scrut, &alt.pat, false);
             self.lower_alt_success_with_guard_aether(alt, join_block, fail_id);
 
             self.switch_to_block(fail_id.0 as usize);
@@ -5470,7 +5486,7 @@ impl<'a> FnLower<'a> {
             self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
 
             self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat);
+            self.bind_pattern(scrut, &alt.pat, true);
             self.lower_alt_success_with_guard(alt, join_block, fail_id);
 
             self.switch_to_block(fail_idx);
@@ -5489,7 +5505,7 @@ impl<'a> FnLower<'a> {
             self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
 
             self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat);
+            self.bind_pattern(scrut, &alt.pat, false);
             self.lower_alt_success_with_guard_aether(alt, join_block, fail_id);
 
             self.switch_to_block(fail_idx);
@@ -5632,6 +5648,7 @@ impl<'a> FnLower<'a> {
                     CoreTag::Cons => CtorTag::Cons,
                     CoreTag::Named(name) => CtorTag::Named(self.resolve_name(*name)),
                 };
+                self.mark_raw_binders(&ctor_tag, &field_binders);
                 self.set_terminator(LirTerminator::MatchCtor {
                     scrutinee: scrut,
                     arms: vec![CtorArm {
@@ -5690,10 +5707,11 @@ impl<'a> FnLower<'a> {
         }
     }
 
-    /// Bind pattern variables to LIR vars by extracting fields from scrutinee.
     /// Writes a constructor over the unique `cell`, the fields `field_mask`
     /// leaves out kept as they are, releasing the old fields first if
-    /// `release_old`.
+    /// `release_old`. The cell held the same constructor, as Aether reuses
+    /// a cell for no other, so its header already scans what this one's
+    /// would and its last `raw` fields are raw Floats, which own nothing.
     fn write_over_cell(
         &mut self,
         cell: LirVar,
@@ -5701,11 +5719,15 @@ impl<'a> FnLower<'a> {
         field_vars: &[LirVar],
         field_mask: Option<u64>,
         release_old: bool,
+        raw: u8,
     ) -> LirVar {
         let ptr = self.fresh_var();
         self.emit(LirInstr::UntagPtr { dst: ptr, val: cell });
         if release_old {
             for i in 0..field_vars.len() {
+                if is_raw_field(raw, field_vars.len(), i) {
+                    continue;
+                }
                 let old = self.fresh_var();
                 self.emit(LirInstr::Load {
                     dst: old,
@@ -5716,7 +5738,7 @@ impl<'a> FnLower<'a> {
             }
         }
         self.emit(LirInstr::StoreI32 { ptr, offset: 0, value: ctor_tag });
-        self.emit(LirInstr::StoreI32 { ptr, offset: 4, value: field_vars.len() as i32 });
+        self.emit(LirInstr::StoreI32 { ptr, offset: 4, value: count_word(field_vars.len(), raw) });
         for (i, fv) in field_vars.iter().enumerate() {
             if let Some(mask) = field_mask
                 && mask & (1 << i) == 0
@@ -5741,7 +5763,11 @@ impl<'a> FnLower<'a> {
         }
     }
 
-    fn bind_pattern(&mut self, scrut: LirVar, pat: &CorePat) {
+    /// Binds the variables of `pat` to the parts of `scrut`. A raw Float
+    /// field binds a raw word, but under `boxed_core`, a Core expression
+    /// no boxing pass has seen, which reads every value as a uniform one,
+    /// it binds a box.
+    fn bind_pattern(&mut self, scrut: LirVar, pat: &CorePat, boxed_core: bool) {
         match pat {
             CorePat::Wildcard => {}
             CorePat::Var(binder) => {
@@ -5749,22 +5775,28 @@ impl<'a> FnLower<'a> {
             }
             CorePat::Lit(_) => {}
             CorePat::EmptyList => {}
-            CorePat::Con { tag: _, fields, .. } => {
+            CorePat::Con { tag, fields, .. } => {
                 if fields.is_empty() {
                     return;
                 }
+                let raw = self.tag_raw(tag);
                 // Untag the pointer to access heap fields.
                 let ptr = self.fresh_var();
                 self.emit(LirInstr::UntagPtr { dst: ptr, val: scrut });
                 let mut tested = Vec::new();
                 for (i, field_pat) in fields.iter().enumerate() {
-                    let field_val = self.fresh_var();
+                    let mut field_val = self.fresh_var();
                     let offset = ADT_HEADER_SIZE + (i as i32) * 8;
                     self.emit(LirInstr::Load { dst: field_val, ptr, offset });
-                    if is_tested_without_binding(field_pat) {
+                    if is_raw_field(raw, fields.len(), i) {
+                        self.mark_raw(field_val, RawKind::Float);
+                        if boxed_core {
+                            field_val = self.as_uniform(field_val);
+                        }
+                    } else if is_tested_without_binding(field_pat) {
                         tested.push(field_val);
                     }
-                    self.bind_pattern(field_val, field_pat);
+                    self.bind_pattern(field_val, field_pat, boxed_core);
                 }
                 self.note_tested_fields(scrut, tested);
             }
@@ -5779,9 +5811,57 @@ impl<'a> FnLower<'a> {
                     if is_tested_without_binding(field_pat) {
                         tested.push(field_val);
                     }
-                    self.bind_pattern(field_val, field_pat);
+                    self.bind_pattern(field_val, field_pat, boxed_core);
                 }
                 self.note_tested_fields(scrut, tested);
+            }
+        }
+    }
+
+    // ── Raw Float fields (proposal 0210 S2) ──────────────────────────
+
+    /// How many trailing fields of the constructor `name` its cell stores
+    /// as raw Floats.
+    fn ctor_raw(&self, name: &str) -> u8 {
+        self.program.constructor_raw.get(name).copied().unwrap_or(0)
+    }
+
+    /// The same for a constructor tag: a built-in constructor's fields are
+    /// typed by a parameter, so none is raw.
+    fn tag_raw(&self, tag: &CoreTag) -> u8 {
+        match tag {
+            CoreTag::Named(name) => self.ctor_raw(&self.resolve_name(*name)),
+            _ => 0,
+        }
+    }
+
+    fn ctor_tag_raw(&self, tag: &CtorTag) -> u8 {
+        match tag {
+            CtorTag::Named(name) => self.ctor_raw(name),
+            _ => 0,
+        }
+    }
+
+    /// `fields` as a cell stores them: the last `raw` as raw Floats.
+    fn ctor_field_words(&mut self, raw: u8, fields: Vec<LirVar>) -> Vec<LirVar> {
+        let count = fields.len();
+        fields
+            .into_iter()
+            .enumerate()
+            .map(
+                |(i, var)| {
+                    if is_raw_field(raw, count, i) { self.as_raw(var, RawKind::Float) } else { var }
+                },
+            )
+            .collect()
+    }
+
+    /// Marks the binders a match arm of `tag` loads from raw Float fields.
+    fn mark_raw_binders(&mut self, tag: &CtorTag, binders: &[LirVar]) {
+        let raw = self.ctor_tag_raw(tag);
+        for (i, binder) in binders.iter().enumerate() {
+            if is_raw_field(raw, binders.len(), i) {
+                self.mark_raw(*binder, RawKind::Float);
             }
         }
     }
@@ -5823,7 +5903,7 @@ impl<'a> FnLower<'a> {
                     ctor_tag,
                     ctor_name: None, // built-in ctors don't need a name
                     fields: field_vars,
-                    field_reps: Vec::new(),
+                    raw: 0,
                 });
                 dst
             }
@@ -5835,13 +5915,15 @@ impl<'a> FnLower<'a> {
                     .get(&ctor_name)
                     .copied()
                     .unwrap_or(FIRST_USER_TAG_ID as i32);
+                let raw = self.ctor_raw(&ctor_name);
+                let field_vars = self.ctor_field_words(raw, field_vars);
                 let dst = self.fresh_var();
                 self.emit(LirInstr::MakeCtor {
                     dst,
                     ctor_tag,
                     ctor_name: Some(ctor_name),
                     fields: field_vars,
-                    field_reps: Vec::new(),
+                    raw,
                 });
                 dst
             }
@@ -6422,10 +6504,11 @@ fn display_instr(instr: &LirInstr) -> String {
             let ps: Vec<String> = parts.iter().map(|v| format!("{v}")).collect();
             format!("{dst} = interpolate([{}])", ps.join(", "))
         }
-        LirInstr::MakeCtor { dst, ctor_tag, ctor_name, fields, .. } => {
+        LirInstr::MakeCtor { dst, ctor_tag, ctor_name, fields, raw } => {
             let fs: Vec<String> = fields.iter().map(|v| format!("{v}")).collect();
             let name = ctor_name.as_deref().unwrap_or("?");
-            format!("{dst} = make_ctor(tag={ctor_tag}, name={name}, [{}])", fs.join(", "))
+            let raw = if *raw > 0 { format!(", raw={raw}") } else { String::new() };
+            format!("{dst} = make_ctor(tag={ctor_tag}, name={name}{raw}, [{}])", fs.join(", "))
         }
         LirInstr::Copy { dst, src } => format!("{dst} = copy {src}"),
         LirInstr::Const { dst, value } => format!("{dst} = const {value:?}"),
@@ -6493,6 +6576,18 @@ fn display_terminator(term: &LirTerminator) -> String {
         }
         LirTerminator::Unreachable => "unreachable".to_string(),
     }
+}
+
+/// Whether field `i` of a constructor of `count` fields, the last `raw` of
+/// them raw Floats, is one of those.
+fn is_raw_field(raw: u8, count: usize, i: usize) -> bool {
+    i + usize::from(raw) >= count
+}
+
+/// A cell's count word: `{u16 count, u16 raw}`, as `flux_adt_count` and
+/// `flux_adt_raw` read it.
+pub(crate) fn count_word(count: usize, raw: u8) -> i32 {
+    (count as i32 & 0xFFFF) | (i32::from(raw) << 16)
 }
 
 fn constructor_case_needs_refutable_field_checks(alts: &[CoreAlt]) -> bool {

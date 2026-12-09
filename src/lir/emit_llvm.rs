@@ -635,6 +635,8 @@ enum StaticWord {
     Imm(i64),
     /// Another static object.
     Object(GlobalId),
+    /// A raw Float's bits, which only a constructor's raw field holds.
+    Raw(u64),
 }
 
 impl StaticObjects {
@@ -695,6 +697,7 @@ impl StaticObjects {
         };
         let word = |word: StaticWord| match word {
             StaticWord::Imm(value) => int(64, value as i128),
+            StaticWord::Raw(bits) => int(64, bits as i64 as i128),
             StaticWord::Object(global) => {
                 (LlvmType::Ptr, LlvmConst::GlobalOffset { global, offset: STATIC_HEADER_SIZE })
             }
@@ -741,9 +744,12 @@ impl StaticObjects {
             module.globals.push(object(name, fields));
         }
         for ((tag, words), name) in self.ctors {
-            // FluxAdt: the constructor tag, the field count, the fields.
-            let mut fields = header(crate::llvm::codegen::FLUX_OBJ_ADT as i128, words.len());
-            fields.extend([int(32, tag as i128), int(32, words.len() as i128)]);
+            // FluxAdt: the constructor tag, the count word, the fields. The
+            // raw Float fields are last and go unscanned.
+            let raw = words.iter().filter(|word| matches!(word, StaticWord::Raw(_))).count();
+            let mut fields = header(crate::llvm::codegen::FLUX_OBJ_ADT as i128, words.len() - raw);
+            let count = super::lower::count_word(words.len(), raw as u8);
+            fields.extend([int(32, tag as i128), int(32, count as i128)]);
             fields.extend(words.into_iter().map(word));
             module.globals.push(object(name, fields));
         }
@@ -1489,7 +1495,7 @@ impl<'a> FnEmitter<'a> {
         match instr {
             LirInstr::Const { dst, value } => self.emit_const(*dst, value),
             LirInstr::Copy { dst, src } => {
-                if let Some(word) = self.static_word(*src) {
+                if let Some(word) = self.static_words.get(src).cloned() {
                     self.note_static(*dst, word);
                 }
                 // SSA identity: %dst = add i64 %src, 0
@@ -2050,8 +2056,8 @@ impl<'a> FnEmitter<'a> {
             }
 
             // ── Constructor creation ────────────────────────────────
-            LirInstr::MakeCtor { dst, ctor_tag, fields, .. } => {
-                self.emit_make_ctor(*dst, *ctor_tag, fields);
+            LirInstr::MakeCtor { dst, ctor_tag, fields, raw, .. } => {
+                self.emit_make_ctor(*dst, *ctor_tag, fields, *raw);
             }
         }
     }
@@ -2191,6 +2197,9 @@ impl<'a> FnEmitter<'a> {
         };
         if let Some(word) = word {
             self.note_static(dst, StaticWord::Imm(word));
+        }
+        if let LirConst::RawFloat(f) = value {
+            self.note_static(dst, StaticWord::Raw(f.to_bits()));
         }
         match value {
             LirConst::Int(n) => {
@@ -2871,7 +2880,7 @@ impl<'a> FnEmitter<'a> {
                 static_tail = Some(StaticWord::Object(gid));
             } else {
                 let fields = [self.var(*elem), tail];
-                self.emit_adt_object(cell.clone(), CONS_TAG, &fields);
+                self.emit_adt_object(cell.clone(), CONS_TAG, &fields, 0);
                 static_tail = None;
             }
             tail = LlvmOperand::Local(cell);
@@ -2881,10 +2890,16 @@ impl<'a> FnEmitter<'a> {
         }
     }
 
-    fn emit_make_ctor(&mut self, dst: LirVar, ctor_tag: i32, fields: &[LirVar]) {
+    fn emit_make_ctor(&mut self, dst: LirVar, ctor_tag: i32, fields: &[LirVar], raw: u8) {
         debug_assert!(fields.len() <= MAX_SCANNED_FIELDS, "E087 missed a constructor");
-        let words: Option<Vec<StaticWord>> =
-            fields.iter().map(|field| self.static_word(*field)).collect();
+        let first_raw = fields.len().saturating_sub(usize::from(raw));
+        let words: Option<Vec<StaticWord>> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| {
+                if i < first_raw { self.static_word(*field) } else { self.static_raw_word(*field) }
+            })
+            .collect();
         if let Some(words) = words {
             let gid = self.statics.ctor(ctor_tag, words);
             self.emit_static_ref(dst, gid);
@@ -2892,26 +2907,35 @@ impl<'a> FnEmitter<'a> {
         }
         // Some, Left, Right and Cons share the user constructors' layout.
         let fields: Vec<LlvmOperand> = fields.iter().map(|field| self.var(*field)).collect();
-        self.emit_adt_object(self.var_local(dst), ctor_tag, &fields);
+        self.emit_adt_object(self.var_local(dst), ctor_tag, &fields, raw);
     }
 
-    /// What `var` holds when it is the same constant on every run.
+    /// What the uniform `var` holds when it is the same constant on every
+    /// run.
     fn static_word(&self, var: LirVar) -> Option<StaticWord> {
-        self.static_words.get(&var).cloned()
+        self.static_words.get(&var).filter(|word| !matches!(word, StaticWord::Raw(_))).cloned()
+    }
+
+    /// The same for the raw Float `var`.
+    fn static_raw_word(&self, var: LirVar) -> Option<StaticWord> {
+        self.static_words.get(&var).filter(|word| matches!(word, StaticWord::Raw(_))).cloned()
     }
 
     fn note_static(&mut self, var: LirVar, word: StaticWord) {
         self.static_words.insert(var, word);
     }
 
-    /// Builds `{i32 tag, i32 count, fields}` in a new block, storing each
-    /// field into the block itself. A field array handed to a helper stayed
-    /// on the stack after optimization, with a copy, whenever the
-    /// constructor was not in the function's first block.
-    fn emit_adt_object(&mut self, dst: LlvmLocal, ctor_tag: i32, fields: &[LlvmOperand]) {
-        let mem = self.emit_filled_block(fields.len(), crate::llvm::codegen::FLUX_OBJ_ADT);
+    /// Builds `{i32 tag, u16 count, u16 raw, fields}` in a new block,
+    /// storing each field into the block itself. A field array handed to a
+    /// helper stayed on the stack after optimization, with a copy, whenever
+    /// the constructor was not in the function's first block. The header
+    /// scans all but the last `raw` fields, which are raw Floats.
+    fn emit_adt_object(&mut self, dst: LlvmLocal, ctor_tag: i32, fields: &[LlvmOperand], raw: u8) {
+        let scan = fields.len().saturating_sub(usize::from(raw));
+        let mem = self.emit_filled_block(fields.len(), scan, crate::llvm::codegen::FLUX_OBJ_ADT);
         self.emit_store_at(LlvmType::i32(), self.i32_const(ctor_tag), &mem, 0);
-        self.emit_store_at(LlvmType::i32(), self.i32_const(fields.len() as i32), &mem, 1);
+        let count = super::lower::count_word(fields.len(), raw);
+        self.emit_store_at(LlvmType::i32(), self.i32_const(count), &mem, 1);
         for (i, field) in fields.iter().enumerate() {
             self.emit_store_at(LlvmType::i64(), field.clone(), &mem, 1 + i as i32);
         }
@@ -2937,7 +2961,7 @@ impl<'a> FnEmitter<'a> {
             return;
         }
         let obj_tag = crate::llvm::codegen::FLUX_OBJ_TUPLE;
-        let mem = self.emit_filled_block(elements.len(), obj_tag);
+        let mem = self.emit_filled_block(elements.len(), elements.len(), obj_tag);
         self.emit_store_at(
             LlvmType::i8(),
             LlvmOperand::Const(LlvmConst::Int { bits: 8, value: obj_tag as i128 }),
@@ -2952,15 +2976,16 @@ impl<'a> FnEmitter<'a> {
     }
 
     /// A block with an 8-byte object header and `fields` words after it,
-    /// none of them zeroed: the caller stores every one.
-    fn emit_filled_block(&mut self, fields: usize, obj_tag: i32) -> LlvmLocal {
+    /// the first `scan` of them counted; none is zeroed: the caller stores
+    /// every one.
+    fn emit_filled_block(&mut self, fields: usize, scan: usize, obj_tag: i32) -> LlvmLocal {
         let mem = self.tmp();
         self.call_fastcc(
             Some(mem.clone()),
             "flux_bump_alloc_filled",
             vec![
                 (LlvmType::i32(), self.i32_const(8 + 8 * fields as i32)),
-                (LlvmType::i32(), self.i32_const(fields as i32)),
+                (LlvmType::i32(), self.i32_const(scan as i32)),
                 (LlvmType::i32(), self.i32_const(obj_tag)),
             ],
             LlvmType::Ptr,
@@ -4949,5 +4974,91 @@ pub fn flux_main_stub() -> LlvmFunction {
                 value: LlvmOperand::Const(LlvmConst::Int { bits: 64, value: 0 }),
             },
         }],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::core::FluxRep;
+    use crate::lir::{
+        BlockId, LirBlock, LirConst, LirFuncId, LirFunction, LirInstr, LirProgram, LirTerminator,
+        LirVar,
+    };
+
+    /// `f(v0)` builds `Pair(v0, 1.5)`, whose last field is raw, and
+    /// returns `Two(1.5, 2.5)`, which is all raw and constant.
+    fn raw_fields_program() -> LirProgram {
+        let v = LirVar;
+        let make = |dst, fields: Vec<u32>, raw| LirInstr::MakeCtor {
+            dst: v(dst),
+            ctor_tag: 5,
+            ctor_name: None,
+            fields: fields.into_iter().map(v).collect(),
+            raw,
+        };
+        let instrs = vec![
+            LirInstr::Const { dst: v(1), value: LirConst::RawFloat(1.5) },
+            LirInstr::Const { dst: v(2), value: LirConst::RawFloat(2.5) },
+            make(3, vec![0, 1], 1),
+            LirInstr::Drop { val: v(3) },
+            make(4, vec![1, 2], 2),
+        ];
+        let mut raw_words = std::collections::HashMap::new();
+        for var in [1, 2] {
+            raw_words.insert(v(var), crate::core::RawKind::Float);
+        }
+        let mut program = LirProgram::new();
+        program.push_function(LirFunction {
+            debug: None,
+            name: "f".to_string(),
+            id: LirFuncId(1),
+            qualified_name: "f".to_string(),
+            is_dict_def: false,
+            params: vec![v(0)],
+            blocks: vec![LirBlock {
+                id: BlockId(0),
+                params: Vec::new(),
+                instrs,
+                terminator: LirTerminator::Return(v(4)),
+                locs: Vec::new(),
+                term_loc: Default::default(),
+            }],
+            next_var: 10,
+            capture_vars: Vec::new(),
+            param_reps: Vec::new(),
+            raw_words,
+            raw_result: None,
+            is_worker: false,
+            result_rep: FluxRep::TaggedRep,
+        });
+        program
+    }
+
+    /// A cell's header scans only the fields before its raw Floats, and its
+    /// count word is `{u16 count, u16 raw}` (proposal 0210 S2).
+    #[test]
+    fn a_cell_scans_none_of_its_raw_float_fields() {
+        let ir = super::emit_llvm_ir(&raw_fields_program());
+        assert!(ir.contains("@flux_bump_alloc_filled(i32 24, i32 1, i32 242)"), "{ir}");
+        assert!(ir.contains(&format!("store i32 {},", 2 | (1 << 16))), "{ir}");
+    }
+
+    /// A constructor of constant raw Floats is a static object holding
+    /// their bits, which its header does not scan.
+    #[test]
+    fn a_constant_constructor_stores_its_raw_floats_static() {
+        let ir = super::emit_llvm_ir(&raw_fields_program());
+        let line = ir
+            .lines()
+            .find(|line| line.starts_with("@flux.ctor."))
+            .unwrap_or_else(|| panic!("no static constructor:\n{ir}"));
+        let words = format!(
+            "i8 0, i8 242, i16 0, i32 5, i32 {}, i64 {}, i64 {}",
+            2 | (2 << 16),
+            1.5f64.to_bits() as i64,
+            2.5f64.to_bits() as i64
+        );
+        assert!(line.contains(&words), "{line}");
+        assert!(!ir.contains("@flux.float"), "{ir}");
     }
 }
