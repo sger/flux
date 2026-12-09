@@ -591,6 +591,8 @@ pub struct LirProgram {
     /// clone is its own worker; any other worker has a synthetic id, beside
     /// its def's tagged wrapper.
     pub worker_ids: HashMap<crate::core::CoreBinderId, LirFuncId>,
+    /// The functions nothing in which can yield (Aether's `cannot_yield`).
+    pub cannot_yield: std::collections::HashSet<crate::core::CoreBinderId>,
 }
 
 /// True for direct imported symbols whose native execution can suspend through
@@ -887,6 +889,7 @@ impl LirProgram {
             next_synthetic_func_id: u32::MAX,
             workers: HashMap::new(),
             worker_ids: HashMap::new(),
+            cannot_yield: std::collections::HashSet::new(),
         }
     }
 

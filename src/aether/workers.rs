@@ -140,7 +140,7 @@ fn has_raw(abi: &WorkerAbi) -> bool {
 /// in them can suspend, and neither can any function they call.
 // @KI-256: `effect_free_functions` admits a call to an intrinsic like
 // `Flow.Event.event_wait_id`, whose body is a yielding primop.
-fn returning_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
+pub(crate) fn returning_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
     let mut returning = owned_clone::effect_free_functions(core);
     let bodies: HashMap<CoreBinderId, &CoreExpr> =
         core.defs.iter().map(|def| (def.binder.id, &def.expr)).collect();

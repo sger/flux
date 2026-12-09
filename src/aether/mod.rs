@@ -240,13 +240,25 @@ pub struct AetherProgram {
     /// The functions with a raw Int worker, consuming clones included
     /// (proposal 0209). Empty but for a native build.
     pub workers: workers::WorkerMap,
+    /// The functions nothing in which can yield, consuming clones included
+    /// (`workers::returning_functions`). Empty but for a native build.
+    // @KI-257: inside one, a cell found unique at its match is still unique
+    // when its arm reuses it; a yield could resume a continuation twice.
+    pub cannot_yield: std::collections::HashSet<CoreBinderId>,
 }
 
 impl AetherProgram {
     pub fn from_core(core: CoreProgram) -> Self {
         let defs = core.defs.iter().cloned().map(AetherDef::from_core).collect();
         let top_level_items = core.top_level_items.clone();
-        Self { core, defs, top_level_items, inline_sites: Vec::new(), workers: Default::default() }
+        Self {
+            core,
+            defs,
+            top_level_items,
+            inline_sites: Vec::new(),
+            workers: Default::default(),
+            cannot_yield: Default::default(),
+        }
     }
 
     pub fn as_core(&self) -> &CoreProgram {
@@ -270,7 +282,14 @@ impl AetherProgram {
         defs: Vec<AetherDef>,
         top_level_items: Vec<CoreTopLevelItem>,
     ) -> Self {
-        Self { core, defs, top_level_items, inline_sites: Vec::new(), workers: Default::default() }
+        Self {
+            core,
+            defs,
+            top_level_items,
+            inline_sites: Vec::new(),
+            workers: Default::default(),
+            cannot_yield: Default::default(),
+        }
     }
 }
 
@@ -1068,6 +1087,11 @@ fn lower_with_clone_names(
         (true, Some(interner)) => workers::choose(&semantic_core, interner),
         _ => workers::WorkerMap::new(),
     };
+    let mut cannot_yield = if workers && interner.is_some() {
+        workers::returning_functions(&semantic_core)
+    } else {
+        std::collections::HashSet::new()
+    };
     explicit_boxing::run(&mut semantic_core, interner, &worker_map)?;
     let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
         &mut semantic_core,
@@ -1159,7 +1183,14 @@ fn lower_with_clone_names(
     }
 
     let top_level_items = semantic_core.top_level_items.clone();
+    let clones_that_cannot_yield: Vec<CoreBinderId> = defs
+        .iter()
+        .filter(|def| def.owned_clone_of.is_some_and(|original| cannot_yield.contains(&original)))
+        .map(|def| def.binder.id)
+        .collect();
+    cannot_yield.extend(clones_that_cannot_yield);
     let mut program = AetherProgram::new(semantic_core, defs, top_level_items);
     program.workers = worker_map;
+    program.cannot_yield = cannot_yield;
     Ok((program, warnings))
 }
