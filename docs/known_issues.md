@@ -68,6 +68,43 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-266 — A value holding a NaN can equal itself, depending on the backend and on sharing
+
+**Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-09, at dd213669, on the VM and natively with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
+
+```flux
+data Vec { Vec(Float, Float) } deriving (Eq)
+
+fn main() with IO {
+    let nan = 0.0 / 0.0
+    let v = Vec(nan, 1.0)
+    print(v == v)
+    print([nan] == [nan])
+    let xs = [nan]
+    print(xs == xs)
+    print((nan, 1) == (nan, 1))
+    let t = (nan, 1)
+    print(t == t)
+    print(nan == nan)
+}
+```
+
+| | `v == v` | `[nan] == [nan]` | `xs == xs` | `(nan, 1) == (nan, 1)` | `t == t` | `nan == nan` |
+|:---|:---|:---|:---|:---|:---|:---|
+| VM | false | false | true | false | true | false |
+| native | true | false | false | false | false | false |
+| native `-O` | true | true | true | true | true | false |
+
+A NaN is unequal to itself, so a value that holds one should be too, as the
+last column is everywhere. `flux_rt_eq` returns true at once when its two
+words are equal, which they are for one cell compared with itself, or for
+two values `-O` made into one shared object. The VM's list and tuple
+equality appear to take the same shortcut, while its derived `Eq` on a
+constructor compares the fields. A fix decides one rule for both backends.
+For IEEE equality, the shortcut stays only for immediates and strings, so a
+structure is walked even when compared with itself. Fixture:
+`tests/parity/adt_nan_self_equality_ki266.flx`.
+
 ### KI-265 — Natively, a Float prints with 15 significant digits and C's notation, where the VM prints the shortest digits that read back exactly
 
 **Severity:** High (silent: the two backends print different text for the same value) · **Area:** native Float formatting (`flux_print_value` in `runtime/c/flux_rt.c`, `flux_float_to_string` in `runtime/c/string.c`); the VM formats with Rust's `{}` (`src/runtime/value.rs`) · **Verified:** 2026-12-09, at 7a7c409c, with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210
