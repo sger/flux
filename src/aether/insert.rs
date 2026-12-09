@@ -1939,6 +1939,20 @@ fn scalar_rep(expr: &CoreExpr) -> FluxRep {
     }
 }
 
+/// The rep of a temporary that holds `expr`: a raw word for a full call of
+/// a worker whose result is raw, else as `scalar_rep`.
+fn result_rep(expr: &CoreExpr, registry: Option<&BorrowRegistry>) -> FluxRep {
+    if let CoreExpr::App { func, args, .. } | CoreExpr::AetherCall { func, args, .. } = expr
+        && let CoreExpr::Var { var, .. } = func.as_ref()
+        && let Some(&(arity, rep)) =
+            var.binder.zip(registry).and_then(|(id, registry)| registry.raw_results.get(&id))
+        && arity == args.len()
+    {
+        return rep;
+    }
+    scalar_rep(expr)
+}
+
 fn returns_scalar(expr: &CoreExpr) -> bool {
     matches!(
         expr,
@@ -2478,7 +2492,7 @@ impl Release<'_> {
                 // before the release.
                 let counted = produces_fresh_value(&result, self.registry)
                     || (!path.lent_result && matches!(result, CoreExpr::Var { .. }));
-                let held = scope.temp_with_rep(scalar_rep(&result));
+                let held = scope.temp_with_rep(result_rep(&result, self.registry));
                 let mut tail = self.drop_before(CoreExpr::Var {
                     var: CoreVarRef::resolved(&held),
                     span: self.span,

@@ -74,6 +74,29 @@ fn main() with IO { print(fib(10)) }
     assert_eq!(abi(src, "main"), None, "main is never a worker");
 }
 
+/// The kinds of a worker's raw positions, by function name.
+fn kinds(src: &str, name: &str) -> Option<WorkerAbi> {
+    let (aether, compiler) = native_plan(src);
+    aether.workers.iter().find_map(|(id, abi)| {
+        let def = aether.core.defs.iter().find(|def| def.binder.id == *id)?;
+        (compiler.interner.resolve(def.name) == name).then(|| abi.clone())
+    })
+}
+
+#[test]
+fn a_float_function_is_a_worker_with_double_positions() {
+    use crate::core::RawKind::{Float, Int};
+    let src = r#"
+fn mix(a: Float, b: Float) -> Float { a * 0.5 + b * 0.25 - a }
+fn halve(x: Float, n: Int) -> Float { if n == 0 { x } else { halve(x / 2.0, n - 1) } }
+fn main() with IO { print(mix(1.5, 2.0)); print(halve(2.5, 3)) }
+"#;
+    let mix = WorkerAbi { raw_params: vec![Some(Float), Some(Float)], raw_result: Some(Float) };
+    assert_eq!(kinds(src, "mix"), Some(mix));
+    let halve = WorkerAbi { raw_params: vec![Some(Float), Some(Int)], raw_result: Some(Float) };
+    assert_eq!(kinds(src, "halve"), Some(halve));
+}
+
 #[test]
 fn mutual_tail_calls_keep_raw_results_together() {
     let src = r#"
