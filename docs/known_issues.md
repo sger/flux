@@ -68,6 +68,39 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-265 — Natively, a Float prints with 15 significant digits and C's notation, where the VM prints the shortest digits that read back exactly
+
+**Severity:** High (silent: the two backends print different text for the same value) · **Area:** native Float formatting (`flux_print_value` in `runtime/c/flux_rt.c`, `flux_float_to_string` in `runtime/c/string.c`); the VM formats with Rust's `{}` (`src/runtime/value.rs`) · **Verified:** 2026-12-09, at 7a7c409c, with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210
+
+```flux
+fn main() with IO {
+    print(0.1 + 0.2)
+    print(1.0e20)
+    print(1.0e-7)
+    print(1.2345678901234567)
+    print(0.0 / 0.0)
+    print("s=#{0.1 + 0.2}")
+}
+```
+
+The VM prints `0.30000000000000004`, `100000000000000000000`, `0.0000001`,
+`1.2345678901234567`, `NaN` and `"s=0.30000000000000004"`. Natively it is
+`0.3`, `1e+20`, `1e-07`, `1.23456789012346`, `nan` and `"s=0.3"`. `inf`,
+`-0` and whole values such as `3` print the same on both.
+
+Native code formats a Float with `%.15g` in both `print` and `to_string`
+(and so interpolation). Fifteen digits don't always identify a double, so
+native output can lose the last digits, and `%g` switches to exponent
+notation where Rust's `Display` never does. The VM's `{}` prints the
+shortest digits that read back as the same double, laid out without an
+exponent, with `NaN` and `inf` spelled Rust's way. A fix gives the runtime
+one formatter that matches it. For example, find the shortest precision
+from 1 to 17 at which `%.*e` reads back exactly with `strtod`, then place
+the digits without an exponent. The JSON encoder's `%.17g`
+(`runtime/c/json.c`) is a separate format and stays as it is. Parity
+fixtures avoid such values today, so no fixture shows it. Examples:
+`.verify/ki265/`.
+
 ### KI-264 — A thunk passed to `try_catch` that performs an effect handled outside it fails on both backends when the clause is not tail-resumptive
 
 **Severity:** Medium (a loud failure; a tail-resumptive clause, or a handle inside the thunk, works) · **Area:** `flux_try` (`runtime/c/flux_rt.c`) natively, the VM's try boundary · **Verified:** 2026-12-08, at 61d638ae, without `-O`, on the VM and natively · **From:** Perf Gaps task T8, auditing the callees of a yield check (KI-259)
