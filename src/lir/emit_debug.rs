@@ -454,7 +454,8 @@ impl DebugBuilder {
     ///
     /// - `FluxCtor`, an enumeration naming each constructor tag;
     /// - for each constructor this module declares with fields, a structure
-    ///   `FluxCtor.Name` laid out as its heap object, naming the fields.
+    ///   `FluxCtor.Name` laid out as its heap object, naming the fields; a
+    ///   raw Float field (proposal 0210 S2) is a `FluxFloat`.
     ///
     /// No variable has these types, so the compile unit retains them.
     /// CodeView builds skip them: only `flux_lldb.py` reads them.
@@ -489,6 +490,9 @@ impl DebugBuilder {
         let mut retained = vec![ctor];
 
         let value = self.word_type("FluxValue");
+        let uint16 = self.debug.node(
+            "!DIBasicType(name: \"uint16_t\", size: 16, encoding: DW_ATE_unsigned)".to_string(),
+        );
         let mut declared: Vec<(&String, &Vec<Option<String>>)> =
             program.constructor_fields.iter().collect();
         declared.sort();
@@ -498,11 +502,15 @@ impl DebugBuilder {
             }
             let mut members = vec![
                 self.member("ctor_tag", ctor, 32, 0),
-                self.member("field_count", int32, 32, 32),
+                self.member("count", uint16, 16, 32),
+                self.member("raw", uint16, 16, 48),
             ];
+            let raw = usize::from(program.constructor_raw.get(name).copied().unwrap_or(0));
+            let first_raw = fields.len().saturating_sub(raw);
             for (index, field) in fields.iter().enumerate() {
                 let field_name = field.clone().unwrap_or_else(|| format!("_{index}"));
-                members.push(self.member(&field_name, value, 64, 64 + 64 * index as u64));
+                let ty = if index < first_raw { value } else { self.float_type() };
+                members.push(self.member(&field_name, ty, 64, 64 + 64 * index as u64));
             }
             let elements = self.debug.node(format!(
                 "!{{{}}}",

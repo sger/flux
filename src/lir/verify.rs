@@ -618,6 +618,8 @@ enum Rep {
     Int,
     Float,
     Uniform,
+    /// A stored word: uniform, or a cell's raw Float field.
+    Stored,
 }
 
 impl Rep {
@@ -659,7 +661,34 @@ fn check_reps(
         for (var, need, place) in terminator_operand_reps(program, function, &block.terminator) {
             check_rep(&raw, &floats, at, var, need, place, report);
         }
+        check_binder_reps(program, &raw, &floats, block, report);
         check_result_reps(program, function, &raw, &floats, block, report);
+    }
+}
+
+/// A match arm's field binders are what the cell holds: a raw Float for
+/// each of the constructor's raw fields (proposal 0210 S2), uniform words
+/// before them.
+fn check_binder_reps(
+    program: &LirProgram,
+    raw: &HashSet<LirVar>,
+    floats: &HashSet<LirVar>,
+    block: &super::LirBlock,
+    report: &mut impl FnMut(Option<BlockId>, Rule, String),
+) {
+    let LirTerminator::MatchCtor { arms, .. } = &block.terminator else {
+        return;
+    };
+    for arm in arms {
+        let raw_fields = match &arm.tag {
+            super::CtorTag::Named(name) => program.constructor_raw.get(name).copied().unwrap_or(0),
+            _ => 0,
+        };
+        let first_raw = arm.field_binders.len().saturating_sub(usize::from(raw_fields));
+        for (i, binder) in arm.field_binders.iter().enumerate() {
+            let need = if i < first_raw { Rep::Uniform } else { Rep::Float };
+            check_rep(raw, floats, Some(block.id), *binder, need, "the field binder", report);
+        }
     }
 }
 
@@ -738,10 +767,11 @@ fn check_rep(
     report: &mut impl FnMut(Option<BlockId>, Rule, String),
 ) {
     match (need, raw.contains(&var)) {
-        (Rep::Uniform, true) => {
+        (Rep::Stored, true) if floats.contains(&var) => {}
+        (Rep::Uniform | Rep::Stored, true) => {
             report(at, Rule::RawInUniform, format!("{place} v{} is raw", var.0))
         }
-        (Rep::Uniform, false) => {}
+        (Rep::Uniform | Rep::Stored, false) => {}
         (_, false) => report(at, Rule::UniformInRaw, format!("{place} v{} is not raw", var.0)),
         (Rep::Float, true) if !floats.contains(&var) => {
             report(at, Rule::RawKind, format!("{place} v{} is not a raw Float", var.0))
@@ -765,7 +795,7 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
             vec![(*ptr, Raw, "the address")]
         }
         LirInstr::Store { ptr, val, .. } => {
-            vec![(*ptr, Raw, "the address"), (*val, Uniform, "the stored value")]
+            vec![(*ptr, Raw, "the address"), (*val, Rep::Stored, "the stored value")]
         }
         LirInstr::TagInt { raw, .. } => vec![(*raw, Int, "the word to tag")],
         LirInstr::TagBool { raw, .. } => vec![(*raw, Raw, "the word to tag")],
@@ -803,7 +833,20 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
         | LirInstr::MakeList { elements, .. } => all(elements, Uniform, "the element"),
         LirInstr::MakeHash { pairs, .. } => all(pairs, Uniform, "the key or value"),
         LirInstr::Interpolate { parts, .. } => all(parts, Uniform, "the part"),
-        LirInstr::MakeCtor { fields, .. } => all(fields, Uniform, "the field"),
+        LirInstr::MakeCtor { fields, raw, .. } => {
+            let first_raw = fields.len().saturating_sub(usize::from(*raw));
+            fields
+                .iter()
+                .enumerate()
+                .map(|(i, var)| {
+                    if i < first_raw {
+                        (*var, Uniform, "the field")
+                    } else {
+                        (*var, Float, "the raw field")
+                    }
+                })
+                .collect()
+        }
         LirInstr::TupleGet { tuple, .. } => vec![(*tuple, Uniform, "the tuple")],
         LirInstr::Dup { .. }
         | LirInstr::Drop { .. }
@@ -1202,7 +1245,7 @@ mod tests {
                     ctor_tag: 1,
                     ctor_name: None,
                     fields: vec![v(1)],
-                    field_reps: Vec::new(),
+                    raw: 0,
                 }],
                 ret(),
             ),
@@ -1431,6 +1474,82 @@ mod tests {
             LirTerminator::Branch { cond: v(7), then_block: BlockId(0), else_block: BlockId(0) },
         );
         assert_eq!(rules(&program), Vec::<Rule>::new());
+    }
+
+    /// A constructor's last `raw` fields take raw Floats and the others
+    /// uniform words (proposal 0210 S2). Writing over a cell stores a raw
+    /// Float too, but never a raw Int.
+    #[test]
+    fn a_constructor_s_raw_fields_take_raw_floats() {
+        let ret = || LirTerminator::Return(v(0));
+        let ctor = |fields: Vec<u32>, raw| LirInstr::MakeCtor {
+            dst: v(9),
+            ctor_tag: 5,
+            ctor_name: None,
+            fields: fields.into_iter().map(v).collect(),
+            raw,
+        };
+        let float = || LirInstr::Const { dst: v(2), value: LirConst::RawFloat(1.5) };
+        let store = |val| {
+            vec![
+                LirInstr::UntagPtr { dst: v(3), val: v(0) },
+                LirInstr::Store { ptr: v(3), offset: 8, val: v(val) },
+            ]
+        };
+        assert_eq!(rules(&single(vec![float(), ctor(vec![0, 2], 1)], ret())), Vec::<Rule>::new());
+        assert_eq!(rules(&single([vec![float()], store(2)].concat(), ret())), Vec::<Rule>::new());
+        let cases: Vec<(&str, Vec<LirInstr>, Rule)> = vec![
+            ("a uniform word in a raw field", vec![ctor(vec![0, 0], 1)], Rule::UniformInRaw),
+            (
+                "a raw Float in a uniform field",
+                vec![float(), ctor(vec![2, 2], 1)],
+                Rule::RawInUniform,
+            ),
+            ("a raw Int in a raw field", vec![untag(), ctor(vec![0, 1], 1)], Rule::RawKind),
+            ("a stored raw Int", [vec![untag()], store(1)].concat(), Rule::RawInUniform),
+        ];
+        for (what, instrs, rule) in cases {
+            assert_eq!(rules(&single(instrs, ret())), vec![rule], "{what}");
+        }
+    }
+
+    /// A match arm binds a constructor's raw field as a raw Float, and only
+    /// that field.
+    #[test]
+    fn a_match_arm_binds_a_raw_field_as_a_raw_float() {
+        let matching = |raw_binders: &[u32]| {
+            let mut f = function(
+                1,
+                "f",
+                &[0],
+                vec![
+                    block(
+                        0,
+                        &[],
+                        Vec::new(),
+                        LirTerminator::MatchCtor {
+                            scrutinee: v(0),
+                            arms: vec![CtorArm {
+                                tag: CtorTag::Named("Pair".to_string()),
+                                field_binders: vec![v(5), v(6)],
+                                target: BlockId(1),
+                            }],
+                            default: BlockId(1),
+                        },
+                    ),
+                    block(1, &[], Vec::new(), LirTerminator::Return(v(0))),
+                ],
+            );
+            for binder in raw_binders {
+                f.raw_words.insert(v(*binder), crate::core::RawKind::Float);
+            }
+            let mut program = program(vec![f]);
+            program.constructor_raw.insert("Pair".to_string(), 1);
+            program
+        };
+        assert_eq!(rules(&matching(&[6])), Vec::<Rule>::new());
+        assert_eq!(rules(&matching(&[])), vec![Rule::UniformInRaw]);
+        assert_eq!(rules(&matching(&[5, 6])), vec![Rule::RawInUniform]);
     }
 
     /// An Int instruction never takes a raw Float, nor a Float one a raw Int.
