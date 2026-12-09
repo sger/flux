@@ -746,6 +746,64 @@ fn main() with IO {
     assert_eq!(calls, 1, "the wrapper doesn't call the worker:\n{wrapper}");
 }
 
+const RAW_FIELDS: &str = r#"
+data Vec { Vec(Float, Float, Float) }
+
+fn scale(v: Vec, k: Float) -> Vec {
+    match v { Vec(x, y, z) -> Vec(x * k, y * k, z * k) }
+}
+
+fn norm2(v: Vec) -> Float {
+    match v { Vec(x, y, z) -> x * x + y * y + z * z }
+}
+
+fn main() with IO {
+    print(norm2(scale(Vec(1.0, 2.0, 3.0), 2.0)))
+}
+"#;
+
+/// A constructor's trailing Float fields are raw words in its cell
+/// (proposal 0210, S2): a match reads them raw and a constructor takes them
+/// raw, so no field is boxed, unboxed or counted on the way.
+#[test]
+fn a_constructor_s_float_fields_are_read_and_written_raw() {
+    let scale = lir_of(RAW_FIELDS, "raw_fields", "scale$w");
+    for absent in ["box_float(", "unbox_float", "dup "] {
+        assert!(!scale.contains(absent), "`{absent}` in:\n{scale}");
+    }
+    let norm2 = lir_of(RAW_FIELDS, "raw_fields", "norm2$w");
+    assert!(!norm2.contains("unbox_float"), "{norm2}");
+}
+
+/// A cell whose fields are all raw Floats has nothing for the runtime to
+/// scan, and its count word gives the raw count in its high half: three of
+/// three is `3 | 3 << 16`. A constant one is static, with the doubles' bits
+/// in place of references to Float boxes.
+#[test]
+fn a_cell_of_raw_floats_scans_nothing_and_counts_its_raw_fields() {
+    let ran = crate::support::flux_runner::flux_source(RAW_FIELDS, "raw_fields_ir")
+        .native()
+        .no_cache()
+        .args(&["--emit-llvm"])
+        .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let ll = &ran.stdout;
+    let worker = defined_function(ll, "flux_scale$w");
+    assert!(
+        worker.contains("@flux_bump_alloc_filled(i32 32, i32 0, i32 242)"),
+        "the fresh cell isn't allocated with scan 0:\n{worker}"
+    );
+    assert!(worker.contains("store i32 196611,"), "no raw count in the count word:\n{worker}");
+    let statics: Vec<&str> = ll.lines().filter(|line| line.starts_with("@flux.ctor.")).collect();
+    assert!(
+        statics.iter().any(|line| line.contains("i8 0, i8 242, i16 0, i32 ")
+            && line.contains(", i32 196611,")
+            && !line.contains("@flux.float")),
+        "no static Vec with raw fields:\n{}",
+        statics.join("\n")
+    );
+}
+
 /// Both arms of an Int let's `if` give a raw word: the literal arm is a raw
 /// constant, and nothing is tagged on the way into the join.
 #[test]

@@ -101,6 +101,7 @@ fn runs(program: &str) -> bool {
             | "shells.flx"
             | "clones.flx"
             | "workers.flx"
+            | "raw_fields.flx"
     )
 }
 
@@ -314,6 +315,7 @@ const FIXTURES: &[&str] = &[
     "shells.flx",
     "clones.flx",
     "workers.flx",
+    "raw_fields.flx",
 ];
 
 /// The errors `llvm-dwarfdump --verify` reports in Flux's compile units.
@@ -899,6 +901,31 @@ fn lldb_shows_flux_values() {
     assert!(session.contains("(FluxValue) shape = Square(3)"), "{session}");
 }
 
+/// A cell's raw Float fields (proposal 0210, S2) are bits, not words, and
+/// the script reads them as Floats from the count word's `raw` half.
+#[test]
+fn lldb_shows_raw_float_fields() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("raw_fields.flx");
+    let Some(session) = flux_session(
+        &lldb,
+        &scratch,
+        "app",
+        ("raw_fields.flx", 6),
+        &["flux locals", "flux print rect", "frame variable named"],
+    ) else {
+        return;
+    };
+    assert_lines(
+        &session,
+        &["rect = Rect(2.5, 4.25)", "named = Named(\"a\", 1.5)", "  .0 = 2.5", "  .1 = 4.25"],
+    );
+    assert!(session.contains("(FluxValue) named = Named(\"a\", 1.5)"), "{session}");
+}
+
 #[test]
 fn lldb_shows_variables_once_they_are_bound() {
     let Some(lldb) = lldb() else {
@@ -1054,6 +1081,20 @@ fn a_debug_build_describes_variables_and_constructors() {
     assert!(ir.contains("!DIEnumerator(name: \"Square\""), "{ir}");
     assert!(ir.contains("name: \"FluxCtor.Point\""), "{ir}");
     assert!(ir.contains("!DIDerivedType(tag: DW_TAG_member, name: \"x\""), "{ir}");
+    // `Circle(Float)`'s field is raw in its cell (proposal 0210, S2): the
+    // count word has a `raw` half, and the field is described as a Float.
+    assert!(ir.contains("DW_TAG_member, name: \"raw\""), "{ir}");
+    let float = ir
+        .lines()
+        .find(|line| line.contains("DW_TAG_typedef, name: \"FluxFloat\""))
+        .and_then(|line| line.split_once(" = "))
+        .map(|(node, _)| node.trim().to_string())
+        .unwrap_or_else(|| panic!("no FluxFloat type:\n{ir}"));
+    assert!(
+        ir.lines().any(|line| line.contains("DW_TAG_member, name: \"_0\"")
+            && line.contains(&format!("baseType: {float},"))),
+        "no field described as a FluxFloat:\n{ir}"
+    );
     // No store goes between a tail call and its return: the call would
     // stop being a tail call.
     let lines: Vec<&str> = ir.lines().collect();
