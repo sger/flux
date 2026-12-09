@@ -494,6 +494,16 @@ The design is as written above, with these differences:
     again, and the box leaked. KI-161's test found it.
   - The map holds Int results too, so 0209's leftover, an Int boxed and
     unboxed once a call, is gone.
+  - A primop that gives a raw Float has a raw temporary too. `-2.5` in a
+    function's tail is a generic `Neg` of a literal, a box, and the
+    worker's `UnboxFloat` of it was held boxed again. The gate's heap
+    parity found it in `arith_float_identities_ki200.flx`, which the
+    suite runs on `vm, llvm` only.
+- **The VM's counts.** Boxing runs for the VM too, so on the Float
+  fixtures the Aether that the VM compiles has the new box and unbox
+  nodes. `core_size` grows by up to 12%, and the VM runs up to 4 more
+  instructions, while drops and dups fall. `verify` takes
+  `--accept-metrics` for it.
 - No cache key moves. With `FLUX_BUILD_ID` pinned, the 40 `lib/Flow`
   interfaces are byte-identical to the base's.
 - `-g` keeps workers, and the debugger suites pass. As with 0209, a line
