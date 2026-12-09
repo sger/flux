@@ -1940,8 +1940,15 @@ fn scalar_rep(expr: &CoreExpr) -> FluxRep {
 }
 
 /// The rep of a temporary that holds `expr`: a raw word for a full call of
-/// a worker whose result is raw, else as `scalar_rep`.
+/// a worker whose result is raw, or for a primop that gives a raw Float,
+/// else as `scalar_rep`. A raw Float held in a uniform temporary is boxed
+/// into a heap cell that nothing frees.
 fn result_rep(expr: &CoreExpr, registry: Option<&BorrowRegistry>) -> FluxRep {
+    if let CoreExpr::PrimOp { op, .. } = expr
+        && crate::core::passes::primop_result_rep(op) == FluxRep::FloatRep
+    {
+        return FluxRep::FloatRep;
+    }
     if let CoreExpr::App { func, args, .. } | CoreExpr::AetherCall { func, args, .. } = expr
         && let CoreExpr::Var { var, .. } = func.as_ref()
         && let Some(&(arity, rep)) =
