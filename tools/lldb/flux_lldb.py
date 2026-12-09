@@ -8,6 +8,7 @@ typedef says how to read it:
   pointer to a heap object, whose header names its kind.
 - `FluxCaptured`: a `FluxValue` the function captured from where it was made.
 - `FluxInt`, `FluxBool`: a raw Int or Bool, in a function's unboxed worker.
+- `FluxFloat`: a raw Float, a double (proposal 0210).
 - `FluxWord`: a word in a worker whose representation lowering did not know:
   a heap value if it points at one, otherwise a raw Int.
 
@@ -315,6 +316,9 @@ class Value:
         if self.kind == "FluxInt" or (self.kind == "FluxWord" and not self.tagged()):
             put(str(_signed(self.word)))
             return
+        if self.kind == "FluxFloat":
+            put(rust_float(struct.unpack("<d", struct.pack("<Q", self.word))[0]))
+            return
         if self.kind == "FluxBool":
             put("false" if self.word == 0 else "true")
             return
@@ -437,7 +441,12 @@ def _value_of(valobj):
     target = valobj.GetTarget()
     process = valobj.GetProcess()
     kind = valobj.GetType().GetName()
-    return Value(Memory(process), Constructors.of(target), valobj.GetValueAsUnsigned(), kind)
+    word = valobj.GetValueAsUnsigned()
+    if kind == "FluxFloat":
+        # A double's value would be converted; its bits are the word.
+        error = lldb.SBError()
+        word = valobj.GetData().GetUnsignedInt64(error, 0)
+    return Value(Memory(process), Constructors.of(target), word, kind)
 
 
 def summary(valobj, internal_dict):
@@ -1714,6 +1723,8 @@ def _uncounted(value):
     for a heap object, which has one."""
     if value.kind == "FluxInt" or (value.kind == "FluxWord" and not value.tagged()):
         return "Int"
+    if value.kind == "FluxFloat":
+        return "Float"
     if value.kind == "FluxBool":
         return "Bool"
     word = value.word
@@ -2132,7 +2143,7 @@ def flux_command(debugger, command, result, internal_dict):
 
 def __lldb_init_module(debugger, internal_dict):
     module = __name__
-    types = "FluxValue FluxCaptured FluxInt FluxBool FluxWord"
+    types = "FluxValue FluxCaptured FluxInt FluxFloat FluxBool FluxWord"
     debugger.HandleCommand("type category define flux")
     debugger.HandleCommand(
         "type summary add -v -w flux -F %s.summary %s" % (module, types)
