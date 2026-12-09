@@ -1,6 +1,6 @@
 - Feature Name: An in-place clause gives back its value, with no call of `resume`
 - Start Date: 2026-12-04
-- Status: Draft
+- Status: Partially Implemented (S1 natively on `main`, see [S1 as built](#s1-as-built); S2 on `bench/perf-gaps`, see [S2 as built](#s2-as-built); the VM step open)
 - Proposal PR:
 - Flux Issue: KI-247
 
