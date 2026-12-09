@@ -2,17 +2,18 @@
 // expect: success
 // bug: native code keeps a Float let raw and passes Floats raw to workers
 //      (proposal 0210), boxing them where a uniform word is needed. Each
-//      function here needs one: a chain of operations, negative zero, NaN
-//      and infinity comparisons, the math primops, Floats in a List and an
-//      Option, a capture, a worker called as a closure, mutual tail
-//      recursion, a passed-through parameter, a literal match, a top-level
-//      Float, and a Float live across a perform. It prints only values that
+//      function here needs one: a chain of operations, negative zero, a
+//      negated literal returned raw, NaN and infinity comparisons, the math
+//      primops, Floats in a List and an Option, a capture, a worker called
+//      as a closure, mutual tail recursion, a passed-through parameter, a
+//      literal match, a top-level Float, and a Float live across a perform. It prints only values that
 //      `%.15g` and the VM print alike (KI-265). Natively `nan == nan` was
 //      true: `flux_rt_eq` compares the two words first, and they were one
 //      box.
 // parity-expected-stdout-begin
 // 8.5
 // -0
+// -2.5
 // true
 // [false, true, false, false, false, false]
 // [true, true, true, false]
@@ -46,6 +47,10 @@ fn mix(x: Float, y: Float) -> Float {
 
 // `-x` of 0.0 is -0.0, so dividing by it gives -inf.
 fn negated(x: Float) -> Float { -x }
+
+// `-2.5` is a generic `Neg` of a literal, a box: the worker unboxes it for
+// its raw result, and the box must still be freed.
+fn negated_literal() -> Float { -2.5 }
 
 fn signs(x: Float) -> Bool { 1.0 / negated(x) < 0.0 }
 
@@ -110,6 +115,7 @@ fn across(x: Float) -> Float with Ask {
 fn main() with IO {
     print(mix(3.0, 4.0))
     print(negated(0.0))
+    print(negated_literal())
     print(signs(0.0))
     print(nan_tests(0.0))
     print(inf_tests(0.0))
