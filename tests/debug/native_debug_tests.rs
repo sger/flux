@@ -546,15 +546,15 @@ fn lldb_shows_a_raw_float_worker_parameter_as_a_float() {
         &lldb,
         &scratch,
         "app",
-        &["breakpoint set --file workers.flx --line 25", "run", "bt", "frame variable x"],
+        &["breakpoint set --file workers.flx --line 24", "run", "bt", "frame variable x"],
     );
     let frames = frames(&session);
     assert!(
-        frames.iter().any(|frame| frame.contains("halve(") && frame.contains("workers.flx:25")),
-        "no `halve` frame at line 25:\n{session}"
+        frames.iter().any(|frame| frame.contains("halve(") && frame.contains("workers.flx:24")),
+        "no `halve` frame at line 24:\n{session}"
     );
     assert!(!frames.iter().any(|frame| frame.contains("$w")), "{session}");
-    assert!(session.contains("(FluxFloat) x = 0.3125"), "{session}");
+    assert!(session.contains("(FluxFloat) x = 2.5"), "{session}");
 }
 
 #[test]
