@@ -3,7 +3,7 @@
 //! or an LLVM error.
 //!
 //! LIR has no static types: a value is a uniform tagged word unless
-//! `raw_ints` or the instruction that defines it makes it raw, and the
+//! `raw_words` or the instruction that defines it makes it raw, and the
 //! runtime checks a uniform word's tag before counting it. So the
 //! reference-counting rule here is narrower than "only on heap values": a
 //! `dup` of a tagged `Int` is legal, and what this rejects is counting a raw
@@ -513,10 +513,10 @@ fn check_joins(
 }
 
 /// The words LIR made raw in `function`: what [`raw_result`] instructions
-/// define, what `raw_ints` declares, and every copy of either. `cont_split`
+/// define, what `raw_words` declares, and every copy of either. `cont_split`
 /// reads it too, to box what a yield carries.
 pub(crate) fn raw_words(function: &LirFunction) -> HashSet<LirVar> {
-    let mut raw: HashSet<LirVar> = function.raw_ints.iter().copied().collect();
+    let mut raw: HashSet<LirVar> = function.raw_words.keys().copied().collect();
     for block in &function.blocks {
         for instr in &block.instrs {
             if let Some(var) = raw_result(instr) {
@@ -620,7 +620,7 @@ fn check_result_reps(
 ) {
     let callee_raw = |kind: &CallKind| match *kind {
         CallKind::Direct { func_id } | CallKind::DirectClosure { func_id, .. } => {
-            program.func_by_id(func_id).is_some_and(|callee| callee.raw_result)
+            program.func_by_id(func_id).is_some_and(|callee| callee.raw_result.is_some())
         }
         _ => false,
     };
@@ -636,15 +636,19 @@ fn check_result_reps(
                 if callee_raw(kind) { "a raw word" } else { "a uniform word" }
             ),
         ),
-        LirTerminator::TailCall { kind, .. } if callee_raw(kind) != function.raw_result => report(
-            at,
-            Rule::Worker,
-            format!(
-                "a tail call to a function returning {} from one returning {}",
-                if callee_raw(kind) { "a raw word" } else { "a uniform word" },
-                if function.raw_result { "a raw word" } else { "a uniform word" }
-            ),
-        ),
+        LirTerminator::TailCall { kind, .. }
+            if callee_raw(kind) != function.raw_result.is_some() =>
+        {
+            report(
+                at,
+                Rule::Worker,
+                format!(
+                    "a tail call to a function returning {} from one returning {}",
+                    if callee_raw(kind) { "a raw word" } else { "a uniform word" },
+                    if function.raw_result.is_some() { "a raw word" } else { "a uniform word" }
+                ),
+            )
+        }
         _ => {}
     }
 }
@@ -746,7 +750,7 @@ fn terminator_operand_reps(
         for (index, arg) in args.iter().enumerate() {
             let raw = callee
                 .and_then(|callee| callee.params.get(index))
-                .is_some_and(|param| callee.is_some_and(|c| c.raw_ints.contains(param)));
+                .is_some_and(|param| callee.is_some_and(|c| c.raw_words.contains_key(param)));
             reps.push((*arg, if raw { Raw } else { Uniform }, "the argument"));
         }
         if let CallKind::DirectClosure { captures, .. } = kind {
@@ -757,7 +761,8 @@ fn terminator_operand_reps(
     match terminator {
         // @KI-256: a worker whose result is raw returns raw words.
         LirTerminator::Return(var) => {
-            vec![(*var, if function.raw_result { Raw } else { Uniform }, "the returned value")]
+            let need = if function.raw_result.is_some() { Raw } else { Uniform };
+            vec![(*var, need, "the returned value")]
         }
         LirTerminator::Branch { cond, .. } => vec![(*cond, Raw, "the condition")],
         LirTerminator::MatchCtor { scrutinee, .. } => {
@@ -830,8 +835,8 @@ mod tests {
             next_var: 100,
             capture_vars: Vec::new(),
             param_reps: Vec::new(),
-            raw_ints: std::collections::HashSet::new(),
-            raw_result: false,
+            raw_words: std::collections::HashMap::new(),
+            raw_result: None,
             is_worker: false,
             result_rep: FluxRep::TaggedRep,
         }
@@ -1072,7 +1077,7 @@ mod tests {
 
     /// `f(v0)` in one block, and `g(v0)` returning its parameter, for the
     /// representation rules. `v0` is uniform, as every parameter is unless
-    /// `raw_ints` says otherwise.
+    /// `raw_words` says otherwise.
     fn single(instrs: Vec<LirInstr>, terminator: LirTerminator) -> LirProgram {
         let g =
             function(2, "g", &[0], vec![block(0, &[], Vec::new(), LirTerminator::Return(v(0)))]);
@@ -1318,7 +1323,7 @@ mod tests {
         assert_eq!(rules(&program), vec![Rule::RawInUniform]);
     }
 
-    /// A parameter `raw_ints` declares takes a raw word, and only a raw one.
+    /// A parameter `raw_words` declares takes a raw word, and only a raw one.
     #[test]
     fn a_raw_parameter_takes_a_raw_argument() {
         let with_arg = |arg: u32| {
@@ -1333,7 +1338,7 @@ mod tests {
                     LirTerminator::Return(v(1)),
                 )],
             );
-            g.raw_ints.insert(v(0));
+            g.raw_words.insert(v(0), crate::core::RawKind::Int);
             let f = function(
                 1,
                 "f",
@@ -1360,9 +1365,9 @@ mod tests {
     fn raw_worker(raw_result: bool) -> LirFunction {
         let mut g =
             function(2, "g$w", &[0], vec![block(0, &[], vec![], LirTerminator::Return(v(0)))]);
-        g.raw_ints.insert(v(0));
+        g.raw_words.insert(v(0), crate::core::RawKind::Int);
         g.is_worker = true;
-        g.raw_result = raw_result;
+        g.raw_result = raw_result.then_some(crate::core::RawKind::Int);
         g
     }
 
@@ -1396,7 +1401,7 @@ mod tests {
                 ],
             );
             if declared_raw {
-                f.raw_ints.insert(v(2));
+                f.raw_words.insert(v(2), crate::core::RawKind::Int);
             }
             rules(&program(vec![f, raw_worker(true)]))
         };

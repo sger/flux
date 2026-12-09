@@ -89,7 +89,8 @@ pub enum CmpOp {
 
 /// A single LIR instruction.  All instructions operate on `LirVar` SSA values,
 /// each an `i64` word. A word is uniform (pointer-tagged, the Flux runtime
-/// representation) unless the function's `raw_ints` makes it a raw `Int`.
+/// representation) unless the function's `raw_words` makes it a raw Int or
+/// a raw Float's bits.
 #[derive(Debug, Clone)]
 pub enum LirInstr {
     // ── Memory ──────────────────────────────────────────────────────
@@ -539,15 +540,15 @@ pub struct LirFunction {
     pub param_reps: Vec<crate::core::FluxRep>,
     /// Return type representation (from CoreDef::result_ty).
     pub result_rep: crate::core::FluxRep,
-    /// Variables that hold a raw Int although no instruction made them raw:
-    /// a raw parameter or a raw call result. The verifier takes these with
-    /// the words it sees made raw (`UntagInt`, the `I*` ops and the like)
-    /// when it checks that a raw word never reaches a slot that holds a
-    /// uniform one.
-    pub raw_ints: std::collections::HashSet<LirVar>,
-    /// Whether the function returns a raw Int: a raw Int worker whose result
-    /// is raw (proposal 0209). Every other function returns a uniform word.
-    pub raw_result: bool,
+    /// Variables that hold a raw word, and its kind, although no instruction
+    /// made them raw: a raw parameter or a raw call result. The verifier takes
+    /// these with the words it sees made raw (`UntagInt`, the `I*` ops and
+    /// the like) when it checks that a raw word never reaches a slot that
+    /// holds a uniform one.
+    pub raw_words: std::collections::HashMap<LirVar, crate::core::RawKind>,
+    /// The raw word the function returns: a worker whose result is raw
+    /// (proposals 0209, 0210). Every other function returns a uniform word.
+    pub raw_result: Option<crate::core::RawKind>,
     /// A raw Int worker (proposal 0209): internal, called only by known
     /// calls of its own module, and never made into a closure.
     pub is_worker: bool,

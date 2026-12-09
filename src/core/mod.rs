@@ -270,6 +270,52 @@ pub enum FluxRep {
     UnitRep,
 }
 
+/// What a raw word holds: explicit boxing keeps an Int (KI-039) or a Float
+/// (proposal 0210) unboxed, and boxes it where a uniform word is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RawKind {
+    Int,
+    Float,
+}
+
+impl RawKind {
+    /// The rep of a binder holding the raw word.
+    pub fn rep(self) -> FluxRep {
+        match self {
+            RawKind::Int => FluxRep::IntRep,
+            RawKind::Float => FluxRep::FloatRep,
+        }
+    }
+
+    /// The rep of a binder holding the value as a uniform word: an Int may be
+    /// inline, a Float is always a box.
+    pub fn uniform_rep(self) -> FluxRep {
+        match self {
+            RawKind::Int => FluxRep::TaggedRep,
+            RawKind::Float => FluxRep::BoxedRep,
+        }
+    }
+
+    /// The primop that makes a uniform word of the raw word.
+    pub fn box_op(self) -> CorePrimOp {
+        match self {
+            RawKind::Int => CorePrimOp::BoxInt,
+            RawKind::Float => CorePrimOp::BoxFloat,
+        }
+    }
+
+    /// The primop that reads the raw word out of a uniform one, consuming the
+    /// uniform word when `consume` says so.
+    pub fn unbox_op(self, consume: bool) -> CorePrimOp {
+        match (self, consume) {
+            (RawKind::Int, false) => CorePrimOp::UnboxInt,
+            (RawKind::Int, true) => CorePrimOp::UnboxIntMove,
+            (RawKind::Float, false) => CorePrimOp::UnboxFloat,
+            (RawKind::Float, true) => CorePrimOp::UnboxFloatMove,
+        }
+    }
+}
+
 impl FluxRep {
     /// Derive the runtime representation from a `CoreType`.
     pub fn from_core_type(ty: &CoreType) -> Self {
@@ -307,6 +353,15 @@ impl FluxRep {
     /// does: the native backend keeps every Float in a heap box.
     pub fn needs_rc(self) -> bool {
         matches!(self, FluxRep::BoxedRep | FluxRep::TaggedRep | FluxRep::FloatRep)
+    }
+
+    /// The raw word a binder of this rep holds after explicit boxing, if it
+    /// holds one.
+    pub fn raw_kind(self) -> Option<RawKind> {
+        match self {
+            FluxRep::IntRep => Some(RawKind::Int),
+            _ => None,
+        }
     }
 
     /// Derive the runtime representation from a syntactic `TypeExpr`.

@@ -5,9 +5,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::reps::{
-    Node, Rep, free_locals, gives_raw, matches_structure, takes_raw, unboxes, walk, walk_pat,
+    Node, Rep, free_locals, gives, lit_kind, matches_structure, takes, unboxes, walk, walk_pat,
 };
-use crate::core::{CoreBinder, CoreBinderId, CoreExpr, CoreLit, CorePat, CoreProgram, FluxRep};
+use crate::core::{CoreBinder, CoreBinderId, CoreExpr, CorePat, CoreProgram};
 use crate::syntax::Identifier;
 
 use super::super::workers::{WorkerAbi, WorkerMap, worker_call};
@@ -55,7 +55,7 @@ pub(crate) fn check_program(
 }
 
 fn rep_of(binder: &CoreBinder) -> Rep {
-    if binder.rep == FluxRep::IntRep { Rep::Raw } else { Rep::Uniform }
+    Rep::of(binder.rep.raw_kind())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl Checker<'_> {
             ));
         }
         for (param, &raw) in params.iter().zip(&worker.raw_params) {
-            let want = if raw { Rep::Raw } else { Rep::Uniform };
+            let want = Rep::of(raw);
             if rep_of(param) != want {
                 self.report(format!(
                     "worker parameter {:?} is {:?} but its ABI says {want:?}",
@@ -96,7 +96,7 @@ impl Checker<'_> {
                 ));
             }
         }
-        self.result = if worker.raw_result { Rep::Raw } else { Rep::Uniform };
+        self.result = Rep::of(worker.raw_result);
         self.expr(body, Want::Is(self.result));
         self.result = Rep::Uniform;
     }
@@ -130,8 +130,15 @@ impl Checker<'_> {
                 let have = self.var_rep(var.binder);
                 self.gives(have, want, &format!("variable {:?}", var.binder));
             }
-            CoreExpr::Lit(CoreLit::Int(_), _) => {}
-            CoreExpr::Lit(..) => self.gives(Rep::Uniform, want, "a literal"),
+            // A number literal is either a raw word of its kind or a uniform
+            // one: LIR makes the constant each position takes.
+            CoreExpr::Lit(lit, _) => {
+                let raw_ok =
+                    matches!(want, Want::Is(Rep::Raw(kind)) if lit_kind(lit) == Some(kind));
+                if !raw_ok {
+                    self.gives(Rep::Uniform, want, "a literal");
+                }
+            }
             CoreExpr::Lam { params, body, .. } => {
                 self.closure(params, &[], expr, "lambda");
                 let result = std::mem::replace(&mut self.result, Rep::Uniform);
@@ -142,21 +149,17 @@ impl Checker<'_> {
             CoreExpr::App { func, args, .. } => {
                 let mut worker = None;
                 if let CoreExpr::Var { var, .. } = func.as_ref() {
-                    if self.var_rep(var.binder) == Rep::Raw {
+                    if matches!(self.var_rep(var.binder), Rep::Raw(_)) {
                         self.report(format!("a raw word {:?} is called", var.binder));
                     }
                     worker = worker_call(self.workers, var.binder, args.len()).cloned();
                 }
                 let raw_params = worker.as_ref().map(|worker| worker.raw_params.as_slice());
                 for (index, arg) in args.iter().enumerate() {
-                    let raw = raw_params.is_some_and(|raw| raw[index]);
-                    self.expr(arg, Want::Is(if raw { Rep::Raw } else { Rep::Uniform }));
+                    let raw = raw_params.and_then(|raw| raw[index]);
+                    self.expr(arg, Want::Is(Rep::of(raw)));
                 }
-                let have = if worker.is_some_and(|worker| worker.raw_result) {
-                    Rep::Raw
-                } else {
-                    Rep::Uniform
-                };
+                let have = Rep::of(worker.and_then(|worker| worker.raw_result));
                 self.gives(have, want, "a call");
             }
             CoreExpr::Let { var, rhs, body, .. } => {
@@ -231,11 +234,10 @@ impl Checker<'_> {
                             self.report(format!("{op:?} takes {arg:?}, not a uniform variable"));
                         }
                     } else {
-                        let rep = if takes_raw(*op) { Rep::Raw } else { Rep::Uniform };
-                        self.expr(arg, Want::Is(rep));
+                        self.expr(arg, Want::Is(Rep::of(takes(*op))));
                     }
                 }
-                let have = if gives_raw(*op) { Rep::Raw } else { Rep::Uniform };
+                let have = Rep::of(gives(*op));
                 self.gives(have, want, &format!("{op:?}"));
             }
             CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
@@ -292,7 +294,7 @@ impl Checker<'_> {
             .filter(|id| {
                 !bound.contains(id)
                     && !self.globals.contains(id)
-                    && self.reps.get(id) == Some(&Rep::Raw)
+                    && matches!(self.reps.get(id), Some(Rep::Raw(_)))
             })
             .collect();
         captured.sort();
@@ -302,8 +304,8 @@ impl Checker<'_> {
     }
 
     fn uniform_binder(&mut self, binder: &CoreBinder, what: &str) {
-        if rep_of(binder) == Rep::Raw {
-            self.report(format!("{what} {:?} is IntRep", binder.id));
+        if let Rep::Raw(kind) = rep_of(binder) {
+            self.report(format!("{what} {:?} is a raw {kind:?}", binder.id));
         }
     }
 }
@@ -311,7 +313,7 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{CoreAlt, CoreDef, CoreHandler, CorePrimOp, CoreTag};
+    use crate::core::{CoreAlt, CoreDef, CoreHandler, CoreLit, CorePrimOp, CoreTag, FluxRep};
     use crate::diagnostics::position::Span;
     use crate::syntax::symbol::Symbol;
 
@@ -413,14 +415,14 @@ mod tests {
     fn a_raw_word_passed_to_a_call_is_rejected() {
         let (p, x) = (tagged(1), raw(2));
         let body = let_in(x, prim(CorePrimOp::UnboxInt, vec![v(p)]), call(vec![v(x)]));
-        rejected(check(vec![p], body), "Raw word where a Uniform one");
+        rejected(check(vec![p], body), "Raw(Int) word where a Uniform one");
     }
 
     #[test]
     fn a_tagged_word_in_int_arithmetic_is_rejected() {
         let p = tagged(1);
         let body = let_in(raw(2), prim(CorePrimOp::IAdd, vec![v(p), int(1)]), int(0));
-        rejected(check(vec![p], body), "Uniform word where a Raw one");
+        rejected(check(vec![p], body), "Uniform word where a Raw(Int) one");
     }
 
     #[test]
@@ -438,7 +440,7 @@ mod tests {
             prim(CorePrimOp::UnboxInt, vec![v(p)]),
             prim(CorePrimOp::IAdd, vec![v(x), int(1)]),
         );
-        rejected(check(vec![p], body), "IAdd gives a Raw word");
+        rejected(check(vec![p], body), "IAdd gives a Raw(Int) word");
     }
 
     #[test]
@@ -483,7 +485,7 @@ mod tests {
         let case =
             CoreExpr::Case { scrutinee: Box::new(v(x)), alts: vec![alt], join_ty: None, span: s() };
         let body = let_in(x, prim(CorePrimOp::UnboxInt, vec![v(p)]), case);
-        rejected(check(vec![p], body), "but its scrutinee is Raw");
+        rejected(check(vec![p], body), "but its scrutinee is Raw(Int)");
     }
 
     #[test]
@@ -543,7 +545,8 @@ mod tests {
     }
 
     fn worker(raw_params: Vec<bool>) -> WorkerAbi {
-        WorkerAbi { raw_params, raw_result: true }
+        let int = |raw: bool| raw.then_some(crate::core::RawKind::Int);
+        WorkerAbi { raw_params: raw_params.into_iter().map(int).collect(), raw_result: int(true) }
     }
 
     #[test]
@@ -584,7 +587,7 @@ mod tests {
         workers.insert(CoreBinderId(GLOBAL), worker(vec![true]));
         rejected(
             check_with_workers(tagged(GLOBAL), vec![n], call(vec![v(n)]), &workers),
-            "a Uniform word where a Raw one is wanted",
+            "a Uniform word where a Raw(Int) one is wanted",
         );
     }
 }

@@ -1,70 +1,80 @@
-//! What `explicit_boxing` and its checker agree on: which words are raw Ints
-//! and which positions take them.
+//! What `explicit_boxing` and its checker agree on: which words are raw, of
+//! which kind, and which positions take them.
 
 use std::collections::HashSet;
 
-use crate::core::{CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CorePat, CorePrimOp, CoreProgram};
+use crate::core::{
+    CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreLit, CorePat, CorePrimOp, CoreProgram, RawKind,
+};
 
-/// How a value is held: a raw Int, or the uniform word every other position
-/// takes. Bool, Float and Unit binders count as uniform here, since only Ints
-/// change representation.
+/// How a value is held: a raw Int or Float, or the uniform word every other
+/// position takes. Bool and Unit binders count as uniform here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rep {
-    Raw,
+    Raw(RawKind),
     Uniform,
 }
 
-/// Whether `op` takes raw Ints.
-pub(crate) fn takes_raw(op: CorePrimOp) -> bool {
-    use CorePrimOp::*;
-    matches!(
-        op,
-        IAdd | ISub
-            | IMul
-            | IDiv
-            | IMod
-            | ICmpEq
-            | ICmpNe
-            | ICmpLt
-            | ICmpLe
-            | ICmpGt
-            | ICmpGe
-            | BitAnd
-            | BitOr
-            | BitXor
-            | BitShl
-            | BitShr
-            | BoxInt
-    )
+impl Rep {
+    /// A position that takes `kind` raw, or the uniform word.
+    pub(crate) fn of(kind: Option<RawKind>) -> Rep {
+        kind.map_or(Rep::Uniform, Rep::Raw)
+    }
 }
 
-/// Whether `op` gives a raw Int.
-pub(crate) fn gives_raw(op: CorePrimOp) -> bool {
+/// The raw words `op` takes, if it takes any.
+pub(crate) fn takes(op: CorePrimOp) -> Option<RawKind> {
     use CorePrimOp::*;
-    matches!(
-        op,
-        IAdd | ISub
-            | IMul
-            | IDiv
-            | IMod
-            | BitAnd
-            | BitOr
-            | BitXor
-            | BitShl
-            | BitShr
-            | UnboxInt
-            | UnboxIntMove
-    )
+    match op {
+        IAdd | ISub | IMul | IDiv | IMod | ICmpEq | ICmpNe | ICmpLt | ICmpLe | ICmpGt | ICmpGe
+        | BitAnd | BitOr | BitXor | BitShl | BitShr | BoxInt => Some(RawKind::Int),
+        _ => None,
+    }
+}
+
+/// The raw word `op` gives, if it gives one.
+pub(crate) fn gives(op: CorePrimOp) -> Option<RawKind> {
+    use CorePrimOp::*;
+    match op {
+        IAdd | ISub | IMul | IDiv | IMod | BitAnd | BitOr | BitXor | BitShl | BitShr | UnboxInt
+        | UnboxIntMove => Some(RawKind::Int),
+        _ => None,
+    }
 }
 
 /// Whether `op` unboxes: its argument is a uniform variable, never a literal.
 pub(crate) fn unboxes(op: CorePrimOp) -> bool {
-    matches!(op, CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove)
+    use CorePrimOp::*;
+    matches!(op, UnboxInt | UnboxIntMove | UnboxFloat | UnboxFloatMove)
+}
+
+/// Whether `op` boxes a raw word, giving a fresh uniform one.
+pub(crate) fn boxes(op: CorePrimOp) -> bool {
+    matches!(op, CorePrimOp::BoxInt | CorePrimOp::BoxFloat)
+}
+
+/// The kind of raw word a literal is, if it can be one.
+pub(crate) fn lit_kind(lit: &CoreLit) -> Option<RawKind> {
+    match lit {
+        CoreLit::Int(_) => Some(RawKind::Int),
+        CoreLit::Float(_) => Some(RawKind::Float),
+        _ => None,
+    }
+}
+
+/// The typed operation a generic operator stands for when its `arity`
+/// arguments are all raw words of `kind`.
+pub(crate) fn typed_op(op: CorePrimOp, kind: RawKind, arity: usize) -> Option<CorePrimOp> {
+    match kind {
+        RawKind::Int if arity == 2 => int_op(op),
+        RawKind::Float => float_op(op, arity),
+        RawKind::Int => None,
+    }
 }
 
 /// The Int operation a generic operator stands for when both of its
 /// arguments are Ints.
-pub(crate) fn int_op(op: CorePrimOp) -> Option<CorePrimOp> {
+fn int_op(op: CorePrimOp) -> Option<CorePrimOp> {
     use CorePrimOp::*;
     Some(match op {
         Add => IAdd,
@@ -79,6 +89,35 @@ pub(crate) fn int_op(op: CorePrimOp) -> Option<CorePrimOp> {
         Gt => ICmpGt,
         Ge => ICmpGe,
         _ => return None,
+    })
+}
+
+/// The Float operation a generic operator stands for when its arguments are
+/// Floats: lowering already types the binary ones HM proves Float, but `Neg`
+/// is always generic.
+fn float_op(op: CorePrimOp, arity: usize) -> Option<CorePrimOp> {
+    use CorePrimOp::*;
+    Some(match (op, arity) {
+        (Neg, 1) => FNeg,
+        (Add, 2) => FAdd,
+        (Sub, 2) => FSub,
+        (Mul, 2) => FMul,
+        (Div, 2) => FDiv,
+        (Eq, 2) => FCmpEq,
+        (NEq, 2) => FCmpNe,
+        (Lt, 2) => FCmpLt,
+        (Le, 2) => FCmpLe,
+        (Gt, 2) => FCmpGt,
+        (Ge, 2) => FCmpGe,
+        _ => return None,
+    })
+}
+
+/// The kind of literal a `Case` matches its scrutinee against, if any.
+pub(crate) fn literal_kind(alts: &[CoreAlt]) -> Option<RawKind> {
+    alts.iter().find_map(|alt| match &alt.pat {
+        CorePat::Lit(lit) => lit_kind(lit),
+        _ => None,
     })
 }
 

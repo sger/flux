@@ -22,11 +22,11 @@ pub(crate) mod reps;
 
 use std::collections::{HashMap, HashSet};
 
-use reps::{Rep, free_locals, gives_raw, int_op, matches_structure, takes_raw};
+use reps::{Rep, boxes, free_locals, gives, lit_kind, literal_kind, matches_structure, takes};
 
 use crate::core::{
     CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreProgram,
-    CoreVarRef, FluxRep, passes::primop_result_rep,
+    CoreVarRef, FluxRep, RawKind, passes::primop_result_rep,
 };
 use crate::diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticPhase, compiler_errors::IR_VERIFY_FAILURE,
@@ -94,9 +94,10 @@ pub(crate) fn explicit_boxing(program: &mut CoreProgram, workers: &WorkerMap) {
 /// How a local variable is held.
 #[derive(Debug, Clone, Copy)]
 enum Slot {
-    Raw(Identifier),
+    Raw(RawKind, Identifier),
     Uniform,
-    /// A uniform word holding an Int, with a raw copy made on demand.
+    /// A uniform word holding an Int or a Float, with a raw copy made on
+    /// demand.
     Source(usize),
 }
 
@@ -109,9 +110,10 @@ struct Source {
     /// A function parameter: its raw copy may consume it, which makes the
     /// parameter owned, so a caller's fresh box moves in.
     movable: bool,
-    /// Whether its type says Int. A uniform parameter of another type is a
-    /// source only for the raw reads Int operations already make of it.
-    int: bool,
+    /// The raw word its type says it holds. A uniform parameter of another
+    /// type is a source only for the raw reads Int operations already make
+    /// of it, so its raw copy is an Int.
+    kind: Option<RawKind>,
     /// A parameter something reads raw: its raw copy consumes it at entry,
     /// and each uniform use boxes that copy afresh.
     rebox: bool,
@@ -149,10 +151,11 @@ pub(crate) fn reads_param_raw(
         sources: Vec::new(),
         result: Rep::Uniform,
     };
-    for param in params.iter().filter(|param| param.rep == FluxRep::IntRep) {
+    for param in params.iter().filter(|param| param.rep.raw_kind().is_some()) {
         boxer.bind(param);
     }
-    boxer.reads_raw(body, id, true, &mut HashSet::new())
+    let kind = params.iter().find(|param| param.id == id).and_then(|param| param.rep.raw_kind());
+    boxer.reads_raw(body, id, kind, &mut HashMap::new())
 }
 
 impl Boxer<'_> {
@@ -186,7 +189,7 @@ impl Boxer<'_> {
     ) -> CoreExpr {
         let mut sources = Vec::new();
         for (param, &raw) in params.iter_mut().zip(&worker.raw_params) {
-            if raw {
+            if raw.is_some() {
                 self.bind(param);
             } else if let Some(index) = self.param_source(param) {
                 sources.push(index);
@@ -194,10 +197,10 @@ impl Boxer<'_> {
         }
         for &index in &sources {
             let id = self.sources[index].tagged.id;
-            let int = self.sources[index].int;
-            self.sources[index].rebox = self.reads_raw(&body, id, int, &mut HashSet::new());
+            let kind = self.sources[index].kind;
+            self.sources[index].rebox = self.reads_raw(&body, id, kind, &mut HashMap::new());
         }
-        self.result = if worker.raw_result { Rep::Raw } else { Rep::Uniform };
+        self.result = Rep::of(worker.raw_result);
         let body = self.expr(body, self.result);
         let body = self.with_raw_copies(&sources, body);
         self.result = Rep::Uniform;
@@ -223,20 +226,22 @@ impl Boxer<'_> {
     }
 
     fn bind(&mut self, binder: &CoreBinder) {
-        let slot =
-            if binder.rep == FluxRep::IntRep { Slot::Raw(binder.name) } else { Slot::Uniform };
+        let slot = match binder.rep.raw_kind() {
+            Some(kind) => Slot::Raw(kind, binder.name),
+            None => Slot::Uniform,
+        };
         self.env.insert(binder.id, slot);
     }
 
-    /// Retags an `IntRep` source binder as a uniform word, and returns the
-    /// index of its source.
+    /// Retags a source binder of a raw kind as a uniform word, and returns
+    /// the index of its source.
     fn source(&mut self, binder: &mut CoreBinder, movable: bool) -> Option<usize> {
-        if binder.rep != FluxRep::IntRep {
+        let Some(kind) = binder.rep.raw_kind() else {
             self.env.insert(binder.id, Slot::Uniform);
             return None;
-        }
-        binder.rep = FluxRep::TaggedRep;
-        let index = self.new_source(*binder, movable);
+        };
+        binder.rep = kind.uniform_rep();
+        let index = self.new_source(*binder, movable, Some(kind));
         self.env.insert(binder.id, Slot::Source(index));
         Some(index)
     }
@@ -254,7 +259,7 @@ impl Boxer<'_> {
             raw: None,
             read_uniform: false,
             movable: true,
-            int: false,
+            kind: None,
             rebox: false,
         });
         let index = self.sources.len() - 1;
@@ -262,16 +267,21 @@ impl Boxer<'_> {
         Some(index)
     }
 
-    fn new_source(&mut self, tagged: CoreBinder, movable: bool) -> usize {
+    fn new_source(&mut self, tagged: CoreBinder, movable: bool, kind: Option<RawKind>) -> usize {
         self.sources.push(Source {
             tagged,
             raw: None,
             read_uniform: false,
             movable,
-            int: true,
+            kind,
             rebox: false,
         });
         self.sources.len() - 1
+    }
+
+    /// The kind of a source's raw copy.
+    fn raw_kind(&self, index: usize) -> RawKind {
+        self.sources[index].kind.unwrap_or(RawKind::Int)
     }
 
     fn raw_copy(&mut self, index: usize) -> CoreBinder {
@@ -284,7 +294,7 @@ impl Boxer<'_> {
         // a second binder of the same name would show it twice.
         let source = &self.sources[index];
         let name = (source.movable && source.rebox).then_some(source.tagged.name);
-        let raw = self.mint(FluxRep::IntRep, name);
+        let raw = self.mint(self.raw_kind(index).rep(), name);
         self.sources[index].raw = Some(raw);
         raw
     }
@@ -301,8 +311,9 @@ impl Boxer<'_> {
             return self.uniform_read(index);
         }
         let raw = self.raw_copy(index);
-        let boxed = self.mint(FluxRep::TaggedRep, None);
-        lets.push((boxed, prim(CorePrimOp::BoxInt, CoreExpr::bound_var(&raw, span), span)));
+        let kind = self.raw_kind(index);
+        let boxed = self.mint(kind.uniform_rep(), None);
+        lets.push((boxed, prim(kind.box_op(), CoreExpr::bound_var(&raw, span), span)));
         boxed
     }
 
@@ -310,26 +321,40 @@ impl Boxer<'_> {
     /// needs one.
     fn var_as(&mut self, var: CoreVarRef, span: Span, want: Rep, lets: &mut Lets) -> CoreExpr {
         match (self.slot(&var), want) {
-            (Slot::Raw(_), Rep::Raw) | (Slot::Uniform, Rep::Uniform) => CoreExpr::Var { var, span },
-            (Slot::Raw(_), Rep::Uniform) => {
-                let boxed = self.mint(FluxRep::TaggedRep, None);
-                lets.push((boxed, prim(CorePrimOp::BoxInt, CoreExpr::Var { var, span }, span)));
-                CoreExpr::bound_var(&boxed, span)
+            (Slot::Uniform, Rep::Uniform) => CoreExpr::Var { var, span },
+            (Slot::Raw(have, _), Rep::Raw(want)) if have == want => CoreExpr::Var { var, span },
+            (Slot::Raw(kind, _), _) => {
+                let boxed = self.mint(kind.uniform_rep(), None);
+                lets.push((boxed, prim(kind.box_op(), CoreExpr::Var { var, span }, span)));
+                self.unbox_as(boxed, span, want, lets)
             }
-            (Slot::Uniform, Rep::Raw) => {
-                let raw = self.mint(FluxRep::IntRep, None);
-                lets.push((raw, prim(CorePrimOp::UnboxInt, CoreExpr::Var { var, span }, span)));
+            (Slot::Uniform, Rep::Raw(kind)) => {
+                let raw = self.mint(kind.rep(), None);
+                lets.push((raw, prim(kind.unbox_op(false), CoreExpr::Var { var, span }, span)));
                 CoreExpr::bound_var(&raw, span)
             }
-            (Slot::Source(index), Rep::Raw) => {
+            (Slot::Source(index), Rep::Raw(kind)) if kind == self.raw_kind(index) => {
                 let raw = self.raw_copy(index);
                 CoreExpr::bound_var(&raw, span)
             }
-            (Slot::Source(index), Rep::Uniform) => {
+            (Slot::Source(index), _) => {
                 let tagged = self.uniform_word(index, span, lets);
-                CoreExpr::bound_var(&tagged, span)
+                self.unbox_as(tagged, span, want, lets)
             }
         }
+    }
+
+    /// The uniform word `tagged` as `want`: itself, or a borrowing unbox
+    /// bound in `lets`. A source read as a raw word of another kind than its
+    /// own takes this path, as a raw word of the wrong kind would: neither
+    /// happens in a program that type checks.
+    fn unbox_as(&mut self, tagged: CoreBinder, span: Span, want: Rep, lets: &mut Lets) -> CoreExpr {
+        let Rep::Raw(kind) = want else {
+            return CoreExpr::bound_var(&tagged, span);
+        };
+        let raw = self.mint(kind.rep(), None);
+        lets.push((raw, prim(kind.unbox_op(false), CoreExpr::bound_var(&tagged, span), span)));
+        CoreExpr::bound_var(&raw, span)
     }
 
     /// An argument: after ANF, a variable or a literal.
@@ -345,32 +370,35 @@ impl Boxer<'_> {
         args.into_iter().map(|arg| self.atom(arg, want, lets)).collect()
     }
 
-    /// Whether a generic operator's arguments are all Ints, at least one of
-    /// them a variable, so the Int operation can take its place.
-    fn int_args(&self, args: &[CoreExpr]) -> bool {
+    /// The kind of raw word a generic operator's arguments all are, at least
+    /// one of them a variable, so the typed operation can take its place.
+    fn raw_args(&self, args: &[CoreExpr]) -> Option<RawKind> {
+        let mut kind = None;
         let mut any_var = false;
-        let all_int = args.len() == 2
-            && args.iter().all(|arg| match arg {
-                CoreExpr::Lit(CoreLit::Int(_), _) => true,
+        for arg in args {
+            let arg_kind = match arg {
+                CoreExpr::Lit(lit, _) => lit_kind(lit)?,
                 CoreExpr::Var { var, .. } => {
                     any_var = true;
                     match self.slot(var) {
-                        Slot::Raw(_) => true,
-                        Slot::Source(index) => self.sources[index].int,
-                        Slot::Uniform => false,
+                        Slot::Raw(kind, _) => kind,
+                        Slot::Source(index) => self.sources[index].kind?,
+                        Slot::Uniform => return None,
                     }
                 }
-                _ => false,
-            });
-        all_int && any_var
+                _ => return None,
+            };
+            if kind.is_some_and(|kind| kind != arg_kind) {
+                return None;
+            }
+            kind = Some(arg_kind);
+        }
+        if any_var { kind } else { None }
     }
 
-    /// The Int operation a generic operator becomes, if it does.
+    /// The typed operation a generic operator becomes, if it does.
     fn typed_op(&self, op: CorePrimOp, args: &[CoreExpr]) -> CorePrimOp {
-        match int_op(op) {
-            Some(int) if self.int_args(args) => int,
-            _ => op,
-        }
+        self.raw_args(args).and_then(|kind| reps::typed_op(op, kind, args.len())).unwrap_or(op)
     }
 
     /// `expr`, whose value is `have`, converted to `want`. `fresh` says
@@ -378,17 +406,22 @@ impl Boxer<'_> {
     fn convert(&mut self, expr: CoreExpr, have: Rep, want: Rep, fresh: bool) -> CoreExpr {
         let span = expr.span();
         match (have, want) {
-            (Rep::Raw, Rep::Raw) | (Rep::Uniform, Rep::Uniform) => expr,
-            (Rep::Raw, Rep::Uniform) => {
-                let raw = self.mint(FluxRep::IntRep, None);
-                let boxed = prim(CorePrimOp::BoxInt, CoreExpr::bound_var(&raw, span), span);
+            (Rep::Uniform, Rep::Uniform) => expr,
+            (Rep::Raw(have), Rep::Raw(want)) if have == want => expr,
+            (Rep::Raw(kind), Rep::Uniform) => {
+                let raw = self.mint(kind.rep(), None);
+                let boxed = prim(kind.box_op(), CoreExpr::bound_var(&raw, span), span);
                 let_in(raw, expr, boxed, span)
             }
-            (Rep::Uniform, Rep::Raw) => {
-                let tagged = self.mint(FluxRep::TaggedRep, None);
-                let op = if fresh { CorePrimOp::UnboxIntMove } else { CorePrimOp::UnboxInt };
-                let raw = prim(op, CoreExpr::bound_var(&tagged, span), span);
+            (Rep::Uniform, Rep::Raw(kind)) => {
+                let tagged = self.mint(kind.uniform_rep(), None);
+                let raw = prim(kind.unbox_op(fresh), CoreExpr::bound_var(&tagged, span), span);
                 let_in(tagged, expr, raw, span)
+            }
+            // Raw words of two kinds: see `unbox_as`.
+            (Rep::Raw(_), Rep::Raw(_)) => {
+                let boxed = self.convert(expr, have, Rep::Uniform, fresh);
+                self.convert(boxed, Rep::Uniform, want, true)
             }
         }
     }
@@ -396,11 +429,11 @@ impl Boxer<'_> {
     fn expr(&mut self, expr: CoreExpr, want: Rep) -> CoreExpr {
         match expr {
             CoreExpr::Var { var, span } => match (self.slot(&var), want) {
-                (Slot::Raw(_), Rep::Uniform) => {
-                    prim(CorePrimOp::BoxInt, CoreExpr::Var { var, span }, span)
+                (Slot::Raw(kind, _), Rep::Uniform) => {
+                    prim(kind.box_op(), CoreExpr::Var { var, span }, span)
                 }
-                (Slot::Uniform, Rep::Raw) => {
-                    prim(CorePrimOp::UnboxInt, CoreExpr::Var { var, span }, span)
+                (Slot::Uniform, Rep::Raw(kind)) => {
+                    prim(kind.unbox_op(false), CoreExpr::Var { var, span }, span)
                 }
                 _ => {
                     let mut lets = Vec::new();
@@ -429,12 +462,9 @@ impl Boxer<'_> {
                         let args = args
                             .into_iter()
                             .zip(&worker.raw_params)
-                            .map(|(arg, &raw)| {
-                                let want = if raw { Rep::Raw } else { Rep::Uniform };
-                                self.atom(arg, want, &mut lets)
-                            })
+                            .map(|(arg, &raw)| self.atom(arg, Rep::of(raw), &mut lets))
                             .collect();
-                        (args, if worker.raw_result { Rep::Raw } else { Rep::Uniform })
+                        (args, Rep::of(worker.raw_result))
                     }
                     None => (self.atoms(args, Rep::Uniform, &mut lets), Rep::Uniform),
                 };
@@ -453,11 +483,10 @@ impl Boxer<'_> {
             }
             CoreExpr::PrimOp { op, args, span } => {
                 let op = self.typed_op(op, &args);
-                let arg_want = if takes_raw(op) { Rep::Raw } else { Rep::Uniform };
                 let mut lets = Vec::new();
-                let args = self.atoms(args, arg_want, &mut lets);
-                let have = if gives_raw(op) { Rep::Raw } else { Rep::Uniform };
-                let fresh = op == CorePrimOp::BoxInt;
+                let args = self.atoms(args, Rep::of(takes(op)), &mut lets);
+                let have = Rep::of(gives(op));
+                let fresh = boxes(op);
                 wrap(lets, self.convert(CoreExpr::PrimOp { op, args, span }, have, want, fresh))
             }
             CoreExpr::MemberAccess { object, member, span } => {
@@ -487,16 +516,17 @@ impl Boxer<'_> {
             CoreExpr::Let { mut var, rhs, body, span } => {
                 if var.rep == FluxRep::TaggedRep
                     && let CoreExpr::PrimOp { op, args, .. } = rhs.as_ref()
-                    && int_op(*op).is_some()
-                    && self.int_args(args)
                 {
-                    var.rep = primop_result_rep(&self.typed_op(*op, args));
+                    let typed = self.typed_op(*op, args);
+                    if typed != *op {
+                        var.rep = primop_result_rep(&typed);
+                    }
                 }
-                // An Int a call or a read hands back stays the uniform word it
-                // came as, and is unboxed only for its raw uses: a binder
-                // that only goes back out (`let r = f(x); r`) must leave the
-                // call last, or it is no longer a tail call.
-                if var.rep == FluxRep::IntRep
+                // An Int or Float a call or a read hands back stays the
+                // uniform word it came as, and is unboxed only for its raw
+                // uses: a binder that only goes back out (`let r = f(x); r`)
+                // must leave the call last, or it is no longer a tail call.
+                if var.rep.raw_kind().is_some()
                     && let Some(fresh) = self.uniform_producer(&rhs)
                 {
                     let mut lets = Vec::new();
@@ -509,7 +539,7 @@ impl Boxer<'_> {
                         CoreExpr::Let { var, rhs: Box::new(rhs), body: Box::new(body), span },
                     );
                 }
-                let rhs_want = if var.rep == FluxRep::IntRep { Rep::Raw } else { Rep::Uniform };
+                let rhs_want = Rep::of(var.rep.raw_kind());
                 let mut lets = Vec::new();
                 let rhs = self.rhs(*rhs, rhs_want, &mut lets);
                 self.bind(&var);
@@ -566,7 +596,7 @@ impl Boxer<'_> {
                 // @KI-256: a worker's raw result needs no unbox.
                 CoreExpr::Var { var, .. }
                     if worker_call(self.workers, var.binder, args.len())
-                        .is_some_and(|worker| worker.raw_result) =>
+                        .is_some_and(|worker| worker.raw_result.is_some()) =>
                 {
                     None
                 }
@@ -576,7 +606,7 @@ impl Boxer<'_> {
             CoreExpr::Con { .. } => Some(true),
             CoreExpr::PrimOp { op, args, .. } => {
                 let op = self.typed_op(*op, args);
-                (!gives_raw(op)).then_some(op == CorePrimOp::BoxInt)
+                gives(op).is_none().then_some(boxes(op))
             }
             CoreExpr::Perform { .. }
             | CoreExpr::Handle { .. }
@@ -614,10 +644,11 @@ impl Boxer<'_> {
             self.atom(scrutinee, Rep::Uniform, &mut lets)
         } else {
             match scrutinee {
-                // An Int matched against literals is read raw, so a parameter
-                // matched and then counted down needs no uniform read.
+                // An Int or Float matched against literals is read raw, so a
+                // parameter matched and then counted down needs no uniform
+                // read.
                 CoreExpr::Var { var, span } => match self.slot(&var) {
-                    Slot::Source(index) if matches_int_literals(&alts) => {
+                    Slot::Source(index) if literal_kind(&alts) == Some(self.raw_kind(index)) => {
                         CoreExpr::bound_var(&self.raw_copy(index), span)
                     }
                     Slot::Source(index) => {
@@ -628,17 +659,20 @@ impl Boxer<'_> {
                 other => self.expr(other, Rep::Uniform),
             }
         };
-        let scrutinee_raw = matches!(
-            &scrutinee,
-            CoreExpr::Var { var, .. } if matches!(self.slot(var), Slot::Raw(_))
-        );
+        let scrutinee_kind = match &scrutinee {
+            CoreExpr::Var { var, .. } => match self.slot(var) {
+                Slot::Raw(kind, _) => Some(kind),
+                _ => None,
+            },
+            _ => None,
+        };
         let alts = alts
             .into_iter()
             .map(|mut alt| {
                 let mut sources = Vec::new();
                 match &mut alt.pat {
-                    CorePat::Var(binder) if scrutinee_raw => {
-                        binder.rep = FluxRep::IntRep;
+                    CorePat::Var(binder) if let Some(kind) = scrutinee_kind => {
+                        binder.rep = kind.rep();
                         self.bind(binder);
                     }
                     pat => self.pattern(pat, &mut sources),
@@ -684,9 +718,9 @@ impl Boxer<'_> {
         let result = std::mem::replace(&mut self.result, Rep::Uniform);
         for param in &mut params {
             if let Some(index) = self.param_source(param) {
-                let int = self.sources[index].int;
+                let kind = self.sources[index].kind;
                 self.sources[index].rebox =
-                    self.reads_raw(&body, param.id, int, &mut HashSet::new());
+                    self.reads_raw(&body, param.id, kind, &mut HashMap::new());
                 sources.push(index);
             }
         }
@@ -743,27 +777,31 @@ impl Boxer<'_> {
             let Some(&slot) = self.env.get(&id) else {
                 continue;
             };
+            let kind = match slot {
+                Slot::Raw(kind, _) => Some(kind),
+                Slot::Source(outer) => self.sources[outer].kind,
+                Slot::Uniform => None,
+            };
             let tagged = match slot {
                 Slot::Uniform => continue,
                 // The closure holds the parameter itself, as any uniform word.
-                Slot::Source(outer) if !self.sources[outer].int && !self.sources[outer].rebox => {
+                Slot::Source(outer)
+                    if self.sources[outer].kind.is_none() && !self.sources[outer].rebox =>
+                {
                     self.uniform_read(outer);
                     restore.push((id, slot));
                     self.env.insert(id, Slot::Uniform);
                     continue;
                 }
-                Slot::Raw(name) => {
-                    let boxed = self.mint(FluxRep::TaggedRep, Some(name));
+                Slot::Raw(raw_kind, name) => {
+                    let boxed = self.mint(raw_kind.uniform_rep(), Some(name));
                     let raw = CoreExpr::Var { var: CoreVarRef { name, binder: Some(id) }, span };
-                    lets.push((boxed, prim(CorePrimOp::BoxInt, raw, span)));
+                    lets.push((boxed, prim(raw_kind.box_op(), raw, span)));
                     boxed
                 }
                 Slot::Source(outer) => self.uniform_word(outer, span, lets),
             };
-            let index = self.new_source(tagged, false);
-            if let Slot::Source(outer) = slot {
-                self.sources[index].int = self.sources[outer].int;
-            }
+            let index = self.new_source(tagged, false, kind);
             restore.push((id, slot));
             self.env.insert(id, Slot::Source(index));
             sources.push(index);
@@ -772,87 +810,96 @@ impl Boxer<'_> {
     }
 
     /// Whether `expr` reads the variable `id` raw outside the functions it
-    /// defines: as an argument of an Int operation, of a generic one that
-    /// becomes an Int operation (when `int` says the variable is an Int), or
-    /// as a scrutinee matched against Int literals. `ints` collects the raw
-    /// locals seen on the way. A wrong answer costs a rebox, never a wrong
-    /// program.
+    /// defines: as an argument of an operation that takes its raw kind, of a
+    /// generic one that becomes such an operation (when `kind`, the type's
+    /// raw kind, says the variable is one), of a worker's raw position, or as
+    /// a scrutinee matched against literals. A variable with no `kind` is
+    /// read raw only as an Int. `locals` collects the raw locals seen on the
+    /// way. A wrong answer costs a rebox, never a wrong program.
     fn reads_raw(
         &self,
         expr: &CoreExpr,
         id: CoreBinderId,
-        int: bool,
-        ints: &mut HashSet<CoreBinderId>,
+        kind: Option<RawKind>,
+        locals: &mut HashMap<CoreBinderId, RawKind>,
     ) -> bool {
+        let read_as = kind.unwrap_or(RawKind::Int);
         let is_var =
             |e: &CoreExpr| matches!(e, CoreExpr::Var { var, .. } if var.binder == Some(id));
         match expr {
             CoreExpr::Var { .. } | CoreExpr::Lit(..) | CoreExpr::Lam { .. } => false,
             CoreExpr::PrimOp { op, args, .. } => {
-                let int_arg = |e: &CoreExpr| match e {
-                    CoreExpr::Lit(CoreLit::Int(_), _) => true,
-                    CoreExpr::Var { var, .. } => {
-                        var.binder == Some(id)
-                            || var.binder.is_some_and(|b| ints.contains(&b))
-                            || matches!(self.slot(var), Slot::Raw(_))
-                            || matches!(self.slot(var), Slot::Source(i) if self.sources[i].int)
-                    }
-                    _ => false,
+                let arg_kind = |e: &CoreExpr| match e {
+                    CoreExpr::Lit(lit, _) => lit_kind(lit),
+                    CoreExpr::Var { var, .. } if var.binder == Some(id) => kind,
+                    CoreExpr::Var { var, .. } => match var.binder.and_then(|b| locals.get(&b)) {
+                        Some(&local) => Some(local),
+                        None => match self.slot(var) {
+                            Slot::Raw(kind, _) => Some(kind),
+                            Slot::Source(i) => self.sources[i].kind,
+                            Slot::Uniform => None,
+                        },
+                    },
+                    _ => None,
                 };
-                let raw_op = takes_raw(*op)
-                    || (int
-                        && int_op(*op).is_some()
-                        && args.len() == 2
-                        && args.iter().all(int_arg));
+                let typed = kind.is_some_and(|kind| {
+                    reps::typed_op(*op, kind, args.len()).is_some()
+                        && args.iter().all(|arg| arg_kind(arg) == Some(kind))
+                });
+                let raw_op = takes(*op) == Some(read_as) || typed;
                 (raw_op && args.iter().any(is_var))
-                    || args.iter().any(|arg| self.reads_raw(arg, id, int, ints))
+                    || args.iter().any(|arg| self.reads_raw(arg, id, kind, locals))
             }
             CoreExpr::App { func, args, .. } => {
                 // @KI-256: a worker takes its raw positions as raw words.
                 let raw_arg = match func.as_ref() {
                     CoreExpr::Var { var, .. } => worker_call(self.workers, var.binder, args.len())
                         .is_some_and(|abi| {
-                            args.iter().zip(&abi.raw_params).any(|(arg, &raw)| raw && is_var(arg))
+                            args.iter()
+                                .zip(&abi.raw_params)
+                                .any(|(arg, &raw)| raw == Some(read_as) && is_var(arg))
                         }),
                     _ => false,
                 };
                 raw_arg
-                    || self.reads_raw(func, id, int, ints)
-                    || args.iter().any(|arg| self.reads_raw(arg, id, int, ints))
+                    || self.reads_raw(func, id, kind, locals)
+                    || args.iter().any(|arg| self.reads_raw(arg, id, kind, locals))
             }
             CoreExpr::Con { fields: args, .. } | CoreExpr::Perform { args, .. } => {
-                args.iter().any(|arg| self.reads_raw(arg, id, int, ints))
+                args.iter().any(|arg| self.reads_raw(arg, id, kind, locals))
             }
             CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-                self.reads_raw(object, id, int, ints)
+                self.reads_raw(object, id, kind, locals)
             }
-            CoreExpr::Return { value, .. } => self.reads_raw(value, id, int, ints),
+            CoreExpr::Return { value, .. } => self.reads_raw(value, id, kind, locals),
             CoreExpr::Let { var, rhs, body, .. } => {
-                let in_rhs = self.reads_raw(rhs, id, int, ints);
-                if var.rep == FluxRep::IntRep {
-                    ints.insert(var.id);
+                let in_rhs = self.reads_raw(rhs, id, kind, locals);
+                if let Some(local) = var.rep.raw_kind() {
+                    locals.insert(var.id, local);
                 }
-                in_rhs || self.reads_raw(body, id, int, ints)
+                in_rhs || self.reads_raw(body, id, kind, locals)
             }
             CoreExpr::LetRec { rhs, body, .. } => {
-                self.reads_raw(rhs, id, int, ints) || self.reads_raw(body, id, int, ints)
+                self.reads_raw(rhs, id, kind, locals) || self.reads_raw(body, id, kind, locals)
             }
             CoreExpr::LetRecGroup { bindings, body, .. } => {
-                bindings.iter().any(|(_, rhs)| self.reads_raw(rhs, id, int, ints))
-                    || self.reads_raw(body, id, int, ints)
+                bindings.iter().any(|(_, rhs)| self.reads_raw(rhs, id, kind, locals))
+                    || self.reads_raw(body, id, kind, locals)
             }
             CoreExpr::Case { scrutinee, alts, .. } => {
-                (is_var(scrutinee) && matches_int_literals(alts))
-                    || self.reads_raw(scrutinee, id, int, ints)
+                (is_var(scrutinee) && literal_kind(alts) == Some(read_as))
+                    || self.reads_raw(scrutinee, id, kind, locals)
                     || alts.iter().any(|alt| {
-                        alt.guard.as_ref().is_some_and(|guard| self.reads_raw(guard, id, int, ints))
-                            || self.reads_raw(&alt.rhs, id, int, ints)
+                        alt.guard
+                            .as_ref()
+                            .is_some_and(|guard| self.reads_raw(guard, id, kind, locals))
+                            || self.reads_raw(&alt.rhs, id, kind, locals)
                     })
             }
             // Handler clauses are functions of their own.
             CoreExpr::Handle { body, parameter, .. } => {
-                self.reads_raw(body, id, int, ints)
-                    || parameter.as_ref().is_some_and(|p| self.reads_raw(p, id, int, ints))
+                self.reads_raw(body, id, kind, locals)
+                    || parameter.as_ref().is_some_and(|p| self.reads_raw(p, id, kind, locals))
             }
         }
     }
@@ -863,17 +910,14 @@ impl Boxer<'_> {
         let span = body.span();
         let mut body = body;
         for &index in sources.iter().rev() {
+            let kind = self.raw_kind(index);
             let source = &mut self.sources[index];
             let Some(raw) = source.raw.take() else {
                 continue;
             };
             // @KI-148: consuming the parameter makes it owned, so a literal a
             // self tail call passes moves in and the call stays a jump.
-            let op = if source.movable && !source.read_uniform {
-                CorePrimOp::UnboxIntMove
-            } else {
-                CorePrimOp::UnboxInt
-            };
+            let op = kind.unbox_op(source.movable && !source.read_uniform);
             let tagged = CoreExpr::bound_var(&source.tagged, span);
             body = let_in(raw, prim(op, tagged, span), body, span);
         }
@@ -881,12 +925,9 @@ impl Boxer<'_> {
     }
 }
 
-fn matches_int_literals(alts: &[crate::core::CoreAlt]) -> bool {
-    alts.iter().any(|alt| matches!(alt.pat, CorePat::Lit(CoreLit::Int(_))))
-}
-
+/// The rep of a binder that must hold a uniform word.
 fn uniform(rep: FluxRep) -> FluxRep {
-    if rep == FluxRep::IntRep { FluxRep::TaggedRep } else { rep }
+    rep.raw_kind().map_or(rep, RawKind::uniform_rep)
 }
 
 fn prim(op: CorePrimOp, arg: CoreExpr, span: Span) -> CoreExpr {

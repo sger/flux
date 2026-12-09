@@ -475,7 +475,9 @@ fn a_dictionary_is_left_alone() {
 /// `f` (and `g`, when `g_too`) as a worker whose parameters are raw where
 /// `raw` says, with a raw result.
 fn workers(raw: &[bool], g_too: bool) -> WorkerMap {
-    let abi = WorkerAbi { raw_params: raw.to_vec(), raw_result: true };
+    let int = |raw: bool| raw.then_some(RawKind::Int);
+    let abi =
+        WorkerAbi { raw_params: raw.iter().map(|&raw| int(raw)).collect(), raw_result: int(true) };
     let mut map = WorkerMap::new();
     map.insert(CoreBinderId(FUNCTION), abi.clone());
     if g_too {
@@ -530,7 +532,8 @@ fn a_caller_that_is_not_a_worker_passes_raw_and_boxes_the_result() {
     // its unbox consumes it, and the raw result is boxed for `f`'s caller.
     let n = int_binder(1);
     let mut map = WorkerMap::new();
-    map.insert(CoreBinderId(GLOBAL), WorkerAbi { raw_params: vec![true], raw_result: true });
+    let int = Some(RawKind::Int);
+    map.insert(CoreBinderId(GLOBAL), WorkerAbi { raw_params: vec![int], raw_result: int });
     assert_eq!(
         boxed_with(vec![n], call(vec![v(n)]), &map),
         "\\(v1) -> let v902:I = UnboxIntMove(v1); let v903:I = g(v902); BoxInt(v903)"
