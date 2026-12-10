@@ -68,6 +68,104 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-282 — Natively, a lambda given to `map` leaks one closure per call when the program imports `Flow.List`
+
+**Severity:** Medium (a leak that grows with the number of calls; the output is right) · **Area:** native reference counting for a prelude name that is also imported; the cause isn't traced · **Verified:** 2026-12-10, at 3c83af3c, with `parity-check --ways vm,llvm_heap` · **From:** [KI-250](#ki-250)'s examples
+
+```flux
+import Flow.List as List
+
+fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
+
+fn turn(k: Int, acc: Int) -> Int {
+    if k == 0 { acc } else { turn(k - 1, acc + len(lambda([1, 2], k))) }
+}
+
+fn main() with IO { print(turn(100, 0)) }
+```
+
+`llvm_heap` reports 100 blocks live at exit, each a closure of 32 bytes
+allocated in `lambda`. Nothing leaks without the import, with `List.map` in
+place of `map`, or with a higher-order function the program defines itself.
+
+[KI-130](#ki-130) was the opposite case: there the call through the alias
+leaked. The leak is older than KI-250's fix, which changed no native code.
+
+### KI-281 — With `-O`, a parameter named like a top-level function replaces it in a function that is inlined
+
+**Severity:** High (a silent wrong answer on both backends) · **Area:** source-level inlining (`try_inline_call` in `src/ast/type_informed_fold.rs`) · **Verified:** 2026-12-10, at 3c83af3c, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
+
+```flux
+fn double(n: Int) -> Int { n * 2 }
+fn quad(x: Int) -> Int { double(x) * 2 }
+fn apply(double: (Int) -> Int) -> Int { quad(3) }
+
+fn main() with IO { print(apply(\n -> n + 48)) }
+```
+
+This prints 12, and 102 with `-O`. The inliner copies `quad`'s body into
+`apply`, and there `double` is the parameter. It leaves out a function whose
+own name is bound locally somewhere, but doesn't check the names its body
+uses.
+
+When the types differ, the failure is loud. With `fn f(two: Int) -> Int { g(two) }`
+and a `g` that calls the function `two`, the compiler panics at
+`src/aether/mod.rs:481`, "Aether-only expressions cannot be projected back
+into semantic Core", or reports a false E300 inside `g`.
+
+### KI-280 — A match that misses a case is accepted when the case is inside a recursive type, or when a pattern has `...` or a Float
+
+**Severity:** High (native gives a silent wrong answer) · **Area:** the exhaustiveness check (`src/ast/type_infer/pattern_coverage.rs`, `pattern_coverage_adapter.rs`) · **Verified:** 2026-12-10, at 3c83af3c, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
+
+```flux
+data L { End, Link(Int, L) }
+
+fn first(l: L) -> Int {
+    match l { End -> 0, Link(n, End) -> n }
+}
+
+fn main() with IO { print(first(Link(1, Link(2, End)))) }
+```
+
+No arm matches `Link(_, Link(_, _))`, so this should be E015. It compiles.
+Native prints 1. The VM panics with E1009, "entered unreachable CFG block",
+and with `-O` it prints `None`, which isn't an `Int`.
+
+There are three ways in:
+
+- **A recursive type.** The check unfolds a type once. The second time it
+  meets `L`, in `Link`'s field, it treats it as a type whose constructors it
+  doesn't know, and `missing_witnesses_opaque` then reports nothing missing.
+- **A pattern with `...`.** `Circle { r, ... }` becomes a wildcard, so it
+  counts as covering `Rect` too (`named_ctor_pat`).
+- **A Float literal.** `match x { 1.5 -> 1 }` is accepted, because `lit_pat`
+  turns a literal it doesn't know into a wildcard. The same match on an `Int`
+  is E015.
+
+The last two also compile, print a wrong value natively, and fail at run time
+on the VM with E1009, or E1004 with `-O`.
+
+The recursive case gives a false warning as well. Here the second
+arm is reported as a Redundant Match Arm, though only it matches
+`Add(Val(1), Var(2))`:
+
+```flux
+data Expr { Var(Int), Val(Int), Add(Expr, Expr) }
+
+fn g(e: Expr) -> Int {
+    match e {
+        Add(_, Val(_)) -> 1,
+        Add(Val(_), _) -> 2,
+        _ -> 3,
+    }
+}
+```
+
+`specialize_tys` gives such a constructor no field types, while its pattern
+still adds its fields as columns, so the two no longer line up.
+
+Until this is fixed, end a match on one of these with a `_` arm.
+
 ### KI-279 — The VM still compiles a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler
 
 **Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with a temporary probe on the choice · **From:** what [KI-250](#ki-250)'s fix leaves
