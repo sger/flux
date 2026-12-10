@@ -1,6 +1,6 @@
 - Feature Name: Raw Int workers for direct calls
 - Start Date: 2026-12-08
-- Status: Implemented (on `bench/perf-gaps`, see [As built](#as-built))
+- Status: Implemented (see [As built](#as-built))
 - Proposal PR:
 - Flux Issue: KI-256 part b (Perf Gaps task T12)
 
