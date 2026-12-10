@@ -4610,7 +4610,7 @@ impl Compiler {
         }
     }
 
-    fn is_consumable_local(&self, symbol: &Binding) -> bool {
+    pub(super) fn is_consumable_local(&self, symbol: &Binding) -> bool {
         if symbol.symbol_scope != SymbolScope::Local {
             return false;
         }

@@ -3124,10 +3124,14 @@ pub fn execute_core_primop(
             let found = usize::try_from(index).ok().and_then(|index| items.get(index));
             Ok(found.unwrap_or(&args[2]).clone())
         }
+        // @KI-261: these three move the array out of `args`, so `make_mut`
+        // copies it only when something else still refers to it.
         ArraySet => {
+            let mut args = args;
+            let value = args.swap_remove(2);
             let index = eint(&args[1], "array_set")?;
-            match &args[0] {
-                Value::Array(items) => {
+            match args.swap_remove(0) {
+                Value::Array(mut items) => {
                     if index < 0 || index as usize >= items.len() {
                         return Err(format!(
                             "array_set: index {} out of bounds for length {}",
@@ -3135,11 +3139,10 @@ pub fn execute_core_primop(
                             items.len()
                         ));
                     }
-                    let mut items = items.clone();
-                    Rc::make_mut(&mut items)[index as usize] = args[2].clone();
+                    Rc::make_mut(&mut items)[index as usize] = value;
                     Ok(Value::Array(items))
                 }
-                other => Err(terr("array_set", "Array", other)),
+                other => Err(terr("array_set", "Array", &other)),
             }
         }
         ArrayPush => {
@@ -3155,11 +3158,16 @@ pub fn execute_core_primop(
             }
         }
         ArrayConcat => {
-            let left = earr(&args[0], "concat")?;
-            let right = earr(&args[1], "concat")?;
-            let mut out = left.clone();
-            Rc::make_mut(&mut out).extend(right.iter().cloned());
-            Ok(Value::Array(out))
+            let mut args = args;
+            let right = args.swap_remove(1);
+            let right = earr(&right, "concat")?;
+            match args.swap_remove(0) {
+                Value::Array(mut left) => {
+                    Rc::make_mut(&mut left).extend(right.iter().cloned());
+                    Ok(Value::Array(left))
+                }
+                other => Err(terr("concat", "Array", &other)),
+            }
         }
         ArraySlice => {
             let arr = earr(&args[0], "slice")?;
