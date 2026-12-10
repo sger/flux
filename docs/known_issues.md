@@ -68,6 +68,71 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** writing the probes for [KI-271](#ki-271)
+
+```flux
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn f() -> Int { let g = noisy; g() }
+
+fn main() with IO { print(f()) }
+```
+
+`f` should be rejected with E400, as it is when its body is `noisy()`. It
+compiles, and prints `"x"`. These are accepted too:
+
+- a parameter: `fn run(g: () -> Int with IO) -> Int { g() }`, also with the
+  call inside an `if`;
+- a row-polymorphic parameter: `fn twice(g: () -> Int with |e) -> Int { g() }`;
+- `run(noisy)` in a function that declares nothing, which then has no trace
+  of IO at all;
+- a field: `(noisy, 1).0()`.
+
+A lambda passed directly is caught, because its body is checked against the
+function around it. The compiler finds what a call needs by looking up the
+contract of the callee's name, and a function value has none. Its type does
+carry the effects, so the check belongs in inference. This isn't KI-271,
+which loses a call to a *named* function: here neither of the VM's compilers
+reports it. Examples: `.verify/ki272/`.
+
+### KI-271 — A call inside an operand, a tuple, a `return` or an instance method isn't held to the function's declared effects
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
+
+```flux
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn f(a: Int) -> Int { a + noisy() }
+
+fn main() with IO { print(f(1)) }
+```
+
+`f` should be rejected with E400, as it is when its body is `noisy()`. It
+compiles, and prints `"x"` and `2`.
+
+| Where the call is | Result |
+|---|---|
+| the whole body, a call's argument, inside a lambda | E400 |
+| an operand of `+` or `-`, a field of a tuple, list, array, map, `Some` or `Left`, an interpolation, an index, the object of `.0` | accepted |
+| `return noisy();`, `let b = a + noisy()` | accepted |
+| a `perform` of an undeclared effect, as an operand | accepted |
+| an argument or a statement in a function that calls one with a class constraint | accepted |
+| `x + noisy()` in an instance method or a class's default method | accepted |
+| any of these in a function with an `if` or `match` | E400 |
+
+Only the AST compiler reports a missing effect. A function that would take
+the CFG path is first searched for calls it isn't allowed to make, and goes
+to the AST compiler if there is one. But each of these searches walks the
+body by hand and ends in `_ => false`, so it never looks inside an operand.
+A function that calls one with a class constraint takes the CFG path
+whatever the search finds.
+
+A function with an `if` or `match` is safe only because KI-250 sends it to
+the AST compiler. So this has to be fixed before KI-250. Examples:
+`.verify/ki271/`.
+
 ### KI-270 — On the VM, a class method given a record field read directly finds no instance
 
 **Severity:** Medium (it stops the program; binding the field first is the workaround) · **Area:** the VM's AST compiler, class dispatch (`try_resolve_class_method_call` and `class_call_type_args` in `src/compiler/expression.rs`) · **Verified:** 2026-12-10, at 65361bfb, with and without `-O` and the cache; the fuzz case also fails at acf8c694, before T15 · **From:** `cargo xtask fuzz --seed 11 --with classes,values,effects`, case 6, reduced from 126 lines to 13
