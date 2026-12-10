@@ -212,6 +212,10 @@ cargo test --all --all-features
   description is its changelog entry.
 - Architecture notes live in [`docs/internals/`](docs/internals/); test layout in
   [`tests/README.md`](tests/README.md).
+- A dev build keeps line numbers but not full debug info. To inspect the compiler in a
+  debugger, build with
+  `CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=unpacked cargo build`.
+  [`TESTING.md`](TESTING.md#debugging-the-compiler-itself) has the details.
 - Commit messages follow [`docs/internals/commit_messages.md`](docs/internals/commit_messages.md).
   Run these once in each clone:
 
