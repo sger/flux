@@ -119,6 +119,25 @@ fn a_unique_array_is_changed_in_place_ki261() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+const GET_OR_PER_TURN: &str = r"import Flow.Array as Array
+
+fn turns(n, xs, total) {
+    if n == 0 { total } else { turns(n - 1, xs, total + Array.get_or(xs, n % 200, 1)) }
+}
+
+fn main() with IO {
+    print(turns(SIZE, Array.range(0, 100), 0))
+}
+";
+
+/// `Array.get_or` gives the element or the default, with no `Some` (KI-261).
+#[test]
+fn get_or_allocates_nothing_ki261() {
+    let scratch = Scratch::new("debug-heap-array-get-or");
+    let (allocs, _, live) = per_thousand_cells(&scratch, "get_or", GET_OR_PER_TURN);
+    assert_eq!((allocs, live), (0, 0), "(allocs, live) per 1000 turns");
+}
+
 const MAP_PER_TURN: &str = r"import Flow.Map exposing (set, delete, merge, size)
 
 fn size_of(m) { size(m) }

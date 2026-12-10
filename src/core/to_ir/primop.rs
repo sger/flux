@@ -50,6 +50,7 @@ fn promoted_primop_name(op: &CorePrimOp) -> &'static str {
         CorePrimOp::Substring => "substring",
         CorePrimOp::ArrayLen => "array_len",
         CorePrimOp::ArrayGet => "array_get",
+        CorePrimOp::ArrayGetOr => "array_get_or",
         CorePrimOp::ArraySet => "array_set",
         CorePrimOp::ArrayPush => "array_push",
         CorePrimOp::ArrayConcat => "array_concat",
@@ -456,6 +457,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::Substring
             | CorePrimOp::ArrayLen
             | CorePrimOp::ArrayGet
+            | CorePrimOp::ArrayGetOr
             | CorePrimOp::ArraySet
             | CorePrimOp::ArrayPush
             | CorePrimOp::ArrayConcat

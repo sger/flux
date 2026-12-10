@@ -503,6 +503,10 @@ letrec get =
 λarr, i.
     ArrayGet(arr, i)
 
+letrec get_or =
+λarr, i, default.
+    ArrayGetOr(arr, i, default)
+
 letrec length =
 λarr.
     ArrayLen(arr)

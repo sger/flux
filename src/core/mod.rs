@@ -1030,7 +1030,12 @@ pub enum CorePrimOp {
     UnboxFloatMove = 251,
     /// Negates a Float: explicit boxing's name for `Neg` on a raw Float.
     FNeg = 252,
-    // ── Next free ID: 253 ─────────────────────────────────────────────
+
+    /// The element at an index, or a default when the index is outside the
+    /// array. Args: (array, index, default). Lends all three; the result
+    /// has a reference of its own (@KI-261).
+    ArrayGetOr = 253,
+    // ── Next free ID: 254 ─────────────────────────────────────────────
 }
 
 impl CorePrimOp {
@@ -1176,6 +1181,7 @@ impl CorePrimOp {
         match self {
             Self::ArrayLen => Some("array_len"),
             Self::ArrayGet => Some("array_get"),
+            Self::ArrayGetOr => Some("array_get_or"),
             Self::ArraySet => Some("array_set"),
             Self::ArrayPush => Some("array_push"),
             Self::ArrayConcat => Some("array_concat"),
@@ -1423,6 +1429,7 @@ impl CorePrimOp {
             250 => UnboxFloat,
             251 => UnboxFloatMove,
             252 => FNeg,
+            253 => ArrayGetOr,
             51 => WriteFile,
             52 => ReadStdin,
             53 => ReadLines,
@@ -1613,6 +1620,7 @@ impl CorePrimOp {
             ("abs", 1, CorePrimOp::Abs),
             ("array_concat", 2, CorePrimOp::ArrayConcat),
             ("array_get", 2, CorePrimOp::ArrayGet),
+            ("array_get_or", 3, CorePrimOp::ArrayGetOr),
             ("array_len", 1, CorePrimOp::ArrayLen),
             ("array_push", 2, CorePrimOp::ArrayPush),
             ("array_slice", 3, CorePrimOp::ArraySlice),
@@ -2046,7 +2054,7 @@ impl CorePrimOp {
             | HttpUnregisterConnection
             | HttpParseRequest
             | ProcRun => 2,
-            ArraySet | ArraySlice | HamtSet | Replace | StringSlice | Substring
+            ArrayGetOr | ArraySet | ArraySlice | HamtSet | Replace | StringSlice | Substring
             | HttpServeConfig => 3,
             FiberRunAsyncWith => 4,
             HttpWriteRequest => 5,

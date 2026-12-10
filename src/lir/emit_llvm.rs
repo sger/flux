@@ -4267,6 +4267,7 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         CorePrimOp::Substring => "substring",
         CorePrimOp::ArrayLen => "array_len",
         CorePrimOp::ArrayGet => "array_get",
+        CorePrimOp::ArrayGetOr => "array_get_or",
         CorePrimOp::ArraySet => "array_set",
         CorePrimOp::ArrayPush => "push",
         CorePrimOp::ArrayConcat => "concat",

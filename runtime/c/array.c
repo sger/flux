@@ -120,6 +120,16 @@ int64_t flux_array_get(int64_t arr_val, int64_t index_val) {
     return flux_wrap_some(arr->elements[idx]);
 }
 
+/* `Array.get_or` (KI-261): the element itself, or `otherwise`. All three
+ * arguments are lent, so the caller gets a reference of its own. */
+int64_t flux_array_get_or(int64_t arr_val, int64_t index_val, int64_t otherwise) {
+    FluxArray *arr = array_ptr(arr_val);
+    int64_t idx = flux_untag_int(index_val);
+    int64_t found = arr && idx >= 0 && idx < (int64_t)arr->len ? arr->elements[idx] : otherwise;
+    flux_dup(found);
+    return found;
+}
+
 /* @KI-261: `set`, `push` and `concat` take the array they change, and `set`
  * and `push` the value they store (`CorePrimOp::takes_arg`). An array with
  * any other reference, or one a thread shares, is copied: the copy counts
