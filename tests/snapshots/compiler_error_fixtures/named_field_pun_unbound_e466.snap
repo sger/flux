@@ -18,7 +18,7 @@ Hint:
   Define it first: let x = ...;
 
 Help:
-  Did you mean one of: `p`, `y`?
+  Did you mean `y`?
 
 
 error[E466]: Punned Field Not In Scope
