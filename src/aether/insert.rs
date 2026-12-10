@@ -1753,9 +1753,10 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
                 | CorePrimOp::HamtKeys
                 | CorePrimOp::HamtValues
                 // @KI-201: a new array or string (array.c, string.c,
-                // `flux_split`, `flux_trim`, `flux_upper`, `flux_lower`), or
-                // the argument counted again (`flux_array_set`,
-                // `flux_replace`). Taken for views, they were never released.
+                // `flux_split`, `flux_trim`, `flux_upper`, `flux_lower`), the
+                // array these took, changed in place (KI-261), or the
+                // argument counted again (`flux_replace`). Taken for views,
+                // they were never released.
                 | CorePrimOp::ArrayPush
                 | CorePrimOp::ArrayConcat
                 | CorePrimOp::ArraySlice
