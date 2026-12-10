@@ -655,25 +655,43 @@ Latest report:
 <!-- qsort-report:start -->
 # Quicksort Benchmark Report
 
-- Generated: 2026-11-25 09:50 UTC
+- Generated: 2026-12-10 11:54 UTC
 - Machine: macos-aarch64
 - Runs: 3 to 50, as hyperfine chose, warmup: 1
 - Workload: 48 (smoke)
-- Toolchains: flux 2c0d4ca3; hyperfine 2.0.0; rustc 1.100.0 (0ef1bc386 2026-11-09); Python 3.9.6; erlang OTP 29; elixir 1.20.5; go1.27.4 darwin/arm64
+- Toolchains: flux 7e513ad1; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
 
 | Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
 |:---|---:|---:|---:|---:|---:|---:|---:|
-| `qsort/flux` | 771.4 ms | 2.62 ms | 768.9 ms | 774.1 ms | 19.3 MiB | 20.66 G | 33.29× |
-| `qsort/flux-native` | 23.2 ms | 0.56 ms | 22.2 ms | 25.8 ms | 2.2 MiB | 543.0 M | 1.00× |
-| `qsort/rust` | 1.55 ms | 0.05 ms | 1.45 ms | 1.70 ms | 2.1 MiB | 18.9 M | 0.07× |
-| `qsort/python` | 40.2 ms | 1.71 ms | 38.7 ms | 50.3 ms | 9.7 MiB | 780.8 M | 1.73× |
-| `qsort/erlang` | 80.0 ms | 1.73 ms | 77.7 ms | 87.6 ms | 75.7 MiB | 1.56 G | 3.45× |
-| `qsort/elixir` | 140.2 ms | 4.57 ms | 136.3 ms | 159.2 ms | 82.5 MiB | 2.46 G | 6.05× |
-| `qsort/go` | 7.82 ms | 0.68 ms | 7.36 ms | 11.4 ms | 10.8 MiB | 135.3 M | 0.34× |
+| `qsort/flux` | 504.1 ms | 4.79 ms | 498.1 ms | 511.4 ms | 19.6 MiB | 13.85 G | 108.13× |
+| `qsort/flux-native` | 4.66 ms | 0.11 ms | 4.40 ms | 4.96 ms | 2.1 MiB | 96.6 M | 1.00× |
+| `qsort/rust` | 1.48 ms | 0.06 ms | 1.38 ms | 1.74 ms | 2.1 MiB | 18.9 M | 0.32× |
+| `qsort/python` | 38.2 ms | 0.52 ms | 37.3 ms | 39.9 ms | 10.2 MiB | 778.1 M | 8.20× |
+| `qsort/haskell` | 16.6 ms | 0.61 ms | 14.4 ms | 17.2 ms | 11.5 MiB | 85.3 M | 3.56× |
+| `qsort/ocaml` | 3.69 ms | 0.24 ms | 3.47 ms | 4.57 ms | 3.1 MiB | 72.2 M | 0.79× |
+| `qsort/erlang` | 81.5 ms | 2.16 ms | 79.4 ms | 92.3 ms | 76.1 MiB | 1.58 G | 17.47× |
+| `qsort/elixir` | 156.5 ms | 1.19 ms | 155.3 ms | 160.4 ms | 82.8 MiB | 2.50 G | 33.57× |
+| `qsort/go` | 8.23 ms | 0.23 ms | 7.75 ms | 8.79 ms | 10.8 MiB | 134.8 M | 1.77× |
 
-VM / native: 33.29×
+VM / native: 108.13×
 
-No baseline for macos-aarch64 yet: record one with --save-baseline.
+### Against the baseline
+
+Baseline: `benchmarks/baselines/macos-aarch64/qsort.json`
+
+| Case | Mean now | Baseline | Now / baseline | p | Verdict | Instructions now / baseline |
+|:---|---:|---:|---:|---:|:---|---:|
+| `qsort/flux` | 504.1 ms | 771.4 ms | 0.654× | 0.037 | faster | 0.6702× |
+| `qsort/flux-native` | 4.66 ms | 23.2 ms | 0.201× | 0.000 | faster | 0.1780× |
+| `qsort/rust` | 1.48 ms | 1.55 ms | 0.950× | 0.000 | faster | 0.9987× |
+| `qsort/python` | 38.2 ms | 40.2 ms | 0.951× | 0.000 | faster | 0.9965× |
+| `qsort/erlang` | 81.5 ms | 80.0 ms | 1.018× | 0.000 | slower | 1.0128× |
+| `qsort/elixir` | 156.5 ms | 140.2 ms | 1.116× | 0.000 | slower | 1.0184× |
+| `qsort/go` | 8.23 ms | 7.82 ms | 1.053× | 0.000 | slower | 0.9960× |
+
+Geomean of now / baseline: 0.757×
+
+p is the Mann–Whitney U test on every run's time. Below 0.05 the change is unlikely to be noise; with fewer than 4 runs a side it cannot get there. Instructions vary far less than time, so a change there is a better sign than one in time.
 
 ### VM counts
 
@@ -681,15 +699,15 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 
 | Count | Now | Baseline | Change |
 |:---|---:|---:|---:|
-| `aether_allocs` | 0 | – | – |
-| `aether_drops` | 66 | – | – |
-| `aether_dups` | 6 | – | – |
-| `aether_reuses` | 0 | – | – |
-| `bytecode_bytes` | 6871 | – | – |
-| `compiler_allocs` | 2054042 | – | – |
-| `core_size` | 727 | – | – |
-| `vm_allocs` | 24707096 | – | – |
-| `vm_instructions` | 32980006 | – | – |
+| `aether_allocs` | 0 | 0 | 0 |
+| `aether_drops` | 62 | 66 | -6.06% |
+| `aether_dups` | 4 | 6 | -33.33% |
+| `aether_reuses` | 0 | 0 | 0 |
+| `bytecode_bytes` | 7148 | 6871 | +4.03% |
+| `compiler_allocs` | 2077919 | 2054042 | +1.16% |
+| `core_size` | 824 | 727 | +13.34% |
+| `vm_allocs` | 14616691 | 24707096 | -40.84% |
+| `vm_instructions` | 22586336 | 32980006 | -31.52% |
 <!-- qsort-report:end -->
 
 ## Red-Black Tree
