@@ -61,6 +61,7 @@ mod adt_registry;
 pub mod binding;
 mod builder;
 mod cfg_bytecode;
+mod cfg_last_use;
 pub mod compilation_scope;
 mod constructor_info;
 mod contracts;
@@ -70,6 +71,7 @@ mod errors;
 mod expression;
 pub(crate) mod field_registry;
 mod hm_expr_typer;
+mod last_use;
 pub mod module_constants;
 pub mod module_interface;
 pub mod module_linker;
@@ -1189,6 +1191,9 @@ pub struct Compiler {
     analyze_enabled: bool,
     // Conservative per-block local-use counts used to emit consume-style local reads.
     pub(super) consumable_local_use_counts: Vec<HashMap<Symbol, usize>>,
+    // For each function body being compiled from the AST, the reads that hand
+    // a local on for the last time (`last_use`).
+    last_uses: Vec<HashSet<ExprId>>,
     pub module_contracts: ModuleContractTable,
     pub module_function_visibility: HashMap<(Symbol, Symbol), bool>,
     pub module_member_is_value: HashMap<(Symbol, Symbol), bool>,
@@ -1822,6 +1827,7 @@ impl Compiler {
             tail_calls: Vec::new(),
             analyze_enabled: false,
             consumable_local_use_counts: Vec::new(),
+            last_uses: Vec::new(),
             module_contracts: HashMap::new(),
             module_function_visibility: HashMap::new(),
             module_member_is_value: HashMap::new(),
@@ -7899,6 +7905,23 @@ impl Compiler {
         let result = f(self);
         self.consumable_local_use_counts.pop();
         result
+    }
+
+    /// Compiles a function's body with the last uses of its locals known.
+    pub(super) fn with_last_uses<F, R>(&mut self, body: &Block, f: F) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
+        self.last_uses.push(last_use::last_uses(body));
+        let result = f(self);
+        self.last_uses.pop();
+        result
+    }
+
+    /// Whether `read` hands its local on for the last time in the body being
+    /// compiled.
+    pub(super) fn is_last_use(&self, read: ExprId) -> bool {
+        self.last_uses.last().is_some_and(|reads| reads.contains(&read))
     }
 
     pub(super) fn current_consumable_local_use_counts(&self) -> Option<&HashMap<Symbol, usize>> {

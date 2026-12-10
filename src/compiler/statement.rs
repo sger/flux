@@ -2140,7 +2140,11 @@ impl Compiler {
                 runtime_param_count,
                 effects,
                 param_effect_rows,
-                |compiler| compiler.compile_block_with_tail_mode_collect_errors(body, true, false),
+                |compiler| {
+                    compiler.with_last_uses(body, |compiler| {
+                        compiler.compile_block_with_tail_mode_collect_errors(body, true, false)
+                    })
+                },
             );
             if body_errors.is_empty() {
                 if self.block_has_value_tail(body) {
@@ -2351,7 +2355,9 @@ impl Compiler {
 
             // Compile the function body.
             let body_errors = self.with_tail_position(true, |c| {
-                c.compile_block_with_tail_mode_collect_errors(entry.body, true, false)
+                c.with_last_uses(entry.body, |c| {
+                    c.compile_block_with_tail_mode_collect_errors(entry.body, true, false)
+                })
             });
             if self.block_has_value_tail(entry.body) {
                 if !self.is_last_instruction(OpCode::OpReturnValue)
