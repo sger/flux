@@ -738,12 +738,12 @@ impl Boxer<'_> {
             .into_iter()
             .map(|mut alt| {
                 let mut sources = Vec::new();
-                match &mut alt.pat {
-                    CorePat::Var(binder) if let Some(kind) = scrutinee_kind => {
+                match (&mut alt.pat, scrutinee_kind) {
+                    (CorePat::Var(binder), Some(kind)) => {
                         binder.rep = kind.rep();
                         self.bind(binder);
                     }
-                    pat => self.pattern(pat, &mut sources),
+                    (pat, _) => self.pattern(pat, &mut sources),
                 }
                 alt.guard = alt.guard.map(|guard| {
                     let guard = self.expr(guard, Rep::Uniform);
