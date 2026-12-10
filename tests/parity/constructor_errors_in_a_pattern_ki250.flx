@@ -1,0 +1,35 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-250. Only the VM's AST compiler reports an unknown constructor in a
+//      pattern and one with the wrong number of fields. The CFG path, which
+//      now takes functions with a `match`, checks neither.
+
+data Shape { Dot(Int), Line(Int, Int), Empty }
+
+fn unknown(s: Shape) -> Int {
+    match s { Dot(n) -> n, Blob(m) -> m, _ -> 0 } //~ E081
+}
+
+fn unknown_without_fields(s: Shape) -> Int {
+    match s { Dot(n) -> n, Blob -> 1, _ -> 0 } //~ E081
+}
+
+fn unknown_inside_a_pattern(s: Option<Shape>) -> Int {
+    match s { Some(Blob(1)) -> 1, _ -> 0 } //~ E081
+}
+
+fn too_few_fields(s: Shape) -> Int {
+    match s { Line(a) -> a, _ -> 0 } //~ E085
+}
+
+fn unknown_in_a_branch(s: Shape, c: Bool) -> Int {
+    if c { match s { Blob(m) -> m, _ -> 0 } } else { 1 } //~ E081
+}
+
+fn main() with IO {
+    print(unknown(Empty))
+    print(unknown_without_fields(Empty))
+    print(unknown_inside_a_pattern(None))
+    print(too_few_fields(Line(1, 2)))
+    print(unknown_in_a_branch(Empty, true))
+}
