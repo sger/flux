@@ -1,0 +1,46 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-271. A function that declares no effect is rejected wherever its
+//      body makes an effectful call. Only a call that was the whole body, a
+//      call's argument or under an `if` or `match` was seen; the others
+//      compiled, and ran the effect.
+
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn pair() -> (Int, Int) with IO { print("x"); (1, 2) }
+
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+effect Ask { ask: () -> Int }
+
+class Size<a> {
+    fn size_of(x: a) -> Int
+    fn doubled(x: a) -> Int { 2 * noisy() } //~ E400
+}
+
+instance Size<Int> {
+    fn size_of(x) { x + noisy() } //~ E400
+}
+
+fn in_whole(a: Int) -> Int { noisy() } //~ E400
+fn in_operand(a: Int) -> Int { a + noisy() } //~ E400
+fn in_negated(a: Int) -> Int { -noisy() } //~ E400
+fn in_tuple(a: Int) -> (Int, Int) { (a, noisy()) } //~ E400
+fn in_list(a: Int) -> List<Int> { [a, noisy()] } //~ E400
+fn in_array(a: Int) -> Array<Int> { [|a, noisy()|] } //~ E400
+fn in_cons(a: Int) -> List<Int> { [noisy() | []] } //~ E400
+fn in_some(a: Int) -> Option<Int> { Some(noisy()) } //~ E400
+fn in_left(a: Int) -> Either<Int, Int> { Left(noisy()) } //~ E400
+fn in_text(a: Int) -> String { "#{noisy()}" } //~ E400
+fn in_index(a: Int) -> Option<Int> { [|1, 2|][noisy()] } //~ E400
+fn in_field(a: Int) -> Int { pair().0 } //~ E400
+fn in_map(a: Int) -> Map<Int, Int> { {1: noisy()} } //~ E400
+fn in_let_value(a: Int) -> Int { let b = a + noisy(); b } //~ E400
+fn in_destructured(a: Int) -> Int { let (b, c) = (a, noisy()); b + c } //~ E400
+fn in_returned(a: Int) -> Int { return noisy(); } //~ E400
+fn in_printed(a: Int) -> (Int, Unit) { (a, print("x")) } //~ E400
+fn in_performed(a: Int) -> Int { a + perform Ask.ask() } //~ E400
+fn in_constrained(a: Int) -> Bool { same(a, noisy()) } //~ E400
+fn in_constrained_operand(a: Int) -> Bool { same(a, 1) && noisy() == 1 } //~ E400
+
+fn main() with IO { print(in_operand(1)) }
