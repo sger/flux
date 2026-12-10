@@ -6,8 +6,7 @@ use crate::{
 };
 
 use super::{
-    BlockId, FunctionId, IrCallTarget, IrExpr, IrHandleArm, IrInstr, IrProgram, IrStringPart,
-    IrTerminator, IrType, IrVar,
+    BlockId, FunctionId, IrCallTarget, IrExpr, IrInstr, IrProgram, IrTerminator, IrType, IrVar,
 };
 
 #[allow(clippy::result_large_err)]
@@ -233,108 +232,7 @@ fn compute_reachable_defs(
 
 #[allow(clippy::result_large_err)]
 fn ensure_expr_vars_defined(expr: &IrExpr, defined: &HashSet<IrVar>) -> Result<(), Diagnostic> {
-    match expr {
-        IrExpr::Var(var) => ensure_defined(*var, defined),
-        IrExpr::InterpolatedString(parts) => {
-            for part in parts {
-                if let IrStringPart::Interpolation(var) = part {
-                    ensure_defined(*var, defined)?;
-                }
-            }
-            Ok(())
-        }
-        IrExpr::Prefix { right, .. } => ensure_defined(*right, defined),
-        IrExpr::Binary(_, lhs, rhs) => {
-            ensure_defined(*lhs, defined)?;
-            ensure_defined(*rhs, defined)
-        }
-        IrExpr::MakeTuple(vars) | IrExpr::MakeArray(vars) | IrExpr::MakeList(vars) => {
-            for var in vars {
-                ensure_defined(*var, defined)?;
-            }
-            Ok(())
-        }
-        IrExpr::MakeHash(pairs) => {
-            for (key, value) in pairs {
-                ensure_defined(*key, defined)?;
-                ensure_defined(*value, defined)?;
-            }
-            Ok(())
-        }
-        IrExpr::MakeAdt(_, fields) | IrExpr::MakeClosure(_, fields) => {
-            for field in fields {
-                ensure_defined(*field, defined)?;
-            }
-            Ok(())
-        }
-        IrExpr::Index { left, index } => {
-            ensure_defined(*left, defined)?;
-            ensure_defined(*index, defined)
-        }
-        IrExpr::TupleArityTest { value, .. }
-        | IrExpr::TagTest { value, .. }
-        | IrExpr::TagPayload { value, .. }
-        | IrExpr::ListTest { value, .. }
-        | IrExpr::ListHead { value }
-        | IrExpr::ListTail { value }
-        | IrExpr::AdtTagTest { value, .. }
-        | IrExpr::AdtField { value, .. } => ensure_defined(*value, defined),
-        IrExpr::MemberAccess { object, .. } | IrExpr::TupleFieldAccess { object, .. } => {
-            ensure_defined(*object, defined)
-        }
-        IrExpr::Some(var) | IrExpr::Left(var) | IrExpr::Right(var) => ensure_defined(*var, defined),
-        IrExpr::Cons { head, tail } => {
-            ensure_defined(*head, defined)?;
-            ensure_defined(*tail, defined)
-        }
-        IrExpr::DropReuse(var) => ensure_defined(*var, defined),
-        IrExpr::ReuseCons { token, head, tail, field_mask: _ } => {
-            ensure_defined(*token, defined)?;
-            ensure_defined(*head, defined)?;
-            ensure_defined(*tail, defined)
-        }
-        IrExpr::ReuseSome { token, inner }
-        | IrExpr::ReuseLeft { token, inner }
-        | IrExpr::ReuseRight { token, inner } => {
-            ensure_defined(*token, defined)?;
-            ensure_defined(*inner, defined)
-        }
-        IrExpr::ReuseAdt { token, fields, .. } => {
-            ensure_defined(*token, defined)?;
-            for field in fields {
-                ensure_defined(*field, defined)?;
-            }
-            Ok(())
-        }
-        IrExpr::Perform { args, .. } => {
-            for arg in args {
-                ensure_defined(*arg, defined)?;
-            }
-            Ok(())
-        }
-        IrExpr::Handle { expr, arms, .. } => {
-            ensure_defined(*expr, defined)?;
-            for arm in arms {
-                ensure_handle_arm_defined(arm, defined)?;
-            }
-            Ok(())
-        }
-        IrExpr::Const(_) | IrExpr::LoadName(_) | IrExpr::EmptyList | IrExpr::None => Ok(()),
-        IrExpr::IsUnique(var) => ensure_defined(*var, defined),
-    }
-}
-
-#[allow(clippy::result_large_err)]
-fn ensure_handle_arm_defined(
-    _arm: &IrHandleArm,
-    _defined: &HashSet<IrVar>,
-) -> Result<(), Diagnostic> {
-    // IrHandleArm bodies are AST `Expression` nodes and reference Identifiers,
-    // not IrVars, so there is nothing to validate against the flat-IR `defined`
-    // set.  When Handle is lowered to flat CFG (requires evidence-passing
-    // infrastructure), explicit capture IrVars will be added to IrHandleArm
-    // and checked here.
-    Ok(())
+    expr.operands().into_iter().try_for_each(|var| ensure_defined(var, defined))
 }
 
 #[allow(clippy::result_large_err)]

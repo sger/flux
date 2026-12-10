@@ -13,7 +13,7 @@ use crate::{
     syntax::symbol::Symbol,
 };
 
-use super::{CompileResult, Compiler};
+use super::{CompileResult, Compiler, cfg_last_use};
 
 impl Compiler {
     fn with_ir_span<T>(
@@ -214,6 +214,9 @@ impl Compiler {
 
         let block_map: HashMap<_, _> =
             function.blocks.iter().map(|block| (block.id, block)).collect();
+        // @KI-261: an argument that is its variable's last read is moved, so an
+        // array update behind the call finds its array unique.
+        let last_reads = cfg_last_use::last_reads(function);
 
         Some((|| {
             let mut block_offsets = HashMap::<BlockId, usize>::new();
@@ -231,13 +234,20 @@ impl Compiler {
                     self.emit(OpCode::OpEndHandle, &[]);
                 }
 
-                for instr in &block.instrs {
-                    self.compile_ir_cfg_instr(instr, &bindings, current_name)?;
+                let reads = &last_reads[&block.id];
+                let exit_reads = &reads[block.instrs.len()];
+                for (instr, reads) in block.instrs.iter().zip(reads) {
+                    self.compile_ir_cfg_instr(instr, &bindings, reads, current_name)?;
                 }
 
                 match &block.terminator {
                     IrTerminator::Return(..) | IrTerminator::TailCall { .. } => {
-                        self.compile_ir_cfg_terminator(&block.terminator, &bindings, current_name)?;
+                        self.compile_ir_cfg_terminator(
+                            &block.terminator,
+                            &bindings,
+                            exit_reads,
+                            current_name,
+                        )?;
                     }
                     IrTerminator::Jump(target, args, _) => {
                         let target_block = block_map.get(target).ok_or_else(|| {
@@ -245,7 +255,7 @@ impl Compiler {
                                 "missing CFG bytecode jump target block",
                             ))
                         })?;
-                        self.compile_ir_cfg_jump_args(target_block, args, &bindings)?;
+                        self.compile_ir_cfg_jump_args(target_block, args, &bindings, exit_reads)?;
                         let jump_pos = self.emit(OpCode::OpJump, &[9999]);
                         pending_jumps.push((jump_pos, *target));
                     }
@@ -263,7 +273,12 @@ impl Compiler {
                         pending_jumps.push((true_jump, *then_block));
                     }
                     IrTerminator::Unreachable(_) => {
-                        self.compile_ir_cfg_terminator(&block.terminator, &bindings, current_name)?;
+                        self.compile_ir_cfg_terminator(
+                            &block.terminator,
+                            &bindings,
+                            exit_reads,
+                            current_name,
+                        )?;
                     }
                 }
             }
@@ -284,6 +299,7 @@ impl Compiler {
         &mut self,
         instr: &IrInstr,
         bindings: &HashMap<IrVar, crate::compiler::binding::Binding>,
+        last_reads: &HashSet<IrVar>,
         current_name: Symbol,
     ) -> CompileResult<()> {
         let metadata = match instr {
@@ -302,7 +318,7 @@ impl Compiler {
                 Ok(())
             }
             IrInstr::Call { dest, target, args, .. } => {
-                this.compile_ir_cfg_call(target, args, bindings, current_name)?;
+                this.compile_ir_cfg_call(target, args, bindings, last_reads, current_name)?;
                 let binding = bindings.get(dest).ok_or_else(|| {
                     Self::boxed(Diagnostic::warning(
                         "missing CFG bytecode binding for IR call dest",
@@ -921,17 +937,42 @@ impl Compiler {
         }
     }
 
+    /// Loads `args[index]`, moving it out of its slot at its last read.
+    fn load_ir_cfg_arg(
+        &mut self,
+        args: &[IrVar],
+        index: usize,
+        bindings: &HashMap<IrVar, crate::compiler::binding::Binding>,
+        last_reads: &HashSet<IrVar>,
+        role: &str,
+    ) -> CompileResult<()> {
+        let var = args[index];
+        let binding = bindings.get(&var).ok_or_else(|| {
+            Self::boxed(Diagnostic::warning(format!("missing CFG bytecode {role} binding")))
+        })?;
+        // @KI-261: the same variable may be passed twice, and only the last
+        // one may empty the slot.
+        if last_reads.contains(&var)
+            && !args[index + 1..].contains(&var)
+            && self.is_consumable_local(binding)
+        {
+            self.emit_consume_local(binding.index);
+        } else {
+            self.load_symbol(binding);
+        }
+        Ok(())
+    }
+
     #[allow(dead_code)]
     fn compile_ir_cfg_jump_args(
         &mut self,
         target: &IrBlock,
         args: &[IrVar],
         bindings: &HashMap<IrVar, crate::compiler::binding::Binding>,
+        last_reads: &HashSet<IrVar>,
     ) -> CompileResult<()> {
-        for (param, arg) in target.params.iter().zip(args) {
-            self.load_symbol(bindings.get(arg).ok_or_else(|| {
-                Self::boxed(Diagnostic::warning("missing CFG bytecode jump arg binding"))
-            })?);
+        for (index, param) in target.params.iter().enumerate().take(args.len()) {
+            self.load_ir_cfg_arg(args, index, bindings, last_reads, "jump arg")?;
             self.emit_store_binding(bindings.get(&param.var).ok_or_else(|| {
                 Self::boxed(Diagnostic::warning("missing CFG bytecode block param binding"))
             })?);
@@ -944,6 +985,7 @@ impl Compiler {
         &mut self,
         terminator: &IrTerminator,
         bindings: &HashMap<IrVar, crate::compiler::binding::Binding>,
+        last_reads: &HashSet<IrVar>,
         current_name: Symbol,
     ) -> CompileResult<()> {
         let metadata = match terminator {
@@ -999,10 +1041,8 @@ impl Compiler {
                             .with_display_title("Missing Ambient Effect"),
                         ));
                     }
-                    for arg in args {
-                        this.load_symbol(bindings.get(arg).ok_or_else(|| {
-                            Self::boxed(Diagnostic::warning("missing CFG tail-call arg binding"))
-                        })?);
+                    for index in 0..args.len() {
+                        this.load_ir_cfg_arg(args, index, bindings, last_reads, "tail-call arg")?;
                     }
                     this.emit(OpCode::OpPrimOp, &[primop.id() as usize, args.len()]);
                     this.emit(OpCode::OpReturnCheck, &[]);
@@ -1056,12 +1096,8 @@ impl Compiler {
                         }
                     }
                 }
-                for arg in args {
-                    this.load_symbol(bindings.get(arg).ok_or_else(|| {
-                        Self::boxed(Diagnostic::warning(
-                            "missing CFG bytecode tail-call arg binding",
-                        ))
-                    })?);
+                for index in 0..args.len() {
+                    this.load_ir_cfg_arg(args, index, bindings, last_reads, "tail-call arg")?;
                 }
                 if is_self {
                     if args.len() == 1 {
@@ -1098,6 +1134,7 @@ impl Compiler {
         target: &IrCallTarget,
         args: &[IrVar],
         bindings: &HashMap<IrVar, crate::compiler::binding::Binding>,
+        last_reads: &HashSet<IrVar>,
         current_name: Symbol,
     ) -> CompileResult<()> {
         // Resolve the function name for named or builtin targets.
@@ -1135,10 +1172,8 @@ impl Compiler {
                     .with_display_title("Missing Ambient Effect"),
                 ));
             }
-            for arg in args {
-                self.load_symbol(bindings.get(arg).ok_or_else(|| {
-                    Self::boxed(Diagnostic::warning("missing CFG call arg binding"))
-                })?);
+            for index in 0..args.len() {
+                self.load_ir_cfg_arg(args, index, bindings, last_reads, "call arg")?;
             }
             self.emit(OpCode::OpPrimOp, &[primop.id() as usize, args.len()]);
             return Ok(());
@@ -1185,10 +1220,8 @@ impl Compiler {
             }
         }
 
-        for arg in args {
-            self.load_symbol(bindings.get(arg).ok_or_else(|| {
-                Self::boxed(Diagnostic::warning("missing CFG bytecode call arg binding"))
-            })?);
+        for index in 0..args.len() {
+            self.load_ir_cfg_arg(args, index, bindings, last_reads, "call arg")?;
         }
 
         if is_self {

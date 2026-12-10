@@ -562,6 +562,62 @@ pub enum IrExpr {
     IsUnique(IrVar),
 }
 
+impl IrExpr {
+    /// Every variable this expression reads, in field order.
+    ///
+    /// The clauses of a `Handle` are AST expressions, which name identifiers
+    /// and not variables, so they add nothing here.
+    pub fn operands(&self) -> Vec<IrVar> {
+        match self {
+            IrExpr::Const(_) | IrExpr::LoadName(_) | IrExpr::EmptyList | IrExpr::None => Vec::new(),
+            IrExpr::InterpolatedString(parts) => parts
+                .iter()
+                .filter_map(|part| match part {
+                    IrStringPart::Interpolation(var) => Some(*var),
+                    IrStringPart::Literal(_) => None,
+                })
+                .collect(),
+            IrExpr::MakeTuple(vars)
+            | IrExpr::MakeArray(vars)
+            | IrExpr::MakeList(vars)
+            | IrExpr::MakeAdt(_, vars)
+            | IrExpr::MakeClosure(_, vars)
+            | IrExpr::Perform { args: vars, .. } => vars.clone(),
+            IrExpr::MakeHash(pairs) => {
+                pairs.iter().flat_map(|(key, value)| [*key, *value]).collect()
+            }
+            IrExpr::Var(var)
+            | IrExpr::Prefix { right: var, .. }
+            | IrExpr::MemberAccess { object: var, .. }
+            | IrExpr::TupleFieldAccess { object: var, .. }
+            | IrExpr::TupleArityTest { value: var, .. }
+            | IrExpr::TagTest { value: var, .. }
+            | IrExpr::TagPayload { value: var, .. }
+            | IrExpr::ListTest { value: var, .. }
+            | IrExpr::ListHead { value: var }
+            | IrExpr::ListTail { value: var }
+            | IrExpr::AdtTagTest { value: var, .. }
+            | IrExpr::AdtField { value: var, .. }
+            | IrExpr::Some(var)
+            | IrExpr::Left(var)
+            | IrExpr::Right(var)
+            | IrExpr::Handle { expr: var, .. }
+            | IrExpr::DropReuse(var)
+            | IrExpr::IsUnique(var) => vec![*var],
+            IrExpr::Binary(_, left, right)
+            | IrExpr::Index { left, index: right }
+            | IrExpr::Cons { head: left, tail: right }
+            | IrExpr::ReuseSome { token: left, inner: right }
+            | IrExpr::ReuseLeft { token: left, inner: right }
+            | IrExpr::ReuseRight { token: left, inner: right } => vec![*left, *right],
+            IrExpr::ReuseCons { token, head, tail, .. } => vec![*token, *head, *tail],
+            IrExpr::ReuseAdt { token, fields, .. } => {
+                std::iter::once(*token).chain(fields.iter().copied()).collect()
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum IrCallTarget {
     Direct(FunctionId),

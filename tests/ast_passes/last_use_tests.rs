@@ -198,3 +198,90 @@ step([1, 2, 3], 1);
     );
     assert_eq!(run(&input), Value::Integer(7));
 }
+
+/// A branch that hands the local on as it is moves it, so an update after the
+/// `if` still finds its array unique.
+#[test]
+fn a_branch_result_moves_ki261() {
+    let input = format!(
+        r#"{HELPERS}
+fn step(xs, n) {{
+    let k = size(xs);
+    let ys = if n > 0 {{ grow(xs, k) }} else {{ xs }};
+    size(ys) + n
+}}
+step([1, 2, 3], 0) * 10 + step([1, 2, 3], 1);
+"#
+    );
+    assert_eq!(run(&input), Value::Integer(35));
+    let asm = asm_of(&input, "step");
+    assert_eq!(asm.matches("OpConsumeLocal0").count(), 2, "`xs` is copied in an arm:\n{asm}");
+}
+
+/// Reads whose order the source doesn't show. A move in the wrong one leaves
+/// an empty slot for the other, which gives a wrong answer and not an error.
+#[test]
+fn a_local_read_again_out_of_source_order_is_copied_ki261() {
+    let cases = [
+        // `<` is compiled as `>` with its sides swapped.
+        ("swapped operands", "if size(xs) < size(grow(xs, n)) { 1 } else { 2 }", 1),
+        // A local list is read after its subscript.
+        ("a subscript", "match xs[size(grow(xs, n)) - 2] { Some(x) -> x, _ -> 9 }", 3),
+        // The same local twice in one call.
+        ("twice in a call", "pair(xs, xs) + n", 7),
+        // A closure built after the first read, called after the last.
+        ("a later closure", "let a = size(xs); let f = fn() { size(xs) }; a + f() + n", 7),
+        // A failed guard goes on to an arm that reads the scrutinee again.
+        (
+            "a failed guard",
+            "match xs { [h | t] if size(grow(xs, h)) > 9 -> 0, [h | t] -> size(xs) + size(t), _ -> 9 }",
+            5,
+        ),
+        // A nested function is bound where its dependencies allow, not where
+        // it is written.
+        (
+            "a hoisted function",
+            "fn g() { h() + size(xs) } let a = size(grow(xs, n)); fn h() { size(xs) } a + g()",
+            10,
+        ),
+        ("both sides of a tuple", "let p = (grow(xs, n), xs); size(p.0) + size(p.1)", 7),
+        ("an interpolation", "len(\"#{size(grow(xs, n))}#{size(xs)}\") + size(xs)", 5),
+    ];
+    for (what, body, expected) in cases {
+        // The `if` keeps the function on the AST path.
+        for (path, body) in
+            [("AST", format!("if n > 0 {{ {body} }} else {{ 0 }}")), ("CFG", body.to_string())]
+        {
+            let input = format!(
+                r#"{HELPERS}
+fn pair(a, b) {{ size(a) + size(b) }}
+fn step(xs, n) {{ {body} }}
+step([1, 2, 3], 1);
+"#
+            );
+            assert_eq!(run(&input), Value::Integer(expected), "{what} on the {path} path");
+        }
+    }
+}
+
+/// `OpGetLocalCall1` reads a local callee after its argument, so an argument
+/// that passes the same function on doesn't move it.
+#[test]
+fn a_local_callee_read_by_its_argument_is_copied_ki261() {
+    let input = r#"
+fn apply(f, n) { f(n) }
+fn add_two(x: Int) -> Int { x + 2 }
+fn step(f, n) {
+    if n > 0 {
+        let a = f(apply(f, n));
+        a + 1
+    } else {
+        0
+    }
+}
+step(add_two, 1);
+"#;
+    assert_eq!(run(input), Value::Integer(6));
+    let asm = asm_of(input, "step");
+    assert!(asm.contains("OpGetLocalCall1"), "the call isn't fused:\n{asm}");
+}
