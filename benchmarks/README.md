@@ -22,7 +22,7 @@ Core benchmarks:
 - `cfold`: nested ADTs, recursive rewrites, and constructor-heavy control flow
 - `deriv`: symbolic AST transformation and pattern-heavy recursive simplification
 - `nqueens`: backtracking search and branch-heavy recursion
-- `qsort`: list/array restructuring and recursive partitioning
+- `qsort`: in-place array updates and recursive partitioning
 - `rbtree_del`: balanced-tree updates, deletion, and nested constructor matching
 - `nbody`: float arithmetic, five planets stepped through their orbits
 - `tak`: call overhead, from the Takeuchi function's deep non-tail recursion
@@ -601,17 +601,13 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 
 The ports don't all run the same algorithm, so compare their times with care:
 
-- Flux, Go, Erlang and Elixir take the first element as the pivot and build new
-  arrays or lists for each side. Flux and Go copy the accumulator for every element
-  they add (`Array.concat(acc, [|x|])`), so each partition takes time quadratic in
-  its length.
-- Rust, OCaml, Haskell and Python sort one array in place, with a Lomuto partition
-  and a median-of-three pivot.
-
-Native Flux compares fairly with Go here, not with the in-place ports. The Flux port
-stays as it is until Flux updates a unique array in place: today every `set`,
-`push` or `concat` copies the whole array (`runtime/c/array.c`), so an in-place port
-would copy it on every swap.
+- Flux, Rust, OCaml, Haskell and Python sort one array in place, with a Lomuto
+  partition and a median-of-three pivot. Flux has no mutable arrays: each swap is two
+  `Array.update` calls, which change the array in place because nothing else refers
+  to it.
+- Go, Erlang and Elixir take the first element as the pivot and build new arrays or
+  lists for each side. Go copies the accumulator for every element it adds, so each
+  partition takes time quadratic in its length.
 
 Sources:
 
