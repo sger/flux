@@ -310,6 +310,33 @@ fn an_if_is_compiled_by_the_cfg_path_ki250() {
 }
 
 #[test]
+#[ignore = "KI-250: the CFG path doesn't take a function with an `if` yet"]
+fn an_if_on_a_comparison_is_one_compare_and_jump_ki250() {
+    let asm = compile_function_asm(
+        "fn push_or_clear(n: Int, xs: List<Int>) -> List<Int> {\n\
+             if n == 0 { [0 | xs] } else { [] }\n\
+         }",
+        "push_or_clear",
+    );
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpCmpEqJumpNotTruthy"), "expected one compare-and-jump in:\n{asm}");
+    assert!(!asm.contains("OpJumpNotTruthy"), "the condition is tested again in:\n{asm}");
+}
+
+#[test]
+fn a_value_used_once_takes_no_local_ki250() {
+    let asm =
+        compile_function_asm("fn f(a: Int, b: Int, c: Int) -> Int { (a + b) * (b - c) }", "f");
+    assert!(!asm.contains("OpSetLocal"), "a temporary is stored in a local in:\n{asm}");
+}
+
+#[test]
+fn a_call_to_the_function_itself_pushes_no_callee_ki250() {
+    let asm = compile_function_asm("fn f(n: Int) -> Int { n * f(n - 1) }", "f");
+    assert!(asm.contains("OpCallSelf"), "expected a self call in:\n{asm}");
+}
+
+#[test]
 fn compile_with_opts_skips_tail_call_analysis_without_optimization() {
     let (program, interner) = parse_program("fn f(n) { f(n - 1) }");
     let mut compiler = Compiler::new_with_interner("<test>", interner);
