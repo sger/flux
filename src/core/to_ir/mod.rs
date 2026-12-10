@@ -653,6 +653,78 @@ mod tests {
         }
     }
 
+    fn lower_source(source: &str) -> (crate::cfg::IrProgram, Interner) {
+        let mut parser =
+            crate::syntax::parser::Parser::new(crate::syntax::lexer::Lexer::new(source));
+        let program = parser.parse_program();
+        assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
+        let interner = parser.take_interner();
+        let ir = crate::cfg::lower_program_to_ir_with_interner(
+            &program,
+            &Default::default(),
+            Some(&interner),
+        )
+        .expect("the source lowers");
+        (ir, interner)
+    }
+
+    fn function_named<'a>(
+        ir: &'a crate::cfg::IrProgram,
+        interner: &Interner,
+        name: &str,
+    ) -> &'a crate::cfg::IrFunction {
+        ir.functions
+            .iter()
+            .find(|f| f.name.is_some_and(|n| interner.resolve(n) == name))
+            .unwrap_or_else(|| panic!("no IR function named {name}"))
+    }
+
+    #[test]
+    fn a_function_loads_only_the_names_it_uses_ki250() {
+        let (ir, interner) = lower_source(
+            "fn one() -> Int { 1 }\nfn two() -> Int { 2 }\nfn three() -> Int { 3 }\n\
+             fn f() -> Int { two() + 1 }",
+        );
+        let loads: Vec<&str> = function_named(&ir, &interner, "f")
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instrs)
+            .filter_map(|instr| match instr {
+                IrInstr::Assign { expr: IrExpr::LoadName(name), .. } => {
+                    Some(interner.resolve(*name))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(loads, ["two"]);
+    }
+
+    #[test]
+    fn a_nested_pattern_reads_a_field_only_after_its_tag_matched_ki250() {
+        let (ir, interner) = lower_source(
+            "data Color { Red, Black }\ndata Tree { Leaf, Node(Color, Int) }\n\
+             fn is_red(t: Tree) -> Bool { match t { Node(Red, _) -> true, _ -> false } }",
+        );
+        let is_red = function_named(&ir, &interner, "is_red");
+        let entry = is_red.blocks.iter().find(|b| b.id == is_red.entry).expect("an entry block");
+        assert!(
+            entry.instrs.iter().any(|instr| matches!(
+                instr,
+                IrInstr::Assign { expr: IrExpr::AdtTagTest { .. }, .. }
+            )),
+            "expected the entry to test the tag: {:?}",
+            entry.instrs
+        );
+        assert!(
+            !entry.instrs.iter().any(|instr| matches!(
+                instr,
+                IrInstr::Assign { expr: IrExpr::AdtField { .. }, .. }
+            )),
+            "a field of `t` is read before its tag test is known: {:?}",
+            entry.instrs
+        );
+    }
+
     #[test]
     fn lower_addition() {
         let mut interner = make_interner();

@@ -1,0 +1,146 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-250. The VM's CFG path read a nested pattern's field before it
+//      knew that the constructor around it matched, so `is_red(Leaf)` read a
+//      field `Leaf` doesn't have. It also gave every temporary a local of
+//      its own, so recursion through a wide `match` overflowed the stack
+//      sooner.
+// parity-expected-stdout-begin
+// false
+// true
+// false
+// "leaf"
+// "single 4"
+// "left 1 2 3"
+// "right 1 2 3"
+// "other 7"
+// 100
+// 5
+// 200
+// 300
+// 3
+// 30
+// 0
+// 0
+// 3
+// 6
+// 0
+// 20001
+// parity-expected-stdout-end
+
+data Color { Red, Black }
+
+data Tree { Leaf, Node(Color, Tree, Int, Tree) }
+
+data Expr {
+    Var(Int),
+    Val(Int),
+    Add(Expr, Expr),
+    Mul(Expr, Expr)
+}
+
+fn is_red(t: Tree) -> Bool {
+    match t {
+        Node(Red, _, _, _) -> true,
+        _ -> false
+    }
+}
+
+fn red_red(t: Tree) -> String {
+    match t {
+        Node(Black, Node(Red, Node(Red, _, a, _), b, _), c, _) -> "left #{a} #{b} #{c}",
+        Node(Black, _, a, Node(Red, _, b, Node(Red, _, c, _))) -> "right #{a} #{b} #{c}",
+        Node(_, Leaf, v, Leaf) -> "single #{v}",
+        Node(_, _, v, _) -> "other #{v}",
+        Leaf -> "leaf"
+    }
+}
+
+fn leaf_of(c: Color, v: Int) -> Tree { Node(c, Leaf, v, Leaf) }
+
+fn nested_option(o: Option<Option<Int>>) -> Int {
+    match o {
+        Some(Some(0)) -> 100,
+        Some(Some(n)) -> n,
+        Some(None) -> 200,
+        None -> 300
+    }
+}
+
+fn second(xs: List<Option<Int>>) -> Int {
+    match xs {
+        [None | [Some(n) | _]] -> n,
+        [Some(n) | _] -> n * 10,
+        _ -> 0
+    }
+}
+
+fn nested_tuple(p: (Option<Int>, Bool)) -> Int {
+    match p {
+        (Some(n), true) -> n,
+        (Some(n), false) -> n * 2,
+        (None, _) -> 0
+    }
+}
+
+// A chain of additions, `depth` long, with a constant at the end of each.
+fn build(depth: Int) -> Expr {
+    if depth == 0 { Var(1) } else { Add(build(depth - 1), Val(1)) }
+}
+
+// Not a tail call in any arm, so each level keeps a frame.
+fn fold(e: Expr) -> Expr {
+    match e {
+        Add(a, b) -> add(fold(a), fold(b)),
+        Mul(a, b) -> mul(fold(a), fold(b)),
+        _ -> e
+    }
+}
+
+fn add(x: Expr, y: Expr) -> Expr {
+    match (x, y) {
+        (Val(m), Val(n)) -> Val(m + n),
+        (Val(m), Add(z, Val(n))) -> Add(Val(m + n), z),
+        (Add(z, Val(m)), Val(n)) -> Add(z, Val(m + n)),
+        _ -> Add(x, y)
+    }
+}
+
+fn mul(x: Expr, y: Expr) -> Expr {
+    match (x, y) {
+        (Val(m), Val(n)) -> Val(m * n),
+        _ -> Mul(x, y)
+    }
+}
+
+fn total(e: Expr) -> Int {
+    match e {
+        Var(n) -> n,
+        Val(n) -> n,
+        Add(a, b) -> total(a) + total(b),
+        Mul(a, b) -> total(a) * total(b)
+    }
+}
+
+fn main() with IO {
+    print(is_red(Leaf))
+    print(is_red(leaf_of(Red, 1)))
+    print(is_red(leaf_of(Black, 1)))
+    print(red_red(Leaf))
+    print(red_red(leaf_of(Red, 4)))
+    print(red_red(Node(Black, Node(Red, leaf_of(Red, 1), 2, Leaf), 3, Leaf)))
+    print(red_red(Node(Black, Leaf, 1, Node(Red, Leaf, 2, leaf_of(Red, 3)))))
+    print(red_red(Node(Black, leaf_of(Red, 1), 7, Leaf)))
+    print(nested_option(Some(Some(0))))
+    print(nested_option(Some(Some(5))))
+    print(nested_option(Some(None)))
+    print(nested_option(None))
+    print(second([None, Some(3)]))
+    print(second([Some(3)]))
+    print(second([None, None]))
+    print(second([]))
+    print(nested_tuple((Some(3), true)))
+    print(nested_tuple((Some(3), false)))
+    print(nested_tuple((None, true)))
+    print(total(fold(build(20000))))
+}
