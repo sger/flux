@@ -77,3 +77,60 @@ fn invalid_index_errors() {
 
     assert!(vm.execute_index_expression(left, index).is_err());
 }
+
+fn array_op(op: crate::core::CorePrimOp, args: Vec<Value>) -> Value {
+    let mut vm = new_vm();
+    super::core_dispatch::execute_core_primop(&mut vm, op, args).unwrap()
+}
+
+fn ints(values: &[i64]) -> std::rc::Rc<Vec<Value>> {
+    std::rc::Rc::new(values.iter().copied().map(Value::Integer).collect())
+}
+
+fn array_ptr(value: &Value) -> *const Vec<Value> {
+    match value {
+        Value::Array(items) => std::rc::Rc::as_ptr(items),
+        other => panic!("expected an array, got {other:?}"),
+    }
+}
+
+/// An update, push or concat handed the only reference to an array writes
+/// into it, as natively.
+#[test]
+fn a_unique_array_is_changed_in_place_ki261() {
+    use crate::core::CorePrimOp::*;
+    let cases = [
+        (ArraySet, vec![Value::Integer(0), Value::Integer(9)]),
+        (ArrayPush, vec![Value::Integer(9)]),
+        (ArrayConcat, vec![Value::Array(ints(&[9]))]),
+    ];
+    for (op, rest) in cases {
+        let mut items = ints(&[1, 2, 3]);
+        std::rc::Rc::make_mut(&mut items).reserve(4);
+        let before = std::rc::Rc::as_ptr(&items);
+        let mut args = vec![Value::Array(items)];
+        args.extend(rest);
+        let after = array_op(op, args);
+        assert_eq!(array_ptr(&after), before, "{op:?} copied a unique array");
+    }
+}
+
+/// An array with another reference is copied, and the other reference still
+/// sees the old elements.
+#[test]
+fn a_shared_array_is_copied_ki261() {
+    use crate::core::CorePrimOp::*;
+    let cases = [
+        (ArraySet, vec![Value::Integer(0), Value::Integer(9)]),
+        (ArrayPush, vec![Value::Integer(9)]),
+        (ArrayConcat, vec![Value::Array(ints(&[9]))]),
+    ];
+    for (op, rest) in cases {
+        let items = ints(&[1, 2, 3]);
+        let mut args = vec![Value::Array(items.clone())];
+        args.extend(rest);
+        let after = array_op(op, args);
+        assert_ne!(array_ptr(&after), std::rc::Rc::as_ptr(&items), "{op:?} wrote a shared array");
+        assert_eq!(items, ints(&[1, 2, 3]), "{op:?} changed the other reference");
+    }
+}

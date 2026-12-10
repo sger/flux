@@ -76,6 +76,49 @@ fn an_array_releases_every_element() {
     assert_eq!(wide, one, "an array of 70000 lists left {wide} blocks live, one of 1 left {one}");
 }
 
+const CHANGE_PER_TURN: &str = r"import Flow.Array as Array
+
+fn turns(n, xs) {
+    if n == 0 { xs } else { turns(n - 1, CHANGE) }
+}
+
+fn main() with IO {
+    print(Array.length(turns(SIZE, START)))
+}
+";
+
+/// A change to an array nothing else refers to is made in place, so a turn
+/// allocates only what it stores. `push` and `concat` double the array's
+/// capacity when it is full, so the second thousand turns grow it once
+/// (KI-261).
+#[test]
+fn a_unique_array_is_changed_in_place_ki261() {
+    let scratch = Scratch::new("debug-heap-array-in-place");
+    let failures: Vec<String> = [
+        ("update", "Array.range(0, 100)", "Array.update(xs, n % 100, n)", 0),
+        // The list each turn stores, with the one it replaces freed.
+        (
+            "update_boxed",
+            "Array.map(Array.range(0, 100), \\x -> [x])",
+            "Array.update(xs, n % 100, [n])",
+            1000,
+        ),
+        ("push", "[||]", "Array.push(xs, n)", 1),
+        // The one-element literal each turn appends.
+        ("concat", "[||]", "Array.concat(xs, [|n|])", 1001),
+    ]
+    .iter()
+    .filter_map(|(name, start, change, expected)| {
+        let program = CHANGE_PER_TURN.replace("CHANGE", change).replace("START", start);
+        let (allocs, _, live) = per_thousand_cells(&scratch, name, &program);
+        ((allocs, live) != (*expected, 0)).then(|| {
+            format!("{name}: {allocs} allocations, {live} live per 1000 turns, not {expected}, 0")
+        })
+    })
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 const MAP_PER_TURN: &str = r"import Flow.Map exposing (set, delete, merge, size)
 
 fn size_of(m) { size(m) }

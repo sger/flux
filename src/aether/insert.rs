@@ -2955,6 +2955,48 @@ mod tests {
         assert_eq!(dups(ch.id), 0, "{rewritten:?}");
     }
 
+    /// An array's change takes the array, so one that dies there arrives with
+    /// its only reference and is changed in place, and one still read gets
+    /// its own reference first (KI-261).
+    #[test]
+    fn an_array_change_takes_its_array_ki261() {
+        for (op, arity) in
+            [(CorePrimOp::ArraySet, 3), (CorePrimOp::ArrayPush, 2), (CorePrimOp::ArrayConcat, 2)]
+        {
+            for read_after in [false, true] {
+                let mut interner = Interner::new();
+                let [xs, i, v, ys] = [(1, "xs"), (2, "i"), (3, "v"), (4, "ys")]
+                    .map(|(id, name)| binder(&mut interner, id, name));
+                let args =
+                    if arity == 3 { vec![var(xs), var(i), var(v)] } else { vec![var(xs), var(v)] };
+                let expr = CoreExpr::Lam {
+                    params: vec![xs, i, v],
+                    param_types: vec![],
+                    result_ty: None,
+                    body: Box::new(CoreExpr::Let {
+                        var: ys,
+                        rhs: Box::new(CoreExpr::PrimOp { op, args, span: Span::default() }),
+                        body: Box::new(var(if read_after { xs } else { ys })),
+                        span: Span::default(),
+                    }),
+                    span: Span::default(),
+                };
+                let rewritten = insert_dup_drop_with_registry(expr, &BorrowRegistry::default());
+                let dups = count_binder_nodes(
+                    &rewritten,
+                    xs.id,
+                    &|expr, binder| matches!(expr, CoreExpr::Dup { var, .. } if var.binder == Some(binder)),
+                );
+                let drops = count_binder_nodes(
+                    &rewritten,
+                    xs.id,
+                    &|expr, binder| matches!(expr, CoreExpr::Drop { var, .. } if var.binder == Some(binder)),
+                );
+                assert_eq!((dups, drops), (usize::from(read_after), 0), "{op:?}: {rewritten:?}");
+            }
+        }
+    }
+
     /// A closure bound locally takes its arguments owned, whatever a global
     /// of the same name borrows: its body plans its parameters as its own.
     #[test]
