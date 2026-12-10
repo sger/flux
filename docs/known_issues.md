@@ -68,38 +68,6 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-273 — A function that calls one with a class constraint compiles with a name bound twice, an assignment or a missing argument
-
-**Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8db52a30, on both backends · **From:** fixing [KI-271](#ki-271)
-
-```flux
-fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
-
-fn two(a: Int, b: Int) -> Int { a + b }
-
-fn g(a: Int) -> Bool { same(a, two(1)) }
-
-fn main() with IO { print(g(1)) }
-```
-
-`g` should be rejected with E056, as it is when `same` takes two `Int`s.
-
-| In `g` | Without the constraint | VM | Native |
-|---|---|---|---|
-| `two(1)`, an argument short | E056 | E1000 when it runs | prints a result |
-| `[\|1\|]["x"]` | E300 | E1009 when it runs | prints a result |
-| `-"x"` | E300 | E1009 when it runs | E1009 when it runs |
-| `let b = 1; let b = 2;`, or a `let` named like a parameter | E001 | runs | runs |
-| `let b = 1; b = 2;` | E002 | runs | runs |
-
-Such a function needs the CFG path, which passes dictionaries from the
-evidence; the AST compiler can't. So what the checks before the CFG path find
-is ignored, and the CFG path reports none of these. KI-271's fix compiles the
-body with the AST compiler first and keeps only its effect errors, since it
-also reports errors that aren't there ([KI-270](#ki-270)). Keeping the five
-codes above as well may be enough. Examples, with a control for each:
-`.verify/ki273/`.
-
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** writing the probes for [KI-271](#ki-271)
@@ -4415,6 +4383,52 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-273 — A function that calls one with a class constraint compiles with a name bound twice, an assignment or a missing argument — FIXED 2026-12-10
+
+**Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8db52a30, on both backends · **From:** fixing [KI-271](#ki-271)
+
+```flux
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+fn two(a: Int, b: Int) -> Int { a + b }
+
+fn g(a: Int) -> Bool { same(a, two(1)) }
+
+fn main() with IO { print(g(1)) }
+```
+
+`g` should be rejected with E056, as it is when `same` takes two `Int`s.
+
+| In `g` | Without the constraint | VM | Native |
+|---|---|---|---|
+| `two(1)`, an argument short | E056 | E1000 when it runs | prints a result |
+| `[\|1\|]["x"]` | E300 | E1009 when it runs | prints a result |
+| `-"x"` | E300 | E1009 when it runs | E1009 when it runs |
+| `let b = 1; let b = 2;`, or a `let` named like a parameter | E001 | runs | runs |
+| `let b = 1; b = 2;` | E002 | runs | runs |
+
+Such a function needs the CFG path, which passes dictionaries from the
+evidence; the AST compiler can't. So what the checks before the CFG path find
+is ignored, and the CFG path reports none of these. KI-271's fix compiles the
+body with the AST compiler first and keeps only its effect errors, since it
+also reports errors that aren't there ([KI-270](#ki-270)). Keeping these
+codes as well may be enough. Examples, with a control for each:
+`.verify/ki273/`.
+
+**Fixed:** E001, E002, E003, E056 and E300 are now reported from that compile
+along with the effect errors. Its other errors are still left out.
+
+The fix also changed `let _`. Two in one function were E001, except where
+this bug lost the error, and a test relied on that. A function can now have
+any number of them. At the top level a second one is still E001, and a
+repeated `_` parameter is still E007.
+
+No program in `lib/`, `examples/`, `tests/`, `benchmarks/` or `docs/` is
+newly rejected, with or without `--strict`. Tests:
+`errors_beside_a_constrained_call_ki273`,
+`correct_beside_a_constrained_call_ki273` and
+`let_underscore_repeated_ki273` in `tests/parity/`.
+
 ### KI-271 — A call inside an operand, a tuple, a `return` or an instance method isn't held to the function's declared effects — FIXED 2026-12-10
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
@@ -4459,8 +4473,8 @@ failed at run time, or natively computed a wrong value.
 
 A function that only the CFG path can compile is first compiled by the AST
 compiler when a check finds something. Its effect errors are reported, and
-the rest of that result is thrown away. [KI-273](#ki-273) is what this
-leaves out.
+the rest of that result is thrown away. [KI-273](#ki-273) was what this left
+out.
 
 A `let` that destructures now binds its names even when its value has an
 error. Each use of one was reported as undefined (E004) before, which hid
