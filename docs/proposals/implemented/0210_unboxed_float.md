@@ -1,6 +1,6 @@
 - Feature Name: Unboxed Float
 - Start Date: 2026-12-09
-- Status: Implemented (on `bench/perf-gaps`, see [S1 as built](#s1-as-built) and [S2 as built](#s2-as-built))
+- Status: Implemented (see [S1 as built](#s1-as-built) and [S2 as built](#s2-as-built))
 - Proposal PR:
 - Flux Issue: Perf Gaps task T14
 
