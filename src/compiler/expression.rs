@@ -1277,7 +1277,7 @@ impl Compiler {
         Ok(())
     }
 
-    fn check_static_contract_call(
+    pub(super) fn check_static_contract_call(
         &mut self,
         function: &Expression,
         arguments: &[Expression],
@@ -1699,12 +1699,12 @@ impl Compiler {
     fn call_definition_span(&mut self, function: &Expression) -> Option<Span> {
         match function {
             Expression::Identifier { name, .. } => {
-                self.resolve_visible_symbol(*name).map(|b| b.span)
+                self.symbol_table.lookup(*name).map(|binding| binding.span)
             }
             Expression::MemberAccess { object, member, .. } => {
                 let module_name = self.resolve_module_name_from_expr(object)?;
                 let qualified = self.interner.intern_join(module_name, *member);
-                self.resolve_visible_symbol(qualified).map(|b| b.span)
+                self.symbol_table.lookup(qualified).map(|binding| binding.span)
             }
             _ => None,
         }
@@ -1957,7 +1957,7 @@ impl Compiler {
         // requirement no longer applies: a pure `fn read_file(p)` in this
         // module must not force `with FileSystem` on its callers.
         if let Expression::Identifier { name, .. } = function
-            && (self.resolve_visible_symbol(*name).is_some()
+            && (self.symbol_table.lookup(*name).is_some()
                 || self.module_member_shadows_builtin(*name))
         {
             return Ok(());
@@ -2350,7 +2350,7 @@ impl Compiler {
         )
     }
 
-    fn validate_infix_operator_types(
+    pub(super) fn validate_infix_operator_types(
         &self,
         left: &Expression,
         operator: &str,
@@ -2511,7 +2511,7 @@ impl Compiler {
         }
     }
 
-    fn validate_boolean_expression(
+    pub(super) fn validate_boolean_expression(
         &self,
         expression: &Expression,
         context: &str,

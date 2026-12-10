@@ -72,16 +72,17 @@ module Flow.Probe {
 }
 
 /// A local read twice in a branch moves at the second read, on the AST
-/// path that a function with an `if` takes.
+/// path that a function with a lambda takes.
 #[test]
 fn a_local_moves_at_its_last_read_in_a_branch_ki261() {
     let input = format!(
         r#"{HELPERS}
 fn step(xs, n) {{
     if n > 0 {{
+        let zero = fn() {{ 0 }};
         let m = size(xs);
         let ys = grow(xs, m);
-        size(ys)
+        size(ys) + zero()
     }} else {{
         0
     }}
@@ -91,10 +92,11 @@ step([1, 2, 3], 1);
     );
     assert_eq!(run(&input), Value::Integer(4));
     let asm = asm_of(&input, "step");
+    assert!(asm.contains("OpClosure"), "the lambda that picks the AST path is gone:\n{asm}");
     assert!(asm.contains("OpConsumeLocal0"), "`xs` is copied at its last read:\n{asm}");
 }
 
-/// The same in a function with no branch, which takes the CFG path.
+/// The same in a function with no lambda, which takes the CFG path.
 #[test]
 fn a_local_moves_at_its_last_read_in_straight_line_code_ki261() {
     let input = format!(
@@ -215,7 +217,7 @@ step([1, 2, 3], 0) * 10 + step([1, 2, 3], 1);
     );
     assert_eq!(run(&input), Value::Integer(35));
     let asm = asm_of(&input, "step");
-    assert_eq!(asm.matches("OpConsumeLocal0").count(), 2, "`xs` is copied in an arm:\n{asm}");
+    assert_eq!(asm.matches("OpGetLocal0").count(), 1, "`xs` is copied in an arm:\n{asm}");
 }
 
 /// Reads whose order the source doesn't show. A move in the wrong one leaves
@@ -248,10 +250,11 @@ fn a_local_read_again_out_of_source_order_is_copied_ki261() {
         ("an interpolation", "len(\"#{size(grow(xs, n))}#{size(xs)}\") + size(xs)", 5),
     ];
     for (what, body, expected) in cases {
-        // The `if` keeps the function on the AST path.
-        for (path, body) in
-            [("AST", format!("if n > 0 {{ {body} }} else {{ 0 }}")), ("CFG", body.to_string())]
-        {
+        // The lambda puts the function on the AST path.
+        for (path, body) in [
+            ("AST", format!("let zero = fn() {{ 0 }}; let r = do {{ {body} }}; r + zero()")),
+            ("CFG", body.to_string()),
+        ] {
             let input = format!(
                 r#"{HELPERS}
 fn pair(a, b) {{ size(a) + size(b) }}
@@ -265,7 +268,8 @@ step([1, 2, 3], 1);
 }
 
 /// `OpGetLocalCall1` reads a local callee after its argument, so an argument
-/// that passes the same function on doesn't move it.
+/// that passes the same function on doesn't move it. The AST path fuses the
+/// call, and the lambda puts `step` there.
 #[test]
 fn a_local_callee_read_by_its_argument_is_copied_ki261() {
     let input = r#"
@@ -273,8 +277,9 @@ fn apply(f, n) { f(n) }
 fn add_two(x: Int) -> Int { x + 2 }
 fn step(f, n) {
     if n > 0 {
+        let zero = fn() { 0 };
         let a = f(apply(f, n));
-        a + 1
+        a + 1 + zero()
     } else {
         0
     }

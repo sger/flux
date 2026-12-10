@@ -44,7 +44,7 @@ use crate::{
 
 use super::{
     hm_expr_typer::HmExprTypeResult,
-    own_code::{any_block, any_expr},
+    own_code::{any_block, any_expr, any_pattern, uses_unknown_name},
 };
 
 type CompileResult<T> = Result<T, Box<Diagnostic>>;
@@ -58,6 +58,28 @@ impl Compiler {
         ir_program.functions().iter().find(|function| {
             self.ir_function_symbols.get(&function.id).is_some_and(|mapped| *mapped == symbol)
         })
+    }
+
+    /// The IR function a top-level `name` compiles from.
+    // @KI-250: a module's instance method and its top-level alias share a name.
+    // The alias must not compile from the method, whose names are the module's.
+    pub(super) fn find_ir_top_level_function<'a>(
+        &self,
+        ir_program: &'a IrProgram,
+        name: Symbol,
+    ) -> Option<&'a IrFunction> {
+        ir_program
+            .top_level_items()
+            .iter()
+            .find_map(|item| match item {
+                crate::cfg::IrTopLevelItem::Function { name: item, function_id, .. }
+                    if *item == name =>
+                {
+                    ir_program.function((*function_id)?)
+                }
+                _ => None,
+            })
+            .or_else(|| self.find_ir_function_by_symbol(ir_program, name))
     }
 
     /// The IR function a member of `module` compiles from.
@@ -121,7 +143,15 @@ impl Compiler {
         let had_class_method_effect_error = !class_method_effect_errors.is_empty();
         self.errors.extend(class_method_effect_errors);
 
+        let has_operand_type_error = self.with_function_context_with_param_effect_rows(
+            parameters.len(),
+            declared_effects,
+            param_effect_rows.clone(),
+            |compiler| compiler.block_has_operand_type_error(body),
+        );
+
         had_class_method_effect_error
+            || has_operand_type_error
             || self.block_has_semantic_errors(body, parameters)
             || self.block_has_call_arity_error(body)
             || self.block_has_effect_row_error(body, declared_effects, param_effect_rows)
@@ -130,6 +160,7 @@ impl Compiler {
             || self.block_has_effectful_base_ref(body, declared_effects)
             || self.block_has_index_type_error(body)
             || self.block_has_undefined_identifier(body, parameters)
+            || self.block_has_constructor_pattern_error(body)
     }
 
     /// The errors the AST compiler finds in `body`, compiled and then thrown
@@ -934,88 +965,68 @@ impl Compiler {
     /// `()`, making the CFG path compile without error. The AST path must handle
     /// these for proper E004 reporting.
     fn block_has_undefined_identifier(&mut self, body: &Block, parameters: &[Symbol]) -> bool {
-        let mut local_names: Vec<Symbol> = parameters.to_vec();
-        for stmt in &body.statements {
-            if self.stmt_has_undefined_ident(stmt, &local_names) {
+        uses_unknown_name(body, parameters, |name| {
+            // `lookup`, not `resolve`: this only asks whether the name is
+            // known. `resolve` would capture it into the current scope on the
+            // way to answering, which is how a nested `fn` shadowing an
+            // enclosing one stopped being predeclared and reported itself as a
+            // duplicate. See `SymbolTable::lookup`.
+            if self.exposed_bindings.contains_key(&name)
+                || self.symbol_table.lookup(name).is_some()
+                || self.lookup_constructor_resolved(name).is_some()
+                || self.is_current_module_name(name)
+            {
                 return true;
             }
-            // @KI-274: the value is searched without the name it is bound to.
-            if let Statement::Let { name, .. } = stmt {
-                local_names.push(*name);
-            }
-        }
-        false
+            // A primop's name, with any number of arguments.
+            let name = self.sym(name);
+            name == "list"
+                || (0..=3).any(|arity| crate::core::CorePrimOp::from_name(name, arity).is_some())
+        })
     }
 
-    fn stmt_has_undefined_ident(&self, stmt: &Statement, locals: &[Symbol]) -> bool {
-        match stmt {
-            Statement::Expression { expression, .. } => {
-                self.expr_has_undefined_ident(expression, locals)
+    /// Whether a condition, a guard, an operator's operand or a call's argument
+    /// has a type the AST compiler rejects (E300, E425).
+    // @KI-250: inference doesn't report them all. A guard that isn't a Bool is
+    // one it leaves to the AST compiler.
+    fn block_has_operand_type_error(&mut self, body: &Block) -> bool {
+        any_expr(body, |expr| match expr {
+            Expression::If { condition, .. } => {
+                self.validate_boolean_expression(condition, "if condition").is_err()
             }
-            Statement::Let { value, .. } => self.expr_has_undefined_ident(value, locals),
-            _ => false,
-        }
-    }
-
-    fn expr_has_undefined_ident(&self, expr: &Expression, locals: &[Symbol]) -> bool {
-        match expr {
-            Expression::Identifier { name, .. } => {
-                // Check: local binding, symbol table, exposed bindings,
-                // known primop name (any arity), or variadic builtins.
-                if locals.contains(name) || self.exposed_bindings.contains_key(name) {
-                    return false;
-                }
-                // `lookup`, not `resolve`: this predicate only asks whether the
-                // name is known. `resolve` would capture it into the current
-                // scope on the way to answering, which is how a nested `fn`
-                // shadowing an enclosing one stopped being predeclared and
-                // reported itself as a duplicate. See `SymbolTable::lookup`.
-                if self.symbol_table.lookup(*name).is_some() {
-                    return false;
-                }
-                let name_str = self.sym(*name).to_string();
-                name_str != "list"
-                    && crate::core::CorePrimOp::from_name(&name_str, 0).is_none()
-                    && crate::core::CorePrimOp::from_name(&name_str, 1).is_none()
-                    && crate::core::CorePrimOp::from_name(&name_str, 2).is_none()
-                    && crate::core::CorePrimOp::from_name(&name_str, 3).is_none()
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_undefined_ident(condition, locals)
-                    || consequence
-                        .statements
-                        .iter()
-                        .any(|s| self.stmt_has_undefined_ident(s, locals))
-                    || alternative.as_ref().is_some_and(|b| {
-                        b.statements.iter().any(|s| self.stmt_has_undefined_ident(s, locals))
-                    })
-            }
-            Expression::Match { scrutinee, arms, .. } => {
-                self.expr_has_undefined_ident(scrutinee, locals)
-                    || arms.iter().any(|arm| self.expr_has_undefined_ident(&arm.body, locals))
+            Expression::Match { arms, .. } => arms
+                .iter()
+                .filter_map(|arm| arm.guard.as_ref())
+                .any(|guard| self.validate_boolean_expression(guard, "match guard").is_err()),
+            Expression::Infix { left, operator, right, .. } => {
+                self.validate_infix_operator_types(left, operator, right).is_err()
             }
             Expression::Call { function, arguments, .. } => {
-                self.expr_has_undefined_ident(function, locals)
-                    || arguments.iter().any(|a| self.expr_has_undefined_ident(a, locals))
-            }
-            Expression::DoBlock { block, .. } => {
-                block.statements.iter().any(|s| self.stmt_has_undefined_ident(s, locals))
+                self.check_static_contract_call(function, arguments).is_err()
             }
             _ => false,
-        }
+        })
     }
 
-    #[allow(dead_code)]
-    pub(super) fn emit_store_binding(&mut self, binding: &crate::compiler::binding::Binding) {
-        match binding.symbol_scope {
-            SymbolScope::Local => {
-                self.emit(OpCode::OpSetLocal, &[binding.index]);
-            }
-            SymbolScope::Global => {
-                self.emit(OpCode::OpSetGlobal, &[binding.index]);
-            }
-            _ => {}
-        }
+    /// Whether a pattern in `body` names an unknown constructor (E081) or gives
+    /// one the wrong number of fields (E085).
+    // @KI-250: the CFG path compiles either as a test that never matches.
+    fn block_has_constructor_pattern_error(&self, body: &Block) -> bool {
+        any_pattern(body, |pattern| match pattern {
+            Pattern::Constructor { name, fields, .. } => self
+                .lookup_constructor_resolved(*name)
+                .is_none_or(|constructor| constructor.arity != fields.len()),
+            _ => false,
+        })
+    }
+
+    /// Whether the module being compiled has a member or a constant called
+    /// `name`.
+    fn is_current_module_name(&mut self, name: Symbol) -> bool {
+        let Some(prefix) = self.current_module_prefix else { return false };
+        let qualified = self.interner.intern_join(prefix, name);
+        self.symbol_table.lookup(qualified).is_some()
+            || self.module_constants.contains_key(&qualified)
     }
 
     fn destructure_pattern_expected_type(&mut self, pattern: &Pattern) -> Option<InferType> {
@@ -1963,7 +1974,8 @@ impl Compiler {
             // for: (a) functions with pre-validation errors (incl. strict-mode
             // typed-let errors — see `block_has_typed_let_error`),
             // (b) HM type errors, (c) CFG-incompatible statements such as
-            // module/import statements.
+            // module/import statements, (d) functions with a lambda or a
+            // handler (`can_compile_ir_cfg_function`).
             //
             // Well-typed strict-mode annotated lets now stay on the CFG path
             // (Proposal 0167 Part 4).
@@ -2016,17 +2028,8 @@ impl Compiler {
                         self.scopes[self.scope_index] = scope_snapshot;
                         self.constants.truncate(const_len);
                     }
-                    None => {
-                        // Unsupported expression — should be unreachable now
-                        // that all IrExpr variants are in supported_expr().
-                        // Fall through to AST as a safety net.
-                        debug_assert!(
-                            false,
-                            "CFG returned None for well-typed function '{}' — \
-                             all IrExpr variants should be supported",
-                            self.sym(name),
-                        );
-                    }
+                    // The gate refused it: it has a lambda or a handler.
+                    None => {}
                 }
             }
 
