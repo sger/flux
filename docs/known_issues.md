@@ -68,6 +68,159 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-270 — On the VM, a class method given a record field read directly finds no instance
+
+**Severity:** Medium (it stops the program; binding the field first is the workaround) · **Area:** the VM's AST compiler, class dispatch (`try_resolve_class_method_call` and `class_call_type_args` in `src/compiler/expression.rs`) · **Verified:** 2026-12-10, at 65361bfb, with and without `-O` and the cache; the fuzz case also fails at acf8c694, before T15 · **From:** `cargo xtask fuzz --seed 11 --with classes,values,effects`, case 6, reduced from 126 lines to 13
+
+```flux
+data Rec { Rec { flag: Bool } }
+
+class C<a> {
+    fn m(x: a) -> String
+}
+
+instance C<Bool> {
+    fn m(x) { "bool" }
+}
+
+instance C<String> {
+    fn m(x) { "string" }
+}
+
+fn main() with IO {
+    let r = Rec { flag: true }
+    print(m(r.flag))
+}
+```
+
+Natively this prints `"bool"`. The VM stops with `error[E1009]: panic: No
+instance of C.m for the given type`, at `m`. What matters is that the
+argument is `r.flag` itself and the class has more than one instance:
+
+| Call | VM |
+|---|---|
+| `m(r.flag)`, in `main` or in a helper | E1009 |
+| `let b = r.flag`, then `m(b)` | `"bool"` |
+| `m(match r { Rec { flag: b } -> b })` | `"bool"` |
+| `m(true)`, `m(yes())` | `"bool"` |
+| `m(r.n)` where `C<Int>` is the only instance | works |
+
+A function with a class constraint fails on the same argument in another
+way. With `fn same<a: Eq>(x: a, y: a) -> Bool { x == y }` and an Int field
+`n`, `same(r.n, 1)` stops with `error[E1000]: wrong number of arguments:
+want=3, got=2` on the VM, and prints `true` natively.
+
+Core has the right call (`__tc_C_Bool_m`), so native is right. The VM's AST
+compiler, which takes most functions ([KI-250](#ki-250)), chooses the
+instance again from the argument types in `hm_expr_types`. The variants
+suggest it doesn't have the field read's type, finds no single instance, and
+calls the class's panicking stub. A class with one instance needs no type.
+Where the type is lost hasn't been traced. This isn't
+[KI-178](#ki-178), which needs a method named like a prelude function.
+
+### KI-269 — A destructured pair stays alive until its last field is read, so an array taken out of it is copied at its next change
+
+**Severity:** Low (a program does more work, and a helper function avoids it) · **Area:** Aether's drop placement for a matched value's fields; seen natively · **Verified:** 2026-12-10, at 65361bfb, natively with `--debug-heap` and `FLUX_HEAP_STATS=1` · **From:** Perf Gaps task T15, qsort's first in-place version
+
+```flux
+import Flow.Array as Array
+
+fn step<a>(xs: Array<a>, v: a, i: Int) -> (Array<a>, Int) {
+    (Array.update(xs, i % 100, v), i)
+}
+
+fn turns(n: Int, xs: Array<Int>) -> Array<Int> {
+    if n == 0 { xs } else {
+        let (ys, mid) = step(xs, n, n)
+        let zs = Array.update(ys, 0, n)
+        turns(mid - 1, zs)
+    }
+}
+
+fn main() with IO {
+    print(Array.sum(turns(1000, Array.range(0, 100))))
+}
+```
+
+`mid` is read after `ys` is handed on. Until then the pair is alive and holds
+its own reference to `ys`, so the second `update` sees a shared array and
+copies it. Handing both fields to a helper at once lets the pair go first:
+
+```flux
+        let (ys, mid) = step(xs, n, n)
+        next(ys, mid)                    // turns(mid - 1, Array.update(ys, 0, mid))
+```
+
+| Per 1,000 turns, 100 elements | Allocations | Bytes |
+|---|---:|---:|
+| `mid` read after the update | 2,000 | 840,000 |
+| both fields handed to a helper | 1,000 | 24,000 |
+
+The 1,000 allocations left are the pairs. In qsort this copied about one
+array for every second partition, so `benchmarks/flux/qsort.flx` uses the
+helper (`qsort_sides`). A fix would take every field out of a pair that isn't
+used again when it is matched, and release the pair there.
+
+### KI-268 — On the VM, a loop that passes an `Array<Int>` or a `List<Int>` along takes time that grows with the square of its length, because each call checks every element
+
+**Severity:** Medium (silent, and only slow; a generic signature avoids it) · **Area:** the VM's runtime contract checks (`RuntimeType::matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-12-10, at 65361bfb, with a release build, for arrays and lists · **From:** Perf Gaps task T15
+
+```flux
+import Flow.Array as Array
+
+fn fill(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
+    if i >= n { arr } else { fill(Array.update(arr, i, i), i + 1, n) }
+}
+
+fn build(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
+    if i >= n { arr } else { build(Array.push(arr, 0), i + 1, n) }
+}
+
+fn main() with IO {
+    print(len(fill(build([||], 0, 8000), 0, 8000)))
+}
+```
+
+| Elements | `Array<Int>` | The same loop over `Array<a>` |
+|---:|---:|---:|
+| 8,000 | 0.22 s | 0.10 s |
+| 16,000 | 0.59 s | 0.11 s |
+| 32,000 | 1.91 s | 0.12 s |
+
+Nothing is copied: since [KI-261](#ki-261) both loops change one array in
+place. The time is the contract check. A function whose parameter or result
+is an `Array<Int>`, declared or inferred, has the value checked at each call
+and return, and `matches_value` walks all of it. A list is walked the same
+way: consing 32,000 elements onto a `List<Int>` parameter takes 0.80 s, and
+onto a `List<a>` 0.10 s. A type parameter has nothing to check, so the
+generic loops are linear. Natively there is no such check.
+
+Checking less, for example only the outer constructor, also changes what the
+VM catches at run time when a value's type is wrong, so it is a decision to
+make and not only a speed fix.
+
+### KI-267 — `Array.update` with an index out of bounds stops the VM, and natively returns the array unchanged
+
+**Severity:** High (silent natively: a wrong index does nothing) · **Area:** `ArraySet` on the VM (`src/vm/core_dispatch.rs`), `flux_array_set` natively (`runtime/c/array.c`) · **Verified:** 2026-12-10, at 65361bfb; both behaviours predate T15 · **From:** Perf Gaps task T15
+
+```flux
+import Flow.Array as Array
+
+fn main() with IO {
+    print(Array.update([|1, 2, 3|], 5, 9))
+}
+```
+
+The VM stops with `error[E1009]: array_set: index 5 out of bounds for
+length 3`. Native prints `[|1, 2, 3|]` and exits with 0. A negative index
+takes the same two branches.
+
+The fix is to choose one behaviour for both backends. Stopping, as the VM
+does, finds the mistake where it happens; `Array.get` and `Array.get_or`
+already serve a caller that isn't sure of its index. Native would then need
+the error and its location in `flux_array_set`. No parity fixture covers the
+case.
+
 ### KI-266 — A value holding a NaN can equal itself, depending on the backend and on sharing
 
 **Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-09, at dd213669, on the VM and natively with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
