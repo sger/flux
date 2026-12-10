@@ -4383,6 +4383,52 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-275 — A name bound again in a nested block is E001 or accepted, depending on which of the VM's compilers takes the function — FIXED 2026-12-10
+
+**Severity:** Medium (a correct program is rejected; another name is the workaround) · **Area:** block scopes in the VM's AST compiler (`compile_if_expression` in `src/compiler/expression.rs`), which reports errors for both backends · **Verified:** 2026-12-10, at b6fa800a, on both backends · **From:** Perf Gaps task T17, listing the errors [KI-250](#ki-250)'s fix could lose
+
+| In a function | Result |
+|---|---|
+| `if a > 0 { let c = 1; c } else { let c = 2; c }` | E001 |
+| `let b = 1; if a > 0 { let b = 2; b } else { b }` | E001 |
+| `let b = 1; (b, do { let b = 2; b })` | accepted |
+
+The AST compiler kept every name of a function in one scope, except those a
+pattern binds. The check before the CFG path counts names per block. An `if`
+sends a function to the AST compiler, so fixing KI-250 would have changed
+the first two rows.
+
+**Fixed:** an `if` branch and a `do` block are scopes of their own, so all
+three rows are accepted. Two `let`s of one name in the same block are still
+E001, and so is a `let` named like a parameter in the function's own block.
+Tests: `nested_block_reuses_a_name_ki275` and
+`same_block_binds_a_name_twice_ki275` in `tests/parity/`.
+
+### KI-274 — On the VM, the value of `let b = b + a` reads an empty slot instead of the `b` it shadows — FIXED 2026-12-10
+
+**Severity:** High (a correct program stops at run time; another name is the workaround) · **Area:** `Statement::Let` in the VM's AST compiler (`src/compiler/statement.rs`) · **Verified:** 2026-12-10, at b6fa800a · **From:** [KI-275](#ki-275)
+
+```flux
+fn g(a: Int) -> Int {
+    let b = 10
+    let f = \(x) -> { let b = b + x; b }
+    f(a) + b
+}
+
+fn main() with IO { print(g(1)) }
+```
+
+Natively this prints 21. The VM stopped with E1009, "Cannot add Uninit and
+Int values". The same happened in a nested function, and to a local named
+like a global or a top-level function, in any function the AST compiler took
+([KI-250](#ki-250)): it bound the new name before it compiled the value.
+
+**Fixed:** in a function the name is bound after its value. A lambda that
+calls the local it is bound to (`let go = \(n) -> go(n - 1)`) is now E004
+when compiled, where it stopped with E1001 when it ran. At the top level
+such a lambda works on both backends, and still does. Test:
+`let_value_reads_the_shadowed_name_ki274` in `tests/parity/`.
+
 ### KI-273 — A function that calls one with a class constraint compiles with a name bound twice, an assignment or a missing argument — FIXED 2026-12-10
 
 **Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8db52a30, on both backends · **From:** fixing [KI-271](#ki-271)
