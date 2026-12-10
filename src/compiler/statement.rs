@@ -122,7 +122,7 @@ impl Compiler {
         self.errors.extend(class_method_effect_errors);
 
         had_class_method_effect_error
-            || Self::block_has_semantic_errors(body, parameters)
+            || self.block_has_semantic_errors(body, parameters)
             || self.block_has_call_arity_error(body)
             || self.block_has_effect_row_error(body, declared_effects, param_effect_rows)
             || self.block_has_typed_let_error(body)
@@ -132,10 +132,11 @@ impl Compiler {
             || self.block_has_undefined_identifier(body, parameters)
     }
 
-    /// The effect errors the AST compiler finds in `body`, compiled and then
-    /// thrown away. Its other errors are left out: it can't pass a dictionary
-    /// the function takes from evidence, so it reports some that aren't there.
-    fn effect_errors_from_ast_compiler(
+    /// The errors the AST compiler finds in `body`, compiled and then thrown
+    /// away, of the kinds [`Self::quick_validate_function_body`] looks for.
+    /// Its others are left out: it can't pass a dictionary the function takes
+    /// from evidence, so it reports some that aren't there.
+    fn errors_from_ast_compiler(
         &mut self,
         body: &Block,
         runtime_param_count: usize,
@@ -166,7 +167,10 @@ impl Compiler {
         // A nested function's errors go straight to `self.errors`.
         let mut found = self.errors.split_off(errors);
         found.extend(body_errors.into_iter().map(|error| *error));
-        found.retain(|error| error.phase() == Some(DiagnosticPhase::Effect));
+        found.retain(|error| {
+            error.phase() == Some(DiagnosticPhase::Effect)
+                || matches!(error.code(), Some("E001" | "E002" | "E003" | "E056" | "E300"))
+        });
         found
     }
 
@@ -704,14 +708,14 @@ impl Compiler {
     /// Check if any statement in the block (recursively) contains errors
     /// that only the AST path catches: assignments (E002/E003) or duplicate
     /// let bindings in the same scope (E001).
-    fn block_has_semantic_errors(body: &Block, parameters: &[Symbol]) -> bool {
+    fn block_has_semantic_errors(&self, body: &Block, parameters: &[Symbol]) -> bool {
         any_block(body, parameters, |block, parameters| {
             // Flux is purely immutable, and a scope binds a name once,
-            // parameters included.
+            // parameters included, except `_`.
             let mut seen: HashSet<Symbol> = parameters.iter().copied().collect();
             block.statements.iter().any(|statement| match statement {
                 Statement::Assign { .. } => true,
-                Statement::Let { name, .. } => !seen.insert(*name),
+                Statement::Let { name, .. } => self.sym(*name) != "_" && !seen.insert(*name),
                 _ => false,
             })
         })
@@ -1181,7 +1185,11 @@ impl Compiler {
                     // When `exists_in_current_scope` is true the name is already in
                     // this scope's store, so the `resolve` that follows hits that
                     // entry and cannot capture anything.
-                    if self.symbol_table.exists_in_current_scope(name)
+                    //
+                    // @KI-273: `let _` is for a value nobody reads, so a second
+                    // one in a function is no duplicate.
+                    if (self.scope_index == 0 || self.sym(name) != "_")
+                        && self.symbol_table.exists_in_current_scope(name)
                         && let Some(existing) = self.symbol_table.resolve(name)
                     {
                         // A dispatch stub generated for a class method is not
@@ -1958,17 +1966,17 @@ impl Compiler {
 
             if !use_ast_path {
                 let ir_function = ir_function.unwrap();
-                // @KI-271: only the CFG path compiles this function, and it
-                // reports no undeclared effect.
+                // @KI-271, @KI-273: only the CFG path compiles this function,
+                // and it reports none of the errors the checks look for.
                 if has_body_errors {
-                    let effect_errors = self.effect_errors_from_ast_compiler(
+                    let errors = self.errors_from_ast_compiler(
                         body,
                         runtime_param_count,
                         effects,
                         &param_effect_rows,
                     );
-                    if !effect_errors.is_empty() {
-                        self.errors.extend(effect_errors);
+                    if !errors.is_empty() {
+                        self.errors.extend(errors);
                         return Ok(());
                     }
                 }
