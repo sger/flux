@@ -1,0 +1,34 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-273. Only the CFG path compiles a function that calls one with a
+//      class constraint, and it reports almost no errors. A name bound twice
+//      and an assignment were accepted there; a missing argument, a bad index
+//      and a bad negation failed at run time, or natively gave a wrong value.
+
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+fn two(a: Int, b: Int) -> Int { a + b }
+
+class Size<a> {
+    fn size_of(x: a) -> Int
+}
+
+instance Size<Int> {
+    fn size_of(x) { x }
+}
+
+fn short(a: Int) -> Bool { same(a, two(1)) } //~ E056
+fn long(a: Int) -> Bool { same(a, two(1, 2, 3)) } //~ E056
+fn bound_twice(a: Int) -> Bool { let b = 1; let b = 2; same(b, a) } //~ E001
+fn parameter_rebound(a: Int) -> Bool { let a = 2; same(a, 1) } //~ E001
+fn assigned(a: Int) -> Bool { let b = 1; b = 2; same(b, a) } //~ E002
+fn bad_index(a: Int) -> Bool { same([|1|]["x"], None) } //~ E300
+
+// A function that takes a dictionary itself.
+fn generic<t: Size>(x: t) -> Int { size_of(x) + two(1) } //~ E056
+fn generic_bound_twice<t: Eq>(x: t) -> Bool { let b = x; let b = x; same(b, x) } //~ E001
+
+// Away from `bad_index`: an E300 close to another is left out of the report.
+fn bad_negation(a: Int) -> Bool { same("x", -"x") } //~ E300
+
+fn main() with IO { print(short(1)) }

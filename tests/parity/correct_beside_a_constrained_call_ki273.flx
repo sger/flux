@@ -1,0 +1,69 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-273's other side. What the checks look at is correct here, beside
+//      calls to functions with a class constraint, so nothing is reported:
+//      the dictionary argument isn't counted as one too many.
+// parity-expected-stdout-begin
+// true
+// true
+// (true, -2.5)
+// (10, 20)
+// (7, 4)
+// (5, 9)
+// (-1, 4, 0)
+// 3
+// [|1, 2|]
+// parity-expected-stdout-end
+
+import Flow.Array as Array
+
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+fn largest<t: Ord>(x: t, y: t) -> t { if x > y { x } else { y } }
+
+fn two(a: Int, b: Int) -> Int { a + b }
+
+data Rec { Rec { flag: Bool } }
+
+class Size<a> {
+    fn size_of(x: a) -> Int
+}
+
+instance Size<Int> {
+    fn size_of(x) { x }
+}
+
+instance Size<Bool> {
+    fn size_of(x) { if x { 1 } else { 0 } }
+}
+
+fn counted(a: Int) -> Bool { same(a, two(1, 2)) }
+fn indexed(a: Int) -> Bool { same([|1, 2|][a], Some(2)) }
+fn negated(a: Int) -> (Bool, Float) { (same(a, -a), -largest(1.5, 2.5)) }
+fn branches(a: Int) -> Int {
+    let b = largest(a, 2)
+    if same(b, 2) { let c = 10; c } else { let d = 20; d }
+}
+fn generic<t: Size>(x: t) -> Int { size_of(x) + two(1, 2) }
+fn both<t: Size + Eq>(x: t, y: t) -> Int { if same(x, y) { size_of(x) } else { generic(y) } }
+fn matched(x: Option<Int>) -> Int {
+    match x {
+        Some(v) if same(v, 0) -> -1,
+        Some(v) -> generic(v),
+        None -> 0
+    }
+}
+fn from_a_field(r: Rec) -> Int { let flag = r.flag; generic(flag) + -1 }
+fn from_a_lambda(xs: Array<Int>) -> Array<Int> { Array.map(xs, \(x) -> largest(x, -x)) }
+
+fn main() with IO {
+    print(counted(3))
+    print(indexed(1))
+    print(negated(0))
+    print((branches(1), branches(3)))
+    print((generic(4), generic(true)))
+    print((both(5, 5), both(5, 6)))
+    print((matched(Some(0)), matched(Some(1)), matched(None)))
+    print(from_a_field(Rec { flag: true }))
+    print(from_a_lambda([|-1, 2|]))
+}
