@@ -936,11 +936,12 @@ impl Compiler {
     fn block_has_undefined_identifier(&mut self, body: &Block, parameters: &[Symbol]) -> bool {
         let mut local_names: Vec<Symbol> = parameters.to_vec();
         for stmt in &body.statements {
-            if let Statement::Let { name, .. } = stmt {
-                local_names.push(*name);
-            }
             if self.stmt_has_undefined_ident(stmt, &local_names) {
                 return true;
+            }
+            // @KI-274: the value is searched without the name it is bound to.
+            if let Statement::Let { name, .. } = stmt {
+                local_names.push(*name);
             }
         }
         false
@@ -1151,6 +1152,47 @@ impl Compiler {
         self.compile_statement(statement).err()
     }
 
+    /// Checks a `let`'s value against its annotation and compiles it.
+    fn compile_let_value(
+        &mut self,
+        name: Symbol,
+        type_annotation: Option<&TypeExpr>,
+        value: &Expression,
+    ) -> CompileResult<()> {
+        if let Some(annotation) = type_annotation {
+            if let Some(expected_infer) =
+                TypeEnv::infer_type_from_type_expr(annotation, &Default::default(), &self.interner)
+            {
+                if let Some((expected_str, actual_str)) =
+                    self.known_concrete_expr_type_mismatch(&expected_infer, value)
+                {
+                    let name_str = self.sym(name).to_string();
+                    return Err(Self::boxed(let_annotation_type_mismatch(
+                        self.file_path.clone(),
+                        annotation.span(),
+                        value.span(),
+                        &name_str,
+                        &expected_str,
+                        &actual_str,
+                    )));
+                }
+                self.validate_expr_expected_type_with_policy(
+                    &expected_infer,
+                    value,
+                    "initializer type is known at compile time",
+                    "binding initializer does not match type annotation".to_string(),
+                    "typed let initializer",
+                    true,
+                )?;
+            } else if self.strict_mode {
+                return Err(Self::boxed(
+                    self.unresolved_boundary_error(value, "typed let initializer"),
+                ));
+            }
+        }
+        self.compile_top_level_value(value)
+    }
+
     pub(super) fn compile_statement(&mut self, statement: &Statement) -> CompileResult<()> {
         self.emit_statement_site(statement);
         let previous_span = self.current_span;
@@ -1213,41 +1255,16 @@ impl Compiler {
                         return Err(Self::boxed(self.make_import_collision_error(name_str, *span)));
                     }
 
-                    let symbol = self.symbol_table.define(name, *span);
-                    if let Some(annotation) = type_annotation {
-                        if let Some(expected_infer) = TypeEnv::infer_type_from_type_expr(
-                            annotation,
-                            &Default::default(),
-                            &self.interner,
-                        ) {
-                            if let Some((expected_str, actual_str)) =
-                                self.known_concrete_expr_type_mismatch(&expected_infer, value)
-                            {
-                                let name_str = self.sym(name).to_string();
-                                return Err(Self::boxed(let_annotation_type_mismatch(
-                                    self.file_path.clone(),
-                                    annotation.span(),
-                                    value.span(),
-                                    &name_str,
-                                    &expected_str,
-                                    &actual_str,
-                                )));
-                            }
-                            self.validate_expr_expected_type_with_policy(
-                                &expected_infer,
-                                value,
-                                "initializer type is known at compile time",
-                                "binding initializer does not match type annotation".to_string(),
-                                "typed let initializer",
-                                true,
-                            )?;
-                        } else if self.strict_mode {
-                            return Err(Self::boxed(
-                                self.unresolved_boundary_error(value, "typed let initializer"),
-                            ));
-                        }
-                    }
-                    self.compile_top_level_value(value)?;
+                    // @KI-274: the value of a `let` in a function reads any name
+                    // it shadows, so the name is bound after it. It is bound
+                    // even when the value has an error, or each use of it is
+                    // reported as undefined. At the top level a lambda may call
+                    // the global it is bound to, so that one is bound first.
+                    let global =
+                        (self.scope_index == 0).then(|| self.symbol_table.define(name, *span));
+                    let compiled = self.compile_let_value(name, type_annotation.as_ref(), value);
+                    let symbol = global.unwrap_or_else(|| self.symbol_table.define(name, *span));
+                    compiled?;
                     if let Some(annotation) = type_annotation
                         && let Ok(ty) = convert_type_expr_checked(
                             annotation,
