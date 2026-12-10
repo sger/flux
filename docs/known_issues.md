@@ -68,6 +68,116 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-279 — The VM still compiles a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler
+
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with a temporary probe on the choice · **From:** what [KI-250](#ki-250)'s fix leaves
+
+```flux
+import Flow.List as List
+
+fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
+fn qualified(xs: List<Int>) -> List<Int> { List.reverse(xs) }
+fn outer(n: Int) -> Int {
+    fn inner(k: Int) -> Int { if k == 0 { n } else { inner(k - 1) } }
+    inner(n)
+}
+```
+
+None of these functions, `inner` included, gets Aether's reuse and drops on
+the VM. The reasons differ:
+
+- a **lambda** or a **handler** needs function constants that the CFG emitter
+  can't build yet ([KI-088](#ki-088)), so the gate refuses the function;
+- a **nested function** has no IR function under its own name;
+- a **module-qualified name** is a read of a module in the IR, which has no
+  value on the VM, so the compile fails and starts again in the AST compiler.
+
+Over the fixtures of `tests/parity` that is 46% of the functions, prelude
+included. It is also why the effects benchmarks gained less from KI-250 than
+the others: countdown and counter run 3 to 4% faster.
+
+### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn
+
+**Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](#ki-250)
+
+```flux
+fn turn(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { turn(n - 1, acc + 1) }
+}
+
+fn main() with IO { print(turn(1000000, 0)) }
+```
+
+This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
+per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
+the closure from the frame. A tail call has no such opcode, so the closure is
+pushed, which boxes it ([KI-276](#ki-276)), and then read back and replaced by
+itself.
+
+In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
+uses stack for each queen it checks, but nqueens now makes 58.8 million
+allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
+and 4% of tak's.
+
+### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text
+
+**Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](#ki-250)
+
+```flux
+data Tree { Leaf, Node(Tree, Int, Tree) }
+
+fn size(t: Tree) -> Int {
+    match t { Leaf -> 0, Node(l, _, r) -> size(l) + 1 + size(r) }
+}
+```
+
+The opcode's operand is a string constant, and the handler calls `to_string`
+on it before it compares it with the value's constructor. So `size` allocates
+and frees a string for each arm it tries, and compares the names byte by
+byte. Natively a constructor is a number. The string's share of the time
+hasn't been measured apart from other allocation, which is about 29% of
+rbtree's.
+
+### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time
+
+**Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
+
+A slot is a `NanBox`, eight bytes. Every instruction works on `Value`, a
+larger enum. So `OpGetLocal0` clones the slot, decodes it to a `Value`,
+encodes that again and stores it. For a list, an ADT or a closure, encoding
+allocates a new box, though the value was already in one.
+
+Where the VM spends its time, after [KI-250](#ki-250)'s fix:
+
+| | tak | nqueens |
+|---|---:|---:|
+| Instruction dispatch (`dispatch_instruction`, `run_inner`) | 50% | 34% |
+| Converting, cloning and dropping `Value`s and slots | 34% | 35% |
+| `malloc` and `free` | 4% | 21% |
+| Calls and frames | 10% | 5% |
+
+The VM against CPython 3.9.6, macOS arm64, smoke sizes, both with their
+startup:
+
+| | VM | CPython | Ratio |
+|---|---:|---:|---:|
+| tak | 1,208 ms | 590 ms | 2.1× |
+| cfold | 367 ms | 168 ms | 2.2× |
+| fibonacci_recursive | 1,078 ms | 476 ms | 2.3× |
+| deriv | 692 ms | 258 ms | 2.7× |
+| sfib | 2,071 ms | 635 ms | 3.3× |
+| binarytrees | 329 ms | 100 ms | 3.3× |
+| nqueens | 2,029 ms | 536 ms | 3.8× |
+| rbtree | 1,427 ms | 228 ms | 6.3× |
+| qsort | 337 ms | 40 ms | 8.4× |
+| generator | 311 ms | 27 ms | 11× |
+| countdown | 1,340 ms | 49 ms | 27× |
+| triples | 1,430 ms | 49 ms | 29× |
+
+The conversion is the largest cost that isn't an instruction's own work.
+Copying a slot as it is, for an instruction that only moves a value, would
+avoid both the conversion and the box.
+
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** writing the probes for [KI-271](#ki-271)
@@ -128,7 +238,7 @@ argument is `r.flag` itself and the class has more than one instance:
 
 | Call | VM |
 |---|---|
-| `m(r.flag)`, in `main` or in a helper | E1009 |
+| `m(r.flag)`, in a function with a lambda or a handler, such as `main` | E1009 |
 | `let b = r.flag`, then `m(b)` | `"bool"` |
 | `m(match r { Rec { flag: b } -> b })` | `"bool"` |
 | `m(true)`, `m(yes())` | `"bool"` |
@@ -139,9 +249,11 @@ way. With `fn same<a: Eq>(x: a, y: a) -> Bool { x == y }` and an Int field
 `n`, `same(r.n, 1)` stops with `error[E1000]: wrong number of arguments:
 want=3, got=2` on the VM, and prints `true` natively.
 
-Core has the right call (`__tc_C_Bool_m`), so native is right. The VM's AST
-compiler, which takes most functions ([KI-250](#ki-250)), chooses the
-instance again from the argument types in `hm_expr_types`. The variants
+Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
+function the VM's CFG path compiles. Since [KI-250](#ki-250)'s fix that is most
+functions, and a helper with either call above works. `main` still fails,
+because its `print` puts a handler in it and the AST compiler takes it
+([KI-279](#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
 suggest it doesn't have the field read's type, finds no single instance, and
 calls the class's panicking stub. A class with one instance needs no type.
 Where the type is lost hasn't been traced. This isn't
@@ -477,88 +589,6 @@ may be a regression of that branch.
 `handler_timeout_does_not_break_graceful_shutdown_drain` is ignored on
 Windows until this is understood. The other two still run.
 
-### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path
-
-**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
-
-```flux
-fn with_binding(x: Option<Int>) -> Int {
-    match x { Some(v) -> v, _ -> 0 }
-}
-
-fn without_binding(x: Option<Int>) -> Int {
-    match x { Some(_) -> 7, _ -> 0 }
-}
-```
-
-The VM has two compilers: the CFG path, which compiles Aether's output and
-so gets its reuse and drop work, and the AST compiler. The CFG path is meant
-to be the primary one: the comment above the choice says it "handles all
-well-typed functions". Neither function above reaches it, for two reasons.
-
-- **Pre-validation reports an error that isn't there.**
-  `block_has_undefined_identifier` walks a `match` arm's body without the
-  names its pattern binds, so the `v` in `Some(v) -> v` counts as undefined.
-  `quick_validate_function_body` then reports an error, and the function
-  goes to the AST compiler, where none is found.
-- **The CFG gate takes a forward branch for a loop.**
-  `can_compile_ir_cfg_function` refuses any jump to a block at or before
-  the jumping one in the function's block list. The lowering puts the join
-  block of an `if` or `match` right after the entry block, ahead of the
-  arms, so each arm's jump to it counts as backward. `without_binding` is
-  refused this way. The refusal returns `None`, whose comment calls it
-  unreachable behind a `debug_assert!(false)`, but the dev and test
-  profiles turn debug assertions off, so it is never seen.
-
-Across the 260 fixtures in `tests/parity`, prelude included, the VM
-compiled 86,650 functions:
-
-| | Functions |
-|---|---|
-| CFG path | 30,527 (35%) |
-| AST: pre-validation reported an error | 37,826 |
-| AST: no IR function, HM diagnostics | 2,358 |
-| AST: refused by the CFG gate, every one a backward jump | 12,922 |
-| AST: the CFG path's compile failed | 3,017 |
-
-In the KI-249 fixture, all 148 functions that failed pre-validation failed
-on the undefined-identifier check. The 3,017 compile failures haven't been
-looked at. None of the 357 functions that contain a `handle` was compiled
-by the CFG path, so the VM's handles all come from `compile_handle`: why
-KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
-to reach. Examples: `.verify/ki250/`.
-
-**Tried 2026-12-05, not merged** (the patch is
-`.verify/ki250/fix_attempt.patch`). Four changes put a function with an `if`
-or `match` on the CFG path:
-- pre-validation counts the names a pattern binds, and a nested block's
-  `let`s;
-- the gate lets a jump go to an earlier block, and lets the last block end
-  in a jump;
-- a `Branch` pops its own condition on the false side;
-- every tail call reuses the frame. Before, only a call to the function
-  itself by name did, so `down(n - 1)` in an `else` overflowed the stack.
-
-The two tests in `src/compiler/compiler_test.rs` and
-`tail_call_in_a_branch_runs_in_constant_stack_ki250.flx` then pass. But the
-CFG path isn't ready to be the main path. Its bytecode stores every value in
-a temporary local, compiles `n == 0` as `(n == 0) == true`, and moves no local
-the way the AST compiler's `OpConsumeLocal` does.
-
-Against the base, at the smoke sizes, on the VM:
-- tak took 4.4× the time;
-- nqueens and binarytrees took 3×;
-- deriv took 2.8×.
-
-Two programs broke:
-- rbtree and rbtree_del stopped in `is_red`, reading a field of `Leaf`. A
-  pattern match was miscompiled, for a reason not yet found.
-- cfold overflowed the stack in `const_folding`, whose larger frames reach
-  the limit sooner.
-
-So the fix is the CFG emitter's work in proposal 0113 first, then the path
-change. The two tests are ignored until then.
-
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
 **Severity:** Low (a constant cost on every perform) · **Area:** in-place clauses, both backends (`perform_in_place` and `flux_resume_in_place_state_entry` in `runtime/c/effects.c`, the clause's lowering in `src/lir/lower.rs`, `OpPerform` in `src/vm/dispatch.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** profiling the effects suite after KI-246's fix
@@ -825,44 +855,6 @@ compiler's check for a call (`Call to … requires effect …`, at
 Workaround: put the expression in a function of its own, with no
 arguments, which the `handle` calls. tree_explore's `paths` does (`one`),
 and parsing_dollars' `fed` (`start`).
-
-### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack
-
-**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
-
-```flux
-fn walk(n: Int, a: Int) -> Int {
-    if n == 0 { a } else { step(n, a, [n]) }
-}
-
-fn step(n: Int, a: Int, xs: List<Int>) -> Int {
-    walk(n - 1, a + len(xs))
-}
-
-fn main() with IO {
-    print(walk(2000000, 0))
-}
-```
-
-Each call in the loop is a tail call, so it should run in constant stack
-and print `2000000`. Native does, in 2 MB. The VM prints `10000` with
-10,000 turns, and stops with `E1009 stack overflow` from 100,000 turns on.
-
-The Aether is what a jump needs. `step` owns `xs`, and releases it before
-the call: `drop xs in aether_call[owned, owned] walk(…)`. Without the list,
-the same two functions with only `Int` parameters run 20,000,000 turns in
-constant stack, so the VM does turn some tail calls to another function into
-jumps. A stream of closures pulled through two functions (`sum` and
-`sum_next` in KI-234) fails the same way.
-
-Not yet known: where the frame comes from. `cfg_bytecode.rs` emits
-`OpTailCall` only for a function calling itself, and compiles a tail call
-to another function as `OpCall` and a return. The `Int`-only loop doesn't
-take that path, but where it is handled, and why the release stops it, is
-open.
-
-Fixture: `tail_call_to_another_function_ki235.flx`, which skips `vm` and
-`vm_opt` until this is fixed.
 
 ### KI-232 — Natively, a loop that performs once per turn and works on its recursive call's result takes time that grows with the square of its turns
 
@@ -4382,6 +4374,138 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path — FIXED 2026-12-10
+
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
+
+```flux
+fn with_binding(x: Option<Int>) -> Int {
+    match x { Some(v) -> v, _ -> 0 }
+}
+
+fn without_binding(x: Option<Int>) -> Int {
+    match x { Some(_) -> 7, _ -> 0 }
+}
+```
+
+The VM has two compilers: the CFG path, which compiles Aether's output and
+so gets its reuse and drop work, and the AST compiler. The CFG path is meant
+to be the primary one: the comment above the choice says it "handles all
+well-typed functions". Neither function above reaches it, for two reasons.
+
+- **Pre-validation reports an error that isn't there.**
+  `block_has_undefined_identifier` walks a `match` arm's body without the
+  names its pattern binds, so the `v` in `Some(v) -> v` counts as undefined.
+  `quick_validate_function_body` then reports an error, and the function
+  goes to the AST compiler, where none is found.
+- **The CFG gate takes a forward branch for a loop.**
+  `can_compile_ir_cfg_function` refuses any jump to a block at or before
+  the jumping one in the function's block list. The lowering puts the join
+  block of an `if` or `match` right after the entry block, ahead of the
+  arms, so each arm's jump to it counts as backward. `without_binding` is
+  refused this way. The refusal returns `None`, whose comment calls it
+  unreachable behind a `debug_assert!(false)`, but the dev and test
+  profiles turn debug assertions off, so it is never seen.
+
+Across the 260 fixtures in `tests/parity`, prelude included, the VM
+compiled 86,650 functions:
+
+| | Functions |
+|---|---|
+| CFG path | 30,527 (35%) |
+| AST: pre-validation reported an error | 37,826 |
+| AST: no IR function, HM diagnostics | 2,358 |
+| AST: refused by the CFG gate, every one a backward jump | 12,922 |
+| AST: the CFG path's compile failed | 3,017 |
+
+In the KI-249 fixture, all 148 functions that failed pre-validation failed
+on the undefined-identifier check. The 3,017 compile failures haven't been
+looked at. None of the 357 functions that contain a `handle` was compiled
+by the CFG path, so the VM's handles all come from `compile_handle`: why
+KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
+to reach. Examples: `.verify/ki250/`.
+
+**Tried 2026-12-05, not merged** (`.verify/ki250/fix_attempt.patch`). Opening
+the gate alone made tak take 4.4× the time, nqueens and binarytrees 3× and
+deriv 2.8×, and broke rbtree, rbtree_del and cfold. The CFG path gave every
+value a local, loaded every top-level name of the module on entry, and read
+a nested pattern's field before it had tested the constructor around it.
+
+**Fixed** in three parts:
+- **Lowering** (`src/core/to_ir/`, `src/cfg/passes.rs`): a top-level name is
+  loaded where it is used, a nested pattern is tested by branching, so a
+  field is read only once its constructor matched, and blocks are ordered so
+  that every jump goes forward.
+- **Emitter** (`src/compiler/cfg_stack_code.rs`, new, and
+  `src/compiler/cfg_bytecode.rs`): a value used once, by what comes next,
+  stays on the stack, a constant or a top-level name is pushed again at each
+  use, and the other values share locals.
+- **Choice** (`src/compiler/statement.rs`, `src/compiler/own_code.rs`): the
+  checks before the CFG path know the names that patterns and nested blocks
+  bind. They also report what only the AST compiler did: an unknown
+  constructor or a wrong field count in a pattern (E081, E085), and a guard
+  that isn't a Bool (E300).
+
+Over the 282 fixtures of `tests/parity`, prelude included, with the same
+temporary probe:
+
+| | Functions |
+|---|---|
+| CFG path | 51,101 (54%) |
+| AST: a lambda or a handler | 15,990 |
+| AST: no IR function of its own, such as a nested `fn` | 13,601 |
+| AST: a module-qualified name, nearly all of them one-line aliases of the prelude's instance methods | 13,079 |
+| AST: an error | 184 |
+
+What still goes to the AST compiler is [KI-279](#ki-279). All 31 benchmarks
+print the same output and take less time on the VM, at the smoke sizes:
+
+| | Before | After | | Before | After |
+|---|---:|---:|---|---:|---:|
+| tak | 1,557 ms | 1,212 ms | cfold | 450 ms | 373 ms |
+| nqueens | 2,175 ms | 2,008 ms | binarytrees | 398 ms | 332 ms |
+| deriv | 953 ms | 688 ms | nbody | 1,532 ms | 702 ms |
+| rbtree | 1,952 ms | 1,429 ms | generator | 1,110 ms | 309 ms |
+
+Tests: those ending in `_ki250` in `src/compiler/compiler_test.rs`,
+`src/core/to_ir/mod.rs`, `src/cfg/passes.rs` and `tests/parity/`.
+
+### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack — FIXED 2026-12-10
+
+**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
+
+```flux
+fn walk(n: Int, a: Int) -> Int {
+    if n == 0 { a } else { step(n, a, [n]) }
+}
+
+fn step(n: Int, a: Int, xs: List<Int>) -> Int {
+    walk(n - 1, a + len(xs))
+}
+
+fn main() with IO {
+    print(walk(2000000, 0))
+}
+```
+
+Each call in the loop is a tail call, so it should run in constant stack
+and print `2000000`. Native does, in 2 MB. The VM prints `10000` with
+10,000 turns, and stops with `E1009 stack overflow` from 100,000 turns on.
+
+The Aether is what a jump needs. `step` owns `xs`, and releases it before
+the call: `drop xs in aether_call[owned, owned] walk(…)`. Without the list,
+the same two functions with only `Int` parameters run 20,000,000 turns in
+constant stack, so the VM does turn some tail calls to another function into
+jumps. A stream of closures pulled through two functions (`sum` and
+`sum_next` in KI-234) fails the same way.
+
+`cfg_bytecode.rs` emitted `OpTailCall` only for a function calling itself,
+and compiled a tail call to another function as `OpCall` and a return.
+
+**Fixed** with [KI-250](#ki-250): every tail call on the CFG path reuses the
+frame. Fixture: `tail_call_to_another_function_ki235.flx`, which now runs on
+every way.
 
 ### KI-275 — A name bound again in a nested block is E001 or accepted, depending on which of the VM's compilers takes the function — FIXED 2026-12-10
 
