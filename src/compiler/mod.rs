@@ -75,6 +75,7 @@ mod last_use;
 pub mod module_constants;
 pub mod module_interface;
 pub mod module_linker;
+mod own_code;
 mod passes;
 pub(crate) mod pipeline;
 mod statement;
@@ -8187,7 +8188,7 @@ impl Compiler {
     /// then rejected with E400 was a violation of this contract; it was
     /// closed by routing `Expression::Perform` through the same
     /// pre-validator entry that direct builtin calls use (see
-    /// `expr_has_effect_row_error` in `statement.rs`).
+    /// `block_has_effect_row_error` in `statement.rs`).
     ///
     /// `current_function_effects()` returning `None` means we are at
     /// top-level / not inside a tracked function; the predicate returns
