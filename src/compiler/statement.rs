@@ -1989,7 +1989,21 @@ impl Compiler {
                     let Some(binding) = self.symbol_table.resolve(*param) else {
                         continue;
                     };
-                    self.load_symbol(&binding);
+                    // @KI-261: a copy left in the parameter's slot would keep
+                    // the array shared while the primop changes it. The other
+                    // primops leave theirs for the debugger, which stops
+                    // inside `panic` and shows its message.
+                    if matches!(
+                        op,
+                        crate::core::CorePrimOp::ArraySet
+                            | crate::core::CorePrimOp::ArrayPush
+                            | crate::core::CorePrimOp::ArrayConcat
+                    ) && self.is_consumable_local(&binding)
+                    {
+                        self.emit_consume_local(binding.index);
+                    } else {
+                        self.load_symbol(&binding);
+                    }
                 }
                 self.emit(OpCode::OpPrimOp, &[op.id() as usize, parameters.len()]);
                 self.emit(OpCode::OpReturnCheck, &[]);
