@@ -42,7 +42,10 @@ use crate::{
     types::{infer_type::InferType, type_env::TypeEnv, unify::unify},
 };
 
-use super::hm_expr_typer::HmExprTypeResult;
+use super::{
+    hm_expr_typer::HmExprTypeResult,
+    own_code::{any_block, any_expr},
+};
 
 type CompileResult<T> = Result<T, Box<Diagnostic>>;
 
@@ -127,6 +130,44 @@ impl Compiler {
             || self.block_has_effectful_base_ref(body, declared_effects)
             || self.block_has_index_type_error(body)
             || self.block_has_undefined_identifier(body, parameters)
+    }
+
+    /// The effect errors the AST compiler finds in `body`, compiled and then
+    /// thrown away. Its other errors are left out: it can't pass a dictionary
+    /// the function takes from evidence, so it reports some that aren't there.
+    fn effect_errors_from_ast_compiler(
+        &mut self,
+        body: &Block,
+        runtime_param_count: usize,
+        effects: &[EffectExpr],
+        param_effect_rows: &HashMap<Symbol, super::effect_rows::EffectRow>,
+    ) -> Vec<Diagnostic> {
+        let scope = self.scopes[self.scope_index].clone();
+        let symbol_table = self.symbol_table.clone();
+        let constants = self.constants.len();
+        let warnings = self.warnings.len();
+        let errors = self.errors.len();
+
+        let body_errors = self.with_function_context_with_param_effect_rows(
+            runtime_param_count,
+            effects,
+            param_effect_rows.clone(),
+            |compiler| {
+                compiler.with_last_uses(body, |compiler| {
+                    compiler.compile_block_with_tail_mode_collect_errors(body, true, false)
+                })
+            },
+        );
+
+        self.scopes[self.scope_index] = scope;
+        self.symbol_table = symbol_table;
+        self.constants.truncate(constants);
+        self.warnings.truncate(warnings);
+        // A nested function's errors go straight to `self.errors`.
+        let mut found = self.errors.split_off(errors);
+        found.extend(body_errors.into_iter().map(|error| *error));
+        found.retain(|error| error.phase() == Some(DiagnosticPhase::Effect));
+        found
     }
 
     fn runtime_contract_from_ir_function(
@@ -489,56 +530,30 @@ impl Compiler {
 
     /// Check if any index expression uses a non-Int index (E300).
     fn block_has_index_type_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_index_type_error(expression)
+        use crate::types::type_constructor::TypeConstructor;
+        any_expr(body, |expr| {
+            let Expression::Index { left, index, .. } = expr else {
+                return false;
+            };
+            // Check index type is Int
+            if let HmExprTypeResult::Known(idx_ty) = self.hm_expr_type_strict_path(index)
+                && !matches!(idx_ty, InferType::Con(TypeConstructor::Int))
+            {
+                return true;
             }
-            _ => false,
+            // Check left type is indexable
+            matches!(
+                self.hm_expr_type_strict_path(left),
+                HmExprTypeResult::Known(left_ty) if !matches!(
+                    left_ty,
+                    InferType::App(
+                        TypeConstructor::Array | TypeConstructor::List | TypeConstructor::Map,
+                        _,
+                    ) | InferType::Tuple(_)
+                        | InferType::Con(TypeConstructor::String)
+                )
+            )
         })
-    }
-
-    fn expr_has_index_type_error(&self, expr: &Expression) -> bool {
-        match expr {
-            Expression::Index { left, index, .. } => {
-                use crate::types::type_constructor::TypeConstructor;
-                // Check index type is Int
-                if let super::hm_expr_typer::HmExprTypeResult::Known(idx_ty) =
-                    self.hm_expr_type_strict_path(index)
-                    && !matches!(idx_ty, InferType::Con(TypeConstructor::Int))
-                {
-                    return true;
-                }
-                // Check left type is indexable
-                if let super::hm_expr_typer::HmExprTypeResult::Known(left_ty) =
-                    self.hm_expr_type_strict_path(left)
-                {
-                    !matches!(
-                        left_ty,
-                        InferType::App(
-                            TypeConstructor::Array | TypeConstructor::List | TypeConstructor::Map,
-                            _,
-                        ) | InferType::Tuple(_)
-                            | InferType::Con(TypeConstructor::String)
-                    )
-                } else {
-                    false
-                }
-            }
-            Expression::Call { function, arguments, .. } => {
-                self.expr_has_index_type_error(function)
-                    || arguments.iter().any(|a| self.expr_has_index_type_error(a))
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_index_type_error(condition)
-                    || self.block_has_index_type_error(consequence)
-                    || alternative.as_ref().is_some_and(|b| self.block_has_index_type_error(b))
-            }
-            Expression::DoBlock { block, .. } => self.block_has_index_type_error(block),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| self.expr_has_index_type_error(&arm.body))
-            }
-            _ => false,
-        }
     }
 
     /// Check if any identifier in the body references a base function with
@@ -549,97 +564,34 @@ impl Compiler {
         body: &Block,
         declared_effects: &[EffectExpr],
     ) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Let { value, .. } | Statement::Expression { expression: value, .. } => {
-                self.expr_has_effectful_base_ref(value, declared_effects)
-            }
-            _ => false,
+        any_expr(body, |expr| {
+            let Expression::Identifier { name, .. } = expr else {
+                return false;
+            };
+            let Some(required_effect) = self.required_effect_for_base_name(self.sym(*name)) else {
+                return false;
+            };
+            let required_sym = self.interner.intern(required_effect);
+            !self.is_effect_in_declared(required_sym, declared_effects)
         })
-    }
-
-    fn expr_has_effectful_base_ref(
-        &mut self,
-        expr: &Expression,
-        declared_effects: &[EffectExpr],
-    ) -> bool {
-        match expr {
-            Expression::Identifier { name, .. } => {
-                let name_str = self.sym(*name);
-                if let Some(required_effect) = self.required_effect_for_base_name(name_str) {
-                    let required_sym = self.interner.intern(required_effect);
-                    !self.is_effect_in_declared(required_sym, declared_effects)
-                } else {
-                    false
-                }
-            }
-            Expression::Call { function, arguments, .. } => {
-                self.expr_has_effectful_base_ref(function, declared_effects)
-                    || arguments
-                        .iter()
-                        .any(|a| self.expr_has_effectful_base_ref(a, declared_effects))
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_effectful_base_ref(condition, declared_effects)
-                    || self.block_has_effectful_base_ref(consequence, declared_effects)
-                    || alternative
-                        .as_ref()
-                        .is_some_and(|b| self.block_has_effectful_base_ref(b, declared_effects))
-            }
-            Expression::DoBlock { block, .. } => {
-                self.block_has_effectful_base_ref(block, declared_effects)
-            }
-            Expression::Match { scrutinee, arms, .. } => {
-                self.expr_has_effectful_base_ref(scrutinee, declared_effects)
-                    || arms
-                        .iter()
-                        .any(|arm| self.expr_has_effectful_base_ref(&arm.body, declared_effects))
-            }
-            _ => false,
-        }
     }
 
     /// Check if any prefix `-` expression has a non-numeric operand (E300).
     fn block_has_prefix_type_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_prefix_type_error(expression)
-            }
-            _ => false,
-        })
-    }
-
-    fn expr_has_prefix_type_error(&self, expr: &Expression) -> bool {
-        match expr {
-            Expression::Prefix { operator, right, .. } if operator == "-" => {
-                if let super::hm_expr_typer::HmExprTypeResult::Known(ty) =
-                    self.hm_expr_type_strict_path(right)
-                {
-                    !matches!(
+        use crate::types::type_constructor::TypeConstructor;
+        any_expr(body, |expr| {
+            let Expression::Prefix { operator, right, .. } = expr else {
+                return false;
+            };
+            operator == "-"
+                && matches!(
+                    self.hm_expr_type_strict_path(right),
+                    HmExprTypeResult::Known(ty) if !matches!(
                         ty,
-                        InferType::Con(
-                            crate::types::type_constructor::TypeConstructor::Int
-                                | crate::types::type_constructor::TypeConstructor::Float
-                        )
+                        InferType::Con(TypeConstructor::Int | TypeConstructor::Float)
                     )
-                } else {
-                    false
-                }
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_prefix_type_error(condition)
-                    || self.block_has_prefix_type_error(consequence)
-                    || alternative.as_ref().is_some_and(|b| self.block_has_prefix_type_error(b))
-            }
-            Expression::DoBlock { block, .. } => self.block_has_prefix_type_error(block),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| self.expr_has_prefix_type_error(&arm.body))
-            }
-            Expression::Call { function, arguments, .. } => {
-                self.expr_has_prefix_type_error(function)
-                    || arguments.iter().any(|a| self.expr_has_prefix_type_error(a))
-            }
-            _ => false,
-        }
+                )
+        })
     }
 
     /// Check if any typed let binding carries an unsound annotation-vs-initializer
@@ -655,73 +607,43 @@ impl Compiler {
     /// so the specialized diagnostic can be rendered. Well-typed annotated
     /// lets return `false` and proceed through CFG (Proposal 0167 Part 4).
     fn block_has_typed_let_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| {
-            let Statement::Let { type_annotation: Some(annotation), value, .. } = s else {
-                return false;
-            };
-            match crate::types::type_env::TypeEnv::infer_type_from_type_expr(
-                annotation,
-                &Default::default(),
-                &self.interner,
-            ) {
-                Some(expected) => {
-                    if self.known_concrete_expr_type_mismatch(&expected, value).is_some() {
-                        return true;
-                    }
-                    if self.strict_mode
-                        && matches!(
-                            self.hm_expr_type_strict_path(value),
-                            super::hm_expr_typer::HmExprTypeResult::Unresolved(_)
-                        )
-                    {
-                        return true;
-                    }
-                    false
-                }
-                // Annotation could not be resolved (unknown type constructor).
-                // In strict mode this is E425 on the AST path; let it fall back.
-                None => self.strict_mode,
-            }
+        any_block(body, &[], |block, _| {
+            block.statements.iter().any(|statement| self.typed_let_has_error(statement))
         })
+    }
+
+    fn typed_let_has_error(&self, statement: &Statement) -> bool {
+        let Statement::Let { type_annotation: Some(annotation), value, .. } = statement else {
+            return false;
+        };
+        let Some(expected) =
+            TypeEnv::infer_type_from_type_expr(annotation, &Default::default(), &self.interner)
+        else {
+            // Annotation could not be resolved (unknown type constructor).
+            // In strict mode this is E425 on the AST path; let it fall back.
+            return self.strict_mode;
+        };
+        self.known_concrete_expr_type_mismatch(&expected, value).is_some()
+            || self.strict_mode
+                && matches!(self.hm_expr_type_strict_path(value), HmExprTypeResult::Unresolved(_))
     }
 
     /// Check if any call expression has wrong argument count vs HM type (E056).
     fn block_has_call_arity_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_call_arity_error(expression)
-            }
-            _ => false,
+        any_expr(body, |expr| {
+            let Expression::Call { function, arguments, .. } = expr else {
+                return false;
+            };
+            // Use HM type to check expected arity
+            matches!(
+                self.hm_expr_type_strict_path(function),
+                HmExprTypeResult::Known(InferType::Fun(params, _, _))
+                    if arguments.len() != params.len()
+                        && arguments.len() != self.visible_call_arity(function, params.len())
+                        && arguments.len()
+                            != params.len() + self.injected_dictionary_count(function)
+            )
         })
-    }
-
-    fn expr_has_call_arity_error(&self, expr: &Expression) -> bool {
-        match expr {
-            Expression::Call { function, arguments, .. } => {
-                // Use HM type to check expected arity
-                if let super::hm_expr_typer::HmExprTypeResult::Known(InferType::Fun(params, _, _)) =
-                    self.hm_expr_type_strict_path(function)
-                    && arguments.len() != params.len()
-                    && arguments.len() != self.visible_call_arity(function, params.len())
-                    && arguments.len() != params.len() + self.injected_dictionary_count(function)
-                {
-                    return true;
-                }
-                // Recurse into subexpressions
-                self.expr_has_call_arity_error(function)
-                    || arguments.iter().any(|a| self.expr_has_call_arity_error(a))
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_call_arity_error(condition)
-                    || self.block_has_call_arity_error(consequence)
-                    || alternative.as_ref().is_some_and(|b| self.block_has_call_arity_error(b))
-            }
-            Expression::DoBlock { block, .. } => self.block_has_call_arity_error(block),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| self.expr_has_call_arity_error(&arm.body))
-            }
-            _ => false,
-        }
     }
 
     /// HM types may include hidden dictionary/evidence parameters for
@@ -783,123 +705,52 @@ impl Compiler {
     /// that only the AST path catches: assignments (E002/E003) or duplicate
     /// let bindings in the same scope (E001).
     fn block_has_semantic_errors(body: &Block, parameters: &[Symbol]) -> bool {
-        // Check for assignments (Flux is purely immutable)
-        let has_assign = body.statements.iter().any(|s| matches!(s, Statement::Assign { .. }));
-        if has_assign {
-            return true;
-        }
-        // Check for duplicate let bindings in the same scope (including params)
-        let mut seen: std::collections::HashSet<Symbol> = parameters.iter().copied().collect();
-        for stmt in &body.statements {
-            if let Statement::Let { name, .. } = stmt
-                && !seen.insert(*name)
-            {
-                return true;
-            }
-        }
-        // Recurse into nested blocks and let values
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                Self::expr_has_semantic_errors(expression)
-            }
-            _ => false,
+        any_block(body, parameters, |block, parameters| {
+            // Flux is purely immutable, and a scope binds a name once,
+            // parameters included.
+            let mut seen: HashSet<Symbol> = parameters.iter().copied().collect();
+            block.statements.iter().any(|statement| match statement {
+                Statement::Assign { .. } => true,
+                Statement::Let { name, .. } => !seen.insert(*name),
+                _ => false,
+            })
         })
-    }
-
-    fn expr_has_semantic_errors(expr: &Expression) -> bool {
-        match expr {
-            Expression::If { consequence, alternative, .. } => {
-                Self::block_has_semantic_errors(consequence, &[])
-                    || alternative.as_ref().is_some_and(|b| Self::block_has_semantic_errors(b, &[]))
-            }
-            Expression::DoBlock { block, .. } => Self::block_has_semantic_errors(block, &[]),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| Self::expr_has_semantic_errors(&arm.body))
-            }
-            Expression::Function { body, parameters, .. } => {
-                Self::block_has_semantic_errors(body, parameters)
-            }
-            Expression::Call { function, arguments, .. } => {
-                Self::expr_has_semantic_errors(function)
-                    || arguments.iter().any(Self::expr_has_semantic_errors)
-            }
-            _ => false,
-        }
     }
 
     /// Check if any call in the block would trigger effect row errors
     /// (E400, E419-E422). Uses explicit `declared_effects` and `param_effect_rows`
     /// instead of reading from the function context stack (which hasn't been pushed yet).
+    ///
+    /// An effect a `handle` provides counts as undeclared here. The CFG path
+    /// can't compile a `handle`, so the AST compiler, which knows the
+    /// handlers in scope, takes the function either way.
     fn block_has_effect_row_error(
         &mut self,
         body: &Block,
         declared_effects: &[EffectExpr],
         param_effect_rows: &HashMap<Symbol, super::effect_rows::EffectRow>,
     ) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_effect_row_error(expression, declared_effects, param_effect_rows)
-            }
-            _ => false,
-        })
-    }
-
-    fn expr_has_effect_row_error(
-        &mut self,
-        expr: &Expression,
-        declared_effects: &[EffectExpr],
-        param_effect_rows: &HashMap<Symbol, super::effect_rows::EffectRow>,
-    ) -> bool {
-        match expr {
-            Expression::Call { function, arguments, .. } => {
-                if self.call_has_effect_row_error(
-                    function,
-                    arguments,
-                    declared_effects,
-                    param_effect_rows,
-                ) {
-                    return true;
-                }
-                // Recurse into subexpressions
-                self.expr_has_effect_row_error(function, declared_effects, param_effect_rows)
-                    || arguments.iter().any(|a| {
-                        self.expr_has_effect_row_error(a, declared_effects, param_effect_rows)
-                    })
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_effect_row_error(condition, declared_effects, param_effect_rows)
-                    || self.block_has_effect_row_error(
-                        consequence,
-                        declared_effects,
-                        param_effect_rows,
-                    )
-                    || alternative.as_ref().is_some_and(|b| {
-                        self.block_has_effect_row_error(b, declared_effects, param_effect_rows)
-                    })
-            }
-            Expression::DoBlock { block, .. } => {
-                self.block_has_effect_row_error(block, declared_effects, param_effect_rows)
-            }
+        any_expr(body, |expr| match expr {
+            Expression::Call { function, arguments, .. } => self.call_has_effect_row_error(
+                function,
+                arguments,
+                declared_effects,
+                param_effect_rows,
+            ),
             Expression::Sealing { expr, allowed, .. } => {
                 self.sealing_has_effect_row_error(expr, allowed, declared_effects)
-                    || self.expr_has_effect_row_error(expr, declared_effects, param_effect_rows)
             }
-            Expression::Match { arms, .. } => arms.iter().any(|arm| {
-                self.expr_has_effect_row_error(&arm.body, declared_effects, param_effect_rows)
-            }),
             // Check perform for unknown effects/operations and missing ambient
             // effects. Routed 0165 primops reach this path as `perform`, so the
             // CFG pre-validator must preserve the same E400 boundary that direct
             // builtin calls had before routing.
             Expression::Perform { effect, operation, .. } => {
-                // Check if the effect resolves
                 let resolved_effect = self.lookup_effect_alias(*effect).unwrap_or(*effect);
                 self.effect_op_signature(resolved_effect, *operation).is_none()
                     || !self.is_effect_in_declared(resolved_effect, declared_effects)
             }
-            // Don't recurse into nested function bodies — they have their own effect context
             _ => false,
-        }
+        })
     }
 
     /// Check a single call expression for effect row errors.
@@ -1039,7 +890,7 @@ impl Compiler {
     /// The 0165 bug where a routed `perform` slipped past this check and
     /// was then rejected at lowering was a violation of the *forward*
     /// direction; it was closed by routing `Expression::Perform` through
-    /// `expr_has_effect_row_error`, the same entry direct builtin calls
+    /// `block_has_effect_row_error`, the same entry direct builtin calls
     /// use.
     ///
     /// When no effects are declared (empty slice), no effects are
@@ -1438,7 +1289,11 @@ impl Compiler {
                             true,
                         )?;
                     }
-                    self.compile_top_level_value(value)?;
+                    // @KI-271: the names are bound even when the value has an
+                    // error, as a plain `let` binds its own. Each use of one
+                    // was reported as undefined otherwise, which hid the
+                    // value's error.
+                    let compiled = self.compile_top_level_value(value);
                     let temp_symbol = self.symbol_table.define_temp();
                     match temp_symbol.symbol_scope {
                         SymbolScope::Global => {
@@ -1457,6 +1312,7 @@ impl Compiler {
                         }
                     }
                     self.compile_pattern_bind(&temp_symbol, pattern)?;
+                    compiled?;
                 }
                 Statement::Assign { name, span, .. } => {
                     let name = *name;
@@ -2102,6 +1958,20 @@ impl Compiler {
 
             if !use_ast_path {
                 let ir_function = ir_function.unwrap();
+                // @KI-271: only the CFG path compiles this function, and it
+                // reports no undeclared effect.
+                if has_body_errors {
+                    let effect_errors = self.effect_errors_from_ast_compiler(
+                        body,
+                        runtime_param_count,
+                        effects,
+                        &param_effect_rows,
+                    );
+                    if !effect_errors.is_empty() {
+                        self.errors.extend(effect_errors);
+                        return Ok(());
+                    }
+                }
                 let scope_snapshot = self.scopes[self.scope_index].clone();
                 let const_len = self.constants.len();
                 match self.try_compile_ir_cfg_function_body(ir_function, name) {
