@@ -784,7 +784,9 @@ impl Compiler {
                 // position nothing in the function runs after it, so its own
                 // reads decide, as for an `if` branch there.
                 let in_tail = self.in_tail_position;
-                self.compile_block_with_tail_mode(block, in_tail, !in_tail)?;
+                self.in_block_scope(|compiler| {
+                    compiler.compile_block_with_tail_mode(block, in_tail, !in_tail)
+                })?;
                 if !self.block_has_value_tail(block) {
                     self.emit(OpCode::OpNone, &[]);
                 }
@@ -2789,6 +2791,17 @@ impl Compiler {
         Ok(())
     }
 
+    /// Compiles a branch of an `if`, whose value is the `if`'s own.
+    fn compile_branch(&mut self, block: &Block) -> CompileResult<()> {
+        self.in_block_scope(|compiler| {
+            if compiler.in_tail_position {
+                compiler.compile_block_with_tail(block)
+            } else {
+                compiler.compile_block(block)
+            }
+        })
+    }
+
     pub(super) fn compile_if_expression(
         &mut self,
         condition: &Expression,
@@ -2800,11 +2813,7 @@ impl Compiler {
 
         let consequence_has_value = self.block_has_value_tail(consequence);
         // Consequence branch inherits tail position
-        if self.in_tail_position {
-            self.compile_block_with_tail(consequence)?;
-        } else {
-            self.compile_block(consequence)?;
-        }
+        self.compile_branch(consequence)?;
 
         if consequence_has_value {
             if self.is_last_instruction(OpCode::OpPop) {
@@ -2826,11 +2835,7 @@ impl Compiler {
         // Alternative branch also inherits tail position
         if let Some(alt) = alternative {
             let alternative_has_value = self.block_has_value_tail(alt);
-            if self.in_tail_position {
-                self.compile_block_with_tail(alt)?;
-            } else {
-                self.compile_block(alt)?;
-            }
+            self.compile_branch(alt)?;
 
             if alternative_has_value {
                 if self.is_last_instruction(OpCode::OpPop) {

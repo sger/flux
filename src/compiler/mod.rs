@@ -7146,6 +7146,18 @@ impl Compiler {
         let _ = self.effect_alias_scopes.pop();
     }
 
+    /// Compiles with `f` in a block scope, left again whether or not `f`
+    /// finds an error.
+    ///
+    /// @KI-275: every nested block is compiled in one, so a name it binds can
+    /// be one the block around it or another branch binds too.
+    pub(super) fn in_block_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.enter_block_scope();
+        let result = f(self);
+        self.leave_block_scope();
+        result
+    }
+
     pub fn bytecode(&self) -> Bytecode {
         Bytecode {
             instructions: self.scopes[self.scope_index].instructions.clone(),
