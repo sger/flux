@@ -1,0 +1,51 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-284: a closure that reads its Int or Float parameter in arithmetic
+//      and then captures it in another closure crashed the compiler, when
+//      that closure passed it on to a third.
+// parity-expected-stdout-begin
+// 6
+// 303
+// 3
+// 3.5
+// 6
+// parity-expected-stdout-end
+
+fn ap(x, f) { f(x) }
+
+fn ints(n: Int) -> Int {
+    ap(n, \(x) -> ap(x + 1, \(y) -> ap(y + 1, \(z) -> x + y + z)))
+}
+
+// The parameter's other read is a comparison.
+fn compared(n: Int) -> Int {
+    ap(n, \(x) -> if x > 0 { ap(x, \(y) -> ap(y, \(z) -> x * 100 + z)) } else { 0 })
+}
+
+fn annotated(n: Int) -> Int {
+    ap(n, \(x: Int) -> ap(x + 1, \(y: Int) -> ap(y, \(z: Int) -> x + z)))
+}
+
+fn floats(n: Float) -> Float {
+    ap(n, \(x) -> ap(x + 1.5, \(y) -> ap(y, \(z) -> x + z)))
+}
+
+// Koka's pyth, where it was found: nested folds whose bounds are computed
+// from the variables their steps capture.
+fn fold_int(lo, hi, acc, f) {
+    if lo > hi { acc } else { fold_int(lo + 1, hi, f(lo, acc), f) }
+}
+
+fn sums(n: Int) -> Int {
+    fold_int(1, n, 0, \(x, a) ->
+        fold_int(x + 1, n, a, \(y, b) ->
+            fold_int(y + 1, n, b, \(z, c) -> if x * x + y * y == z * z { c + 1 } else { c })))
+}
+
+fn main() with IO {
+    print(ints(1))
+    print(compared(3))
+    print(annotated(1))
+    print(floats(1.0))
+    print(sums(20))
+}

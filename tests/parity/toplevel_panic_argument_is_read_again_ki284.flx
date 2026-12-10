@@ -1,0 +1,43 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-284: an operation that takes its argument, such as `panic`, crashed
+//      the compiler when the variable it was given is read again later.
+// parity-expected-stdout-begin
+// "ok!"
+// "okok"
+// "empty"
+// 7
+// parity-expected-stdout-end
+
+fn checked(s: String, bad: Bool) -> String {
+    if bad { panic(s) } else { () }
+    s + "!"
+}
+
+fn ap(x, f) { f(x) }
+
+fn in_a_closure(s: String, bad: Bool) -> String {
+    ap(s, \(m) -> {
+        if bad { panic(m) } else { () }
+        ap(m, \(k) -> m + k)
+    })
+}
+
+// The argument is itself computed, and read in both branches.
+fn message(s: String, n: Int) -> String {
+    if n < 0 { panic(s + to_string(n)) } else { () }
+    if n == 0 { s } else { s + to_string(n) }
+}
+
+fn field(p: (String, Int)) -> Int {
+    let (name, n) = p
+    if n < 0 { panic(name) } else { () }
+    n + len(name)
+}
+
+fn main() with IO {
+    print(checked("ok", false))
+    print(in_a_closure("ok", false))
+    print(message("empty", 0))
+    print(field(("four", 3)))
+}
