@@ -1,0 +1,62 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-274. The value of `let b = b + x` reads the `b` it shadows. The
+//      VM's AST compiler bound the new `b` first, so the value read its
+//      empty slot and the program stopped (E1009, E1001).
+
+import Flow.Array as Array
+
+let base = 5
+
+fn five() -> Int { 5 }
+
+fn go(n: Int) -> Int { 100 + n }
+
+fn in_a_lambda(a: Int) -> Int {
+    let b = 10
+    let f = \(x) -> { let b = b + x; b }
+    f(a) + b
+}
+
+fn a_parameter_in_a_lambda(a: Int) -> Int {
+    let f = \(x) -> { let a = a + 1; a + x }
+    f(a) + a
+}
+
+fn in_a_nested_function(a: Int) -> Int {
+    let b = 10
+    fn h(x: Int) -> Int { let b = b + x; b }
+    h(a) + b
+}
+
+fn a_global(a: Int) -> Int {
+    let base = base + a
+    if base > 0 { base } else { 0 }
+}
+
+fn a_global_function(a: Int) -> Int {
+    let five = five() + a
+    if five > 0 { five } else { 0 }
+}
+
+// A `let` isn't recursive, so the lambda calls the `go` outside.
+fn a_lambda_named_like_a_function(a: Int) -> Int {
+    let go = \(n: Int) -> if n == 0 { 0 } else { go(n - 1) }
+    go(a)
+}
+
+fn an_array(a: Int) -> Int {
+    let xs = Array.range(0, 3)
+    let f = \(n) -> { let xs = Array.push(xs, n); Array.length(xs) }
+    f(a) * 10 + Array.length(xs)
+}
+
+fn main() with IO {
+    print(in_a_lambda(1))
+    print(a_parameter_in_a_lambda(1))
+    print(in_a_nested_function(1))
+    print(a_global(1))
+    print(a_global_function(1))
+    print(a_lambda_named_like_a_function(3))
+    print(an_array(7))
+}
