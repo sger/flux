@@ -2219,9 +2219,15 @@ fn lowered_with_clones(src: impl AsRef<str>) -> (AetherProgram, Interner) {
         let clone = interner.intern(&clone);
         names.insert(def.name, clone);
     }
-    let (aether, _warnings) =
-        lower_core_to_native_aether_program(&core, Some(&interner), preloaded_registry, &names)
-            .expect("aether lowering should succeed");
+    let (aether, _warnings) = lower_core_to_native_aether_program(
+        &core,
+        Some(&interner),
+        preloaded_registry,
+        &names,
+        false,
+        None,
+    )
+    .expect("aether lowering should succeed");
     (aether, interner)
 }
 
@@ -2957,6 +2963,83 @@ fn maybe_logged(stop: Bool) -> Int with Log {
     assert_eq!(kinds("measured"), [HandleKind::InPlacePure]);
     assert_eq!(kinds("maybe"), [HandleKind::LastActPure]);
     assert_eq!(kinds("maybe_logged"), [HandleKind::LastAct]);
+}
+
+/// Whether each handle in the function `name` never resumes, in the order
+/// the walk meets them.
+fn never_resumes_in(core: &AetherProgram, interner: &Interner, name: &str) -> Vec<bool> {
+    let def = core
+        .defs()
+        .iter()
+        .find(|def| interner.try_resolve(def.name) == Some(name))
+        .unwrap_or_else(|| panic!("the program defines `{name}`"));
+    collect_core_exprs(&def.expr)
+        .into_iter()
+        .filter_map(|expr| match expr {
+            CoreExpr::Handle { handlers, .. } => {
+                Some(flux::aether::tail_resumptive::never_resumes(handlers))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A handle never resumes when none of its clauses names `resume`: one that
+/// aborts, with state or not, and one whose every operation aborts. A
+/// clause that keeps `resume` in a lambda may still call it, and one
+/// resuming clause in a handle makes the whole handle resume (KI-258).
+#[test]
+fn a_handle_whose_clauses_never_name_resume_never_resumes_ki258() {
+    let (core, interner) = lowered_core_and_interner(
+        r#"
+effect Abort {
+    done : (Int) -> Int
+}
+
+effect Exc {
+    first : (Int) -> Int,
+    second : (Int) -> Int
+}
+
+fn aborts(n: Int) -> Int with Abort {
+    perform Abort.done(n)
+}
+
+fn raises(n: Int) -> Int with Exc {
+    perform Exc.first(n) + perform Exc.second(n)
+}
+
+fn caught(n: Int) -> Int {
+    aborts(n) handle Abort { done(resume, r) -> r }
+}
+
+fn with_state(n: Int) -> Int {
+    aborts(n) handle Abort(5) { done(resume, r, s) -> r + s }
+}
+
+fn all_abort(n: Int) -> Int {
+    raises(n) handle Exc { first(resume, x) -> x, second(resume, x) -> x }
+}
+
+fn mixed(n: Int) -> Int {
+    raises(n) handle Exc { first(resume, x) -> x, second(resume, x) -> resume(x) }
+}
+
+fn apply(f, x) {
+    f(x)
+}
+
+fn kept(n: Int) -> Int {
+    aborts(n) handle Abort { done(resume, r) -> apply(\v -> resume(v), r) }
+}
+"#,
+    );
+    let never = |name| never_resumes_in(&core, &interner, name);
+    assert_eq!(never("caught"), [true]);
+    assert_eq!(never("with_state"), [true]);
+    assert_eq!(never("all_abort"), [true]);
+    assert_eq!(never("mixed"), [false]);
+    assert_eq!(never("kept"), [false]);
 }
 
 /// The functions a LIR dump of `src` gives the clauses of the handles in

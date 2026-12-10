@@ -182,6 +182,10 @@ module Flow.Array {
     /// The element at index `i`, or `None` if `i` is out of bounds.
     public intrinsic fn get<a>(arr: Array<a>, i: Int) -> Option<a> = primop ArrayGet
 
+    /// The element at index `i`, or `default` if `i` is out of bounds. Unlike
+    /// `get`, it builds no `Some`.
+    public intrinsic fn get_or<a>(arr: Array<a>, i: Int, default: a) -> a = primop ArrayGetOr
+
     /// The number of elements in the array (the `len` builtin works too).
     public intrinsic fn length<a>(arr: Array<a>) -> Int = primop ArrayLen
 

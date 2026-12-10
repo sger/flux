@@ -1,0 +1,54 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-273. `let _` is for a value nobody reads, so a second one in a
+//      function isn't a duplicate. It was E001, except in a function that
+//      calls one with a class constraint, where that error was lost.
+// parity-expected-stdout-begin
+// 1
+// 2
+// 3
+// 4
+// 1
+// 2
+// 7
+// 3
+// 4
+// true
+// 9
+// (1, 2)
+// parity-expected-stdout-end
+
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+fn said(n: Int) -> Int with IO { print(n); n }
+
+fn plain(a: Int) -> Int with IO {
+    let _ = said(1)
+    let _ = said(2)
+    a
+}
+
+fn constrained(a: Int) -> Bool with IO {
+    let _ = said(3)
+    let _ = same(a, 1)
+    same(a, said(4))
+}
+
+fn beside_a_parameter(_, b: Int) -> Int {
+    let _ = b + 1
+    b
+}
+
+fn in_a_branch(a: Int) -> Int {
+    let _ = a
+    if a > 0 { let _ = a + 1; 1 } else { let _ = a + 2; 2 }
+}
+
+fn main() with IO {
+    let _ = plain(5)
+    let _ = constrained(6)
+    print(plain(7))
+    print(constrained(4))
+    print(beside_a_parameter(8, 9))
+    print((in_a_branch(1), in_a_branch(0)))
+}

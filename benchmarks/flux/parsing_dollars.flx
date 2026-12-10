@@ -2,7 +2,8 @@
 // holding i dollars, read one char at a time (10 is a newline, 36 a
 // dollar). The parser counts each line's dollars and emits the count; a
 // Read handler with two counters makes the chars, and performs Stop past
-// the last line, which a Stop handler outside it catches without resuming.
+// the last line, inside a resume that the Stop handler outside it never
+// returns to.
 // An Emit handler outside both sums the counts. Prints 55 at 10, and
 // n(n+1)/2 in general. Koka's `sum` returns its `var` after the action;
 // here a second operation, `total`, reads the sum back, and the two
@@ -45,8 +46,11 @@ fn start() -> Int with Read, Emit, Stop {
 
 fn fed(n: Int) -> Int with Emit, Stop {
     start() handle Read((0, 0)) {
+        // @KI-260: the stop path is written as a resume, so the clause
+        // resumes on every path and runs in place, as the Koka port's
+        // `fun read` does. Stop never resumes, so this resume never runs.
         read(resume, s) -> match s {
-            (i, j) -> if i > n { perform Stop.stop() } else {
+            (i, j) -> if i > n { resume(perform Stop.stop(), s) } else {
                 if j == 0 { resume(10, (i + 1, i + 1)) } else { resume(36, (i, j - 1)) }
             }
         }

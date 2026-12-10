@@ -221,7 +221,7 @@ static int collect_ids(int64_t list, int64_t **out_ids, size_t *out_len) {
             return 0;
         }
         int32_t ctor_tag = *(int32_t *)ptr;
-        int32_t field_count = *((int32_t *)ptr + 1);
+        int32_t field_count = flux_adt_count(ptr);
         // Flux lists are ADT cons cells: Cons(head, tail).
         if (ctor_tag != FLUX_LIST_CONS_TAG || field_count != 2) {
             free(ids);

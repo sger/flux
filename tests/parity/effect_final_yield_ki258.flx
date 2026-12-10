@@ -1,0 +1,210 @@
+// parity: vm, llvm, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-258. A handle whose clauses never name `resume` yields as final:
+//      the frames a perform unwinds to reach it let go of what they own and
+//      build no continuation, prompts on the way take none, and the clause
+//      gets no `resume`. Frames owning or borrowing values; prompts with a
+//      captured, a stateful and an unrelated final clause on the way; a
+//      final yield from a clause in place, from a captured resume and from
+//      a flat one; a final clause with state, one that performs, a handle
+//      whose every operation aborts, and a mixed handle, which isn't final.
+// parity-expected-stdout-begin
+// 7
+// 42
+// [9]
+// 100
+// 101
+// 102
+// 5
+// 3
+// 4
+// 42
+// 22
+// 1
+// 2
+// 9
+// 6
+// parity-expected-stdout-end
+
+effect Abort {
+    done : (Int) -> Int
+}
+
+effect Stop {
+    stop : (Int) -> List<Int>
+}
+
+effect Tick {
+    tick : () -> Int
+}
+
+effect Counter {
+    count : () -> Int
+}
+
+effect Other {
+    other : (Int) -> Int
+}
+
+effect Ask {
+    ask : (Int) -> Int
+}
+
+effect Choose {
+    choose : () -> Bool
+}
+
+effect Peek {
+    peek : (Int) -> Int
+}
+
+effect Fail {
+    fail : () -> Int
+}
+
+effect Log {
+    log : (Int) -> Int
+}
+
+effect Exc {
+    first : (Int) -> Int,
+    second : (Int) -> Int
+}
+
+effect Mix {
+    stop : (Int) -> Int,
+    go : (Int) -> Int
+}
+
+fn keep(n: Int) -> Int {
+    if n < 0 { keep(n + 1) } else { n }
+}
+
+fn walk(n: Int) -> Int with Abort {
+    let xs = [n, n + 1, n + 2]
+    let s = to_string(n)
+    let k = keep(n)
+    let f = \x -> x + k
+    if n == 0 {
+        perform Abort.done(7)
+    } else {
+        let r = walk(n - 1)
+        r + len(xs) + f(1) + (if s == "" { 1 } else { 0 })
+    }
+}
+
+fn borrow(xs: List<Int>, n: Int) -> Int with Abort {
+    if n == 0 { perform Abort.done(len(xs) * 14) } else { borrow(xs, n - 1) + len(xs) }
+}
+
+fn build(n: Int) -> List<Int> with Stop {
+    if n == 0 { perform Stop.stop(9) } else { [n | build(n - 1)] }
+}
+
+fn ticking(n: Int) -> Int with Abort, Tick {
+    if n == 0 { perform Abort.done(100) } else { perform Tick.tick() + ticking(n - 1) }
+}
+
+fn counting(n: Int) -> Int with Abort, Counter {
+    if n == 0 { perform Abort.done(101) } else { perform Counter.count() + counting(n - 1) }
+}
+
+fn plain(n: Int) -> Int with Abort {
+    if n == 0 { perform Abort.done(102) } else { 1 + plain(n - 1) }
+}
+
+fn through_captured(n: Int) -> Int with Abort {
+    let xs = [n]
+    let r = ticking(n) handle Tick { tick(resume) -> resume(1) + len(xs) }
+    r + len(xs)
+}
+
+fn stateful(n: Int) -> Int with Abort {
+    counting(n) handle Counter(0) { count(resume, s) -> resume(s, s + 1) + 0 }
+}
+
+fn nested(n: Int) -> Int with Abort {
+    plain(n) handle Other { other(resume, x) -> x }
+}
+
+fn check(x: Int) -> Int with Abort {
+    if x == 0 { perform Abort.done(5) } else { x }
+}
+
+fn asks(n: Int) -> Int with Ask {
+    if n < 0 { 0 } else { perform Ask.ask(n) + asks(n - 1) }
+}
+
+fn in_place(n: Int) -> Int with Abort {
+    asks(n) handle Ask { ask(resume, x) -> resume(check(x)) }
+}
+
+fn pick(n: Int) -> Int with Abort, Choose {
+    if n == 0 {
+        perform Abort.done(3)
+    } else if perform Choose.choose() {
+        1 + pick(n - 1)
+    } else {
+        pick(n - 1)
+    }
+}
+
+fn resumed_captured(n: Int) -> Int with Abort {
+    pick(n) handle Choose { choose(resume) -> resume(true) + resume(false) }
+}
+
+fn peeks(n: Int) -> Int with Abort, Peek {
+    let xs = [n, n]
+    if n == 0 { perform Abort.done(4) } else { perform Peek.peek(n) + peeks(n - 1) + len(xs) }
+}
+
+fn flat(n: Int) -> Int with Abort {
+    peeks(n) handle Peek { peek(resume, x) -> if x < 0 { 0 } else { resume(x) } }
+}
+
+fn failing(n: Int) -> Int with Fail {
+    if n == 0 { perform Fail.fail() } else { 1 + failing(n - 1) }
+}
+
+fn aborting(n: Int) -> Int with Abort {
+    if n == 0 { perform Abort.done(11) } else { 1 + aborting(n - 1) }
+}
+
+fn raising(n: Int, which: Int) -> Int with Exc {
+    if n == 0 {
+        if which == 1 { perform Exc.first(1) } else { perform Exc.second(2) }
+    } else {
+        1 + raising(n - 1, which)
+    }
+}
+
+fn mixing(n: Int, stop: Bool) -> Int with Mix {
+    if n == 0 {
+        if stop { perform Mix.stop(9) } else { perform Mix.go(5) }
+    } else {
+        perform Mix.go(0) * 0 + mixing(n - 1, stop)
+    }
+}
+
+fn logged() -> Int with Log {
+    aborting(40) handle Abort { done(resume, r) -> perform Log.log(r) }
+}
+
+fn main() with IO {
+    print(walk(200) handle Abort { done(resume, r) -> r })
+    let xs = [1, 2, 3]
+    print(borrow(xs, 200) handle Abort { done(resume, r) -> r })
+    print(build(200) handle Stop { stop(resume, r) -> [r] })
+    print(through_captured(50) handle Abort { done(resume, r) -> r })
+    print(stateful(50) handle Abort { done(resume, r) -> r })
+    print(nested(50) handle Abort { done(resume, r) -> r })
+    print(in_place(10) handle Abort { done(resume, r) -> r })
+    print(resumed_captured(20) handle Abort { done(resume, r) -> r })
+    print(flat(30) handle Abort { done(resume, r) -> r })
+    print(failing(40) handle Fail(42) { fail(resume, s) -> s })
+    print(logged() handle Log { log(resume, x) -> resume(x * 2) })
+    print(raising(30, 1) handle Exc { first(resume, x) -> x, second(resume, x) -> x })
+    print(raising(30, 2) handle Exc { first(resume, x) -> x, second(resume, x) -> x })
+    print(mixing(30, true) handle Mix { stop(resume, x) -> x, go(resume, x) -> resume(x + 1) })
+    print(mixing(3, false) handle Mix { stop(resume, x) -> x, go(resume, x) -> resume(x + 1) })
+}

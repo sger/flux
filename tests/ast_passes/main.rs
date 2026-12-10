@@ -5,6 +5,7 @@ mod constant_fold_tests;
 mod desugar_tests;
 mod fold_smoke;
 mod free_vars_tests;
+mod last_use_tests;
 mod rename_tests;
 mod tail_call_tests;
 mod tail_position_tests;

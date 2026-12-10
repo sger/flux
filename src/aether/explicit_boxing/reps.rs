@@ -1,70 +1,118 @@
-//! What `explicit_boxing` and its checker agree on: which words are raw Ints
-//! and which positions take them.
+//! What `explicit_boxing` and its checker agree on: which words are raw, of
+//! which kind, and which positions take them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::core::{CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CorePat, CorePrimOp, CoreProgram};
+use crate::core::{
+    CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreLit, CorePat, CorePrimOp, CoreProgram,
+    CoreTag, RawKind,
+};
+use crate::syntax::Identifier;
 
-/// How a value is held: a raw Int, or the uniform word every other position
-/// takes. Bool, Float and Unit binders count as uniform here, since only Ints
-/// change representation.
+/// How a value is held: a raw Int or Float, or the uniform word every other
+/// position takes. Bool and Unit binders count as uniform here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rep {
-    Raw,
+    Raw(RawKind),
     Uniform,
 }
 
-/// Whether `op` takes raw Ints.
-pub(crate) fn takes_raw(op: CorePrimOp) -> bool {
-    use CorePrimOp::*;
-    matches!(
-        op,
-        IAdd | ISub
-            | IMul
-            | IDiv
-            | IMod
-            | ICmpEq
-            | ICmpNe
-            | ICmpLt
-            | ICmpLe
-            | ICmpGt
-            | ICmpGe
-            | BitAnd
-            | BitOr
-            | BitXor
-            | BitShl
-            | BitShr
-            | BoxInt
-    )
+impl Rep {
+    /// A position that takes `kind` raw, or the uniform word.
+    pub(crate) fn of(kind: Option<RawKind>) -> Rep {
+        kind.map_or(Rep::Uniform, Rep::Raw)
+    }
 }
 
-/// Whether `op` gives a raw Int.
-pub(crate) fn gives_raw(op: CorePrimOp) -> bool {
+/// How many trailing fields of each constructor a native cell stores as
+/// raw Floats (proposal 0210 S2), by name. Empty for the VM.
+pub(crate) type ConstructorRaw = HashMap<Identifier, u8>;
+
+/// What field `index` of a constructor of `count` fields takes, the last
+/// `raw` of them raw Floats.
+pub(crate) fn field_rep(raw: u8, count: usize, index: usize) -> Rep {
+    if index + usize::from(raw) >= count { Rep::Raw(RawKind::Float) } else { Rep::Uniform }
+}
+
+/// How many raw Float fields a cell of `tag` has. A built-in constructor's
+/// fields are typed by a parameter, so it has none.
+pub(crate) fn tag_raw(table: &ConstructorRaw, tag: &CoreTag) -> u8 {
+    match tag {
+        CoreTag::Named(name) => table.get(name).copied().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The same for the constructor a call of `func` builds: LIR builds a cell
+/// for a call of a constructor's name, which has no binder.
+pub(crate) fn call_raw(table: &ConstructorRaw, func: &CoreExpr) -> u8 {
+    match func {
+        CoreExpr::Var { var, .. } if var.binder.is_none() => {
+            table.get(&var.name).copied().unwrap_or(0)
+        }
+        _ => 0,
+    }
+}
+
+/// The raw words `op` takes, if it takes any.
+pub(crate) fn takes(op: CorePrimOp) -> Option<RawKind> {
     use CorePrimOp::*;
-    matches!(
-        op,
-        IAdd | ISub
-            | IMul
-            | IDiv
-            | IMod
-            | BitAnd
-            | BitOr
-            | BitXor
-            | BitShl
-            | BitShr
-            | UnboxInt
-            | UnboxIntMove
-    )
+    match op {
+        IAdd | ISub | IMul | IDiv | IMod | ICmpEq | ICmpNe | ICmpLt | ICmpLe | ICmpGt | ICmpGe
+        | BitAnd | BitOr | BitXor | BitShl | BitShr | BoxInt => Some(RawKind::Int),
+        FAdd | FSub | FMul | FDiv | FCmpEq | FCmpNe | FCmpLt | FCmpLe | FCmpGt | FCmpGe | FNeg
+        | FSqrt | FSin | FCos | FTan | FExp | FLog | FFloor | FCeil | FRound | FAsin | FAcos
+        | FAtan | FSinh | FCosh | FTanh | FTruncate | BoxFloat => Some(RawKind::Float),
+        _ => None,
+    }
+}
+
+/// The raw word `op` gives, if it gives one.
+pub(crate) fn gives(op: CorePrimOp) -> Option<RawKind> {
+    use CorePrimOp::*;
+    match op {
+        IAdd | ISub | IMul | IDiv | IMod | BitAnd | BitOr | BitXor | BitShl | BitShr | UnboxInt
+        | UnboxIntMove => Some(RawKind::Int),
+        FAdd | FSub | FMul | FDiv | FNeg | FSqrt | FSin | FCos | FTan | FExp | FLog | FFloor
+        | FCeil | FRound | FAsin | FAcos | FAtan | FSinh | FCosh | FTanh | FTruncate
+        | UnboxFloat | UnboxFloatMove => Some(RawKind::Float),
+        _ => None,
+    }
 }
 
 /// Whether `op` unboxes: its argument is a uniform variable, never a literal.
 pub(crate) fn unboxes(op: CorePrimOp) -> bool {
-    matches!(op, CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove)
+    use CorePrimOp::*;
+    matches!(op, UnboxInt | UnboxIntMove | UnboxFloat | UnboxFloatMove)
+}
+
+/// Whether `op` boxes a raw word, giving a fresh uniform one.
+pub(crate) fn boxes(op: CorePrimOp) -> bool {
+    matches!(op, CorePrimOp::BoxInt | CorePrimOp::BoxFloat)
+}
+
+/// The kind of raw word a literal is, if it can be one.
+pub(crate) fn lit_kind(lit: &CoreLit) -> Option<RawKind> {
+    match lit {
+        CoreLit::Int(_) => Some(RawKind::Int),
+        CoreLit::Float(_) => Some(RawKind::Float),
+        _ => None,
+    }
+}
+
+/// The typed operation a generic operator stands for when its `arity`
+/// arguments are all raw words of `kind`.
+pub(crate) fn typed_op(op: CorePrimOp, kind: RawKind, arity: usize) -> Option<CorePrimOp> {
+    match kind {
+        RawKind::Int if arity == 2 => int_op(op),
+        RawKind::Float => float_op(op, arity),
+        RawKind::Int => None,
+    }
 }
 
 /// The Int operation a generic operator stands for when both of its
 /// arguments are Ints.
-pub(crate) fn int_op(op: CorePrimOp) -> Option<CorePrimOp> {
+fn int_op(op: CorePrimOp) -> Option<CorePrimOp> {
     use CorePrimOp::*;
     Some(match op {
         Add => IAdd,
@@ -79,6 +127,35 @@ pub(crate) fn int_op(op: CorePrimOp) -> Option<CorePrimOp> {
         Gt => ICmpGt,
         Ge => ICmpGe,
         _ => return None,
+    })
+}
+
+/// The Float operation a generic operator stands for when its arguments are
+/// Floats: lowering already types the binary ones HM proves Float, but `Neg`
+/// is always generic.
+fn float_op(op: CorePrimOp, arity: usize) -> Option<CorePrimOp> {
+    use CorePrimOp::*;
+    Some(match (op, arity) {
+        (Neg, 1) => FNeg,
+        (Add, 2) => FAdd,
+        (Sub, 2) => FSub,
+        (Mul, 2) => FMul,
+        (Div, 2) => FDiv,
+        (Eq, 2) => FCmpEq,
+        (NEq, 2) => FCmpNe,
+        (Lt, 2) => FCmpLt,
+        (Le, 2) => FCmpLe,
+        (Gt, 2) => FCmpGt,
+        (Ge, 2) => FCmpGe,
+        _ => return None,
+    })
+}
+
+/// The kind of literal a `Case` matches its scrutinee against, if any.
+pub(crate) fn literal_kind(alts: &[CoreAlt]) -> Option<RawKind> {
+    alts.iter().find_map(|alt| match &alt.pat {
+        CorePat::Lit(lit) => lit_kind(lit),
+        _ => None,
     })
 }
 
@@ -196,6 +273,76 @@ pub(crate) fn walk(expr: &CoreExpr, visit: &mut impl FnMut(Node)) {
                 walk(&handler.body, visit);
             }
         }
+    }
+}
+
+/// Visits every binder in `expr`, mutably.
+pub(crate) fn binders_mut(expr: &mut CoreExpr, visit: &mut impl FnMut(&mut CoreBinder)) {
+    match expr {
+        CoreExpr::Var { .. } | CoreExpr::Lit(..) => {}
+        CoreExpr::Lam { params, body, .. } => {
+            params.iter_mut().for_each(&mut *visit);
+            binders_mut(body, visit);
+        }
+        CoreExpr::App { func, args, .. } => {
+            binders_mut(func, visit);
+            args.iter_mut().for_each(|arg| binders_mut(arg, visit));
+        }
+        CoreExpr::Let { var, rhs, body, .. } | CoreExpr::LetRec { var, rhs, body, .. } => {
+            visit(var);
+            binders_mut(rhs, visit);
+            binders_mut(body, visit);
+        }
+        CoreExpr::LetRecGroup { bindings, body, .. } => {
+            for (binder, rhs) in bindings {
+                visit(binder);
+                binders_mut(rhs, visit);
+            }
+            binders_mut(body, visit);
+        }
+        CoreExpr::Case { scrutinee, alts, .. } => {
+            binders_mut(scrutinee, visit);
+            for alt in alts {
+                pat_binders_mut(&mut alt.pat, visit);
+                if let Some(guard) = &mut alt.guard {
+                    binders_mut(guard, visit);
+                }
+                binders_mut(&mut alt.rhs, visit);
+            }
+        }
+        CoreExpr::Con { fields: args, .. }
+        | CoreExpr::PrimOp { args, .. }
+        | CoreExpr::Perform { args, .. } => {
+            args.iter_mut().for_each(|arg| binders_mut(arg, visit));
+        }
+        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+            binders_mut(object, visit);
+        }
+        CoreExpr::Return { value, .. } => binders_mut(value, visit),
+        CoreExpr::Handle { body, parameter, handlers, .. } => {
+            binders_mut(body, visit);
+            if let Some(parameter) = parameter {
+                binders_mut(parameter, visit);
+            }
+            for handler in handlers {
+                handler.params.iter_mut().for_each(&mut *visit);
+                if let Some(state) = &mut handler.state {
+                    visit(state);
+                }
+                visit(&mut handler.resume);
+                binders_mut(&mut handler.body, visit);
+            }
+        }
+    }
+}
+
+fn pat_binders_mut(pat: &mut CorePat, visit: &mut impl FnMut(&mut CoreBinder)) {
+    match pat {
+        CorePat::Var(binder) => visit(binder),
+        CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
+            fields.iter_mut().for_each(|field| pat_binders_mut(field, visit));
+        }
+        CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
     }
 }
 

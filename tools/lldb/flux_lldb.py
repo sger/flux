@@ -8,6 +8,7 @@ typedef says how to read it:
   pointer to a heap object, whose header names its kind.
 - `FluxCaptured`: a `FluxValue` the function captured from where it was made.
 - `FluxInt`, `FluxBool`: a raw Int or Bool, in a function's unboxed worker.
+- `FluxFloat`: a raw Float, a double (proposal 0210).
 - `FluxWord`: a word in a worker whose representation lowering did not know:
   a heap value if it points at one, otherwise a raw Int.
 
@@ -219,18 +220,25 @@ class Value:
         return False
 
     def adt(self):
-        """(tag, field count) of an ADT, or None."""
+        """(tag, field count, raw Float count) of an ADT, or None. The
+        payload's first word is { i32 tag, u16 count, u16 raw }, and the
+        last `raw` fields hold a Float's bits (proposal 0210 S2)."""
         if not self.tagged() or self.object_kind() != OBJ_ADT:
             return None
         tag = self.memory.i32(self.word)
-        count = self.memory.i32(self.word + 4)
-        if tag is None or count is None or count < 0 or count > 1 << 16:
+        counts = self.memory.u32(self.word + 4)
+        if tag is None or counts is None:
             return None
-        return tag, count
+        count, raw = counts & 0xFFFF, counts >> 16
+        if raw > count:
+            return None
+        return tag, count, raw
 
-    def at(self, address):
+    def at(self, address, raw=False):
         word = self.memory.word(address)
-        return None if word is None else Value(self.memory, self.ctors, word)
+        if word is None:
+            return None
+        return Value(self.memory, self.ctors, word, "FluxFloat" if raw else "FluxValue")
 
     # ── Parts ────────────────────────────────────────────────────────
 
@@ -252,11 +260,14 @@ class Value:
             shape = self.adt()
             if shape is None:
                 return []
-            tag, count = shape
+            tag, count, raw = shape
             if tag == CONS:
                 items = self.list_items(limit)
             else:
-                items = [self.at(self.word + 8 + 8 * index) for index in range(min(count, limit))]
+                items = [
+                    self.at(self.word + 8 + 8 * index, raw=index >= count - raw)
+                    for index in range(min(count, limit))
+                ]
                 names = self.ctors.field_names(self.ctors.names.get(tag, "")) if named else None
                 if names and len(names) == len(items):
                     return [(name, item) for name, item in zip(names, items) if item is not None]
@@ -315,6 +326,9 @@ class Value:
         if self.kind == "FluxInt" or (self.kind == "FluxWord" and not self.tagged()):
             put(str(_signed(self.word)))
             return
+        if self.kind == "FluxFloat":
+            put(rust_float(struct.unpack("<d", struct.pack("<Q", self.word))[0]))
+            return
         if self.kind == "FluxBool":
             put("false" if self.word == 0 else "true")
             return
@@ -364,7 +378,7 @@ class Value:
             if shape is None:
                 put("<invalid adt>")
                 return
-            tag, count = shape
+            tag, count, _ = shape
             if tag == CONS:
                 put("[")
                 self._sequence(self.list_items(CHILD_LIMIT), out, length, depth, put)
@@ -437,7 +451,12 @@ def _value_of(valobj):
     target = valobj.GetTarget()
     process = valobj.GetProcess()
     kind = valobj.GetType().GetName()
-    return Value(Memory(process), Constructors.of(target), valobj.GetValueAsUnsigned(), kind)
+    word = valobj.GetValueAsUnsigned()
+    if kind == "FluxFloat":
+        # A double's value would be converted; its bits are the word.
+        error = lldb.SBError()
+        word = valobj.GetData().GetUnsignedInt64(error, 0)
+    return Value(Memory(process), Constructors.of(target), word, kind)
 
 
 def summary(valobj, internal_dict):
@@ -1093,7 +1112,7 @@ def _command_thread(debugger, args, result):
 # ── Handlers (0188 S7) ──────────────────────────────────────────────────
 #
 # The runtime keeps the active handlers in the thread's evidence,
-# `flux_thread_ctx.current_evv` (effects.c): its newest entry, six words, the
+# `flux_thread_ctx_tls.current_evv` (effects.c): its newest entry, six words, the
 # clause at +16, the parent entry at +24 and the state at +32.
 
 # The effects the compiler handles around `main`: internals, as in
@@ -1105,13 +1124,13 @@ SHOW_INTERNALS = [False]
 
 
 def _current_evidence(frame):
-    """`flux_thread_ctx.current_evv`, a thread-local, read in this frame's
+    """`flux_thread_ctx_tls.current_evv`, a thread-local, read in this frame's
     thread. The runtime is built with debug information, so the expression
     is a read lldb answers itself, running nothing in the program."""
     options = lldb.SBExpressionOptions()
     options.SetTryAllThreads(False)
     options.SetUnwindOnError(True)
-    value = frame.EvaluateExpression("flux_thread_ctx.current_evv", options)
+    value = frame.EvaluateExpression("flux_thread_ctx_tls.current_evv", options)
     if not value.IsValid() or not value.GetError().Success():
         return None
     return value.GetValueAsUnsigned()
@@ -1714,6 +1733,8 @@ def _uncounted(value):
     for a heap object, which has one."""
     if value.kind == "FluxInt" or (value.kind == "FluxWord" and not value.tagged()):
         return "Int"
+    if value.kind == "FluxFloat":
+        return "Float"
     if value.kind == "FluxBool":
         return "Bool"
     word = value.word
@@ -1790,7 +1811,7 @@ MAX_STEPS = 256
 
 
 def _context_word(frame, field):
-    """A field of the thread's `flux_thread_ctx`, read in the first frame
+    """A field of the thread's `flux_thread_ctx_tls`, read in the first frame
     from `frame` down that can name it: a closure's entry wrapper has no
     debug information to read it in."""
     options = lldb.SBExpressionOptions()
@@ -1798,7 +1819,7 @@ def _context_word(frame, field):
     thread = frame.GetThread()
     for index in range(frame.GetFrameID(), min(thread.GetNumFrames(), frame.GetFrameID() + 16)):
         value = thread.GetFrameAtIndex(index).EvaluateExpression(
-            "flux_thread_ctx.%s" % field, options
+            "flux_thread_ctx_tls.%s" % field, options
         )
         if value.IsValid() and value.GetError().Success():
             return value.GetValueAsUnsigned()
@@ -2132,7 +2153,7 @@ def flux_command(debugger, command, result, internal_dict):
 
 def __lldb_init_module(debugger, internal_dict):
     module = __name__
-    types = "FluxValue FluxCaptured FluxInt FluxBool FluxWord"
+    types = "FluxValue FluxCaptured FluxInt FluxFloat FluxBool FluxWord"
     debugger.HandleCommand("type category define flux")
     debugger.HandleCommand(
         "type summary add -v -w flux -F %s.summary %s" % (module, types)

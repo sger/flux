@@ -1,0 +1,124 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap, llvm_g
+// expect: success
+// bug: natively a constructor's trailing Float fields are stored raw in its
+//      cell (proposal 0210, S2), and the cell's count word says how many.
+//      Every reader of a cell must agree on it: printing, interpolation,
+//      derived `==` (with -0.0, and NaN in separate cells; KI-266 is one
+//      cell against itself), a pattern match and a Float literal pattern on
+//      a field, a nested pattern, reuse of a cell, a static constructor, a
+//      list of cells through a polymorphic function, and a constructor
+//      imported from another module. Flow.Json's JsonFloat is in
+//      `json_float_raw_field.flx`. It prints only values that `%.15g` and
+//      the VM print alike (KI-265).
+// parity-expected-stdout-begin
+// Vec(1.5, 2.25, -0.5)
+// "v is Vec(1.5, 2.25, -0.5)"
+// 30.25
+// Vec(4, 8, 16)
+// true
+// false
+// false
+// true
+// Named("a", 1.5)
+// Mixed(3, 0.25, 0.75)
+// Plain(2.5, 4)
+// true
+// 7.125
+// -1
+// 6.75
+// 5
+// 0.5
+// Disc(1.5)
+// 4.5
+// Vec(1, 0, 0)
+// [1, 4]
+// Circle(2.5)
+// 12
+// 6
+// parity-expected-stdout-end
+
+import ImportedCtor.Shapes as Shapes
+import ImportedCtor.Shapes exposing (Shape, Rect, Circle, Empty)
+
+data Vec { Vec(Float, Float, Float) } deriving (Eq)
+
+data Item { Named(String, Float), Mixed(Int, Float, Float), Plain(Float, Int) } deriving (Eq)
+
+data Figure { Disc(Float), Box(Float, Float), Grid(Int) }
+
+data Pair { Pair(Vec, Float) }
+
+fn scale(v: Vec, k: Float) -> Vec {
+    match v { Vec(x, y, z) -> Vec(x * k, y * k, z * k) }
+}
+
+fn norm2(v: Vec) -> Float {
+    match v { Vec(x, y, z) -> x * x + y * y + z * z }
+}
+
+// Each turn rebuilds the cell it matched, so it can be reused.
+fn grow(v: Vec, n: Int) -> Vec {
+    if n == 0 { v } else { grow(scale(v, 2.0), n - 1) }
+}
+
+fn area(f: Figure) -> Float {
+    match f {
+        Disc(0.0) -> -1.0,
+        Disc(r) -> 3.0 * r * r,
+        Box(w, h) -> w * h,
+        Grid(n) -> 0.5,
+    }
+}
+
+fn weight(i: Item) -> Float {
+    match i {
+        Named(_, w) -> w,
+        Mixed(n, a, _) -> a,
+        Plain(w, _) -> w,
+    }
+}
+
+fn pair_sum(p: Pair) -> Float {
+    match p { Pair(Vec(x, _, z), w) -> x + z + w }
+}
+
+// A NaN no compiler pass folds, so each cell holding one is built apart.
+fn nan_after(n: Int, zero: Float) -> Float {
+    if n == 0 { zero / zero } else { nan_after(n - 1, zero) }
+}
+
+fn first_or<a>(xs: List<a>, fallback: a) -> a {
+    match xs {
+        [h | _] -> h,
+        _ -> fallback,
+    }
+}
+
+fn main() with IO {
+    let v = Vec(1.5, 2.25, -0.5)
+    print(v)
+    print("v is #{v}")
+    print(norm2(scale(v, 2.0)))
+    print(grow(Vec(0.25, 0.5, 1.0), 4))
+    print(v == Vec(1.5, 2.25, -0.5))
+    print(v == Vec(1.5, 2.25, 0.5))
+    print(Vec(nan_after(3, 0.0), 0.0, 0.0) == Vec(nan_after(2, 0.0), 0.0, 0.0))
+    print(Vec(-0.0, 0.0, 0.0) == Vec(0.0, 0.0, 0.0))
+    print(Named("a", 1.5))
+    print(Mixed(3, 0.25, 0.75))
+    print(Plain(2.5, 4))
+    print(Named("a", 1.5) == Named("a", 1.5))
+    print(weight(Named("b", 0.125)) + weight(Mixed(1, 2.5, 3.5)) + weight(Plain(4.5, 2)))
+    print(area(Disc(0.0)))
+    print(area(Disc(1.5)))
+    print(area(Box(2.0, 2.5)))
+    print(area(Grid(3)))
+    print(Disc(1.5))
+    print(pair_sum(Pair(Vec(1.0, 2.0, 3.0), 0.5)))
+    let vs = [Vec(1.0, 0.0, 0.0), Vec(0.0, 2.0, 0.0)]
+    print(first_or(vs, Vec(0.0, 0.0, 0.0)))
+    print(map(vs, \(w: Vec) -> norm2(w)))
+    print(Circle(2.5))
+    print(Shapes.area(Circle(2.0)))
+    print(Shapes.rect_area(Rect { width: 1.5, height: 4.0 }))
+}

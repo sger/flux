@@ -91,6 +91,25 @@ Settings > Privacy & Security > Developer Tools, then restart it. To check,
 `time cargo nextest run --no-run` should take seconds once nothing needs
 rebuilding.
 
+## Debugging the compiler itself
+
+A dev build keeps line numbers but not full debug info, to keep `target/`
+small. A panic in `flux` still shows files and lines with `RUST_BACKTRACE=1`.
+To inspect variables in lldb, or on macOS to set a breakpoint in a unit test,
+turn full debug info on for one command:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=unpacked cargo build
+```
+
+For unit tests, use `cargo test --lib --no-run` in place of `cargo build`. On
+Windows, set only the first variable. Switching rebuilds the compiler. None of
+this affects debugging a Flux program built with `-g`.
+
+If `target/` still grows too large, `cargo clean --profile dev` deletes the dev
+builds, and `rm -rf target/parity-cache` the programs `parity-check` compiled.
+Don't run either during a test run.
+
 ## Why the fast tier skips the LLVM tests
 
 The LLVM tests compile under `#[cfg(feature = "llvm")]`, so without that

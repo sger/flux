@@ -1,0 +1,42 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: KI-261. `Array.get_or` gives the element itself, or the default when
+//      the index is outside the array, where `Array.get` builds a `Some`.
+//      The array, the element and the default are each still usable after.
+// parity-expected-stdout-begin
+// (10, 30, 7, 7)
+// 4950
+// (1.25, 0.125)
+// ([2, 3], [9])
+// ([9], [9])
+// ([|5, 2|], [|[|1, 2|], [|3|]|], [|1, 2|])
+// ("b", None)
+// parity-expected-stdout-end
+import Flow.Array as Array
+
+fn total(xs: Array<Int>, i: Int, acc: Int) -> Int {
+    if i == Array.length(xs) { acc } else { total(xs, i + 1, acc + Array.get_or(xs, i, 0)) }
+}
+
+fn half(xs: Array<Float>, i: Int) -> Float {
+    Array.get_or(xs, i, 0.25) / 2.0
+}
+
+// The element outlives its array, and the default its call.
+fn last_row(n: Int, default: List<Int>) -> (List<Int>, List<Int>) {
+    let rows = Array.tabulate(n, \i -> [i, i + 1])
+    (Array.get_or(rows, n - 1, default), default)
+}
+
+fn main() with IO {
+    let xs = [|10, 20, 30|]
+    print((Array.get_or(xs, 0, 7), Array.get_or(xs, 2, 7), Array.get_or(xs, 3, 7), Array.get_or(xs, -1, 7)))
+    print(total(Array.range(0, 100), 0, 0))
+    print((half([|1.5, 2.5|], 1), half([|1.5, 2.5|], 2)))
+    print(last_row(3, [9]))
+    print(last_row(0, [9]))
+    let grid = [|[|1, 2|], [|3|]|]
+    let row = Array.get_or(grid, 0, [||])
+    print((Array.update(row, 0, 5), grid, Array.get_or(grid, 5, row)))
+    print((Array.get_or([|"a", "b"|], 1, "z"), Array.get_or([|Some(1), None|], 1, Some(2))))
+}

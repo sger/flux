@@ -42,7 +42,10 @@ use crate::{
     types::{infer_type::InferType, type_env::TypeEnv, unify::unify},
 };
 
-use super::hm_expr_typer::HmExprTypeResult;
+use super::{
+    hm_expr_typer::HmExprTypeResult,
+    own_code::{any_block, any_expr, any_pattern, uses_unknown_name},
+};
 
 type CompileResult<T> = Result<T, Box<Diagnostic>>;
 
@@ -55,6 +58,28 @@ impl Compiler {
         ir_program.functions().iter().find(|function| {
             self.ir_function_symbols.get(&function.id).is_some_and(|mapped| *mapped == symbol)
         })
+    }
+
+    /// The IR function a top-level `name` compiles from.
+    // @KI-250: a module's instance method and its top-level alias share a name.
+    // The alias must not compile from the method, whose names are the module's.
+    pub(super) fn find_ir_top_level_function<'a>(
+        &self,
+        ir_program: &'a IrProgram,
+        name: Symbol,
+    ) -> Option<&'a IrFunction> {
+        ir_program
+            .top_level_items()
+            .iter()
+            .find_map(|item| match item {
+                crate::cfg::IrTopLevelItem::Function { name: item, function_id, .. }
+                    if *item == name =>
+                {
+                    ir_program.function((*function_id)?)
+                }
+                _ => None,
+            })
+            .or_else(|| self.find_ir_function_by_symbol(ir_program, name))
     }
 
     /// The IR function a member of `module` compiles from.
@@ -118,8 +143,16 @@ impl Compiler {
         let had_class_method_effect_error = !class_method_effect_errors.is_empty();
         self.errors.extend(class_method_effect_errors);
 
+        let has_operand_type_error = self.with_function_context_with_param_effect_rows(
+            parameters.len(),
+            declared_effects,
+            param_effect_rows.clone(),
+            |compiler| compiler.block_has_operand_type_error(body),
+        );
+
         had_class_method_effect_error
-            || Self::block_has_semantic_errors(body, parameters)
+            || has_operand_type_error
+            || self.block_has_semantic_errors(body, parameters)
             || self.block_has_call_arity_error(body)
             || self.block_has_effect_row_error(body, declared_effects, param_effect_rows)
             || self.block_has_typed_let_error(body)
@@ -127,6 +160,49 @@ impl Compiler {
             || self.block_has_effectful_base_ref(body, declared_effects)
             || self.block_has_index_type_error(body)
             || self.block_has_undefined_identifier(body, parameters)
+            || self.block_has_constructor_pattern_error(body)
+    }
+
+    /// The errors the AST compiler finds in `body`, compiled and then thrown
+    /// away, of the kinds [`Self::quick_validate_function_body`] looks for.
+    /// Its others are left out: it can't pass a dictionary the function takes
+    /// from evidence, so it reports some that aren't there.
+    fn errors_from_ast_compiler(
+        &mut self,
+        body: &Block,
+        runtime_param_count: usize,
+        effects: &[EffectExpr],
+        param_effect_rows: &HashMap<Symbol, super::effect_rows::EffectRow>,
+    ) -> Vec<Diagnostic> {
+        let scope = self.scopes[self.scope_index].clone();
+        let symbol_table = self.symbol_table.clone();
+        let constants = self.constants.len();
+        let warnings = self.warnings.len();
+        let errors = self.errors.len();
+
+        let body_errors = self.with_function_context_with_param_effect_rows(
+            runtime_param_count,
+            effects,
+            param_effect_rows.clone(),
+            |compiler| {
+                compiler.with_last_uses(body, |compiler| {
+                    compiler.compile_block_with_tail_mode_collect_errors(body, true, false)
+                })
+            },
+        );
+
+        self.scopes[self.scope_index] = scope;
+        self.symbol_table = symbol_table;
+        self.constants.truncate(constants);
+        self.warnings.truncate(warnings);
+        // A nested function's errors go straight to `self.errors`.
+        let mut found = self.errors.split_off(errors);
+        found.extend(body_errors.into_iter().map(|error| *error));
+        found.retain(|error| {
+            error.phase() == Some(DiagnosticPhase::Effect)
+                || matches!(error.code(), Some("E001" | "E002" | "E003" | "E056" | "E300"))
+        });
+        found
     }
 
     fn runtime_contract_from_ir_function(
@@ -489,56 +565,30 @@ impl Compiler {
 
     /// Check if any index expression uses a non-Int index (E300).
     fn block_has_index_type_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_index_type_error(expression)
+        use crate::types::type_constructor::TypeConstructor;
+        any_expr(body, |expr| {
+            let Expression::Index { left, index, .. } = expr else {
+                return false;
+            };
+            // Check index type is Int
+            if let HmExprTypeResult::Known(idx_ty) = self.hm_expr_type_strict_path(index)
+                && !matches!(idx_ty, InferType::Con(TypeConstructor::Int))
+            {
+                return true;
             }
-            _ => false,
+            // Check left type is indexable
+            matches!(
+                self.hm_expr_type_strict_path(left),
+                HmExprTypeResult::Known(left_ty) if !matches!(
+                    left_ty,
+                    InferType::App(
+                        TypeConstructor::Array | TypeConstructor::List | TypeConstructor::Map,
+                        _,
+                    ) | InferType::Tuple(_)
+                        | InferType::Con(TypeConstructor::String)
+                )
+            )
         })
-    }
-
-    fn expr_has_index_type_error(&self, expr: &Expression) -> bool {
-        match expr {
-            Expression::Index { left, index, .. } => {
-                use crate::types::type_constructor::TypeConstructor;
-                // Check index type is Int
-                if let super::hm_expr_typer::HmExprTypeResult::Known(idx_ty) =
-                    self.hm_expr_type_strict_path(index)
-                    && !matches!(idx_ty, InferType::Con(TypeConstructor::Int))
-                {
-                    return true;
-                }
-                // Check left type is indexable
-                if let super::hm_expr_typer::HmExprTypeResult::Known(left_ty) =
-                    self.hm_expr_type_strict_path(left)
-                {
-                    !matches!(
-                        left_ty,
-                        InferType::App(
-                            TypeConstructor::Array | TypeConstructor::List | TypeConstructor::Map,
-                            _,
-                        ) | InferType::Tuple(_)
-                            | InferType::Con(TypeConstructor::String)
-                    )
-                } else {
-                    false
-                }
-            }
-            Expression::Call { function, arguments, .. } => {
-                self.expr_has_index_type_error(function)
-                    || arguments.iter().any(|a| self.expr_has_index_type_error(a))
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_index_type_error(condition)
-                    || self.block_has_index_type_error(consequence)
-                    || alternative.as_ref().is_some_and(|b| self.block_has_index_type_error(b))
-            }
-            Expression::DoBlock { block, .. } => self.block_has_index_type_error(block),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| self.expr_has_index_type_error(&arm.body))
-            }
-            _ => false,
-        }
     }
 
     /// Check if any identifier in the body references a base function with
@@ -549,97 +599,34 @@ impl Compiler {
         body: &Block,
         declared_effects: &[EffectExpr],
     ) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Let { value, .. } | Statement::Expression { expression: value, .. } => {
-                self.expr_has_effectful_base_ref(value, declared_effects)
-            }
-            _ => false,
+        any_expr(body, |expr| {
+            let Expression::Identifier { name, .. } = expr else {
+                return false;
+            };
+            let Some(required_effect) = self.required_effect_for_base_name(self.sym(*name)) else {
+                return false;
+            };
+            let required_sym = self.interner.intern(required_effect);
+            !self.is_effect_in_declared(required_sym, declared_effects)
         })
-    }
-
-    fn expr_has_effectful_base_ref(
-        &mut self,
-        expr: &Expression,
-        declared_effects: &[EffectExpr],
-    ) -> bool {
-        match expr {
-            Expression::Identifier { name, .. } => {
-                let name_str = self.sym(*name);
-                if let Some(required_effect) = self.required_effect_for_base_name(name_str) {
-                    let required_sym = self.interner.intern(required_effect);
-                    !self.is_effect_in_declared(required_sym, declared_effects)
-                } else {
-                    false
-                }
-            }
-            Expression::Call { function, arguments, .. } => {
-                self.expr_has_effectful_base_ref(function, declared_effects)
-                    || arguments
-                        .iter()
-                        .any(|a| self.expr_has_effectful_base_ref(a, declared_effects))
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_effectful_base_ref(condition, declared_effects)
-                    || self.block_has_effectful_base_ref(consequence, declared_effects)
-                    || alternative
-                        .as_ref()
-                        .is_some_and(|b| self.block_has_effectful_base_ref(b, declared_effects))
-            }
-            Expression::DoBlock { block, .. } => {
-                self.block_has_effectful_base_ref(block, declared_effects)
-            }
-            Expression::Match { scrutinee, arms, .. } => {
-                self.expr_has_effectful_base_ref(scrutinee, declared_effects)
-                    || arms
-                        .iter()
-                        .any(|arm| self.expr_has_effectful_base_ref(&arm.body, declared_effects))
-            }
-            _ => false,
-        }
     }
 
     /// Check if any prefix `-` expression has a non-numeric operand (E300).
     fn block_has_prefix_type_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_prefix_type_error(expression)
-            }
-            _ => false,
-        })
-    }
-
-    fn expr_has_prefix_type_error(&self, expr: &Expression) -> bool {
-        match expr {
-            Expression::Prefix { operator, right, .. } if operator == "-" => {
-                if let super::hm_expr_typer::HmExprTypeResult::Known(ty) =
-                    self.hm_expr_type_strict_path(right)
-                {
-                    !matches!(
+        use crate::types::type_constructor::TypeConstructor;
+        any_expr(body, |expr| {
+            let Expression::Prefix { operator, right, .. } = expr else {
+                return false;
+            };
+            operator == "-"
+                && matches!(
+                    self.hm_expr_type_strict_path(right),
+                    HmExprTypeResult::Known(ty) if !matches!(
                         ty,
-                        InferType::Con(
-                            crate::types::type_constructor::TypeConstructor::Int
-                                | crate::types::type_constructor::TypeConstructor::Float
-                        )
+                        InferType::Con(TypeConstructor::Int | TypeConstructor::Float)
                     )
-                } else {
-                    false
-                }
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_prefix_type_error(condition)
-                    || self.block_has_prefix_type_error(consequence)
-                    || alternative.as_ref().is_some_and(|b| self.block_has_prefix_type_error(b))
-            }
-            Expression::DoBlock { block, .. } => self.block_has_prefix_type_error(block),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| self.expr_has_prefix_type_error(&arm.body))
-            }
-            Expression::Call { function, arguments, .. } => {
-                self.expr_has_prefix_type_error(function)
-                    || arguments.iter().any(|a| self.expr_has_prefix_type_error(a))
-            }
-            _ => false,
-        }
+                )
+        })
     }
 
     /// Check if any typed let binding carries an unsound annotation-vs-initializer
@@ -655,73 +642,43 @@ impl Compiler {
     /// so the specialized diagnostic can be rendered. Well-typed annotated
     /// lets return `false` and proceed through CFG (Proposal 0167 Part 4).
     fn block_has_typed_let_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| {
-            let Statement::Let { type_annotation: Some(annotation), value, .. } = s else {
-                return false;
-            };
-            match crate::types::type_env::TypeEnv::infer_type_from_type_expr(
-                annotation,
-                &Default::default(),
-                &self.interner,
-            ) {
-                Some(expected) => {
-                    if self.known_concrete_expr_type_mismatch(&expected, value).is_some() {
-                        return true;
-                    }
-                    if self.strict_mode
-                        && matches!(
-                            self.hm_expr_type_strict_path(value),
-                            super::hm_expr_typer::HmExprTypeResult::Unresolved(_)
-                        )
-                    {
-                        return true;
-                    }
-                    false
-                }
-                // Annotation could not be resolved (unknown type constructor).
-                // In strict mode this is E425 on the AST path; let it fall back.
-                None => self.strict_mode,
-            }
+        any_block(body, &[], |block, _| {
+            block.statements.iter().any(|statement| self.typed_let_has_error(statement))
         })
+    }
+
+    fn typed_let_has_error(&self, statement: &Statement) -> bool {
+        let Statement::Let { type_annotation: Some(annotation), value, .. } = statement else {
+            return false;
+        };
+        let Some(expected) =
+            TypeEnv::infer_type_from_type_expr(annotation, &Default::default(), &self.interner)
+        else {
+            // Annotation could not be resolved (unknown type constructor).
+            // In strict mode this is E425 on the AST path; let it fall back.
+            return self.strict_mode;
+        };
+        self.known_concrete_expr_type_mismatch(&expected, value).is_some()
+            || self.strict_mode
+                && matches!(self.hm_expr_type_strict_path(value), HmExprTypeResult::Unresolved(_))
     }
 
     /// Check if any call expression has wrong argument count vs HM type (E056).
     fn block_has_call_arity_error(&self, body: &Block) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_call_arity_error(expression)
-            }
-            _ => false,
+        any_expr(body, |expr| {
+            let Expression::Call { function, arguments, .. } = expr else {
+                return false;
+            };
+            // Use HM type to check expected arity
+            matches!(
+                self.hm_expr_type_strict_path(function),
+                HmExprTypeResult::Known(InferType::Fun(params, _, _))
+                    if arguments.len() != params.len()
+                        && arguments.len() != self.visible_call_arity(function, params.len())
+                        && arguments.len()
+                            != params.len() + self.injected_dictionary_count(function)
+            )
         })
-    }
-
-    fn expr_has_call_arity_error(&self, expr: &Expression) -> bool {
-        match expr {
-            Expression::Call { function, arguments, .. } => {
-                // Use HM type to check expected arity
-                if let super::hm_expr_typer::HmExprTypeResult::Known(InferType::Fun(params, _, _)) =
-                    self.hm_expr_type_strict_path(function)
-                    && arguments.len() != params.len()
-                    && arguments.len() != self.visible_call_arity(function, params.len())
-                    && arguments.len() != params.len() + self.injected_dictionary_count(function)
-                {
-                    return true;
-                }
-                // Recurse into subexpressions
-                self.expr_has_call_arity_error(function)
-                    || arguments.iter().any(|a| self.expr_has_call_arity_error(a))
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_call_arity_error(condition)
-                    || self.block_has_call_arity_error(consequence)
-                    || alternative.as_ref().is_some_and(|b| self.block_has_call_arity_error(b))
-            }
-            Expression::DoBlock { block, .. } => self.block_has_call_arity_error(block),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| self.expr_has_call_arity_error(&arm.body))
-            }
-            _ => false,
-        }
     }
 
     /// HM types may include hidden dictionary/evidence parameters for
@@ -782,124 +739,53 @@ impl Compiler {
     /// Check if any statement in the block (recursively) contains errors
     /// that only the AST path catches: assignments (E002/E003) or duplicate
     /// let bindings in the same scope (E001).
-    fn block_has_semantic_errors(body: &Block, parameters: &[Symbol]) -> bool {
-        // Check for assignments (Flux is purely immutable)
-        let has_assign = body.statements.iter().any(|s| matches!(s, Statement::Assign { .. }));
-        if has_assign {
-            return true;
-        }
-        // Check for duplicate let bindings in the same scope (including params)
-        let mut seen: std::collections::HashSet<Symbol> = parameters.iter().copied().collect();
-        for stmt in &body.statements {
-            if let Statement::Let { name, .. } = stmt
-                && !seen.insert(*name)
-            {
-                return true;
-            }
-        }
-        // Recurse into nested blocks and let values
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                Self::expr_has_semantic_errors(expression)
-            }
-            _ => false,
+    fn block_has_semantic_errors(&self, body: &Block, parameters: &[Symbol]) -> bool {
+        any_block(body, parameters, |block, parameters| {
+            // Flux is purely immutable, and a scope binds a name once,
+            // parameters included, except `_`.
+            let mut seen: HashSet<Symbol> = parameters.iter().copied().collect();
+            block.statements.iter().any(|statement| match statement {
+                Statement::Assign { .. } => true,
+                Statement::Let { name, .. } => self.sym(*name) != "_" && !seen.insert(*name),
+                _ => false,
+            })
         })
-    }
-
-    fn expr_has_semantic_errors(expr: &Expression) -> bool {
-        match expr {
-            Expression::If { consequence, alternative, .. } => {
-                Self::block_has_semantic_errors(consequence, &[])
-                    || alternative.as_ref().is_some_and(|b| Self::block_has_semantic_errors(b, &[]))
-            }
-            Expression::DoBlock { block, .. } => Self::block_has_semantic_errors(block, &[]),
-            Expression::Match { arms, .. } => {
-                arms.iter().any(|arm| Self::expr_has_semantic_errors(&arm.body))
-            }
-            Expression::Function { body, parameters, .. } => {
-                Self::block_has_semantic_errors(body, parameters)
-            }
-            Expression::Call { function, arguments, .. } => {
-                Self::expr_has_semantic_errors(function)
-                    || arguments.iter().any(Self::expr_has_semantic_errors)
-            }
-            _ => false,
-        }
     }
 
     /// Check if any call in the block would trigger effect row errors
     /// (E400, E419-E422). Uses explicit `declared_effects` and `param_effect_rows`
     /// instead of reading from the function context stack (which hasn't been pushed yet).
+    ///
+    /// An effect a `handle` provides counts as undeclared here. The CFG path
+    /// can't compile a `handle`, so the AST compiler, which knows the
+    /// handlers in scope, takes the function either way.
     fn block_has_effect_row_error(
         &mut self,
         body: &Block,
         declared_effects: &[EffectExpr],
         param_effect_rows: &HashMap<Symbol, super::effect_rows::EffectRow>,
     ) -> bool {
-        body.statements.iter().any(|s| match s {
-            Statement::Expression { expression, .. } | Statement::Let { value: expression, .. } => {
-                self.expr_has_effect_row_error(expression, declared_effects, param_effect_rows)
-            }
-            _ => false,
-        })
-    }
-
-    fn expr_has_effect_row_error(
-        &mut self,
-        expr: &Expression,
-        declared_effects: &[EffectExpr],
-        param_effect_rows: &HashMap<Symbol, super::effect_rows::EffectRow>,
-    ) -> bool {
-        match expr {
-            Expression::Call { function, arguments, .. } => {
-                if self.call_has_effect_row_error(
-                    function,
-                    arguments,
-                    declared_effects,
-                    param_effect_rows,
-                ) {
-                    return true;
-                }
-                // Recurse into subexpressions
-                self.expr_has_effect_row_error(function, declared_effects, param_effect_rows)
-                    || arguments.iter().any(|a| {
-                        self.expr_has_effect_row_error(a, declared_effects, param_effect_rows)
-                    })
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_effect_row_error(condition, declared_effects, param_effect_rows)
-                    || self.block_has_effect_row_error(
-                        consequence,
-                        declared_effects,
-                        param_effect_rows,
-                    )
-                    || alternative.as_ref().is_some_and(|b| {
-                        self.block_has_effect_row_error(b, declared_effects, param_effect_rows)
-                    })
-            }
-            Expression::DoBlock { block, .. } => {
-                self.block_has_effect_row_error(block, declared_effects, param_effect_rows)
-            }
+        any_expr(body, |expr| match expr {
+            Expression::Call { function, arguments, .. } => self.call_has_effect_row_error(
+                function,
+                arguments,
+                declared_effects,
+                param_effect_rows,
+            ),
             Expression::Sealing { expr, allowed, .. } => {
                 self.sealing_has_effect_row_error(expr, allowed, declared_effects)
-                    || self.expr_has_effect_row_error(expr, declared_effects, param_effect_rows)
             }
-            Expression::Match { arms, .. } => arms.iter().any(|arm| {
-                self.expr_has_effect_row_error(&arm.body, declared_effects, param_effect_rows)
-            }),
             // Check perform for unknown effects/operations and missing ambient
             // effects. Routed 0165 primops reach this path as `perform`, so the
             // CFG pre-validator must preserve the same E400 boundary that direct
             // builtin calls had before routing.
             Expression::Perform { effect, operation, .. } => {
-                // Check if the effect resolves
                 let resolved_effect = self.lookup_effect_alias(*effect).unwrap_or(*effect);
                 self.effect_op_signature(resolved_effect, *operation).is_none()
                     || !self.is_effect_in_declared(resolved_effect, declared_effects)
             }
-            // Don't recurse into nested function bodies — they have their own effect context
             _ => false,
-        }
+        })
     }
 
     /// Check a single call expression for effect row errors.
@@ -1039,7 +925,7 @@ impl Compiler {
     /// The 0165 bug where a routed `perform` slipped past this check and
     /// was then rejected at lowering was a violation of the *forward*
     /// direction; it was closed by routing `Expression::Perform` through
-    /// `expr_has_effect_row_error`, the same entry direct builtin calls
+    /// `block_has_effect_row_error`, the same entry direct builtin calls
     /// use.
     ///
     /// When no effects are declared (empty slice), no effects are
@@ -1079,87 +965,68 @@ impl Compiler {
     /// `()`, making the CFG path compile without error. The AST path must handle
     /// these for proper E004 reporting.
     fn block_has_undefined_identifier(&mut self, body: &Block, parameters: &[Symbol]) -> bool {
-        let mut local_names: Vec<Symbol> = parameters.to_vec();
-        for stmt in &body.statements {
-            if let Statement::Let { name, .. } = stmt {
-                local_names.push(*name);
-            }
-            if self.stmt_has_undefined_ident(stmt, &local_names) {
+        uses_unknown_name(body, parameters, |name| {
+            // `lookup`, not `resolve`: this only asks whether the name is
+            // known. `resolve` would capture it into the current scope on the
+            // way to answering, which is how a nested `fn` shadowing an
+            // enclosing one stopped being predeclared and reported itself as a
+            // duplicate. See `SymbolTable::lookup`.
+            if self.exposed_bindings.contains_key(&name)
+                || self.symbol_table.lookup(name).is_some()
+                || self.lookup_constructor_resolved(name).is_some()
+                || self.is_current_module_name(name)
+            {
                 return true;
             }
-        }
-        false
+            // A primop's name, with any number of arguments.
+            let name = self.sym(name);
+            name == "list"
+                || (0..=3).any(|arity| crate::core::CorePrimOp::from_name(name, arity).is_some())
+        })
     }
 
-    fn stmt_has_undefined_ident(&self, stmt: &Statement, locals: &[Symbol]) -> bool {
-        match stmt {
-            Statement::Expression { expression, .. } => {
-                self.expr_has_undefined_ident(expression, locals)
+    /// Whether a condition, a guard, an operator's operand or a call's argument
+    /// has a type the AST compiler rejects (E300, E425).
+    // @KI-250: inference doesn't report them all. A guard that isn't a Bool is
+    // one it leaves to the AST compiler.
+    fn block_has_operand_type_error(&mut self, body: &Block) -> bool {
+        any_expr(body, |expr| match expr {
+            Expression::If { condition, .. } => {
+                self.validate_boolean_expression(condition, "if condition").is_err()
             }
-            Statement::Let { value, .. } => self.expr_has_undefined_ident(value, locals),
-            _ => false,
-        }
-    }
-
-    fn expr_has_undefined_ident(&self, expr: &Expression, locals: &[Symbol]) -> bool {
-        match expr {
-            Expression::Identifier { name, .. } => {
-                // Check: local binding, symbol table, exposed bindings,
-                // known primop name (any arity), or variadic builtins.
-                if locals.contains(name) || self.exposed_bindings.contains_key(name) {
-                    return false;
-                }
-                // `lookup`, not `resolve`: this predicate only asks whether the
-                // name is known. `resolve` would capture it into the current
-                // scope on the way to answering, which is how a nested `fn`
-                // shadowing an enclosing one stopped being predeclared and
-                // reported itself as a duplicate. See `SymbolTable::lookup`.
-                if self.symbol_table.lookup(*name).is_some() {
-                    return false;
-                }
-                let name_str = self.sym(*name).to_string();
-                name_str != "list"
-                    && crate::core::CorePrimOp::from_name(&name_str, 0).is_none()
-                    && crate::core::CorePrimOp::from_name(&name_str, 1).is_none()
-                    && crate::core::CorePrimOp::from_name(&name_str, 2).is_none()
-                    && crate::core::CorePrimOp::from_name(&name_str, 3).is_none()
-            }
-            Expression::If { condition, consequence, alternative, .. } => {
-                self.expr_has_undefined_ident(condition, locals)
-                    || consequence
-                        .statements
-                        .iter()
-                        .any(|s| self.stmt_has_undefined_ident(s, locals))
-                    || alternative.as_ref().is_some_and(|b| {
-                        b.statements.iter().any(|s| self.stmt_has_undefined_ident(s, locals))
-                    })
-            }
-            Expression::Match { scrutinee, arms, .. } => {
-                self.expr_has_undefined_ident(scrutinee, locals)
-                    || arms.iter().any(|arm| self.expr_has_undefined_ident(&arm.body, locals))
+            Expression::Match { arms, .. } => arms
+                .iter()
+                .filter_map(|arm| arm.guard.as_ref())
+                .any(|guard| self.validate_boolean_expression(guard, "match guard").is_err()),
+            Expression::Infix { left, operator, right, .. } => {
+                self.validate_infix_operator_types(left, operator, right).is_err()
             }
             Expression::Call { function, arguments, .. } => {
-                self.expr_has_undefined_ident(function, locals)
-                    || arguments.iter().any(|a| self.expr_has_undefined_ident(a, locals))
-            }
-            Expression::DoBlock { block, .. } => {
-                block.statements.iter().any(|s| self.stmt_has_undefined_ident(s, locals))
+                self.check_static_contract_call(function, arguments).is_err()
             }
             _ => false,
-        }
+        })
     }
 
-    #[allow(dead_code)]
-    pub(super) fn emit_store_binding(&mut self, binding: &crate::compiler::binding::Binding) {
-        match binding.symbol_scope {
-            SymbolScope::Local => {
-                self.emit(OpCode::OpSetLocal, &[binding.index]);
-            }
-            SymbolScope::Global => {
-                self.emit(OpCode::OpSetGlobal, &[binding.index]);
-            }
-            _ => {}
-        }
+    /// Whether a pattern in `body` names an unknown constructor (E081) or gives
+    /// one the wrong number of fields (E085).
+    // @KI-250: the CFG path compiles either as a test that never matches.
+    fn block_has_constructor_pattern_error(&self, body: &Block) -> bool {
+        any_pattern(body, |pattern| match pattern {
+            Pattern::Constructor { name, fields, .. } => self
+                .lookup_constructor_resolved(*name)
+                .is_none_or(|constructor| constructor.arity != fields.len()),
+            _ => false,
+        })
+    }
+
+    /// Whether the module being compiled has a member or a constant called
+    /// `name`.
+    fn is_current_module_name(&mut self, name: Symbol) -> bool {
+        let Some(prefix) = self.current_module_prefix else { return false };
+        let qualified = self.interner.intern_join(prefix, name);
+        self.symbol_table.lookup(qualified).is_some()
+            || self.module_constants.contains_key(&qualified)
     }
 
     fn destructure_pattern_expected_type(&mut self, pattern: &Pattern) -> Option<InferType> {
@@ -1296,6 +1163,47 @@ impl Compiler {
         self.compile_statement(statement).err()
     }
 
+    /// Checks a `let`'s value against its annotation and compiles it.
+    fn compile_let_value(
+        &mut self,
+        name: Symbol,
+        type_annotation: Option<&TypeExpr>,
+        value: &Expression,
+    ) -> CompileResult<()> {
+        if let Some(annotation) = type_annotation {
+            if let Some(expected_infer) =
+                TypeEnv::infer_type_from_type_expr(annotation, &Default::default(), &self.interner)
+            {
+                if let Some((expected_str, actual_str)) =
+                    self.known_concrete_expr_type_mismatch(&expected_infer, value)
+                {
+                    let name_str = self.sym(name).to_string();
+                    return Err(Self::boxed(let_annotation_type_mismatch(
+                        self.file_path.clone(),
+                        annotation.span(),
+                        value.span(),
+                        &name_str,
+                        &expected_str,
+                        &actual_str,
+                    )));
+                }
+                self.validate_expr_expected_type_with_policy(
+                    &expected_infer,
+                    value,
+                    "initializer type is known at compile time",
+                    "binding initializer does not match type annotation".to_string(),
+                    "typed let initializer",
+                    true,
+                )?;
+            } else if self.strict_mode {
+                return Err(Self::boxed(
+                    self.unresolved_boundary_error(value, "typed let initializer"),
+                ));
+            }
+        }
+        self.compile_top_level_value(value)
+    }
+
     pub(super) fn compile_statement(&mut self, statement: &Statement) -> CompileResult<()> {
         self.emit_statement_site(statement);
         let previous_span = self.current_span;
@@ -1330,7 +1238,11 @@ impl Compiler {
                     // When `exists_in_current_scope` is true the name is already in
                     // this scope's store, so the `resolve` that follows hits that
                     // entry and cannot capture anything.
-                    if self.symbol_table.exists_in_current_scope(name)
+                    //
+                    // @KI-273: `let _` is for a value nobody reads, so a second
+                    // one in a function is no duplicate.
+                    if (self.scope_index == 0 || self.sym(name) != "_")
+                        && self.symbol_table.exists_in_current_scope(name)
                         && let Some(existing) = self.symbol_table.resolve(name)
                     {
                         // A dispatch stub generated for a class method is not
@@ -1354,41 +1266,16 @@ impl Compiler {
                         return Err(Self::boxed(self.make_import_collision_error(name_str, *span)));
                     }
 
-                    let symbol = self.symbol_table.define(name, *span);
-                    if let Some(annotation) = type_annotation {
-                        if let Some(expected_infer) = TypeEnv::infer_type_from_type_expr(
-                            annotation,
-                            &Default::default(),
-                            &self.interner,
-                        ) {
-                            if let Some((expected_str, actual_str)) =
-                                self.known_concrete_expr_type_mismatch(&expected_infer, value)
-                            {
-                                let name_str = self.sym(name).to_string();
-                                return Err(Self::boxed(let_annotation_type_mismatch(
-                                    self.file_path.clone(),
-                                    annotation.span(),
-                                    value.span(),
-                                    &name_str,
-                                    &expected_str,
-                                    &actual_str,
-                                )));
-                            }
-                            self.validate_expr_expected_type_with_policy(
-                                &expected_infer,
-                                value,
-                                "initializer type is known at compile time",
-                                "binding initializer does not match type annotation".to_string(),
-                                "typed let initializer",
-                                true,
-                            )?;
-                        } else if self.strict_mode {
-                            return Err(Self::boxed(
-                                self.unresolved_boundary_error(value, "typed let initializer"),
-                            ));
-                        }
-                    }
-                    self.compile_top_level_value(value)?;
+                    // @KI-274: the value of a `let` in a function reads any name
+                    // it shadows, so the name is bound after it. It is bound
+                    // even when the value has an error, or each use of it is
+                    // reported as undefined. At the top level a lambda may call
+                    // the global it is bound to, so that one is bound first.
+                    let global =
+                        (self.scope_index == 0).then(|| self.symbol_table.define(name, *span));
+                    let compiled = self.compile_let_value(name, type_annotation.as_ref(), value);
+                    let symbol = global.unwrap_or_else(|| self.symbol_table.define(name, *span));
+                    compiled?;
                     if let Some(annotation) = type_annotation
                         && let Ok(ty) = convert_type_expr_checked(
                             annotation,
@@ -1438,7 +1325,11 @@ impl Compiler {
                             true,
                         )?;
                     }
-                    self.compile_top_level_value(value)?;
+                    // @KI-271: the names are bound even when the value has an
+                    // error, as a plain `let` binds its own. Each use of one
+                    // was reported as undefined otherwise, which hid the
+                    // value's error.
+                    let compiled = self.compile_top_level_value(value);
                     let temp_symbol = self.symbol_table.define_temp();
                     match temp_symbol.symbol_scope {
                         SymbolScope::Global => {
@@ -1457,6 +1348,7 @@ impl Compiler {
                         }
                     }
                     self.compile_pattern_bind(&temp_symbol, pattern)?;
+                    compiled?;
                 }
                 Statement::Assign { name, span, .. } => {
                     let name = *name;
@@ -1989,7 +1881,21 @@ impl Compiler {
                     let Some(binding) = self.symbol_table.resolve(*param) else {
                         continue;
                     };
-                    self.load_symbol(&binding);
+                    // @KI-261: a copy left in the parameter's slot would keep
+                    // the array shared while the primop changes it. The other
+                    // primops leave theirs for the debugger, which stops
+                    // inside `panic` and shows its message.
+                    if matches!(
+                        op,
+                        crate::core::CorePrimOp::ArraySet
+                            | crate::core::CorePrimOp::ArrayPush
+                            | crate::core::CorePrimOp::ArrayConcat
+                    ) && self.is_consumable_local(&binding)
+                    {
+                        self.emit_consume_local(binding.index);
+                    } else {
+                        self.load_symbol(&binding);
+                    }
                 }
                 self.emit(OpCode::OpPrimOp, &[op.id() as usize, parameters.len()]);
                 self.emit(OpCode::OpReturnCheck, &[]);
@@ -2068,7 +1974,8 @@ impl Compiler {
             // for: (a) functions with pre-validation errors (incl. strict-mode
             // typed-let errors — see `block_has_typed_let_error`),
             // (b) HM type errors, (c) CFG-incompatible statements such as
-            // module/import statements.
+            // module/import statements, (d) functions with a lambda or a
+            // handler (`can_compile_ir_cfg_function`).
             //
             // Well-typed strict-mode annotated lets now stay on the CFG path
             // (Proposal 0167 Part 4).
@@ -2088,6 +1995,20 @@ impl Compiler {
 
             if !use_ast_path {
                 let ir_function = ir_function.unwrap();
+                // @KI-271, @KI-273: only the CFG path compiles this function,
+                // and it reports none of the errors the checks look for.
+                if has_body_errors {
+                    let errors = self.errors_from_ast_compiler(
+                        body,
+                        runtime_param_count,
+                        effects,
+                        &param_effect_rows,
+                    );
+                    if !errors.is_empty() {
+                        self.errors.extend(errors);
+                        return Ok(());
+                    }
+                }
                 let scope_snapshot = self.scopes[self.scope_index].clone();
                 let const_len = self.constants.len();
                 match self.try_compile_ir_cfg_function_body(ir_function, name) {
@@ -2107,17 +2028,8 @@ impl Compiler {
                         self.scopes[self.scope_index] = scope_snapshot;
                         self.constants.truncate(const_len);
                     }
-                    None => {
-                        // Unsupported expression — should be unreachable now
-                        // that all IrExpr variants are in supported_expr().
-                        // Fall through to AST as a safety net.
-                        debug_assert!(
-                            false,
-                            "CFG returned None for well-typed function '{}' — \
-                             all IrExpr variants should be supported",
-                            self.sym(name),
-                        );
-                    }
+                    // The gate refused it: it has a lambda or a handler.
+                    None => {}
                 }
             }
 
@@ -2126,7 +2038,11 @@ impl Compiler {
                 runtime_param_count,
                 effects,
                 param_effect_rows,
-                |compiler| compiler.compile_block_with_tail_mode_collect_errors(body, true, false),
+                |compiler| {
+                    compiler.with_last_uses(body, |compiler| {
+                        compiler.compile_block_with_tail_mode_collect_errors(body, true, false)
+                    })
+                },
             );
             if body_errors.is_empty() {
                 if self.block_has_value_tail(body) {
@@ -2337,7 +2253,9 @@ impl Compiler {
 
             // Compile the function body.
             let body_errors = self.with_tail_position(true, |c| {
-                c.compile_block_with_tail_mode_collect_errors(entry.body, true, false)
+                c.with_last_uses(entry.body, |c| {
+                    c.compile_block_with_tail_mode_collect_errors(entry.body, true, false)
+                })
             });
             if self.block_has_value_tail(entry.body) {
                 if !self.is_last_instruction(OpCode::OpReturnValue)

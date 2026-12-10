@@ -1,0 +1,136 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap, llvm_g
+// expect: success
+// bug: native code keeps a Float let raw and passes Floats raw to workers
+//      (proposal 0210), boxing them where a uniform word is needed. Each
+//      function here needs one: a chain of operations, negative zero, a
+//      negated literal returned raw, NaN and infinity comparisons, the math
+//      primops, Floats in a List and an Option, a capture, a worker called
+//      as a closure, mutual tail recursion, a passed-through parameter, a
+//      literal match, a top-level Float, and a Float live across a perform. It prints only values that
+//      `%.15g` and the VM print alike (KI-265). Natively `nan == nan` was
+//      true: `flux_rt_eq` compares the two words first, and they were one
+//      box.
+// parity-expected-stdout-begin
+// 8.5
+// -0
+// -2.5
+// true
+// [false, true, false, false, false, false]
+// [true, true, true, false]
+// [2.5, -3, 3, -2, 2]
+// [3, 4.5]
+// Some(0.25)
+// None
+// 6
+// 2.5
+// 1000000
+// 0.75
+// "zero"
+// "one"
+// "other"
+// 1
+// 7.5
+// 9
+// parity-expected-stdout-end
+
+let rate = 0.25
+
+effect Ask {
+    ask : () -> Float
+}
+
+fn mix(x: Float, y: Float) -> Float {
+    let a = x * 2.0
+    let b = a + y
+    b - 1.5
+}
+
+// `-x` of 0.0 is -0.0, so dividing by it gives -inf.
+fn negated(x: Float) -> Float { -x }
+
+// `-2.5` is a generic `Neg` of a literal, a box: the worker unboxes it for
+// its raw result, and the box must still be freed.
+fn negated_literal() -> Float { -2.5 }
+
+fn signs(x: Float) -> Bool { 1.0 / negated(x) < 0.0 }
+
+fn nan_tests(x: Float) -> List<Bool> {
+    let nan = x / x
+    [nan == nan, nan != nan, nan < 1.0, nan >= 1.0, nan > 1.0, nan <= 1.0]
+}
+
+fn inf_tests(x: Float) -> List<Bool> {
+    let inf = 1.0 / x
+    [inf > 1.0e308, -inf < -1.0e308, inf == inf, inf - inf == inf - inf]
+}
+
+fn maths(x: Float) -> List<Float> {
+    [sqrt(x * x), floor(-x), round(x), truncate(-x), floor(x + 0.25)]
+}
+
+fn scale_all(xs: List<Float>, factor: Float) -> List<Float> {
+    map(xs, \(x: Float) -> x * factor)
+}
+
+fn safe_div(a: Float, b: Float) -> Option<Float> {
+    if b == 0.0 { None } else { Some(a / b) }
+}
+
+fn captured(x: Float) -> Float {
+    let k = x * 0.5
+    let bump = \(y: Float) -> y + k
+    bump(1.0) + bump(2.0)
+}
+
+fn halve(x: Float) -> Float { x / 2.0 }
+
+fn apply_f(f, x: Float) -> Float { f(x) }
+
+fn ping(n: Int, acc: Float) -> Float {
+    if n == 0 { acc } else { pong(n - 1, acc + 0.5) }
+}
+
+fn pong(n: Int, acc: Float) -> Float {
+    if n == 0 { acc } else { ping(n - 1, acc + 0.5) }
+}
+
+fn pass(x: Float, n: Int) -> Float {
+    if n == 0 { x } else { pass(x, n - 1) }
+}
+
+fn named(x: Float) -> String {
+    match x * 2.0 {
+        0.0 -> "zero",
+        1.0 -> "one",
+        _ -> "other",
+    }
+}
+
+fn across(x: Float) -> Float with Ask {
+    let base = x * 3.0 + 1.0
+    let got = perform Ask.ask()
+    base + got
+}
+
+fn main() with IO {
+    print(mix(3.0, 4.0))
+    print(negated(0.0))
+    print(negated_literal())
+    print(signs(0.0))
+    print(nan_tests(0.0))
+    print(inf_tests(0.0))
+    print(maths(2.5))
+    print(scale_all([1.5, 2.25], 2.0))
+    print(safe_div(1.0, 4.0))
+    print(safe_div(1.0, 0.0))
+    print(captured(3.0))
+    print(apply_f(halve, 5.0))
+    print(ping(2000000, 0.0))
+    print(pass(0.75, 1000))
+    print(named(0.0))
+    print(named(0.5))
+    print(named(2.0))
+    print(rate * 4.0)
+    print(across(2.0) handle Ask { ask(resume) -> resume(0.5) })
+    print(across(1.0) handle Ask { ask(resume) -> resume(0.25) + resume(0.75) })
+}

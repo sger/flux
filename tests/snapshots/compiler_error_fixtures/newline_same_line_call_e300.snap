@@ -53,6 +53,22 @@ Note:
 Help:
   Pass a `Int` value as the 1st argument.
 
-Found 2 errors.
+
+error[E004]: Undefined Variable
+
+I can't find a value named `a`.
+
+  examples/compiler_errors/newline_same_line_call_e300.flx:8:16
+  |
+8 |     let a = 5 (a, a)
+  |                ^
+
+Hint:
+  Define it first: let a = ...;
+
+Help:
+  Did you mean `f`?
+
+Found 3 errors.
 == stdout ==
 <not executed>

@@ -100,6 +100,8 @@ fn runs(program: &str) -> bool {
             | "refs.flx"
             | "shells.flx"
             | "clones.flx"
+            | "workers.flx"
+            | "raw_fields.flx"
     )
 }
 
@@ -312,6 +314,8 @@ const FIXTURES: &[&str] = &[
     "refs.flx",
     "shells.flx",
     "clones.flx",
+    "workers.flx",
+    "raw_fields.flx",
 ];
 
 /// The errors `llvm-dwarfdump --verify` reports in Flux's compile units.
@@ -494,6 +498,65 @@ fn lldb_breaks_at_a_flux_line_and_shows_flux_frames() {
     assert!(shown("square", "calls.flx:3"), "{session}");
     assert!(shown("sum_squares", "calls.flx:8"), "{session}");
     assert!(shown("main", "calls.flx:14"), "{session}");
+}
+
+/// A raw Int worker (proposal 0209) is shown as its function: its frames
+/// are `fib`'s, at `fib`'s lines, and its raw parameter is an Int.
+// @KI-256: part b, raw Int workers for direct calls.
+#[test]
+fn lldb_shows_a_raw_int_worker_as_its_function() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("workers.flx");
+    let session = lldb_session(
+        &lldb,
+        &scratch,
+        "app",
+        // The fifth stop is fib(1), under fib(5) to fib(2).
+        &[
+            "breakpoint set --file workers.flx --line 6 --ignore-count 4",
+            "run",
+            "bt",
+            "frame variable n",
+        ],
+    );
+    let frames = frames(&session);
+    for frame in [
+        "fib(n=1) at workers.flx:6",
+        "fib(n=2) at workers.flx:9",
+        "fib(n=5) at workers.flx:9",
+        "main at workers.flx:16",
+    ] {
+        assert!(frames.iter().any(|shown| shown.contains(frame)), "no `{frame}`:\n{session}");
+    }
+    assert!(!frames.iter().any(|frame| frame.contains("$w")), "{session}");
+    assert!(session.contains("(FluxInt) n = 1"), "{session}");
+}
+
+/// A raw Float worker (proposal 0210) is shown as its function, and its raw
+/// double parameter as a Float.
+#[test]
+fn lldb_shows_a_raw_float_worker_parameter_as_a_float() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("workers.flx");
+    let session = lldb_session(
+        &lldb,
+        &scratch,
+        "app",
+        &["breakpoint set --file workers.flx --line 24", "run", "bt", "frame variable x"],
+    );
+    let frames = frames(&session);
+    assert!(
+        frames.iter().any(|frame| frame.contains("halve(") && frame.contains("workers.flx:24")),
+        "no `halve` frame at line 24:\n{session}"
+    );
+    assert!(!frames.iter().any(|frame| frame.contains("$w")), "{session}");
+    assert!(session.contains("(FluxFloat) x = 2.5"), "{session}");
 }
 
 #[test]
@@ -838,6 +901,31 @@ fn lldb_shows_flux_values() {
     assert!(session.contains("(FluxValue) shape = Square(3)"), "{session}");
 }
 
+/// A cell's raw Float fields (proposal 0210, S2) are bits, not words, and
+/// the script reads them as Floats from the count word's `raw` half.
+#[test]
+fn lldb_shows_raw_float_fields() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("raw_fields.flx");
+    let Some(session) = flux_session(
+        &lldb,
+        &scratch,
+        "app",
+        ("raw_fields.flx", 6),
+        &["flux locals", "flux print rect", "frame variable named"],
+    ) else {
+        return;
+    };
+    assert_lines(
+        &session,
+        &["rect = Rect(2.5, 4.25)", "named = Named(\"a\", 1.5)", "  .0 = 2.5", "  .1 = 4.25"],
+    );
+    assert!(session.contains("(FluxValue) named = Named(\"a\", 1.5)"), "{session}");
+}
+
 #[test]
 fn lldb_shows_variables_once_they_are_bound() {
     let Some(lldb) = lldb() else {
@@ -993,6 +1081,20 @@ fn a_debug_build_describes_variables_and_constructors() {
     assert!(ir.contains("!DIEnumerator(name: \"Square\""), "{ir}");
     assert!(ir.contains("name: \"FluxCtor.Point\""), "{ir}");
     assert!(ir.contains("!DIDerivedType(tag: DW_TAG_member, name: \"x\""), "{ir}");
+    // `Circle(Float)`'s field is raw in its cell (proposal 0210, S2): the
+    // count word has a `raw` half, and the field is described as a Float.
+    assert!(ir.contains("DW_TAG_member, name: \"raw\""), "{ir}");
+    let float = ir
+        .lines()
+        .find(|line| line.contains("DW_TAG_typedef, name: \"FluxFloat\""))
+        .and_then(|line| line.split_once(" = "))
+        .map(|(node, _)| node.trim().to_string())
+        .unwrap_or_else(|| panic!("no FluxFloat type:\n{ir}"));
+    assert!(
+        ir.lines().any(|line| line.contains("DW_TAG_member, name: \"_0\"")
+            && line.contains(&format!("baseType: {float},"))),
+        "no field described as a FluxFloat:\n{ir}"
+    );
     // No store goes between a tail call and its return: the call would
     // stop being a tail call.
     let lines: Vec<&str> = ir.lines().collect();

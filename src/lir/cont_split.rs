@@ -243,7 +243,13 @@ fn collect_call_sites(
 
 /// A synthesized continuation: `(function, live_capture_vars, moved, boxed,
 /// blocks)`.
-type Synthesized = (LirFunction, Vec<LirVar>, Vec<LirVar>, Vec<LirVar>, HashMap<BlockId, BlockId>);
+type Synthesized = (
+    LirFunction,
+    Vec<LirVar>,
+    Vec<LirVar>,
+    Vec<(LirVar, crate::core::RawKind)>,
+    HashMap<BlockId, BlockId>,
+);
 
 /// Synthesize a continuation LirFunction for one call site. Returns
 /// `(function, live_capture_vars, moved, boxed, blocks)`, where `moved` are
@@ -297,24 +303,49 @@ fn synthesize_continuation(
     // A closure holds uniform words, so a raw word reaches it boxed, under a
     // capture of its own. The entry unboxes it into the word the copied
     // blocks read; the closure keeps the box, so every resume reads it.
+    // A raw Float (proposal 0210) is boxed as a Float; every other raw word,
+    // a condition or a tag as well as an Int, as an Int.
     let raw = crate::lir::verify::raw_words(parent);
-    let boxed: Vec<LirVar> = capture_vars.iter().copied().filter(|v| raw.contains(v)).collect();
+    let floats = crate::lir::verify::float_words(parent);
+    let boxed: Vec<(LirVar, crate::core::RawKind)> = capture_vars
+        .iter()
+        .copied()
+        .filter(|v| raw.contains(v))
+        .map(|v| {
+            let kind = if floats.contains(&v) {
+                crate::core::RawKind::Float
+            } else {
+                crate::core::RawKind::Int
+            };
+            (v, kind)
+        })
+        .collect();
     let mut next_var = parent.next_var;
     let mut unboxes = Vec::new();
     let closure_vars: Vec<LirVar> = capture_vars
         .iter()
         .map(|&var| {
-            if !boxed.contains(&var) {
+            let Some(&(_, kind)) = boxed.iter().find(|(boxed, _)| *boxed == var) else {
                 return var;
-            }
+            };
             let slot = LirVar(next_var);
             next_var += 1;
-            unboxes.push(LirInstr::UnboxInt { dst: var, val: slot, release: false });
+            unboxes.push(match kind {
+                crate::core::RawKind::Int => {
+                    LirInstr::UnboxInt { dst: var, val: slot, release: false }
+                }
+                crate::core::RawKind::Float => {
+                    LirInstr::UnboxFloat { dst: var, val: slot, release: false }
+                }
+            });
             slot
         })
         .collect();
-    let counted: Vec<LirVar> =
-        capture_vars.iter().copied().filter(|v| !boxed.contains(v)).collect();
+    let counted: Vec<LirVar> = capture_vars
+        .iter()
+        .copied()
+        .filter(|v| !boxed.iter().any(|(boxed, _)| boxed == v))
+        .collect();
 
     // The native emitter relies on the invariant `blocks[i].id == BlockId(i)`
     // — its per-function reachability walk indexes `blocks` by `BlockId.0`.
@@ -391,7 +422,7 @@ fn synthesize_continuation(
             inline_sites: debug.inline_sites.clone(),
         }
     });
-    let raw_ints = carried_raw_ints(parent, &synth_blocks, &closure_vars, site.dst);
+    let raw_words = carried_raw_words(parent, &synth_blocks, &closure_vars, site.dst);
     let synthesized = LirFunction {
         debug,
         name: qualified_name.clone(),
@@ -403,7 +434,9 @@ fn synthesize_continuation(
         next_var,
         capture_vars: closure_vars,
         param_reps: vec![FluxRep::TaggedRep; 1],
-        raw_ints,
+        raw_words,
+        raw_result: None,
+        is_worker: false,
         result_rep: parent.result_rep,
     };
 
@@ -511,18 +544,18 @@ fn terminator_successors(term: &LirTerminator) -> Vec<BlockId> {
     }
 }
 
-/// The parent's raw Ints that the continuation's copied blocks define
+/// The parent's raw words that the continuation's copied blocks define
 /// themselves: a block parameter, an instruction's result or a call's. The
 /// resume value and the captures reach the continuation through the closure,
 /// as uniform words, so they are left out.
-fn carried_raw_ints(
+fn carried_raw_words(
     parent: &LirFunction,
     blocks: &[LirBlock],
     captures: &[LirVar],
     resume: LirVar,
-) -> std::collections::HashSet<LirVar> {
-    if parent.raw_ints.is_empty() {
-        return std::collections::HashSet::new();
+) -> std::collections::HashMap<LirVar, crate::core::RawKind> {
+    if parent.raw_words.is_empty() {
+        return std::collections::HashMap::new();
     }
     let mut defined: std::collections::HashSet<LirVar> = std::collections::HashSet::new();
     for block in blocks {
@@ -533,16 +566,17 @@ fn carried_raw_ints(
         }
     }
     parent
-        .raw_ints
+        .raw_words
         .iter()
-        .copied()
-        .filter(|var| defined.contains(var) && *var != resume && !captures.contains(var))
+        .map(|(&var, &kind)| (var, kind))
+        .filter(|(var, _)| defined.contains(var) && *var != resume && !captures.contains(var))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::RawKind;
     use crate::lir::{CallKind, LirBlock, LirFuncId, LirInstr, LirProgram};
 
     fn empty_function(id: u32, name: &str) -> LirFunction {
@@ -557,7 +591,9 @@ mod tests {
             next_var: 0,
             capture_vars: Vec::new(),
             param_reps: Vec::new(),
-            raw_ints: std::collections::HashSet::new(),
+            raw_words: std::collections::HashMap::new(),
+            raw_result: None,
+            is_worker: false,
             result_rep: FluxRep::TaggedRep,
         }
     }
@@ -729,7 +765,7 @@ mod tests {
     /// does a captured one, which its entry unboxes. The resume value reaches
     /// it through the closure as a uniform word, so it is not carried.
     #[test]
-    fn a_continuation_keeps_the_raw_ints_its_blocks_define() {
+    fn a_continuation_keeps_the_raw_words_its_blocks_define() {
         let mut program = LirProgram::new();
         let mut f = empty_function(0, "f");
         let [v_func, v_arg, v_dst, v_raw] = [0, 1, 2, 3].map(LirVar);
@@ -764,7 +800,7 @@ mod tests {
                 terminator,
             });
         }
-        f.raw_ints = [v_arg, v_dst, v_raw].into_iter().collect();
+        f.raw_words = [v_arg, v_dst, v_raw].into_iter().map(|v| (v, RawKind::Int)).collect();
         f.next_var = 5;
         program.push_function(f);
 
@@ -777,9 +813,10 @@ mod tests {
             held: None,
         };
         let (synth, _, _, boxed, _) = synthesize_continuation(&program, 0, &site, &live).unwrap();
-        assert_eq!(boxed, vec![v_arg]);
+        assert_eq!(boxed, vec![(v_arg, RawKind::Int)]);
         assert_eq!(synth.capture_vars, vec![v_func, LirVar(5)]);
-        assert_eq!(synth.raw_ints, [v_arg, v_raw].into_iter().collect());
+        let int = |v| (v, RawKind::Int);
+        assert_eq!(synth.raw_words, [int(v_arg), int(v_raw)].into_iter().collect());
     }
 
     /// A raw word live across the call reaches the continuation boxed: the
@@ -819,7 +856,7 @@ mod tests {
             ],
             terminator: LirTerminator::Return(LirVar(4)),
         });
-        f.raw_ints = [v_word].into_iter().collect();
+        f.raw_words = [(v_word, RawKind::Int)].into_iter().collect();
         f.next_var = 5;
         program.push_function(f);
 

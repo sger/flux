@@ -11,65 +11,80 @@ fn mk_random_array(seed: Int, size: Int, acc: Array<Int>) -> Array<Int> {
     if size <= 0 {
         acc
     } else {
-        mk_random_array(bad_rand(seed), size - 1, Array.concat(acc, [|seed|]))
+        mk_random_array(bad_rand(seed), size - 1, Array.push(acc, seed))
     }
 }
 
-fn collect_lt(xs: Array<Int>, pivot: Int, idx: Int, acc: Array<Int>) -> Array<Int> {
-    if idx >= array_len(xs) {
-        acc
-    } else {
-        let x = unwrap_or(Array.get(xs, idx), 0)
-        if x < pivot {
-            collect_lt(xs, pivot, idx + 1, Array.concat(acc, [|x|]))
+fn swap(xs: Array<Int>, i: Int, j: Int) -> Array<Int> {
+    let x = Array.get_or(xs, i, 0)
+    let y = Array.get_or(xs, j, 0)
+    Array.update(Array.update(xs, i, y), j, x)
+}
+
+// Swaps the elements at `i` and `j` if the one at `i` is the smaller.
+fn swap_if_less(xs: Array<Int>, i: Int, j: Int) -> Array<Int> {
+    if Array.get_or(xs, i, 0) < Array.get_or(xs, j, 0) { swap(xs, i, j) } else { xs }
+}
+
+// Moves every element below the pivot, which is at `hi`, in front of `i`.
+fn partition_loop(xs: Array<Int>, pivot: Int, i: Int, j: Int, hi: Int) -> (Array<Int>, Int) {
+    if j < hi {
+        if Array.get_or(xs, j, 0) < pivot {
+            partition_loop(swap(xs, i, j), pivot, i + 1, j + 1, hi)
         } else {
-            collect_lt(xs, pivot, idx + 1, acc)
+            partition_loop(xs, pivot, i, j + 1, hi)
         }
+    } else {
+        (swap(xs, i, hi), i)
     }
 }
 
-fn collect_ge(xs: Array<Int>, pivot: Int, idx: Int, acc: Array<Int>) -> Array<Int> {
-    if idx >= array_len(xs) {
-        acc
+fn partition(xs: Array<Int>, lo: Int, hi: Int) -> (Array<Int>, Int) {
+    let mid = (lo + hi) / 2
+    let a = swap_if_less(xs, mid, lo)
+    let b = swap_if_less(a, hi, lo)
+    let c = swap_if_less(b, mid, hi)
+    partition_loop(c, Array.get_or(c, hi, 0), lo, lo, hi)
+}
+
+// A function of its own, so that `qsort_aux` is done with the pair before either
+// side is sorted. A pair still alive here would keep a second reference to the
+// array, and the first swap would copy it.
+fn qsort_sides(xs: Array<Int>, lo: Int, mid: Int, hi: Int) -> Array<Int> {
+    qsort_aux(qsort_aux(xs, lo, mid - 1), mid + 1, hi)
+}
+
+fn qsort_aux(xs: Array<Int>, lo: Int, hi: Int) -> Array<Int> {
+    if lo < hi {
+        let (ys, mid) = partition(xs, lo, hi)
+        qsort_sides(ys, lo, mid, hi)
     } else {
-        let x = unwrap_or(Array.get(xs, idx), 0)
-        if x < pivot {
-            collect_ge(xs, pivot, idx + 1, acc)
-        } else {
-            collect_ge(xs, pivot, idx + 1, Array.concat(acc, [|x|]))
-        }
+        xs
     }
 }
 
 fn qsort(xs: Array<Int>) -> Array<Int> {
-    if array_len(xs) <= 1 {
-        xs
-    } else {
-        let pivot = unwrap_or(Array.get(xs, 0), 0)
-        let left = collect_lt(xs, pivot, 1, [||])
-        let right = collect_ge(xs, pivot, 1, [||])
-        Array.concat(qsort(left), Array.concat([|pivot|], qsort(right)))
-    }
+    qsort_aux(xs, 0, Array.length(xs) - 1)
 }
 
 fn check_sorted_checksum(arr: Array<Int>, i: Int, hi: Int) -> Int {
     if hi < 0 {
         0
     } else if i < hi {
-        if unwrap_or(Array.get(arr, i), 0) <= unwrap_or(Array.get(arr, i + 1), 0) {
+        if Array.get_or(arr, i, 0) <= Array.get_or(arr, i + 1, 0) {
             check_sorted_checksum(arr, i + 1, hi)
         } else {
             -1
         }
     } else {
-        unwrap_or(Array.get(arr, hi), 0) + hi + 1
+        Array.get_or(arr, hi, 0) + hi + 1
     }
 }
 
 fn sort_and_checksum(i: Int) -> Int {
     let arr = mk_random_array(i, i, [||])
     let sorted = qsort(arr)
-    check_sorted_checksum(sorted, 0, array_len(sorted) - 1)
+    check_sorted_checksum(sorted, 0, i - 1)
 }
 
 fn bench_inner(limit: Int, i: Int, acc: Int) -> Int {

@@ -1725,6 +1725,7 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
     *op == CorePrimOp::Neg
         // A new uniform word: an inline Int, or a box of its own.
         || *op == CorePrimOp::BoxInt
+        || *op == CorePrimOp::BoxFloat
         || crate::core::passes::primop_result_rep(op) == FluxRep::FloatRep
         || matches!(
             op,
@@ -1741,6 +1742,7 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
                 | CorePrimOp::ToString
                 // The runtime counts the value these hand out (0189 F3-1).
                 | CorePrimOp::ArrayGet
+                | CorePrimOp::ArrayGetOr
                 | CorePrimOp::Index
                 | CorePrimOp::HamtGet
                 | CorePrimOp::Unwrap
@@ -1752,9 +1754,10 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
                 | CorePrimOp::HamtKeys
                 | CorePrimOp::HamtValues
                 // @KI-201: a new array or string (array.c, string.c,
-                // `flux_split`, `flux_trim`, `flux_upper`, `flux_lower`), or
-                // the argument counted again (`flux_array_set`,
-                // `flux_replace`). Taken for views, they were never released.
+                // `flux_split`, `flux_trim`, `flux_upper`, `flux_lower`), the
+                // array these took, changed in place (KI-261), or the
+                // argument counted again (`flux_replace`). Taken for views,
+                // they were never released.
                 | CorePrimOp::ArrayPush
                 | CorePrimOp::ArrayConcat
                 | CorePrimOp::ArraySlice
@@ -1936,6 +1939,27 @@ fn scalar_rep(expr: &CoreExpr) -> FluxRep {
         FluxRep::IntRep | FluxRep::BoolRep => rep,
         _ => FluxRep::TaggedRep,
     }
+}
+
+/// The rep of a temporary that holds `expr`: a raw word for a full call of
+/// a worker whose result is raw, or for a primop that gives a raw Float,
+/// else as `scalar_rep`. A raw Float held in a uniform temporary is boxed
+/// into a heap cell that nothing frees.
+fn result_rep(expr: &CoreExpr, registry: Option<&BorrowRegistry>) -> FluxRep {
+    if let CoreExpr::PrimOp { op, .. } = expr
+        && crate::core::passes::primop_result_rep(op) == FluxRep::FloatRep
+    {
+        return FluxRep::FloatRep;
+    }
+    if let CoreExpr::App { func, args, .. } | CoreExpr::AetherCall { func, args, .. } = expr
+        && let CoreExpr::Var { var, .. } = func.as_ref()
+        && let Some(&(arity, rep)) =
+            var.binder.zip(registry).and_then(|(id, registry)| registry.raw_results.get(&id))
+        && arity == args.len()
+    {
+        return rep;
+    }
+    scalar_rep(expr)
 }
 
 fn returns_scalar(expr: &CoreExpr) -> bool {
@@ -2477,7 +2501,7 @@ impl Release<'_> {
                 // before the release.
                 let counted = produces_fresh_value(&result, self.registry)
                     || (!path.lent_result && matches!(result, CoreExpr::Var { .. }));
-                let held = scope.temp_with_rep(scalar_rep(&result));
+                let held = scope.temp_with_rep(result_rep(&result, self.registry));
                 let mut tail = self.drop_before(CoreExpr::Var {
                     var: CoreVarRef::resolved(&held),
                     span: self.span,
@@ -2931,6 +2955,48 @@ mod tests {
         };
         assert_eq!(dups(xs.id), 1, "{rewritten:?}");
         assert_eq!(dups(ch.id), 0, "{rewritten:?}");
+    }
+
+    /// An array's change takes the array, so one that dies there arrives with
+    /// its only reference and is changed in place, and one still read gets
+    /// its own reference first (KI-261).
+    #[test]
+    fn an_array_change_takes_its_array_ki261() {
+        for (op, arity) in
+            [(CorePrimOp::ArraySet, 3), (CorePrimOp::ArrayPush, 2), (CorePrimOp::ArrayConcat, 2)]
+        {
+            for read_after in [false, true] {
+                let mut interner = Interner::new();
+                let [xs, i, v, ys] = [(1, "xs"), (2, "i"), (3, "v"), (4, "ys")]
+                    .map(|(id, name)| binder(&mut interner, id, name));
+                let args =
+                    if arity == 3 { vec![var(xs), var(i), var(v)] } else { vec![var(xs), var(v)] };
+                let expr = CoreExpr::Lam {
+                    params: vec![xs, i, v],
+                    param_types: vec![],
+                    result_ty: None,
+                    body: Box::new(CoreExpr::Let {
+                        var: ys,
+                        rhs: Box::new(CoreExpr::PrimOp { op, args, span: Span::default() }),
+                        body: Box::new(var(if read_after { xs } else { ys })),
+                        span: Span::default(),
+                    }),
+                    span: Span::default(),
+                };
+                let rewritten = insert_dup_drop_with_registry(expr, &BorrowRegistry::default());
+                let dups = count_binder_nodes(
+                    &rewritten,
+                    xs.id,
+                    &|expr, binder| matches!(expr, CoreExpr::Dup { var, .. } if var.binder == Some(binder)),
+                );
+                let drops = count_binder_nodes(
+                    &rewritten,
+                    xs.id,
+                    &|expr, binder| matches!(expr, CoreExpr::Drop { var, .. } if var.binder == Some(binder)),
+                );
+                assert_eq!((dups, drops), (usize::from(read_after), 0), "{op:?}: {rewritten:?}");
+            }
+        }
     }
 
     /// A closure bound locally takes its arguments owned, whatever a global

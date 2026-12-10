@@ -66,6 +66,8 @@ declare ccc i64 @flux_box_float_rt(double) nounwind
 
 declare ccc double @flux_unbox_float_rt(i64) nounwind
 
+declare ccc ptr @flux_gc_alloc_filled(i32, i32, i32)
+
 define internal fastcc i64 @flux_tag_int(i64 %raw) alwaysinline uwtable {
 entry:
   %shifted = shl i64 %raw, 1
@@ -621,7 +623,7 @@ entry:
   %payload_count = add i32 %capture_count, %applied_count
   %payload_bytes = mul i32 %payload_count, 8
   %size = add i32 %payload_bytes, 24
-  %mem = call ccc ptr @flux_gc_alloc_header(i32 %size, i32 %payload_count, i32 245)
+  %mem = call ccc ptr @flux_gc_alloc_filled(i32 %size, i32 %payload_count, i32 245)
   %fn_ptr.slot = getelementptr inbounds %FluxClosure, ptr %mem, i32 0, i32 0
   store ptr %fn_ptr, ptr %fn_ptr.slot, align 8
   %remaining.slot = getelementptr inbounds %FluxClosure, ptr %mem, i32 0, i32 1
@@ -630,6 +632,8 @@ entry:
   store i32 %capture_count, ptr %capture.slot, align 4
   %applied.slot = getelementptr inbounds %FluxClosure, ptr %mem, i32 0, i32 3
   store i32 %applied_count, ptr %applied.slot, align 4
+  %pad.slot = getelementptr inbounds %FluxClosure, ptr %mem, i32 0, i32 4
+  store i32 0, ptr %pad.slot, align 4
   %payload = getelementptr inbounds %FluxClosure, ptr %mem, i32 0, i32 5, i32 0
   call fastcc void @flux_copy_i64s(ptr %payload, ptr %capture_values, i32 %capture_count)
   call fastcc void @flux_retain_i64s(ptr %payload, i32 %capture_count)

@@ -62,6 +62,8 @@ pub enum LirConst {
     BigInt(i64),
     /// IEEE 754 double (before boxing).
     Float(f64),
+    /// A raw Float: the word holds the double's bits (proposal 0210).
+    RawFloat(f64),
     /// Boolean value.
     Bool(bool),
     /// Interned string reference (index into string table).
@@ -85,11 +87,21 @@ pub enum CmpOp {
     Sge,
 }
 
+/// A binary operation on raw Floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LirFloatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
 // ── Instructions ─────────────────────────────────────────────────────────────
 
 /// A single LIR instruction.  All instructions operate on `LirVar` SSA values,
 /// each an `i64` word. A word is uniform (pointer-tagged, the Flux runtime
-/// representation) unless the function's `raw_ints` makes it a raw `Int`.
+/// representation) unless the function's `raw_words` makes it a raw Int or
+/// a raw Float's bits.
 #[derive(Debug, Clone)]
 pub enum LirInstr {
     // ── Memory ──────────────────────────────────────────────────────
@@ -117,10 +129,6 @@ pub enum LirInstr {
     TagInt { dst: LirVar, raw: LirVar },
     /// Untag an integer to raw i64: an arithmetic shift right by 1.
     UntagInt { dst: LirVar, val: LirVar },
-    /// Box a raw f64 on the heap (`flux_box_float`).
-    TagFloat { dst: LirVar, raw: LirVar },
-    /// Read the raw f64 out of a boxed float.
-    UntagFloat { dst: LirVar, val: LirVar },
     /// Load the constructor tag (`i32` at offset 0) of an ADT value.
     GetTag { dst: LirVar, val: LirVar },
     /// Tag a raw heap pointer: a copy, since an aligned address is already
@@ -141,6 +149,12 @@ pub enum LirInstr {
     /// @KI-039: emitted like `UntagInt`, ignoring `release`, until native
     /// code boxes big Ints.
     UnboxInt { dst: LirVar, val: LirVar, release: bool },
+    /// A raw Float, the double's bits, as a uniform word: a fresh box
+    /// (proposal 0210).
+    BoxFloat { dst: LirVar, raw: LirVar },
+    /// The raw Float a boxed one holds. With `release`, the box is given
+    /// away here and let go after the read.
+    UnboxFloat { dst: LirVar, val: LirVar, release: bool },
 
     // ── Inline arithmetic (no C call overhead) ──────────────────────
     /// Integer addition on raw (untagged) i64 values.
@@ -165,6 +179,19 @@ pub enum LirInstr {
     IShr { dst: LirVar, a: LirVar, b: LirVar },
     /// Integer comparison on raw i64 values.  Result is 0 or 1.
     ICmp { dst: LirVar, op: CmpOp, a: LirVar, b: LirVar },
+
+    // ── Raw Float arithmetic (proposal 0210) ────────────────────────
+    // Each operand and result is a raw word holding a double's bits.
+    /// `+ - * /` on raw Floats.
+    FBin { dst: LirVar, op: LirFloatOp, a: LirVar, b: LirVar },
+    /// The negation of a raw Float: its sign flipped, so `-0.0` stays apart.
+    FNeg { dst: LirVar, a: LirVar },
+    /// An ordered comparison of raw Floats (`Ne` is unordered, true for a
+    /// NaN), as the VM's `f64` gives. Result is 0 or 1. The signed ops
+    /// stand for `<`, `<=`, `>` and `>=`.
+    FCmp { dst: LirVar, op: CmpOp, a: LirVar, b: LirVar },
+    /// A one-argument math primop on a raw Float: `FSqrt` to `FTruncate`.
+    FUnary { dst: LirVar, op: CorePrimOp, a: LirVar },
 
     // ── C runtime calls (CorePrimOp dispatch) ───────────────────────
     /// Call a C runtime function identified by `CorePrimOp`.
@@ -235,10 +262,10 @@ pub enum LirInstr {
         ctor_tag: i32,
         ctor_name: Option<String>,
         fields: Vec<LirVar>,
-        /// Per-field runtime representations (Proposal 0123 Phase 7g).
-        /// When populated, enables unboxed field storage in ADT payloads.
-        /// Empty means all fields are TaggedRep (legacy/unknown).
-        field_reps: Vec<crate::core::FluxRep>,
+        /// How many of the last fields are raw Float words, which the cell
+        /// stores as their bits and its header does not scan (proposal 0210
+        /// S2).
+        raw: u8,
     },
 
     // ── Variables ───────────────────────────────────────────────────
@@ -283,10 +310,11 @@ pub struct YieldCont {
     /// resume copies them again, because the rest of the frame releases
     /// them. A borrowed capture is only read, from the closure.
     pub moved: Vec<LirVar>,
-    /// The raw words among `captures`. The yield stores each as a box, and
-    /// the continuation unboxes it at its entry, since a closure holds
-    /// uniform words. The closure owns the box, so nothing counts the word.
-    pub boxed: Vec<LirVar>,
+    /// The raw words among `captures`, with their kinds. The yield stores
+    /// each as a box, and the continuation unboxes it at its entry, since a
+    /// closure holds uniform words. The closure owns the box, so nothing
+    /// counts the word.
+    pub boxed: Vec<(LirVar, crate::core::RawKind)>,
 }
 
 /// The terminator of a basic block — exactly one per block.
@@ -539,12 +567,18 @@ pub struct LirFunction {
     pub param_reps: Vec<crate::core::FluxRep>,
     /// Return type representation (from CoreDef::result_ty).
     pub result_rep: crate::core::FluxRep,
-    /// Variables that hold a raw Int although no instruction made them raw:
-    /// a raw parameter or a raw call result. The verifier takes these with
-    /// the words it sees made raw (`UntagInt`, the `I*` ops and the like)
-    /// when it checks that a raw word never reaches a slot that holds a
-    /// uniform one.
-    pub raw_ints: std::collections::HashSet<LirVar>,
+    /// Variables that hold a raw word, and its kind, although no instruction
+    /// made them raw: a raw parameter or a raw call result. The verifier takes
+    /// these with the words it sees made raw (`UntagInt`, the `I*` ops and
+    /// the like) when it checks that a raw word never reaches a slot that
+    /// holds a uniform one.
+    pub raw_words: std::collections::HashMap<LirVar, crate::core::RawKind>,
+    /// The raw word the function returns: a worker whose result is raw
+    /// (proposals 0209, 0210). Every other function returns a uniform word.
+    pub raw_result: Option<crate::core::RawKind>,
+    /// A raw Int worker (proposal 0209): internal, called only by known
+    /// calls of its own module, and never made into a closure.
+    pub is_worker: bool,
     /// Its name and place for a debugger, when lowering knew them.
     pub debug: Option<LirFnDebug>,
 }
@@ -562,6 +596,10 @@ pub struct LirProgram {
     /// Built-in constructors (Some=1, Left=2, Right=3, Cons=4) are implicit.
     /// User constructors start at 5 and are assigned sequentially.
     pub constructor_tags: HashMap<String, i32>,
+    /// How many trailing Float fields each constructor's cell stores raw
+    /// (proposal 0210 S2), keyed like `constructor_tags`. A constructor not
+    /// listed stores none.
+    pub constructor_raw: HashMap<String, u8>,
     /// The field names of each constructor this module declares: `None`
     /// for a positional field. A debugger shows a value's fields by them.
     pub constructor_fields: HashMap<String, Vec<Option<String>>>,
@@ -578,6 +616,15 @@ pub struct LirProgram {
     pub suspending_extern_symbols: std::collections::HashSet<String>,
     /// Monotonic allocator for synthetic nested-function IDs.
     next_synthetic_func_id: u32,
+    /// The raw positions of each function with a raw Int worker, by the
+    /// binder its known calls name (proposal 0209).
+    pub workers: crate::aether::workers::WorkerMap,
+    /// The function a known call of each of `workers` reaches. A consuming
+    /// clone is its own worker; any other worker has a synthetic id, beside
+    /// its def's tagged wrapper.
+    pub worker_ids: HashMap<crate::core::CoreBinderId, LirFuncId>,
+    /// The functions nothing in which can yield (Aether's `cannot_yield`).
+    pub cannot_yield: std::collections::HashSet<crate::core::CoreBinderId>,
 }
 
 /// True for direct imported symbols whose native execution can suspend through
@@ -869,9 +916,13 @@ impl LirProgram {
             string_pool: Vec::new(),
             func_index: HashMap::new(),
             constructor_tags: HashMap::new(),
+            constructor_raw: HashMap::new(),
             constructor_fields: HashMap::new(),
             suspending_extern_symbols: std::collections::HashSet::new(),
             next_synthetic_func_id: u32::MAX,
+            workers: HashMap::new(),
+            worker_ids: HashMap::new(),
+            cannot_yield: std::collections::HashSet::new(),
         }
     }
 

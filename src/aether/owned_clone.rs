@@ -392,7 +392,7 @@ fn aether_children(expr: &AetherExpr) -> Vec<&AetherExpr> {
 }
 
 /// E1, for the function: top-level, named, and not `main` or a dictionary.
-fn is_named_function(def: &CoreDef, interner: &Interner) -> bool {
+pub(super) fn is_named_function(def: &CoreDef, interner: &Interner) -> bool {
     matches!(def.expr, CoreExpr::Lam { .. })
         && !def.is_anonymous
         && !def.is_dict_def
@@ -496,7 +496,7 @@ fn gives_to_a_candidate(
 /// E4: functions with no effect, lambda or local recursion, that call only primops
 /// and each other. A clone then never meets a continuation. A call this can't name,
 /// through a parameter, a dictionary or another module, could do anything.
-fn effect_free_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
+pub(super) fn effect_free_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
     let mut constructors = HashSet::new();
     collect_constructors(&core.top_level_items, &mut constructors);
 
@@ -564,7 +564,7 @@ fn size(expr: &CoreExpr) -> usize {
     1 + children(expr).into_iter().map(size).sum::<usize>()
 }
 
-fn children(expr: &CoreExpr) -> Vec<&CoreExpr> {
+pub(super) fn children(expr: &CoreExpr) -> Vec<&CoreExpr> {
     match expr {
         CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
         CoreExpr::Lam { body, .. } => vec![body],

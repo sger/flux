@@ -1,0 +1,110 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: KI-261. A change to an array writes in place when nothing else refers
+//      to it. Every array here that is still read after a change has to keep
+//      its old elements, whoever else holds it: a local, an argument, a
+//      closure, another array, a continuation resumed twice, or a task.
+// parity-expected-stdout-begin
+// ([|[1], [2]|], [|[9], [2]|], [|[1], [2], [8]|], [|[1], [2], [1], [2], [8]|])
+// [|1, 2, 1, 2|]
+// [|[0], [2], [1]|]
+// ([|5, 4, 3, 2, 1|], [|5, 4, 3, 2, 1, 100|], [|5, 4, 3, 2, 1, 200|])
+// (6, [|50, 2, 3|], 6)
+// 12
+// 1326
+// [|1, 2, 3, 4, 5|]
+// ([|[|1, 2|], [|3|]|], [|[|7, 2|], [|3|]|])
+// 3036
+// [|6, 5, 4, 3, 2, 1|]
+// 1000
+// parity-expected-stdout-end
+import Flow.Array as Array
+import Flow.Task exposing (..)
+
+effect Flip {
+    flip : () -> Bool
+}
+
+// The old array is read after each change.
+fn aliased(xs: Array<List<Int>>) with IO {
+    let set = Array.update(xs, 0, [9])
+    let pushed = Array.push(xs, [8])
+    let joined = Array.concat(xs, pushed)
+    print((xs, set, pushed, joined))
+}
+
+// Both sides are one array.
+fn doubled(xs: Array<Int>) -> Array<Int> {
+    Array.concat(xs, xs)
+}
+
+// The array's own element goes back into it.
+fn rotate(xs: Array<List<Int>>) -> Array<List<Int>> {
+    match xs[0] {
+        Some(first) -> Array.push(Array.update(xs, 0, [0]), first),
+        None -> xs
+    }
+}
+
+fn grow(n: Int, xs: Array<Int>) -> Array<Int> {
+    if n == 0 { xs } else { grow(n - 1, Array.push(xs, n)) }
+}
+
+// Two arrays grown from one that has spare capacity.
+fn forked(xs: Array<Int>) -> (Array<Int>, Array<Int>, Array<Int>) {
+    let left = Array.push(xs, 100)
+    let right = Array.push(xs, 200)
+    (xs, left, right)
+}
+
+fn captured(xs: Array<Int>) -> (Int, Array<Int>, Int) {
+    let total = \() -> Array.sum(xs)
+    let before = total()
+    let ys = Array.update(xs, 0, 50)
+    (before, ys, total())
+}
+
+// Read in one branch, changed in the other, and read after neither.
+fn branch(xs: Array<Int>, n: Int) -> Int {
+    let size = Array.length(xs)
+    let ys = if n > 0 { Array.update(xs, 0, n) } else { [|size|] }
+    Array.sum(ys)
+}
+
+// The continuation holds `xs`, and runs twice.
+fn choose(xs: Array<Int>) -> Int with Flip {
+    let ys = if perform Flip.flip() { Array.update(xs, 0, 10) } else { Array.push(xs, 20) }
+    Array.sum(ys)
+}
+
+fn swap_all(i: Int, j: Int, xs: Array<Int>) -> Array<Int> {
+    if i >= j { xs } else { swap_all(i + 1, j - 1, Array.swap(xs, i, j)) }
+}
+
+fn nested(xss: Array<Array<Int>>) -> (Array<Array<Int>>, Array<Array<Int>>) {
+    match xss[0] {
+        Some(row) -> (xss, Array.update(xss, 0, Array.update(row, 0, 7))),
+        None -> (xss, xss)
+    }
+}
+
+fn main() with IO {
+    aliased([|[1], [2]|])
+    print(doubled([|1, 2|]))
+    print(rotate([|[1], [2]|]))
+    print(forked(grow(5, [||])))
+    print(captured([|1, 2, 3|]))
+    print(branch([|1, 2, 3|], 5) + branch([|1, 2|], 0))
+    let chosen = choose(grow(3, [||])) handle Flip {
+        flip(resume) -> resume(true) * 100 + resume(false)
+    }
+    print(chosen)
+    print(swap_all(0, 4, grow(5, [||])))
+    print(nested([|[|1, 2|], [|3|]|]))
+    let shared = grow(6, [||])
+    let a = spawn(\() -> Array.sum(Array.update(shared, 0, 1000)))
+    let b = spawn(\() -> Array.sum(Array.push(shared, 2000)))
+    print(blocking_join(a) + blocking_join(b))
+    print(shared)
+    print(Array.length(grow(1000, [||])))
+}

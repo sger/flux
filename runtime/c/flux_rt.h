@@ -42,6 +42,11 @@ extern "C" {
 #define FLUX_EMPTY_LIST        ((int64_t)6)
 #define FLUX_UNINIT            ((int64_t)8)
 #define FLUX_YIELD_SENTINEL    ((int64_t)10)
+/* @KI-258: what a final yield unwinds with in place of the sentinel, so a
+ * frame tells it apart from the value it compares with no call: no value is
+ * 26, as none is 10 (an odd tagged Int, a constant below, or an 8-byte
+ * aligned pointer of FLUX_MIN_PTR or more). */
+#define FLUX_YIELD_FINAL       ((int64_t)26)
 #define FLUX_MIN_PTR           ((uint64_t)12)
 
 /* ── Inline pointer-tag helpers ────────────────────────────────────── */
@@ -88,6 +93,9 @@ static inline uint8_t flux_obj_tag(void *ptr) {
 }
 
 void *flux_gc_alloc_header(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
+/* As flux_gc_alloc_header, but the payload isn't zeroed: the caller writes
+ * every word (rc.c). */
+void *flux_gc_alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag);
 
 /* ── Ints ───────────────────────────────────────────────────────────── */
 
@@ -175,7 +183,8 @@ static inline int64_t flux_make_empty_list(void) { return FLUX_EMPTY_LIST; }
 
 /* Float boxing — floats are heap-allocated { FluxHeader, double }. */
 static inline int64_t flux_box_float(double f) {
-    void *mem = flux_gc_alloc_header(sizeof(double), 0, FLUX_OBJ_FLOAT);
+    /* @KI-254: every word is written below. */
+    void *mem = flux_gc_alloc_filled(sizeof(double), 0, FLUX_OBJ_FLOAT);
     memcpy(mem, &f, sizeof(double));
     return flux_tag_ptr(mem);
 }
@@ -183,6 +192,31 @@ static inline int64_t flux_box_float(double f) {
 static inline double flux_unbox_float(int64_t val) {
     double f;
     memcpy(&f, flux_untag_ptr(val), sizeof(double));
+    return f;
+}
+
+/* An ADT's payload starts with { i32 tag, u16 count, u16 raw } and holds
+ * `count` fields. The last `raw` of them are a Float's f64 bits, not values
+ * (proposal 0210 S2), so the header scans only the first `count - raw`. */
+static inline int32_t flux_adt_count(const void *payload) {
+    return (int32_t)(((const uint32_t *)payload)[1] & 0xFFFFu);
+}
+
+static inline int32_t flux_adt_raw(const void *payload) {
+    return (int32_t)(((const uint32_t *)payload)[1] >> 16);
+}
+
+static inline void flux_adt_set_counts(void *payload, int32_t count, int32_t raw) {
+    ((uint32_t *)payload)[1] = ((uint32_t)count & 0xFFFFu) | ((uint32_t)raw << 16);
+}
+
+static inline int flux_adt_field_is_raw(const void *payload, int32_t i) {
+    return i >= flux_adt_count(payload) - flux_adt_raw(payload);
+}
+
+static inline double flux_raw_float(int64_t bits) {
+    double f;
+    memcpy(&f, &bits, sizeof(double));
     return f;
 }
 
@@ -798,6 +832,7 @@ int64_t flux_string_slice(int64_t s, int64_t start, int64_t end);
 int64_t flux_string_length(int64_t s);
 int64_t flux_int_to_string(int64_t n);
 int64_t flux_float_to_string(int64_t f);
+int64_t flux_double_to_string(double d);
 int64_t flux_string_to_int(int64_t s);
 int     flux_string_eq(int64_t a, int64_t b);
 
@@ -810,7 +845,9 @@ uint32_t    flux_string_len(int64_t s);
 int64_t flux_array_new(int64_t *elements, int32_t len);
 int64_t flux_array_len(int64_t arr);
 int64_t flux_array_get(int64_t arr, int64_t index);   /* -> Option<a>, for Flux */
+int64_t flux_array_get_or(int64_t arr, int64_t index, int64_t otherwise);
 int64_t flux_array_at(int64_t arr, int64_t index);    /* -> raw element, internal */
+/* These three take `arr` (`a`), and `set` and `push` take `value` (KI-261). */
 int64_t flux_array_set(int64_t arr, int64_t index, int64_t value);
 int64_t flux_array_push(int64_t arr, int64_t value);
 int64_t flux_array_concat(int64_t a, int64_t b);
@@ -1024,6 +1061,7 @@ int32_t flux_is_yielding(void);
 void   *flux_effect_context_capture(void);
 void    flux_effect_context_restore(void *snapshot);
 void    flux_effect_context_reset(void);
+void    flux_effects_init(void);
 void    flux_effect_context_release(void *snapshot);
 
 /* Proposal 0162 Phase 3 (partial): short-circuit detection for non-TR

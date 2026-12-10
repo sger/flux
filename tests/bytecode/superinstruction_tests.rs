@@ -143,12 +143,8 @@ fn get_local_get_local_fuses_consecutive_getlocals() {
     // already have dedicated OpGetLocal0/OpGetLocal1 single-byte opcodes).
     let asm = all_functions_asm(
         r#"
-        fn f(a, b, c) {
-            let x = a + b
-            let y = b + c
-            x * y
-        }
-        f(1, 2, 3)
+        fn f(a: Int, b: Int, c: Int, d: Int) -> (Int, Int) { (c, d) }
+        f(1, 2, 3, 4)
     "#,
     );
     assert!(asm.contains("OpGetLocalGetLocal"), "expected OpGetLocalGetLocal:\n{asm}");
@@ -163,8 +159,8 @@ fn set_local_pop_fuses_setlocal_and_pop() {
     let asm = all_functions_asm(
         r#"
         fn f(x) {
-            let a = x + 1
-            a
+            let a = len([x])
+            a * a
         }
         f(1)
     "#,
@@ -246,7 +242,7 @@ fn get_local_call1_fuses_getlocal_and_call1() {
     // immediately called with one argument.
     let asm = all_functions_asm(
         r#"
-        fn apply(f, x) { f(x) }
+        fn apply(f, x) { f(x) + 1 }
         apply(fn(n) { n + 1 }, 5)
     "#,
     );

@@ -118,15 +118,24 @@ fn entry_bytecode_bytes(bytecode: &Bytecode, entry: &str) -> usize {
     bytecode.instructions.len() + own.sum::<usize>()
 }
 
-/// Adds the counts of the run itself, unless the program started worker VMs:
-/// which VM runs which task depends on scheduling, so their counts would not
-/// repeat.
-fn add_run_metrics(metrics: &mut Metrics, vm: &VM, vms_before: usize, allocs_before: Option<u64>) {
-    if VM::vms_created() - vms_before > 1 {
+/// The process-wide counters a run's own counts are judged by, read before
+/// it starts.
+struct RunStart {
+    vms: usize,
+    clock_reads: usize,
+    allocs: Option<u64>,
+}
+
+/// Adds the counts of the run itself, unless the program started worker VMs
+/// or read the clock: which VM runs which task depends on scheduling, and
+/// whether a deadline has passed on the machine's load, so their counts
+/// would not repeat.
+fn add_run_metrics(metrics: &mut Metrics, vm: &VM, start: &RunStart) {
+    if VM::vms_created() - start.vms > 1 || VM::clock_reads() != start.clock_reads {
         return;
     }
     metrics.insert("vm_instructions", vm.instructions_executed());
-    if let (Some(before), Some(after)) = (allocs_before, flux::alloc_count::allocations()) {
+    if let (Some(before), Some(after)) = (start.allocs, flux::alloc_count::allocations()) {
         metrics.insert("vm_allocs", after - before);
     }
 }
@@ -298,6 +307,7 @@ pub(crate) fn run_vm(mut request: VmRunRequest<'_>) {
 
     eprintln!("{}", vm_run_banner());
     let vms_before = VM::vms_created();
+    let clock_reads_before = VM::clock_reads();
     let mut vm = VM::new(bytecode);
     vm.set_trace(request.runtime.trace);
     if request.runtime.profiling {
@@ -317,7 +327,12 @@ pub(crate) fn run_vm(mut request: VmRunRequest<'_>) {
         // A program that fails keeps the counts it has, with the run's own
         // only when it finished.
         if result.is_ok() {
-            add_run_metrics(metrics, &vm, vms_before, allocs_before);
+            let start = RunStart {
+                vms: vms_before,
+                clock_reads: clock_reads_before,
+                allocs: allocs_before,
+            };
+            add_run_metrics(metrics, &vm, &start);
         }
         write_metrics(metrics, path);
     }

@@ -1021,7 +1021,7 @@ int64_t flux_async_make_adt0(int32_t ctor_tag) {
     void *mem = flux_gc_alloc_header(8, 0, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = ctor_tag;
-    hdr[1] = 0;
+    flux_adt_set_counts(mem, 0, 0);
     return flux_tag_ptr(mem);
 }
 
@@ -1029,7 +1029,7 @@ int64_t flux_async_make_adt1(int32_t ctor_tag, int64_t value) {
     void *mem = flux_gc_alloc_header(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = ctor_tag;
-    hdr[1] = 1;
+    flux_adt_set_counts(mem, 1, 0);
     int64_t *fields = (int64_t *)((char *)mem + 8);
     fields[0] = value;
     return flux_tag_ptr(mem);
@@ -1099,7 +1099,7 @@ int64_t flux_fiber_first_of(int64_t children) {
             abort();
         }
         int32_t ctor_tag = *(int32_t *)ptr;
-        int32_t field_count = *((int32_t *)ptr + 1);
+        int32_t field_count = flux_adt_count(ptr);
         if (ctor_tag != 4 || field_count != 2) {
             fprintf(stderr, "flux_fiber_first_of: expected List of closures\n");
             free(closures);
@@ -1149,7 +1149,7 @@ int64_t flux_fiber_new_scope(int32_t scope_ctor_tag) {
     void *mem = flux_gc_alloc_header(8 + 8, 1, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = scope_ctor_tag;
-    hdr[1] = 1; /* field_count */
+    flux_adt_set_counts(mem, 1, 0);
     int64_t *fields = (int64_t *)((char *)mem + 8);
     fields[0] = flux_tag_int(id);
     return flux_tag_ptr(mem);
