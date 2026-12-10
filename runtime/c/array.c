@@ -4,8 +4,10 @@
  * FluxArray layout (heap-allocated via flux_gc_alloc):
  *   struct { uint32_t len; uint32_t capacity; int64_t elements[]; }
  *
- * Arrays are persistent (immutable from the Flux perspective).
- * Mutation operations return new arrays (copy-on-write).
+ * Arrays are persistent (immutable from the Flux perspective). An operation
+ * that changes one writes into it when it holds the only reference, and into
+ * a copy otherwise (KI-261). Slots from `len` up to `capacity` hold nothing:
+ * everything that walks an array, rc.c included, stops at `len`.
  * All values are pointer-tagged i64.
  */
 
@@ -118,58 +120,89 @@ int64_t flux_array_get(int64_t arr_val, int64_t index_val) {
     return flux_wrap_some(arr->elements[idx]);
 }
 
-/* The array operations below are lent their arguments: the new array counts
- * each element it shares with them and the value it stores, and an argument
- * returned unchanged is counted once more for the caller. */
+/* @KI-261: `set`, `push` and `concat` take the array they change, and `set`
+ * and `push` the value they store (`CorePrimOp::takes_arg`). An array with
+ * any other reference, or one a thread shares, is copied: the copy counts
+ * each element it shares with the old array, which gives up one reference. */
+
+/* A full array grows to twice its length, so a loop that appends to it
+ * copies each element a constant number of times. */
+static uint32_t grown_capacity(uint32_t len, uint32_t needed) {
+    const uint32_t max = (uint32_t)((UINT32_MAX - sizeof(FluxArray)) / sizeof(int64_t));
+    uint32_t doubled = len > max / 2 ? max : len * 2;
+    if (doubled < 4) doubled = 4;
+    return doubled > needed ? doubled : needed;
+}
+
+/* Moves the elements of `arr`, which has no other reference, into a block
+ * with room for `needed`, and frees the old block. */
+static FluxArray *grow_unique(FluxArray *arr, uint32_t needed) {
+    FluxArray *grown = alloc_array(grown_capacity(arr->len, needed));
+    grown->len = arr->len;
+    memcpy(grown->elements, arr->elements, arr->len * sizeof(int64_t));
+    flux_free_shell(array_tag(arr));
+    return grown;
+}
+
+/* A copy of `arr` with room for `capacity` elements. Gives up the reference
+ * to `arr`. */
+static FluxArray *copy_shared(FluxArray *arr, uint32_t capacity) {
+    FluxArray *copy = alloc_array(capacity);
+    copy->len = arr->len;
+    memcpy(copy->elements, arr->elements, arr->len * sizeof(int64_t));
+    flux_dup_range(copy->elements, copy->len);
+    flux_drop(array_tag(arr));
+    return copy;
+}
 
 int64_t flux_array_set(int64_t arr_val, int64_t index_val, int64_t value) {
     FluxArray *arr = array_ptr(arr_val);
-    if (!arr) {
-        flux_dup(arr_val);
-        return arr_val;
-    }
     int64_t idx = flux_untag_int(index_val);
-    if (idx < 0 || (uint32_t)idx >= arr->len) {
-        flux_dup(arr_val);
+    if (!arr || idx < 0 || idx >= (int64_t)arr->len) {
+        flux_drop(value);
         return arr_val;
     }
-    /* Copy-on-write: create new array with modified element. */
-    FluxArray *new_arr = alloc_array(arr->len);
-    new_arr->len = arr->len;
-    memcpy(new_arr->elements, arr->elements, arr->len * sizeof(int64_t));
-    new_arr->elements[idx] = value;
-    flux_dup_range(new_arr->elements, new_arr->len);
-    return array_tag(new_arr);
+    if (!flux_rc_is_unique(arr_val)) arr = copy_shared(arr, arr->len);
+    int64_t old = arr->elements[idx];
+    arr->elements[idx] = value;
+    flux_drop(old);
+    return array_tag(arr);
 }
 
 int64_t flux_array_push(int64_t arr_val, int64_t value) {
     FluxArray *arr = array_ptr(arr_val);
-    uint32_t old_len = arr ? arr->len : 0;
-    FluxArray *new_arr = alloc_array(old_len + 1);
-    new_arr->len = old_len + 1;
-    if (arr && old_len > 0) {
-        memcpy(new_arr->elements, arr->elements, old_len * sizeof(int64_t));
+    if (!arr) {
+        flux_drop(arr_val);
+        arr = alloc_array(grown_capacity(0, 1));
+    } else if (!flux_rc_is_unique(arr_val)) {
+        arr = copy_shared(arr, grown_capacity(arr->len, arr->len + 1));
+    } else if (arr->len == arr->capacity) {
+        arr = grow_unique(arr, arr->len + 1);
     }
-    new_arr->elements[old_len] = value;
-    flux_dup_range(new_arr->elements, new_arr->len);
-    return array_tag(new_arr);
+    arr->elements[arr->len++] = value;
+    return array_tag(arr);
 }
 
+/* `b_val` is lent: `concat(a, a)` passes one array twice, and then the
+ * reference the caller keeps for the right side makes the left side shared. */
 int64_t flux_array_concat(int64_t a_val, int64_t b_val) {
     FluxArray *a = array_ptr(a_val);
     FluxArray *b = array_ptr(b_val);
-    uint32_t a_len = a ? a->len : 0;
     uint32_t b_len = b ? b->len : 0;
-    FluxArray *new_arr = alloc_array(a_len + b_len);
-    new_arr->len = a_len + b_len;
-    if (a && a_len > 0) {
-        memcpy(new_arr->elements, a->elements, a_len * sizeof(int64_t));
+    if (!a) {
+        flux_drop(a_val);
+        a = alloc_array(b_len);
+    } else if (!flux_rc_is_unique(a_val)) {
+        a = copy_shared(a, a->len + b_len);
+    } else if (a->capacity - a->len < b_len) {
+        a = grow_unique(a, a->len + b_len);
     }
-    if (b && b_len > 0) {
-        memcpy(new_arr->elements + a_len, b->elements, b_len * sizeof(int64_t));
+    if (b_len > 0) {
+        memcpy(a->elements + a->len, b->elements, b_len * sizeof(int64_t));
+        flux_dup_range(a->elements + a->len, b_len);
+        a->len += b_len;
     }
-    flux_dup_range(new_arr->elements, new_arr->len);
-    return array_tag(new_arr);
+    return array_tag(a);
 }
 
 int64_t flux_array_slice(int64_t arr_val, int64_t start_val, int64_t end_val) {

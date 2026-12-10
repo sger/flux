@@ -2111,13 +2111,6 @@ impl CorePrimOp {
         }
     }
 
-    /// Whether this primop borrows its arguments when called by name, apart
-    /// from the ones it keeps ([`Self::takes_arg`]). `ArrayPush` and
-    /// `ArrayConcat` are recorded as consuming every argument.
-    pub fn borrows_args(self) -> bool {
-        !matches!(self, Self::ArrayPush | Self::ArrayConcat)
-    }
-
     /// Whether the primop keeps argument `index`: the collection
     /// constructors store their elements, and the move primops hand the
     /// value they send to the channel, task or event (`transfer_value`,
@@ -2133,6 +2126,12 @@ impl CorePrimOp {
             Self::UnboxIntMove | Self::UnboxFloatMove => index == 0,
             // The handler's state takes the new value.
             Self::InPlaceSetState => index == 0,
+            // @KI-261: the runtime writes into an array it holds the only
+            // reference to, which one lent to it never is, and stores the
+            // value. `concat` copies its right side's elements.
+            Self::ArraySet => index == 0 || index == 2,
+            Self::ArrayPush => true,
+            Self::ArrayConcat => index == 0,
             Self::TaskSpawnScopedMove
             | Self::ChanSendMove
             | Self::ChanTrySendMove
@@ -2233,9 +2232,7 @@ impl CorePrimOp {
         // Try arities 0..=3 (covers all primops).
         for arity in 0..=3 {
             if let Some(op) = Self::from_name(name, arity) {
-                return Some(
-                    (0..arity).map(|index| op.borrows_args() && !op.takes_arg(index)).collect(),
-                );
+                return Some((0..arity).map(|index| !op.takes_arg(index)).collect());
             }
         }
         None
