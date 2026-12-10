@@ -68,6 +68,61 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
+
+**Severity:** Low (native speed; the output is right) · **Area:** how native objects are compiled and linked (`src/llvm/pipeline.rs`), and the runtime's hot paths (`runtime/c/rc.c`, `effects.c`) · **Verified:** 2026-12-10, at 46de5182 with `-O` on an Apple M5 Pro (macOS arm64 only), by disassembly and timing · **From:** Perf Gaps task T18
+
+The C runtime is compiled to machine code on its own, and so is every module,
+so each runtime call stays a call:
+
+```sh
+cargo run --release --features llvm -- benchmarks/flux/rec_fib.flx --native -O --emit-binary -o /tmp/rec_fib
+otool -tvV /tmp/rec_fib
+```
+
+`flux_rec_fib_fib` there holds 16 calls into the runtime, among them four to
+`flux_drop`, two to `flux_dup` and two to `flux_yield_prompt`.
+
+Link-time optimization (LTO) shows what inlining would gain. It was tried
+through a `$CC` wrapper, with no change to Flux, on the 31 benchmarks at their
+full sizes, against the build as it is (geomeans):
+
+| | Time | Instructions |
+|---|---|---|
+| full LTO | 0.931× | 0.938× |
+| ThinLTO | 0.944× | 0.948× |
+
+Programs that install a handler at every call gain the most: rec_fib takes
+0.81× the time. On countdown, rec_fib and nbody, leaving the `Flow.*` modules
+out of LTO gives the same gain, so it comes from the runtime.
+
+LTO can't be turned on as it is:
+
+- **Error locations.** 10 of the 270 native fixtures in `tests/parity` report a
+  runtime error at the wrong line, `map_tuple_key_refused.flx` at 3:1 for 11:11.
+  The line tables are in the linker's temporary object, which is gone by then.
+  Keeping it with `-object_path_lto` corrects the stack trace, but the error
+  itself then says `0:1`.
+- **Linking.** Full LTO fails to link 21 of those fixtures, and binarytrees and
+  deriv, because a runtime function is "referenced but missing in compiled
+  objects". ThinLTO links them all.
+- **binarytrees** runs 5% more instructions with either kind. The cause isn't
+  traced.
+- **The CPU attribute.** Flux's IR functions have no `target-cpu`, and clang
+  gives the runtime's `apple-m1`, so LLVM refuses to inline one into the other
+  until the emitter sets it.
+- **`owner_heap`** (`runtime/c/rc.c`) reads `flux_heap_owner` in assembly
+  without declaring the read. With the whole program in view, LLVM could drop or
+  move the writes to it. This comes from reading the code; no failure was seen.
+
+Two fixes to try: an opt-in ThinLTO build, once the first and the last two
+points are settled, or no LTO and only the hottest paths emitted inline, as
+`flux_drop_inline` and `flux_dup_inline` already are. Either one is in a
+soundness area.
+
+`-mcpu` isn't part of this. Apple's `cc` already targets `apple-m1`, and
+`-mcpu=native` changed no Flux or runtime function in the 31 programs.
+
 ### KI-282 — Natively, a lambda given to `map` leaks one closure per call when the program imports `Flow.List`
 
 **Severity:** Medium (a leak that grows with the number of calls; the output is right) · **Area:** native reference counting for a prelude name that is also imported; the cause isn't traced · **Verified:** 2026-12-10, at 3c83af3c, with `parity-check --ways vm,llvm_heap` · **From:** [KI-250](#ki-250)'s examples
