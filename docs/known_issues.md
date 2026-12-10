@@ -234,61 +234,6 @@ The fix to try: move the under- and over-application paths into a separate
 fix did for `flux_drop`. It changes emitted IR, and
 `tests/snapshots/llvm/adt_list_tuple_module.snap` holds the function.
 
-### KI-261 — `Array.update`, `push` and `concat` copy the whole array even when it is unique, on both backends, and `Array.get` allocates a `Some`
-
-**Severity:** Medium (a loop that changes or builds an array is quadratic; rewriting it as a list is the workaround) · **Area:** the array primops natively (`runtime/c/array.c`, the borrow modes in `CorePrimOp::takes_arg`, `src/core/mod.rs`) and on the VM (`src/vm/core_dispatch.rs`, the intrinsic wrapper in `src/compiler/statement.rs`, local loads in `src/compiler/`) · **Verified:** 2026-12-09, at acf8c694, with `--debug-heap` natively and `--metrics` on the VM · **From:** Perf Gaps task T15
-
-An array is persistent, and every change builds a new one, even when the
-old one has no other reference and dies at the call:
-
-```flux
-import Flow.Array as Array
-
-fn turns(n, xs) {
-    if n == 0 { xs } else { turns(n - 1, Array.update(xs, n % 100, n)) }
-}
-
-fn main() with IO {
-    print(Array.sum(turns(1000, Array.range(0, 100))))   // 5050
-}
-```
-
-Natively, on the debug heap, per 1,000 turns:
-
-| Loop | Allocations | Bytes, 1,000 turns | Bytes, 2,000 turns |
-|---|---:|---:|---:|
-| `Array.update` of a 100-element array | 1,000 | 0.86 MB | 1.68 MB |
-| `Array.push` onto the result | 1,000 | 4.0 MB | 16.0 MB |
-| `Array.concat(xs, [\|n\|])` | 2,000 | 4.0 MB | 16.1 MB |
-| `unwrap_or(Array.get(xs, i), 0)` | 1,000 | | |
-
-- **Natively** the array primops borrow their array (`array.c`: "lent
-  their arguments"), so the runtime can't tell a dying array from a live
-  one. Each call allocates `len` slots exactly, copies, and dups every
-  element; `push` has no spare capacity. `CorePrimOp::borrows_args` calls
-  `push`'s and `concat`'s arguments consumed for a call by name, which
-  `array.c` doesn't do.
-- **On the VM** `Value::Array` is an `Rc<Vec>`, and `ArrayPush` already
-  uses `Rc::make_mut`, which writes in place when the count is 1. It never
-  is: `ArraySet` and `ArrayConcat` clone the `Rc` out of their arguments
-  first, the intrinsic wrapper (`intrinsic fn update … = primop ArraySet`)
-  loads its parameter with a copy, and the caller's local keeps its copy
-  unless it is read exactly once in the whole function.
-- **`Array.get`** returns `Option<a>`, so every hit allocates a `Some`,
-  natively (`flux_wrap_some`) and on the VM, which the caller unwraps at
-  once.
-
-So `Array.map`, `filter`, `zip`, `enumerate`, `tabulate` and `range`, which
-push in a loop, are quadratic, as are `swap` and `update_many`. qsort's port
-builds new arrays, and so isn't comparable with the in-place ports (Perf
-Gaps T3).
-
-The fix to try: the primops take their array (`takes_arg`), and the runtime
-writes in place when the count is exactly 1, growing a `push` by doubling;
-on the VM the primops take the `Rc`, the wrapper moves its parameter, and a
-local moves at its last use; and an `Array.get_or` returns the element or a
-default.
-
 ### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
 
 **Severity:** Low (a clause that could run in place goes through the prompt; rewriting it is a workaround when the other effect never resumes) · **Area:** the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
@@ -4255,6 +4200,105 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-261 — `Array.update`, `push` and `concat` copy the whole array even when it is unique, on both backends, and `Array.get` allocates a `Some` — FIXED 2026-12-10
+
+**Severity:** Medium (a loop that changes or builds an array is quadratic; rewriting it as a list is the workaround) · **Area:** the array primops natively (`runtime/c/array.c`, the borrow modes in `CorePrimOp::takes_arg`, `src/core/mod.rs`) and on the VM (`src/vm/core_dispatch.rs`, the intrinsic wrapper in `src/compiler/statement.rs`, local loads in `src/compiler/`) · **Verified:** 2026-12-09, at acf8c694, with `--debug-heap` natively and `--metrics` on the VM · **From:** Perf Gaps task T15
+
+An array is persistent, and every change builds a new one, even when the
+old one has no other reference and dies at the call:
+
+```flux
+import Flow.Array as Array
+
+fn turns(n, xs) {
+    if n == 0 { xs } else { turns(n - 1, Array.update(xs, n % 100, n)) }
+}
+
+fn main() with IO {
+    print(Array.sum(turns(1000, Array.range(0, 100))))   // 5050
+}
+```
+
+Natively, on the debug heap, per 1,000 turns:
+
+| Loop | Allocations | Bytes, 1,000 turns | Bytes, 2,000 turns |
+|---|---:|---:|---:|
+| `Array.update` of a 100-element array | 1,000 | 0.86 MB | 1.68 MB |
+| `Array.push` onto the result | 1,000 | 4.0 MB | 16.0 MB |
+| `Array.concat(xs, [\|n\|])` | 2,000 | 4.0 MB | 16.1 MB |
+| `unwrap_or(Array.get(xs, i), 0)` | 1,000 | | |
+
+- **Natively** the array primops borrow their array (`array.c`: "lent
+  their arguments"), so the runtime can't tell a dying array from a live
+  one. Each call allocates `len` slots exactly, copies, and dups every
+  element; `push` has no spare capacity. `CorePrimOp::borrows_args` calls
+  `push`'s and `concat`'s arguments consumed for a call by name, which
+  `array.c` doesn't do.
+- **On the VM** `Value::Array` is an `Rc<Vec>`, and `ArrayPush` already
+  uses `Rc::make_mut`, which writes in place when the count is 1. It never
+  is: `ArraySet` and `ArrayConcat` clone the `Rc` out of their arguments
+  first, the intrinsic wrapper (`intrinsic fn update … = primop ArraySet`)
+  loads its parameter with a copy, and the caller's local keeps its copy
+  unless it is read exactly once in the whole function.
+- **`Array.get`** returns `Option<a>`, so every hit allocates a `Some`,
+  natively (`flux_wrap_some`) and on the VM, which the caller unwraps at
+  once.
+
+So `Array.map`, `filter`, `zip`, `enumerate`, `tabulate` and `range`, which
+push in a loop, are quadratic, as are `swap` and `update_many`. qsort's port
+builds new arrays, and so isn't comparable with the in-place ports (Perf
+Gaps T3).
+
+The fix to try: the primops take their array (`takes_arg`), and the runtime
+writes in place when the count is exactly 1, growing a `push` by doubling;
+on the VM the primops take the `Rc`, the wrapper moves its parameter, and a
+local moves at its last use; and an `Array.get_or` returns the element or a
+default.
+
+**Fixed 2026-12-10.** An array change takes its array, and changes it in
+place when nothing else refers to it.
+- **Natively**, `CorePrimOp::takes_arg` gives `update`, `push` and `concat`
+  their array, and `update` and `push` their element; `concat`'s right side
+  stays borrowed. Aether hands over an array at its last use and dups one
+  that is still read. `array.c` writes in place when `flux_rc_is_unique`
+  says so, which a sticky, static or thread-shared count never does, and
+  copies otherwise. A `push` or `concat` onto a full unique array moves its
+  elements into a block of twice the size.
+- **On the VM**, the primops take the `Rc` out of their arguments, and the
+  wrapper of the three array changes moves its parameters. A local handed
+  on for the last time is moved out of its slot: `src/compiler/last_use.rs`
+  finds those reads on the AST path, and `cfg_last_use.rs` on the CFG path.
+  Scalars are left alone, and so is everything under `-g`, where a moved
+  local would vanish from the debugger. Programs execute 0.05% more
+  instructions in all, because `OpGetLocalGetLocal` no longer fuses a moved
+  argument with its neighbour; their times don't change.
+- **`Array.get_or(arr, i, default)`** returns the element or the default,
+  with no `Some`. `Array.get` is unchanged.
+
+Per 1,000 more turns the debug heap now counts 0 allocations for `update`,
+1 for `push`, 1,001 for `concat` (the one-element literals) and 0 for
+`get_or` (`a_unique_array_is_changed_in_place_ki261`,
+`get_or_allocates_nothing_ki261`). `tests/parity/collection_array_in_place_ki261.flx`
+checks on every way that an array still in use keeps its elements, and
+`tests/ast_passes/last_use_tests.rs` the VM's moves. `benchmarks/flux/qsort.flx`
+now sorts in place: at 96 it takes 31.3 ms where it took 192 ms, and OCaml
+takes 22.8 ms.
+
+In the standard library's 40 interfaces four functions change their modes,
+each from all borrowed: `Array.update` to `[Owned, Borrowed, Owned]`,
+`Array.push` to `[Owned, Owned]`, and `Array.concat` and the array's
+`Semigroup` instance to `[Owned, Borrowed]`.
+
+Two costs remain:
+- A pair that is destructured stays alive until its last field is read, and
+  holds a second reference to the others. `let (ys, mid) = partition(…)`
+  with `mid` read after `ys` is passed on copies `ys` at its next change;
+  qsort hands both fields to a helper to avoid it.
+- On the VM, a function whose parameter or result is declared or inferred
+  as `Array<Int>` has every element checked at each call and return
+  (`RuntimeType::matches_value`), so a loop over such an array is still
+  quadratic there, though nothing is copied.
 
 ### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again — FIXED 2026-12-09
 
