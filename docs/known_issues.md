@@ -68,6 +68,38 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-273 — A function that calls one with a class constraint compiles with a name bound twice, an assignment or a missing argument
+
+**Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8db52a30, on both backends · **From:** fixing [KI-271](#ki-271)
+
+```flux
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+fn two(a: Int, b: Int) -> Int { a + b }
+
+fn g(a: Int) -> Bool { same(a, two(1)) }
+
+fn main() with IO { print(g(1)) }
+```
+
+`g` should be rejected with E056, as it is when `same` takes two `Int`s.
+
+| In `g` | Without the constraint | VM | Native |
+|---|---|---|---|
+| `two(1)`, an argument short | E056 | E1000 when it runs | prints a result |
+| `[\|1\|]["x"]` | E300 | E1009 when it runs | prints a result |
+| `-"x"` | E300 | E1009 when it runs | E1009 when it runs |
+| `let b = 1; let b = 2;`, or a `let` named like a parameter | E001 | runs | runs |
+| `let b = 1; b = 2;` | E002 | runs | runs |
+
+Such a function needs the CFG path, which passes dictionaries from the
+evidence; the AST compiler can't. So what the checks before the CFG path find
+is ignored, and the CFG path reports none of these. KI-271's fix compiles the
+body with the AST compiler first and keeps only its effect errors, since it
+also reports errors that aren't there ([KI-270](#ki-270)). Keeping the five
+codes above as well may be enough. Examples, with a control for each:
+`.verify/ki273/`.
+
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** writing the probes for [KI-271](#ki-271)
@@ -96,42 +128,6 @@ contract of the callee's name, and a function value has none. Its type does
 carry the effects, so the check belongs in inference. This isn't KI-271,
 which loses a call to a *named* function: here neither of the VM's compilers
 reports it. Examples: `.verify/ki272/`.
-
-### KI-271 — A call inside an operand, a tuple, a `return` or an instance method isn't held to the function's declared effects
-
-**Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
-
-```flux
-fn noisy() -> Int with IO { print("x"); 1 }
-
-fn f(a: Int) -> Int { a + noisy() }
-
-fn main() with IO { print(f(1)) }
-```
-
-`f` should be rejected with E400, as it is when its body is `noisy()`. It
-compiles, and prints `"x"` and `2`.
-
-| Where the call is | Result |
-|---|---|
-| the whole body, a call's argument, inside a lambda | E400 |
-| an operand of `+` or `-`, a field of a tuple, list, array, map, `Some` or `Left`, an interpolation, an index, the object of `.0` | accepted |
-| `return noisy();`, `let b = a + noisy()` | accepted |
-| a `perform` of an undeclared effect, as an operand | accepted |
-| an argument or a statement in a function that calls one with a class constraint | accepted |
-| `x + noisy()` in an instance method or a class's default method | accepted |
-| any of these in a function with an `if` or `match` | E400 |
-
-Only the AST compiler reports a missing effect. A function that would take
-the CFG path is first searched for calls it isn't allowed to make, and goes
-to the AST compiler if there is one. But each of these searches walks the
-body by hand and ends in `_ => false`, so it never looks inside an operand.
-A function that calls one with a class constraint takes the CFG path
-whatever the search finds.
-
-A function with an `if` or `match` is safe only because KI-250 sends it to
-the AST compiler. So this has to be fixed before KI-250. Examples:
-`.verify/ki271/`.
 
 ### KI-270 — On the VM, a class method given a record field read directly finds no instance
 
@@ -4418,6 +4414,63 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-271 — A call inside an operand, a tuple, a `return` or an instance method isn't held to the function's declared effects — FIXED 2026-12-10
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
+
+```flux
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn f(a: Int) -> Int { a + noisy() }
+
+fn main() with IO { print(f(1)) }
+```
+
+`f` should be rejected with E400, as it is when its body is `noisy()`. It
+compiles, and prints `"x"` and `2`.
+
+| Where the call is | Result |
+|---|---|
+| the whole body, a call's argument, inside a lambda | E400 |
+| an operand of `+` or `-`, a field of a tuple, list, array, map, `Some` or `Left`, an interpolation, an index, the object of `.0` | accepted |
+| `return noisy();`, `let b = a + noisy()` | accepted |
+| a `perform` of an undeclared effect, as an operand | accepted |
+| an argument or a statement in a function that calls one with a class constraint | accepted |
+| `x + noisy()` in an instance method or a class's default method | accepted |
+| any of these in a function with an `if` or `match` | E400 |
+
+Only the AST compiler reports a missing effect. A function that would take
+the CFG path is first searched for calls it isn't allowed to make, and goes
+to the AST compiler if there is one. But each of these searches walks the
+body by hand and ends in `_ => false`, so it never looks inside an operand.
+A function that calls one with a class constraint takes the CFG path
+whatever the search finds.
+
+A function with an `if` or `match` is safe only because KI-250 sends it to
+the AST compiler. So this has to be fixed before KI-250. Examples:
+`.verify/ki271/`.
+
+**Fixed:** the checks before the CFG path now search the body with the AST's
+own visitor (`src/compiler/own_code.rs`), which reaches every expression. Only
+the search for undefined names still walks by hand. The checks for a wrong argument count, a bad index, a bad
+negation and a name bound twice use it too: inside an operand, those also
+failed at run time, or natively computed a wrong value.
+
+A function that only the CFG path can compile is first compiled by the AST
+compiler when a check finds something. Its effect errors are reported, and
+the rest of that result is thrown away. [KI-273](#ki-273) is what this
+leaves out.
+
+A `let` that destructures now binds its names even when its value has an
+error. Each use of one was reported as undefined (E004) before, which hid
+the E400.
+
+No program in `lib/`, `examples/`, `tests/`, `benchmarks/` or `docs/` is
+newly rejected, and the 31 smoke benchmarks run the same number of VM
+instructions. Tests: `effect_undeclared_in_an_operand_ki271`,
+`effect_declared_in_an_operand_ki271` and
+`type_errors_in_an_operand_ki271` in `tests/parity/`.
 
 ### KI-261 — `Array.update`, `push` and `concat` copy the whole array even when it is unique, on both backends, and `Array.get` allocates a `Some` — FIXED 2026-12-10
 
