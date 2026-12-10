@@ -1,0 +1,14 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-275's other side. Two `let`s of one name in the same block are
+//      still a duplicate, wherever the block is.
+
+fn in_a_body(a: Int) -> Int { let b = 1; let b = 2; b } //~ E001
+fn a_parameter(a: Int) -> Int { let a = 2; a } //~ E001
+fn in_a_branch(a: Int) -> Int { if a > 0 { let b = 1; let b = 2; b } else { 0 } } //~ E001
+fn in_the_other(a: Int) -> Int { if a > 0 { 0 } else { let b = 1; let b = 2; b } } //~ E001
+fn in_a_do(a: Int) -> Int { do { let b = 1; let b = 2; b } } //~ E001
+fn in_an_arm(a: Int) -> Int { match a { 0 -> 1, _ -> do { let b = 1; let b = 2; b } } } //~ E001
+fn in_a_lambda(a: Int) -> Int { let f = \(x) -> { let x = 1; x }; f(a) } //~ E001
+
+fn main() with IO { print(in_a_body(1)) }
