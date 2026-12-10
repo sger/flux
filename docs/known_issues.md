@@ -4483,6 +4483,7 @@ the E400.
 No program in `lib/`, `examples/`, `tests/`, `benchmarks/` or `docs/` is
 newly rejected, and the 31 smoke benchmarks run the same number of VM
 instructions. Tests: `effect_undeclared_in_an_operand_ki271`,
+`effect_undeclared_in_a_statement_ki271`,
 `effect_declared_in_an_operand_ki271` and
 `type_errors_in_an_operand_ki271` in `tests/parity/`.
 
