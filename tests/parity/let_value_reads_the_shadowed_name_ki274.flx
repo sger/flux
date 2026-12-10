@@ -3,6 +3,15 @@
 // bug: KI-274. The value of `let b = b + x` reads the `b` it shadows. The
 //      VM's AST compiler bound the new `b` first, so the value read its
 //      empty slot and the program stopped (E1009, E1001).
+// parity-expected-stdout-begin
+// 21
+// 4
+// 21
+// 6
+// 6
+// 102
+// 43
+// parity-expected-stdout-end
 
 import Flow.Array as Array
 
