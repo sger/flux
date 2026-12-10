@@ -519,6 +519,7 @@ pub(crate) fn is_primop_pure(op: &CorePrimOp) -> bool {
         | CorePrimOp::Substring
         | CorePrimOp::ArrayLen
         | CorePrimOp::ArrayGet
+        | CorePrimOp::ArrayGetOr
         | CorePrimOp::ArraySet
         | CorePrimOp::ArrayPush
         | CorePrimOp::ArrayConcat

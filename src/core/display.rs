@@ -537,6 +537,7 @@ fn write_primop_name(out: &mut String, op: &CorePrimOp, _interner: &Interner) {
         CorePrimOp::Substring => out.push_str("Substring"),
         CorePrimOp::ArrayLen => out.push_str("ArrayLen"),
         CorePrimOp::ArrayGet => out.push_str("ArrayGet"),
+        CorePrimOp::ArrayGetOr => out.push_str("ArrayGetOr"),
         CorePrimOp::ArraySet => out.push_str("ArraySet"),
         CorePrimOp::ArrayPush => out.push_str("ArrayPush"),
         CorePrimOp::ArrayConcat => out.push_str("ArrayConcat"),

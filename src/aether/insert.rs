@@ -1742,6 +1742,7 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
                 | CorePrimOp::ToString
                 // The runtime counts the value these hand out (0189 F3-1).
                 | CorePrimOp::ArrayGet
+                | CorePrimOp::ArrayGetOr
                 | CorePrimOp::Index
                 | CorePrimOp::HamtGet
                 | CorePrimOp::Unwrap

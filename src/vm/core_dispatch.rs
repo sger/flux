@@ -3118,6 +3118,12 @@ pub fn execute_core_primop(
                 other => Err(terr("array_get", "Array", other)),
             }
         }
+        ArrayGetOr => {
+            let index = eint(&args[1], "array_get_or")?;
+            let items = earr(&args[0], "array_get_or")?;
+            let found = usize::try_from(index).ok().and_then(|index| items.get(index));
+            Ok(found.unwrap_or(&args[2]).clone())
+        }
         ArraySet => {
             let index = eint(&args[1], "array_set")?;
             match &args[0] {
