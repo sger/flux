@@ -1,8 +1,22 @@
 // parity: vm, llvm
 // expect: success
-// bug: KI-273. `let _` discards a value and binds no name, so a second one
-//      isn't a duplicate. It was E001, except in a function that calls one
-//      with a class constraint, where that error was lost.
+// bug: KI-273. `let _` is for a value nobody reads, so a second one in a
+//      function isn't a duplicate. It was E001, except in a function that
+//      calls one with a class constraint, where that error was lost.
+// parity-expected-stdout-begin
+// 1
+// 2
+// 3
+// 4
+// 1
+// 2
+// 7
+// 3
+// 4
+// true
+// 9
+// (1, 2)
+// parity-expected-stdout-end
 
 fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
 
