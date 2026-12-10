@@ -187,87 +187,17 @@ fn promoted_primop_name(op: &CorePrimOp) -> &'static str {
 }
 
 impl<'a> super::fn_ctx::FnCtx<'a> {
-    /// Lower an Aether primop without erasing embedded Dup/Drop nodes.
-    ///
-    /// Collection constructors own their elements, so the Aether planner may
-    /// place a Dup directly around a pattern field argument.  Converting that
-    /// tree through `AetherExpr::into_core()` would erase the backend-only
-    /// ownership node.  The collection cases therefore lower their arguments
-    /// through `lower_expr_aether`, as do the array changes, which take
-    /// theirs; other primops retain the existing Core lowering path because
-    /// they cannot receive these expressions.
+    /// Lower an Aether primop.
+    // @KI-284: an argument the primop takes (`CorePrimOp::takes_arg`) is
+    // under a `Dup` when its variable is read again later, and Core has no
+    // such node, so the arguments are lowered as Aether.
     pub(super) fn lower_primop_aether(
         &mut self,
         op: &CorePrimOp,
         args: &[AetherExpr],
         span: Span,
     ) -> IrVar {
-        match op {
-            CorePrimOp::MakeList
-            | CorePrimOp::MakeArray
-            | CorePrimOp::MakeTuple
-            | CorePrimOp::MakeHash => {
-                let dest = self.ctx.alloc_var();
-                let meta = IrMetadata::from_span(span);
-                match op {
-                    CorePrimOp::MakeList => {
-                        let values = args.iter().map(|arg| self.lower_expr_aether(arg)).collect();
-                        self.emit(IrInstr::Assign {
-                            dest,
-                            expr: IrExpr::MakeList(values),
-                            metadata: meta,
-                        });
-                    }
-                    CorePrimOp::MakeArray => {
-                        let values = args.iter().map(|arg| self.lower_expr_aether(arg)).collect();
-                        self.emit(IrInstr::Assign {
-                            dest,
-                            expr: IrExpr::MakeArray(values),
-                            metadata: meta,
-                        });
-                    }
-                    CorePrimOp::MakeTuple => {
-                        let values = args.iter().map(|arg| self.lower_expr_aether(arg)).collect();
-                        self.emit(IrInstr::Assign {
-                            dest,
-                            expr: IrExpr::MakeTuple(values),
-                            metadata: meta,
-                        });
-                    }
-                    CorePrimOp::MakeHash => {
-                        let pairs = args
-                            .chunks(2)
-                            .map(|chunk| {
-                                (
-                                    self.lower_expr_aether(&chunk[0]),
-                                    self.lower_expr_aether(&chunk[1]),
-                                )
-                            })
-                            .collect();
-                        self.emit(IrInstr::Assign {
-                            dest,
-                            expr: IrExpr::MakeHash(pairs),
-                            metadata: meta,
-                        });
-                    }
-                    _ => unreachable!(),
-                }
-                dest
-            }
-            // @KI-261: an argument these take is under a `Dup` when it is
-            // read again later.
-            CorePrimOp::ArraySet | CorePrimOp::ArrayPush | CorePrimOp::ArrayConcat => {
-                let dest = self.ctx.alloc_var();
-                let args = args.iter().map(|arg| self.lower_expr_aether(arg)).collect();
-                self.emit_builtin_primop(dest, op, args, span);
-                dest
-            }
-            _ => self.lower_primop(
-                op,
-                &args.iter().cloned().map(AetherExpr::into_core).collect::<Vec<_>>(),
-                span,
-            ),
-        }
+        self.lower_primop_with(op, args, span, Self::lower_expr_aether)
     }
 
     /// Emits `op` as a call of the builtin with its name, which the target
@@ -283,6 +213,17 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
 
     /// Lower a `PrimOp` node.
     pub(super) fn lower_primop(&mut self, op: &CorePrimOp, args: &[CoreExpr], span: Span) -> IrVar {
+        self.lower_primop_with(op, args, span, Self::lower_expr)
+    }
+
+    /// Lower a primop, each argument with `lower`.
+    fn lower_primop_with<E>(
+        &mut self,
+        op: &CorePrimOp,
+        args: &[E],
+        span: Span,
+        lower: fn(&mut Self, &E) -> IrVar,
+    ) -> IrVar {
         let dest = self.ctx.alloc_var();
         let meta = IrMetadata::from_span(span);
         match op {
@@ -321,8 +262,8 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::And
             | CorePrimOp::Or
             | CorePrimOp::Concat => {
-                let lv = self.lower_expr(&args[0]);
-                let rv = self.lower_expr(&args[1]);
+                let lv = lower(self, &args[0]);
+                let rv = lower(self, &args[1]);
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::Binary(primop_to_binop(op), lv, rv),
@@ -330,7 +271,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 });
             }
             CorePrimOp::Neg | CorePrimOp::FNeg => {
-                let v = self.lower_expr(&args[0]);
+                let v = lower(self, &args[0]);
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::Prefix {
@@ -341,7 +282,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 });
             }
             CorePrimOp::Not => {
-                let v = self.lower_expr(&args[0]);
+                let v = lower(self, &args[0]);
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::Prefix {
@@ -359,13 +300,13 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::BoxFloat
             | CorePrimOp::UnboxFloat
             | CorePrimOp::UnboxFloatMove => {
-                let v = self.lower_expr(&args[0]);
+                let v = lower(self, &args[0]);
                 self.emit(IrInstr::Assign { dest, expr: IrExpr::Var(v), metadata: meta });
             }
             CorePrimOp::Interpolate => {
                 let parts: Vec<IrStringPart> = args
                     .iter()
-                    .map(|a| IrStringPart::Interpolation(self.lower_expr(a)))
+                    .map(|a| IrStringPart::Interpolation(lower(self, a)))
                     .collect();
                 self.emit(IrInstr::Assign {
                     dest,
@@ -374,7 +315,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 });
             }
             CorePrimOp::MakeList => {
-                let vs: Vec<IrVar> = args.iter().map(|a| self.lower_expr(a)).collect();
+                let vs: Vec<IrVar> = args.iter().map(|a| lower(self, a)).collect();
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::MakeList(vs),
@@ -382,7 +323,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 });
             }
             CorePrimOp::MakeArray => {
-                let vs: Vec<IrVar> = args.iter().map(|a| self.lower_expr(a)).collect();
+                let vs: Vec<IrVar> = args.iter().map(|a| lower(self, a)).collect();
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::MakeArray(vs),
@@ -390,7 +331,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 });
             }
             CorePrimOp::MakeTuple => {
-                let vs: Vec<IrVar> = args.iter().map(|a| self.lower_expr(a)).collect();
+                let vs: Vec<IrVar> = args.iter().map(|a| lower(self, a)).collect();
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::MakeTuple(vs),
@@ -400,7 +341,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             CorePrimOp::MakeHash => {
                 let pairs: Vec<(IrVar, IrVar)> = args
                     .chunks(2)
-                    .map(|chunk| (self.lower_expr(&chunk[0]), self.lower_expr(&chunk[1])))
+                    .map(|chunk| (lower(self, &chunk[0]), lower(self, &chunk[1])))
                     .collect();
                 self.emit(IrInstr::Assign {
                     dest,
@@ -409,8 +350,8 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 });
             }
             CorePrimOp::Index => {
-                let left = self.lower_expr(&args[0]);
-                let index = self.lower_expr(&args[1]);
+                let left = lower(self, &args[0]);
+                let index = lower(self, &args[1]);
                 self.emit(IrInstr::Assign {
                     dest,
                     expr: IrExpr::Index { left, index },
@@ -590,7 +531,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::HttpWriteChunkedHead
             | CorePrimOp::HttpWriteChunk
             | CorePrimOp::HttpWriteChunkedEnd => {
-                let args = args.iter().map(|a| self.lower_expr(a)).collect();
+                let args = args.iter().map(|a| lower(self, a)).collect();
                 self.emit_builtin_primop(dest, op, args, span);
             }
             // Effect handler ops — native-only, should never appear in CFG pipeline
