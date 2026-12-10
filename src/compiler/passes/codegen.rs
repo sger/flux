@@ -86,7 +86,7 @@ impl Compiler {
                         } else {
                             effects.clone()
                         };
-                    let ir_function = self.find_ir_function_by_symbol(ir_program, *name);
+                    let ir_function = self.find_ir_top_level_function(ir_program, *name);
                     let result = self.compile_function_statement(
                         *name,
                         parameters,

@@ -33,7 +33,7 @@ fn core_type_to_ir_type(ct: &crate::core::CoreType) -> IrType {
     IrType::from_core_type(ct)
 }
 
-use fn_ctx::{FnCtx, binders_in_order};
+use fn_ctx::FnCtx;
 
 fn peel_function_type(
     ty: &crate::core::CoreType,
@@ -71,6 +71,10 @@ pub(super) struct ToIrCtx {
     pub(super) top_level_items: Vec<IrTopLevelItem>,
     pub(super) globals: Vec<Identifier>,
     pub(super) global_bindings: Vec<crate::cfg::IrGlobalBinding>,
+    /// The top-level definitions a function body can name: every function, and
+    /// the values defined so far. A body loads one where it uses it.
+    // @KI-250: each function loaded all of them on entry, into a local each.
+    pub(super) top_level_names: HashMap<crate::core::CoreBinderId, Identifier>,
 }
 
 impl ToIrCtx {
@@ -83,6 +87,7 @@ impl ToIrCtx {
             top_level_items: Vec::new(),
             globals: Vec::new(),
             global_bindings: Vec::new(),
+            top_level_names: HashMap::new(),
         }
     }
 
@@ -133,6 +138,7 @@ impl ToIrCtx {
                 });
                 entry_fn.env.insert(def.binder.id, f_var);
                 entry_fn.binder_names.insert(def.binder.id, def.binder.name);
+                entry_fn.ctx.top_level_names.insert(def.binder.id, def.binder.name);
             }
         }
 
@@ -186,16 +192,6 @@ impl ToIrCtx {
                     } else {
                         fn_ctx.inferred_return_type = def.result_ty.clone();
                     }
-                    for (binder_id, binder_name) in binders_in_order(&entry_fn.binder_names) {
-                        let v = fn_ctx.ctx.alloc_var();
-                        fn_ctx.emit(IrInstr::Assign {
-                            dest: v,
-                            expr: IrExpr::LoadName(binder_name),
-                            metadata: IrMetadata::from_span(def.span),
-                        });
-                        fn_ctx.env.insert(binder_id, v);
-                        fn_ctx.binder_names.insert(binder_id, binder_name);
-                    }
                     for (i, p) in params.iter().enumerate() {
                         let v = fn_ctx.ctx.alloc_var();
                         fn_ctx.env.insert(p.id, v);
@@ -245,6 +241,7 @@ impl ToIrCtx {
                     .push(crate::cfg::IrGlobalBinding { name: def.name, var: g_var });
                 entry_fn.env.insert(def.binder.id, g_var);
                 entry_fn.binder_names.insert(def.binder.id, def.binder.name);
+                entry_fn.ctx.top_level_names.insert(def.binder.id, def.binder.name);
                 if def.is_anonymous() {
                     // Anonymous top-level expression statements still
                     // contribute the program result when they are the last
@@ -294,6 +291,7 @@ impl ToIrCtx {
                 });
                 entry_fn.env.insert(def.binder.id, f_var);
                 entry_fn.binder_names.insert(def.binder.id, def.binder.name);
+                entry_fn.ctx.top_level_names.insert(def.binder.id, def.binder.name);
             }
         }
 
@@ -328,16 +326,6 @@ impl ToIrCtx {
                     }
                     if fn_ctx.inferred_param_types.len() != params.len() {
                         fn_ctx.inferred_param_types.clear();
-                    }
-                    for (binder_id, binder_name) in binders_in_order(&entry_fn.binder_names) {
-                        let v = fn_ctx.ctx.alloc_var();
-                        fn_ctx.emit(IrInstr::Assign {
-                            dest: v,
-                            expr: IrExpr::LoadName(binder_name),
-                            metadata: IrMetadata::from_span(def.span),
-                        });
-                        fn_ctx.env.insert(binder_id, v);
-                        fn_ctx.binder_names.insert(binder_id, binder_name);
                     }
                     for (i, p) in params.iter().enumerate() {
                         let v = fn_ctx.ctx.alloc_var();
@@ -387,6 +375,7 @@ impl ToIrCtx {
                     .push(crate::cfg::IrGlobalBinding { name: def.name, var: g_var });
                 entry_fn.env.insert(def.binder.id, g_var);
                 entry_fn.binder_names.insert(def.binder.id, def.binder.name);
+                entry_fn.ctx.top_level_names.insert(def.binder.id, def.binder.name);
                 if def.is_anonymous {
                     entry_fn.last_value = Some(val);
                 }
@@ -630,9 +619,9 @@ mod tests {
 
     #[test]
     fn lowering_the_same_program_twice_gives_the_same_ir() {
-        // Each named function reloads every top-level function. Those loads
-        // once followed a HashMap's per-instance hash order, so two lowerings
-        // of one program differed.
+        // Each named function once loaded every top-level function on entry,
+        // in a HashMap's per-instance hash order, so two lowerings of one
+        // program differed.
         let mut interner = make_interner();
         let defs = (0..12)
             .map(|i| {

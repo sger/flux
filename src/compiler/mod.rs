@@ -61,7 +61,7 @@ mod adt_registry;
 pub mod binding;
 mod builder;
 mod cfg_bytecode;
-mod cfg_last_use;
+mod cfg_stack_code;
 pub mod compilation_scope;
 mod constructor_info;
 mod contracts;

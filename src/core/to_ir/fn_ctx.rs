@@ -34,16 +34,6 @@ pub(super) struct FnCtx<'a> {
     pub(super) inferred_return_type: Option<CoreType>,
 }
 
-/// `binder_names` in binder order. Lowering must not follow the map's hash
-/// order, or the same program lowers differently from one run to the next.
-pub(super) fn binders_in_order(
-    binder_names: &HashMap<CoreBinderId, Identifier>,
-) -> Vec<(CoreBinderId, Identifier)> {
-    let mut binders: Vec<_> = binder_names.iter().map(|(&id, &name)| (id, name)).collect();
-    binders.sort_unstable_by_key(|&(id, _)| id);
-    binders
-}
-
 impl<'a> FnCtx<'a> {
     pub(super) fn new(
         ctx: &'a mut ToIrCtx,
@@ -82,14 +72,31 @@ impl<'a> FnCtx<'a> {
         self.blocks[self.current_block].instrs.push(instr);
     }
 
-    pub(super) fn bound_var(&self, binder: CoreBinderId, name: Identifier) -> IrVar {
-        *self.env.get(&binder).unwrap_or_else(|| {
+    /// The variable holding `binder`, loading a top-level definition here, at
+    /// its use.
+    pub(super) fn bound_var(
+        &mut self,
+        binder: CoreBinderId,
+        name: Identifier,
+        span: Span,
+    ) -> IrVar {
+        if let Some(&var) = self.env.get(&binder) {
+            return var;
+        }
+        let Some(&global) = self.ctx.top_level_names.get(&binder) else {
             panic!(
                 "Core binder resolution invariant failed during Core→IR lowering: missing env entry for {}#{}",
                 name.as_u32(),
                 binder.0
             )
-        })
+        };
+        let dest = self.ctx.alloc_var();
+        self.emit(IrInstr::Assign {
+            dest,
+            expr: IrExpr::LoadName(global),
+            metadata: IrMetadata::from_span(span),
+        });
+        dest
     }
 
     pub(super) fn new_block(&mut self) -> usize {
@@ -175,7 +182,7 @@ impl<'a> FnCtx<'a> {
         match expr {
             CoreExpr::Var { var, span } => {
                 if let Some(binder) = var.binder {
-                    return self.bound_var(binder, var.name);
+                    return self.bound_var(binder, var.name, *span);
                 }
                 let dest = self.ctx.alloc_var();
                 self.emit(IrInstr::Assign {
@@ -206,7 +213,7 @@ impl<'a> FnCtx<'a> {
                 match func.as_ref() {
                     CoreExpr::Var { var, .. } => {
                         if let Some(binder) = var.binder {
-                            let fv = self.bound_var(binder, var.name);
+                            let fv = self.bound_var(binder, var.name, *span);
                             self.emit(IrInstr::Call {
                                 dest,
                                 target: IrCallTarget::Var(fv),
@@ -442,7 +449,7 @@ impl<'a> FnCtx<'a> {
         match expr {
             AetherExpr::Var { var, span } => {
                 if let Some(binder) = var.binder {
-                    return self.bound_var(binder, var.name);
+                    return self.bound_var(binder, var.name, *span);
                 }
                 let dest = self.ctx.alloc_var();
                 self.emit(IrInstr::Assign {
@@ -479,7 +486,7 @@ impl<'a> FnCtx<'a> {
                 match func.as_ref() {
                     AetherExpr::Var { var, .. } => {
                         if let Some(binder) = var.binder {
-                            let fv = self.bound_var(binder, var.name);
+                            let fv = self.bound_var(binder, var.name, *span);
                             self.emit(IrInstr::Call {
                                 dest,
                                 target: IrCallTarget::Var(fv),
@@ -515,7 +522,7 @@ impl<'a> FnCtx<'a> {
                 match func.as_ref() {
                     AetherExpr::Var { var, .. } => {
                         if let Some(binder) = var.binder {
-                            let fv = self.bound_var(binder, var.name);
+                            let fv = self.bound_var(binder, var.name, *span);
                             self.emit(IrInstr::Call {
                                 dest,
                                 target: IrCallTarget::Var(fv),
@@ -822,6 +829,7 @@ impl<'a> FnCtx<'a> {
                 let scrut_ir = self.bound_var(
                     scrutinee.binder.expect("DropSpecialized scrutinee must be resolved"),
                     scrutinee.name,
+                    *span,
                 );
 
                 let is_unique_var = self.ctx.alloc_var();
