@@ -77,7 +77,7 @@ int flux_tape_start_proc(int64_t cmd, int64_t argv) {
 
 /* ── Native values to outcomes ────────────────────────────────────────── */
 
-/* ADTs: { i32 ctor_tag, i32 field_count, i64 fields[] }. */
+/* ADTs: { i32 ctor_tag, u16 count, u16 raw, i64 fields[] }. */
 static int32_t adt_tag(int64_t v) {
     return *(int32_t *)flux_untag_ptr(v);
 }

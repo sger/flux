@@ -159,3 +159,32 @@ fn metrics_are_written_with_the_cache_on() {
     assert_eq!(cold["bytecode_bytes"], warm["bytecode_bytes"]);
     assert_eq!(cold["vm_instructions"], warm["vm_instructions"]);
 }
+
+#[test]
+fn metrics_leave_out_the_run_counts_of_a_program_that_reads_the_clock() {
+    // Whether a 1 ms deadline has passed when `select` checks it depends on
+    // the machine's load, and so does how many instructions the run takes.
+    let source = r#"
+import Flow.Async as Async
+import Flow.Channel as Channel
+import Flow.Event as Event
+
+fn wait(ch: Channel<Int>) -> Int with Async {
+    select {
+        recv ch as _ -> 0,
+        after 1 -> 1
+    }
+}
+
+fn body() -> Int with Async {
+    wait(Channel.make(0))
+}
+
+fn main() with IO {
+    print(Async.run_async(body))
+}
+"#;
+    let metrics = metrics_of(source, &["--no-cache"]);
+    assert!(metrics.contains_key("core_size"));
+    assert!(!metrics.contains_key("vm_instructions"), "{metrics:?}");
+}

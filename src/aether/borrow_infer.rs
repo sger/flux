@@ -81,6 +81,9 @@ pub struct BorrowRegistry {
     /// natively (`CorePrimOp::for_unbound_call`), so Aether knows what such
     /// a call returns.
     pub library_primops: HashMap<Identifier, crate::core::CorePrimOp>,
+    /// Each worker that gives a raw result (proposals 0209, 0210), with its
+    /// arity, so a temporary that names a full call's result is raw too.
+    pub raw_results: HashMap<CoreBinderId, (usize, crate::core::FluxRep)>,
 }
 
 /// A consuming copy of a function, and the parameters it owns that the original
@@ -99,6 +102,7 @@ impl Default for BorrowRegistry {
             by_member_access: HashMap::new(),
             owned_clones: HashMap::new(),
             library_primops: HashMap::new(),
+            raw_results: HashMap::new(),
             unknown_callee_signature: BorrowSignature::new(Vec::new(), BorrowProvenance::Unknown),
         }
     }
@@ -188,7 +192,11 @@ impl BorrowRegistry {
         self.by_name.entry(name).or_insert(signature);
     }
 
-    fn upsert_user_signature(&mut self, binder: CoreBinder, signature: BorrowSignature) -> bool {
+    pub(super) fn upsert_user_signature(
+        &mut self,
+        binder: CoreBinder,
+        signature: BorrowSignature,
+    ) -> bool {
         let binder_changed = self.by_binder.get(&binder.id) != Some(&signature);
         let name_changed = self.by_name.get(&binder.name) != Some(&signature);
         self.by_binder.insert(binder.id, signature.clone());
@@ -613,6 +621,7 @@ fn makes_fresh_value(expr: &CoreExpr, registry: &BorrowRegistry) -> bool {
                 | crate::core::CorePrimOp::MakeHash
                 | crate::core::CorePrimOp::Interpolate
                 | crate::core::CorePrimOp::BoxInt
+                | crate::core::CorePrimOp::BoxFloat
         ),
         // @KI-234: a closure's result is the caller's too, as RC insertion
         // already plans it (`calls_flux`, `insert.rs`), so a stream pulled by

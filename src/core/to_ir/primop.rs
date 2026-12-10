@@ -50,6 +50,7 @@ fn promoted_primop_name(op: &CorePrimOp) -> &'static str {
         CorePrimOp::Substring => "substring",
         CorePrimOp::ArrayLen => "array_len",
         CorePrimOp::ArrayGet => "array_get",
+        CorePrimOp::ArrayGetOr => "array_get_or",
         CorePrimOp::ArraySet => "array_set",
         CorePrimOp::ArrayPush => "array_push",
         CorePrimOp::ArrayConcat => "array_concat",
@@ -192,9 +193,9 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
     /// place a Dup directly around a pattern field argument.  Converting that
     /// tree through `AetherExpr::into_core()` would erase the backend-only
     /// ownership node.  The collection cases therefore lower their arguments
-    /// through `lower_expr_aether`; other primops retain the existing Core
-    /// lowering path because they cannot receive these constructor-owned
-    /// field expressions.
+    /// through `lower_expr_aether`, as do the array changes, which take
+    /// theirs; other primops retain the existing Core lowering path because
+    /// they cannot receive these expressions.
     pub(super) fn lower_primop_aether(
         &mut self,
         op: &CorePrimOp,
@@ -253,12 +254,31 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                 }
                 dest
             }
+            // @KI-261: an argument these take is under a `Dup` when it is
+            // read again later.
+            CorePrimOp::ArraySet | CorePrimOp::ArrayPush | CorePrimOp::ArrayConcat => {
+                let dest = self.ctx.alloc_var();
+                let args = args.iter().map(|arg| self.lower_expr_aether(arg)).collect();
+                self.emit_builtin_primop(dest, op, args, span);
+                dest
+            }
             _ => self.lower_primop(
                 op,
                 &args.iter().cloned().map(AetherExpr::into_core).collect::<Vec<_>>(),
                 span,
             ),
         }
+    }
+
+    /// Emits `op` as a call of the builtin with its name, which the target
+    /// carries without interning it.
+    fn emit_builtin_primop(&mut self, dest: IrVar, op: &CorePrimOp, args: Vec<IrVar>, span: Span) {
+        self.emit(IrInstr::Call {
+            dest,
+            target: IrCallTarget::Builtin(promoted_primop_name(op)),
+            args,
+            metadata: IrMetadata::from_span(span),
+        });
     }
 
     /// Lower a `PrimOp` node.
@@ -309,7 +329,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                     metadata: meta,
                 });
             }
-            CorePrimOp::Neg => {
+            CorePrimOp::Neg | CorePrimOp::FNeg => {
                 let v = self.lower_expr(&args[0]);
                 self.emit(IrInstr::Assign {
                     dest,
@@ -331,8 +351,14 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
                     metadata: meta,
                 });
             }
-            // The VM holds every Int the same way, so boxing is a copy.
-            CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => {
+            // The VM holds every Int and Float the same way, so boxing is a
+            // copy.
+            CorePrimOp::BoxInt
+            | CorePrimOp::UnboxInt
+            | CorePrimOp::UnboxIntMove
+            | CorePrimOp::BoxFloat
+            | CorePrimOp::UnboxFloat
+            | CorePrimOp::UnboxFloatMove => {
                 let v = self.lower_expr(&args[0]);
                 self.emit(IrInstr::Assign { dest, expr: IrExpr::Var(v), metadata: meta });
             }
@@ -431,6 +457,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::Substring
             | CorePrimOp::ArrayLen
             | CorePrimOp::ArrayGet
+            | CorePrimOp::ArrayGetOr
             | CorePrimOp::ArraySet
             | CorePrimOp::ArrayPush
             | CorePrimOp::ArrayConcat
@@ -563,16 +590,8 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             | CorePrimOp::HttpWriteChunkedHead
             | CorePrimOp::HttpWriteChunk
             | CorePrimOp::HttpWriteChunkedEnd => {
-                let name_str = promoted_primop_name(op);
-                let arg_vars: Vec<IrVar> = args.iter().map(|a| self.lower_expr(a)).collect();
-                // Emit as a named builtin call using the BuiltinCall target
-                // which carries the string name directly without interning.
-                self.emit(IrInstr::Call {
-                    dest,
-                    target: IrCallTarget::Builtin(name_str),
-                    args: arg_vars,
-                    metadata: meta,
-                });
+                let args = args.iter().map(|a| self.lower_expr(a)).collect();
+                self.emit_builtin_primop(dest, op, args, span);
             }
             // Effect handler ops — native-only, should never appear in CFG pipeline
             CorePrimOp::EvvGet

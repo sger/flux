@@ -51,7 +51,10 @@ use crate::{
         symbol::Symbol,
         type_expr::TypeExpr,
     },
-    types::{infer_type::InferType, type_env::TypeEnv, type_subst::TypeSubst, unify::unify},
+    types::{
+        infer_type::InferType, type_constructor::TypeConstructor, type_env::TypeEnv,
+        type_subst::TypeSubst, unify::unify,
+    },
 };
 
 type CompileResult<T> = Result<T, Box<Diagnostic>>;
@@ -508,7 +511,7 @@ impl Compiler {
                     self.emit(OpCode::OpFalse, &[]);
                 }
             }
-            Expression::Identifier { name, span, .. } => {
+            Expression::Identifier { name, span, id } => {
                 let name = *name;
                 // Local/lexically visible bindings must shadow names imported
                 // via `import M exposing (..)`.
@@ -528,7 +531,8 @@ impl Compiler {
                 if let Some(symbol) = self.resolve_visible_symbol(name)
                     && !stub_shadows_module_member
                 {
-                    if !self.try_emit_consumed_local(name) {
+                    if !self.try_emit_consumed_local(name) && !self.try_emit_last_use(&symbol, *id)
+                    {
                         self.load_symbol(&symbol);
                     }
                 } else if let Some(member) = self.current_module_member(name) {
@@ -780,7 +784,9 @@ impl Compiler {
                 // position nothing in the function runs after it, so its own
                 // reads decide, as for an `if` branch there.
                 let in_tail = self.in_tail_position;
-                self.compile_block_with_tail_mode(block, in_tail, !in_tail)?;
+                self.in_block_scope(|compiler| {
+                    compiler.compile_block_with_tail_mode(block, in_tail, !in_tail)
+                })?;
                 if !self.block_has_value_tail(block) {
                     self.emit(OpCode::OpNone, &[]);
                 }
@@ -1271,7 +1277,7 @@ impl Compiler {
         Ok(())
     }
 
-    fn check_static_contract_call(
+    pub(super) fn check_static_contract_call(
         &mut self,
         function: &Expression,
         arguments: &[Expression],
@@ -1693,12 +1699,12 @@ impl Compiler {
     fn call_definition_span(&mut self, function: &Expression) -> Option<Span> {
         match function {
             Expression::Identifier { name, .. } => {
-                self.resolve_visible_symbol(*name).map(|b| b.span)
+                self.symbol_table.lookup(*name).map(|binding| binding.span)
             }
             Expression::MemberAccess { object, member, .. } => {
                 let module_name = self.resolve_module_name_from_expr(object)?;
                 let qualified = self.interner.intern_join(module_name, *member);
-                self.resolve_visible_symbol(qualified).map(|b| b.span)
+                self.symbol_table.lookup(qualified).map(|binding| binding.span)
             }
             _ => None,
         }
@@ -1951,7 +1957,7 @@ impl Compiler {
         // requirement no longer applies: a pure `fn read_file(p)` in this
         // module must not force `with FileSystem` on its callers.
         if let Expression::Identifier { name, .. } = function
-            && (self.resolve_visible_symbol(*name).is_some()
+            && (self.symbol_table.lookup(*name).is_some()
                 || self.module_member_shadows_builtin(*name))
         {
             return Ok(());
@@ -2344,7 +2350,7 @@ impl Compiler {
         )
     }
 
-    fn validate_infix_operator_types(
+    pub(super) fn validate_infix_operator_types(
         &self,
         left: &Expression,
         operator: &str,
@@ -2505,7 +2511,7 @@ impl Compiler {
         }
     }
 
-    fn validate_boolean_expression(
+    pub(super) fn validate_boolean_expression(
         &self,
         expression: &Expression,
         context: &str,
@@ -2561,7 +2567,9 @@ impl Compiler {
             parameters.len(),
             effects,
             param_effect_rows,
-            |compiler| compiler.compile_block_with_tail(body),
+            |compiler| {
+                compiler.with_last_uses(body, |compiler| compiler.compile_block_with_tail(body))
+            },
         );
         if let Err(error) = compiled {
             // Close the lambda's scope before reporting, or its parameters stay
@@ -2783,6 +2791,17 @@ impl Compiler {
         Ok(())
     }
 
+    /// Compiles a branch of an `if`, whose value is the `if`'s own.
+    fn compile_branch(&mut self, block: &Block) -> CompileResult<()> {
+        self.in_block_scope(|compiler| {
+            if compiler.in_tail_position {
+                compiler.compile_block_with_tail(block)
+            } else {
+                compiler.compile_block(block)
+            }
+        })
+    }
+
     pub(super) fn compile_if_expression(
         &mut self,
         condition: &Expression,
@@ -2794,11 +2813,7 @@ impl Compiler {
 
         let consequence_has_value = self.block_has_value_tail(consequence);
         // Consequence branch inherits tail position
-        if self.in_tail_position {
-            self.compile_block_with_tail(consequence)?;
-        } else {
-            self.compile_block(consequence)?;
-        }
+        self.compile_branch(consequence)?;
 
         if consequence_has_value {
             if self.is_last_instruction(OpCode::OpPop) {
@@ -2820,11 +2835,7 @@ impl Compiler {
         // Alternative branch also inherits tail position
         if let Some(alt) = alternative {
             let alternative_has_value = self.block_has_value_tail(alt);
-            if self.in_tail_position {
-                self.compile_block_with_tail(alt)?;
-            } else {
-                self.compile_block(alt)?;
-            }
+            self.compile_branch(alt)?;
 
             if alternative_has_value {
                 if self.is_last_instruction(OpCode::OpPop) {
@@ -4420,6 +4431,33 @@ impl Compiler {
         self.try_emit_consumed_param(name, &counts)
     }
 
+    /// @KI-261: moves a local that is handed on for the last time, so an array
+    /// update behind a call finds its array unique. A scalar, and a local the
+    /// function returns, are left to `OpGetLocal`, which the peephole pass
+    /// fuses and `OpConsumeLocal` would not be.
+    fn try_emit_last_use(&mut self, symbol: &Binding, read: ExprId) -> bool {
+        // A moved local is gone from the debugger for the rest of its
+        // function, so a `-g` build leaves it in its slot.
+        if self.debug_tables_enabled()
+            || self.in_tail_position
+            || !self.is_last_use(read)
+            || !self.is_consumable_local(symbol)
+        {
+            return false;
+        }
+        let is_scalar = matches!(
+            self.hm_expr_types.get(&read),
+            Some(InferType::Con(
+                TypeConstructor::Int | TypeConstructor::Float | TypeConstructor::Bool
+            ))
+        );
+        if is_scalar {
+            return false;
+        }
+        self.emit_consume_local(symbol.index);
+        true
+    }
+
     pub(super) fn collect_consumable_param_uses_statement(
         &mut self,
         statement: &Statement,
@@ -4610,7 +4648,7 @@ impl Compiler {
         }
     }
 
-    fn is_consumable_local(&self, symbol: &Binding) -> bool {
+    pub(super) fn is_consumable_local(&self, symbol: &Binding) -> bool {
         if symbol.symbol_scope != SymbolScope::Local {
             return false;
         }

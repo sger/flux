@@ -48,8 +48,8 @@ fn generate(t: Tree) -> Gen {
     walk(t) handle Yield { yield(resume, v) -> Thunk(v, \() -> resume(())) }
 }
 
-// One function, not two: the VM keeps a frame for a tail call to another
-// function that releases a value first (KI-235).
+// One function, not two: the VM used to keep a frame for a tail call to
+// another function that releases a value first (KI-235).
 fn sum(a: Int, g: Gen) -> Int {
     match g {
         Empty -> a,

@@ -51,7 +51,7 @@ static int64_t *http_adt_fields(int64_t value, int32_t *tag_out, int32_t *count_
     if (!ptr || flux_obj_tag(ptr) != FLUX_OBJ_ADT) return NULL;
     int32_t *hdr = (int32_t *)ptr;
     if (tag_out) *tag_out = hdr[0];
-    if (count_out) *count_out = hdr[1];
+    if (count_out) *count_out = flux_adt_count(ptr);
     return (int64_t *)((char *)ptr + 8);
 }
 
@@ -64,7 +64,7 @@ static int64_t http_make_adt_scan(
     void *mem = flux_gc_alloc_header((uint32_t)(8 + count * 8), scan, FLUX_OBJ_ADT);
     int32_t *hdr = (int32_t *)mem;
     hdr[0] = ctor_tag;
-    hdr[1] = count;
+    flux_adt_set_counts(mem, count, 0);
     if (count > 0 && fields) {
         memcpy((char *)mem + 8, fields, (size_t)count * sizeof(int64_t));
     }

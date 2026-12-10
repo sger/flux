@@ -61,6 +61,7 @@ mod adt_registry;
 pub mod binding;
 mod builder;
 mod cfg_bytecode;
+mod cfg_stack_code;
 pub mod compilation_scope;
 mod constructor_info;
 mod contracts;
@@ -70,9 +71,11 @@ mod errors;
 mod expression;
 pub(crate) mod field_registry;
 mod hm_expr_typer;
+mod last_use;
 pub mod module_constants;
 pub mod module_interface;
 pub mod module_linker;
+mod own_code;
 mod passes;
 pub(crate) mod pipeline;
 mod statement;
@@ -1189,6 +1192,9 @@ pub struct Compiler {
     analyze_enabled: bool,
     // Conservative per-block local-use counts used to emit consume-style local reads.
     pub(super) consumable_local_use_counts: Vec<HashMap<Symbol, usize>>,
+    // For each function body being compiled from the AST, the reads that hand
+    // a local on for the last time (`last_use`).
+    last_uses: Vec<HashSet<ExprId>>,
     pub module_contracts: ModuleContractTable,
     pub module_function_visibility: HashMap<(Symbol, Symbol), bool>,
     pub module_member_is_value: HashMap<(Symbol, Symbol), bool>,
@@ -1200,6 +1206,9 @@ pub struct Compiler {
     pub(super) module_adt_visibility: HashMap<(Symbol, Symbol), bool>,
     pub(super) native_constructor_tags: HashMap<Symbol, i32>,
     pub(super) next_native_constructor_tag: i32,
+    /// How many trailing Float fields each constructor's native cell stores
+    /// raw (proposal 0210 S2). Collected with the tags, from every module.
+    pub(super) native_constructor_raw: HashMap<Symbol, u8>,
     pub(super) preloaded_ctor_field_names: HashMap<Symbol, Vec<Symbol>>,
     /// Constructor type metadata from imported interfaces, keyed by
     /// constructor name. Seeds HM inference so imported constructor
@@ -1277,6 +1286,9 @@ pub struct Compiler {
     /// can't intern, and which functions get a clone is only known once it has run
     /// (0200 C1).
     pub owned_clone_names: HashMap<Identifier, Identifier>,
+    /// Whether plans give functions raw Int workers (proposal 0209). Only a
+    /// native plan does: the VM's unboxes are copies.
+    raw_int_workers: bool,
     /// One entry per module this compiler lowered while `debug_level` was
     /// enabled, in lowering order.
     debug_infos: Vec<crate::debuginfo::ProgramDebugInfo>,
@@ -1816,6 +1828,7 @@ impl Compiler {
             tail_calls: Vec::new(),
             analyze_enabled: false,
             consumable_local_use_counts: Vec::new(),
+            last_uses: Vec::new(),
             module_contracts: HashMap::new(),
             module_function_visibility: HashMap::new(),
             module_member_is_value: HashMap::new(),
@@ -1823,6 +1836,7 @@ impl Compiler {
             module_adt_visibility: HashMap::new(),
             native_constructor_tags: HashMap::new(),
             next_native_constructor_tag: 5,
+            native_constructor_raw: HashMap::new(),
             preloaded_ctor_field_names: HashMap::new(),
             preloaded_ctor_types: HashMap::new(),
             preloaded_adt_variants: HashMap::new(),
@@ -1856,6 +1870,7 @@ impl Compiler {
             strict_mode: false,
             debug_level: crate::debuginfo::DebugLevel::None,
             owned_clone_names: HashMap::new(),
+            raw_int_workers: false,
             debug_infos: Vec::new(),
             left_debug_tables: None,
             pipe_sites: debug_sites::PipeSites::default(),
@@ -2107,6 +2122,8 @@ impl Compiler {
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
+            self.raw_int_workers,
+            Some(&self.native_constructor_raw),
         )?;
         if crate::aether::verify::contract_gate() {
             crate::core::passes::verify_aether_program_contract(&aether, Some(&self.interner))?;
@@ -2169,6 +2186,14 @@ impl Compiler {
     /// traces have none.
     pub fn enable_owned_clones(&mut self, program: &Program) {
         self.intern_owned_clone_names(&program.statements);
+        // @KI-256: part b. A native plan gives functions raw Int workers too.
+        self.raw_int_workers = true;
+    }
+
+    /// Plans from here on give functions raw Int workers (proposal 0209). Only a
+    /// native plan wants them: the VM's unboxes are copies.
+    pub fn enable_raw_int_workers(&mut self) {
+        self.raw_int_workers = true;
     }
 
     fn intern_owned_clone_names(&mut self, statements: &[Statement]) {
@@ -2219,6 +2244,7 @@ impl Compiler {
             preloaded_adt_visibility,
             preloaded_ctor_tags,
             preloaded_next_ctor_tag,
+            preloaded_ctor_raw,
             preloaded_ctor_field_names,
             preloaded_adt_variants,
             preloaded_effect_ops,
@@ -2236,6 +2262,7 @@ impl Compiler {
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
+                HashMap::new(),
             ),
             LoweringPreparationMode::WithPreloaded => (
                 self.module_contracts.clone(),
@@ -2245,6 +2272,7 @@ impl Compiler {
                 self.module_adt_visibility.clone(),
                 self.native_constructor_tags.clone(),
                 self.next_native_constructor_tag,
+                self.native_constructor_raw.clone(),
                 self.preloaded_ctor_field_names.clone(),
                 self.preloaded_adt_variants.clone(),
                 self.effect_ops_registry.clone(),
@@ -2270,6 +2298,7 @@ impl Compiler {
         self.module_adt_visibility = preloaded_adt_visibility;
         self.native_constructor_tags = preloaded_ctor_tags;
         self.next_native_constructor_tag = preloaded_next_ctor_tag;
+        self.native_constructor_raw = preloaded_ctor_raw;
         self.preloaded_ctor_field_names = preloaded_ctor_field_names;
         self.preloaded_adt_variants = preloaded_adt_variants;
         self.type_env = TypeEnv::new();
@@ -3767,13 +3796,20 @@ impl Compiler {
 
     fn collect_native_constructor_tags_from_statement(&mut self, statement: &Statement) {
         match statement {
-            Statement::Data { variants, .. } => {
+            Statement::Data { type_params, variants, .. } => {
                 for variant in variants {
                     self.native_constructor_tags.entry(variant.name).or_insert_with(|| {
                         let tag = self.next_native_constructor_tag;
                         self.next_native_constructor_tag += 1;
                         tag
                     });
+                    let raw =
+                        crate::core::raw_float_fields(&variant.fields, type_params, &self.interner);
+                    crate::core::record_raw_float_fields(
+                        &mut self.native_constructor_raw,
+                        variant.name,
+                        raw,
+                    );
                 }
             }
             Statement::Module { body, .. } => {
@@ -6542,6 +6578,8 @@ impl Compiler {
         let mut pre_pass_core = None;
         let capture = self.debug_level.is_enabled().then_some(&mut pre_pass_core);
         self.intern_owned_clone_names(&effective_program.statements);
+        // @KI-256: part b. A native module gives functions raw Int workers.
+        self.raw_int_workers = true;
         let aether = self.lower_aether_from_program(&effective_program, optimize, true, capture)?;
         if let Some(core) = &pre_pass_core {
             self.record_debug_info(core);
@@ -7106,6 +7144,18 @@ impl Compiler {
         }
         let _ = self.static_type_scopes.pop();
         let _ = self.effect_alias_scopes.pop();
+    }
+
+    /// Compiles with `f` in a block scope, left again whether or not `f`
+    /// finds an error.
+    ///
+    /// @KI-275: every nested block is compiled in one, so a name it binds can
+    /// be one the block around it or another branch binds too.
+    pub(super) fn in_block_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.enter_block_scope();
+        let result = f(self);
+        self.leave_block_scope();
+        result
     }
 
     pub fn bytecode(&self) -> Bytecode {
@@ -7870,6 +7920,23 @@ impl Compiler {
         result
     }
 
+    /// Compiles a function's body with the last uses of its locals known.
+    pub(super) fn with_last_uses<F, R>(&mut self, body: &Block, f: F) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
+        self.last_uses.push(last_use::last_uses(body));
+        let result = f(self);
+        self.last_uses.pop();
+        result
+    }
+
+    /// Whether `read` hands its local on for the last time in the body being
+    /// compiled.
+    pub(super) fn is_last_use(&self, read: ExprId) -> bool {
+        self.last_uses.last().is_some_and(|reads| reads.contains(&read))
+    }
+
     pub(super) fn current_consumable_local_use_counts(&self) -> Option<&HashMap<Symbol, usize>> {
         self.consumable_local_use_counts.last()
     }
@@ -8133,7 +8200,7 @@ impl Compiler {
     /// then rejected with E400 was a violation of this contract; it was
     /// closed by routing `Expression::Perform` through the same
     /// pre-validator entry that direct builtin calls use (see
-    /// `expr_has_effect_row_error` in `statement.rs`).
+    /// `block_has_effect_row_error` in `statement.rs`).
     ///
     /// `current_function_effects()` returning `None` means we are at
     /// top-level / not inside a tracked function; the predicate returns

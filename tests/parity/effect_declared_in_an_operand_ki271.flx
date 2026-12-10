@@ -1,0 +1,35 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-271's other side. An effectful call in an operand is fine where
+//      the function declares the effect or handles it, also in a
+//      function that calls one with a class constraint.
+// parity-expected-stdout-begin
+// 1
+// 2
+// (2, -2)
+// 6
+// 3
+// true
+// (true, -1)
+// parity-expected-stdout-end
+
+fn noisy(n: Int) -> Int with IO { print(n); n }
+
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+effect Ask { ask: () -> Int }
+
+fn declared(a: Int) -> (Int, Int) with IO { (a + noisy(1), -noisy(2)) }
+
+fn handled(a: Int) -> Int { a + (perform Ask.ask() handle Ask { ask(resume) -> resume(5) }) }
+
+fn constrained(a: Int) -> Bool with IO { same(a, noisy(3)) }
+
+fn constrained_pure(a: Int) -> (Bool, Int) { (same(a, 1), -a) }
+
+fn main() with IO {
+    print(declared(1))
+    print(handled(1))
+    print(constrained(3))
+    print(constrained_pure(1))
+}

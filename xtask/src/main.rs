@@ -12,7 +12,8 @@
 //!     vm_opt runs keep their counts in metrics.tsv; with --base, a count
 //!     worse than the base's fails, unless --accept-metrics (`metrics.rs`),
 //!     and each fixture runs on the VM again with the base's kept compiler,
-//!     whose stdout and exit kind must match (behaviour, 0190 §11);
+//!     whose stdout and exit kind must match (behaviour, 0190 §11), and
+//!     heap parity fails only on a fixture the base's heap parity passed;
 //!     --only runs just the checks it names and --skip all but those, from
 //!     fmt, clippy, suite, sweeps, parity, metrics, behaviour,
 //!     debug-build-parity, debug-parity and heap-parity (--skip-suite and --skip-sweeps are
@@ -21,6 +22,17 @@
 //!     files the sweeps and parity steps run at once (default: cores - 2;
 //!     --jobs 1 checks parity fixtures one at a time); outputs in
 //!     .verify/<tag>/ (git-ignored; `store.rs`)
+//! cargo xtask gate <tag> [--base <tag>] [--cmp | --cmp=structure] [--examples <dir>]...
+//!                  [--ways <w,…>] [--fuzz <seeds>] [--fuzz-with <parts>] [--bench <target>]
+//!                  [--only <steps> | --skip <steps>] [--dry-run]
+//!     a change's checks in one command, stopping at the first that fails:
+//!     parity-check of its examples (.verify/<tag>/ unless --examples, on
+//!     --ways, default vm,llvm,llvm_heap), cargo test-all, verify <tag>
+//!     without its suite (--base and --cmp go to it), fuzz for each seed
+//!     (default 1,2; --fuzz-with is fuzz's --with), then bench <target>
+//!     --full --no-vm --no-readme (default all); the steps are parity, test,
+//!     verify, fuzz and bench; the summary lists every step; --dry-run
+//!     prints the commands and runs none (`gate.rs`)
 //! cargo xtask sweep --out <dir> [--mode cfg|core|core-opt|aether|lir|cache] [--files <list>]
 //!                   [--jobs <n>] [--timeout <seconds>] [--flux <path>] [--determinism]
 //!                   [--shuffle] [--shuffle-seed <n>]
@@ -116,6 +128,7 @@ mod bisect;
 mod census;
 mod compare;
 mod fuzz;
+mod gate;
 mod metrics;
 mod outcome;
 mod parity;
@@ -138,6 +151,7 @@ use sweep::Mode;
 
 const USAGE: &str = "usage:
   cargo xtask verify <tag> [--base <tag> [--cmp | --cmp=structure] [--accept-metrics]] [--only <checks> | --skip <checks>] [--skip-suite] [--skip-sweeps] [--det-sample <n>] [--jobs <n>]
+  cargo xtask gate <tag> [--base <tag>] [--cmp | --cmp=structure] [--examples <dir>]... [--ways <w,...>] [--fuzz <seeds>] [--fuzz-with <parts>] [--bench <target>] [--only <steps> | --skip <steps>] [--dry-run]
   cargo xtask sweep --out <dir> [--mode cfg|core|core-opt|aether|lir|cache] [--files <list>] [--jobs <n>] [--timeout <seconds>] [--flux <path>] [--determinism] [--shuffle] [--shuffle-seed <n>]
   cargo xtask compare <base sweep dir> <head sweep dir> [--content]
   cargo xtask prune [--keep <n>] [--keep-tag <tag>]... [--yes]
@@ -214,6 +228,11 @@ fn dispatch(root: &Path, args: &[String]) -> Result<bool, String> {
             };
             args.finish()?;
             verify::run_verify(root, &options)
+        }
+        "gate" => {
+            let options = gate_options(&mut args)?;
+            args.finish()?;
+            gate::run_gate(root, &options)
         }
         "sweep" => {
             let mode_name = args.value("--mode")?;
@@ -437,6 +456,38 @@ fn rewrite_options(args: &mut Args) -> Result<rewrite::Options, String> {
     Ok(options)
 }
 
+fn gate_options(args: &mut Args) -> Result<gate::Options, String> {
+    let cmp = match (args.flag("--cmp"), args.flag("--cmp=structure")) {
+        (false, false) => verify::Cmp::Off,
+        (true, false) => verify::Cmp::Any,
+        (false, true) => verify::Cmp::Structure,
+        (true, true) => return Err(format!("--cmp or --cmp=structure, not both\n{USAGE}")),
+    };
+    let base = args.value("--base")?;
+    if cmp != verify::Cmp::Off && base.is_none() {
+        return Err(format!("--cmp compares with a base: add --base <tag>\n{USAGE}"));
+    }
+    let examples = args.values("--examples")?;
+    let stages = gate::choose_stages(&args.values("--only")?, &args.values("--skip")?)
+        .map_err(|e| format!("{e}\n{USAGE}"))?;
+    Ok(gate::Options {
+        base,
+        cmp,
+        examples: (!examples.is_empty()).then_some(examples),
+        ways: args.value("--ways")?.unwrap_or_else(|| gate::DEFAULT_WAYS.to_string()),
+        seeds: match args.value("--fuzz")? {
+            Some(list) => gate::parse_seeds(&list)?,
+            None => gate::DEFAULT_SEEDS.to_vec(),
+        },
+        fuzz_with: args.value("--fuzz-with")?,
+        bench: args.value("--bench")?.unwrap_or_else(|| gate::DEFAULT_BENCH.to_string()),
+        stages,
+        dry_run: args.flag("--dry-run"),
+        // After the options, so their values are not taken as the tag.
+        tag: args.positional()?.ok_or(USAGE)?,
+    })
+}
+
 fn resolve(root: &Path, path: &str) -> PathBuf {
     root.join(path)
 }
@@ -573,6 +624,40 @@ mod tests {
         let Ok(FuzzCommand::Run(run)) = fuzz(&["--seed", "2"]) else { panic!("a run") };
         assert_eq!(run.parts, fuzz::Parts::NONE);
         assert!(fuzz(&["--with", "nope"]).is_err());
+    }
+
+    fn gate(args: &[&str]) -> Result<gate::Options, String> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let mut args = Args::new(&args);
+        let options = gate_options(&mut args)?;
+        args.finish()?;
+        Ok(options)
+    }
+
+    #[test]
+    fn a_gate_takes_its_tag_wherever_the_options_are() {
+        let Ok(options) = gate(&["--base", "perf-gaps", "t8", "--cmp", "--fuzz-with", "effects"])
+        else {
+            panic!("a gate");
+        };
+        assert_eq!(options.tag, "t8");
+        assert_eq!(options.base.as_deref(), Some("perf-gaps"));
+        assert_eq!(options.cmp, verify::Cmp::Any);
+        assert_eq!(options.fuzz_with.as_deref(), Some("effects"));
+        assert_eq!(options.seeds, gate::DEFAULT_SEEDS);
+        assert_eq!(options.examples, None);
+        assert_eq!(options.stages, gate::Stage::ALL);
+        let Ok(options) =
+            gate(&["t9", "--examples", "a", "--examples", "b", "--fuzz", "4", "--skip", "bench"])
+        else {
+            panic!("a gate");
+        };
+        assert_eq!(options.examples, Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(options.seeds, [4]);
+        assert!(!options.stages.contains(&gate::Stage::Bench));
+        assert!(gate(&["t8", "--cmp"]).is_err(), "--cmp needs --base");
+        assert!(gate(&["--base", "b"]).is_err(), "a gate needs a tag");
+        assert!(gate(&["t8", "extra"]).is_err());
     }
 
     #[test]

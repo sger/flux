@@ -268,8 +268,10 @@ impl DebugBuilder {
         // The declares of variables of inlined lambdas, which need a location
         // inlined as their scope is (0188 S9c).
         let mut inlined_declares = Vec::new();
-        // A raw Int is a plain number, which flux_lldb.py shows as `FluxInt`.
+        // A raw Int is a plain number, which flux_lldb.py shows as `FluxInt`,
+        // and a raw Float a double, `FluxFloat` (proposal 0210).
         let raw = crate::lir::verify::raw_words(func);
+        let floats = crate::lir::verify::float_words(func);
         for (index, var) in debug.vars.iter().enumerate() {
             let value = format!("v{}", var.var.0);
             if !defined.contains(value.as_str()) {
@@ -278,6 +280,8 @@ impl DebugBuilder {
             let param = func.params.iter().position(|param| *param == var.var);
             let ty = if var.kind == LirVarKind::Captured {
                 self.word_type("FluxCaptured")
+            } else if floats.contains(&var.var) {
+                self.float_type()
             } else if raw.contains(&var.var) {
                 self.word_type("FluxInt")
             } else {
@@ -406,6 +410,23 @@ impl DebugBuilder {
     }
 
     /// The typedef `name` of a 64-bit word.
+    /// `FluxFloat`: a typedef of an 8-byte DWARF float, so a debugger reads
+    /// a raw Float's word as the double it holds.
+    fn float_type(&mut self) -> u32 {
+        if let Some(node) = self.types.get("FluxFloat") {
+            return *node;
+        }
+        let double = self
+            .debug
+            .node("!DIBasicType(name: \"double\", size: 64, encoding: DW_ATE_float)".to_string());
+        let node = self.debug.node(format!(
+            "!DIDerivedType(tag: DW_TAG_typedef, name: \"FluxFloat\", file: !{}, baseType: !{double})",
+            self.file
+        ));
+        self.types.insert("FluxFloat", node);
+        node
+    }
+
     fn word_type(&mut self, name: &'static str) -> u32 {
         if let Some(node) = self.types.get(name) {
             return *node;
@@ -433,7 +454,8 @@ impl DebugBuilder {
     ///
     /// - `FluxCtor`, an enumeration naming each constructor tag;
     /// - for each constructor this module declares with fields, a structure
-    ///   `FluxCtor.Name` laid out as its heap object, naming the fields.
+    ///   `FluxCtor.Name` laid out as its heap object, naming the fields; a
+    ///   raw Float field (proposal 0210 S2) is a `FluxFloat`.
     ///
     /// No variable has these types, so the compile unit retains them.
     /// CodeView builds skip them: only `flux_lldb.py` reads them.
@@ -468,6 +490,9 @@ impl DebugBuilder {
         let mut retained = vec![ctor];
 
         let value = self.word_type("FluxValue");
+        let uint16 = self.debug.node(
+            "!DIBasicType(name: \"uint16_t\", size: 16, encoding: DW_ATE_unsigned)".to_string(),
+        );
         let mut declared: Vec<(&String, &Vec<Option<String>>)> =
             program.constructor_fields.iter().collect();
         declared.sort();
@@ -477,11 +502,15 @@ impl DebugBuilder {
             }
             let mut members = vec![
                 self.member("ctor_tag", ctor, 32, 0),
-                self.member("field_count", int32, 32, 32),
+                self.member("count", uint16, 16, 32),
+                self.member("raw", uint16, 16, 48),
             ];
+            let raw = usize::from(program.constructor_raw.get(name).copied().unwrap_or(0));
+            let first_raw = fields.len().saturating_sub(raw);
             for (index, field) in fields.iter().enumerate() {
                 let field_name = field.clone().unwrap_or_else(|| format!("_{index}"));
-                members.push(self.member(&field_name, value, 64, 64 + 64 * index as u64));
+                let ty = if index < first_raw { value } else { self.float_type() };
+                members.push(self.member(&field_name, ty, 64, 64 + 64 * index as u64));
             }
             let elements = self.debug.node(format!(
                 "!{{{}}}",

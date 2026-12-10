@@ -1,0 +1,31 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-271. The rest of `effect_undeclared_in_an_operand_ki271`: an
+//      effectful call in a statement, a `perform`, a method, or beside a
+//      call with a class constraint. It is a file of its own because
+//      `--strict` adds errors, and only the first 50 are printed.
+
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+effect Ask { ask: () -> Int }
+
+class Size<a> {
+    fn size_of(x: a) -> Int
+    fn doubled(x: a) -> Int { 2 * noisy() } //~ E400
+}
+
+instance Size<Int> {
+    fn size_of(x) { x + noisy() } //~ E400
+}
+
+fn in_let_value(a: Int) -> Int { let b = a + noisy(); b } //~ E400
+fn in_destructured(a: Int) -> Int { let (b, c) = (a, noisy()); b + c } //~ E400
+fn in_returned(a: Int) -> Int { return noisy(); } //~ E400
+fn in_printed(a: Int) -> (Int, Unit) { (a, print("x")) } //~ E400
+fn in_performed(a: Int) -> Int { a + perform Ask.ask() } //~ E400
+fn in_constrained(a: Int) -> Bool { same(a, noisy()) } //~ E400
+fn in_constrained_operand(a: Int) -> Bool { same(a, 1) && noisy() == 1 } //~ E400
+
+fn main() with IO { print(in_returned(1)) }

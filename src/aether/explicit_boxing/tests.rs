@@ -20,6 +20,14 @@ fn int_binder(id: u32) -> CoreBinder {
     binder(id, FluxRep::IntRep)
 }
 
+fn float_binder(id: u32) -> CoreBinder {
+    binder(id, FluxRep::FloatRep)
+}
+
+fn float(x: f64) -> CoreExpr {
+    CoreExpr::Lit(CoreLit::Float(x), s())
+}
+
 fn v(binder: CoreBinder) -> CoreExpr {
     CoreExpr::bound_var(&binder, s())
 }
@@ -61,6 +69,22 @@ fn cons(head: CorePat, tail: CorePat) -> CorePat {
 /// result with the checker and Core lint, checks that a second run changes
 /// nothing, and prints `f`.
 fn boxed(params: Vec<CoreBinder>, body: CoreExpr) -> String {
+    boxed_with(params, body, &WorkerMap::new())
+}
+
+/// [`boxed`], with `workers` saying which of `f` and `g` are raw Int workers.
+fn boxed_with(params: Vec<CoreBinder>, body: CoreExpr, workers: &WorkerMap) -> String {
+    boxed_with_ctors(params, body, workers, &Default::default())
+}
+
+/// [`boxed_with`], with `ctor_raw` saying which constructor fields are raw
+/// Floats.
+fn boxed_with_ctors(
+    params: Vec<CoreBinder>,
+    body: CoreExpr,
+    workers: &WorkerMap,
+    ctor_raw: &ConstructorRaw,
+) -> String {
     let mut program = CoreProgram {
         defs: vec![
             CoreDef::new(tagged(GLOBAL), int(0), false, s()),
@@ -68,15 +92,15 @@ fn boxed(params: Vec<CoreBinder>, body: CoreExpr) -> String {
         ],
         top_level_items: Vec::new(),
     };
-    explicit_boxing(&mut program);
-    if let Err(violations) = check::check_program(&program) {
+    explicit_boxing(&mut program, workers, ctor_raw);
+    if let Err(violations) = check::check_program(&program, workers, ctor_raw) {
         panic!("the checker rejects the output: {violations:?}\n{}", show(&program.defs[1].expr));
     }
     if let Err(errors) = crate::core::passes::lint::lint_core_program(&program) {
         panic!("Core lint rejects the output: {errors:?}\n{}", show(&program.defs[1].expr));
     }
     let once = format!("{:?}", program.defs);
-    explicit_boxing(&mut program);
+    explicit_boxing(&mut program, workers, ctor_raw);
     assert_eq!(format!("{:?}", program.defs), once, "a second run changes the program");
     show(&program.defs[1].expr)
 }
@@ -91,6 +115,7 @@ fn show(expr: &CoreExpr) -> String {
             None => "?".to_string(),
         },
         CoreExpr::Lit(CoreLit::Int(n), _) => n.to_string(),
+        CoreExpr::Lit(CoreLit::Float(x), _) => format!("{x:?}"),
         CoreExpr::Lit(lit, _) => format!("{lit:?}"),
         CoreExpr::Lam { params, body, .. } => {
             let params: Vec<_> = params.iter().map(show_binder).collect();
@@ -135,6 +160,7 @@ fn show_all(exprs: &[CoreExpr]) -> String {
 fn show_binder(binder: &CoreBinder) -> String {
     match binder.rep {
         FluxRep::IntRep => format!("v{}:I", binder.id.0),
+        FluxRep::FloatRep => format!("v{}:F", binder.id.0),
         FluxRep::BoolRep => format!("v{}:B", binder.id.0),
         _ => format!("v{}", binder.id.0),
     }
@@ -147,6 +173,7 @@ fn show_pat(pat: &CorePat) -> String {
             format!("{tag:?}({})", fields.iter().map(show_pat).collect::<Vec<_>>().join(", "))
         }
         CorePat::Lit(CoreLit::Int(n)) => n.to_string(),
+        CorePat::Lit(CoreLit::Float(x)) => format!("{x:?}"),
         CorePat::Wildcard => "_".to_string(),
         other => format!("{other:?}"),
     }
@@ -456,6 +483,81 @@ fn a_variable_pattern_on_a_raw_scrutinee_is_raw() {
     );
 }
 
+// ── Floats (proposal 0210) ──────────────────────────────────────────────
+
+#[test]
+fn a_float_parameter_read_raw_stays_borrowed() {
+    // fn f(x: Float) = g(x, -(x * 2.0))
+    let (x, y, z) = (float_binder(1), float_binder(2), float_binder(3));
+    let body = let_(
+        y,
+        op(CorePrimOp::FMul, vec![v(x), float(2.0)]),
+        let_(z, op(CorePrimOp::Neg, vec![v(y)]), call(vec![v(x), v(z)])),
+    );
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v902:F = UnboxFloat(v1); let v2:F = FMul(v902, 2.0); \
+         let v3:F = FNeg(v2); let v903 = BoxFloat(v3); g(v1, v903)"
+    );
+}
+
+#[test]
+fn a_float_call_result_stays_a_box_until_read_raw() {
+    // fn f(x) = { let r: Float = g(x); let s = r + r; g(r, s) }
+    let (x, r, sum) = (tagged(1), float_binder(2), float_binder(3));
+    let body = let_(
+        r,
+        call(vec![v(x)]),
+        let_(sum, op(CorePrimOp::FAdd, vec![v(r), v(r)]), call(vec![v(r), v(sum)])),
+    );
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v2 = g(v1); let v902:F = UnboxFloat(v2); let v3:F = FAdd(v902, v902); \
+         let v903 = BoxFloat(v3); g(v2, v903)"
+    );
+}
+
+#[test]
+fn a_lambda_capturing_a_raw_float_gets_a_box() {
+    // fn f(x: Float) = { let y = x * x; fn(z) { y } }
+    let (x, y, k, z) = (float_binder(1), float_binder(2), tagged(3), tagged(4));
+    let body = let_(y, op(CorePrimOp::FMul, vec![v(x), v(x)]), let_(k, lam(vec![z], v(y)), v(k)));
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v902:F = UnboxFloat(v1); let v2:F = FMul(v902, v902); \
+         let v903 = BoxFloat(v2); let v3 = \\(v4) -> v903; v3"
+    );
+}
+
+#[test]
+fn a_float_parameter_matched_against_literals_is_read_raw() {
+    // fn f(x: Float) = match x { 0.0 -> 1.0, _ -> x }
+    let x = float_binder(1);
+    let body = case(
+        v(x),
+        vec![
+            alt(CorePat::Lit(CoreLit::Float(0.0)), None, float(1.0)),
+            alt(CorePat::Wildcard, None, v(x)),
+        ],
+    );
+    assert_eq!(
+        boxed(vec![x], body),
+        "\\(v1) -> let v902:F = UnboxFloat(v1); case v902 { 0.0 -> 1.0 | _ -> v1 }"
+    );
+}
+
+#[test]
+fn a_dictionarys_floats_stay_boxed() {
+    let x = float_binder(1);
+    let mut dict = CoreDef::new(tagged(FUNCTION), lam(vec![x], v(x)), false, s());
+    dict.is_dict_def = true;
+    let mut program = CoreProgram { defs: vec![dict], top_level_items: Vec::new() };
+    explicit_boxing(&mut program, &Default::default(), &Default::default());
+    assert_eq!(check::check_program(&program, &Default::default(), &Default::default()), Ok(()));
+    let CoreExpr::Lam { params, .. } = &program.defs[0].expr else { panic!("not a lambda") };
+    assert_eq!(params[0].rep, FluxRep::BoxedRep);
+}
+
 #[test]
 fn a_dictionary_is_left_alone() {
     let n = int_binder(1);
@@ -463,6 +565,169 @@ fn a_dictionary_is_left_alone() {
     dict.is_dict_def = true;
     let mut program = CoreProgram { defs: vec![dict], top_level_items: Vec::new() };
     let before = format!("{:?}", program.defs);
-    explicit_boxing(&mut program);
+    explicit_boxing(&mut program, &Default::default(), &Default::default());
     assert_eq!(format!("{:?}", program.defs), before);
+}
+
+/// `f` (and `g`, when `g_too`) as a worker whose parameters are raw where
+/// `raw` says, with a raw result.
+fn workers(raw: &[bool], g_too: bool) -> WorkerMap {
+    let int = |raw: bool| raw.then_some(RawKind::Int);
+    let abi =
+        WorkerAbi { raw_params: raw.iter().map(|&raw| int(raw)).collect(), raw_result: int(true) };
+    let mut map = WorkerMap::new();
+    map.insert(CoreBinderId(FUNCTION), abi.clone());
+    if g_too {
+        map.insert(CoreBinderId(GLOBAL), abi);
+    }
+    map
+}
+
+/// A call to `f` itself.
+fn call_self(args: Vec<CoreExpr>) -> CoreExpr {
+    CoreExpr::apply(v(tagged(FUNCTION)), args, s())
+}
+
+#[test]
+fn a_worker_keeps_its_raw_parameter_and_gives_a_raw_result() {
+    // fn f(n: Int) -> Int = n + 1, a worker
+    let n = int_binder(1);
+    let body = op(CorePrimOp::IAdd, vec![v(n), int(1)]);
+    assert_eq!(boxed_with(vec![n], body, &workers(&[true], false)), "\\(v1:I) -> IAdd(v1, 1)");
+}
+
+#[test]
+fn a_recursive_worker_call_passes_and_takes_raw_words() {
+    // fn f(n: Int) -> Int = { let a = n - 1; let r = f(a); r + n }: no box
+    // before the call and no unbox after it.
+    let (n, a, r) = (int_binder(1), int_binder(2), int_binder(3));
+    let body = let_(
+        a,
+        op(CorePrimOp::ISub, vec![v(n), int(1)]),
+        let_(r, call_self(vec![v(a)]), op(CorePrimOp::IAdd, vec![v(r), v(n)])),
+    );
+    assert_eq!(
+        boxed_with(vec![n], body, &workers(&[true], false)),
+        "\\(v1:I) -> let v2:I = ISub(v1, 1); let v3:I = v901(v2); IAdd(v3, v1)"
+    );
+}
+
+#[test]
+fn a_worker_tail_call_stays_last() {
+    // fn f(n: Int) -> Int = f(n - 1), a worker: the call is still the tail.
+    let (n, a) = (int_binder(1), int_binder(2));
+    let body = let_(a, op(CorePrimOp::ISub, vec![v(n), int(1)]), call_self(vec![v(a)]));
+    assert_eq!(
+        boxed_with(vec![n], body, &workers(&[true], false)),
+        "\\(v1:I) -> let v2:I = ISub(v1, 1); v901(v2)"
+    );
+}
+
+#[test]
+fn a_caller_that_is_not_a_worker_passes_raw_and_boxes_the_result() {
+    // fn f(n: Int) = g(n), where only `g` is a worker: `n` is read raw, so
+    // its unbox consumes it, and the raw result is boxed for `f`'s caller.
+    let n = int_binder(1);
+    let mut map = WorkerMap::new();
+    let int = Some(RawKind::Int);
+    map.insert(CoreBinderId(GLOBAL), WorkerAbi { raw_params: vec![int], raw_result: int });
+    assert_eq!(
+        boxed_with(vec![n], call(vec![v(n)]), &map),
+        "\\(v1) -> let v902:I = UnboxIntMove(v1); let v903:I = g(v902); BoxInt(v903)"
+    );
+}
+
+#[test]
+fn a_worker_parameter_left_tagged_is_a_source() {
+    // fn f(n: Int, k: Int) -> Int = g(n) + k, where `n` stays tagged.
+    let (n, k, r) = (int_binder(1), int_binder(2), int_binder(3));
+    let body = let_(r, call(vec![v(n)]), op(CorePrimOp::IAdd, vec![v(r), v(k)]));
+    assert_eq!(
+        boxed_with(vec![n, k], body, &workers(&[false, true], false)),
+        "\\(v1, v2:I) -> let v3 = g(v1); let v902:I = UnboxIntMove(v3); IAdd(v902, v2)"
+    );
+}
+
+/// `Pair(_, Float)`'s last field is raw (proposal 0210 S2).
+const PAIR: u32 = 950;
+
+fn pair_layout() -> ConstructorRaw {
+    std::iter::once((Symbol::new(PAIR), 1)).collect()
+}
+
+#[test]
+fn a_constructor_takes_its_raw_float_field_raw() {
+    // fn f(x: Float, p) = Pair(p, x * 2.0)
+    let (x, p, y) = (float_binder(1), tagged(2), float_binder(3));
+    let con = CoreExpr::Con {
+        tag: CoreTag::Named(Symbol::new(PAIR)),
+        fields: vec![v(p), v(y)],
+        span: s(),
+    };
+    let body = let_(y, op(CorePrimOp::FMul, vec![v(x), float(2.0)]), con);
+    assert_eq!(
+        boxed_with_ctors(vec![x, p], body, &WorkerMap::new(), &pair_layout()),
+        "\\(v1, v2) -> let v902:F = UnboxFloat(v1); let v3:F = FMul(v902, 2.0); \
+         Named(Symbol(950))(v2, v3)"
+    );
+}
+
+#[test]
+fn a_constructor_called_by_name_takes_its_raw_float_field_raw() {
+    // fn f(p, x: Float) = Pair(p, x), the field read from a borrowed box
+    let (p, x) = (tagged(1), float_binder(2));
+    let ctor = CoreExpr::Var { var: CoreVarRef::unresolved(Symbol::new(PAIR)), span: s() };
+    let body = CoreExpr::apply(ctor, vec![v(p), v(x)], s());
+    assert_eq!(
+        boxed_with_ctors(vec![p, x], body, &WorkerMap::new(), &pair_layout()),
+        "\\(v1, v2) -> let v902:F = UnboxFloat(v2); ?(v1, v902)"
+    );
+}
+
+#[test]
+fn a_raw_float_field_binds_the_raw_word() {
+    // fn f(c) = match c { Pair(a, b) -> g(a, b + 1.0) }
+    let (c, a, b, sum) = (tagged(1), tagged(2), tagged(3), float_binder(4));
+    let pat = CorePat::Con {
+        tag: CoreTag::Named(Symbol::new(PAIR)),
+        fields: vec![CorePat::Var(a), CorePat::Var(b)],
+    };
+    let rhs = let_(sum, op(CorePrimOp::FAdd, vec![v(b), float(1.0)]), call(vec![v(a), v(sum)]));
+    let body = case(v(c), vec![alt(pat, None, rhs)]);
+    assert_eq!(
+        boxed_with_ctors(vec![c], body, &WorkerMap::new(), &pair_layout()),
+        "\\(v1) -> case v1 { Named(Symbol(950))(v2, v3:F) -> let v4:F = FAdd(v3, 1.0); \
+         let v902 = BoxFloat(v4); g(v2, v902) }"
+    );
+}
+
+#[test]
+fn a_parameter_stored_in_a_raw_field_is_read_raw() {
+    // fn f(p, x: Float) = Pair(p, x)
+    let (p, x) = (tagged(1), float_binder(2));
+    let con = CoreExpr::Con {
+        tag: CoreTag::Named(Symbol::new(PAIR)),
+        fields: vec![v(p), v(x)],
+        span: s(),
+    };
+    let globals = HashSet::new();
+    let (params, layout) = (vec![p, x], pair_layout());
+    let workers = WorkerMap::new();
+    assert!(reads_param_raw(&globals, &params, &con, x.id, &workers, &layout));
+    assert!(!reads_param_raw(&globals, &params, &con, x.id, &workers, &Default::default()));
+}
+
+#[test]
+fn a_wildcard_raw_float_field_gets_a_raw_binder() {
+    // fn f(c) = match c { Pair(a, _) -> a }
+    let (c, a) = (tagged(1), tagged(2));
+    let pat = CorePat::Con {
+        tag: CoreTag::Named(Symbol::new(PAIR)),
+        fields: vec![CorePat::Var(a), CorePat::Wildcard],
+    };
+    let body = case(v(c), vec![alt(pat, None, v(a))]);
+    assert_eq!(
+        boxed_with_ctors(vec![c], body, &WorkerMap::new(), &pair_layout()),
+        "\\(v1) -> case v1 { Named(Symbol(950))(v2, v902:F) -> v2 }"
+    );
 }

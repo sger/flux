@@ -1,0 +1,20 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-271. The checks before the CFG path also look for a wrong argument
+//      count, a bad index, a bad negation and a name bound twice. Inside an
+//      operand, a tuple or a `return`, each was missed and failed at run
+//      time, or natively computed a wrong value.
+
+fn two(a: Int, b: Int) -> Int { a + b }
+
+fn in_operand(a: Int) -> Int { a + two(1) } //~ E056
+fn in_tuple(a: Int) -> (Int, Int) { (a, two(1)) } //~ E056
+fn in_returned(a: Int) -> Int { return two(1); } //~ E056
+fn in_index(a: Int) -> (Int, Option<Int>) { (a, [|1|]["x"]) } //~ E300
+fn in_block_bound_twice(a: Int) -> (Int, Int) { (a, do { let b = 1; let b = 2; b }) } //~ E001
+fn in_block_assigned(a: Int) -> (Int, Int) { (a, do { let b = 1; b = 2; b }) } //~ E002
+
+// Away from `in_index`: an E300 close to another is left out of the report.
+fn in_negation(a: Int) -> (Int, String) { (a, -"x") } //~ E300
+
+fn main() with IO { print(in_operand(1)) }

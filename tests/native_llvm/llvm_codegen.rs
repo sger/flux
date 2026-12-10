@@ -203,20 +203,37 @@ fn rem(x: Int, y: Int) -> Int { x % y }
     }
 }
 
-/// A function over Ints is emitted once. Proposal 0140's `$w` worker copy
-/// was never called by anything but another worker, so it only added code
-/// and a second debug location for each line.
+/// The text of the function `@name` defines, found by its `define` line
+/// rather than its first mention, which may be a call.
+fn defined_function<'a>(ll: &'a str, name: &str) -> &'a str {
+    let marker = format!("@{name}(");
+    let start = ll
+        .match_indices("define ")
+        .map(|(at, _)| at)
+        .find(|&at| ll[at..].lines().next().is_some_and(|line| line.contains(&marker)))
+        .unwrap_or_else(|| panic!("no definition of {name}:\n{ll}"));
+    let rest = &ll[start..];
+    &rest[..rest.find("\n}").map_or(rest.len(), |end| end + 2)]
+}
+
+/// An Int function's known calls go to a worker over raw words, and its own
+/// symbol stays a tagged wrapper (proposal 0209). Before, every recursive
+/// call tagged its argument and untagged its result, which also hid fib's
+/// associative add from LLVM's tail-recursion elimination.
+// @KI-256: part b, raw Int workers for direct calls.
 #[test]
-fn an_int_function_has_no_unused_worker_copy() {
+fn an_int_function_calls_its_raw_worker() {
     let ran = crate::support::flux_runner::flux_source(
         r#"
-fn add(x: Int, y: Int) -> Int { x + y }
+fn fibonacci(n: Int) -> Int {
+    if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) }
+}
 
 fn main() with IO {
-    print(add(1, 2))
+    print(fibonacci(20))
 }
 "#,
-        "no_worker_copy",
+        "raw_int_worker",
     )
     .native()
     .no_cache()
@@ -224,10 +241,79 @@ fn main() with IO {
     .run();
     assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
     let ll = &ran.stdout;
-    assert!(ll.contains("_add("), "no add function in the emitted IR:\n{ll}");
-    let workers: Vec<&str> =
-        ll.lines().filter(|line| line.starts_with("define") && line.contains("$w(")).collect();
-    assert!(workers.is_empty(), "worker copies emitted: {workers:?}");
+    let worker = defined_function(ll, "flux_fibonacci$w");
+    assert!(
+        worker.starts_with("define internal fastcc i64 @flux_fibonacci$w(i64"),
+        "the worker isn't internal over a raw word:\n{worker}"
+    );
+    let recursive = worker.matches("call fastcc i64 @flux_fibonacci$w(i64").count();
+    assert_eq!(recursive, 2, "the worker's recursive calls don't name it:\n{worker}");
+    assert!(!worker.contains("@flux_fibonacci("), "the worker calls the tagged wrapper:\n{worker}");
+    let wrapper = defined_function(ll, "flux_fibonacci");
+    let count = |op: &str| wrapper.lines().filter(|line| line.contains(op)).count();
+    assert_eq!(count("ashr i64"), 1, "the wrapper doesn't untag once:\n{wrapper}");
+    assert_eq!(count("@flux_fibonacci$w("), 1, "the wrapper doesn't call the worker:\n{wrapper}");
+    assert_eq!(count("shl i64"), 1, "the wrapper doesn't retag once:\n{wrapper}");
+}
+
+// @KI-259: a callee that yields returns the sentinel (10), so the caller tests
+// the call's result and does not call `flux_is_yielding`. @KI-258: a final
+// yield returns 26, one bit away: one test takes either, and the yield block
+// tells them apart by the result too.
+#[test]
+fn a_call_that_may_yield_compares_its_result_with_the_sentinel() {
+    let ran = crate::support::flux_runner::flux_source(
+        r#"
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn product(xs: List<Int>) -> Int with Abort {
+    match xs {
+        [] -> 0,
+        [y | ys] -> if y == 0 { perform Abort.done(0) } else { y * product(ys) },
+    }
+}
+
+fn main() with IO {
+    print(product([3, 2, 1, 0, 5]) handle Abort { done(resume, r) -> r })
+}
+"#,
+        "yield_check_sentinel",
+    )
+    .native()
+    .no_cache()
+    .args(&["--emit-llvm"])
+    .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let product = llvm_function_text(&ran.stdout, "flux_product");
+    let lines: Vec<&str> = product.lines().map(str::trim).collect();
+    let call = lines
+        .iter()
+        .position(|line| line.contains("call fastcc i64 @flux_product("))
+        .unwrap_or_else(|| panic!("no recursive call in product:\n{product}"));
+    let result = lines[call].split(" = ").next().expect("the call has a result");
+    let merge = format!("or i64 {result}, 16");
+    let merged = lines[call + 1..]
+        .iter()
+        .take(3)
+        .find(|line| line.contains(&merge))
+        .and_then(|line| line.split(" = ").next())
+        .unwrap_or_else(|| panic!("the recursive call's result is not merged:\n{product}"));
+    let compare = format!("icmp eq i64 {merged}, 26");
+    assert!(
+        lines[call + 1..].iter().take(4).any(|line| line.contains(&compare)),
+        "the recursive call's result is not compared with the sentinels:\n{product}"
+    );
+    let is_final = format!("icmp eq i64 {result}, 26");
+    assert!(
+        lines.iter().any(|line| line.contains(&is_final)),
+        "the yield block doesn't test for a final yield:\n{product}"
+    );
+    assert!(
+        !product.contains("@flux_is_yielding"),
+        "product still calls flux_is_yielding:\n{product}"
+    );
 }
 
 #[test]
@@ -285,7 +371,9 @@ fn boxing_instructions_emit_the_tag_and_untag() {
         next_var: 3,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
-        raw_ints: std::collections::HashSet::new(),
+        raw_words: std::collections::HashMap::new(),
+        raw_result: None,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -324,7 +412,9 @@ fn an_int_constant_is_raw_and_a_big_int_keeps_its_tagged_word() {
         next_var: 2,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
-        raw_ints: std::collections::HashSet::new(),
+        raw_words: std::collections::HashMap::new(),
+        raw_result: None,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -365,7 +455,9 @@ fn a_shell_free_pushes_an_owned_chunk_block_inline() {
         next_var: 2,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
-        raw_ints: std::collections::HashSet::new(),
+        raw_words: std::collections::HashMap::new(),
+        raw_result: None,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -439,7 +531,9 @@ fn outlines_excess_run_async_with_calls_before_llvm_rendering() {
         next_var: 13,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
-        raw_ints: std::collections::HashSet::new(),
+        raw_words: std::collections::HashMap::new(),
+        raw_result: None,
+        is_worker: false,
         result_rep: FluxRep::TaggedRep,
         debug: None,
     });
@@ -562,8 +656,9 @@ fn lir_of(source: &str, label: &str, name: &str) -> String {
 }
 
 /// An Int let is a raw word natively: a chain of Int operations on lets
-/// neither untags nor tags between them. The parameters are unboxed once,
-/// the result is boxed once, and the literal operand is a raw constant.
+/// neither untags nor tags between them. The literal operand is a raw
+/// constant, and in the raw worker the parameters arrive raw and the result
+/// leaves raw; the wrapper unboxes and boxes them (KI-256).
 #[test]
 fn int_arithmetic_on_lets_has_no_tag_or_untag_between_operations() {
     let lir = lir_of(
@@ -579,12 +674,134 @@ fn main() with IO {
 }
 "#,
         "raw_int_chain",
-        "mix",
+        "mix$w",
     );
     assert!(!lir.contains("tag_int("), "{lir}");
-    assert_eq!(lir.matches("unbox_int_move(").count(), 2, "{lir}");
-    assert_eq!(lir.matches("= box_int(").count(), 1, "{lir}");
+    assert_eq!(lir.matches("unbox_int_move(").count(), 0, "{lir}");
+    assert_eq!(lir.matches("= box_int(").count(), 0, "{lir}");
     assert!(lir.contains("const Int(2)"), "{lir}");
+}
+
+/// A Float let is a raw double natively (proposal 0210): a chain of Float
+/// operations neither boxes nor unboxes between them, and calls no runtime
+/// helper. In the worker the parameters arrive raw and the result leaves
+/// raw, so nothing is counted either.
+#[test]
+fn float_arithmetic_on_lets_has_no_box_or_unbox_between_operations() {
+    let lir = lir_of(
+        r#"
+fn mix(x: Float, y: Float) -> Float {
+    let a = x * 2.0
+    let b = a + y
+    b - 1.5
+}
+
+fn main() with IO {
+    print(mix(3.0, 4.0))
+}
+"#,
+        "raw_float_chain",
+        "mix$w",
+    );
+    for absent in ["box_float(", "unbox_float", "call F", "drop ", "dup "] {
+        assert!(!lir.contains(absent), "`{absent}` in:\n{lir}");
+    }
+    for op in ["fmul(", "fadd(", "fsub("] {
+        assert_eq!(lir.matches(op).count(), 1, "`{op}` in:\n{lir}");
+    }
+}
+
+/// A Float function's known calls go to a worker whose Float positions are
+/// LLVM doubles (proposal 0210); its own symbol stays the boxing wrapper.
+#[test]
+fn a_float_function_calls_its_double_worker() {
+    let ran = crate::support::flux_runner::flux_source(
+        r#"
+fn mix(x: Float, y: Float, n: Int) -> Float {
+    if n == 0 { x } else { mix(x * 0.5 + y, y, n - 1) }
+}
+
+fn main() with IO {
+    print(mix(3.0, 4.0, 10))
+}
+"#,
+        "raw_float_worker",
+    )
+    .native()
+    .no_cache()
+    .args(&["--emit-llvm"])
+    .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let ll = &ran.stdout;
+    let worker = defined_function(ll, "flux_mix$w");
+    assert!(
+        worker.starts_with("define internal fastcc double @flux_mix$w(double"),
+        "the worker isn't internal over doubles:\n{worker}"
+    );
+    for absent in ["flux_box_float_rt", "flux_unbox_float_rt", "flux_bump_alloc"] {
+        assert!(!worker.contains(absent), "the worker calls `{absent}`:\n{worker}");
+    }
+    let wrapper = defined_function(ll, "flux_mix");
+    let calls = wrapper.lines().filter(|line| line.contains("@flux_mix$w(")).count();
+    assert_eq!(calls, 1, "the wrapper doesn't call the worker:\n{wrapper}");
+}
+
+const RAW_FIELDS: &str = r#"
+data Vec { Vec(Float, Float, Float) }
+
+fn scale(v: Vec, k: Float) -> Vec {
+    match v { Vec(x, y, z) -> Vec(x * k, y * k, z * k) }
+}
+
+fn norm2(v: Vec) -> Float {
+    match v { Vec(x, y, z) -> x * x + y * y + z * z }
+}
+
+fn main() with IO {
+    print(norm2(scale(Vec(1.0, 2.0, 3.0), 2.0)))
+}
+"#;
+
+/// A constructor's trailing Float fields are raw words in its cell
+/// (proposal 0210, S2): a match reads them raw and a constructor takes them
+/// raw, so no field is boxed, unboxed or counted on the way.
+#[test]
+fn a_constructor_s_float_fields_are_read_and_written_raw() {
+    let scale = lir_of(RAW_FIELDS, "raw_fields", "scale$w");
+    for absent in ["box_float(", "unbox_float", "dup "] {
+        assert!(!scale.contains(absent), "`{absent}` in:\n{scale}");
+    }
+    let norm2 = lir_of(RAW_FIELDS, "raw_fields", "norm2$w");
+    assert!(!norm2.contains("unbox_float"), "{norm2}");
+}
+
+/// A cell whose fields are all raw Floats has nothing for the runtime to
+/// scan, and its count word gives the raw count in its high half: three of
+/// three is `3 | 3 << 16`. A constant one is static, with the doubles' bits
+/// in place of references to Float boxes.
+#[test]
+fn a_cell_of_raw_floats_scans_nothing_and_counts_its_raw_fields() {
+    let ran = crate::support::flux_runner::flux_source(RAW_FIELDS, "raw_fields_ir")
+        .native()
+        .no_cache()
+        .args(&["--emit-llvm"])
+        .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    let ll = &ran.stdout;
+    let worker = defined_function(ll, "flux_scale$w");
+    assert!(
+        worker.contains("@flux_bump_alloc_filled(i32 32, i32 0, i32 242)"),
+        "the fresh cell isn't allocated with scan 0:\n{worker}"
+    );
+    assert!(worker.contains("store i32 196611,"), "no raw count in the count word:\n{worker}");
+    let statics: Vec<&str> = ll.lines().filter(|line| line.starts_with("@flux.ctor.")).collect();
+    assert!(
+        statics.iter().any(|line| line.contains("i8 0, i8 242, i16 0, i32 ")
+            && line.contains(", i32 196611,")
+            && !line.contains("@flux.float")),
+        "no static Vec with raw fields:\n{}",
+        statics.join("\n")
+    );
 }
 
 /// Both arms of an Int let's `if` give a raw word: the literal arm is a raw
@@ -603,7 +820,7 @@ fn main() with IO {
 }
 "#,
         "raw_int_join",
-        "pick",
+        "pick$w",
     );
     assert!(!lir.contains("tag_int("), "{lir}");
     assert!(lir.contains("const Int(7)"), "{lir}");
@@ -628,7 +845,7 @@ fn main() with IO {
 }
 "#,
         "raw_int_match",
-        "named",
+        "named$w",
     );
     assert!(!lir.contains("call CmpEq("), "{lir}");
     assert_eq!(lir.matches("icmp eq").count(), 2, "{lir}");
@@ -729,4 +946,45 @@ fn main() with IO {
     assert!(!last.contains("@flux_yield_extend"), "{last}");
     let worked = clause("worked");
     assert!(worked.contains("@flux_yield_extend"), "{worked}");
+}
+
+/// A reuse on the unique path of a function that can't yield writes in
+/// place without testing the cell again. In one that can yield it tests
+/// again: a continuation resumed twice shares the cell (KI-257).
+#[test]
+fn a_reuse_on_a_unique_path_tests_again_only_where_a_yield_can_share_the_cell() {
+    let source = r#"
+effect Tick {
+    tick : () -> Int
+}
+
+fn next() -> Int with Tick {
+    perform Tick.tick()
+}
+
+fn bump(xs: List<Int>) -> List<Int> {
+    match xs {
+        [h | t] -> [h + 1 | bump(t)],
+        _ -> [],
+    }
+}
+
+fn bump_ticking(xs: List<Int>) -> List<Int> with Tick {
+    match xs {
+        [h | t] -> [h + next() | bump_ticking(t)],
+        _ -> [],
+    }
+}
+
+fn main() with IO {
+    let ys = bump_ticking(bump([1, 2, 3])) handle Tick {
+        tick(resume) -> resume(1)
+    }
+    print(ys)
+}
+"#;
+    let returning = lir_of(source, "reuse_in_place", "bump");
+    assert_eq!(returning.matches("is_unique(").count(), 1, "{returning}");
+    let yielding = lir_of(source, "reuse_tested_again", "bump_ticking");
+    assert_eq!(yielding.matches("is_unique(").count(), 2, "{yielding}");
 }

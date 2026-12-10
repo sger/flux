@@ -431,6 +431,8 @@ pub(crate) fn is_primop_pure(op: &CorePrimOp) -> bool {
         CorePrimOp::SafeDiv | CorePrimOp::SafeMod => true,
         // Int boxing only changes how an Int is held.
         CorePrimOp::BoxInt | CorePrimOp::UnboxInt | CorePrimOp::UnboxIntMove => true,
+        CorePrimOp::BoxFloat | CorePrimOp::UnboxFloat | CorePrimOp::UnboxFloatMove => true,
+        CorePrimOp::FNeg => true,
         // Constructors — always pure
         CorePrimOp::MakeList
         | CorePrimOp::MakeArray
@@ -517,6 +519,7 @@ pub(crate) fn is_primop_pure(op: &CorePrimOp) -> bool {
         | CorePrimOp::Substring
         | CorePrimOp::ArrayLen
         | CorePrimOp::ArrayGet
+        | CorePrimOp::ArrayGetOr
         | CorePrimOp::ArraySet
         | CorePrimOp::ArrayPush
         | CorePrimOp::ArrayConcat

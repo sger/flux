@@ -68,6 +68,654 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
+
+**Severity:** Low (native speed; the output is right) · **Area:** how native objects are compiled and linked (`src/llvm/pipeline.rs`), and the runtime's hot paths (`runtime/c/rc.c`, `effects.c`) · **Verified:** 2026-12-10, at 46de5182 with `-O` on an Apple M5 Pro (macOS arm64 only), by disassembly and timing · **From:** Perf Gaps task T18
+
+The C runtime is compiled to machine code on its own, and so is every module,
+so each runtime call stays a call:
+
+```sh
+cargo run --release --features llvm -- benchmarks/flux/rec_fib.flx --native -O --emit-binary -o /tmp/rec_fib
+otool -tvV /tmp/rec_fib
+```
+
+`flux_rec_fib_fib` there holds 16 calls into the runtime, among them four to
+`flux_drop`, two to `flux_dup` and two to `flux_yield_prompt`.
+
+Link-time optimization (LTO) shows what inlining would gain. It was tried
+through a `$CC` wrapper, with no change to Flux, on the 31 benchmarks at their
+full sizes, against the build as it is (geomeans):
+
+| | Time | Instructions |
+|---|---|---|
+| full LTO | 0.931× | 0.938× |
+| ThinLTO | 0.944× | 0.948× |
+
+Programs that install a handler at every call gain the most: rec_fib takes
+0.81× the time. On countdown, rec_fib and nbody, leaving the `Flow.*` modules
+out of LTO gives the same gain, so it comes from the runtime.
+
+LTO can't be turned on as it is:
+
+- **Error locations.** 10 of the 270 native fixtures in `tests/parity` report a
+  runtime error at the wrong line, `map_tuple_key_refused.flx` at 3:1 for 11:11.
+  The line tables are in the linker's temporary object, which is gone by then.
+  Keeping it with `-object_path_lto` corrects the stack trace, but the error
+  itself then says `0:1`.
+- **Linking.** Full LTO fails to link 21 of those fixtures, and binarytrees and
+  deriv, because a runtime function is "referenced but missing in compiled
+  objects". ThinLTO links them all.
+- **binarytrees** runs 5% more instructions with either kind. The cause isn't
+  traced.
+- **The CPU attribute.** Flux's IR functions have no `target-cpu`, and clang
+  gives the runtime's `apple-m1`, so LLVM refuses to inline one into the other
+  until the emitter sets it.
+- **`owner_heap`** (`runtime/c/rc.c`) reads `flux_heap_owner` in assembly
+  without declaring the read. With the whole program in view, LLVM could drop or
+  move the writes to it. This comes from reading the code; no failure was seen.
+
+Two fixes to try: an opt-in ThinLTO build, once the first and the last two
+points are settled, or no LTO and only the hottest paths emitted inline, as
+`flux_drop_inline` and `flux_dup_inline` already are. Either one is in a
+soundness area.
+
+`-mcpu` isn't part of this. Apple's `cc` already targets `apple-m1`, and
+`-mcpu=native` changed no Flux or runtime function in the 31 programs.
+
+### KI-282 — Natively, a lambda given to `map` leaks one closure per call when the program imports `Flow.List`
+
+**Severity:** Medium (a leak that grows with the number of calls; the output is right) · **Area:** native reference counting for a prelude name that is also imported; the cause isn't traced · **Verified:** 2026-12-10, at 3c83af3c, with `parity-check --ways vm,llvm_heap` · **From:** [KI-250](#ki-250)'s examples
+
+```flux
+import Flow.List as List
+
+fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
+
+fn turn(k: Int, acc: Int) -> Int {
+    if k == 0 { acc } else { turn(k - 1, acc + len(lambda([1, 2], k))) }
+}
+
+fn main() with IO { print(turn(100, 0)) }
+```
+
+`llvm_heap` reports 100 blocks live at exit, each a closure of 32 bytes
+allocated in `lambda`. Nothing leaks without the import, with `List.map` in
+place of `map`, or with a higher-order function the program defines itself.
+
+[KI-130](#ki-130) was the opposite case: there the call through the alias
+leaked. The leak is older than KI-250's fix, which changed no native code.
+
+### KI-281 — With `-O`, a parameter named like a top-level function replaces it in a function that is inlined
+
+**Severity:** High (a silent wrong answer on both backends) · **Area:** source-level inlining (`try_inline_call` in `src/ast/type_informed_fold.rs`) · **Verified:** 2026-12-10, at 3c83af3c, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
+
+```flux
+fn double(n: Int) -> Int { n * 2 }
+fn quad(x: Int) -> Int { double(x) * 2 }
+fn apply(double: (Int) -> Int) -> Int { quad(3) }
+
+fn main() with IO { print(apply(\n -> n + 48)) }
+```
+
+This prints 12, and 102 with `-O`. The inliner copies `quad`'s body into
+`apply`, and there `double` is the parameter. It leaves out a function whose
+own name is bound locally somewhere, but doesn't check the names its body
+uses.
+
+When the types differ, the failure is loud. With `fn f(two: Int) -> Int { g(two) }`
+and a `g` that calls the function `two`, the compiler panics at
+`src/aether/mod.rs:481`, "Aether-only expressions cannot be projected back
+into semantic Core", or reports a false E300 inside `g`.
+
+### KI-280 — A match that misses a case is accepted when the case is inside a recursive type, or when a pattern has `...` or a Float
+
+**Severity:** High (native gives a silent wrong answer) · **Area:** the exhaustiveness check (`src/ast/type_infer/pattern_coverage.rs`, `pattern_coverage_adapter.rs`) · **Verified:** 2026-12-10, at 3c83af3c, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
+
+```flux
+data L { End, Link(Int, L) }
+
+fn first(l: L) -> Int {
+    match l { End -> 0, Link(n, End) -> n }
+}
+
+fn main() with IO { print(first(Link(1, Link(2, End)))) }
+```
+
+No arm matches `Link(_, Link(_, _))`, so this should be E015. It compiles.
+Native prints 1. The VM panics with E1009, "entered unreachable CFG block",
+and with `-O` it prints `None`, which isn't an `Int`.
+
+There are three ways in:
+
+- **A recursive type.** The check unfolds a type once. The second time it
+  meets `L`, in `Link`'s field, it treats it as a type whose constructors it
+  doesn't know, and `missing_witnesses_opaque` then reports nothing missing.
+- **A pattern with `...`.** `Circle { r, ... }` becomes a wildcard, so it
+  counts as covering `Rect` too (`named_ctor_pat`).
+- **A Float literal.** `match x { 1.5 -> 1 }` is accepted, because `lit_pat`
+  turns a literal it doesn't know into a wildcard. The same match on an `Int`
+  is E015.
+
+The last two also compile, print a wrong value natively, and fail at run time
+on the VM with E1009, or E1004 with `-O`.
+
+The recursive case gives a false warning as well. Here the second
+arm is reported as a Redundant Match Arm, though only it matches
+`Add(Val(1), Var(2))`:
+
+```flux
+data Expr { Var(Int), Val(Int), Add(Expr, Expr) }
+
+fn g(e: Expr) -> Int {
+    match e {
+        Add(_, Val(_)) -> 1,
+        Add(Val(_), _) -> 2,
+        _ -> 3,
+    }
+}
+```
+
+`specialize_tys` gives such a constructor no field types, while its pattern
+still adds its fields as columns, so the two no longer line up.
+
+Until this is fixed, end a match on one of these with a `_` arm.
+
+### KI-279 — The VM still compiles a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler
+
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with a temporary probe on the choice · **From:** what [KI-250](#ki-250)'s fix leaves
+
+```flux
+import Flow.List as List
+
+fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
+fn qualified(xs: List<Int>) -> List<Int> { List.reverse(xs) }
+fn outer(n: Int) -> Int {
+    fn inner(k: Int) -> Int { if k == 0 { n } else { inner(k - 1) } }
+    inner(n)
+}
+```
+
+None of these functions, `inner` included, gets Aether's reuse and drops on
+the VM. The reasons differ:
+
+- a **lambda** or a **handler** needs function constants that the CFG emitter
+  can't build yet ([KI-088](#ki-088)), so the gate refuses the function;
+- a **nested function** has no IR function under its own name;
+- a **module-qualified name** is a read of a module in the IR, which has no
+  value on the VM, so the compile fails and starts again in the AST compiler.
+
+Over the fixtures of `tests/parity` that is 46% of the functions, prelude
+included. It is also why the effects benchmarks gained less from KI-250 than
+the others: countdown and counter run 3 to 4% faster.
+
+### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn
+
+**Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](#ki-250)
+
+```flux
+fn turn(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { turn(n - 1, acc + 1) }
+}
+
+fn main() with IO { print(turn(1000000, 0)) }
+```
+
+This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
+per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
+the closure from the frame. A tail call has no such opcode, so the closure is
+pushed, which boxes it ([KI-276](#ki-276)), and then read back and replaced by
+itself.
+
+In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
+uses stack for each queen it checks, but nqueens now makes 58.8 million
+allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
+and 4% of tak's.
+
+### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text
+
+**Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](#ki-250)
+
+```flux
+data Tree { Leaf, Node(Tree, Int, Tree) }
+
+fn size(t: Tree) -> Int {
+    match t { Leaf -> 0, Node(l, _, r) -> size(l) + 1 + size(r) }
+}
+```
+
+The opcode's operand is a string constant, and the handler calls `to_string`
+on it before it compares it with the value's constructor. So `size` allocates
+and frees a string for each arm it tries, and compares the names byte by
+byte. Natively a constructor is a number. The string's share of the time
+hasn't been measured apart from other allocation, which is about 29% of
+rbtree's.
+
+### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time
+
+**Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
+
+A slot is a `NanBox`, eight bytes. Every instruction works on `Value`, a
+larger enum. So `OpGetLocal0` clones the slot, decodes it to a `Value`,
+encodes that again and stores it. For a list, an ADT or a closure, encoding
+allocates a new box, though the value was already in one.
+
+Where the VM spends its time, after [KI-250](#ki-250)'s fix:
+
+| | tak | nqueens |
+|---|---:|---:|
+| Instruction dispatch (`dispatch_instruction`, `run_inner`) | 50% | 34% |
+| Converting, cloning and dropping `Value`s and slots | 34% | 35% |
+| `malloc` and `free` | 4% | 21% |
+| Calls and frames | 10% | 5% |
+
+The VM against CPython 3.9.6, macOS arm64, smoke sizes, both with their
+startup:
+
+| | VM | CPython | Ratio |
+|---|---:|---:|---:|
+| tak | 1,208 ms | 590 ms | 2.1× |
+| cfold | 367 ms | 168 ms | 2.2× |
+| fibonacci_recursive | 1,078 ms | 476 ms | 2.3× |
+| deriv | 692 ms | 258 ms | 2.7× |
+| sfib | 2,071 ms | 635 ms | 3.3× |
+| binarytrees | 329 ms | 100 ms | 3.3× |
+| nqueens | 2,029 ms | 536 ms | 3.8× |
+| rbtree | 1,427 ms | 228 ms | 6.3× |
+| qsort | 337 ms | 40 ms | 8.4× |
+| generator | 311 ms | 27 ms | 11× |
+| countdown | 1,340 ms | 49 ms | 27× |
+| triples | 1,430 ms | 49 ms | 29× |
+
+The conversion is the largest cost that isn't an instruction's own work.
+Copying a slot as it is, for an instruction that only moves a value, would
+avoid both the conversion and the box.
+
+### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** writing the probes for [KI-271](#ki-271)
+
+```flux
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn f() -> Int { let g = noisy; g() }
+
+fn main() with IO { print(f()) }
+```
+
+`f` should be rejected with E400, as it is when its body is `noisy()`. It
+compiles, and prints `"x"`. These are accepted too:
+
+- a parameter: `fn run(g: () -> Int with IO) -> Int { g() }`, also with the
+  call inside an `if`;
+- a row-polymorphic parameter: `fn twice(g: () -> Int with |e) -> Int { g() }`;
+- `run(noisy)` in a function that declares nothing, which then has no trace
+  of IO at all;
+- a field: `(noisy, 1).0()`.
+
+A lambda passed directly is caught, because its body is checked against the
+function around it. The compiler finds what a call needs by looking up the
+contract of the callee's name, and a function value has none. Its type does
+carry the effects, so the check belongs in inference. This isn't KI-271,
+which loses a call to a *named* function: here neither of the VM's compilers
+reports it. Examples: `.verify/ki272/`.
+
+### KI-270 — On the VM, a class method given a record field read directly finds no instance
+
+**Severity:** Medium (it stops the program; binding the field first is the workaround) · **Area:** the VM's AST compiler, class dispatch (`try_resolve_class_method_call` and `class_call_type_args` in `src/compiler/expression.rs`) · **Verified:** 2026-12-10, at 65361bfb, with and without `-O` and the cache; the fuzz case also fails at acf8c694, before T15 · **From:** `cargo xtask fuzz --seed 11 --with classes,values,effects`, case 6, reduced from 126 lines to 13
+
+```flux
+data Rec { Rec { flag: Bool } }
+
+class C<a> {
+    fn m(x: a) -> String
+}
+
+instance C<Bool> {
+    fn m(x) { "bool" }
+}
+
+instance C<String> {
+    fn m(x) { "string" }
+}
+
+fn main() with IO {
+    let r = Rec { flag: true }
+    print(m(r.flag))
+}
+```
+
+Natively this prints `"bool"`. The VM stops with `error[E1009]: panic: No
+instance of C.m for the given type`, at `m`. What matters is that the
+argument is `r.flag` itself and the class has more than one instance:
+
+| Call | VM |
+|---|---|
+| `m(r.flag)`, in a function with a lambda or a handler, such as `main` | E1009 |
+| `let b = r.flag`, then `m(b)` | `"bool"` |
+| `m(match r { Rec { flag: b } -> b })` | `"bool"` |
+| `m(true)`, `m(yes())` | `"bool"` |
+| `m(r.n)` where `C<Int>` is the only instance | works |
+
+A function with a class constraint fails on the same argument in another
+way. With `fn same<a: Eq>(x: a, y: a) -> Bool { x == y }` and an Int field
+`n`, `same(r.n, 1)` stops with `error[E1000]: wrong number of arguments:
+want=3, got=2` on the VM, and prints `true` natively.
+
+Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
+function the VM's CFG path compiles. Since [KI-250](#ki-250)'s fix that is most
+functions, and a helper with either call above works. `main` still fails,
+because its `print` puts a handler in it and the AST compiler takes it
+([KI-279](#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
+suggest it doesn't have the field read's type, finds no single instance, and
+calls the class's panicking stub. A class with one instance needs no type.
+Where the type is lost hasn't been traced. This isn't
+[KI-178](#ki-178), which needs a method named like a prelude function.
+
+### KI-269 — A destructured pair stays alive until its last field is read, so an array taken out of it is copied at its next change
+
+**Severity:** Low (a program does more work, and a helper function avoids it) · **Area:** Aether's drop placement for a matched value's fields; seen natively · **Verified:** 2026-12-10, at 65361bfb, natively with `--debug-heap` and `FLUX_HEAP_STATS=1` · **From:** Perf Gaps task T15, qsort's first in-place version
+
+```flux
+import Flow.Array as Array
+
+fn step<a>(xs: Array<a>, v: a, i: Int) -> (Array<a>, Int) {
+    (Array.update(xs, i % 100, v), i)
+}
+
+fn turns(n: Int, xs: Array<Int>) -> Array<Int> {
+    if n == 0 { xs } else {
+        let (ys, mid) = step(xs, n, n)
+        let zs = Array.update(ys, 0, n)
+        turns(mid - 1, zs)
+    }
+}
+
+fn main() with IO {
+    print(Array.sum(turns(1000, Array.range(0, 100))))
+}
+```
+
+`mid` is read after `ys` is handed on. Until then the pair is alive and holds
+its own reference to `ys`, so the second `update` sees a shared array and
+copies it. Handing both fields to a helper at once lets the pair go first:
+
+```flux
+        let (ys, mid) = step(xs, n, n)
+        next(ys, mid)                    // turns(mid - 1, Array.update(ys, 0, mid))
+```
+
+| Per 1,000 turns, 100 elements | Allocations | Bytes |
+|---|---:|---:|
+| `mid` read after the update | 2,000 | 840,000 |
+| both fields handed to a helper | 1,000 | 24,000 |
+
+The 1,000 allocations left are the pairs. In qsort this copied about one
+array for every second partition, so `benchmarks/flux/qsort.flx` uses the
+helper (`qsort_sides`). A fix would take every field out of a pair that isn't
+used again when it is matched, and release the pair there.
+
+### KI-268 — On the VM, a loop that passes an `Array<Int>` or a `List<Int>` along takes time that grows with the square of its length, because each call checks every element
+
+**Severity:** Medium (silent, and only slow; a generic signature avoids it) · **Area:** the VM's runtime contract checks (`RuntimeType::matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-12-10, at 65361bfb, with a release build, for arrays and lists · **From:** Perf Gaps task T15
+
+```flux
+import Flow.Array as Array
+
+fn fill(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
+    if i >= n { arr } else { fill(Array.update(arr, i, i), i + 1, n) }
+}
+
+fn build(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
+    if i >= n { arr } else { build(Array.push(arr, 0), i + 1, n) }
+}
+
+fn main() with IO {
+    print(len(fill(build([||], 0, 8000), 0, 8000)))
+}
+```
+
+| Elements | `Array<Int>` | The same loop over `Array<a>` |
+|---:|---:|---:|
+| 8,000 | 0.22 s | 0.10 s |
+| 16,000 | 0.59 s | 0.11 s |
+| 32,000 | 1.91 s | 0.12 s |
+
+Nothing is copied: since [KI-261](#ki-261) both loops change one array in
+place. The time is the contract check. A function whose parameter or result
+is an `Array<Int>`, declared or inferred, has the value checked at each call
+and return, and `matches_value` walks all of it. A list is walked the same
+way: consing 32,000 elements onto a `List<Int>` parameter takes 0.80 s, and
+onto a `List<a>` 0.10 s. A type parameter has nothing to check, so the
+generic loops are linear. Natively there is no such check.
+
+Checking less, for example only the outer constructor, also changes what the
+VM catches at run time when a value's type is wrong, so it is a decision to
+make and not only a speed fix.
+
+### KI-267 — `Array.update` with an index out of bounds stops the VM, and natively returns the array unchanged
+
+**Severity:** High (silent natively: a wrong index does nothing) · **Area:** `ArraySet` on the VM (`src/vm/core_dispatch.rs`), `flux_array_set` natively (`runtime/c/array.c`) · **Verified:** 2026-12-10, at 65361bfb; both behaviours predate T15 · **From:** Perf Gaps task T15
+
+```flux
+import Flow.Array as Array
+
+fn main() with IO {
+    print(Array.update([|1, 2, 3|], 5, 9))
+}
+```
+
+The VM stops with `error[E1009]: array_set: index 5 out of bounds for
+length 3`. Native prints `[|1, 2, 3|]` and exits with 0. A negative index
+takes the same two branches.
+
+The fix is to choose one behaviour for both backends. Stopping, as the VM
+does, finds the mistake where it happens; `Array.get` and `Array.get_or`
+already serve a caller that isn't sure of its index. Native would then need
+the error and its location in `flux_array_set`. No parity fixture covers the
+case.
+
+### KI-266 — A value holding a NaN can equal itself, depending on the backend and on sharing
+
+**Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-09, at dd213669, on the VM and natively with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
+
+```flux
+data Vec { Vec(Float, Float) } deriving (Eq)
+
+fn main() with IO {
+    let nan = 0.0 / 0.0
+    let v = Vec(nan, 1.0)
+    print(v == v)
+    print([nan] == [nan])
+    let xs = [nan]
+    print(xs == xs)
+    print((nan, 1) == (nan, 1))
+    let t = (nan, 1)
+    print(t == t)
+    print(nan == nan)
+}
+```
+
+| | `v == v` | `[nan] == [nan]` | `xs == xs` | `(nan, 1) == (nan, 1)` | `t == t` | `nan == nan` |
+|:---|:---|:---|:---|:---|:---|:---|
+| VM | false | false | true | false | true | false |
+| native | true | false | false | false | false | false |
+| native `-O` | true | true | true | true | true | false |
+
+A NaN is unequal to itself, so a value that holds one should be too, as the
+last column is everywhere. `flux_rt_eq` returns true at once when its two
+words are equal, which they are for one cell compared with itself, or for
+two values `-O` made into one shared object. The VM's list and tuple
+equality appear to take the same shortcut, while its derived `Eq` on a
+constructor compares the fields. A fix decides one rule for both backends.
+For IEEE equality, the shortcut stays only for immediates and strings, so a
+structure is walked even when compared with itself. Fixture:
+`tests/parity/adt_nan_self_equality_ki266.flx`.
+
+### KI-265 — Natively, a Float prints with 15 significant digits and C's notation, where the VM prints the shortest digits that read back exactly
+
+**Severity:** High (silent: the two backends print different text for the same value) · **Area:** native Float formatting (`flux_print_value` in `runtime/c/flux_rt.c`, `flux_float_to_string` in `runtime/c/string.c`); the VM formats with Rust's `{}` (`src/runtime/value.rs`) · **Verified:** 2026-12-09, at 7a7c409c, with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210
+
+```flux
+fn main() with IO {
+    print(0.1 + 0.2)
+    print(1.0e20)
+    print(1.0e-7)
+    print(1.2345678901234567)
+    print(0.0 / 0.0)
+    print("s=#{0.1 + 0.2}")
+}
+```
+
+The VM prints `0.30000000000000004`, `100000000000000000000`, `0.0000001`,
+`1.2345678901234567`, `NaN` and `"s=0.30000000000000004"`. Natively it is
+`0.3`, `1e+20`, `1e-07`, `1.23456789012346`, `nan` and `"s=0.3"`. `inf`,
+`-0` and whole values such as `3` print the same on both.
+
+Native code formats a Float with `%.15g` in both `print` and `to_string`
+(and so interpolation). Fifteen digits don't always identify a double, so
+native output can lose the last digits, and `%g` switches to exponent
+notation where Rust's `Display` never does. The VM's `{}` prints the
+shortest digits that read back as the same double, laid out without an
+exponent, with `NaN` and `inf` spelled Rust's way. A fix gives the runtime
+one formatter that matches it. For example, find the shortest precision
+from 1 to 17 at which `%.*e` reads back exactly with `strtod`, then place
+the digits without an exponent. The JSON encoder's `%.17g`
+(`runtime/c/json.c`) is a separate format and stays as it is. Parity
+fixtures avoid such values today, so no fixture shows it. Examples:
+`.verify/ki265/`.
+
+### KI-264 — A thunk passed to `try_catch` that performs an effect handled outside it fails on both backends when the clause is not tail-resumptive
+
+**Severity:** Medium (a loud failure; a tail-resumptive clause, or a handle inside the thunk, works) · **Area:** `flux_try` (`runtime/c/flux_rt.c`) natively, the VM's try boundary · **Verified:** 2026-12-08, at 61d638ae, without `-O`, on the VM and natively · **From:** Perf Gaps task T8, auditing the callees of a yield check (KI-259)
+
+```flux
+import Flow.Assert as Assert
+
+effect Ask {
+    ask : (Int) -> Int
+}
+
+fn thunk() -> String with Ask {
+    to_string(perform Ask.ask(1) + 1)
+}
+
+fn body() -> (String, String) with Ask {
+    Assert.try_catch(thunk)
+}
+
+fn main() with IO {
+    let r = body() handle Ask { ask(resume, x) -> match resume(x * 40) { (t, v) -> (t, v + "!") } }
+    match r {
+        (tag, v) -> print(tag + " " + v)
+    }
+}
+```
+
+It should print `ok 41!`. The VM panics, `index out of bounds: the len is
+848 but the index is 56492053` at `src/vm/mod.rs:740`. Natively it stops
+with `E1009 Cannot add None and String values` in the clause. With the
+clause `resume(x * 40)`, which runs in place, both print `ok 41`. A lambda
+can't perform an effect handled outside it (E400), so the thunk has to be a
+named function.
+
+The perform yields out of `flux_try`, and the continuation it captures ends
+at the try: the frames between the perform and the try are kept, and the
+try itself is not. When the clause resumes, the thunk's rest runs and its
+value has nowhere to go. KI-259's fix made `flux_try` give back the
+sentinel when its thunk yields, not an `("ok", 10)` tuple, so its caller
+takes the yield path as it did when it read the flag. That keeps the
+failure as it was, and does not fix it. A fix needs the try to be a frame
+the continuation keeps, as a prompt is, or the type checker to refuse an
+effect that escapes `try_catch`'s thunk. Examples: `.verify/ki264/`.
+
+### KI-263 — Natively, `flux_call_closure`'s over-application path calls the sentinel when its first call yields
+
+**Severity:** Low (a crash, reached only when the runtime calls a closure with more arguments than its arity) · **Area:** the over-application path of `flux_call_closure` (`emit_call_closure`, `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-08, at 61d638ae, by reading the code · **From:** Perf Gaps task T8, auditing the callees of a yield check (KI-259)
+
+When `flux_call_closure` gets more arguments than the closure's remaining
+arity, it calls the closure with the first ones and then calls the result
+with the rest (the `over` block). If the first call yields, its result is
+`FLUX_YIELD_SENTINEL`, and the second call treats 10 as a closure. Compiled
+code doesn't reach this path: its calls of a closure value go through
+`flux_call_closure_exact`, which rejects a mismatched count. The runtime's
+calls through `flux_call_closure_c` can. No program is known to reach it.
+The fix is a test of the first call's result, which gives back the sentinel
+as it is.
+
+### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call
+
+**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
+
+`flux_call_closure` takes a closure, an argument array and a count. When
+the count is the closure's remaining arity, the common case, all it does is
+branch to the closure's entry. Its other paths, a partial application that
+builds a new closure and an over-application that calls twice, keep values
+in callee-saved registers across calls, and the prologue that saves them
+comes before the test, so the exact path runs it too:
+
+```
+stp x28, x27, [sp, #-0x60]!   ; six pairs saved
+...
+add x29, sp, #0x50
+sub sp, sp, #0x10
+ldr x3, [x0]                  ; the entry
+ldrsw x21, [x0, #0x8]         ; the remaining arity
+cmp w21, w2
+b.ne <not exact>
+sub sp, x29, #0x50
+ldp x29, x30, [sp, #0x50]     ; six pairs restored
+...
+br x3
+```
+
+That is 22 instructions where about 6 do the work. It takes 6.6% of
+generator's samples and 7.2% of resume_nontail's. KI-247's fix took it off
+the in-place perform by calling the clause's entry from the runtime; every
+other call still pays it: compiled code's calls of a closure value, and the
+runtime's calls through `flux_call_closure_c` (resume, compose and prompt
+trampolines).
+
+The fix to try: move the under- and over-application paths into a separate
+`noinline` function, so the exact path needs no saved registers, as KI-253's
+fix did for `flux_drop`. It changes emitted IR, and
+`tests/snapshots/llvm/adt_list_tuple_module.snap` holds the function.
+
+### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
+
+**Severity:** Low (a clause that could run in place goes through the prompt; rewriting it is a workaround when the other effect never resumes) · **Area:** the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn fed(n: Int) -> Int with Emit, Stop {
+    start() handle Read((0, 0)) {
+        read(resume, s) -> match s {
+            (i, j) -> if i > n { perform Stop.stop() } else {
+                if j == 0 { resume(10, (i + 1, i + 1)) } else { resume(36, (i, j - 1)) }
+            }
+        }
+    }
+}
+```
+
+This is from `benchmarks/flux/parsing_dollars.flx`. One branch of the
+clause resumes as its last act; the other performs `Stop`, which a handler
+outside catches without resuming. Because that branch doesn't end in a
+`resume`, the handle is classed `LastAct` (`classify` in
+`src/aether/tail_resumptive.rs`), not in place, and every `read` yields to
+the prompt: native Flux takes 1214 ms and 35.92 G instructions, OCaml 5
+402 ms and 4.83 G, Koka 253 ms and 8.37 G. Natively `flux_drop` takes 32%
+of the samples, the allocator 27% and the closure calls 14%.
+
+Written as `resume(perform Stop.stop(), s)`, the clause runs in place and
+the program prints the same: 1.18 s becomes 0.405 s. The Koka port's
+`read` is a `fun` operation, which is that form.
+
+The rewrite means the same only because `Stop` never resumes. If it did,
+the original gives its value back as the handle's result, and the rewrite
+gives it to `read`'s caller. So the compiler can't rewrite it; to run such
+a clause in place it needs a way for a branch without a `resume` to leave
+the handle with a value, which KI-258's final yield would give.
+
 ### KI-252 — On Windows, VM HTTP server tests now and then get an empty response, or none, and pass on a retry
 
 **Severity:** Medium (CI fails on a flaky test; the cause is unknown) · **Area:** VM HTTP server and TCP on Windows (`lib/Flow/Http.flx`, `src/runtime/async/backends/mio.rs`), or the tests (`tests/vm_runtime/vm_http_server.rs`) · **Verified:** 2026-12-06, from two Windows CI runs of the `bench/effects` pull request (6edd2a71 and b46afd55); not reproduced on macOS, where all of `vm_http_server` passed 10 runs in 10 · **From:** that pull request's CI
@@ -93,88 +741,6 @@ may be a regression of that branch.
 
 `handler_timeout_does_not_break_graceful_shutdown_drain` is ignored on
 Windows until this is understood. The other two still run.
-
-### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path
-
-**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
-
-```flux
-fn with_binding(x: Option<Int>) -> Int {
-    match x { Some(v) -> v, _ -> 0 }
-}
-
-fn without_binding(x: Option<Int>) -> Int {
-    match x { Some(_) -> 7, _ -> 0 }
-}
-```
-
-The VM has two compilers: the CFG path, which compiles Aether's output and
-so gets its reuse and drop work, and the AST compiler. The CFG path is meant
-to be the primary one: the comment above the choice says it "handles all
-well-typed functions". Neither function above reaches it, for two reasons.
-
-- **Pre-validation reports an error that isn't there.**
-  `block_has_undefined_identifier` walks a `match` arm's body without the
-  names its pattern binds, so the `v` in `Some(v) -> v` counts as undefined.
-  `quick_validate_function_body` then reports an error, and the function
-  goes to the AST compiler, where none is found.
-- **The CFG gate takes a forward branch for a loop.**
-  `can_compile_ir_cfg_function` refuses any jump to a block at or before
-  the jumping one in the function's block list. The lowering puts the join
-  block of an `if` or `match` right after the entry block, ahead of the
-  arms, so each arm's jump to it counts as backward. `without_binding` is
-  refused this way. The refusal returns `None`, whose comment calls it
-  unreachable behind a `debug_assert!(false)`, but the dev and test
-  profiles turn debug assertions off, so it is never seen.
-
-Across the 260 fixtures in `tests/parity`, prelude included, the VM
-compiled 86,650 functions:
-
-| | Functions |
-|---|---|
-| CFG path | 30,527 (35%) |
-| AST: pre-validation reported an error | 37,826 |
-| AST: no IR function, HM diagnostics | 2,358 |
-| AST: refused by the CFG gate, every one a backward jump | 12,922 |
-| AST: the CFG path's compile failed | 3,017 |
-
-In the KI-249 fixture, all 148 functions that failed pre-validation failed
-on the undefined-identifier check. The 3,017 compile failures haven't been
-looked at. None of the 357 functions that contain a `handle` was compiled
-by the CFG path, so the VM's handles all come from `compile_handle`: why
-KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
-to reach. Examples: `.verify/ki250/`.
-
-**Tried 2026-12-05, not merged** (the patch is
-`.verify/ki250/fix_attempt.patch`). Four changes put a function with an `if`
-or `match` on the CFG path:
-- pre-validation counts the names a pattern binds, and a nested block's
-  `let`s;
-- the gate lets a jump go to an earlier block, and lets the last block end
-  in a jump;
-- a `Branch` pops its own condition on the false side;
-- every tail call reuses the frame. Before, only a call to the function
-  itself by name did, so `down(n - 1)` in an `else` overflowed the stack.
-
-The two tests in `src/compiler/compiler_test.rs` and
-`tail_call_in_a_branch_runs_in_constant_stack_ki250.flx` then pass. But the
-CFG path isn't ready to be the main path. Its bytecode stores every value in
-a temporary local, compiles `n == 0` as `(n == 0) == true`, and moves no local
-the way the AST compiler's `OpConsumeLocal` does.
-
-Against the base, at the smoke sizes, on the VM:
-- tak took 4.4× the time;
-- nqueens and binarytrees took 3×;
-- deriv took 2.8×.
-
-Two programs broke:
-- rbtree and rbtree_del stopped in `is_red`, reading a field of `Leaf`. A
-  pattern match was miscompiled, for a reason not yet found.
-- cfold overflowed the stack in `const_folding`, whose larger frames reach
-  the limit sooner.
-
-So the fix is the CFG emitter's work in proposal 0113 first, then the path
-change. The two tests are ignored until then.
 
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
@@ -262,6 +828,33 @@ tree_explore 3.6% fewer. No other effects benchmark moves by more than
 0.02%, and every one prints what it did. The VM is unchanged, since none
 of its handles with a state runs in place. Open: proposal 0207's S2, the
 runtime's own share of a perform.
+
+**S2, 2026-12-07 (5a9d98d0, 3755f7a7, 7c8b44e5), Perf Gaps task T7.** After
+KI-253's and KI-255's fixes countdown retired 9.18 G instructions with
+`-O`, 229.5 a perform. Three changes to `perform_in_place` and
+`flux_in_place_set_state` in `runtime/c/effects.c`, each measured alone:
+
+- the runtime calls the clause's entry itself when the clause takes exactly
+  the arguments it is given (`call_clause`), not through
+  `flux_call_closure_c` and `flux_call_closure`: 210.5 a perform;
+- the perform's copy and release of the state and the argument, and the
+  clause's release of the state it replaces, skip an immediate and change a
+  count one thread owns in place, as compiled code's `flux_dup_inline` and
+  `flux_drop_inline` do; the entry's kind and the arity are read with a
+  shift: 197.9. A first version that only skipped the call for an
+  immediate made parsing_dollars, whose state is a tuple, 1.7% slower;
+- `flux_perform` reads the thread's context once and hands it on, and
+  `perform_in_place` has no stack protector: 178.0.
+
+countdown retires 7.12 G, counter and iterator 22% fewer too, handler_sieve
+26.5% fewer, parsing_dollars 11.9% and tree_explore 3.2%; rec_fib,
+generator, resume_nontail and product_early move by under 0.05%. Every
+program prints what it did. countdown's samples are now 56%
+`perform_in_place`, 18% `ctx_here` (read by `flux_perform` and
+`flux_in_place_set_state`), 9% `flux_in_place_set_state` and 8% `flux_perform`;
+`flux_drop`, `flux_dup` and `flux_call_closure` are gone from them. Still
+open: a perform costs more than OCaml 5's 136 and Koka's 85. The
+trampoline's frame that every other closure call pays is KI-262.
 
 ### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()"
 
@@ -416,44 +1009,6 @@ Workaround: put the expression in a function of its own, with no
 arguments, which the `handle` calls. tree_explore's `paths` does (`one`),
 and parsing_dollars' `fed` (`start`).
 
-### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack
-
-**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
-
-```flux
-fn walk(n: Int, a: Int) -> Int {
-    if n == 0 { a } else { step(n, a, [n]) }
-}
-
-fn step(n: Int, a: Int, xs: List<Int>) -> Int {
-    walk(n - 1, a + len(xs))
-}
-
-fn main() with IO {
-    print(walk(2000000, 0))
-}
-```
-
-Each call in the loop is a tail call, so it should run in constant stack
-and print `2000000`. Native does, in 2 MB. The VM prints `10000` with
-10,000 turns, and stops with `E1009 stack overflow` from 100,000 turns on.
-
-The Aether is what a jump needs. `step` owns `xs`, and releases it before
-the call: `drop xs in aether_call[owned, owned] walk(…)`. Without the list,
-the same two functions with only `Int` parameters run 20,000,000 turns in
-constant stack, so the VM does turn some tail calls to another function into
-jumps. A stream of closures pulled through two functions (`sum` and
-`sum_next` in KI-234) fails the same way.
-
-Not yet known: where the frame comes from. `cfg_bytecode.rs` emits
-`OpTailCall` only for a function calling itself, and compiles a tail call
-to another function as `OpCall` and a return. The `Int`-only loop doesn't
-take that path, but where it is handled, and why the release stops it, is
-open.
-
-Fixture: `tail_call_to_another_function_ki235.flx`, which skips `vm` and
-`vm_opt` until this is fixed.
-
 ### KI-232 — Natively, a loop that performs once per turn and works on its recursive call's result takes time that grows with the square of its turns
 
 **Severity:** Medium (correct output; natively slower than the VM from a few thousand turns) · **Area:** native effects runtime, yield continuations (`runtime/c/effects.c`), tail calls (`src/lir/lower.rs`) · **Verified:** 2026-11-25 (3b332a85, and `main` at 64005292; partly fixed at cef10ef0) · **From:** sizing the countdown benchmark
@@ -523,53 +1078,6 @@ A fix would keep a fold from being walked again by each perform inside it.
 A loop under another handler stayed quadratic for another reason: its
 clause's `resume` kept a continuation that only returned the result
 ([KI-241](#ki-241), fixed).
-
-### KI-230 — Natively, each `handle` whose clause doesn't resume leaves stack behind, and about a million of them overflow it
-
-**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (6463f738, and `main` at 64005292) · **From:** sizing the product_early benchmark
-
-```flux
-import Flow.Env as Env
-import Flow.Array as Array
-
-effect Abort {
-    done : (Int) -> Int
-}
-
-fn one() -> Int with Abort {
-    perform Abort.done(1)
-}
-
-fn caught() -> Int {
-    one() handle Abort { done(resume, r) -> r }
-}
-
-fn run(i: Int, a: Int) -> Int {
-    if i == 0 { a } else { run(i - 1, a + caught()) }
-}
-
-fn main() with IO {
-    let n = match Array.get(Env.args(), 1) { Some(s) -> parse_int(s), None -> 5 }
-    print(run(n, 0))
-}
-```
-
-Built with `--native -O --emit-binary` and run with an argument:
-
-| n | Exit | Peak RSS |
-|---:|:---|---:|
-| 100,000 | 0, prints `100000` | 10 MB |
-| 1,000,000 | 138 (SIGBUS) | 69 MB |
-| 4,000,000 | 138 (SIGBUS) | 69 MB |
-
-The VM prints `n`. `run` is a tail call, and `--leak-check` finds no block
-live at exit, so the growth looks like the stack: each `handle` whose clause
-returns without resuming seems to leave its frames, about 60 bytes, until
-the stack runs out. Not confirmed in the code.
-
-effect-handlers-bench's product_early runs one such `handle` per turn. It
-crashes the same way at 1,000,000 turns, and runs at its suite size of
-100,000.
 
 ### KI-229 — A function annotated `-> ()` is rejected, even when its body is `()`
 
@@ -3373,6 +3881,11 @@ but native `flux_tag_int` has no equivalent fallback. For example, `2^62`
 round-trips on the VM and becomes truncated garbage natively. Reproduce by
 printing that value under both backends.
 
+Since KI-256 part b, an Int that a raw worker takes or returns stays a raw
+word through direct calls, so a value past 63 bits truncates only where it
+reaches a uniform position: a wrapper, a closure, a data field
+(`tests/parity/arith_int_workers.flx` prints the VM's values).
+
 ### KI-040 — `i64::MIN / -1` is unguarded
 
 **Severity:** High · **Area:** arithmetic · **Verified:** 2026-08-26
@@ -4014,6 +4527,929 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path — FIXED 2026-12-10
+
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
+
+```flux
+fn with_binding(x: Option<Int>) -> Int {
+    match x { Some(v) -> v, _ -> 0 }
+}
+
+fn without_binding(x: Option<Int>) -> Int {
+    match x { Some(_) -> 7, _ -> 0 }
+}
+```
+
+The VM has two compilers: the CFG path, which compiles Aether's output and
+so gets its reuse and drop work, and the AST compiler. The CFG path is meant
+to be the primary one: the comment above the choice says it "handles all
+well-typed functions". Neither function above reaches it, for two reasons.
+
+- **Pre-validation reports an error that isn't there.**
+  `block_has_undefined_identifier` walks a `match` arm's body without the
+  names its pattern binds, so the `v` in `Some(v) -> v` counts as undefined.
+  `quick_validate_function_body` then reports an error, and the function
+  goes to the AST compiler, where none is found.
+- **The CFG gate takes a forward branch for a loop.**
+  `can_compile_ir_cfg_function` refuses any jump to a block at or before
+  the jumping one in the function's block list. The lowering puts the join
+  block of an `if` or `match` right after the entry block, ahead of the
+  arms, so each arm's jump to it counts as backward. `without_binding` is
+  refused this way. The refusal returns `None`, whose comment calls it
+  unreachable behind a `debug_assert!(false)`, but the dev and test
+  profiles turn debug assertions off, so it is never seen.
+
+Across the 260 fixtures in `tests/parity`, prelude included, the VM
+compiled 86,650 functions:
+
+| | Functions |
+|---|---|
+| CFG path | 30,527 (35%) |
+| AST: pre-validation reported an error | 37,826 |
+| AST: no IR function, HM diagnostics | 2,358 |
+| AST: refused by the CFG gate, every one a backward jump | 12,922 |
+| AST: the CFG path's compile failed | 3,017 |
+
+In the KI-249 fixture, all 148 functions that failed pre-validation failed
+on the undefined-identifier check. The 3,017 compile failures haven't been
+looked at. None of the 357 functions that contain a `handle` was compiled
+by the CFG path, so the VM's handles all come from `compile_handle`: why
+KI-249 was on the AST path only, and why proposal 0207's S1 had no VM half
+to reach. Examples: `.verify/ki250/`.
+
+**Tried 2026-12-05, not merged** (`.verify/ki250/fix_attempt.patch`). Opening
+the gate alone made tak take 4.4× the time, nqueens and binarytrees 3× and
+deriv 2.8×, and broke rbtree, rbtree_del and cfold. The CFG path gave every
+value a local, loaded every top-level name of the module on entry, and read
+a nested pattern's field before it had tested the constructor around it.
+
+**Fixed** in three parts:
+- **Lowering** (`src/core/to_ir/`, `src/cfg/passes.rs`): a top-level name is
+  loaded where it is used, a nested pattern is tested by branching, so a
+  field is read only once its constructor matched, and blocks are ordered so
+  that every jump goes forward.
+- **Emitter** (`src/compiler/cfg_stack_code.rs`, new, and
+  `src/compiler/cfg_bytecode.rs`): a value used once, by what comes next,
+  stays on the stack, a constant or a top-level name is pushed again at each
+  use, and the other values share locals.
+- **Choice** (`src/compiler/statement.rs`, `src/compiler/own_code.rs`): the
+  checks before the CFG path know the names that patterns and nested blocks
+  bind. They also report what only the AST compiler did: an unknown
+  constructor or a wrong field count in a pattern (E081, E085), and a guard
+  that isn't a Bool (E300).
+
+Over the 282 fixtures of `tests/parity`, prelude included, with the same
+temporary probe:
+
+| | Functions |
+|---|---|
+| CFG path | 51,101 (54%) |
+| AST: a lambda or a handler | 15,990 |
+| AST: no IR function of its own, such as a nested `fn` | 13,601 |
+| AST: a module-qualified name, nearly all of them one-line aliases of the prelude's instance methods | 13,079 |
+| AST: an error | 184 |
+
+What still goes to the AST compiler is [KI-279](#ki-279). All 31 benchmarks
+print the same output and take less time on the VM, at the smoke sizes:
+
+| | Before | After | | Before | After |
+|---|---:|---:|---|---:|---:|
+| tak | 1,557 ms | 1,212 ms | cfold | 450 ms | 373 ms |
+| nqueens | 2,175 ms | 2,008 ms | binarytrees | 398 ms | 332 ms |
+| deriv | 953 ms | 688 ms | nbody | 1,532 ms | 702 ms |
+| rbtree | 1,952 ms | 1,429 ms | generator | 1,110 ms | 309 ms |
+
+Tests: those ending in `_ki250` in `src/compiler/compiler_test.rs`,
+`src/core/to_ir/mod.rs`, `src/cfg/passes.rs` and `tests/parity/`.
+
+### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack — FIXED 2026-12-10
+
+**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
+
+```flux
+fn walk(n: Int, a: Int) -> Int {
+    if n == 0 { a } else { step(n, a, [n]) }
+}
+
+fn step(n: Int, a: Int, xs: List<Int>) -> Int {
+    walk(n - 1, a + len(xs))
+}
+
+fn main() with IO {
+    print(walk(2000000, 0))
+}
+```
+
+Each call in the loop is a tail call, so it should run in constant stack
+and print `2000000`. Native does, in 2 MB. The VM prints `10000` with
+10,000 turns, and stops with `E1009 stack overflow` from 100,000 turns on.
+
+The Aether is what a jump needs. `step` owns `xs`, and releases it before
+the call: `drop xs in aether_call[owned, owned] walk(…)`. Without the list,
+the same two functions with only `Int` parameters run 20,000,000 turns in
+constant stack, so the VM does turn some tail calls to another function into
+jumps. A stream of closures pulled through two functions (`sum` and
+`sum_next` in KI-234) fails the same way.
+
+`cfg_bytecode.rs` emitted `OpTailCall` only for a function calling itself,
+and compiled a tail call to another function as `OpCall` and a return.
+
+**Fixed** with [KI-250](#ki-250): every tail call on the CFG path reuses the
+frame. Fixture: `tail_call_to_another_function_ki235.flx`, which now runs on
+every way.
+
+### KI-275 — A name bound again in a nested block is E001 or accepted, depending on which of the VM's compilers takes the function — FIXED 2026-12-10
+
+**Severity:** Medium (a correct program is rejected; another name is the workaround) · **Area:** block scopes in the VM's AST compiler (`compile_if_expression` in `src/compiler/expression.rs`), which reports errors for both backends · **Verified:** 2026-12-10, at b6fa800a, on both backends · **From:** Perf Gaps task T17, listing the errors [KI-250](#ki-250)'s fix could lose
+
+| In a function | Result |
+|---|---|
+| `if a > 0 { let c = 1; c } else { let c = 2; c }` | E001 |
+| `let b = 1; if a > 0 { let b = 2; b } else { b }` | E001 |
+| `let b = 1; (b, do { let b = 2; b })` | accepted |
+
+The AST compiler kept every name of a function in one scope, except those a
+pattern binds. The check before the CFG path counts names per block. An `if`
+sends a function to the AST compiler, so fixing KI-250 would have changed
+the first two rows.
+
+**Fixed:** an `if` branch and a `do` block are scopes of their own, so all
+three rows are accepted. Two `let`s of one name in the same block are still
+E001, and so is a `let` named like a parameter in the function's own block.
+Tests: `nested_block_reuses_a_name_ki275` and
+`same_block_binds_a_name_twice_ki275` in `tests/parity/`.
+
+### KI-274 — On the VM, the value of `let b = b + a` reads an empty slot instead of the `b` it shadows — FIXED 2026-12-10
+
+**Severity:** High (a correct program stops at run time; another name is the workaround) · **Area:** `Statement::Let` in the VM's AST compiler (`src/compiler/statement.rs`) · **Verified:** 2026-12-10, at b6fa800a · **From:** [KI-275](#ki-275)
+
+```flux
+fn g(a: Int) -> Int {
+    let b = 10
+    let f = \(x) -> { let b = b + x; b }
+    f(a) + b
+}
+
+fn main() with IO { print(g(1)) }
+```
+
+Natively this prints 21. The VM stopped with E1009, "Cannot add Uninit and
+Int values". The same happened in a nested function, and to a local named
+like a global or a top-level function, in any function the AST compiler took
+([KI-250](#ki-250)): it bound the new name before it compiled the value.
+
+**Fixed:** in a function the name is bound after its value. A lambda that
+calls the local it is bound to (`let go = \(n) -> go(n - 1)`) is now E004
+when compiled, where it stopped with E1001 when it ran. At the top level
+such a lambda works on both backends, and still does. Test:
+`let_value_reads_the_shadowed_name_ki274` in `tests/parity/`.
+
+### KI-273 — A function that calls one with a class constraint compiles with a name bound twice, an assignment or a missing argument — FIXED 2026-12-10
+
+**Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8db52a30, on both backends · **From:** fixing [KI-271](#ki-271)
+
+```flux
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+
+fn two(a: Int, b: Int) -> Int { a + b }
+
+fn g(a: Int) -> Bool { same(a, two(1)) }
+
+fn main() with IO { print(g(1)) }
+```
+
+`g` should be rejected with E056, as it is when `same` takes two `Int`s.
+
+| In `g` | Without the constraint | VM | Native |
+|---|---|---|---|
+| `two(1)`, an argument short | E056 | E1000 when it runs | prints a result |
+| `[\|1\|]["x"]` | E300 | E1009 when it runs | prints a result |
+| `-"x"` | E300 | E1009 when it runs | E1009 when it runs |
+| `let b = 1; let b = 2;`, or a `let` named like a parameter | E001 | runs | runs |
+| `let b = 1; b = 2;` | E002 | runs | runs |
+
+Such a function needs the CFG path, which passes dictionaries from the
+evidence; the AST compiler can't. So what the checks before the CFG path find
+is ignored, and the CFG path reports none of these. KI-271's fix compiles the
+body with the AST compiler first and keeps only its effect errors, since it
+also reports errors that aren't there ([KI-270](#ki-270)). Keeping these
+codes as well may be enough. Examples, with a control for each:
+`.verify/ki273/`.
+
+**Fixed:** E001, E002, E003, E056 and E300 are now reported from that compile
+along with the effect errors. Its other errors are still left out.
+
+The fix also changed `let _`. Two in one function were E001, except where
+this bug lost the error, and a test relied on that. A function can now have
+any number of them. At the top level a second one is still E001, and a
+repeated `_` parameter is still E007.
+
+No program in `lib/`, `examples/`, `tests/`, `benchmarks/` or `docs/` is
+newly rejected, with or without `--strict`. Tests:
+`errors_beside_a_constrained_call_ki273`,
+`correct_beside_a_constrained_call_ki273` and
+`let_underscore_repeated_ki273` in `tests/parity/`.
+
+### KI-271 — A call inside an operand, a tuple, a `return` or an instance method isn't held to the function's declared effects — FIXED 2026-12-10
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
+
+```flux
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn f(a: Int) -> Int { a + noisy() }
+
+fn main() with IO { print(f(1)) }
+```
+
+`f` should be rejected with E400, as it is when its body is `noisy()`. It
+compiles, and prints `"x"` and `2`.
+
+| Where the call is | Result |
+|---|---|
+| the whole body, a call's argument, inside a lambda | E400 |
+| an operand of `+` or `-`, a field of a tuple, list, array, map, `Some` or `Left`, an interpolation, an index, the object of `.0` | accepted |
+| `return noisy();`, `let b = a + noisy()` | accepted |
+| a `perform` of an undeclared effect, as an operand | accepted |
+| an argument or a statement in a function that calls one with a class constraint | accepted |
+| `x + noisy()` in an instance method or a class's default method | accepted |
+| any of these in a function with an `if` or `match` | E400 |
+
+Only the AST compiler reports a missing effect. A function that would take
+the CFG path is first searched for calls it isn't allowed to make, and goes
+to the AST compiler if there is one. But each of these searches walks the
+body by hand and ends in `_ => false`, so it never looks inside an operand.
+A function that calls one with a class constraint takes the CFG path
+whatever the search finds.
+
+A function with an `if` or `match` is safe only because KI-250 sends it to
+the AST compiler. So this has to be fixed before KI-250. Examples:
+`.verify/ki271/`.
+
+**Fixed:** the checks before the CFG path now search the body with the AST's
+own visitor (`src/compiler/own_code.rs`), which reaches every expression. Only
+the search for undefined names still walks by hand. The checks for a wrong argument count, a bad index, a bad
+negation and a name bound twice use it too: inside an operand, those also
+failed at run time, or natively computed a wrong value.
+
+A function that only the CFG path can compile is first compiled by the AST
+compiler when a check finds something. Its effect errors are reported, and
+the rest of that result is thrown away. [KI-273](#ki-273) was what this left
+out.
+
+A `let` that destructures now binds its names even when its value has an
+error. Each use of one was reported as undefined (E004) before, which hid
+the E400.
+
+No program in `lib/`, `examples/`, `tests/`, `benchmarks/` or `docs/` is
+newly rejected, and the 31 smoke benchmarks run the same number of VM
+instructions. Tests: `effect_undeclared_in_an_operand_ki271`,
+`effect_undeclared_in_a_statement_ki271`,
+`effect_declared_in_an_operand_ki271` and
+`type_errors_in_an_operand_ki271` in `tests/parity/`.
+
+### KI-261 — `Array.update`, `push` and `concat` copy the whole array even when it is unique, on both backends, and `Array.get` allocates a `Some` — FIXED 2026-12-10
+
+**Severity:** Medium (a loop that changes or builds an array is quadratic; rewriting it as a list is the workaround) · **Area:** the array primops natively (`runtime/c/array.c`, the borrow modes in `CorePrimOp::takes_arg`, `src/core/mod.rs`) and on the VM (`src/vm/core_dispatch.rs`, the intrinsic wrapper in `src/compiler/statement.rs`, local loads in `src/compiler/`) · **Verified:** 2026-12-09, at acf8c694, with `--debug-heap` natively and `--metrics` on the VM · **From:** Perf Gaps task T15
+
+An array is persistent, and every change builds a new one, even when the
+old one has no other reference and dies at the call:
+
+```flux
+import Flow.Array as Array
+
+fn turns(n, xs) {
+    if n == 0 { xs } else { turns(n - 1, Array.update(xs, n % 100, n)) }
+}
+
+fn main() with IO {
+    print(Array.sum(turns(1000, Array.range(0, 100))))   // 5050
+}
+```
+
+Natively, on the debug heap, per 1,000 turns:
+
+| Loop | Allocations | Bytes, 1,000 turns | Bytes, 2,000 turns |
+|---|---:|---:|---:|
+| `Array.update` of a 100-element array | 1,000 | 0.86 MB | 1.68 MB |
+| `Array.push` onto the result | 1,000 | 4.0 MB | 16.0 MB |
+| `Array.concat(xs, [\|n\|])` | 2,000 | 4.0 MB | 16.1 MB |
+| `unwrap_or(Array.get(xs, i), 0)` | 1,000 | | |
+
+- **Natively** the array primops borrow their array (`array.c`: "lent
+  their arguments"), so the runtime can't tell a dying array from a live
+  one. Each call allocates `len` slots exactly, copies, and dups every
+  element; `push` has no spare capacity. `CorePrimOp::borrows_args` calls
+  `push`'s and `concat`'s arguments consumed for a call by name, which
+  `array.c` doesn't do.
+- **On the VM** `Value::Array` is an `Rc<Vec>`, and `ArrayPush` already
+  uses `Rc::make_mut`, which writes in place when the count is 1. It never
+  is: `ArraySet` and `ArrayConcat` clone the `Rc` out of their arguments
+  first, the intrinsic wrapper (`intrinsic fn update … = primop ArraySet`)
+  loads its parameter with a copy, and the caller's local keeps its copy
+  unless it is read exactly once in the whole function.
+- **`Array.get`** returns `Option<a>`, so every hit allocates a `Some`,
+  natively (`flux_wrap_some`) and on the VM, which the caller unwraps at
+  once.
+
+So `Array.map`, `filter`, `zip`, `enumerate`, `tabulate` and `range`, which
+push in a loop, are quadratic, as are `swap` and `update_many`. qsort's port
+builds new arrays, and so isn't comparable with the in-place ports (Perf
+Gaps T3).
+
+The fix to try: the primops take their array (`takes_arg`), and the runtime
+writes in place when the count is exactly 1, growing a `push` by doubling;
+on the VM the primops take the `Rc`, the wrapper moves its parameter, and a
+local moves at its last use; and an `Array.get_or` returns the element or a
+default.
+
+**Fixed 2026-12-10.** An array change takes its array, and changes it in
+place when nothing else refers to it.
+- **Natively**, `CorePrimOp::takes_arg` gives `update`, `push` and `concat`
+  their array, and `update` and `push` their element; `concat`'s right side
+  stays borrowed. Aether hands over an array at its last use and dups one
+  that is still read. `array.c` writes in place when `flux_rc_is_unique`
+  says so, which a sticky, static or thread-shared count never does, and
+  copies otherwise. A `push` or `concat` onto a full unique array moves its
+  elements into a block of twice the size.
+- **On the VM**, the primops take the `Rc` out of their arguments, and the
+  wrapper of the three array changes moves its parameters. A local handed
+  on for the last time is moved out of its slot: `src/compiler/last_use.rs`
+  finds those reads on the AST path, and `cfg_last_use.rs` on the CFG path.
+  Scalars are left alone, and so is everything under `-g`, where a moved
+  local would vanish from the debugger. Programs execute 0.05% more
+  instructions in all, because `OpGetLocalGetLocal` no longer fuses a moved
+  argument with its neighbour; their times don't change.
+- **`Array.get_or(arr, i, default)`** returns the element or the default,
+  with no `Some`. `Array.get` is unchanged.
+
+Per 1,000 more turns the debug heap now counts 0 allocations for `update`,
+1 for `push`, 1,001 for `concat` (the one-element literals) and 0 for
+`get_or` (`a_unique_array_is_changed_in_place_ki261`,
+`get_or_allocates_nothing_ki261`). `tests/parity/collection_array_in_place_ki261.flx`
+checks on every way that an array still in use keeps its elements, and
+`tests/ast_passes/last_use_tests.rs` the VM's moves. `benchmarks/flux/qsort.flx`
+now sorts in place: at 96 it takes 31.3 ms where it took 192 ms, and OCaml
+takes 22.8 ms.
+
+In the standard library's 40 interfaces four functions change their modes,
+each from all borrowed: `Array.update` to `[Owned, Borrowed, Owned]`,
+`Array.push` to `[Owned, Owned]`, and `Array.concat` and the array's
+`Semigroup` instance to `[Owned, Borrowed]`.
+
+Two costs remain:
+- A pair that is destructured stays alive until its last field is read, and
+  holds a second reference to the others. `let (ys, mid) = partition(…)`
+  with `mid` read after `ys` is passed on copies `ys` at its next change;
+  qsort hands both fields to a helper to avoid it.
+- On the VM, a function whose parameter or result is declared or inferred
+  as `Array<Int>` has every element checked at each call and return
+  (`RuntimeType::matches_value`), so a loop over such an array is still
+  quadratic there, though nothing is copied.
+
+### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again — FIXED 2026-12-09
+
+**Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn ins(tree: Tree, kx: Int, vx: Bool) -> Tree {
+    match tree {
+        Leaf -> Node(Red, Leaf, kx, vx, Leaf),
+        Node(Red, a, ky, vy, b) ->
+            if kx < ky {
+                Node(Red, ins(a, kx, vx), ky, vy, b)
+            ...
+```
+
+This is `benchmarks/flux/rbtree.flx`. Aether (`--dump-aether`) dups the
+fields the arm keeps, then calls `ins(a, …)`, and reuses `tree` only after
+the call:
+
+```
+── fn ins ──
+  Dups: 6  Drops: 5  Reuses: 6  DropSpecs: 0
+    Node(Red, a, ky, vy, b) ->
+      dup a in
+        dup b in
+          dup ky in
+            ...
+            ins(a, kx, vx)
+            reuse tree as Node mask=0x3(Red, <new a>, ky, vy, b)
+```
+
+While `ins(a, …)` runs, `a` has a count of 2, so no node below the root is
+ever unique there. Each level allocates a new node, and the reuse of `tree`
+then drops the old child through the out-of-line `flux_drop`. The debug
+heap (`FLUX_HEAP_STATS=1 … --native --debug-heap -O`) counts 13,906
+allocations at 1,000 keys, 30,813 at 2,000 and 67,628 at 4,000: 13.9, 15.4
+and 16.9 per insert, about 1.5 more for each doubling, as the depth grows.
+
+At 1,000,000 keys native Flux takes 295 ms and 8.80 G instructions, and
+OCaml 112 ms and 2.35 G. Koka's own `test/bench/koka/rbtree.kk`, which
+uses `int32` keys, takes 63 ms. Natively 41% of Flux's samples are in
+`flux_drop`, most of it freeing the old nodes.
+
+Koka takes the reuse token at the match: when the node is unique, it frees
+the shell and moves the fields without a dup, so the child stays unique all
+the way down. That is Perceus's drop-reuse specialisation; here
+`DropSpecs` is 0. rbtree_ck, rbtree_del and rbtree2 have the same shape.
+
+**Fixed 2026-12-09.** The cause was narrower than the reuse placement.
+Drop specialisation (`src/aether/drop_spec.rs`) already takes a unique cell
+at its match and hands its fields over without copies, as Koka does, but it
+skipped every arm with an inner pattern (audit L1): a unique path releases
+each field it isn't handed, and an inner pattern leaves that field
+unnamed. `ins` matches `Node(Red, a, ky, vy, b)`, so the `Red` alone kept
+the plain release. A field only tested against a nullary constructor or
+`[]` now needs no name (`is_tested_without_binding`). The cell still owns
+it, and the runtime builds some nullary constructors on the heap
+(`flux_io_make_adt`, `flux_async_make_adt0`, JSON), so the native unique
+path releases it where it starts (`tested_fields` in `src/lir/lower.rs`);
+on the VM each pattern field holds its own `Rc`. Both of `ins`'s arms now
+split, and the debug heap counts 2,998 allocations for each 1,000 more
+keys, at any depth (`an_rbtree_insert_allocates_the_same_per_key_at_any_depth`).
+A reuse on a unique path also no longer tests the cell again when nothing
+in its function can yield (`cannot_yield`, from
+`workers::returning_functions`); where something can, a continuation
+resumed twice would share the cell, so the test stays
+(`a_reuse_on_a_unique_path_tests_again_only_where_a_yield_can_share_the_cell`).
+With `-O` at 1,000,000 keys: rbtree 8.62 G instructions to 4.20 G and
+304 ms to 134 ms; rbtree_ck and rbtree2 the same; rbtree_del 8.77 G to
+5.03 G and 316 ms to 184 ms. OCaml takes 110 ms. What remains is in
+`ins` itself (58% of samples) and `balance1` (34%), whose arms match inner
+patterns that bind names, `Node(_, Node(Red, l, kx, vx, r1), ky, vy, r2)`,
+and keep L1's plain release; `flux_drop_free` is down to 4%.
+`tests/parity/reuse_nullary_inner_pattern_ki257.flx` runs the unique and
+shared paths, and an arm that tests `[]`, on every way with `llvm_heap`.
+
+### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time — FIXED 2026-12-08
+
+**Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+fn fibonacci(n: Int) -> Int {
+    if n == 0 { 0 } else if n == 1 { 1 } else { fibonacci(n - 1) + fibonacci(n - 2) }
+}
+```
+
+This is `benchmarks/flux/fibonacci_recursive.flx`. At fib(42), 866,988,873
+calls, native Flux takes 1057 ms and 15.21 G instructions, Rust 432 ms and
+7.55 G, OCaml 687 ms and 16.60 G, Koka 593 ms and 19.73 G. Flux retires no
+more instructions than OCaml or Koka, but at half their rate: an IPC of
+3.45, against 5.63 and 7.73. Two things in its code cost it:
+
+- **The drop of each call result.** Aether unboxes a call's result with
+  `UnboxInt` and then drops it, where a parameter gets `UnboxIntMove` and
+  no drop (`--dump-aether`). Each drop is inline, `cmp x, #0xc` then the
+  Int tag bit then the count, and its first branch depends on the value:
+  tagged fib(0) to fib(4) are below 12, so the predictor can't learn it.
+  The drop of the first result also makes the second call an `invoke` with
+  a landing pad, so the frame is built on every path. The drop is there
+  because an Int could be a BigInt (KI-039; this entry said KI-219 until
+  part a was fixed).
+- **Tagged arguments and results.** Each call untags and retags. The tagged
+  `and`, `add` and `orr` also hide the associative add from LLVM's
+  tail-call elimination, which turns Rust's `fib(n-1) + fib(n-2)` into one
+  call and a loop.
+
+The same function four ways, from a C harness at fib(42):
+
+| Variant | Time | |
+|:---|---:|---:|
+| Flux's machine code as built | 931.7 ms | |
+| the two drop checks skipped | 733.0 ms | −21% |
+| Flux's IR without the drops and the landing pad, through `clang -O2` | 689.3 ms | −26% |
+| raw i64 argument and result | 369.6 ms | −60% |
+| Rust | 370.9 ms | |
+
+The raw i64 variant gets Rust's one-call loop. tak is level with Rust (371
+ms against 341) because its results feed tail calls and are never added.
+
+Two fixes, the first smaller: give an Int call result the parameter's
+`UnboxIntMove`, with a BigInt result still released; then a worker that
+takes and returns raw i64 for direct calls, with a tagged wrapper for
+closure and indirect calls (GHC's worker/wrapper). The second needs a
+proposal, which has to settle how a BigInt reaches the worker.
+
+**Part a fixed 2026-12-08.** Boxing already gives an owned call result
+`UnboxIntMove` and no drop, but only when the call's `let` has the callee's
+result representation. `anf::type_call_results` (`src/core/passes/anf.rs`)
+gave it only to a `let` whose right-hand side is the call itself, and ANF
+puts a computed argument's `let` there first:
+`let r = (let a = n - 1; fibonacci(a))`. It now follows the `let` chain to
+the call. With `-O`, against the same programs before: fibonacci_recursive
+at 42 retires 0.682× the instructions, 15.19 G to 10.36 G, and takes 0.67 s
+from 0.91 s; fib's IR has no `invoke`; nqueens 0.994×; tak, the rec_*
+programs, qsort, deriv, countdown and generator within 0.01%. Natively
+`UnboxInt`'s `release` is still ignored (`src/lir/mod.rs`, KI-039), which is
+right while nothing makes a BigInt box. Part b, raw `i64` workers for direct
+calls, was left to proposal 0209.
+
+**Part b fixed 2026-12-08** (proposal 0209 S1, native only).
+`src/aether/workers.rs` picks the workers: a named function of the
+program, defined once, effect-free, in which no primop can suspend, nor in
+any function it calls, with an Int parameter its body reads raw or an Int
+result whose every tail is raw. Explicit boxing passes such a function's
+Int arguments raw at known calls and lowers its body at its result's
+representation (`src/aether/explicit_boxing/`, checked by `check.rs`).
+LIR emits the body as `X$w`, internal and `fastcc` over raw `i64`, and
+keeps `X`'s symbol as a tagged wrapper that closures and other modules
+call; a consuming `$own` clone is its own worker (`src/lir/lower.rs`,
+`src/lir/emit_llvm.rs`, and `Rule::Worker` in `src/lir/verify.rs`). The
+interfaces don't change: the 40 `lib/Flow` interfaces are byte-identical
+to the base's, so no cache key moves. With `-O` on the same machine,
+fibonacci_recursive at 42 takes 399 ms from 703 ms and 7.12 G
+instructions from 10.36 G (Rust 389 ms and 7.55 G); fib's worker compiles
+to one call and a loop, as Rust's does. tak at 33 takes 337 ms from 366
+ms (Rust 347 ms). `lib/Flow` has 20 workers, the benchmark programs 88 of
+their own, in 33 programs of 51. `tests/parity/arith_int_workers.flx`
+covers closures, partial application, a clone, mutual tail calls over
+2,000,000 steps and Ints past 63 bits; `an_int_function_calls_its_raw_worker`
+(`tests/native_llvm/llvm_codegen.rs`) checks fib's IR, and
+`lldb_shows_a_raw_int_worker_as_its_function` its frames. Cross-module
+workers (S2) and Bool and Float positions (S3) are not done.
+
+### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards — FIXED 2026-12-08
+
+**Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+```flux
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn product(xs: List<Int>) -> Int with Abort {
+    match xs {
+        [] -> 0,
+        [y | ys] -> if y == 0 { perform Abort.done(0) } else { y * product(ys) },
+    }
+}
+
+fn run_product(xs: List<Int>) -> Int {
+    product(xs) handle Abort { done(resume, r) -> r }
+}
+```
+
+This is `benchmarks/flux/product_early.flx`: a list of 1000 down to 0, so
+each perform unwinds 1,000 frames to a clause that never resumes. When the
+perform yields, each frame on the way out runs:
+
+```
+bl   _flux_product_early_product   ; the recursive call
+mov  x19, x0
+bl   _flux_is_yielding             ; out of line, reads TLS (KI-259)
+cbz  w0, normal
+mov  w0, #0x20                     ; a 32-byte frame closure
+bl   _flux_gc_alloc_header         ; take_block, then memset (KI-254, since fixed)
+...
+str  x19, [x0, #0x18]              ; captures the head
+bl   _flux_dup
+b    _flux_yield_extend
+```
+
+The clause then drops the continuation, which frees the 1,000 closures. At
+100,000 aborts this costs 305 instructions a frame over the direct-style
+twin, against 211 for Koka and 28 for OCaml 5; 1582 ms, against 1424 ms
+and 238 ms. Natively `flux_drop` takes 18% of the samples,
+`flux_yield_extend` 12%, `memset` 10%, `take_block` 8%, `_tlv_get_addr` 5%
+and `flux_is_yielding` 5%. OCaml's `discontinue` jumps to the trap pointer
+(`runtime/arm64.S:866` at 5.5.2); Koka also unwinds frame by frame, except
+for an operation declared `final ctl`.
+
+The clause names `resume` but never calls it. When a clause doesn't call
+`resume`, the perform could mark its yield as final: a frame that sees a
+final yield drops what it holds and returns without capturing, and the
+prompt gives back the clause's value. KI-230, the stack each such handle
+leaves behind, should be checked again with the fix.
+
+**Fixed 2026-12-08.** A handle none of whose clauses names `resume`
+(`never_resumes`, `src/aether/tail_resumptive.rs`) is final: `lower.rs`
+sets bit 8 of the kind it writes into the evidence entry. A perform to a
+final handle sets `yielding` to 2 and gives back a second sentinel,
+`FLUX_YIELD_FINAL` (26), which differs from `FLUX_YIELD_SENTINEL` (10) only
+in bit 16. No value can be 26 for the same reasons none can be 10 (KI-259).
+A frame tests `(r | 16) == 26` after a call that may yield, so the normal
+path pays one `orr`. Its yield block then tests `r == 26`: a final yield
+drops the frame's `moved` captures and returns 26, without a closure or a
+call to `flux_yield_extend`. Prompts pass a final yield on without wrapping
+it, and the target prompt runs the clause with `resume` = none under the
+handle's own evidence, since no frame is left to keep the yield's evidence
+alive. A final yield that reaches a frame as 10, from `flux_try`, still
+works: the frame captures, and `flux_yield_extend` drops the closure and
+gives back 26.
+
+A first version had each frame call a runtime function to ask whether the
+yield was final; that added about 14% to generator, which captures on
+every yield. A second cost came from the runtime: the final test in
+`flux_yield_extend` stopped clang from inlining it into the compose
+trampoline's and the prompt re-entry's loops. They now call an
+always-inline `extend_frames`, and skip the loop under a final yield
+(`runtime/c/effects.c`).
+
+A `-g` build keeps capturing: the emitter clears the final bit of the kind
+it passes to `EvvInsert`, and its yield blocks have no final branch, so
+lldb still shows the frames under a clause that doesn't resume
+(`tests/parity_debug/effect_discard.flx`).
+
+With `-O`, against the same programs at 7dfba6b7: product_early costs 11.6
+instructions a frame over its direct-style twin, from 225 (23.14 G to
+1.78 G instructions; 1.03 s to 0.50 s), against 28 for OCaml 5. The
+debug-heap test counts no block allocated per 1,000 frames, from 1,143.
+triples 0.942×; nqueens_choice 1.015×, generator 1.014× and
+resume_nontail 1.017× in instructions, of which about 0.25 points are the
+frame's extra test and the rest the runtime's yield path, with wall time
+unchanged; tree_explore 1.005×, rec_fib 0.998×, and the twin,
+parsing_dollars, handler_sieve and countdown within 0.01%.
+
+What stays: finality is per handle, like its kind (KI-185). A handle with
+one clause that resumes and one that doesn't still captures on every
+yield, aborts included. KI-230 no longer reproduces, and did not before
+this fix either.
+
+### KI-230 — Natively, each `handle` whose clause doesn't resume leaves stack behind, and about a million of them overflow it — FIXED 2026-12-08
+
+**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (6463f738, and `main` at 64005292) · **From:** sizing the product_early benchmark
+
+```flux
+import Flow.Env as Env
+import Flow.Array as Array
+
+effect Abort {
+    done : (Int) -> Int
+}
+
+fn one() -> Int with Abort {
+    perform Abort.done(1)
+}
+
+fn caught() -> Int {
+    one() handle Abort { done(resume, r) -> r }
+}
+
+fn run(i: Int, a: Int) -> Int {
+    if i == 0 { a } else { run(i - 1, a + caught()) }
+}
+
+fn main() with IO {
+    let n = match Array.get(Env.args(), 1) { Some(s) -> parse_int(s), None -> 5 }
+    print(run(n, 0))
+}
+```
+
+Built with `--native -O --emit-binary` and run with an argument:
+
+| n | Exit | Peak RSS |
+|---:|:---|---:|
+| 100,000 | 0, prints `100000` | 10 MB |
+| 1,000,000 | 138 (SIGBUS) | 69 MB |
+| 4,000,000 | 138 (SIGBUS) | 69 MB |
+
+The VM prints `n`. `run` is a tail call, and `--leak-check` finds no block
+live at exit, so the growth looks like the stack: each `handle` whose clause
+returns without resuming seems to leave its frames, about 60 bytes, until
+the stack runs out. Not confirmed in the code.
+
+effect-handlers-bench's product_early runs one such `handle` per turn. It
+crashes the same way at 1,000,000 turns, and runs at its suite size of
+100,000.
+
+**Fixed by 2026-12-08.** Retested at 567087fa with `--native -O
+--emit-binary`: 1,000,000 and 4,000,000 turns print `n` and exit 0, at
+2 MB peak RSS. It already ran so at f38e3d26, before KI-258's fix, so an
+earlier change on the Perf Gaps branch fixed it; which one was not
+bisected. KI-258's fix changed the path such a `handle` takes, and the
+program still runs.
+
+### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel — FIXED 2026-12-08
+
+**Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+In a program with yield sites, a call that may yield is followed by a call
+to `flux_is_yielding`, which reads the thread's context (on macOS through
+`_tlv_get_addr` until KI-255's fix), then a branch. A perform already does without
+it: `flux_perform` gives back `FLUX_YIELD_SENTINEL` exactly when it
+yields, so `emit_yield_check_after_call` compares the result with the
+sentinel (`sentinel_result`, `src/lir/emit_llvm.rs:3198-3269`), as the
+comment there says a call to `flux_is_yielding` after every perform cost
+more than the perform saved. An ordinary call passes no sentinel result
+(`emit_llvm.rs:3292`), so it always takes the call.
+
+In `benchmarks/flux/product_early.flx` every one of the 1,000 recursive
+calls of each product is followed by `bl _flux_is_yielding` (KI-258 has the
+code); natively `flux_is_yielding` takes 5% of its samples, and
+`_tlv_get_addr` another 5%.
+
+Comparing with the sentinel needs every function that may yield to give
+back the sentinel exactly when it yields, and no ordinary value that
+reaches the check to equal it: the async primops may yield without giving
+it back. A fix starts by checking that for every call that reaches the
+check.
+
+**Fixed 2026-12-08.** The check was done first, by reading every callee
+that reaches an ordinary call's yield check. No value there can be 10: a
+function gives back a uniform word, a tagged Int (odd), a pointer of 12 or
+more, or one of the constants 0 to 8, and a C primop is a `PrimCall`, which
+gets no check. Every callee that yields gives back the sentinel: compiled
+yield blocks, `flux_yield_extend`, `flux_call_closure_exact`, the perform
+and prompt entries, the re-entry trampolines and the async suspends. Two
+runtime functions did not, and only one needed changing:
+
+- `flux_try` (`runtime/c/flux_rt.c`, both versions) gave back an
+  `("ok", 10)` tuple when its thunk yielded, and `Flow.Assert.try_catch`
+  returns it as it is. It now gives back the sentinel. Such a yield already
+  fails on both backends, before and after (KI-264); this keeps it as it
+  was.
+- `flux_event_poll` gives back `Ready(10)` when a wrap closure yields. It
+  stays: `Flow.Event.sync_id` unwraps the `Ready` and returns the 10 itself,
+  so the call of `sync` sees the sentinel.
+
+An ordinary call, `Direct`, `DirectClosure`, `DirectExtern` or `Indirect`,
+now compares its result with the sentinel (`src/lir/emit_llvm.rs`, the
+`Call` arm). Before committing, a build that ran both tests at every check
+and aborted when they disagreed passed the parity fixtures on `llvm` and
+`llvm_opt`, the 300 saved fuzz cases (`effects`, `effects,async`,
+`classes,values,effects`, seeds 1 and 2) on `vm,llvm`, and the examples in
+`.verify/t8/` on `vm,llvm,llvm_heap`, with no disagreement. The async
+primops (a `YieldTo` other than `flux_perform`) still call
+`flux_is_yielding`; they give back the sentinel when they suspend, so they
+could compare too, but no benchmark runs them. The native cache needed no
+new key: `compiler_build_id()` changes with every compiler build.
+
+With `-O`, against the same programs built before the fix: no
+`flux_is_yielding` call is left in the ten programs measured, which had 0
+to 10 call sites each. Instructions: product_early 0.939× (1.10 s to
+1.03 s), tree_explore 0.992×, generator 0.994×, and resume_nontail,
+nqueens_choice, triples, rec_fib, countdown and parsing_dollars within
+0.02%; mstate, a 0.03 s run, 1.0015×. In product_early's samples
+`ctx_here` falls from 11.2% to 4.1%, and `flux_is_yielding`, 4.5%, is gone.
+
+### KI-255 — Natively on macOS, every runtime entry read thread-local state through `_tlv_get_addr`, several times per perform or install — FIXED 2026-12-07
+
+**Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+On ELF, `flux_heap` is declared `initial-exec`, so a read is an offset from
+the thread pointer. Mach-O has no such model: every read of
+`flux_thread_ctx` or `flux_heap` is a call to the thread-local thunk,
+`_tlv_get_addr`, and each runtime entry reads them again for itself. A
+tail-resumptive perform reads them about three times (in `flux_perform`,
+`perform_in_place` and `flux_in_place_set_state`), and a handler install
+six or seven times.
+
+Sampled natively on macOS, `_tlv_get_addr` takes 26% of rec_fib, 10.5% of
+countdown, 8% of nbody, 6% of parsing_dollars, 5% of product_early and
+generator, and 3% to 4% of handler_sieve, resume_nontail and rbtree. Koka
+reads no thread-local state on these paths: every generated function takes
+the context as an argument, `kk_context_t* _ctx`
+(`kklib/include/kklib.h` at Koka v3.2.9).
+
+```sh
+cargo xtask bench rec_fib --full --no-vm --no-readme
+./target/bench/rec_fib_flux 40 & sample $! 3
+```
+
+A fix would first read the context once per runtime entry and pass the
+pointer to the helpers it calls. If that leaves a large share, compiled
+code could pass the context, as Koka does, starting with the perform and
+install paths (proposal 0207's S2 lists one context read per perform).
+Linux and Windows aren't measured.
+
+**Fixed 2026-12-07.** The entry's premise was half right: clang already
+read each thread-local once per function, so every effects entry made one
+`_tlv_get_addr` call. The cost was the number of entries an operation runs
+through, about one per perform and eight to ten per handler install with
+its allocations and frees, each paying the thunk. On macOS arm64 the thread
+that starts the runtime now finds its heap and its effect context without
+it, by comparing `TPIDRRO_EL0` with a plain global, as compiled code's
+inline shell free already found the heap (0189, P1-3): `owner_heap` reads
+`flux_heap_owner` (`runtime/c/rc.c`), and `ctx_here` reads a new
+`flux_ctx_owner`, set by `flux_effects_init` from `flux_rt_init`
+(`runtime/c/effects.c`). Every other thread, a task worker or the timer,
+reads its thread-local as before, and Linux and Windows are unchanged.
+`ctx_here` is out of line and declared `const`, so clang computes it once
+per function; inlined, each use kept its own test and call, and generator
+retired 8% more instructions. `flux_drop_free` finds the heap once and
+passes it to every block it frees, and `flux_gc_shutdown` now clears
+`flux_heap_owner`, which it used to leave naming the old heap. With `-O`,
+against the same programs built before the fix: `_tlv_get_addr` falls from
+11.1% of rec_fib's samples, 9.8% of countdown's and 7.3% of nbody's to
+none. Instructions: product_early 0.918×, nbody 0.920×, rec_fib 0.934×,
+generator 0.963×, parsing_dollars 0.964×, countdown, counter and
+resume_nontail 0.975×, handler_sieve 0.984×, rbtree 0.994×. Time: rec_fib
+−6.7%, product_early −5.6%, nbody −5%, countdown −2.4%. Code on a worker
+thread pays a call and a failed test before the thunk: an example that
+performs on two workers retires 1.7% more. The examples and the 44 task,
+async, channel, fiber and scope fixtures pass on `llvm` and `llvm_heap`.
+
+### KI-254 — Natively, every runtime allocation zeroed its block, even when the caller wrote every word next — FIXED 2026-12-07
+
+**Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+Every block the runtime allocates goes through `flux_gc_alloc_header`,
+then `take_block`, then `init_block`, which clears the payload with
+`memset` (`runtime/c/rc.c:567`). Most callers then write every word: a
+Float box its value, an install its evidence node, a yield its frame
+closure's entry and captures. Compiled code already avoids this:
+`flux_bump_alloc_filled` (`src/llvm/codegen/prelude.rs`) allocates inline
+from the bump pointer without zeroing, for blocks the caller fills.
+
+Sampled natively, `memset` and `bzero` take 11% of parsing_dollars and
+qsort, 11% of product_early, 10% of rec_fib, 9% of nbody, 6% of generator
+and 5% of resume_nontail. With `flux_gc_alloc_header`, `take_block` and
+the `memmove` of array copies, the allocation path takes from 19%
+(resume_nontail) to 41% (nbody, whose blocks are Float boxes) of those
+programs' samples.
+
+```sh
+cargo xtask bench rec_fib --full --no-vm --no-readme
+./target/bench/rec_fib_flux 40 & sample $! 3
+```
+
+A fix would add a filled allocation entry to the runtime, with no `memset`
+and an inline bump path, for the callers that write every word. The debug
+heap's poisoning would still catch a word a caller forgets.
+
+**Fixed 2026-12-07.** `flux_gc_alloc_filled` (`runtime/c/rc.c`) takes a
+block without the `memset`; under the debug heap it fills the block with
+`FLUX_POISON`, as `flux_bump_alloc_slow_filled` does, and the two share one
+helper. The runtime's callers that write every word use it: Float boxes
+(`flux_box_float`), Some, Left and Right, the cons cells of an array's
+list, `flux_io_make_adt` when it is given fields (`runtime/c/flux_rt.c`),
+evidence entries, state cells, and the in-place re-entry, composed resume
+and prompt re-entry closures (`runtime/c/effects.c`). Compiled code's
+`flux_make_closure` (`src/llvm/codegen/closure.rs`), which builds every
+yield's frame closure, uses it too and stores `_pad`, the one word it left
+to the zeroing. Arrays, strings and tuples still zero: an array's capacity
+past its length, a string's tail bytes and a tuple's first four bytes are
+never written. The inline bump path the entry above suggests isn't done.
+With `-O`, against the same programs built before the fix, at their full
+sizes: nbody retires 11.2% fewer instructions, rec_fib 10.1%, product_early
+12.1%, resume_nontail 7.0%, generator 5.9% and qsort 3.0%; parsing_dollars,
+whose Read clause runs in place since its rewrite, is unchanged. `memset`
+and `bzero` no longer show in the samples of nbody, rec_fib and
+product_early, and the allocation path's share falls from 46% to 31%, 33%
+to 18% and 27% to 16%. The examples pass on `vm`, `llvm` and `llvm_heap`.
+
+### KI-253 — Natively, `flux_drop` saved six register pairs before it tested for an immediate, so a drop that did nothing cost about 17 instructions — FIXED 2026-12-06
+
+**Severity:** Low (a constant cost on every runtime drop) · **Area:** the native runtime's reference counts (`flux_drop` in `runtime/c/rc.c`, and its callers in `runtime/c/effects.c`, `array.c` and `flux_rt.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+
+Built with `-O`, `flux_drop` starts like this (`otool -tvV` on any native
+program):
+
+```
+_flux_drop:
+    stp  x28, x27, [sp, #-0x60]!
+    stp  x26, x25, [sp, #0x10]
+    stp  x24, x23, [sp, #0x20]
+    stp  x22, x21, [sp, #0x30]
+    stp  x20, x19, [sp, #0x40]
+    stp  x29, x30, [sp, #0x50]
+    add  x29, sp, #0x50
+    cmp  x0, #0xc            ; an immediate: six ldp, then ret
+    b.lo out
+    mov  x20, x0
+    tbnz w20, #0, out        ; a tagged Int: the same
+```
+
+A drop of a tagged Int, unit or a static closure pays the six stores, the
+tests, the six loads, the call and the return: about 17 instructions that
+do nothing. Its free path (`flux_drop_evidence`, `flux_drop_free_recx`,
+`flux_block_free`) was inlined into it and needs those registers, and the
+compiler saved them on entry. `flux_dup` never had the prologue: it tests
+first and returns (this entry said otherwise when it was filed). The
+compiler emits its own drops through `flux_drop_inline`, which handles a
+count that stays above zero in place, but the runtime's calls go straight
+to `flux_drop`.
+
+A tail-resumptive perform drops immediates in the runtime:
+`perform_in_place` drops the argument and the state, and
+`flux_in_place_set_state` drops the previous state. Sampled at 200,000,000
+turns, `benchmarks/flux/countdown.flx` spends 24% in `flux_drop` and 5% in
+`flux_dup`. Over ten native programs sampled the same way, `flux_drop`,
+`flux_dup` and `flux_dup_range` take from 11% (handler_sieve) to 41%
+(rbtree) of the samples; in rbtree, most of it is real frees (KI-257).
+
+```sh
+cargo xtask bench countdown --full --no-vm --no-readme
+./target/bench/countdown_flux 200000000 & sample $! 3
+```
+
+**Fixed 2026-12-06.** The free path is a function of its own,
+`flux_drop_free`, marked `noinline` and called when the count reaches zero
+(`runtime/c/rc.c`). `flux_drop` now saves nothing: it tests for an
+immediate, the Int tag and a sticky count, decrements, and branches to
+`flux_drop_free` only to free. `flux_drop_free` isn't marked `cold`: built
+for size, it made rbtree, whose drops mostly free, retire 2.9% more
+instructions. With `-O`, against the same program built before the fix:
+countdown at 20,000,000 turns retires 9.42 G instructions, down from 11.08 G
+(235 a perform, down from 277), and runs about 2% faster; `flux_drop` takes
+14% of its samples, down from 24%. rbtree is unchanged (0.07% fewer). nbody,
+which frees a Float box on almost every drop, retires 0.92% more (22.12 G,
+up from 21.92 G), the branch to `flux_drop_free` on each free, with its
+time unchanged. The native parity examples pass on `vm`, `llvm` and
+`llvm_heap`.
 
 ### KI-251 — On Windows, a prompt whose delimiting clause's yield goes on leaks its handle's evidence — FIXED 2026-12-06
 

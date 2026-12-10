@@ -286,7 +286,6 @@ fn compile_with_opts_handles_cfg_lowered_tuple_match_function() {
 // Only the CFG path compiles Aether's output, so an Aether opcode in a
 // function's bytecode shows that path compiled it.
 #[test]
-#[ignore = "KI-250: pre-validation counts a name a match pattern binds as undefined, so the AST compiler takes the function"]
 fn a_match_that_binds_names_is_compiled_by_the_cfg_path_ki250() {
     let asm = compile_function_asm(
         "fn inc(xs: List<Int>) -> List<Int> {\n\
@@ -298,15 +297,66 @@ fn a_match_that_binds_names_is_compiled_by_the_cfg_path_ki250() {
 }
 
 #[test]
-#[ignore = "KI-250: the CFG gate refuses the jump to an if's join block, which the lowering puts before the arms"]
 fn an_if_is_compiled_by_the_cfg_path_ki250() {
     let asm = compile_function_asm(
-        "fn push_or_clear(keep: Bool, xs: List<Int>) -> List<Int> {\n\
-             if keep { [0 | xs] } else { [] }\n\
+        "fn size(n: Int) -> Int { n }\n\
+         fn push_or_size(keep: Bool, xs: List<Int>) -> List<Int> {\n\
+             if keep { [0 | xs] } else { [size(0) + 1] }\n\
          }",
-        "push_or_clear",
+        "push_or_size",
     );
     assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+}
+
+#[test]
+fn an_if_on_a_comparison_is_one_compare_and_jump_ki250() {
+    let asm = compile_function_asm(
+        "fn size(n: Int) -> Int { n }\n\
+         fn push_or_size(n: Int, xs: List<Int>) -> List<Int> {\n\
+             if n == 0 { [0 | xs] } else { [size(0) + 1] }\n\
+         }",
+        "push_or_size",
+    );
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpCmpEqJumpNotTruthy"), "expected one compare-and-jump in:\n{asm}");
+    assert!(!asm.contains("OpJumpNotTruthy"), "the condition is tested again in:\n{asm}");
+}
+
+#[test]
+fn an_if_on_an_and_tests_each_operand_once_ki250() {
+    let asm = compile_function_asm(
+        "fn both(a: Bool, b: Bool) -> Int { if a && b { 1 } else { 0 } }",
+        "both",
+    );
+    assert_eq!(asm.matches("JumpNotTruthy").count(), 2, "expected two tests in:\n{asm}");
+    assert!(!asm.contains("OpFalse"), "the operands are joined in a Bool in:\n{asm}");
+}
+
+#[test]
+fn a_constructor_call_is_compiled_by_the_cfg_path_ki250() {
+    let asm = compile_function_asm(
+        "data Tree { Leaf, Node(Tree, Int) }\n\
+         fn size(n: Int) -> Int { n }\n\
+         fn grow(keep: Bool, t: Tree) -> Tree {\n\
+             if keep { Node(t, 1) } else { Node(Leaf, size(2)) }\n\
+         }",
+        "grow",
+    );
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert_eq!(asm.matches("OpMakeAdt").count(), 3, "expected two nodes and a leaf in:\n{asm}");
+}
+
+#[test]
+fn a_value_used_once_takes_no_local_ki250() {
+    let asm =
+        compile_function_asm("fn f(a: Int, b: Int, c: Int) -> Int { (a + b) * (b - c) }", "f");
+    assert!(!asm.contains("OpSetLocal"), "a temporary is stored in a local in:\n{asm}");
+}
+
+#[test]
+fn a_call_to_the_function_itself_pushes_no_callee_ki250() {
+    let asm = compile_function_asm("fn f(n: Int) -> Int { n * f(n - 1) }", "f");
+    assert!(asm.contains("OpCallSelf"), "expected a self call in:\n{asm}");
 }
 
 #[test]
@@ -458,7 +508,8 @@ fn compile_function_fuses_get_local_call1() {
 
 #[test]
 fn compile_function_fuses_get_local_get_local() {
-    let asm = compile_function_asm("fn f(a, b) { let c = 0; let d = 1; (c, d) }", "f");
+    let asm =
+        compile_function_asm("fn f(a: Int, b: Int, c: Int, d: Int) -> (Int, Int) { (c, d) }", "f");
     assert!(asm.contains("OpGetLocalGetLocal"), "expected fused local pair:\n{asm}");
 }
 
@@ -468,7 +519,7 @@ fn compile_function_fuses_call_arities() {
 fn zero() { 0 }
 fn one(x) { x }
 fn two(a, b) { a + b }
-fn main() { zero(); one(1); two(1, 2) }
+fn main() { zero(); one(1); two(1, 2); 0 }
 "#;
     let asm = compile_function_asm(source, "main");
     assert!(asm.contains("OpCall0"), "expected OpCall0:\n{asm}");

@@ -20,7 +20,9 @@
 use std::collections::HashMap;
 
 use crate::{
-    core::{CoreBinder, CoreBinderId, CoreExpr, CorePrimOp, CoreProgram, CoreType, FluxRep},
+    core::{
+        CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, CoreProgram, CoreType, FluxRep,
+    },
     diagnostics::position::Span,
 };
 
@@ -39,20 +41,24 @@ pub fn scalar_result_reps(program: &CoreProgram) -> HashMap<CoreBinderId, (usize
     program
         .defs
         .iter()
-        .filter_map(|def| {
-            let (arity, ret) = match &def.expr {
-                CoreExpr::Lam { params, result_ty: Some(ret), .. } => (params.len(), ret),
-                CoreExpr::Lam { params, .. } => {
-                    (params.len(), returned_type(def.result_ty.as_ref()?)?)
-                }
-                _ => return None,
-            };
-            match FluxRep::from_core_type(ret) {
-                rep @ (FluxRep::IntRep | FluxRep::BoolRep) => Some((def.binder.id, (arity, rep))),
-                _ => None,
+        .filter_map(|def| match def_result_rep(def)? {
+            (arity, rep @ (FluxRep::IntRep | FluxRep::BoolRep)) => {
+                Some((def.binder.id, (arity, rep)))
             }
+            _ => None,
         })
         .collect()
+}
+
+/// How many arguments a full call of the function `def` takes, and the
+/// representation its HM result type has.
+pub fn def_result_rep(def: &CoreDef) -> Option<(usize, FluxRep)> {
+    let (arity, ret) = match &def.expr {
+        CoreExpr::Lam { params, result_ty: Some(ret), .. } => (params.len(), ret),
+        CoreExpr::Lam { params, .. } => (params.len(), returned_type(def.result_ty.as_ref()?)?),
+        _ => return None,
+    };
+    Some((arity, FluxRep::from_core_type(ret)))
 }
 
 fn returned_type(ty: &CoreType) -> Option<&CoreType> {
@@ -63,6 +69,18 @@ fn returned_type(ty: &CoreType) -> Option<&CoreType> {
     }
 }
 
+/// The expression a `let` chain gives: its innermost body.
+/// @KI-256: ANF puts a computed argument's `let` inside the call's own
+/// right-hand side, `let r = (let a = n - 1; f(a))`, so the call is there.
+fn tail_call(expr: &CoreExpr) -> &CoreExpr {
+    match expr {
+        CoreExpr::Let { body, .. }
+        | CoreExpr::LetRec { body, .. }
+        | CoreExpr::LetRecGroup { body, .. } => tail_call(body),
+        other => other,
+    }
+}
+
 /// ANF names a call's result before knowing its type. A `let` that names a
 /// full call of one of `reps`'s definitions takes that definition's result
 /// representation, so Aether does not count an Int or a Bool.
@@ -70,7 +88,7 @@ pub fn type_call_results(expr: &mut CoreExpr, reps: &HashMap<CoreBinderId, (usiz
     match expr {
         CoreExpr::Let { var, rhs, body, .. } => {
             if var.rep == FluxRep::TaggedRep
-                && let CoreExpr::App { func, args, .. } = rhs.as_ref()
+                && let CoreExpr::App { func, args, .. } = tail_call(rhs)
                 && let CoreExpr::Var { var: callee, .. } = func.as_ref()
                 && let Some(&(arity, rep)) = callee.binder.and_then(|id| reps.get(&id))
                 && args.len() == arity
@@ -225,6 +243,7 @@ pub fn primop_result_rep(op: &CorePrimOp) -> FluxRep {
         | CorePrimOp::UnboxInt
         | CorePrimOp::UnboxIntMove => FluxRep::IntRep,
         CorePrimOp::BoxInt => FluxRep::TaggedRep,
+        CorePrimOp::BoxFloat => FluxRep::BoxedRep,
 
         // Typed float arithmetic → FloatRep
         CorePrimOp::FAdd
@@ -246,7 +265,10 @@ pub fn primop_result_rep(op: &CorePrimOp) -> FluxRep {
         | CorePrimOp::FSinh
         | CorePrimOp::FCosh
         | CorePrimOp::FTanh
-        | CorePrimOp::FTruncate => FluxRep::FloatRep,
+        | CorePrimOp::FTruncate
+        | CorePrimOp::FNeg
+        | CorePrimOp::UnboxFloat
+        | CorePrimOp::UnboxFloatMove => FluxRep::FloatRep,
 
         // Comparisons → BoolRep
         CorePrimOp::Eq

@@ -1,0 +1,26 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-271. A function that declares no effect is rejected wherever its
+//      body makes an effectful call. Only a call that was the whole body, a
+//      call's argument or under an `if` or `match` was seen; the others
+//      compiled, and ran the effect.
+
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn pair() -> (Int, Int) with IO { print("x"); (1, 2) }
+
+fn in_whole(a: Int) -> Int { noisy() } //~ E400
+fn in_operand(a: Int) -> Int { a + noisy() } //~ E400
+fn in_negated(a: Int) -> Int { -noisy() } //~ E400
+fn in_tuple(a: Int) -> (Int, Int) { (a, noisy()) } //~ E400
+fn in_list(a: Int) -> List<Int> { [a, noisy()] } //~ E400
+fn in_array(a: Int) -> Array<Int> { [|a, noisy()|] } //~ E400
+fn in_cons(a: Int) -> List<Int> { [noisy() | []] } //~ E400
+fn in_some(a: Int) -> Option<Int> { Some(noisy()) } //~ E400
+fn in_left(a: Int) -> Either<Int, Int> { Left(noisy()) } //~ E400
+fn in_text(a: Int) -> String { "#{noisy()}" } //~ E400
+fn in_index(a: Int) -> Option<Int> { [|1, 2|][noisy()] } //~ E400
+fn in_field(a: Int) -> Int { pair().0 } //~ E400
+fn in_map(a: Int) -> Map<Int, Int> { {1: noisy()} } //~ E400
+
+fn main() with IO { print(in_operand(1)) }

@@ -4,8 +4,8 @@ use crate::shared::int_arith;
 use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
 
 use super::{
-    BlockId, IrBinaryOp, IrConst, IrExpr, IrFunction, IrInstr, IrMetadata, IrProgram, IrTerminator,
-    IrVar, validate::validate_ir,
+    BlockId, IrBinaryOp, IrCallTarget, IrConst, IrExpr, IrFunction, IrInstr, IrMetadata, IrProgram,
+    IrTerminator, IrVar, validate::validate_ir,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -32,7 +32,14 @@ pub fn run_ir_pass_pipeline(
     validate_after(program, "constant_fold")?;
     local_cse(program);
     validate_after(program, "local_cse")?;
+    thread_branches(program);
+    dead_block_elimination(program);
+    validate_after(program, "thread_branches")?;
     tail_call_introduction(program);
+    return_forwarding(program);
+    // A join that every arm now leaves without has no predecessor.
+    dead_block_elimination(program);
+    order_blocks(program);
     validate_after(program, "tail_call_introduction")?;
     intern_unit_adts(program);
     validate_after(program, "intern_unit_adts")?;
@@ -77,6 +84,77 @@ fn canonicalize_cfg(program: &mut IrProgram) {
     }
 }
 
+/// Sends each arm that ends in a Bool straight to where a branch on that Bool
+/// goes, so `if a && b { … }` tests `a` and `b` once each and makes no Bool.
+fn thread_branches(program: &mut IrProgram) {
+    for function in &mut program.functions {
+        let bools: HashMap<IrVar, bool> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instrs)
+            .filter_map(|instr| match instr {
+                IrInstr::Assign { dest, expr: IrExpr::Const(IrConst::Bool(value)), .. } => {
+                    Some((*dest, *value))
+                }
+                _ => None,
+            })
+            .collect();
+        let joins: HashMap<BlockId, (BlockId, BlockId)> = function
+            .blocks
+            .iter()
+            .filter_map(|block| match (&block.params[..], &block.terminator) {
+                ([param], IrTerminator::Branch { cond, then_block, else_block, .. })
+                    if block.instrs.is_empty()
+                        && *cond == param.var
+                        && !is_read_elsewhere(function, param.var, block.id) =>
+                {
+                    Some((block.id, (*then_block, *else_block)))
+                }
+                _ => None,
+            })
+            .collect();
+        if joins.is_empty() {
+            continue;
+        }
+        for block in &mut function.blocks {
+            if let IrTerminator::Jump(target, args, metadata) = &block.terminator
+                && let [arg] = args[..]
+                && let Some(&(then_block, else_block)) = joins.get(target)
+            {
+                let metadata = metadata.clone();
+                block.terminator = match bools.get(&arg) {
+                    Some(true) => IrTerminator::Jump(then_block, Vec::new(), metadata),
+                    Some(false) => IrTerminator::Jump(else_block, Vec::new(), metadata),
+                    None => IrTerminator::Branch { cond: arg, then_block, else_block, metadata },
+                };
+            }
+        }
+    }
+}
+
+/// Whether anything but the branch that ends `block` reads `var`.
+fn is_read_elsewhere(function: &IrFunction, var: IrVar, block: BlockId) -> bool {
+    let callee_is = |target: &IrCallTarget| matches!(target, IrCallTarget::Var(v) if *v == var);
+    function.blocks.iter().any(|other| {
+        other.instrs.iter().any(|instr| match instr {
+            IrInstr::Assign { expr, .. } => expr.operands().contains(&var),
+            IrInstr::Call { target, args, .. } => args.contains(&var) || callee_is(target),
+            IrInstr::AetherDrop { var: dropped, .. } => *dropped == var,
+            IrInstr::HandleScope { dest, arms, initial_state, .. } => {
+                *dest == var
+                    || *initial_state == Some(var)
+                    || arms.iter().any(|arm| arm.capture_vars.contains(&var))
+            }
+        }) || match &other.terminator {
+            IrTerminator::Jump(_, args, _) => args.contains(&var),
+            IrTerminator::TailCall { callee, args, .. } => args.contains(&var) || callee_is(callee),
+            IrTerminator::Return(returned, _) => *returned == var,
+            IrTerminator::Branch { cond, .. } => *cond == var && other.id != block,
+            IrTerminator::Unreachable(_) => false,
+        }
+    })
+}
+
 /// Convert tail-position calls into `TailCall` terminators.
 ///
 /// Recognises two patterns:
@@ -89,21 +167,7 @@ fn canonicalize_cfg(program: &mut IrProgram) {
 /// self-recursive tail calls, avoiding stack overflow.
 fn tail_call_introduction(program: &mut IrProgram) {
     for function in &mut program.functions {
-        let block_map: HashMap<BlockId, TailReturnSummary> = function
-            .blocks
-            .iter()
-            .map(|block| {
-                (
-                    block.id,
-                    TailReturnSummary {
-                        first_param: block.params.first().map(|param| param.var),
-                        params_len: block.params.len(),
-                        is_empty: block.instrs.is_empty(),
-                        terminator: block.terminator.clone(),
-                    },
-                )
-            })
-            .collect();
+        let block_map = tail_return_summaries(function);
 
         for block in &mut function.blocks {
             // Pattern 1: Call; Return(v)
@@ -137,6 +201,94 @@ fn tail_call_introduction(program: &mut IrProgram) {
                 block.terminator = tc;
             }
         }
+    }
+}
+
+fn tail_return_summaries(function: &IrFunction) -> HashMap<BlockId, TailReturnSummary> {
+    // The block after a `handle` ends it, so it does more than return, and a
+    // call before it isn't in tail position.
+    let handle_results: HashSet<IrVar> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .filter_map(|instr| match instr {
+            IrInstr::HandleScope { dest, .. } => Some(*dest),
+            _ => None,
+        })
+        .collect();
+    function
+        .blocks
+        .iter()
+        .map(|block| {
+            (
+                block.id,
+                TailReturnSummary {
+                    first_param: block.params.first().map(|param| param.var),
+                    params_len: block.params.len(),
+                    is_empty: block.instrs.is_empty()
+                        && !block.params.iter().any(|param| handle_results.contains(&param.var)),
+                    terminator: block.terminator.clone(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Turns a jump to a block that only returns its argument into a return, so an
+/// arm in tail position doesn't go through the join after it.
+fn return_forwarding(program: &mut IrProgram) {
+    for function in &mut program.functions {
+        let summaries = tail_return_summaries(function);
+        for block in &mut function.blocks {
+            if let IrTerminator::Jump(target, args, metadata) = &block.terminator
+                && let [arg] = args[..]
+                && resolves_to_single_param_return_block(&summaries, *target)
+            {
+                block.terminator = IrTerminator::Return(arg, metadata.clone());
+            }
+        }
+    }
+}
+
+/// Orders each function's blocks so that every block comes after its
+/// predecessors, with a branch's `then` side right after it and a join after
+/// all its arms.
+// @KI-250: lowering makes a join before its arms, so the arms' jumps to it
+// looked like loops and the VM's CFG path refused the function.
+fn order_blocks(program: &mut IrProgram) {
+    for function in &mut program.functions {
+        let index_of: HashMap<BlockId, usize> =
+            function.blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect();
+        let Some(&entry) = index_of.get(&function.entry) else { continue };
+
+        // The reverse of a depth-first walk's finishing order. The walk takes
+        // a branch's `else` side first, so `then` ends up nearer the branch.
+        let mut finished = Vec::with_capacity(function.blocks.len());
+        let mut seen = HashSet::from([entry]);
+        let mut stack = vec![(entry, 0)];
+        while let Some((index, next)) = stack.pop() {
+            let successor = match (&function.blocks[index].terminator, next) {
+                (IrTerminator::Jump(target, ..), 0) => Some(*target),
+                (IrTerminator::Branch { else_block, .. }, 0) => Some(*else_block),
+                (IrTerminator::Branch { then_block, .. }, 1) => Some(*then_block),
+                _ => None,
+            };
+            let Some(successor) = successor else {
+                finished.push(index);
+                continue;
+            };
+            stack.push((index, next + 1));
+            if let Some(&successor) = index_of.get(&successor)
+                && seen.insert(successor)
+            {
+                stack.push((successor, 0));
+            }
+        }
+
+        let mut blocks: Vec<_> =
+            std::mem::take(&mut function.blocks).into_iter().map(Some).collect();
+        let reached = finished.iter().rev().filter_map(|&index| blocks[index].take()).collect();
+        function.blocks = reached;
     }
 }
 
@@ -377,8 +529,8 @@ fn rewrite_binary_op(op: IrBinaryOp, inferred: &InferType) -> IrBinaryOp {
 #[cfg(test)]
 mod tests {
     use crate::cfg::{
-        FunctionId, IrBlock, IrBlockParam, IrCallTarget, IrFunction, IrFunctionOrigin, IrMetadata,
-        IrParam, IrProgram, IrTerminator, IrType,
+        FunctionId, IrBlock, IrBlockParam, IrFunction, IrFunctionOrigin, IrMetadata, IrParam,
+        IrProgram, IrTerminator, IrType,
     };
     use crate::syntax::interner::Interner;
 
@@ -502,6 +654,70 @@ mod tests {
             program.functions[0].blocks[0].instrs[0],
             IrInstr::Assign { expr: IrExpr::LoadName(_), .. }
         ));
+    }
+
+    #[test]
+    fn orders_a_join_after_the_arms_that_jump_to_it_ki250() {
+        let empty = IrMetadata::empty;
+        let assign = |var, value| IrInstr::Assign {
+            dest: IrVar(var),
+            expr: IrExpr::Const(IrConst::Int(value)),
+            metadata: empty(),
+        };
+        let block = |id, params: Vec<u32>, instrs, terminator| IrBlock {
+            id: BlockId(id),
+            params: params
+                .into_iter()
+                .map(|var| IrBlockParam { var: IrVar(var), ty: IrType::Tagged, inferred_ty: None })
+                .collect(),
+            instrs,
+            terminator,
+        };
+        let mut program = single_block_program(Vec::new());
+        // The entry branches on its parameter. The join, block 1, adds one to
+        // what the arms pass it.
+        program.functions[0].blocks = vec![
+            block(
+                0,
+                vec![],
+                vec![],
+                IrTerminator::Branch {
+                    cond: IrVar(99),
+                    then_block: BlockId(3),
+                    else_block: BlockId(2),
+                    metadata: empty(),
+                },
+            ),
+            block(
+                1,
+                vec![2],
+                vec![
+                    assign(3, 1),
+                    IrInstr::Assign {
+                        dest: IrVar(4),
+                        expr: IrExpr::Binary(IrBinaryOp::IAdd, IrVar(2), IrVar(3)),
+                        metadata: empty(),
+                    },
+                ],
+                IrTerminator::Return(IrVar(4), empty()),
+            ),
+            block(
+                2,
+                vec![],
+                vec![assign(5, 10)],
+                IrTerminator::Jump(BlockId(1), vec![IrVar(5)], empty()),
+            ),
+            block(
+                3,
+                vec![],
+                vec![assign(6, 20)],
+                IrTerminator::Jump(BlockId(1), vec![IrVar(6)], empty()),
+            ),
+        ];
+
+        run_ir_pass_pipeline(&mut program, &IrPassContext).unwrap();
+        let order: Vec<u32> = program.functions[0].blocks.iter().map(|block| block.id.0).collect();
+        assert_eq!(order, [0, 3, 2, 1]);
     }
 
     #[test]

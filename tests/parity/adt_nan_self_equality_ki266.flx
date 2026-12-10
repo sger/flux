@@ -1,0 +1,22 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// skip-way: llvm, llvm_opt: KI-266 natively a value holding a NaN equals itself when the two sides are one object
+// bug: KI-266. A NaN is unequal to itself, so a constructor, a list or a
+//      tuple holding one is too. Natively `flux_rt_eq` returns true at once
+//      when both sides are the same word: one cell compared with itself, or
+//      two values that -O made into one object.
+// parity-expected-stdout-begin
+// false
+// false
+// false
+// parity-expected-stdout-end
+
+data Vec { Vec(Float, Float) } deriving (Eq)
+
+fn main() with IO {
+    let nan = 0.0 / 0.0
+    let v = Vec(nan, 1.0)
+    print(v == v)
+    print([nan] == [nan])
+    print((nan, 1) == (nan, 1))
+}

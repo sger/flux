@@ -4,9 +4,14 @@
 //      effect-handlers-bench's small size, 10, where both give the suite's
 //      55: a Read handler whose clause performs Stop into the handler
 //      outside it, under an Emit handler that sums. The third line is the
-//      program at 300, n(n+1)/2.
+//      program at 300, n(n+1)/2. The fourth and fifth are the program at 10
+//      and 300 with the Read clause's stop path written as a resume, as the
+//      benchmark writes it, so the clause resumes on every path and runs in
+//      place (KI-260).
 // parity-expected-stdout-begin
 // 55
+// 55
+// 45150
 // 55
 // 45150
 // parity-expected-stdout-end
@@ -70,6 +75,32 @@ fn run(n: Int) -> Int {
     }
 }
 
+fn fed_in_place(n: Int) -> Int with Emit, Stop {
+    start() handle Read((0, 0)) {
+        read(resume, s) -> match s {
+            (i, j) -> if i > n { resume(perform Stop.stop(), s) } else {
+                if j == 0 { resume(10, (i + 1, i + 1)) } else { resume(36, (i, j - 1)) }
+            }
+        }
+    }
+}
+
+fn caught_in_place(n: Int) -> Int with Emit {
+    fed_in_place(n) handle Stop { stop(resume) -> 0 }
+}
+
+fn summed_in_place(n: Int) -> Int with Emit {
+    caught_in_place(n)
+    perform Emit.total()
+}
+
+fn run_in_place(n: Int) -> Int {
+    summed_in_place(n) handle Emit(0) {
+        emit(resume, e, s) -> resume((), s + e),
+        total(resume, s) -> resume(s, s)
+    }
+}
+
 fn feed_direct(n: Int, i: Int, j: Int, a: Int, s: Int) -> Int {
     if i > n { s } else {
         if j == 0 { parse_direct(n, i + 1, i + 1, 10, a, s) } else { parse_direct(n, i, j - 1, 36, a, s) }
@@ -86,4 +117,6 @@ fn main() with IO {
     print(run(10))
     print(feed_direct(10, 0, 0, 0, 0))
     print(run(300))
+    print(run_in_place(10))
+    print(run_in_place(300))
 }

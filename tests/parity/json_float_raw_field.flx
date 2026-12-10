@@ -1,0 +1,30 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// expect-leak: llvm_heap <= 15: KI-209 the value Json.parse returns is never released
+// bug: Flow.Json's `JsonFloat(Float)` ends in a Float, so natively its field
+//      is raw in the cell (proposal 0210, S2). The C runtime builds that
+//      cell when it parses and reads it when it stringifies, and compiled
+//      code builds and matches it too, so all of them must agree.
+// parity-expected-stdout-begin
+// 2.5
+// 0.5
+// "[0.25,3,-1.5]"
+// "[0.75,2]"
+// parity-expected-stdout-end
+import Flow.Json as Json
+import Flow.Json exposing (Json, JsonNumber, JsonInt, JsonFloat, JsonArray)
+
+fn number(j: Json) -> Float {
+    match j {
+        JsonNumber(JsonFloat(f)) -> f,
+        JsonNumber(JsonInt(n)) -> 0.5,
+        _ -> -1.0,
+    }
+}
+
+fn main() with IO {
+    print(number(Json.parse("2.5")))
+    print(number(Json.parse("7")))
+    print(Json.stringify(Json.parse("[0.25, 3, -1.5]")))
+    print(Json.stringify(JsonArray([|JsonNumber(JsonFloat(0.75)), JsonNumber(JsonInt(2))|])))
+}

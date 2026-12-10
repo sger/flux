@@ -68,10 +68,13 @@ object = { version = "0.37", default-features = false, features = ["read_core", 
 insta = { version = "1.41", features = ["yaml"] }
 criterion = "0.5"
 
+# Line tables only, and no object files kept for a debugger.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 debug-assertions = false
 overflow-checks = false
+split-debuginfo = "off"
 
 [profile.dev.package.flux]
 opt-level = 3

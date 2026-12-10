@@ -270,6 +270,52 @@ pub enum FluxRep {
     UnitRep,
 }
 
+/// What a raw word holds: explicit boxing keeps an Int (KI-039) or a Float
+/// (proposal 0210) unboxed, and boxes it where a uniform word is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RawKind {
+    Int,
+    Float,
+}
+
+impl RawKind {
+    /// The rep of a binder holding the raw word.
+    pub fn rep(self) -> FluxRep {
+        match self {
+            RawKind::Int => FluxRep::IntRep,
+            RawKind::Float => FluxRep::FloatRep,
+        }
+    }
+
+    /// The rep of a binder holding the value as a uniform word: an Int may be
+    /// inline, a Float is always a box.
+    pub fn uniform_rep(self) -> FluxRep {
+        match self {
+            RawKind::Int => FluxRep::TaggedRep,
+            RawKind::Float => FluxRep::BoxedRep,
+        }
+    }
+
+    /// The primop that makes a uniform word of the raw word.
+    pub fn box_op(self) -> CorePrimOp {
+        match self {
+            RawKind::Int => CorePrimOp::BoxInt,
+            RawKind::Float => CorePrimOp::BoxFloat,
+        }
+    }
+
+    /// The primop that reads the raw word out of a uniform one, consuming the
+    /// uniform word when `consume` says so.
+    pub fn unbox_op(self, consume: bool) -> CorePrimOp {
+        match (self, consume) {
+            (RawKind::Int, false) => CorePrimOp::UnboxInt,
+            (RawKind::Int, true) => CorePrimOp::UnboxIntMove,
+            (RawKind::Float, false) => CorePrimOp::UnboxFloat,
+            (RawKind::Float, true) => CorePrimOp::UnboxFloatMove,
+        }
+    }
+}
+
 impl FluxRep {
     /// Derive the runtime representation from a `CoreType`.
     pub fn from_core_type(ty: &CoreType) -> Self {
@@ -303,10 +349,21 @@ impl FluxRep {
         matches!(self, FluxRep::IntRep | FluxRep::FloatRep | FluxRep::BoolRep)
     }
 
-    /// Whether this rep needs reference counting (Aether dup/drop). A Float
-    /// does: the native backend keeps every Float in a heap box.
+    /// Whether this rep needs reference counting (Aether dup/drop). A
+    /// `FloatRep` binder is a raw double after explicit boxing, which retags
+    /// every Float it keeps boxed `BoxedRep` (proposal 0210).
     pub fn needs_rc(self) -> bool {
-        matches!(self, FluxRep::BoxedRep | FluxRep::TaggedRep | FluxRep::FloatRep)
+        matches!(self, FluxRep::BoxedRep | FluxRep::TaggedRep)
+    }
+
+    /// The raw word a binder of this rep holds after explicit boxing, if it
+    /// holds one.
+    pub fn raw_kind(self) -> Option<RawKind> {
+        match self {
+            FluxRep::IntRep => Some(RawKind::Int),
+            FluxRep::FloatRep => Some(RawKind::Float),
+            _ => None,
+        }
     }
 
     /// Derive the runtime representation from a syntactic `TypeExpr`.
@@ -346,6 +403,76 @@ impl FluxRep {
             TypeExpr::Function { .. } => FluxRep::BoxedRep,
         }
     }
+}
+
+// ── Raw Float fields ─────────────────────────────────────────────────────────
+
+/// How many of a constructor's fields a native cell stores as raw f64 bits
+/// (proposal 0210 S2): the longest run of trailing fields declared `Float`.
+///
+/// The declared type decides, not the instance: a field typed by a parameter
+/// holds whatever the instance holds, so `Some(1.5)` keeps its box. An alias
+/// of `Float` is not resolved, so it gives no raw field in every module.
+pub fn raw_float_fields(
+    fields: &[TypeExpr],
+    type_params: &[Identifier],
+    interner: &crate::syntax::interner::Interner,
+) -> u8 {
+    let is_float = |field: &TypeExpr| {
+        matches!(field, TypeExpr::Named { name, args, .. }
+            if args.is_empty()
+                && !type_params.contains(name)
+                && interner.try_resolve(*name) == Some("Float"))
+    };
+    let run = fields.iter().rev().take_while(|field| is_float(field)).count();
+    u8::try_from(run).unwrap_or(u8::MAX)
+}
+
+/// Records `raw` for the constructor `name`. Constructors are keyed by name,
+/// as their tags are, so two declarations that disagree get no raw field:
+/// a cell built by one must read the same in the other.
+pub fn record_raw_float_fields(
+    table: &mut std::collections::HashMap<Identifier, u8>,
+    name: Identifier,
+    raw: u8,
+) {
+    table
+        .entry(name)
+        .and_modify(|known| {
+            if *known != raw {
+                *known = 0;
+            }
+        })
+        .or_insert(raw);
+}
+
+/// The raw Float fields of the constructors `items` declare, for a build
+/// that has no table for the whole program.
+pub fn raw_float_fields_of_items(
+    items: &[CoreTopLevelItem],
+    interner: &crate::syntax::interner::Interner,
+) -> std::collections::HashMap<Identifier, u8> {
+    fn walk(
+        items: &[CoreTopLevelItem],
+        interner: &crate::syntax::interner::Interner,
+        table: &mut std::collections::HashMap<Identifier, u8>,
+    ) {
+        for item in items {
+            match item {
+                CoreTopLevelItem::Data { type_params, variants, .. } => {
+                    for variant in variants {
+                        let raw = raw_float_fields(&variant.fields, type_params, interner);
+                        record_raw_float_fields(table, variant.name, raw);
+                    }
+                }
+                CoreTopLevelItem::Module { body, .. } => walk(body, interner, table),
+                _ => {}
+            }
+        }
+    }
+    let mut table = std::collections::HashMap::new();
+    walk(items, interner, &mut table);
+    table
 }
 
 // ── Literals ─────────────────────────────────────────────────────────────────
@@ -892,7 +1019,23 @@ pub enum CorePrimOp {
     /// clause is running. Args: (s). Only the LIR lowerer emits it
     /// (@KI-247).
     InPlaceSetState = 248,
-    // ── Next free ID: 249 ─────────────────────────────────────────────
+
+    // ── Float boxing (native raw Floats, proposal 0210) ───────────────
+    // Compiler-only, as the Int boxes are. Each takes one Float.
+    /// A raw Float as a uniform word. The result is fresh.
+    BoxFloat = 249,
+    /// A uniform word's Float, raw. Borrows its argument.
+    UnboxFloat = 250,
+    /// A uniform word's Float, raw. Consumes its argument.
+    UnboxFloatMove = 251,
+    /// Negates a Float: explicit boxing's name for `Neg` on a raw Float.
+    FNeg = 252,
+
+    /// The element at an index, or a default when the index is outside the
+    /// array. Args: (array, index, default). Lends all three; the result
+    /// has a reference of its own (@KI-261).
+    ArrayGetOr = 253,
+    // ── Next free ID: 254 ─────────────────────────────────────────────
 }
 
 impl CorePrimOp {
@@ -1038,6 +1181,7 @@ impl CorePrimOp {
         match self {
             Self::ArrayLen => Some("array_len"),
             Self::ArrayGet => Some("array_get"),
+            Self::ArrayGetOr => Some("array_get_or"),
             Self::ArraySet => Some("array_set"),
             Self::ArrayPush => Some("array_push"),
             Self::ArrayConcat => Some("array_concat"),
@@ -1281,6 +1425,11 @@ impl CorePrimOp {
             246 => UnboxInt,
             247 => UnboxIntMove,
             248 => InPlaceSetState,
+            249 => BoxFloat,
+            250 => UnboxFloat,
+            251 => UnboxFloatMove,
+            252 => FNeg,
+            253 => ArrayGetOr,
             51 => WriteFile,
             52 => ReadStdin,
             53 => ReadLines,
@@ -1471,6 +1620,7 @@ impl CorePrimOp {
             ("abs", 1, CorePrimOp::Abs),
             ("array_concat", 2, CorePrimOp::ArrayConcat),
             ("array_get", 2, CorePrimOp::ArrayGet),
+            ("array_get_or", 3, CorePrimOp::ArrayGetOr),
             ("array_len", 1, CorePrimOp::ArrayLen),
             ("array_push", 2, CorePrimOp::ArrayPush),
             ("array_slice", 3, CorePrimOp::ArraySlice),
@@ -1718,6 +1868,10 @@ impl CorePrimOp {
             | BoxInt
             | UnboxInt
             | UnboxIntMove
+            | BoxFloat
+            | UnboxFloat
+            | UnboxFloatMove
+            | FNeg
             | DebugTrace
             | IsArray
             | IsBool
@@ -1900,7 +2054,7 @@ impl CorePrimOp {
             | HttpUnregisterConnection
             | HttpParseRequest
             | ProcRun => 2,
-            ArraySet | ArraySlice | HamtSet | Replace | StringSlice | Substring
+            ArrayGetOr | ArraySet | ArraySlice | HamtSet | Replace | StringSlice | Substring
             | HttpServeConfig => 3,
             FiberRunAsyncWith => 4,
             HttpWriteRequest => 5,
@@ -1965,13 +2119,6 @@ impl CorePrimOp {
         }
     }
 
-    /// Whether this primop borrows its arguments when called by name, apart
-    /// from the ones it keeps ([`Self::takes_arg`]). `ArrayPush` and
-    /// `ArrayConcat` are recorded as consuming every argument.
-    pub fn borrows_args(self) -> bool {
-        !matches!(self, Self::ArrayPush | Self::ArrayConcat)
-    }
-
     /// Whether the primop keeps argument `index`: the collection
     /// constructors store their elements, and the move primops hand the
     /// value they send to the channel, task or event (`transfer_value`,
@@ -1984,15 +2131,106 @@ impl CorePrimOp {
             Self::Panic | Self::FiberFail => index == 0,
             Self::TaskSpawnMove => index == 0,
             // The box it reads goes with it, released by the unboxing.
-            Self::UnboxIntMove => index == 0,
+            Self::UnboxIntMove | Self::UnboxFloatMove => index == 0,
             // The handler's state takes the new value.
             Self::InPlaceSetState => index == 0,
+            // @KI-261: the runtime writes into an array it holds the only
+            // reference to, which one lent to it never is, and stores the
+            // value. `concat` copies its right side's elements.
+            Self::ArraySet => index == 0 || index == 2,
+            Self::ArrayPush => true,
+            Self::ArrayConcat => index == 0,
             Self::TaskSpawnScopedMove
             | Self::ChanSendMove
             | Self::ChanTrySendMove
             | Self::EventSendMove => index == 1,
             _ => false,
         }
+    }
+
+    /// Whether the primop surely returns to its caller without yielding:
+    /// arithmetic, float math, comparisons, bit operations, the Int and
+    /// Float boxes and `Panic`.
+    /// A raw Int worker (proposal 0209) may call only these, since natively
+    /// a yield comes back as a sentinel in the uniform result word. The list
+    /// is short on purpose: a primop left off it only costs a worker.
+    // @KI-256: part b, which functions get a raw Int worker.
+    pub fn cannot_suspend(self) -> bool {
+        matches!(
+            self,
+            Self::Add
+                | Self::Sub
+                | Self::Mul
+                | Self::Div
+                | Self::Mod
+                | Self::IAdd
+                | Self::ISub
+                | Self::IMul
+                | Self::IDiv
+                | Self::IMod
+                | Self::FAdd
+                | Self::FSub
+                | Self::FMul
+                | Self::FDiv
+                | Self::Abs
+                | Self::Min
+                | Self::Max
+                | Self::Neg
+                | Self::Not
+                | Self::And
+                | Self::Or
+                | Self::Eq
+                | Self::NEq
+                | Self::Lt
+                | Self::Le
+                | Self::Gt
+                | Self::Ge
+                | Self::ICmpEq
+                | Self::ICmpNe
+                | Self::ICmpLt
+                | Self::ICmpLe
+                | Self::ICmpGt
+                | Self::ICmpGe
+                | Self::FCmpEq
+                | Self::FCmpNe
+                | Self::FCmpLt
+                | Self::FCmpLe
+                | Self::FCmpGt
+                | Self::FCmpGe
+                | Self::CmpEq
+                | Self::CmpNe
+                | Self::SafeDiv
+                | Self::SafeMod
+                | Self::BitAnd
+                | Self::BitOr
+                | Self::BitXor
+                | Self::BitShl
+                | Self::BitShr
+                | Self::BoxInt
+                | Self::UnboxInt
+                | Self::UnboxIntMove
+                | Self::FNeg
+                | Self::FSqrt
+                | Self::FSin
+                | Self::FCos
+                | Self::FExp
+                | Self::FLog
+                | Self::FFloor
+                | Self::FCeil
+                | Self::FRound
+                | Self::FTan
+                | Self::FAsin
+                | Self::FAcos
+                | Self::FAtan
+                | Self::FSinh
+                | Self::FCosh
+                | Self::FTanh
+                | Self::FTruncate
+                | Self::BoxFloat
+                | Self::UnboxFloat
+                | Self::UnboxFloatMove
+                | Self::Panic
+        )
     }
 
     /// Look up borrow modes for a named function that may be a primop.
@@ -2002,9 +2240,7 @@ impl CorePrimOp {
         // Try arities 0..=3 (covers all primops).
         for arity in 0..=3 {
             if let Some(op) = Self::from_name(name, arity) {
-                return Some(
-                    (0..arity).map(|index| op.borrows_args() && !op.takes_arg(index)).collect(),
-                );
+                return Some((0..arity).map(|index| !op.takes_arg(index)).collect());
             }
         }
         None
@@ -2417,6 +2653,87 @@ mod tests {
         }
         assert!(CorePrimOp::UnboxIntMove.takes_arg(0));
         assert!(!CorePrimOp::UnboxInt.takes_arg(0));
+    }
+
+    /// The same for the Float boxes and `FNeg` (proposal 0210), which none
+    /// of them may stop a worker.
+    #[test]
+    fn the_float_boxing_primops_are_compiler_only() {
+        use super::CorePrimOp;
+        for op in [
+            CorePrimOp::BoxFloat,
+            CorePrimOp::UnboxFloat,
+            CorePrimOp::UnboxFloatMove,
+            CorePrimOp::FNeg,
+        ] {
+            assert_eq!(CorePrimOp::from_id(op.id()), Some(op));
+            assert_eq!(op.arity(), 1, "{op:?}");
+            assert!(op.cannot_suspend(), "{op:?}");
+        }
+        for name in ["box_float", "unbox_float", "unbox_float_move", "fneg", "BoxFloat"] {
+            assert_eq!(CorePrimOp::from_name(name, 1), None, "{name}");
+        }
+        assert!(CorePrimOp::UnboxFloatMove.takes_arg(0));
+        assert!(!CorePrimOp::UnboxFloat.takes_arg(0));
+        assert!(CorePrimOp::FSqrt.cannot_suspend());
+    }
+
+    /// Only the trailing run of fields declared `Float` is raw (proposal 0210
+    /// S2): not a parameter, not an alias, not a Float before a boxed field.
+    #[test]
+    fn a_constructor_s_raw_floats_are_its_trailing_declared_floats() {
+        let lexer = Lexer::new(
+            r#"
+alias Real = Float
+data Body { Body(Float, Float, Float) }
+data Item { Named(String, Float), Mixed(Float, Int, Float), Lead(Float, Int) }
+data Box<a> { Boxed(a), Tail(Int, a, Float) }
+data Aliased { Aliased(Real) }
+data Nested { Nested(Option<Float>, List<Float>) }
+fn main() { 0 }
+"#,
+        );
+        let mut parser = Parser::new(lexer);
+        let program = parser.parse_program();
+        assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
+        let core = super::lower_ast::lower_program_ast(&program, &HashMap::new());
+        let interner = parser.take_interner();
+        let table = super::raw_float_fields_of_items(&core.top_level_items, &interner);
+        let raw = |name: &str| {
+            table
+                .iter()
+                .find(|(ctor, _)| interner.resolve(**ctor) == name)
+                .map(|(_, raw)| *raw)
+                .unwrap_or_else(|| panic!("no entry for {name}"))
+        };
+        assert_eq!(raw("Body"), 3);
+        assert_eq!(raw("Named"), 1);
+        assert_eq!(raw("Mixed"), 1);
+        assert_eq!(raw("Lead"), 0);
+        assert_eq!(raw("Boxed"), 0);
+        assert_eq!(raw("Tail"), 1);
+        assert_eq!(raw("Aliased"), 0);
+        assert_eq!(raw("Nested"), 0);
+    }
+
+    /// Two declarations of one constructor name that disagree store no raw
+    /// field, whichever is seen first.
+    #[test]
+    fn constructors_that_share_a_name_and_disagree_store_no_raw_float() {
+        let mut interner = crate::syntax::interner::Interner::new();
+        let circle = interner.intern("Circle");
+        let rect = interner.intern("Rect");
+        for order in [[1, 0], [0, 1]] {
+            let mut table = HashMap::new();
+            for raw in order {
+                super::record_raw_float_fields(&mut table, circle, raw);
+            }
+            super::record_raw_float_fields(&mut table, rect, 2);
+            super::record_raw_float_fields(&mut table, rect, 2);
+            super::record_raw_float_fields(&mut table, circle, 1);
+            assert_eq!(table[&circle], 0, "{order:?}");
+            assert_eq!(table[&rect], 2);
+        }
     }
 
     #[test]

@@ -148,6 +148,274 @@ fn a_field_only_read_after_its_cell_is_released_is_released_too() {
     assert_eq!((allocs, live), (8000, 0), "(allocs, live) per 1000 turns");
 }
 
+const RBTREE_INSERTS: &str = r"type Color = Red | Black
+type Tree = Leaf | Node(Color, Tree, Int, Bool, Tree)
+
+fn count_true(tree: Tree) -> Int {
+    match tree {
+        Leaf -> 0,
+        Node(_, left, _, value, right) ->
+            count_true(left) + (if value { 1 } else { 0 }) + count_true(right),
+    }
+}
+
+fn is_red(tree: Tree) -> Bool {
+    match tree {
+        Node(Red, _, _, _, _) -> true,
+        _ -> false,
+    }
+}
+
+fn balance1(left_tree: Tree, right_tree: Tree) -> Tree {
+    match left_tree {
+        Node(_, _, kv, vv, tail) -> match right_tree {
+            Node(_, Node(Red, l, kx, vx, r1), ky, vy, r2) ->
+                Node(Red, Node(Black, l, kx, vx, r1), ky, vy, Node(Black, r2, kv, vv, tail)),
+            Node(_, l1, ky, vy, Node(Red, l2, kx, vx, r)) ->
+                Node(Red, Node(Black, l1, ky, vy, l2), kx, vx, Node(Black, r, kv, vv, tail)),
+            Node(_, l, ky, vy, r) ->
+                Node(Black, Node(Red, l, ky, vy, r), kv, vv, tail),
+            _ -> Leaf,
+        },
+        _ -> Leaf,
+    }
+}
+
+fn balance2(left_tree: Tree, right_tree: Tree) -> Tree {
+    match left_tree {
+        Node(_, tree0, kv, vv, _) -> match right_tree {
+            Node(_, Node(Red, l, kx1, vx1, r1), ky, vy, r2) ->
+                Node(Red, Node(Black, tree0, kv, vv, l), kx1, vx1, Node(Black, r1, ky, vy, r2)),
+            Node(_, l1, ky, vy, Node(Red, l2, kx2, vx2, r2)) ->
+                Node(Red, Node(Black, tree0, kv, vv, l1), ky, vy, Node(Black, l2, kx2, vx2, r2)),
+            Node(_, l, ky, vy, r) ->
+                Node(Black, tree0, kv, vv, Node(Red, l, ky, vy, r)),
+            _ -> Leaf,
+        },
+        _ -> Leaf,
+    }
+}
+
+fn ins(tree: Tree, kx: Int, vx: Bool) -> Tree {
+    match tree {
+        Leaf -> Node(Red, Leaf, kx, vx, Leaf),
+        Node(Red, a, ky, vy, b) ->
+            if kx < ky {
+                Node(Red, ins(a, kx, vx), ky, vy, b)
+            } else if ky < kx {
+                Node(Red, a, ky, vy, ins(b, kx, vx))
+            } else {
+                Node(Red, a, kx, vx, b)
+            },
+        Node(Black, a, ky, vy, b) ->
+            if kx < ky {
+                if is_red(a) {
+                    balance1(Node(Black, Leaf, ky, vy, b), ins(a, kx, vx))
+                } else {
+                    Node(Black, ins(a, kx, vx), ky, vy, b)
+                }
+            } else if ky < kx {
+                if is_red(b) {
+                    balance2(Node(Black, a, ky, vy, Leaf), ins(b, kx, vx))
+                } else {
+                    Node(Black, a, ky, vy, ins(b, kx, vx))
+                }
+            } else {
+                Node(Black, a, kx, vx, b)
+            },
+    }
+}
+
+fn set_black(tree: Tree) -> Tree {
+    match tree {
+        Node(_, left, key, value, right) -> Node(Black, left, key, value, right),
+        other -> other,
+    }
+}
+
+fn insert(tree: Tree, key: Int, value: Bool) -> Tree {
+    if is_red(tree) {
+        set_black(ins(tree, key, value))
+    } else {
+        ins(tree, key, value)
+    }
+}
+
+fn mk_map_aux(n: Int, tree: Tree) -> Tree {
+    if n == 0 {
+        tree
+    } else {
+        let n1 = n - 1
+        let next = insert(tree, n1, n1 % 10 == 0)
+        mk_map_aux(n1, next)
+    }
+}
+
+fn main() {
+    print(count_true(mk_map_aux(SIZE, Leaf)))
+}
+";
+
+/// KI-257: `ins` matches `Node(Red, a, ky, vy, b)`. When the node is unique
+/// its arm takes the cell at the match and hands `a` and `b` over without a
+/// copy, so the child stays unique in the recursive call and the whole path
+/// is rebuilt in place. Allocations per insert then don't grow with the
+/// tree's depth.
+#[test]
+fn an_rbtree_insert_allocates_the_same_per_key_at_any_depth() {
+    let scratch = Scratch::new("debug-heap-rbtree-inserts");
+    let (allocs, _, live) = per_thousand_cells(&scratch, "rbtree_inserts", RBTREE_INSERTS);
+    assert_eq!((allocs, live), (2998, 0), "(allocs, live) per 1000 more keys");
+}
+
+// nbody (`benchmarks/flux/nbody.flx`), run for SIZE steps.
+const NBODY_STEPS: &str = r"type Body = Body(Float, Float, Float, Float, Float, Float, Float)
+
+type Bodies = BNil | BCons(Body, Bodies)
+
+fn solar_mass() -> Float {
+    4.0 * 3.141592653589793 * 3.141592653589793
+}
+
+fn planet(x: Float, y: Float, z: Float, vx: Float, vy: Float, vz: Float, mass: Float) -> Body {
+    Body(x, y, z, vx * 365.24, vy * 365.24, vz * 365.24, mass * solar_mass())
+}
+
+fn initial() -> Bodies {
+    let sun = Body(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, solar_mass())
+    let jupiter = planet(
+        4.84143144246472090e+00, -1.16032004402742839e+00, -1.03622044471123109e-01,
+        1.66007664274403694e-03, 7.69901118419740425e-03, -6.90460016972063023e-05,
+        9.54791938424326609e-04)
+    let saturn = planet(
+        8.34336671824457987e+00, 4.12479856412430479e+00, -4.03523417114321381e-01,
+        -2.76742510726862411e-03, 4.99852801234917238e-03, 2.30417297573763929e-05,
+        2.85885980666130812e-04)
+    let uranus = planet(
+        1.28943695621391310e+01, -1.51111514016986312e+01, -2.23307578892655734e-01,
+        2.96460137564761618e-03, 2.37847173959480950e-03, -2.96589568540237556e-05,
+        4.36624404335156298e-05)
+    let neptune = planet(
+        1.53796971148509165e+01, -2.59193146099879641e+01, 1.79258772950371181e-01,
+        2.68067772490389322e-03, 1.62824170038242295e-03, -9.51592254519715870e-05,
+        5.15138902046611451e-05)
+    BCons(sun, BCons(jupiter, BCons(saturn, BCons(uranus, BCons(neptune, BNil)))))
+}
+
+// Returns the total momentum in the velocity fields of a massless body.
+fn momentum(bs: Bodies, px: Float, py: Float, pz: Float) -> Body {
+    match bs {
+        BNil -> Body(0.0, 0.0, 0.0, px, py, pz, 0.0),
+        BCons(b, rest) -> match b {
+            Body(_, _, _, vx, vy, vz, m) -> momentum(rest, px + vx * m, py + vy * m, pz + vz * m),
+        },
+    }
+}
+
+// Gives the sun the opposite of the total momentum, so the system as a whole
+// stays at rest.
+fn offset_momentum(bs: Bodies) -> Bodies {
+    match momentum(bs, 0.0, 0.0, 0.0) {
+        Body(_, _, _, px, py, pz, _) -> match bs {
+            BCons(sun, planets) -> match sun {
+                Body(x, y, z, _, _, _, m) ->
+                    BCons(Body(x, y, z, -px / solar_mass(), -py / solar_mass(), -pz / solar_mass(), m), planets),
+            },
+            BNil -> BNil,
+        },
+    }
+}
+
+fn potential(m: Float, om: Float, dx: Float, dy: Float, dz: Float) -> Float {
+    (m * om) / sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+fn pair_energy(b: Body, rest: Bodies, e: Float) -> Float {
+    match rest {
+        BNil -> e,
+        BCons(o, more) -> match b {
+            Body(x, y, z, _, _, _, m) -> match o {
+                Body(ox, oy, oz, _, _, _, om) -> pair_energy(b, more, e - potential(m, om, x - ox, y - oy, z - oz)),
+            },
+        },
+    }
+}
+
+fn energy_from(bs: Bodies, e: Float) -> Float {
+    match bs {
+        BNil -> e,
+        BCons(b, rest) -> match b {
+            Body(_, _, _, vx, vy, vz, m) ->
+                energy_from(rest, pair_energy(b, rest, e + 0.5 * m * (vx * vx + vy * vy + vz * vz))),
+        },
+    }
+}
+
+fn energy(bs: Bodies) -> Float {
+    energy_from(bs, 0.0)
+}
+
+fn magnitude(dx: Float, dy: Float, dz: Float) -> Float {
+    let d2 = dx * dx + dy * dy + dz * dz
+    0.01 / (d2 * sqrt(d2))
+}
+
+fn pull(b: Body, i: Int, rest: Bodies, j: Int, vx: Float, vy: Float, vz: Float, om: Float, dx: Float, dy: Float, dz: Float) -> Body {
+    let mag = magnitude(dx, dy, dz)
+    kick(b, i, rest, j + 1, vx - dx * om * mag, vy - dy * om * mag, vz - dz * om * mag)
+}
+
+// Pulls body `i` towards every other body, in index order, then moves it.
+// Visiting the others in index order gives the same rounding as the usual
+// loop over pairs, so the mutable ports print the same energies.
+fn kick(b: Body, i: Int, others: Bodies, j: Int, vx: Float, vy: Float, vz: Float) -> Body {
+    match others {
+        BNil -> match b {
+            Body(x, y, z, _, _, _, m) -> Body(x + 0.01 * vx, y + 0.01 * vy, z + 0.01 * vz, vx, vy, vz, m),
+        },
+        BCons(o, rest) -> if j == i {
+            kick(b, i, rest, j + 1, vx, vy, vz)
+        } else {
+            match b {
+                Body(x, y, z, _, _, _, _) -> match o {
+                    Body(ox, oy, oz, _, _, _, om) -> pull(b, i, rest, j, vx, vy, vz, om, x - ox, y - oy, z - oz),
+                },
+            }
+        },
+    }
+}
+
+fn advance_from(all: Bodies, bs: Bodies, i: Int) -> Bodies {
+    match bs {
+        BNil -> BNil,
+        BCons(b, rest) -> match b {
+            Body(_, _, _, vx, vy, vz, _) -> BCons(kick(b, i, all, 0, vx, vy, vz), advance_from(all, rest, i + 1)),
+        },
+    }
+}
+
+fn run(bs: Bodies, n: Int) -> Bodies {
+    if n == 0 { bs } else { run(advance_from(bs, bs, 0), n - 1) }
+}
+
+fn main() {
+    let bs = offset_momentum(initial())
+    print(round(energy(run(bs, SIZE)) * 1.0e9))
+}
+";
+
+/// Proposal 0210: nbody's Floats are raw in bodies, worker positions and
+/// `Body`'s fields, so a step allocates only the cells it keeps: five new
+/// bodies and five list cells. Every Float operation boxed its result
+/// before (440 a step), and with raw bodies alone each new body's six new
+/// fields were boxed (40 a step).
+#[test]
+fn an_nbody_step_allocates_only_the_bodies_it_builds() {
+    let scratch = Scratch::new("debug-heap-nbody-steps");
+    let (allocs, _, live) = per_thousand_cells(&scratch, "nbody_steps", NBODY_STEPS);
+    assert_eq!((allocs, live), (10_000, 0), "(allocs, live) per 1000 more steps");
+}
+
 const ARRAY_TO_LIST: &str = r"fn to_list(arr, idx) {
     if idx >= len(arr) { [] } else {
         match arr[idx] {

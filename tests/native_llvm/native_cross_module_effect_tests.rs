@@ -2,7 +2,7 @@
 //! callers compiled in another (KI-034).
 //!
 //! A yield unwinds by returning `FLUX_YIELD_SENTINEL` (the raw value `10`) up
-//! the stack, so every caller must test `flux_is_yielding` after the call and
+//! the stack, so every caller must compare the call's result with it and
 //! propagate rather than use the result. Which call sites get that check was
 //! decided per module: `direct_async_func_ids` reasons over `LirFuncId`s,
 //! which are module-local, and the only cross-module answer was a hardcoded

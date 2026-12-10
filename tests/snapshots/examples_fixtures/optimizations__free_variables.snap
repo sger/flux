@@ -30,6 +30,19 @@ I can't find a value named `missing`.
 Hint:
   Define it first: let missing = ...;
 
-Found 2 errors.
+
+error[E004]: Undefined Variable
+
+I can't find a value named `unknown`.
+
+  examples/optimizations/free_variables.flx:30:5
+   |
+30 |     unknown + 1;
+   |     ^^^^^^^
+
+Hint:
+  Define it first: let unknown = ...;
+
+Found 3 errors.
 == stdout ==
 <not executed>
