@@ -128,12 +128,12 @@ written with. The harness runs each benchmark at one of two sizes, listed in
 | `nqueens_choice` | board size | 10 | 12 |
 | `handler_sieve` | `n`, the bound on the primes summed | 6,000 | 20,000 |
 | `mstate` | the state's starting value | 200,000 | 300,000 |
-| `rec_ack` | `n` in `ack(3, n)` | 6 | 7 |
-| `rec_fib` | `n` in `fib(n)` | 28 | 31 |
-| `rec_tak` | `n` in `tak(n, 20, 11)` | 25 | 28 |
-| `rec_motzkin` | `n`, the Motzkin number's index | 16 | 18 |
-| `rec_sudan` | times `S(2, 2, 2)` is computed | 30,000 | 200,000 |
-| `rec_evenodd` | `n` in `even(n)` and `odd(n)` | 10,000 | 20,000 |
+| `rec_ack` | `n` in `ack(3, n)` | 6 | 10 |
+| `rec_fib` | `n` in `fib(n)` | 28 | 36 |
+| `rec_tak` | `n` in `tak(n, 20, 11)` | 25 | 32 |
+| `rec_motzkin` | `n`, the Motzkin number's index | 16 | 20 |
+| `rec_sudan` | times `S(2, 2, 2)` is computed | 30,000 | 1,000,000 |
+| `rec_evenodd` | `n` in `even(n)` and `odd(n)` | 10,000 | 1,000,000 |
 
 ```bash
 cargo xtask bench core --full --no-vm   # native Flux against the other languages
