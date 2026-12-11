@@ -1,14 +1,16 @@
 /// Beta reduction pass.
 ///
 /// Reduces obvious `App(Lam(x, body), arg)` → `body[x := arg]` at the top level.
+/// An argument that may have an effect is bound by a `let` instead.
 ///
 /// This eliminates the desugaring overhead introduced by lowering
 /// (e.g. `|>` pipe always produces `App(f, x)` which may be immediately applied).
-use crate::core::CoreExpr;
+use crate::core::{CoreBinder, CoreExpr};
+use crate::diagnostics::position::Span;
 use crate::shared::opt_bisect;
 
 use super::{
-    helpers::{map_children, subst},
+    helpers::{bind_pattern, map_children},
     keep,
 };
 
@@ -44,41 +46,32 @@ pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
                         span,
                     }
                 } else if params.len() == args.len() {
-                    // Full application: substitute all params
+                    // Full application: bind all params
                     keep::note_inlined(lambda, span);
-                    let mut body = *body;
-                    for (p, a) in params.into_iter().zip(args) {
-                        body = subst(body, p.id, &a);
-                    }
-                    beta_reduce(body)
+                    beta_reduce(bind_arguments(*body, params, args, span))
                 } else if args.len() < params.len() {
-                    // Partial application: substitute provided args, return Lam with remaining
-                    let mut body = *body;
+                    // Partial application: bind provided args, return Lam with remaining
                     let remaining = params[args.len()..].to_vec();
                     let remaining_param_types = if param_types.len() >= args.len() {
                         param_types[args.len()..].to_vec()
                     } else {
                         Vec::new()
                     };
-                    for (p, a) in params.into_iter().zip(args) {
-                        body = subst(body, p.id, &a);
-                    }
-                    beta_reduce(CoreExpr::Lam {
+                    // The `let`s go around the new lambda, so an argument runs
+                    // now and not at each of its calls.
+                    let rest = CoreExpr::Lam {
                         params: remaining,
                         param_types: remaining_param_types,
                         result_ty,
-                        body: Box::new(body),
+                        body,
                         span,
-                    })
+                    };
+                    beta_reduce(bind_arguments(rest, params, args, span))
                 } else {
                     // Over-application: apply all params, then apply remaining args
                     let extra_args = args[params.len()..].to_vec();
                     keep::note_inlined(lambda, span);
-                    let mut body = *body;
-                    for (p, a) in params.into_iter().zip(args) {
-                        body = subst(body, p.id, &a);
-                    }
-                    let body = beta_reduce(body);
+                    let body = beta_reduce(bind_arguments(*body, params, args, span));
                     beta_reduce(CoreExpr::App { func: Box::new(body), args: extra_args, span })
                 }
             } else {
@@ -98,4 +91,16 @@ pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
         // Atoms are already in normal form.
         other => other,
     }
+}
+
+/// `body` with each of `params` given its argument, for a call at `call`.
+fn bind_arguments(
+    body: CoreExpr,
+    params: Vec<CoreBinder>,
+    args: Vec<CoreExpr>,
+    call: Span,
+) -> CoreExpr {
+    // @KI-285: substituting every argument ran one with an effect once per read
+    // of its parameter, in the order of the reads, or never.
+    bind_pattern(body, params.into_iter().zip(args).collect(), call)
 }

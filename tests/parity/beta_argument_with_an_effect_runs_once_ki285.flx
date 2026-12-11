@@ -4,6 +4,25 @@
 //      argument's expression in place of the parameter: an argument that
 //      prints ran once per read of the parameter, never when nothing read
 //      it, and in the order of the reads. It runs once, before the body.
+// parity-expected-stdout-begin
+// "twice"
+// 4
+// "never"
+// 7
+// "branch"
+// 0
+// "first"
+// "second"
+// -1
+// "closure"
+// 18
+// "inlined"
+// 22
+// "main"
+// 6
+// "main inlined"
+// 26
+// parity-expected-stdout-end
 
 fn noisy(s: String, x: Int) -> Int with Console {
     print(s)
