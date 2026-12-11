@@ -1737,3 +1737,73 @@ fn verify_each_names_the_core_pass_after_which_lint_fails() {
     assert!(lint_scope(&empty).is_none());
     crate::shared::verify_each::with_enabled(|| assert!(lint_scope(&empty).is_some()));
 }
+
+/// A call to a function beta knows nothing about, so it may have an effect.
+fn unknown_call(f: CoreBinder, arg: i64) -> CoreExpr {
+    CoreExpr::App { func: Box::new(var_ref(f)), args: vec![int(arg)], span: s() }
+}
+
+fn apply_lambda(params: Vec<CoreBinder>, body: CoreExpr, args: Vec<CoreExpr>) -> CoreExpr {
+    let param_types = vec![None; params.len()];
+    CoreExpr::App {
+        func: Box::new(CoreExpr::Lam {
+            params,
+            param_types,
+            result_ty: None,
+            body: Box::new(body),
+            span: s(),
+        }),
+        args,
+        span: s(),
+    }
+}
+
+/// The binders of the `let`s around `expr`, outermost first, and what is
+/// inside them.
+fn peel_lets(mut expr: CoreExpr) -> (Vec<CoreBinderId>, CoreExpr) {
+    let mut binders = Vec::new();
+    while let CoreExpr::Let { var, body, .. } = expr {
+        binders.push(var.id);
+        expr = *body;
+    }
+    (binders, expr)
+}
+
+#[test]
+fn beta_binds_an_argument_that_may_have_an_effect_ki285() {
+    let mut interner = Interner::new();
+    let f = binder(0, interner.intern("f"));
+    let x = binder(1, interner.intern("x"));
+    let y = binder(2, interner.intern("y"));
+    let subtract =
+        || CoreExpr::PrimOp { op: CorePrimOp::ISub, args: vec![var_ref(y), var_ref(x)], span: s() };
+
+    // Both run once, in the arguments' order, though the body reads y first.
+    let both = apply_lambda(vec![x, y], subtract(), vec![unknown_call(f, 1), unknown_call(f, 2)]);
+    let (binders, body) = peel_lets(beta_reduce(both));
+    assert_eq!(binders, vec![x.id, y.id]);
+    assert!(matches!(body, CoreExpr::PrimOp { op: CorePrimOp::ISub, .. }), "{body:?}");
+
+    // One nothing reads still runs.
+    let unread = apply_lambda(vec![x], int(7), vec![unknown_call(f, 1)]);
+    let (binders, body) = peel_lets(beta_reduce(unread));
+    assert_eq!(binders, vec![x.id]);
+    assert!(matches!(body, CoreExpr::Lit(CoreLit::Int(7), _)), "{body:?}");
+
+    // With an argument short, the one given runs now, not at each later call.
+    let partial = apply_lambda(vec![x, y], subtract(), vec![unknown_call(f, 1)]);
+    let (binders, body) = peel_lets(beta_reduce(partial));
+    assert_eq!(binders, vec![x.id]);
+    assert!(matches!(body, CoreExpr::Lam { ref params, .. } if params == &vec![y]), "{body:?}");
+}
+
+#[test]
+fn beta_substitutes_a_pure_argument() {
+    let mut interner = Interner::new();
+    let x = binder(0, interner.intern("x"));
+    let reduced = beta_reduce(apply_lambda(vec![x], add_one(x), vec![int(20)]));
+    let (binders, body) = peel_lets(reduced);
+    assert!(binders.is_empty());
+    let CoreExpr::PrimOp { args, .. } = &body else { panic!("{body:?}") };
+    assert!(matches!(args[0], CoreExpr::Lit(CoreLit::Int(20), _)), "{body:?}");
+}

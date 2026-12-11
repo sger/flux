@@ -1,0 +1,46 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-285: calling a lambda directly, or a call inlined by -O, put the
+//      argument's expression in place of the parameter: an argument that
+//      prints ran once per read of the parameter, never when nothing read
+//      it, and in the order of the reads. It runs once, before the body.
+
+fn noisy(s: String, x: Int) -> Int with Console {
+    print(s)
+    x
+}
+
+fn each(f) { f(1) + f(2) + f(3) }
+
+fn read_twice() -> Int with IO { (\(x: Int) -> x + x)(noisy("twice", 2)) }
+
+fn never_read() -> Int with IO { (\(x: Int) -> 7)(noisy("never", 2)) }
+
+fn read_in_one_branch(b: Bool) -> Int with IO {
+    (\(x: Int) -> if b { x } else { 0 })(noisy("branch", 1))
+}
+
+fn read_in_the_other_order() -> Int with IO {
+    (\(x: Int, y: Int) -> 0 - y + x)(noisy("first", 1), noisy("second", 2))
+}
+
+fn read_in_a_closure() -> Int with IO {
+    (\(n: Int) -> each(\(x: Int) -> x + n))(noisy("closure", 4))
+}
+
+// -O inlines this one: its body is a single expression, and it is pure.
+fn inlined(n: Int) -> Int { n + each(\(x: Int) -> x + n) }
+
+fn calls_inlined() -> Int with IO { inlined(noisy("inlined", 4)) }
+
+fn main() with IO {
+    print(read_twice())
+    print(never_read())
+    print(read_in_one_branch(false))
+    print(read_in_the_other_order())
+    print(read_in_a_closure())
+    print(calls_inlined())
+    // main takes the VM's other compiler.
+    print((\(x: Int) -> x + x)(noisy("main", 3)))
+    print(inlined(noisy("main inlined", 5)))
+}
