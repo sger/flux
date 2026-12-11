@@ -1511,6 +1511,15 @@ A default run prints `3`, even the first one, which writes the cache. Koka's
 `mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
 annotates the parameter (`benchmarks/flux/mstate.flx`).
 
+2026-12-10 (bba60509): a lambda passed as an argument stops the same way, again
+only on the VM with `--no-cache`. `rep` here declares no types at all:
+
+```flux
+fn rep(i, n, f) { if i > n { 0 } else { f(i) + rep(i + 1, n, f) } }
+fn p(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> x + y))) }
+fn main() with IO { print(p(4)) }
+```
+
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
 **Severity:** High (formatting changes what a program prints, with no warning) · **Area:** Formatter (`src/syntax/formatter.rs`), LSP formatting · **Verified:** 2026-11-11 (f3e8e651) · **From:** 0201 (formatting `examples/guide/newline_calls.flx`)
@@ -4527,6 +4536,39 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-284 — The compiler crashes when an operation takes a variable that is read again later — FIXED 2026-12-10
+
+**Severity:** Medium (loud: the compiler panics; moving the operation into a named function works around it, though `-O` can inline that function back) · **Area:** lowering of Core's operations to CFG (`src/core/to_ir/primop.rs`) · **Verified:** 2026-12-10 (bba60509), and as far back as 08643f5d · **From:** writing Koka's `pyth` benchmark
+
+```flux
+fn ap(x, f) { f(x) }
+fn p(n: Int) -> Int { ap(n, \(x) -> ap(x + 1, \(y) -> ap(y + 1, \(z) -> x + y + z))) }
+fn main() with IO { print(p(1)) }
+```
+
+This should print `6`. On the VM and natively, with and without `-O`, the
+compiler stopped with a panic, "Aether-only expressions cannot be projected
+back into semantic Core" (`src/aether/mod.rs`). It needs no closures: a
+`panic(s)` in one branch of an `if`, with `s` read after the `if`, crashed it
+too.
+
+Aether marks the arguments an operation consumes (`CorePrimOp::takes_arg`),
+and wraps such an argument in a `Dup` when its variable is read again later.
+Above, `x + 1` takes `x`, a parameter of unknown type that is unboxed there,
+and the inner closure captures `x` afterwards. The lowering to CFG expected a
+`Dup` only in the arguments of collections and of the array changes. Every
+other operation's arguments were turned back into Core first, and Core has no
+`Dup`.
+
+KI-281 ends in the same panic for another reason: there the inliner has
+already read the wrong variable.
+
+**Fixed** in `src/core/to_ir/primop.rs`: the arguments of every operation are
+lowered from Aether as they are, so a `Dup` is lowered wherever it stands. The
+special cases for collections and arrays are gone. Regression fixtures:
+`tests/parity/closure_reads_its_parameter_then_captures_it_ki284.flx` and
+`tests/parity/toplevel_panic_argument_is_read_again_ki284.flx`.
 
 ### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path — FIXED 2026-12-10
 
