@@ -1,0 +1,37 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark lookup at a small size: a list searched to its end with
+//      a closure, and once for a number that is in it.
+// parity-expected-stdout-begin
+// 0
+// Some(71)
+// parity-expected-stdout-end
+
+// The list of f(1) to f(n), in front of acc.
+// @KI-268: f keeps the element type generic. Were acc a List<Int>, the VM
+// would check every element at each call.
+fn build(n, f, acc) {
+    if n == 0 { acc } else { build(n - 1, f, [f(n) | acc]) }
+}
+
+fn lookup(xs, pred) {
+    match xs {
+        [x | xx] -> if pred(x) { Some(x) } else { lookup(xx, pred) },
+        _ -> None,
+    }
+}
+
+fn run(i, xs, found) {
+    if i == 0 { found } else {
+        match lookup(xs, \(x) -> x + i == 0) {
+            Some(_) -> run(i - 1, xs, found + 1),
+            None -> run(i - 1, xs, found),
+        }
+    }
+}
+
+fn main() with IO {
+    let xs = build(1000, \(x: Int) -> x, [])
+    print(run(5, xs, 0))
+    print(lookup(xs, \(x) -> x * x > 5000))
+}

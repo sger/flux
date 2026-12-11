@@ -1,0 +1,58 @@
+// The Hamming numbers, those whose only prime factors are 2, 3 and 5, up to
+// 10^17, built n times by merging ordered lists. The limit drops by one each
+// round, so that no round can reuse another's list. Koka's hamming-int counts
+// them with a gcd loop on integers instead, and builds no list.
+import Flow.Env as Env
+import Flow.Array as Array
+
+fn merge(xs, ys) {
+    match xs {
+        [x | xt] -> match ys {
+            [y | yt] -> if x <= y { [x | merge(xt, ys)] } else { [y | merge(xs, yt)] },
+            _ -> xs,
+        },
+        _ -> ys,
+    }
+}
+
+// The elements of xs times p that stay within the limit.
+fn scale(xs, p, limit) {
+    match xs {
+        [x | xt] -> if x <= limit / p { [x * p | scale(xt, p, limit)] } else { [] },
+        _ -> [],
+    }
+}
+
+// xs, and every product of an element with a power of p.
+fn close(xs, p, limit) {
+    match xs {
+        [] -> [],
+        _ -> merge(xs, close(scale(xs, p, limit), p, limit)),
+    }
+}
+
+fn hamming(limit) {
+    close(close(close([1], 2, limit), 3, limit), 5, limit)
+}
+
+fn sum_mod(xs, acc) {
+    match xs {
+        [x | xt] -> sum_mod(xt, (acc * 31 + x) % 1000000007),
+        _ -> acc,
+    }
+}
+
+fn run(i, acc) {
+    if i == 0 { acc } else { run(i - 1, (acc + sum_mod(hamming(100000000000000000 - i), 0)) % 1000000007) }
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(run(size(100), 0))
+}

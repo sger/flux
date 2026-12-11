@@ -1,0 +1,54 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark hamming at a small size: ordered lists merged into new
+//      ones that share their tails.
+// parity-expected-stdout-begin
+// [1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20, 24, 25, 27, 30]
+// 44996770
+// parity-expected-stdout-end
+
+fn merge(xs, ys) {
+    match xs {
+        [x | xt] -> match ys {
+            [y | yt] -> if x <= y { [x | merge(xt, ys)] } else { [y | merge(xs, yt)] },
+            _ -> xs,
+        },
+        _ -> ys,
+    }
+}
+
+// The elements of xs times p that stay within the limit.
+fn scale(xs, p, limit) {
+    match xs {
+        [x | xt] -> if x <= limit / p { [x * p | scale(xt, p, limit)] } else { [] },
+        _ -> [],
+    }
+}
+
+// xs, and every product of an element with a power of p.
+fn close(xs, p, limit) {
+    match xs {
+        [] -> [],
+        _ -> merge(xs, close(scale(xs, p, limit), p, limit)),
+    }
+}
+
+fn hamming(limit) {
+    close(close(close([1], 2, limit), 3, limit), 5, limit)
+}
+
+fn sum_mod(xs, acc) {
+    match xs {
+        [x | xt] -> sum_mod(xt, (acc * 31 + x) % 1000000007),
+        _ -> acc,
+    }
+}
+
+fn run(i, acc) {
+    if i == 0 { acc } else { run(i - 1, (acc + sum_mod(hamming(100000000000000000 - i), 0)) % 1000000007) }
+}
+
+fn main() with IO {
+    print(hamming(30))
+    print(run(2, 0))
+}
