@@ -114,6 +114,18 @@ pub const BENCHMARKS: &[Benchmark] = &[
         "1000000",
     ),
     bench("sfib", "Wrapping Fibonacci", "sfib", Group::Extended, "5000000", "200000000"),
+    bench(
+        "rbtree_poly",
+        "Red-Black Tree with Ord Keys",
+        "rbtree-poly",
+        Group::Extended,
+        "50000",
+        "1000000",
+    ),
+    // Koka's 1000 takes about 2.8 s natively, past the full size's 0.1-2 s.
+    bench("lookup", "List Lookup", "lookup", Group::Extended, "3", "200"),
+    bench("pyth", "Pythagorean Triples", "pyth", Group::Extended, "800", "4000"),
+    bench("hamming", "Hamming Numbers", "hamming", Group::Extended, "20", "1000"),
     // The suite's 200000000 takes about 15 s natively, past the full size's
     // 0.1-2 s.
     effect_bench("countdown", "Countdown", "countdown", true, "2000000", "20000000"),

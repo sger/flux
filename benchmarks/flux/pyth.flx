@@ -1,0 +1,46 @@
+// Koka's pyth-int: the Pythagorean triples with a perimeter up to n, counted
+// by three nested folds whose steps are closures over the outer folds' values.
+import Flow.Env as Env
+import Flow.Array as Array
+
+fn fold_int(lo, hi, acc, f) {
+    if lo > hi { acc } else { fold_int(lo + 1, hi, f(lo, acc), f) }
+}
+
+fn fold_while(lo, hi, acc, f) {
+    if lo > hi { acc } else {
+        match f(lo, acc) {
+            Some(next) -> fold_while(lo + 1, hi, next, f),
+            None -> acc,
+        }
+    }
+}
+
+fn pyth(n: Int) -> Int {
+    fold_int(1, n / 3, 0, \(x, xcount) -> {
+        let xx = x * x
+        fold_int(x + 1, n / 2, xcount, \(y, ycount) -> {
+            let yy = y * y
+            fold_while(y + 1, n / 2, ycount, \(z, zcount) -> {
+                let zz = z * z
+                if xx + yy == zz { Some(zcount + 1) }
+                else if xx + yy >= zz && x + y + z <= n { Some(zcount) }
+                else { None }
+            })
+        })
+    })
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    // Named first: with -O, the native compiler copies an argument's expression
+    // into the closures that read it, and would run size at every step.
+    let n = size(4000)
+    print(pyth(n))
+}

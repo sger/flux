@@ -7,6 +7,7 @@ Benchmark sources are organized by language:
 - `benchmarks/erlang/`
 - `benchmarks/go/`
 - `benchmarks/haskell/`
+- `benchmarks/koka/`
 - `benchmarks/ocaml/`
 - `benchmarks/python/`
 - `benchmarks/rust/`
@@ -33,6 +34,10 @@ Extended benchmarks:
 - `rbtree`: insert-focused red-black-tree variant
 - `rbtree2`: alternate red-black-tree variant with a different value shape
 - `sfib`: a tail-recursive loop over 32-bit ints that wrap
+- `rbtree_poly`: red-black-tree insertion with keys of any type, compared through the `Ord` class
+- `lookup`: a long list searched to its end with a closure, again and again
+- `pyth`: three nested folds whose steps are closures over the outer folds' values
+- `hamming`: ordered lists merged into new ones that share their tails
 
 Effects benchmarks, from [effect-handlers-bench](https://github.com/effect-handlers/effect-handlers-bench),
 `counter` and `mstate` from [Koka](https://github.com/koka-lang/koka)'s `test/bench`, and the
@@ -115,6 +120,10 @@ written with. The harness runs each benchmark at one of two sizes, listed in
 | `nbody` | simulation steps | 20,000 | 250,000 |
 | `tak` | `n` in `tak(n, 2n/3, n/3)` | 27 | 33 |
 | `sfib` | loop iterations | 5,000,000 | 200,000,000 |
+| `rbtree_poly` | keys inserted | 50,000 | 1,000,000 |
+| `lookup` | searches of a list of 1,000,000 | 3 | 200 |
+| `pyth` | the largest perimeter | 800 | 4,000 |
+| `hamming` | times the list is built | 20 | 1,000 |
 | `countdown` | the counter's starting value | 2,000,000 | 20,000,000 |
 | `iterator` | the range's upper end | 2,000,000 | 40,000,000 |
 | `counter` | the state's starting value | 2,000,000 | 20,000,000 |
@@ -1168,6 +1177,301 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `vm_allocs` | 27780752 | – | – |
 | `vm_instructions` | 211668574 | – | – |
 <!-- sfib-report:end -->
+
+## Red-Black Tree with Ord Keys
+
+Koka's `rbtree-poly`: n keys inserted in ascending order into a red-black tree, then a
+fold with a closure that counts the values that are true. Koka's tree is polymorphic in
+its values only, and its keys are ints. Here the keys are polymorphic too, so every
+comparison goes through the `Ord` class: this is the suite's benchmark of a type class.
+
+Each port uses its language's own way to order a key of any type: `Ord` in Haskell and
+Rust, `cmp.Ordered` in Go, an implicit parameter in Koka, a function passed as an argument
+in OCaml, and the built-in `<` in Python, Erlang and Elixir.
+
+Sources:
+
+- `benchmarks/flux/rbtree_poly.flx`
+- `benchmarks/rust/rbtree_poly.rs`
+- `benchmarks/go/rbtree_poly/main.go`
+- `benchmarks/haskell/rbtree-poly.hs`
+- `benchmarks/ocaml/rbtree_poly.ml`
+- `benchmarks/koka/rbtree-poly.kk`
+- `benchmarks/python/rbtree_poly.py`
+- `benchmarks/erlang/rbtree_poly.erl`
+- `benchmarks/elixir/rbtree_poly.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench rbtree_poly
+```
+
+Latest report:
+
+<!-- rbtree-poly-report:start -->
+# Red-Black Tree with Ord Keys Benchmark Report
+
+- Generated: 2026-12-11 17:45 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 50000 (smoke)
+- Toolchains: flux 987a04e1; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `rbtree_poly/flux` | 2.070 s | 43.0 ms | 2.030 s | 2.115 s | 26.8 MiB | 55.80 G | 105.79× |
+| `rbtree_poly/flux-native` | 19.6 ms | 0.92 ms | 18.5 ms | 23.9 ms | 4.8 MiB | 538.2 M | 1.00× |
+| `rbtree_poly/rust` | 26.8 ms | 1.29 ms | 25.1 ms | 30.4 ms | 5.1 MiB | 756.6 M | 1.37× |
+| `rbtree_poly/python` | 188.5 ms | 2.48 ms | 185.0 ms | 192.0 ms | 15.2 MiB | 4.62 G | 9.63× |
+| `rbtree_poly/haskell` | 16.6 ms | 0.07 ms | 16.4 ms | 16.7 ms | 16.4 MiB | 204.4 M | 0.85× |
+| `rbtree_poly/ocaml` | 7.50 ms | 0.78 ms | 7.04 ms | 11.8 ms | 7.1 MiB | 164.6 M | 0.38× |
+| `rbtree_poly/koka` | 6.26 ms | 0.07 ms | 6.13 ms | 6.43 ms | 5.2 MiB | 99.2 M | 0.32× |
+| `rbtree_poly/erlang` | 88.2 ms | 5.14 ms | 85.2 ms | 112.2 ms | 85.0 MiB | 1.72 G | 4.51× |
+| `rbtree_poly/elixir` | 163.4 ms | 5.42 ms | 158.5 ms | 174.2 ms | 91.4 MiB | 2.66 G | 8.35× |
+| `rbtree_poly/go` | 24.1 ms | 1.16 ms | 21.9 ms | 28.6 ms | 12.1 MiB | 685.7 M | 1.23× |
+
+VM / native: 105.79×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 82 | – | – |
+| `aether_dups` | 63 | – | – |
+| `aether_reuses` | 13 | – | – |
+| `bytecode_bytes` | 7629 | – | – |
+| `compiler_allocs` | 2068318 | – | – |
+| `core_size` | 627 | – | – |
+| `vm_allocs` | 66324042 | – | – |
+| `vm_instructions` | 100699059 | – | – |
+<!-- rbtree-poly-report:end -->
+
+## List Lookup
+
+Koka's `lookup-borrow` and `lookup-owned`: a list of 1,000,000 numbers, searched to its end
+n times with a closure for the test. Koka's two programs differ only in an annotation that
+makes `lookup` borrow the list or own it. Flux has no such annotation, as the compiler
+decides it, so there is one program. Koka's port is the borrowing one.
+
+Unlike Koka's, the closure reads the round it is in. Otherwise a compiler could search once
+and keep the answer.
+
+The list is built through a function argument, which keeps its element type generic. With a
+`List<Int>` the VM checks every element at every call
+([KI-268](../docs/known_issues.md#ki-268)), and building the list would take time that
+grows with the square of its length.
+
+Sources:
+
+- `benchmarks/flux/lookup.flx`
+- `benchmarks/rust/lookup.rs`
+- `benchmarks/go/lookup/main.go`
+- `benchmarks/haskell/lookup.hs`
+- `benchmarks/ocaml/lookup.ml`
+- `benchmarks/koka/lookup.kk`
+- `benchmarks/python/lookup.py`
+- `benchmarks/erlang/lookup.erl`
+- `benchmarks/elixir/lookup.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench lookup
+```
+
+Latest report:
+
+<!-- lookup-report:start -->
+# List Lookup Benchmark Report
+
+- Generated: 2026-12-11 17:59 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 3 (smoke)
+- Toolchains: flux 987a04e1; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `lookup/flux` | 1.371 s | 11.2 ms | 1.358 s | 1.378 s | 64.3 MiB | 41.92 G | 76.11× |
+| `lookup/flux-native` | 18.0 ms | 0.27 ms | 17.4 ms | 18.8 ms | 32.7 MiB | 488.6 M | 1.00× |
+| `lookup/rust` | 10.8 ms | 0.33 ms | 10.1 ms | 12.1 ms | 17.3 MiB | 260.7 M | 0.60× |
+| `lookup/python` | 271.0 ms | 3.89 ms | 265.6 ms | 276.9 ms | 102.5 MiB | 6.26 G | 15.04× |
+| `lookup/haskell` | 29.6 ms | 2.08 ms | 26.7 ms | 39.3 ms | 55.4 MiB | 598.5 M | 1.64× |
+| `lookup/ocaml` | 19.4 ms | 1.23 ms | 18.0 ms | 22.0 ms | 26.8 MiB | 481.4 M | 1.08× |
+| `lookup/koka` | 10.0 ms | 0.16 ms | 9.77 ms | 10.6 ms | 25.9 MiB | 134.2 M | 0.56× |
+| `lookup/erlang` | 103.3 ms | 3.67 ms | 100.1 ms | 114.6 ms | 134.3 MiB | 1.92 G | 5.74× |
+| `lookup/elixir` | 182.6 ms | 1.42 ms | 179.1 ms | 184.8 ms | 139.7 MiB | 3.02 G | 10.14× |
+| `lookup/go` | 19.9 ms | 2.27 ms | 17.9 ms | 32.0 ms | 21.7 MiB | 663.3 M | 1.11× |
+
+VM / native: 76.11×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 2 | – | – |
+| `aether_drops` | 44 | – | – |
+| `aether_dups` | 3 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6231 | – | – |
+| `compiler_allocs` | 1915468 | – | – |
+| `core_size` | 338 | – | – |
+| `vm_allocs` | 44003002 | – | – |
+| `vm_instructions` | 89001991 | – | – |
+<!-- lookup-report:end -->
+
+## Pythagorean Triples
+
+Koka's `pyth-int`: the Pythagorean triples with a perimeter up to n, counted by three nested
+folds. Each fold's step is a closure over the values of the folds around it, and the
+innermost gives `Some` to go on or `None` to stop. The work grows with the cube of n.
+
+Sources:
+
+- `benchmarks/flux/pyth.flx`
+- `benchmarks/rust/pyth.rs`
+- `benchmarks/go/pyth/main.go`
+- `benchmarks/haskell/pyth.hs`
+- `benchmarks/ocaml/pyth.ml`
+- `benchmarks/koka/pyth.kk`
+- `benchmarks/python/pyth.py`
+- `benchmarks/erlang/pyth.erl`
+- `benchmarks/elixir/pyth.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench pyth
+```
+
+Latest report:
+
+<!-- pyth-report:start -->
+# Pythagorean Triples Benchmark Report
+
+- Generated: 2026-12-11 18:02 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 800 (smoke)
+- Toolchains: flux 987a04e1; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `pyth/flux` | 793.2 ms | 8.38 ms | 785.1 ms | 801.9 ms | 18.5 MiB | 23.64 G | 90.48× |
+| `pyth/flux-native` | 8.77 ms | 0.21 ms | 8.48 ms | 9.42 ms | 2.0 MiB | 227.7 M | 1.00× |
+| `pyth/rust` | 1.61 ms | 0.07 ms | 1.51 ms | 1.85 ms | 2.0 MiB | 24.6 M | 0.18× |
+| `pyth/python` | 150.2 ms | 3.45 ms | 143.4 ms | 155.0 ms | 9.6 MiB | 4.24 G | 17.13× |
+| `pyth/haskell` | 16.0 ms | 0.65 ms | 13.8 ms | 16.5 ms | 11.4 MiB | 158.1 M | 1.83× |
+| `pyth/ocaml` | 4.04 ms | 0.13 ms | 3.88 ms | 4.45 ms | 4.8 MiB | 101.8 M | 0.46× |
+| `pyth/koka` | 4.31 ms | 0.10 ms | 4.12 ms | 4.68 ms | 3.0 MiB | 87.5 M | 0.49× |
+| `pyth/erlang` | 85.2 ms | 2.30 ms | 82.8 ms | 96.7 ms | 76.0 MiB | 1.74 G | 9.72× |
+| `pyth/elixir` | 159.2 ms | 5.11 ms | 156.2 ms | 179.8 ms | 82.7 MiB | 2.70 G | 18.16× |
+| `pyth/go` | 3.23 ms | 0.23 ms | 2.93 ms | 3.84 ms | 4.4 MiB | 57.3 M | 0.37× |
+
+VM / native: 90.48×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 2 | – | – |
+| `aether_drops` | 47 | – | – |
+| `aether_dups` | 4 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6320 | – | – |
+| `compiler_allocs` | 1928444 | – | – |
+| `core_size` | 463 | – | – |
+| `vm_allocs` | 17439637 | – | – |
+| `vm_instructions` | 63173328 | – | – |
+<!-- pyth-report:end -->
+
+## Hamming Numbers
+
+The numbers up to 10^17 whose only prime factors are 2, 3 and 5, built n times by merging
+ordered lists, and summed up into a checksum. It allocates short-lived lists that share
+their tails. The limit drops by one each round, so that no round can reuse another's list.
+Koka's `hamming-int` counts these numbers with a loop of gcds and builds no list.
+
+On the VM, an Int past 2^45 is stored on the heap, so the VM time includes those
+allocations. Haskell's list is strict, as Flux's is, and Python's port merges Python lists
+in a loop.
+
+Sources:
+
+- `benchmarks/flux/hamming.flx`
+- `benchmarks/rust/hamming.rs`
+- `benchmarks/go/hamming/main.go`
+- `benchmarks/haskell/hamming.hs`
+- `benchmarks/ocaml/hamming.ml`
+- `benchmarks/koka/hamming.kk`
+- `benchmarks/python/hamming.py`
+- `benchmarks/erlang/hamming.erl`
+- `benchmarks/elixir/hamming.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench hamming
+```
+
+Latest report:
+
+<!-- hamming-report:start -->
+# Hamming Numbers Benchmark Report
+
+- Generated: 2026-12-11 18:00 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 20 (smoke)
+- Toolchains: flux 987a04e1; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `hamming/flux` | 1.195 s | 30.0 ms | 1.167 s | 1.227 s | 22.5 MiB | 35.10 G | 61.81× |
+| `hamming/flux-native` | 19.3 ms | 0.74 ms | 18.3 ms | 21.8 ms | 2.9 MiB | 172.5 M | 1.00× |
+| `hamming/rust` | 44.5 ms | 1.40 ms | 42.4 ms | 47.6 ms | 3.5 MiB | 724.8 M | 2.30× |
+| `hamming/python` | 180.2 ms | 3.52 ms | 174.0 ms | 185.7 ms | 10.5 MiB | 4.84 G | 9.32× |
+| `hamming/haskell` | 16.7 ms | 0.40 ms | 15.2 ms | 17.9 ms | 13.3 MiB | 144.6 M | 0.86× |
+| `hamming/ocaml` | 13.2 ms | 0.65 ms | 12.5 ms | 14.7 ms | 6.2 MiB | 99.6 M | 0.68× |
+| `hamming/koka` | 7.73 ms | 0.70 ms | 6.94 ms | 10.0 ms | 3.2 MiB | 125.8 M | 0.40× |
+| `hamming/erlang` | 95.9 ms | 0.88 ms | 94.3 ms | 97.8 ms | 79.1 MiB | 1.72 G | 4.96× |
+| `hamming/elixir` | 180.9 ms | 8.07 ms | 172.7 ms | 200.7 ms | 86.3 MiB | 2.67 G | 9.35× |
+| `hamming/go` | 24.7 ms | 1.72 ms | 22.7 ms | 31.9 ms | 12.4 MiB | 436.0 M | 1.28× |
+
+VM / native: 61.81×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 2 | – | – |
+| `aether_drops` | 45 | – | – |
+| `aether_dups` | 8 | – | – |
+| `aether_reuses` | 3 | – | – |
+| `bytecode_bytes` | 6385 | – | – |
+| `compiler_allocs` | 1925716 | – | – |
+| `core_size` | 388 | – | – |
+| `vm_allocs` | 48100752 | – | – |
+| `vm_instructions` | 57276395 | – | – |
+<!-- hamming-report:end -->
 
 ## Countdown
 
