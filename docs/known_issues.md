@@ -68,6 +68,36 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
+
+**Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (8fbe2ad2), and as far back as 08643f5d · **From:** writing the `rbtree_poly` benchmark
+
+```flux
+fn pick<k: Ord>(a: k, b: k, c: Int) -> Int { if a < b { c } else { 0 } }
+fn main() with IO { print(pick(1, 2, 3)) }
+```
+
+This should print `3`. On the VM and natively, with and without `-O`, the
+compiler stops with E056: "The `pick` function takes 2 arguments, but 4 were
+provided." `==` with an `Eq` bound fails the same way, and so does a body that
+calls another bounded function that compares.
+
+A call from a function other than `main` compiles without `-O` and can fail with
+it. A body with no comparison works, and so does a function with a `Show` bound,
+one that takes only the two compared values, or one with no annotations.
+
+**Workaround:** call the method by name, `lt(a, b)` for `a < b`. The program
+above then prints `3` on all four ways.
+
+The likely cause is the name the rewrite creates. `desugar.rs` turns `a < b`
+into a call of `lt` and gives the new name the id `ExprId::UNSET`. Inference
+records types by id, so the check can read the two-parameter type of `lt` for
+another callee with no id of its own. The workaround fits this, since a name
+written in the source has its own id. Which callee reads that record hasn't been
+traced.
+
+`tests/parity/bench_rbtree_poly.flx` covers only `Int` keys because of this.
+
 ### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
 
 **Severity:** Low (native speed; the output is right) · **Area:** how native objects are compiled and linked (`src/llvm/pipeline.rs`), and the runtime's hot paths (`runtime/c/rc.c`, `effects.c`) · **Verified:** 2026-12-10, at 46de5182 with `-O` on an Apple M5 Pro (macOS arm64 only), by disassembly and timing · **From:** Perf Gaps task T18
@@ -4536,6 +4566,40 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-285 — An argument with an effect runs once per read of the parameter, or never, when the call is reduced — FIXED 2026-12-11
+
+**Severity:** High (silent: an effect repeated, dropped or out of order, with no error) · **Area:** beta reduction in Core (`src/core/passes/beta.rs`) · **Verified:** 2026-12-11 (9e42bbf2) · **From:** the `pyth` benchmark, whose `size(4000)` ran at every step
+
+```flux
+fn noisy(x: Int) -> Int with Console {
+    print("ran")
+    x
+}
+
+fn twice() -> Int with IO { (\(x: Int) -> x + x)(noisy(2)) }
+fn main() with IO { print(twice()) }
+```
+
+This should print `"ran"` once, then `4`. It printed `"ran"` twice, on the VM and
+natively, with and without `-O`. A parameter nothing reads dropped the effect,
+and two parameters read in the other order swapped theirs.
+
+`beta_reduce` put each argument's expression in place of its parameter, whatever
+the argument did. A lambda called directly in the source was enough to reach it.
+With `-O`, `try_inline_call` (`src/ast/type_informed_fold.rs`) also makes such a
+call out of a call to a small pure function, so ordinary calls were affected too.
+A call in `main` looked right on the VM without `-O`, because `main` goes through
+the VM's AST compiler.
+
+[KI-168](#ki-168) was the same mistake in another pass.
+
+**Fixed** in `src/core/passes/beta.rs`: an argument that may have an effect is
+bound by a `let` around the body, in the order of the call, and a pure one is
+still substituted. Regression fixture:
+`tests/parity/beta_argument_with_an_effect_runs_once_ki285.flx`. Unit tests in
+`src/core/passes/tests.rs`: `beta_binds_an_argument_that_may_have_an_effect_ki285`
+and `beta_substitutes_a_pure_argument`.
 
 ### KI-284 — The compiler crashes when an operation takes a variable that is read again later — FIXED 2026-12-10
 
