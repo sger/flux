@@ -39,8 +39,5 @@ fn size(default: Int) -> Int with Env {
 }
 
 fn main() with IO {
-    // Named first: with -O, the native compiler copies an argument's expression
-    // into the closures that read it, and would run size at every step.
-    let n = size(4000)
-    print(pyth(n))
+    print(pyth(size(4000)))
 }
