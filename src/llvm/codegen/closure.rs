@@ -1034,4 +1034,59 @@ mod tests {
         );
         assert!(rendered.contains("call fastcc i64 @flux_call_closure(i64 %over.first, ptr %leftover.args, i32 %leftover.count)"));
     }
+
+    /// The text of one function definition.
+    fn function_body<'a>(rendered: &'a str, name: &str) -> &'a str {
+        let start = rendered
+            .match_indices("define ")
+            .map(|(at, _)| at)
+            .find(|&at| {
+                rendered[at..].lines().next().is_some_and(|l| l.contains(&format!("@{name}(")))
+            })
+            .unwrap_or_else(|| panic!("no definition of {name}"));
+        let end = start + rendered[start..].find("\n}").expect("an unclosed function");
+        &rendered[start..end]
+    }
+
+    #[test]
+    fn an_exact_call_holds_none_of_the_other_paths_ki262() {
+        let mut module = LlvmModule::new();
+        emit_closure_support(&mut module);
+        let rendered = render_module(&module);
+
+        // Values kept across the other paths' calls would be saved before
+        // the arity test.
+        let call = function_body(&rendered, "flux_call_closure");
+        assert!(!call.contains("alloca"), "{call}");
+        assert!(!call.contains("flux_make_closure"), "{call}");
+
+        let inexact = function_body(&rendered, "flux_call_closure_inexact");
+        assert!(inexact.lines().next().unwrap().contains("noinline"), "{inexact}");
+        assert!(inexact.contains("@flux_make_closure("), "{inexact}");
+    }
+
+    #[test]
+    fn the_inline_call_jumps_to_the_entry_of_an_exact_closure_ki262() {
+        let mut module = LlvmModule::new();
+        emit_closure_support(&mut module);
+        let rendered = render_module(&module);
+
+        let call = function_body(&rendered, "flux_call_closure_inline");
+        assert!(call.lines().next().unwrap().contains("alwaysinline"), "{call}");
+        // A pointer, to a closure, that takes this many arguments.
+        assert!(call.contains("@flux_is_ptr(i64 %closure_value)"), "{call}");
+        assert!(call.contains("icmp eq i8 %tag, 245"), "{call}");
+        assert!(call.contains("icmp eq i32 %nargs, %remaining_arity"), "{call}");
+        assert!(
+            call.contains("call ccc i64 %fn_ptr(i64 %closure_value, ptr %args, i32 %nargs)"),
+            "{call}"
+        );
+        // Anything else is the runtime's, which reports it.
+        assert!(
+            call.contains(
+                "call ccc i64 @flux_call_closure_exact(i64 %closure_value, ptr %args, i32 %nargs)"
+            ),
+            "{call}"
+        );
+    }
 }
