@@ -1,5 +1,6 @@
 // parity: vm, llvm
 // expect: success
+// skip-way: llvm_heap: KI-287 the debug heap takes about 20 s here, parity's limit
 // bug: guards the native heap's chunks: a tree of several MB stays alive
 //       while trees of about 0.5 MB are built and freed many times, mixed
 //       with tuples and with arrays too big for a size class, so a block
