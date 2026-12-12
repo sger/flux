@@ -110,6 +110,16 @@ one that takes only the two compared values, or one with no annotations.
 **Workaround:** call the method by name, `lt(a, b)` for `a < b`. The program
 above then prints `3` on all four ways.
 
+The operator needn't be in the function that is refused (checked 2026-12-12,
+bdfc1fd5, on the VM). With `ins<k: Ord>(t: Tree<k>, key: k)` comparing with
+`key < kx`, a call `count_equal([1, 2, 1, 3, 1], 1, 0)` to
+`count_equal<a: Ord>(xs: List<a>, wanted: a, acc: Int)` is refused with E056,
+"takes 2 arguments, but 4 were provided", though `count_equal` compares with
+`eq(x, wanted)` and nothing calls `ins`. Without `ins`, it prints `3`. Writing
+`lt(key, kx)` in `ins` avoids it too, so the workaround has to be applied to
+every bounded function in the file. `tests/parity/class_copied_for_a_known_dictionary.flx`
+does so.
+
 The likely cause is the name the rewrite creates. `desugar.rs` turns `a < b`
 into a call of `lt` and gives the new name the id `ExprId::UNSET`. Inference
 records types by id, so the check can read the two-parameter type of `lt` for
