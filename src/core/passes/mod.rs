@@ -21,6 +21,7 @@ mod keep;
 mod limits;
 pub mod lint;
 mod primop_promote;
+pub(crate) mod spec_args;
 mod specialize;
 pub mod static_contract;
 mod tail_resumptive;
@@ -142,18 +143,48 @@ fn run_semantic_core_passes_with_optional_interner(
     interner: Option<&Interner>,
     optimize: bool,
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
-    let mut warnings: Vec<Diagnostic> = Vec::new();
     // Find the maximum binder ID so passes can allocate fresh IDs above it.
     let mut next_id = next_fresh_binder_id(program);
+    simplify(program, interner, optimize)?;
+    normalize(program, interner, &mut next_id)
+}
 
+/// As [`run_core_passes_with_interner_and_warnings`], and with `optimize`,
+/// also copies a recursive function for a lambda or a function a call gives
+/// it (proposal 0212). The copies are new definitions, whose names the
+/// interner takes.
+#[allow(clippy::result_large_err)]
+pub fn run_core_passes_making_copies(
+    program: &mut CoreProgram,
+    interner: &mut Interner,
+    optimize: bool,
+) -> Result<Vec<Diagnostic>, Diagnostic> {
+    let mut next_id = next_fresh_binder_id(program);
+    simplify(program, Some(interner), optimize)?;
+    // A debug build keeps the functions the program wrote.
+    if optimize
+        && !keep::is_keeping()
+        && spec_args::specialise_arguments(program, interner, &mut next_id)
+    {
+        core_lint_stage(program, "spec_args", Some(interner))?;
+        // Reduces each call of the argument in a copy.
+        simplify_round(program, Some(interner))?;
+    }
+    normalize(program, Some(interner), &mut next_id)
+}
+
+#[allow(clippy::result_large_err)]
+fn simplify(
+    program: &mut CoreProgram,
+    interner: Option<&Interner>,
+    optimize: bool,
+) -> Result<(), Diagnostic> {
     // ── Stage 0: Promote known builtin calls to PrimOp ─────────────────
     // Must run after binder resolution (so `binder: None` is reliable) and
     // before simplification (so Core passes see PrimOp, not App).
     if let Some(interner) = interner {
         promote_builtins(program, interner);
     }
-
-    let sentinel = CoreExpr::Lit(CoreLit::Unit, Default::default());
 
     // ── Stage 1: Simplification passes (iterated when optimize=true) ─────
     let max_rounds = if optimize { MAX_SIMPLIFIER_ROUNDS } else { 1 };
@@ -171,40 +202,7 @@ fn run_semantic_core_passes_with_optional_interner(
         // replace this heuristic with a per-pass `changed: bool` flag.
         let size_before: usize = program.defs.iter().map(|d| helpers::expr_size(&d.expr)).sum();
 
-        let scope = lint_scope(program);
-        // Definitions are simplified one at a time, so their order must not
-        // matter; `--shuffle-seed` varies it to check (0190 §9).
-        for index in crate::shared::shuffle::visit_order(program.defs.len(), "core-simplify") {
-            let def = &mut program.defs[index];
-            opt_bisect::set_def(|| opt_bisect::def_name(def.name, interner));
-            let e = std::mem::replace(&mut def.expr, sentinel.clone());
-            let e = beta_reduce(e);
-            check_pass(def, &e, "beta_reduce", scope.as_ref(), interner)?;
-            let e = case_of_case(e);
-            check_pass(def, &e, "case_of_case", scope.as_ref(), interner)?;
-            let e = case_of_known_constructor(e);
-            check_pass(def, &e, "case_of_known_constructor", scope.as_ref(), interner)?;
-            let e = call_and_case_canonicalize(e);
-            check_pass(def, &e, "call_and_case_canonicalize", scope.as_ref(), interner)?;
-            let e = specialize_known_shapes(e);
-            check_pass(def, &e, "specialize_known_shapes", scope.as_ref(), interner)?;
-            let e = algebraic_simplify(e);
-            check_pass(def, &e, "algebraic_simplify", scope.as_ref(), interner)?;
-            let e = constant_fold(e);
-            check_pass(def, &e, "constant_fold", scope.as_ref(), interner)?;
-            let e = disciplined_inline(e);
-            check_pass(def, &e, "disciplined_inline", scope.as_ref(), interner)?;
-            let e = inline_lets(e);
-            check_pass(def, &e, "inline_lets", scope.as_ref(), interner)?;
-            let e = elim_dead_let(e);
-            check_pass(def, &e, "elim_dead_let", scope.as_ref(), interner)?;
-            def.expr = e;
-        }
-
-        normalize_lam_param_type_lengths(program, interner);
-
-        // Verify Core invariants after each simplification round.
-        core_lint_stage(program, "simplification", interner)?;
+        simplify_round(program, interner)?;
 
         // After the first round, check whether anything changed.
         // If the total node count is the same, no pass fired — stop early.
@@ -215,6 +213,60 @@ fn run_semantic_core_passes_with_optional_interner(
             }
         }
     }
+    Ok(())
+}
+
+#[allow(clippy::result_large_err)]
+fn simplify_round(
+    program: &mut CoreProgram,
+    interner: Option<&Interner>,
+) -> Result<(), Diagnostic> {
+    let sentinel = CoreExpr::Lit(CoreLit::Unit, Default::default());
+    let scope = lint_scope(program);
+    // Definitions are simplified one at a time, so their order must not
+    // matter; `--shuffle-seed` varies it to check (0190 §9).
+    for index in crate::shared::shuffle::visit_order(program.defs.len(), "core-simplify") {
+        let def = &mut program.defs[index];
+        opt_bisect::set_def(|| opt_bisect::def_name(def.name, interner));
+        let e = std::mem::replace(&mut def.expr, sentinel.clone());
+        let e = beta_reduce(e);
+        check_pass(def, &e, "beta_reduce", scope.as_ref(), interner)?;
+        let e = case_of_case(e);
+        check_pass(def, &e, "case_of_case", scope.as_ref(), interner)?;
+        let e = case_of_known_constructor(e);
+        check_pass(def, &e, "case_of_known_constructor", scope.as_ref(), interner)?;
+        let e = call_and_case_canonicalize(e);
+        check_pass(def, &e, "call_and_case_canonicalize", scope.as_ref(), interner)?;
+        let e = specialize_known_shapes(e);
+        check_pass(def, &e, "specialize_known_shapes", scope.as_ref(), interner)?;
+        let e = algebraic_simplify(e);
+        check_pass(def, &e, "algebraic_simplify", scope.as_ref(), interner)?;
+        let e = constant_fold(e);
+        check_pass(def, &e, "constant_fold", scope.as_ref(), interner)?;
+        let e = disciplined_inline(e);
+        check_pass(def, &e, "disciplined_inline", scope.as_ref(), interner)?;
+        let e = inline_lets(e);
+        check_pass(def, &e, "inline_lets", scope.as_ref(), interner)?;
+        let e = elim_dead_let(e);
+        check_pass(def, &e, "elim_dead_let", scope.as_ref(), interner)?;
+        def.expr = e;
+    }
+
+    normalize_lam_param_type_lengths(program, interner);
+
+    // Verify Core invariants after each simplification round.
+    core_lint_stage(program, "simplification", interner)?;
+    Ok(())
+}
+
+#[allow(clippy::result_large_err)]
+fn normalize(
+    program: &mut CoreProgram,
+    interner: Option<&Interner>,
+    next_id: &mut u32,
+) -> Result<Vec<Diagnostic>, Diagnostic> {
+    let mut warnings: Vec<Diagnostic> = Vec::new();
+    let sentinel = CoreExpr::Lit(CoreLit::Unit, Default::default());
 
     // `cargo xtask bisect-opt` diffs one definition between two limits
     // (0190 §13).
@@ -271,11 +323,11 @@ fn run_semantic_core_passes_with_optional_interner(
     for index in crate::shared::shuffle::visit_order(program.defs.len(), "core-normalize") {
         let def = &mut program.defs[index];
         let e = std::mem::replace(&mut def.expr, sentinel.clone());
-        let e = evidence_pass(e, &mut next_id, &pure_calls);
+        let e = evidence_pass(e, next_id, &pure_calls);
         check_pass(def, &e, "evidence_pass", scope.as_ref(), interner)?;
         let e = handle_body_frames(e);
         check_pass(def, &e, "handle_body_frames", scope.as_ref(), interner)?;
-        let e = anf_normalize(e, &mut next_id);
+        let e = anf_normalize(e, next_id);
         check_pass(def, &e, "anf_normalize", scope.as_ref(), interner)?;
         def.expr = e;
     }

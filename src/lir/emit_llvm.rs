@@ -104,6 +104,12 @@ fn sanitize_llvm_symbol_fragment(name: &str) -> String {
 fn is_dict_lir_function(func: &LirFunction) -> bool {
     func.is_dict_def || crate::types::class_env::is_dictionary_name(&func.qualified_name)
 }
+
+/// Only its own module calls a copy (proposal 0212), and two modules whose
+/// files share a stem would give their copies the same name.
+fn is_module_local_copy(func: &LirFunction) -> bool {
+    crate::core::passes::spec_args::is_copy_name(&func.qualified_name)
+}
 const RIGHT_TAG: i32 = 3;
 const CONS_TAG: i32 = 4;
 
@@ -307,8 +313,11 @@ pub fn emit_llvm_module_with_debug(
             && !func.is_worker
             && !crate::lir::run_async_outline::is_run_async_with_outline_helper(func)
         {
-            let linkage =
-                if is_dict_lir_function(func) { Linkage::Internal } else { Linkage::External };
+            let linkage = if is_dict_lir_function(func) || is_module_local_copy(func) {
+                Linkage::Internal
+            } else {
+                Linkage::External
+            };
             let wrapper = emit_closure_wrapper(func, linkage);
             module.functions.push(wrapper);
         }
@@ -1346,6 +1355,7 @@ impl<'a> FnEmitter<'a> {
                 // @KI-256: only its own module's known calls reach a worker.
                 linkage: if is_outline_helper
                     || is_dict_lir_function(self.func)
+                    || is_module_local_copy(self.func)
                     || self.func.is_worker
                 {
                     Linkage::Internal
