@@ -1,7 +1,7 @@
 - Feature Name: Specialise a recursive function on a function or dictionary it passes on unchanged
 - Start Date: 2026-12-12
-- Status: Accepted 2026-12-12. S1 built 2026-12-12, for native code and
-  `--dump-core` (see [The VM](#the-vm)); S2 not built
+- Status: Accepted 2026-12-12. S1 and S2 built 2026-12-12, for native code
+  and `--dump-core` (see [The VM](#the-vm))
 - Proposal PR:
 - Flux Issue: Benchmark Roadmap, Phase 3
 
@@ -123,21 +123,24 @@ where parameter `p`:
 2. is used in `f`'s body only as a callee, as the dictionary of a method
    selection (S2), or as that argument to itself.
 
-A parameter used any other way, such as stored in a constructor or passed to
-another function, makes `f` not a candidate for `p`. A non-recursive `f` that
-only passes `p` on to a candidate, in that candidate's position, is a
-candidate too, so that a copy of `insert` can call a copy of `ins` (Koka's
-"multi-step" case).
+A parameter used any other way, such as stored in a constructor, makes `f`
+not a candidate for `p`. `p` may also be passed to another candidate `g`, in
+a position of `g` that holds the same kind of argument (a function called
+with the same number of arguments, or a dictionary). A non-recursive `f`
+qualifies only that way, so that a copy of `insert` can call a copy of `ins`
+(Koka's "multi-step" case). Since `g` may itself qualify through another
+function, the pass adds parameters until none is added.
 
 ### Which arguments are copied for
 
 - **S1:** a lambda, or a variable naming a top-level function.
 - **S2:** a variable naming a dictionary definition (`is_dict_def`), or such
   a definition applied to other known dictionaries, as `make_tree` passes
-  `__dict_Ord_Int(__dict_Eq_Int)`.
+  `__dict_Ord_Int(__dict_Eq_Int)`. A call names its dictionary, which is
+  defined after lowering, so the pass finds the definition by name.
 
-The pass also looks through a `let` that binds such an argument and whose
-variable is used only as that argument.
+Before ANF, the arguments in the benchmarks are written in the call, so the
+pass doesn't look through a `let`.
 
 ### The copy
 
@@ -145,19 +148,28 @@ For call `f(a1, ..., ak)` where `ai` is the argument for `p`:
 
 1. Fresh binders throughout a copy of `f`'s lambda.
 2. `p` replaced by `ai` in the copy's body. Each use is a callee or a method
-   selection, so the beta and case passes reduce each one:
-   - S1: `p(x)` becomes the lambda's body, with `x` for its parameter.
-   - S2: `__dict_Ord_Int(...).2` becomes the instance's method.
+   selection:
+   - S1: `p(x)` becomes the lambda's body, with `x` for its parameter, in
+     the simplification round that follows.
+   - S2: the pass itself replaces `__dict_Ord_Int(__dict_Eq_Int).2` with
+     field 2 of the definition, its context parameter replaced by
+     `__dict_Eq_Int`: `λx y. __tc_Ord_Int_lt(__dict_Eq_Int, x, y)`. Core
+     passes work on one definition at a time and wouldn't look into
+     another. A superclass selection, `d.0.0`, is replaced from the inside
+     out. The simplification round then reduces the call of the lambda.
 3. `p` dropped from the parameters, and the lambda's free variables, in a
    fixed order, added at the end.
 4. Every recursive call rewritten to call the copy, without `p`, and with
    the free variables passed on unchanged.
 5. The call site becomes `f$sN(a1, ..., the free variables)`, without `ai`.
 
-An argument is a value, so it is evaluated once whether or not it is passed.
-A dictionary application is evaluated where its method is selected; that is
-cheap only because the selection reduces at compile time. Where it doesn't
-reduce, the copy isn't made.
+An argument is a value, and building a dictionary is pure, so dropping it
+from the call changes nothing but the cost. The copy isn't made if a
+selection doesn't reduce, or if the copy would build more dictionaries than
+the function did, other than one it passes to a candidate for that
+position. That refuses `Less<List<List<Int>>>`, whose method builds
+`Less<List<Int>>` at each call, where the call it replaces built the whole
+dictionary once.
 
 The lambda's body runs at the same points as it did through the closure, so
 effects, handlers and resumed continuations see no difference. The evidence
@@ -217,8 +229,11 @@ parity fixtures on `vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap` for:
 - a parameter changed by one recursive call (no copy);
 - a parameter used as a value (no copy);
 - two lambdas for one function in one module, and four (the limit);
-- S2: two dictionaries of one class, and a contextual instance
-  (`Ord<List<a>>` from `Ord<a>`);
+- S2 (`class_copied_for_a_known_dictionary.flx`): two dictionaries of one
+  class, a wrapper, a dictionary built from another (a user class:
+  `Ord<List<Int>>` stops the compiler, KI-162), a superclass method, a
+  default method, and a recursive function that passes its dictionary to a
+  wrapper;
 - a panic inside the lambda. Natively with `-O` it reported the line of the
   call of the parameter before S1, and reports the `panic` itself after,
   as an unoptimised build does.
@@ -228,6 +243,24 @@ parity fixtures on `vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap` for:
 
 Then `cargo xtask fuzz --with classes,values,effects`, and `cargo xtask
 verify`. It is a soundness area.
+
+## Results
+[results]: #results
+
+Natively with `-O`, on an Apple M5 Pro, 2026-12-12, the best of three runs,
+each stage against the build before it:
+
+| Program | Before | S1 | S2 | Instructions |
+|---|---|---|---|---|
+| `lookup` | 0.35 s | 0.18 s | | 0.217× (S1) |
+| `pyth` | 0.52 s | 0.04 s | | 0.073× (S1) |
+| `rec_motzkin` | 0.62 s | 0.57 s | | 0.915× (S1) |
+| `rbtree_poly` | 0.38 s | 0.37 s | 0.31 s | 0.993× (S1), 0.809× (S2) |
+
+Every benchmark's output is unchanged, and none runs more than 0.12% more
+instructions at either stage. In `rbtree_poly`, `make_tree` now calls
+`insert$s1(t, i, …)` and builds no dictionary, and `ins$s1` compares with
+`__tc_Ord_Int_lt(__dict_Eq_Int, key, kx)`, a call into `Flow.Ord`.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
