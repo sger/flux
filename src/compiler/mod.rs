@@ -1410,6 +1410,8 @@ enum LoweringPreparationMode {
 
 #[cfg(test)]
 mod compiler_test;
+#[cfg(test)]
+mod spec_copies_tests;
 
 impl Compiler {
     /// The solver's evidence for every predicate a call site raised.
