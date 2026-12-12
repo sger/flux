@@ -673,44 +673,6 @@ calls through `flux_call_closure_c` can. No program is known to reach it.
 The fix is a test of the first call's result, which gives back the sentinel
 as it is.
 
-### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call
-
-**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
-
-`flux_call_closure` takes a closure, an argument array and a count. When
-the count is the closure's remaining arity, the common case, all it does is
-branch to the closure's entry. Its other paths, a partial application that
-builds a new closure and an over-application that calls twice, keep values
-in callee-saved registers across calls, and the prologue that saves them
-comes before the test, so the exact path runs it too:
-
-```
-stp x28, x27, [sp, #-0x60]!   ; six pairs saved
-...
-add x29, sp, #0x50
-sub sp, sp, #0x10
-ldr x3, [x0]                  ; the entry
-ldrsw x21, [x0, #0x8]         ; the remaining arity
-cmp w21, w2
-b.ne <not exact>
-sub sp, x29, #0x50
-ldp x29, x30, [sp, #0x50]     ; six pairs restored
-...
-br x3
-```
-
-That is 22 instructions where about 6 do the work. It takes 6.6% of
-generator's samples and 7.2% of resume_nontail's. KI-247's fix took it off
-the in-place perform by calling the clause's entry from the runtime; every
-other call still pays it: compiled code's calls of a closure value, and the
-runtime's calls through `flux_call_closure_c` (resume, compose and prompt
-trampolines).
-
-The fix to try: move the under- and over-application paths into a separate
-`noinline` function, so the exact path needs no saved registers, as KI-253's
-fix did for `flux_drop`. It changes emitted IR, and
-`tests/snapshots/llvm/adt_list_tuple_module.snap` holds the function.
-
 ### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
 
 **Severity:** Low (a clause that could run in place goes through the prompt; rewriting it is a workaround when the other effect never resumes) · **Area:** the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
@@ -4566,6 +4528,60 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call — FIXED 2026-12-11
+
+**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
+
+`flux_call_closure` takes a closure, an argument array and a count. When
+the count is the closure's remaining arity, the common case, all it does is
+branch to the closure's entry. Its other paths, a partial application that
+builds a new closure and an over-application that calls twice, keep values
+in callee-saved registers across calls, and the prologue that saves them
+comes before the test, so the exact path runs it too:
+
+```
+stp x28, x27, [sp, #-0x60]!   ; six pairs saved
+...
+add x29, sp, #0x50
+sub sp, sp, #0x10
+ldr x3, [x0]                  ; the entry
+ldrsw x21, [x0, #0x8]         ; the remaining arity
+cmp w21, w2
+b.ne <not exact>
+sub sp, x29, #0x50
+ldp x29, x30, [sp, #0x50]     ; six pairs restored
+...
+br x3
+```
+
+That is 22 instructions where about 6 do the work. It takes 6.6% of
+generator's samples and 7.2% of resume_nontail's. KI-247's fix took it off
+the in-place perform by calling the clause's entry from the runtime; every
+other call still pays it: compiled code's calls of a closure value, and the
+runtime's calls through `flux_call_closure_c` (resume, compose and prompt
+trampolines).
+
+Compiled code paid more than that: its calls went to the C function
+`flux_call_closure_exact`, which checked the closure and then called the
+trampoline. The two took about 58% of the samples of the `lookup` benchmark,
+which calls a closure for every element of a list.
+
+**Fixed** in `src/llvm/codegen/closure.rs` and `src/lir/emit_llvm.rs`:
+
+- Compiled code makes the runtime's three checks in place
+  (`flux_call_closure_inline`): the value is a pointer, to a closure, that takes
+  this many arguments. It then calls the closure's entry. Anything else still
+  goes to `flux_call_closure_exact`, so the errors are the same.
+- The trampoline's other paths are in a function of their own,
+  `flux_call_closure_inexact`, so an exact call through the runtime saves no
+  registers for them.
+
+Natively with `-O`, `lookup` takes 0.35 s, from 0.57 s (0.583× the
+instructions), `pyth` 0.51 s, from 0.80 s (0.753×), and `rbtree_poly` 0.38 s,
+from 0.43 s (0.829×). The handler benchmarks that resume or install most retire
+0.90 to 0.95×, and no benchmark retires more. Tests: `*_ki262` in
+`closure.rs` and `tests/native_llvm/llvm_closures.rs`.
 
 ### KI-285 — An argument with an effect runs once per read of the parameter, or never, when the call is reduced — FIXED 2026-12-11
 
