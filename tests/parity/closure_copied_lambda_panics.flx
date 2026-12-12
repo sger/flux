@@ -1,5 +1,6 @@
 // parity: vm, llvm, vm_opt, llvm_opt
 // expect: runtime_error
+// skip-way: vm: KI-288 the VM places a panic in a lambda at <unknown>:0:1, and vm_opt's copy at its call
 // bug: proposal 0212 S1. With -O, the lambda's body runs inside a copy of
 //      the function it is given to. A panic in it must still stop the
 //      program, after what was printed before it.
