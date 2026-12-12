@@ -1,0 +1,14 @@
+module ModuleCopies.Counting {
+    public fn count_where(xs, pred, acc) {
+        match xs {
+            [x | xx] -> count_where(xx, pred, if pred(x) { acc + 1 } else { acc }),
+            _ -> acc,
+        }
+    }
+
+    public fn count_matching(xs, pred) { count_where(xs, pred, 0) }
+
+    public fn count_equal(xs, n) { count_where(xs, \(x) -> x == n, 0) }
+
+    public fn count_above(xs, n) { count_matching(xs, \(x) -> x > n) }
+}
