@@ -5,8 +5,8 @@
 //      method calls become direct calls; a function that only passes the
 //      dictionary on is copied too. Here two dictionaries of one class, a
 //      dictionary built from another, a superclass method, a default method,
-//      and a generic caller that passes its own dictionary, which no copy can
-//      replace. `Ord<List<Int>>` is left out: KI-162 stops the compiler.
+//      and a recursive function that passes its dictionary to a wrapper.
+//      `Ord<List<Int>>` is left out: KI-162 stops the compiler.
 // parity-expected-stdout-begin
 // 50
 // ["apple", "fig", "kiwi", "pear"]
