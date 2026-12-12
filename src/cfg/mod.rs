@@ -120,6 +120,41 @@ fn lower_program_to_ir_impl(
     member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
     pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
 ) -> Result<(IrProgram, Vec<Diagnostic>), Diagnostic> {
+    let mut core = lower_program_to_core_typed(
+        program,
+        hm_expr_types,
+        interner,
+        type_env,
+        class_env,
+        evidence,
+        member_schemes,
+        pre_pass_core,
+    )?;
+    let warnings = if let Some(interner) = interner {
+        crate::core::passes::run_core_passes_with_interner_and_warnings(
+            &mut core, interner, optimize,
+        )?
+    } else {
+        run_core_passes(&mut core)?;
+        Vec::new()
+    };
+    lower_core_to_ir(&core, hm_expr_types, interner, warnings)
+}
+
+/// The first half of [`lower_program_to_ir_typed`]: the program in Core, with
+/// the dictionaries it names, before any Core pass. A caller that runs the
+/// passes itself goes on with [`lower_core_to_ir`].
+#[allow(clippy::result_large_err, clippy::too_many_arguments)]
+pub fn lower_program_to_core_typed(
+    program: &Program,
+    hm_expr_types: &HashMap<ExprId, InferType>,
+    interner: Option<&Interner>,
+    type_env: Option<&crate::types::type_env::TypeEnv>,
+    class_env: Option<&crate::types::class_env::ClassEnv>,
+    evidence: Option<&crate::types::evidence::EvidenceMap>,
+    member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
+    pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+) -> Result<crate::core::CoreProgram, Diagnostic> {
     // 0.0.8 plan step 1e: dictionary parameters, arguments and method calls
     // come from evidence, and elaboration only defines the dictionaries the
     // program names.
@@ -154,25 +189,27 @@ fn lower_program_to_ir_impl(
     if let Some(slot) = pre_pass_core {
         *slot = Some(core.clone());
     }
+    Ok(core)
+}
 
-    let mut warnings = if let Some(interner) = interner {
-        crate::core::passes::run_core_passes_with_interner_and_warnings(
-            &mut core, interner, optimize,
-        )?
-    } else {
-        run_core_passes(&mut core)?;
-        Vec::new()
-    };
-
+/// The second half of [`lower_program_to_ir_typed`]: Core, after its passes,
+/// through Aether to the CFG. `warnings` are the passes' own.
+#[allow(clippy::result_large_err)]
+pub fn lower_core_to_ir(
+    core: &crate::core::CoreProgram,
+    hm_expr_types: &HashMap<ExprId, InferType>,
+    interner: Option<&Interner>,
+    mut warnings: Vec<Diagnostic>,
+) -> Result<(IrProgram, Vec<Diagnostic>), Diagnostic> {
     let (aether, mut aether_warnings) = if let Some(interner) = interner {
         crate::aether::lower_core_to_aether_program(
-            &core,
+            core,
             Some(interner),
             crate::aether::borrow_infer::BorrowRegistry::default(),
         )?
     } else {
         crate::aether::lower_core_to_aether_program(
-            &core,
+            core,
             None,
             crate::aether::borrow_infer::BorrowRegistry::default(),
         )?

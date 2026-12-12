@@ -40,8 +40,6 @@ const MAX_LAMBDA_SIZE: usize = 200;
 /// Whether `name` is that of a copy this pass made, or of a function a
 /// backend split from one (`<name>$s1$cont$2`). `$` is in no Flux
 /// identifier, so no function the program defines has such a name.
-// Only the native backend reads it.
-#[cfg_attr(not(feature = "llvm"), allow(dead_code))]
 pub(crate) fn is_copy_name(name: &str) -> bool {
     name.split('$').skip(1).any(|part| {
         part.strip_prefix('s')
