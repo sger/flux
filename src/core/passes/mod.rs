@@ -676,3 +676,6 @@ pub(crate) fn aether_contract_error_common(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod spec_args_tests;

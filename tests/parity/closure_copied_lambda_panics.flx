@@ -1,0 +1,23 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: runtime_error
+// bug: proposal 0212 S1. With -O, the lambda's body runs inside a copy of
+//      the function it is given to. A panic in it must still stop the
+//      program, after what was printed before it.
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+
+fn check_all(xs, check) {
+    match xs {
+        [x | xx] -> check(x) + check_all(xx, check),
+        _ -> 0,
+    }
+}
+
+fn checked(xs, limit) {
+    check_all(xs, \(x) -> if x > limit { panic("over the limit") } else { x })
+}
+
+fn main() with IO {
+    print(checked([1, 2], 5))
+    print(checked([1, 9, 2], 5))
+}
