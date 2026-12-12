@@ -1,6 +1,7 @@
 - Feature Name: Specialise a recursive function on a function or dictionary it passes on unchanged
 - Start Date: 2026-12-12
-- Status: Accepted 2026-12-12 (measured by hand-written copies; nothing is built yet)
+- Status: Accepted 2026-12-12. S1 built 2026-12-12, for native code and
+  `--dump-core` (see [The VM](#the-vm)); S2 not built
 - Proposal PR:
 - Flux Issue: Benchmark Roadmap, Phase 3
 
@@ -185,30 +186,45 @@ calls in other definitions. Each copy is one rewrite for
 
 ### Names
 
-A copy is named `<name>$s<n>`. The Core passes only have the interner
-read-only (`lower_core_from_program_capturing` takes `&self`), so new names
-need a change there. See Unresolved questions.
+A copy is named `<name>$s<n>`, with `n` counting the copies of that
+function. The pass runs from `run_core_passes_making_copies`, which takes
+the interner mutably; `lower_core_from_program_capturing` and its callers
+take the compiler mutably to lend it.
+
+Natively a copy, and any function a backend splits from it
+(`<name>$s1$cont$2`), has internal linkage, as KI-256's workers do. Only
+its own module calls it, and two files with the same stem, such as a
+program's `List.flx` and `Flow/List.flx`, would give their copies the same
+symbol.
 
 ### The VM
 
-The VM compiles a definition that only Core has, as it does the dictionaries,
-through the CFG path. A call in `main`, which the VM compiles through its AST
-compiler, isn't rewritten, and runs as it does now.
+The VM lowers through `src/cfg/`, whose Core passes take the interner
+read-only, so S1 doesn't make copies for it yet. The VM runs the program as
+before. Giving it the copies means passing the interner mutably through
+`lower_program_to_ir_typed`.
 
 ### Tests
 
-Unit tests in `src/core/passes/tests.rs` for each rule above, and parity
-fixtures on `vm, vm_opt, llvm, llvm_opt, llvm_heap` for:
+Unit tests in `src/core/passes/spec_args_tests.rs` for each rule above, and
+parity fixtures on `vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap` for:
 
-- a lambda that performs an effect, and one whose continuation is resumed
-  twice;
+- a copied function that performs an effect between calls of its lambda,
+  under a handler that resumes once and one that resumes twice, and a lambda
+  that handles an effect of its own. A lambda can't perform an effect
+  handled outside it (E400), so that case doesn't arise;
 - a lambda that captures a value that changes from one call to the next;
 - a parameter changed by one recursive call (no copy);
 - a parameter used as a value (no copy);
 - two lambdas for one function in one module, and four (the limit);
-- two dictionaries of one class, and a contextual instance
+- S2: two dictionaries of one class, and a contextual instance
   (`Ord<List<a>>` from `Ord<a>`);
-- a panic inside the lambda, whose reported location must not change.
+- a panic inside the lambda. Natively with `-O` it reported the line of the
+  call of the parameter before S1, and reports the `panic` itself after,
+  as an unoptimised build does.
+
+`llvm_heap` doesn't optimise, so the fixtures were also leak-checked with
+`--native --optimize --leak-check` by hand.
 
 Then `cargo xtask fuzz --with classes,values,effects`, and `cargo xtask
 verify`. It is a soundness area.
@@ -241,10 +257,9 @@ Koka's `Core/Specialize.hs` and `Core/FunLift.hs`; GHC's
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-- **Names.** Either the Core passes take the interner mutably, which changes
-  `lower_core_from_program_capturing` and its two callers, or lowering
-  interns a pool of names in advance.
-- **The size limit**, to be set from measurements of `lib/Flow`.
+- **The size limits.** S1 starts with 400 nodes for a function and 200 for
+  a lambda (`expr_size`), not yet measured against `lib/Flow`.
+- **The VM**, as above.
 - **Whether a copy should be made for an argument bound by a `let` that is
   used more than once**, which would mean the lambda is still built for the
   other uses.
