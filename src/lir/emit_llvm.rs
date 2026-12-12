@@ -3506,10 +3506,11 @@ impl<'a> FnEmitter<'a> {
                     }
                     CallKind::Indirect { .. } => {
                         // User-visible indirect calls must validate target kind and exact arity.
+                        // @KI-262: in place, and then straight to the closure's entry.
                         let llvm_args = self.build_call_args(args);
-                        self.call_c(
+                        self.call_fastcc(
                             Some(self.var_local(*dst)),
-                            "flux_call_closure_exact",
+                            "flux_call_closure_inline",
                             vec![
                                 (LlvmType::i64(), self.var(*func)),
                                 (LlvmType::Ptr, LlvmOperand::Local(llvm_args.0)),
@@ -3614,7 +3615,7 @@ impl<'a> FnEmitter<'a> {
                     // continuation are known non-suspending call sites after
                     // cont_split filtering, so they must not observe a stale
                     // yielding flag and return a bare sentinel.
-                    // @KI-259: a Flux function, and `flux_call_closure_exact`,
+                    // @KI-259: a Flux function, and `flux_call_closure_inline`,
                     // gives back the sentinel exactly when it yields, and no
                     // value is 10, so the test compares the call's result
                     // instead of calling `flux_is_yielding`.
@@ -3711,10 +3712,11 @@ impl<'a> FnEmitter<'a> {
                     }
                     CallKind::Indirect { .. } => {
                         // User-visible indirect calls must validate target kind and exact arity.
+                        // @KI-262: in place, and then straight to the closure's entry.
                         let llvm_args = self.build_call_args(args);
-                        self.call_c(
+                        self.call_fastcc(
                             Some(result.clone()),
-                            "flux_call_closure_exact",
+                            "flux_call_closure_inline",
                             vec![
                                 (LlvmType::i64(), self.var(*func)),
                                 (LlvmType::Ptr, LlvmOperand::Local(llvm_args.0)),
@@ -4210,7 +4212,7 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
         // Tuple/Closure helpers
         | "flux_tuple_len"
         | "flux_copy_i64s"
-        | "flux_make_closure" | "flux_call_closure"
+        | "flux_make_closure" | "flux_call_closure" | "flux_call_closure_inline"
     )
 }
 
@@ -4606,9 +4608,6 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
                 LlvmType::i64(),
             ],
         ),
-        "flux_call_closure_exact" => {
-            (LlvmType::i64(), vec![LlvmType::i64(), LlvmType::ptr(), LlvmType::i32()])
-        }
         // Float boxing/unboxing wrappers (Phase 9 pointer tagging)
         "flux_box_float_rt" => (LlvmType::i64(), vec![LlvmType::Double]),
         "flux_unbox_float_rt" => (LlvmType::Double, vec![LlvmType::i64()]),

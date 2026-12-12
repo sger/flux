@@ -68,6 +68,8 @@ declare ccc double @flux_unbox_float_rt(i64) nounwind
 
 declare ccc ptr @flux_gc_alloc_filled(i32, i32, i32)
 
+declare ccc i64 @flux_call_closure_exact(i64, ptr, i32)
+
 define internal fastcc i64 @flux_tag_int(i64 %raw) alwaysinline uwtable {
 entry:
   %shifted = shl i64 %raw, 1
@@ -644,7 +646,7 @@ entry:
   ret i64 %tagged
 }
 
-define internal fastcc i64 @flux_call_closure(i64 %closure_value, ptr %args, i32 %nargs) alwaysinline uwtable {
+define internal fastcc i64 @flux_call_closure_inexact(i64 %closure_value, ptr %args, i32 %nargs) noinline uwtable {
 entry:
   %closure = call fastcc ptr @flux_untag_boxed_ptr(i64 %closure_value)
   %fn_ptr.slot = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 0
@@ -656,14 +658,8 @@ entry:
   %applied.slot = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 3
   %applied_count = load i32, ptr %applied.slot, align 4
   %payload = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 5, i32 0
-  %is_exact = icmp eq i32 %nargs, %remaining_arity
   %is_under = icmp slt i32 %nargs, %remaining_arity
-  br i1 %is_exact, label %exact, label %non_exact
-non_exact:
   br i1 %is_under, label %under, label %over
-exact:
-  %exact.result = call ccc i64 %fn_ptr(i64 %closure_value, ptr %args, i32 %nargs)
-  ret i64 %exact.result
 under:
   %existing.applied = getelementptr inbounds i64, ptr %payload, i32 %capture_count
   %new.applied.count = add i32 %applied_count, %nargs
@@ -682,10 +678,53 @@ over:
   ret i64 %over.result
 }
 
+define internal fastcc i64 @flux_call_closure(i64 %closure_value, ptr %args, i32 %nargs) alwaysinline uwtable {
+entry:
+  %closure = call fastcc ptr @flux_untag_boxed_ptr(i64 %closure_value)
+  %fn_ptr.slot = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 0
+  %fn_ptr = load ptr, ptr %fn_ptr.slot, align 8
+  %remaining.slot = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 1
+  %remaining_arity = load i32, ptr %remaining.slot, align 4
+  %is_exact = icmp eq i32 %nargs, %remaining_arity
+  br i1 %is_exact, label %exact, label %inexact
+exact:
+  %exact.result = call ccc i64 %fn_ptr(i64 %closure_value, ptr %args, i32 %nargs)
+  ret i64 %exact.result
+inexact:
+  %inexact.result = call fastcc i64 @flux_call_closure_inexact(i64 %closure_value, ptr %args, i32 %nargs)
+  ret i64 %inexact.result
+}
+
 define ccc i64 @flux_call_closure_c(i64 %closure_value, ptr %args, i32 %nargs) uwtable {
 entry:
   %result = call fastcc i64 @flux_call_closure(i64 %closure_value, ptr %args, i32 %nargs)
   ret i64 %result
+}
+
+define internal fastcc i64 @flux_call_closure_inline(i64 %closure_value, ptr %args, i32 %nargs) alwaysinline uwtable {
+entry:
+  %is_ptr = call fastcc i1 @flux_is_ptr(i64 %closure_value)
+  br i1 %is_ptr, label %check_tag, label %slow
+check_tag:
+  %object = inttoptr i64 %closure_value to ptr
+  %tag.slot = getelementptr inbounds i8, ptr %object, i32 -3
+  %tag = load i8, ptr %tag.slot, align 1
+  %is_closure = icmp eq i8 %tag, 245
+  br i1 %is_closure, label %check_arity, label %slow
+check_arity:
+  %closure = call fastcc ptr @flux_untag_boxed_ptr(i64 %closure_value)
+  %fn_ptr.slot = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 0
+  %fn_ptr = load ptr, ptr %fn_ptr.slot, align 8
+  %remaining.slot = getelementptr inbounds %FluxClosure, ptr %closure, i32 0, i32 1
+  %remaining_arity = load i32, ptr %remaining.slot, align 4
+  %is_exact = icmp eq i32 %nargs, %remaining_arity
+  br i1 %is_exact, label %exact, label %slow
+exact:
+  %exact.result = call ccc i64 %fn_ptr(i64 %closure_value, ptr %args, i32 %nargs)
+  ret i64 %exact.result
+slow:
+  %slow.result = call ccc i64 @flux_call_closure_exact(i64 %closure_value, ptr %args, i32 %nargs)
+  ret i64 %slow.result
 }
 
 define fastcc i64 @flux_fold(i64 %v0) uwtable {
