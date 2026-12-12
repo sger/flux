@@ -337,6 +337,11 @@ Over the fixtures of `tests/parity` that is 46% of the functions, prelude
 included. It is also why the effects benchmarks gained less from KI-250 than
 the others: countdown and counter run 3 to 4% faster.
 
+The same holds for a copy that proposal 0212 makes with `-O`. A copy has no
+source to fall back on, so one with a handler, or whose lambda reads a
+module, isn't compiled. Its callers then fall back to the AST compiler and
+call the function it was copied from (`src/compiler/spec_copies.rs`).
+
 ### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn
 
 **Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 7d1c5a59, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](#ki-250)
