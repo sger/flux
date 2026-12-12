@@ -60,6 +60,9 @@ impl Compiler {
         // stays out of reach, which is the rule the top level already follows:
         // a value definition cannot call a function declared below it either.
         let mut dictionaries_stored = false;
+        // A copy is compiled before its callers, which then call it (0212).
+        self.plan_copies(program, ir_program);
+        self.compile_copies(None, ir_program);
         for statement in &program.statements {
             if !dictionaries_stored && runs_at_load_time(statement) {
                 self.store_dictionary_globals(ir_program);

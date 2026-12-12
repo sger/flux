@@ -522,10 +522,13 @@ impl Compiler {
     fn resolve_ir_name(&mut self, name: Symbol) -> Option<Binding> {
         // @KI-250: a name that `import M exposing (..)` brought in is stored
         // under its module's name.
-        self.current_module_member(name).or_else(|| self.symbol_table.resolve(name)).or_else(|| {
-            let qualified = *self.exposed_bindings.get(&name)?;
-            self.symbol_table.resolve(qualified)
-        })
+        self.current_module_member(name)
+            .or_else(|| self.symbol_table.resolve(name))
+            .or_else(|| {
+                let qualified = *self.exposed_bindings.get(&name)?;
+                self.symbol_table.resolve(qualified)
+            })
+            .filter(|binding| self.is_callable_copy(binding))
     }
 
     fn current_module_constant(&mut self, name: Symbol) -> Option<Value> {
@@ -558,7 +561,8 @@ impl Names for CfgNames<'_> {
                 let binding = self
                     .compiler
                     .lookup_ir_function_symbol_by_raw_id(id.0)
-                    .and_then(|symbol| self.compiler.symbol_table.resolve(symbol));
+                    .and_then(|symbol| self.compiler.symbol_table.resolve(symbol))
+                    .filter(|binding| self.compiler.is_callable_copy(binding));
                 return Self::resolved(binding);
             }
             IrCallTarget::Var(_) => unreachable!("the planner pushes a variable itself"),

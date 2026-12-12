@@ -2490,6 +2490,12 @@ impl Compiler {
             }
         }
 
+        // PASS 1c: Compile the copies Core made of this module's functions,
+        // before the functions that call them (proposal 0212).
+        if let Some(ir_program) = ir_program {
+            self.compile_copies(Some(binding_name), ir_program);
+        }
+
         // PASS 2: Compile each function body
         for statement in &body.statements {
             if let Statement::Function {
