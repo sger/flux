@@ -1,0 +1,109 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: proposal 0212 S1. With -O, a recursive function that passes a lambda
+//      or a top-level function on to itself unchanged is copied for the
+//      argument a call gives it, and the lambda's captured values become the
+//      copy's parameters. Here the captures change from one call to the next,
+//      include a string and a list, and the lambdas nest; one function changes
+//      its function parameter, one keeps it as a value, and one is called
+//      with four lambdas, one more than it is copied for.
+// parity-expected-stdout-begin
+// -3
+// 0
+// [2, 3, 4]
+// [2, 3, 4]
+// 120
+// 602
+// [2, 4, 4, 8]
+// [(2, 1), (3, 2)]
+// 1
+// 2
+// 3
+// None
+// ["ab!", "cd!"]
+// 6
+// parity-expected-stdout-end
+
+fn lookup(xs, pred) {
+    match xs {
+        [x | xx] -> if pred(x) { Some(x) } else { lookup(xx, pred) },
+        _ -> None,
+    }
+}
+
+fn found(i, xs) {
+    match lookup(xs, \(x) -> x + i == 0) {
+        Some(v) -> 0 - v,
+        None -> 0,
+    }
+}
+
+fn add_one(x) { x + 1 }
+
+fn map_all(xs, f) {
+    match xs {
+        [x | xx] -> [f(x) | map_all(xx, f)],
+        _ -> [],
+    }
+}
+
+fn fold_int(lo, hi, acc, f) {
+    if lo > hi { acc } else { fold_int(lo + 1, hi, f(lo, acc), f) }
+}
+
+fn pairs(n) {
+    fold_int(1, n, 0, \(x, xs) -> fold_int(x, n, xs, \(y, ys) -> ys + x * y))
+}
+
+fn alternate(xs, f, g) {
+    match xs {
+        [x | xx] -> [f(x) | alternate(xx, g, f)],
+        _ -> [],
+    }
+}
+
+fn tag_all(xs, f) {
+    match xs {
+        [x | xx] -> [(f(x), f(x - 1)) | tag_all(xx, f)],
+        _ -> [],
+    }
+}
+
+fn first_of(xs, wanted) {
+    match lookup(xs, \(x) -> x == wanted) {
+        Some(v) -> v,
+        None -> 0 - 1,
+    }
+}
+
+fn marked(keep, s, suffix) {
+    match lookup(keep, \(k) -> k == s) {
+        Some(_) -> s + suffix,
+        None -> s,
+    }
+}
+
+fn exclaim(xs, suffix, keep) {
+    map_all(xs, \(s) -> marked(keep, s, suffix))
+}
+
+fn sum_to(n) {
+    fold_int(1, n, 0, \(x, acc) -> acc + x)
+}
+
+fn main() with IO {
+    print(found(-3, [1, 2, 3, 4]))
+    print(found(-9, [1, 2, 3, 4]))
+    print(map_all([1, 2, 3], add_one))
+    print(map_all([1, 2, 3], \(x) -> x + 1))
+    print(fold_int(1, 5, 1, \(x, acc) -> acc * x))
+    print(pairs(7) + pairs(5))
+    print(alternate([1, 2, 3, 4], \(x) -> x + 1, \(x) -> x * 2))
+    print(tag_all([1, 2], \(x) -> x + 1))
+    print(first_of([1, 2, 3], 1))
+    print(first_of([1, 2, 3], 2))
+    print(first_of([1, 2, 3], 3))
+    print(lookup([1, 2, 3], \(x) -> x > 7))
+    print(exclaim(["ab", "cd"], "!", ["ab", "cd"]))
+    print(sum_to(3))
+}
