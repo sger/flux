@@ -68,6 +68,33 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-288 — On the VM, a panic inside a lambda is reported at `<unknown>:0:1`
+
+**Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-12 (47260019), with and without `-O` · **From:** proposal 0212 on the VM
+
+```flux
+fn apply(f, x) { f(x) }
+
+fn main() with IO {
+    print(apply(\(x) -> if x > 1 { panic("too big") } else { x }, 2))
+}
+```
+
+The VM prints `error[E1009]: panic: too big` at `<unknown>:0:1`, and its
+stack trace starts `at Flow.Primops.panic`. Natively the error is placed at
+the `panic` call, 4:36. The same `panic` in a named function is placed at its
+call on the VM too.
+
+A function with a lambda is compiled by the AST compiler
+([KI-279](#ki-279)), which calls `panic` through the `Flow.Primops.panic`
+function. The error is raised in that function's frame, which has no place.
+The CFG compiler emits the primop where the call is, with its span.
+
+With `-O`, a copy (proposal 0212) can move a lambda's body into a function
+the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
+not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
+fixed.
+
 ### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it
 
 **Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`); the cause isn't traced · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c · **From:** a full parity run for proposal 0212 S1
