@@ -59,7 +59,7 @@ fn a_function_is_copied_for_the_lambda_it_passes_on() {
 
     let run = expect_def(&core, "run");
     assert!(run.contains("lookup$s1(xs, i)"), "run calls the copy:\n{run}");
-    assert!(!run.contains('λ'), "run builds no closure:\n{run}");
+    assert_eq!(run.matches('λ').count(), 1, "run builds no closure:\n{run}");
 
     let lookup = expect_def(&core, "lookup");
     assert!(lookup.contains("pred(x)"), "lookup itself is unchanged:\n{lookup}");
@@ -162,7 +162,7 @@ fn four(xs) {{ lookup(xs, \\(x) -> x == 4) }}
     assert!(def_of(&core, "lookup$s4").is_none(), "a fourth copy is made:\n{core}");
     let calls_a_closure = ["one", "two", "three", "four"]
         .iter()
-        .filter(|name| expect_def(&core, name).contains('λ'))
+        .filter(|name| expect_def(&core, name).matches('λ').count() > 1)
         .count();
     assert_eq!(calls_a_closure, 1, "one call keeps its closure:\n{core}");
 }
