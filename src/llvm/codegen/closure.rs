@@ -4,7 +4,7 @@ use crate::llvm::{
     LlvmTypeDef, LlvmValueKind,
 };
 
-use super::prelude::{has_function, helper_attrs};
+use super::prelude::{emit_is_ptr, has_function, helper_attrs};
 
 pub const FLUX_CLOSURE_TYPE_NAME: &str = "FluxClosure";
 pub const FLUX_CLOSURE_HEADER_SIZE: i64 = 24;
@@ -16,6 +16,9 @@ pub const FLUX_CLOSURE_APPLIED_COUNT_FIELD: u32 = 3;
 pub const FLUX_CLOSURE_PAD_FIELD: u32 = 4;
 pub const FLUX_CLOSURE_PAYLOAD_FIELD: u32 = 5;
 pub const FLUX_OBJ_CLOSURE_TAG: i32 = 0xF5;
+/// Where an object's tag is, from its payload (`flux_obj_tag` in
+/// `runtime/c/flux_rt.h`).
+const OBJ_TAG_OFFSET: i32 = -3;
 
 pub fn flux_closure_symbol(name: &str) -> GlobalId {
     GlobalId(name.to_string())
@@ -31,8 +34,10 @@ pub fn emit_closure_support(module: &mut LlvmModule) {
     emit_tag_boxed_ptr(module);
     emit_untag_boxed_ptr(module);
     emit_make_closure(module);
+    emit_call_closure_inexact(module);
     emit_call_closure(module);
     emit_call_closure_c(module);
+    emit_call_closure_inline(module);
 }
 
 pub fn closure_type() -> LlvmType {
@@ -642,6 +647,39 @@ fn emit_make_closure(module: &mut LlvmModule) {
     });
 }
 
+/// The parameters every closure call takes.
+fn call_closure_params() -> Vec<LlvmLocal> {
+    vec![LlvmLocal("closure_value".into()), LlvmLocal("args".into()), LlvmLocal("nargs".into())]
+}
+
+fn call_closure_args() -> Vec<(LlvmType, LlvmOperand)> {
+    vec![
+        (LlvmType::i64(), local("closure_value")),
+        (LlvmType::ptr(), local("args")),
+        (LlvmType::i32(), local("nargs")),
+    ]
+}
+
+/// The call of a closure that takes exactly the arguments it is given.
+fn exact_block() -> LlvmBlock {
+    LlvmBlock {
+        label: LabelId("exact".into()),
+        instrs: vec![LlvmInstr::Call {
+            dst: Some(LlvmLocal("exact.result".into())),
+            tail: false,
+            // Use ccc for indirect call — target functions are ccc
+            // in the LIR→LLVM path.  Must match the function
+            // definition's calling convention.
+            call_conv: Some(CallConv::Ccc),
+            ret_ty: LlvmType::i64(),
+            callee: local("fn_ptr"),
+            args: call_closure_args(),
+            attrs: vec![],
+        }],
+        term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("exact.result") },
+    }
+}
+
 fn emit_call_closure(module: &mut LlvmModule) {
     let name = "flux_call_closure";
     if has_function(module, name) {
@@ -656,52 +694,190 @@ fn emit_call_closure(module: &mut LlvmModule) {
             varargs: false,
             call_conv: CallConv::Fastcc,
         },
-        params: vec![
-            LlvmLocal("closure_value".into()),
-            LlvmLocal("args".into()),
-            LlvmLocal("nargs".into()),
-        ],
+        params: call_closure_params(),
         attrs: helper_attrs(),
         blocks: vec![
             LlvmBlock {
                 label: LabelId("entry".into()),
-                instrs: common_closure_load_instrs(local("closure_value")),
+                instrs: exact_test_instrs(),
                 term: LlvmTerminator::CondBr {
                     cond_ty: LlvmType::i1(),
                     cond: local("is_exact"),
                     then_label: LabelId("exact".into()),
-                    else_label: LabelId("non_exact".into()),
+                    else_label: LabelId("inexact".into()),
                 },
             },
+            exact_block(),
             LlvmBlock {
-                label: LabelId("non_exact".into()),
-                instrs: vec![],
+                label: LabelId("inexact".into()),
+                instrs: vec![LlvmInstr::Call {
+                    dst: Some(LlvmLocal("inexact.result".into())),
+                    tail: false,
+                    call_conv: Some(CallConv::Fastcc),
+                    ret_ty: LlvmType::i64(),
+                    callee: LlvmOperand::Global(flux_closure_symbol("flux_call_closure_inexact")),
+                    args: call_closure_args(),
+                    attrs: vec![],
+                }],
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("inexact.result") },
+            },
+        ],
+    });
+}
+
+/// Emit `flux_call_closure_inline`, how compiled code calls a closure it
+/// doesn't know.
+///
+/// @KI-262: nearly every such call has the arguments the closure takes, so
+/// the tests `flux_call_closure_exact` makes are made in place, and the call
+/// goes straight to the closure's entry. A value that isn't a closure, or
+/// takes another number of arguments, is left to the runtime to report.
+fn emit_call_closure_inline(module: &mut LlvmModule) {
+    let name = "flux_call_closure_inline";
+    if has_function(module, name) {
+        return;
+    }
+    emit_is_ptr(module);
+    emit_call_closure_exact_decl(module);
+    let branch = |cond: &str, then_label: &str| LlvmTerminator::CondBr {
+        cond_ty: LlvmType::i1(),
+        cond: local(cond),
+        then_label: LabelId(then_label.into()),
+        else_label: LabelId("slow".into()),
+    };
+    module.functions.push(LlvmFunction {
+        linkage: Linkage::Internal,
+        name: flux_closure_symbol(name),
+        sig: LlvmFunctionSig {
+            ret: LlvmType::i64(),
+            params: vec![LlvmType::i64(), LlvmType::ptr(), LlvmType::i32()],
+            varargs: false,
+            call_conv: CallConv::Fastcc,
+        },
+        params: call_closure_params(),
+        attrs: helper_attrs(),
+        blocks: vec![
+            LlvmBlock {
+                label: LabelId("entry".into()),
+                instrs: vec![LlvmInstr::Call {
+                    dst: Some(LlvmLocal("is_ptr".into())),
+                    tail: false,
+                    call_conv: Some(CallConv::Fastcc),
+                    ret_ty: LlvmType::i1(),
+                    callee: LlvmOperand::Global(flux_closure_symbol("flux_is_ptr")),
+                    args: vec![(LlvmType::i64(), local("closure_value"))],
+                    attrs: vec![],
+                }],
+                term: branch("is_ptr", "check_tag"),
+            },
+            LlvmBlock {
+                label: LabelId("check_tag".into()),
+                instrs: vec![
+                    LlvmInstr::Cast {
+                        dst: LlvmLocal("object".into()),
+                        op: LlvmValueKind::IntToPtr,
+                        from_ty: LlvmType::i64(),
+                        operand: local("closure_value"),
+                        to_ty: LlvmType::ptr(),
+                    },
+                    LlvmInstr::GetElementPtr {
+                        dst: LlvmLocal("tag.slot".into()),
+                        inbounds: true,
+                        element_ty: LlvmType::i8(),
+                        base: local("object"),
+                        indices: vec![(LlvmType::i32(), const_i32_operand(OBJ_TAG_OFFSET))],
+                    },
+                    LlvmInstr::Load {
+                        dst: LlvmLocal("tag".into()),
+                        ty: LlvmType::i8(),
+                        ptr: local("tag.slot"),
+                        align: Some(1),
+                    },
+                    LlvmInstr::Icmp {
+                        dst: LlvmLocal("is_closure".into()),
+                        op: LlvmCmpOp::Eq,
+                        ty: LlvmType::i8(),
+                        lhs: local("tag"),
+                        rhs: LlvmOperand::Const(LlvmConst::Int {
+                            bits: 8,
+                            value: FLUX_OBJ_CLOSURE_TAG.into(),
+                        }),
+                    },
+                ],
+                term: branch("is_closure", "check_arity"),
+            },
+            LlvmBlock {
+                label: LabelId("check_arity".into()),
+                instrs: exact_test_instrs(),
+                term: branch("is_exact", "exact"),
+            },
+            exact_block(),
+            LlvmBlock {
+                label: LabelId("slow".into()),
+                instrs: vec![LlvmInstr::Call {
+                    dst: Some(LlvmLocal("slow.result".into())),
+                    tail: false,
+                    call_conv: Some(CallConv::Ccc),
+                    ret_ty: LlvmType::i64(),
+                    callee: LlvmOperand::Global(flux_closure_symbol("flux_call_closure_exact")),
+                    args: call_closure_args(),
+                    attrs: vec![],
+                }],
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("slow.result") },
+            },
+        ],
+    });
+}
+
+fn emit_call_closure_exact_decl(module: &mut LlvmModule) {
+    let name = "flux_call_closure_exact";
+    if module.declarations.iter().any(|decl| decl.name.0 == name) {
+        return;
+    }
+    module.declarations.push(LlvmDecl {
+        linkage: Linkage::External,
+        name: flux_closure_symbol(name),
+        sig: LlvmFunctionSig {
+            ret: LlvmType::i64(),
+            params: vec![LlvmType::i64(), LlvmType::ptr(), LlvmType::i32()],
+            varargs: false,
+            call_conv: CallConv::Ccc,
+        },
+        attrs: vec![],
+    });
+}
+
+/// Emit `flux_call_closure_inexact`: a call with fewer arguments than the
+/// closure takes makes a new closure, and one with more calls twice.
+///
+/// @KI-262: both keep values across calls, in registers the function must
+/// save first. Out of line, they don't make an exact call save them too.
+fn emit_call_closure_inexact(module: &mut LlvmModule) {
+    let name = "flux_call_closure_inexact";
+    if has_function(module, name) {
+        return;
+    }
+    module.functions.push(LlvmFunction {
+        linkage: Linkage::Internal,
+        name: flux_closure_symbol(name),
+        sig: LlvmFunctionSig {
+            ret: LlvmType::i64(),
+            params: vec![LlvmType::i64(), LlvmType::ptr(), LlvmType::i32()],
+            varargs: false,
+            call_conv: CallConv::Fastcc,
+        },
+        params: call_closure_params(),
+        attrs: vec!["noinline".into()],
+        blocks: vec![
+            LlvmBlock {
+                label: LabelId("entry".into()),
+                instrs: under_test_instrs(),
                 term: LlvmTerminator::CondBr {
                     cond_ty: LlvmType::i1(),
                     cond: local("is_under"),
                     then_label: LabelId("under".into()),
                     else_label: LabelId("over".into()),
                 },
-            },
-            LlvmBlock {
-                label: LabelId("exact".into()),
-                instrs: vec![LlvmInstr::Call {
-                    dst: Some(LlvmLocal("exact.result".into())),
-                    tail: false,
-                    // Use ccc for indirect call — target functions are ccc
-                    // in the LIR→LLVM path.  Must match the function
-                    // definition's calling convention.
-                    call_conv: Some(CallConv::Ccc),
-                    ret_ty: LlvmType::i64(),
-                    callee: local("fn_ptr"),
-                    args: vec![
-                        (LlvmType::i64(), local("closure_value")),
-                        (LlvmType::ptr(), local("args")),
-                        (LlvmType::i32(), local("nargs")),
-                    ],
-                    attrs: vec![],
-                }],
-                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("exact.result") },
             },
             LlvmBlock {
                 label: LabelId("under".into()),
@@ -878,7 +1054,21 @@ fn emit_call_closure_c(module: &mut LlvmModule) {
     });
 }
 
-pub(super) fn common_closure_load_instrs(closure_value: LlvmOperand) -> Vec<LlvmInstr> {
+fn closure_field(dst: &str, field: u32) -> LlvmInstr {
+    LlvmInstr::GetElementPtr {
+        dst: LlvmLocal(dst.into()),
+        inbounds: true,
+        element_ty: closure_type(),
+        base: local("closure"),
+        indices: vec![
+            (LlvmType::i32(), const_i32_operand(0)),
+            (LlvmType::i32(), const_i32_operand(field as i32)),
+        ],
+    }
+}
+
+/// Loads a closure's entry and the number of arguments it takes.
+fn load_entry_instrs() -> Vec<LlvmInstr> {
     vec![
         LlvmInstr::Call {
             dst: Some(LlvmLocal("closure".into())),
@@ -886,67 +1076,52 @@ pub(super) fn common_closure_load_instrs(closure_value: LlvmOperand) -> Vec<Llvm
             call_conv: Some(CallConv::Fastcc),
             ret_ty: LlvmType::ptr(),
             callee: LlvmOperand::Global(flux_closure_symbol("flux_untag_boxed_ptr")),
-            args: vec![(LlvmType::i64(), closure_value)],
+            args: vec![(LlvmType::i64(), local("closure_value"))],
             attrs: vec![],
         },
-        LlvmInstr::GetElementPtr {
-            dst: LlvmLocal("fn_ptr.slot".into()),
-            inbounds: true,
-            element_ty: closure_type(),
-            base: local("closure"),
-            indices: vec![
-                (LlvmType::i32(), const_i32_operand(0)),
-                (LlvmType::i32(), const_i32_operand(FLUX_CLOSURE_FN_FIELD as i32)),
-            ],
-        },
+        closure_field("fn_ptr.slot", FLUX_CLOSURE_FN_FIELD),
         LlvmInstr::Load {
             dst: LlvmLocal("fn_ptr".into()),
             ty: LlvmType::ptr(),
             ptr: local("fn_ptr.slot"),
             align: Some(8),
         },
-        LlvmInstr::GetElementPtr {
-            dst: LlvmLocal("remaining.slot".into()),
-            inbounds: true,
-            element_ty: closure_type(),
-            base: local("closure"),
-            indices: vec![
-                (LlvmType::i32(), const_i32_operand(0)),
-                (LlvmType::i32(), const_i32_operand(FLUX_CLOSURE_REMAINING_ARITY_FIELD as i32)),
-            ],
-        },
+        closure_field("remaining.slot", FLUX_CLOSURE_REMAINING_ARITY_FIELD),
         LlvmInstr::Load {
             dst: LlvmLocal("remaining_arity".into()),
             ty: LlvmType::i32(),
             ptr: local("remaining.slot"),
             align: Some(4),
         },
-        LlvmInstr::GetElementPtr {
-            dst: LlvmLocal("capture.slot".into()),
-            inbounds: true,
-            element_ty: closure_type(),
-            base: local("closure"),
-            indices: vec![
-                (LlvmType::i32(), const_i32_operand(0)),
-                (LlvmType::i32(), const_i32_operand(FLUX_CLOSURE_CAPTURE_COUNT_FIELD as i32)),
-            ],
-        },
+    ]
+}
+
+/// Whether the call gives the closure exactly the arguments it takes.
+fn exact_test_instrs() -> Vec<LlvmInstr> {
+    let mut instrs = load_entry_instrs();
+    instrs.push(LlvmInstr::Icmp {
+        dst: LlvmLocal("is_exact".into()),
+        op: LlvmCmpOp::Eq,
+        ty: LlvmType::i32(),
+        lhs: local("nargs"),
+        rhs: local("remaining_arity"),
+    });
+    instrs
+}
+
+/// Whether the call gives the closure too few arguments, with what a partial
+/// application reads.
+fn under_test_instrs() -> Vec<LlvmInstr> {
+    let mut instrs = load_entry_instrs();
+    instrs.extend([
+        closure_field("capture.slot", FLUX_CLOSURE_CAPTURE_COUNT_FIELD),
         LlvmInstr::Load {
             dst: LlvmLocal("capture_count".into()),
             ty: LlvmType::i32(),
             ptr: local("capture.slot"),
             align: Some(4),
         },
-        LlvmInstr::GetElementPtr {
-            dst: LlvmLocal("applied.slot".into()),
-            inbounds: true,
-            element_ty: closure_type(),
-            base: local("closure"),
-            indices: vec![
-                (LlvmType::i32(), const_i32_operand(0)),
-                (LlvmType::i32(), const_i32_operand(FLUX_CLOSURE_APPLIED_COUNT_FIELD as i32)),
-            ],
-        },
+        closure_field("applied.slot", FLUX_CLOSURE_APPLIED_COUNT_FIELD),
         LlvmInstr::Load {
             dst: LlvmLocal("applied_count".into()),
             ty: LlvmType::i32(),
@@ -965,20 +1140,14 @@ pub(super) fn common_closure_load_instrs(closure_value: LlvmOperand) -> Vec<Llvm
             ],
         },
         LlvmInstr::Icmp {
-            dst: LlvmLocal("is_exact".into()),
-            op: LlvmCmpOp::Eq,
-            ty: LlvmType::i32(),
-            lhs: local("nargs"),
-            rhs: local("remaining_arity"),
-        },
-        LlvmInstr::Icmp {
             dst: LlvmLocal("is_under".into()),
             op: LlvmCmpOp::Slt,
             ty: LlvmType::i32(),
             lhs: local("nargs"),
             rhs: local("remaining_arity"),
         },
-    ]
+    ]);
+    instrs
 }
 
 pub(super) fn local(name: &str) -> LlvmOperand {
