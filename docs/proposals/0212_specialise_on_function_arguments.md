@@ -1,7 +1,7 @@
 - Feature Name: Specialise a recursive function on a function or dictionary it passes on unchanged
 - Start Date: 2026-12-12
-- Status: Accepted 2026-12-12. S1 and S2 built 2026-12-12, for native code
-  and `--dump-core` (see [The VM](#the-vm))
+- Status: Accepted 2026-12-12. S1 and S2 built 2026-12-12, for native code,
+  the VM and `--dump-core` (see [The VM](#the-vm))
 - Proposal PR:
 - Flux Issue: Benchmark Roadmap, Phase 3
 
@@ -211,10 +211,25 @@ symbol.
 
 ### The VM
 
-The VM lowers through `src/cfg/`, whose Core passes take the interner
-read-only, so S1 doesn't make copies for it yet. The VM runs the program as
-before. Giving it the copies means passing the interner mutably through
-`lower_program_to_ir_typed`.
+The VM's `phase_ir_lowering` lowers to Core, runs the passes with the
+interner lent mutably, as the native path does, and then lowers to the CFG
+(`lower_program_to_core_typed` and `lower_core_to_ir` in `src/cfg/mod.rs`).
+It makes no copies under `-g`, since the VM sets no `keep`.
+
+The VM's codegen compiles the statements the program wrote, and a copy has
+none. `src/compiler/spec_copies.rs` finds each copy among the IR functions,
+places it in the scope of the function it was copied from (the top level, or
+a module under the module's name, `Flow.List.span$s1`), and compiles it
+before any statement of that scope, so before its callers. A copy is
+compiled by the CFG compiler only, as it has no source for the AST compiler
+to fall back on.
+
+The CFG compiler can't compile every copy: one that keeps a handler, or
+whose lambda reads a module, is refused (KI-279). Such a copy isn't
+compiled, the copies of its scope are compiled again without it, and a
+caller that names it can't resolve it, so the caller falls back to the AST
+compiler and calls the function it was copied from. That caller runs as it
+did before 0212.
 
 ### Tests
 
@@ -236,7 +251,15 @@ parity fixtures on `vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap` for:
   wrapper;
 - a panic inside the lambda. Natively with `-O` it reported the line of the
   call of the parameter before S1, and reports the `panic` itself after,
-  as an unoptimised build does.
+  as an unoptimised build does. On the VM, `vm_opt` now reports the `panic`
+  too, and `vm` doesn't (KI-288), so the fixture skips `vm`;
+- on the VM (`closure_copied_inside_a_module.flx`, with
+  `ModuleCopies/Counting.flx`): copies inside a module and a wrapper there,
+  and a copy whose lambda reads another module, which the VM doesn't compile.
+
+Unit tests in `src/compiler/spec_copies_tests.rs` check that the VM compiles
+the copies, inside a module too, and that their callers build no closure and
+select no method.
 
 `llvm_heap` doesn't optimise, so the fixtures were also leak-checked with
 `--native --optimize --leak-check` by hand.
@@ -261,6 +284,23 @@ Every benchmark's output is unchanged, and none runs more than 0.12% more
 instructions at either stage. In `rbtree_poly`, `make_tree` now calls
 `insert$s1(t, i, …)` and builds no dictionary, and `ins$s1` compares with
 `__tc_Ord_Int_lt(__dict_Eq_Int, key, kx)`, a call into `Flow.Ord`.
+
+On the VM with `-O`, at the benchmarks' smoke sizes, the best of three
+runs, each run of the build before alternating with one of the build after:
+
+| Program | Before | After | Instructions |
+|---|---|---|---|
+| `lookup` | 1.49 s | 1.24 s | 0.803× |
+| `rbtree_poly` | 2.17 s | 1.95 s | 0.878× |
+| `pyth` | 0.96 s | 0.97 s | 1.003× |
+
+Every benchmark's output is unchanged. The others run up to 0.8% more
+instructions, and `rec_evenodd` 1.3%, all of it in compiling the program,
+which a run of the VM does each time: with an input of 1, `pyth` runs 0.5% to
+1% more instructions. `pyth` doesn't gain because the AST pass T1
+(`src/ast/type_informed_fold.rs`) inlines `pyth` into `main`, and the VM
+compiles `main` with the AST compiler (KI-279), which calls `fold_int` with
+its closures. The copies that `pyth` itself calls are never reached.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
@@ -292,7 +332,8 @@ Koka's `Core/Specialize.hs` and `Core/FunLift.hs`; GHC's
 
 - **The size limits.** S1 starts with 400 nodes for a function and 200 for
   a lambda (`expr_size`), not yet measured against `lib/Flow`.
-- **The VM**, as above.
+- **`main` on the VM.** A function that T1 inlines into `main` gets no
+  copies on the VM, as `pyth` shows.
 - **Whether a copy should be made for an argument bound by a `let` that is
   used more than once**, which would mean the lambda is still built for the
   other uses.
