@@ -2012,7 +2012,7 @@ impl Compiler {
 
     #[allow(clippy::result_large_err)]
     fn lower_core_from_program(
-        &self,
+        &mut self,
         program_to_lower: &Program,
         optimize: bool,
         define_dictionaries: bool,
@@ -2043,7 +2043,7 @@ impl Compiler {
 
     #[allow(clippy::result_large_err)]
     fn lower_core_from_program_capturing(
-        &self,
+        &mut self,
         program_to_lower: &Program,
         optimize: bool,
         define_dictionaries: bool,
@@ -2092,9 +2092,9 @@ impl Compiler {
                 optimize,
             )?
         } else {
-            crate::core::passes::run_core_passes_with_interner(
+            crate::core::passes::run_core_passes_making_copies(
                 &mut core,
-                &self.interner,
+                &mut self.interner,
                 optimize,
             )?;
             Vec::new()
@@ -2104,7 +2104,7 @@ impl Compiler {
 
     #[allow(clippy::result_large_err)]
     fn lower_aether_from_program(
-        &self,
+        &mut self,
         program_to_lower: &Program,
         optimize: bool,
         define_dictionaries: bool,

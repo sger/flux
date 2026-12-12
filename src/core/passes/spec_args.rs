@@ -1,0 +1,672 @@
+//! Proposal 0212 S1: copies of a recursive function for the lambda or
+//! top-level function a call gives it.
+//!
+//! A top-level function that passes a parameter on to itself unchanged, and
+//! otherwise only calls it, calls a closure at every step. For a call that
+//! gives that parameter a lambda or a top-level function, this pass makes a
+//! new top-level function, `<name>$s<n>`: a copy with the argument in place
+//! of the parameter, and the lambda's free variables as parameters at the
+//! end. The call then calls the copy. The simplification round that follows
+//! reduces each call of the argument in the copy.
+//!
+//! The copy is top-level, not a local function at the call site, because
+//! borrow inference covers top-level functions only: a local copy would take
+//! its list argument as owned (proposal 0212, "Why the copy is top-level").
+
+use std::collections::{HashMap, HashSet};
+
+use crate::core::{
+    CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePat, CoreProgram, CoreType, CoreVarRef,
+};
+use crate::shared::opt_bisect;
+use crate::syntax::interner::Interner;
+
+use super::helpers::expr_size;
+
+/// At most this many copies of one function, GHC's default for the same
+/// limit (`specConstrCount`).
+const MAX_COPIES: usize = 3;
+
+/// No copy is made of a function bigger than this.
+const MAX_FUNCTION_SIZE: usize = 400;
+
+/// No copy is made for a lambda bigger than this, since the copy holds it
+/// once for each call of the parameter.
+const MAX_LAMBDA_SIZE: usize = 200;
+
+/// Whether `name` is that of a copy this pass made, or of a function a
+/// backend split from one (`<name>$s1$cont$2`). `$` is in no Flux
+/// identifier, so no function the program defines has such a name.
+pub(crate) fn is_copy_name(name: &str) -> bool {
+    name.split('$').skip(1).any(|part| {
+        part.strip_prefix('s')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Makes the copies for `program`'s calls. Returns whether it made any.
+pub(super) fn specialise_arguments(
+    program: &mut CoreProgram,
+    interner: &mut Interner,
+    next_id: &mut u32,
+) -> bool {
+    let candidates: HashMap<CoreBinderId, Candidate> = program
+        .defs
+        .iter()
+        .filter_map(|def| candidate(def).map(|found| (def.binder.id, found)))
+        .collect();
+    if candidates.is_empty() {
+        return false;
+    }
+    let mut pass = Specialiser {
+        origins: program
+            .defs
+            .iter()
+            .filter(|def| candidates.contains_key(&def.binder.id))
+            .map(|def| (def.binder.id, def.clone()))
+            .collect(),
+        candidates,
+        globals: program.defs.iter().map(|def| def.binder.id).collect(),
+        functions: program
+            .defs
+            .iter()
+            .filter(|def| !def.is_dict_def)
+            .filter_map(|def| match &def.expr {
+                CoreExpr::Lam { params, .. } => Some((def.binder.id, params.len())),
+                _ => None,
+            })
+            .collect(),
+        copies: HashMap::new(),
+        shared: HashMap::new(),
+        new_defs: Vec::new(),
+        interner,
+        next_id,
+    };
+
+    // A copy's body can hold calls that themselves get copies, so the copies
+    // join the definitions still to visit.
+    let mut index = 0;
+    while index < program.defs.len() {
+        if !program.defs[index].is_dict_def {
+            let scope = binders_of(&program.defs[index]);
+            let def = &mut program.defs[index];
+            opt_bisect::set_def(|| opt_bisect::def_name(def.name, Some(pass.interner)));
+            pass.rewrite(&mut def.expr, &scope);
+        }
+        program.defs.append(&mut pass.new_defs);
+        index += 1;
+    }
+    !pass.copies.is_empty()
+}
+
+/// A function that can be copied, and the positions of the parameters it can
+/// be copied for.
+struct Candidate {
+    arity: usize,
+    /// Each position, with the number of arguments every call of that
+    /// parameter in the body passes.
+    slots: Vec<(usize, usize)>,
+}
+
+fn candidate(def: &CoreDef) -> Option<Candidate> {
+    if def.is_dict_def || def.is_anonymous {
+        return None;
+    }
+    let CoreExpr::Lam { params, body, .. } = &def.expr else {
+        return None;
+    };
+    if expr_size(&def.expr) > MAX_FUNCTION_SIZE {
+        return None;
+    }
+    let mut scan = Scan {
+        me: def.binder.id,
+        params: params.iter().map(|param| param.id).collect(),
+        passed_on: vec![true; params.len()],
+        call_arity: vec![None; params.len()],
+        self_calls: 0,
+        escapes: false,
+    };
+    scan.walk(body);
+    if scan.escapes || scan.self_calls == 0 {
+        return None;
+    }
+    let slots: Vec<(usize, usize)> = (0..params.len())
+        .filter(|&slot| scan.passed_on[slot])
+        .filter_map(|slot| match scan.call_arity[slot] {
+            Some(Some(arity)) => Some((slot, arity)),
+            _ => None,
+        })
+        .collect();
+    (!slots.is_empty()).then_some(Candidate { arity: params.len(), slots })
+}
+
+/// What a function's body does with itself and its parameters.
+struct Scan {
+    me: CoreBinderId,
+    params: Vec<CoreBinderId>,
+    /// Whether every call of the function to itself passes the parameter on
+    /// in its own position, and the body uses it nowhere else but as a
+    /// callee.
+    passed_on: Vec<bool>,
+    /// `None` until the parameter is called; then `Some` of the number of
+    /// arguments, or `Some(None)` once two calls disagree.
+    call_arity: Vec<Option<Option<usize>>>,
+    self_calls: usize,
+    /// The function is used other than by calling itself with all its
+    /// arguments.
+    escapes: bool,
+}
+
+impl Scan {
+    fn param(&self, expr: &CoreExpr) -> Option<usize> {
+        let CoreExpr::Var { var, .. } = expr else {
+            return None;
+        };
+        self.params.iter().position(|&param| var.binder == Some(param))
+    }
+
+    fn walk(&mut self, expr: &CoreExpr) {
+        match expr {
+            CoreExpr::App { func, args, .. } if is_var(func, self.me) => {
+                if args.len() != self.params.len() {
+                    self.escapes = true;
+                    return;
+                }
+                self.self_calls += 1;
+                for (slot, arg) in args.iter().enumerate() {
+                    if self.param(arg) != Some(slot) {
+                        self.passed_on[slot] = false;
+                        self.walk(arg);
+                    }
+                }
+            }
+            CoreExpr::App { func, args, .. } if self.param(func).is_some() => {
+                let slot = self.param(func).expect("checked by the guard");
+                self.call_arity[slot] = match self.call_arity[slot] {
+                    None => Some(Some(args.len())),
+                    Some(Some(arity)) if arity == args.len() => Some(Some(arity)),
+                    Some(_) => Some(None),
+                };
+                for arg in args {
+                    self.walk(arg);
+                }
+            }
+            CoreExpr::Var { var, .. } => {
+                if var.binder == Some(self.me) {
+                    self.escapes = true;
+                }
+                if let Some(slot) = self.param(expr) {
+                    self.passed_on[slot] = false;
+                }
+            }
+            _ => {
+                for child in children(expr) {
+                    self.walk(child);
+                }
+            }
+        }
+    }
+}
+
+struct Specialiser<'a> {
+    candidates: HashMap<CoreBinderId, Candidate>,
+    /// Each candidate as it was before this pass, which is what is copied.
+    origins: HashMap<CoreBinderId, CoreDef>,
+    globals: HashSet<CoreBinderId>,
+    /// The top-level functions, with their number of parameters.
+    functions: HashMap<CoreBinderId, usize>,
+    copies: HashMap<CoreBinderId, usize>,
+    /// The copy made for a candidate, a position and a top-level function,
+    /// which every call with the same function shares.
+    shared: HashMap<(CoreBinderId, usize, CoreBinderId), CoreBinder>,
+    new_defs: Vec<CoreDef>,
+    interner: &'a mut Interner,
+    next_id: &'a mut u32,
+}
+
+/// The argument a copy is made for.
+enum Known {
+    Lambda,
+    Function(CoreBinderId),
+}
+
+impl Specialiser<'_> {
+    /// Rewrites the calls in `expr`, innermost first: a lambda that holds a
+    /// call is copied with that call already rewritten.
+    fn rewrite(&mut self, expr: &mut CoreExpr, scope: &Scope) {
+        for child in children_mut(expr) {
+            self.rewrite(child, scope);
+        }
+        let CoreExpr::App { func, args, span } = expr else {
+            return;
+        };
+        let CoreExpr::Var { var, .. } = func.as_ref() else {
+            return;
+        };
+        let Some(origin) = var.binder else {
+            return;
+        };
+        let Some(candidate) = self.candidates.get(&origin) else {
+            return;
+        };
+        if args.len() != candidate.arity {
+            return;
+        }
+        let slots = candidate.slots.clone();
+        for (slot, call_arity) in slots {
+            if let Some(call) = self.specialise(origin, slot, call_arity, args, scope, *span) {
+                *expr = call;
+                return;
+            }
+        }
+    }
+
+    fn specialise(
+        &mut self,
+        origin: CoreBinderId,
+        slot: usize,
+        call_arity: usize,
+        args: &[CoreExpr],
+        scope: &Scope,
+        span: crate::diagnostics::position::Span,
+    ) -> Option<CoreExpr> {
+        let arg = &args[slot];
+        let known = match arg {
+            CoreExpr::Lam { params, .. }
+                if params.len() == call_arity
+                    && expr_size(arg) <= MAX_LAMBDA_SIZE
+                    && !contains_return(arg) =>
+            {
+                Known::Lambda
+            }
+            CoreExpr::Var { var: CoreVarRef { binder: Some(function), .. }, .. }
+                if self.functions.get(function) == Some(&call_arity) =>
+            {
+                Known::Function(*function)
+            }
+            _ => return None,
+        };
+        let kept_args = args.iter().enumerate().filter(|&(index, _)| index != slot);
+        let kept_args: Vec<CoreExpr> = kept_args.map(|(_, arg)| arg.clone()).collect();
+
+        if let Known::Function(function) = known
+            && let Some(copy) = self.shared.get(&(origin, slot, function))
+        {
+            return Some(call(copy, kept_args, &[], span));
+        }
+        let made = self.copies.get(&origin).copied().unwrap_or(0);
+        if made >= MAX_COPIES {
+            return None;
+        }
+        let free = match known {
+            Known::Lambda => free_locals(arg, &self.globals)
+                .into_iter()
+                .map(|id| scope.get(&id).cloned())
+                .collect::<Option<Vec<_>>>()?,
+            Known::Function(_) => Vec::new(),
+        };
+
+        let origin_def = &self.origins[&origin];
+        let name = format!("{}$s{}", self.interner.resolve(origin_def.name), made + 1);
+        if !opt_bisect::allow("spec_args", || format!("make {name}")) {
+            return None;
+        }
+        let name = self.interner.intern(&name);
+        let copy = CoreBinder::with_rep(fresh_id(self.next_id), name, origin_def.binder.rep);
+        let def = copy_of(origin_def, slot, arg, &free, copy, self.next_id);
+        self.new_defs.push(def);
+        self.globals.insert(copy.id);
+        self.copies.insert(origin, made + 1);
+        if let Known::Function(function) = known {
+            self.shared.insert((origin, slot, function), copy);
+        }
+        let free_binders: Vec<CoreBinder> = free.iter().map(|(binder, _)| *binder).collect();
+        Some(call(&copy, kept_args, &free_binders, span))
+    }
+}
+
+fn call(
+    callee: &CoreBinder,
+    mut args: Vec<CoreExpr>,
+    extra: &[CoreBinder],
+    span: crate::diagnostics::position::Span,
+) -> CoreExpr {
+    args.extend(extra.iter().map(|binder| CoreExpr::bound_var(binder, span)));
+    CoreExpr::App { func: Box::new(CoreExpr::bound_var(callee, span)), args, span }
+}
+
+/// `origin` with `arg` in place of its parameter at `slot`, and `free`'s
+/// variables as parameters at the end, named `copy`.
+fn copy_of(
+    origin: &CoreDef,
+    slot: usize,
+    arg: &CoreExpr,
+    free: &[(CoreBinder, Option<CoreType>)],
+    copy: CoreBinder,
+    next_id: &mut u32,
+) -> CoreDef {
+    let mut lam = origin.expr.clone();
+    let renames = fresh_names_for(&lam, next_id);
+    rename(&mut lam, &renames);
+    let CoreExpr::Lam { mut params, mut param_types, result_ty, body, span } = lam else {
+        unreachable!("a candidate is a lambda");
+    };
+    let arity = params.len();
+    let replaced = params.remove(slot);
+    if param_types.len() == arity {
+        param_types.remove(slot);
+    } else {
+        param_types = vec![None; params.len()];
+    }
+
+    let free_params: Vec<CoreBinder> = free
+        .iter()
+        .map(|(binder, _)| CoreBinder::with_rep(fresh_id(next_id), binder.name, binder.rep))
+        .collect();
+    let mut arg = arg.clone();
+    let to_params: HashMap<CoreBinderId, CoreBinderId> =
+        free.iter().zip(&free_params).map(|((outer, _), param)| (outer.id, param.id)).collect();
+    rename(&mut arg, &to_params);
+
+    let mut body = *body;
+    let mut subst = Substitution {
+        origin: origin.binder.id,
+        copy,
+        slot,
+        replaced: replaced.id,
+        arg: &arg,
+        free_params: &free_params,
+        next_id,
+    };
+    subst.apply(&mut body);
+
+    params.extend(free_params.iter().copied());
+    param_types.extend(free.iter().map(|(_, ty)| ty.clone()));
+    let binder_types = origin
+        .binder_types
+        .iter()
+        .filter_map(|(id, ty)| renames.get(id).map(|renamed| (*renamed, ty.clone())))
+        .collect();
+    CoreDef {
+        name: copy.name,
+        binder: copy,
+        expr: CoreExpr::Lam { params, param_types, result_ty, body: Box::new(body), span },
+        is_dict_def: false,
+        borrow_signature: None,
+        result_ty: origin.result_ty.clone(),
+        binder_types,
+        is_anonymous: false,
+        is_recursive: true,
+        fip: None,
+        span: origin.span,
+    }
+}
+
+struct Substitution<'a> {
+    origin: CoreBinderId,
+    copy: CoreBinder,
+    slot: usize,
+    replaced: CoreBinderId,
+    arg: &'a CoreExpr,
+    free_params: &'a [CoreBinder],
+    next_id: &'a mut u32,
+}
+
+impl Substitution<'_> {
+    fn apply(&mut self, expr: &mut CoreExpr) {
+        if let CoreExpr::App { func, args, span } = expr
+            && is_var(func, self.origin)
+        {
+            args.remove(self.slot);
+            args.extend(self.free_params.iter().map(|param| CoreExpr::bound_var(param, *span)));
+            **func = CoreExpr::bound_var(&self.copy, *span);
+            for arg in args {
+                self.apply(arg);
+            }
+            return;
+        }
+        if is_var(expr, self.replaced) {
+            // Each use gets its own binders: a binder is bound once per
+            // definition.
+            let mut arg = self.arg.clone();
+            let renames = fresh_names_for(&arg, self.next_id);
+            rename(&mut arg, &renames);
+            *expr = arg;
+            return;
+        }
+        for child in children_mut(expr) {
+            self.apply(child);
+        }
+    }
+}
+
+fn fresh_id(next_id: &mut u32) -> CoreBinderId {
+    let id = CoreBinderId(*next_id);
+    *next_id += 1;
+    id
+}
+
+fn is_var(expr: &CoreExpr, id: CoreBinderId) -> bool {
+    matches!(expr, CoreExpr::Var { var, .. } if var.binder == Some(id))
+}
+
+fn contains_return(expr: &CoreExpr) -> bool {
+    matches!(expr, CoreExpr::Return { .. }) || children(expr).into_iter().any(contains_return)
+}
+
+/// The variables `expr` uses that are bound neither in it nor at the top
+/// level, in the order they first appear.
+fn free_locals(expr: &CoreExpr, globals: &HashSet<CoreBinderId>) -> Vec<CoreBinderId> {
+    let mut bound = Vec::new();
+    bound_in(expr, &mut bound);
+    let bound: HashSet<CoreBinderId> = bound.into_iter().collect();
+    let mut free = Vec::new();
+    uses_in(expr, &mut |id| {
+        if !bound.contains(&id) && !globals.contains(&id) && !free.contains(&id) {
+            free.push(id);
+        }
+    });
+    free
+}
+
+fn uses_in(expr: &CoreExpr, found: &mut impl FnMut(CoreBinderId)) {
+    if let CoreExpr::Var { var: CoreVarRef { binder: Some(id), .. }, .. } = expr {
+        found(*id);
+    }
+    for child in children(expr) {
+        uses_in(child, found);
+    }
+}
+
+/// Every binder `expr` binds, with its type where Core knows it.
+type Scope = HashMap<CoreBinderId, (CoreBinder, Option<CoreType>)>;
+
+fn binders_of(def: &CoreDef) -> Scope {
+    let mut scope = Scope::new();
+    collect_binders(&def.expr, &def.binder_types, &mut scope);
+    scope
+}
+
+fn collect_binders(expr: &CoreExpr, types: &HashMap<CoreBinderId, CoreType>, scope: &mut Scope) {
+    let typed = |binder: &CoreBinder| (*binder, types.get(&binder.id).cloned());
+    match expr {
+        CoreExpr::Lam { params, param_types, .. } => {
+            let aligned = param_types.len() == params.len();
+            for (index, param) in params.iter().enumerate() {
+                let ty = if aligned { param_types[index].clone() } else { None };
+                scope.insert(param.id, (*param, ty.or_else(|| typed(param).1)));
+            }
+        }
+        CoreExpr::Let { var, .. } | CoreExpr::LetRec { var, .. } => {
+            scope.insert(var.id, typed(var));
+        }
+        CoreExpr::LetRecGroup { bindings, .. } => {
+            for (var, _) in bindings {
+                scope.insert(var.id, typed(var));
+            }
+        }
+        CoreExpr::Case { alts, .. } => {
+            for alt in alts {
+                let mut bound = Vec::new();
+                pattern_binders(&alt.pat, &mut bound);
+                for binder in bound {
+                    scope.insert(binder.id, typed(&binder));
+                }
+            }
+        }
+        CoreExpr::Handle { handlers, .. } => {
+            for handler in handlers {
+                for (index, param) in handler.params.iter().enumerate() {
+                    let ty = handler.param_types.get(index).cloned().flatten();
+                    scope.insert(param.id, (*param, ty));
+                }
+                scope.insert(handler.resume.id, (handler.resume, handler.resume_ty.clone()));
+                if let Some(state) = handler.state {
+                    scope.insert(state.id, (state, handler.state_ty.clone()));
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in children(expr) {
+        collect_binders(child, types, scope);
+    }
+}
+
+fn pattern_binders(pat: &CorePat, out: &mut Vec<CoreBinder>) {
+    match pat {
+        CorePat::Var(binder) => out.push(*binder),
+        CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
+            for field in fields {
+                pattern_binders(field, out);
+            }
+        }
+        CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
+    }
+}
+
+fn bound_in(expr: &CoreExpr, out: &mut Vec<CoreBinderId>) {
+    let mut scope = Scope::new();
+    collect_binders(expr, &HashMap::new(), &mut scope);
+    out.extend(scope.into_keys());
+}
+
+/// A fresh id for every binder `expr` binds.
+fn fresh_names_for(expr: &CoreExpr, next_id: &mut u32) -> HashMap<CoreBinderId, CoreBinderId> {
+    let mut bound = Vec::new();
+    bound_in(expr, &mut bound);
+    bound.sort_by_key(|id| id.0);
+    bound.into_iter().map(|id| (id, fresh_id(next_id))).collect()
+}
+
+/// Renames the binders and variables of `expr` that `renames` names.
+fn rename(expr: &mut CoreExpr, renames: &HashMap<CoreBinderId, CoreBinderId>) {
+    let renamed = |binder: &mut CoreBinder| {
+        if let Some(id) = renames.get(&binder.id) {
+            binder.id = *id;
+        }
+    };
+    match expr {
+        CoreExpr::Var { var, .. } => {
+            if let Some(id) = var.binder.and_then(|id| renames.get(&id)) {
+                var.binder = Some(*id);
+            }
+        }
+        CoreExpr::Lam { params, .. } => params.iter_mut().for_each(renamed),
+        CoreExpr::Let { var, .. } | CoreExpr::LetRec { var, .. } => renamed(var),
+        CoreExpr::LetRecGroup { bindings, .. } => {
+            bindings.iter_mut().for_each(|(var, _)| renamed(var));
+        }
+        CoreExpr::Case { alts, .. } => {
+            for alt in alts {
+                rename_pattern(&mut alt.pat, renames);
+            }
+        }
+        CoreExpr::Handle { handlers, .. } => {
+            for handler in handlers {
+                handler.params.iter_mut().for_each(renamed);
+                renamed(&mut handler.resume);
+                if let Some(state) = &mut handler.state {
+                    renamed(state);
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in children_mut(expr) {
+        rename(child, renames);
+    }
+}
+
+fn rename_pattern(pat: &mut CorePat, renames: &HashMap<CoreBinderId, CoreBinderId>) {
+    match pat {
+        CorePat::Var(binder) => {
+            if let Some(id) = renames.get(&binder.id) {
+                binder.id = *id;
+            }
+        }
+        CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
+            for field in fields {
+                rename_pattern(field, renames);
+            }
+        }
+        CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
+    }
+}
+
+fn children(expr: &CoreExpr) -> Vec<&CoreExpr> {
+    match expr {
+        CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
+        CoreExpr::Lam { body, .. } => vec![body],
+        CoreExpr::App { func, args, .. } => std::iter::once(&**func).chain(args).collect(),
+        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => vec![rhs, body],
+        CoreExpr::LetRecGroup { bindings, body, .. } => {
+            bindings.iter().map(|(_, rhs)| &**rhs).chain(std::iter::once(&**body)).collect()
+        }
+        CoreExpr::Case { scrutinee, alts, .. } => std::iter::once(&**scrutinee)
+            .chain(alts.iter().flat_map(|alt| alt.guard.iter().chain(std::iter::once(&alt.rhs))))
+            .collect(),
+        CoreExpr::Con { fields: args, .. }
+        | CoreExpr::PrimOp { args, .. }
+        | CoreExpr::Perform { args, .. } => args.iter().collect(),
+        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+            vec![object]
+        }
+        CoreExpr::Return { value, .. } => vec![value],
+        CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(&**body)
+            .chain(parameter.as_deref())
+            .chain(handlers.iter().map(|handler| &handler.body))
+            .collect(),
+    }
+}
+
+fn children_mut(expr: &mut CoreExpr) -> Vec<&mut CoreExpr> {
+    match expr {
+        CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
+        CoreExpr::Lam { body, .. } => vec![body],
+        CoreExpr::App { func, args, .. } => std::iter::once(&mut **func).chain(args).collect(),
+        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => vec![rhs, body],
+        CoreExpr::LetRecGroup { bindings, body, .. } => bindings
+            .iter_mut()
+            .map(|(_, rhs)| &mut **rhs)
+            .chain(std::iter::once(&mut **body))
+            .collect(),
+        CoreExpr::Case { scrutinee, alts, .. } => std::iter::once(&mut **scrutinee)
+            .chain(
+                alts.iter_mut()
+                    .flat_map(|alt| alt.guard.iter_mut().chain(std::iter::once(&mut alt.rhs))),
+            )
+            .collect(),
+        CoreExpr::Con { fields: args, .. }
+        | CoreExpr::PrimOp { args, .. }
+        | CoreExpr::Perform { args, .. } => args.iter_mut().collect(),
+        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+            vec![object]
+        }
+        CoreExpr::Return { value, .. } => vec![value],
+        CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(&mut **body)
+            .chain(parameter.as_deref_mut())
+            .chain(handlers.iter_mut().map(|handler| &mut handler.body))
+            .collect(),
+    }
+}
