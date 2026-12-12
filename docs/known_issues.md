@@ -68,6 +68,27 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it
+
+**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`); the cause isn't traced · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c · **From:** a full parity run for proposal 0212 S1
+
+`tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
+alive while it builds and frees trees of about 0.5 MB many times. Built with
+`--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
+an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
+takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
+the change came before them.
+
+Parity gives a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
+so `llvm_heap` passes or times out on this fixture from one run to the next.
+It passed in a run on 2026-12-11 and timed out twice on 2026-12-12. The
+fixture skips `llvm_heap` until this is fixed.
+
+The debug heap records each block it hands out, so it is expected to be
+slower, but not by more than a thousand times. A cost that grows with the
+number of live blocks at each allocation or free would fit, since the large
+tree keeps many blocks live. That isn't checked.
+
 ### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
 
 **Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (8fbe2ad2), and as far back as 08643f5d · **From:** writing the `rbtree_poly` benchmark
