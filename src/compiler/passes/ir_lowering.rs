@@ -1,4 +1,10 @@
-use crate::cfg::{IrPassContext, IrProgram, lower_program_to_ir_typed, run_ir_pass_pipeline};
+use crate::cfg::{
+    IrPassContext, IrProgram, lower_core_to_ir, lower_program_to_core_typed, run_ir_pass_pipeline,
+};
+use crate::core::CoreProgram;
+use crate::core::passes::{
+    run_core_passes_making_copies, run_core_passes_with_interner_and_warnings,
+};
 use crate::diagnostics::Diagnostic;
 use crate::syntax::program::Program;
 
@@ -18,18 +24,23 @@ impl Compiler {
         let class_env_ref =
             if self.class_env.classes.is_empty() { None } else { Some(&self.class_env) };
         let mut pre_pass_core = None;
-        let capture = self.debug_level().is_enabled().then_some(&mut pre_pass_core);
-        let (mut ir_program, fbip_warnings) = match lower_program_to_ir_typed(
+        let debug = self.debug_level().is_enabled();
+        let capture = debug.then_some(&mut pre_pass_core);
+        let core = lower_program_to_core_typed(
             &program,
             &self.hm_expr_types,
             Some(&self.interner),
-            self.type_optimize,
             Some(&self.type_env),
             class_env_ref,
             Some(&self.evidence_map),
             Some(self.module_member_schemes()),
             capture,
-        ) {
+        );
+        let lowered = match core {
+            Ok(core) => self.lower_core_after_passes(core, debug),
+            Err(diag) => Err(diag),
+        };
+        let (mut ir_program, fbip_warnings) = match lowered {
             Ok(program) => program,
             // Codegen compiles every function on the AST path without IR,
             // which reports the unit's own errors. Finalization reports this
@@ -78,5 +89,26 @@ impl Compiler {
         }
 
         Ok(ir_program)
+    }
+
+    /// Core's passes, then Aether and the CFG. Without `-g`, the passes copy
+    /// a function for a known argument (proposal 0212). A debug build keeps
+    /// the functions the program wrote, and the VM sets no `keep` to say so.
+    #[allow(clippy::result_large_err)]
+    fn lower_core_after_passes(
+        &mut self,
+        mut core: CoreProgram,
+        debug: bool,
+    ) -> Result<(IrProgram, Vec<Diagnostic>), Diagnostic> {
+        let warnings = if debug {
+            run_core_passes_with_interner_and_warnings(
+                &mut core,
+                &self.interner,
+                self.type_optimize,
+            )?
+        } else {
+            run_core_passes_making_copies(&mut core, &mut self.interner, self.type_optimize)?
+        };
+        lower_core_to_ir(&core, &self.hm_expr_types, Some(&self.interner), warnings)
     }
 }

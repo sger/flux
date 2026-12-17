@@ -1,0 +1,41 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark pyth at small sizes: three nested folds whose steps are
+//      closures over the outer folds' values (KI-284 crashed the compiler here).
+// parity-expected-stdout-begin
+// 1
+// 17
+// parity-expected-stdout-end
+
+fn fold_int(lo, hi, acc, f) {
+    if lo > hi { acc } else { fold_int(lo + 1, hi, f(lo, acc), f) }
+}
+
+fn fold_while(lo, hi, acc, f) {
+    if lo > hi { acc } else {
+        match f(lo, acc) {
+            Some(next) -> fold_while(lo + 1, hi, next, f),
+            None -> acc,
+        }
+    }
+}
+
+fn pyth(n: Int) -> Int {
+    fold_int(1, n / 3, 0, \(x, xcount) -> {
+        let xx = x * x
+        fold_int(x + 1, n / 2, xcount, \(y, ycount) -> {
+            let yy = y * y
+            fold_while(y + 1, n / 2, ycount, \(z, zcount) -> {
+                let zz = z * z
+                if xx + yy == zz { Some(zcount + 1) }
+                else if xx + yy >= zz && x + y + z <= n { Some(zcount) }
+                else { None }
+            })
+        })
+    })
+}
+
+fn main() with IO {
+    print(pyth(12))
+    print(pyth(100))
+}

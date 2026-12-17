@@ -1,0 +1,75 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: proposal 0212 S1. With -O, a recursive function that passes a lambda
+//      on to itself is copied for that lambda, and the values the lambda
+//      captures become the copy's parameters. Here the copied function
+//      performs an effect between calls to the lambda, under a handler that
+//      resumes once and one that resumes twice, so a continuation holds the
+//      copy's frames; and a lambda handles an effect of its own.
+// parity-expected-stdout-begin
+// "at 12"
+// "at 22"
+// "at 32"
+// 69
+// 2783
+// 1452
+// 2
+// parity-expected-stdout-end
+
+effect Log {
+    log : Int -> Int
+}
+
+effect Flip {
+    flip : () -> Bool
+}
+
+fn then(first, second) { second }
+
+fn log_each(xs, f) with Log {
+    match xs {
+        [x | xx] -> perform Log.log(f(x)) + log_each(xx, f),
+        _ -> 0,
+    }
+}
+
+fn flip_count(xs, keep, acc) with Flip {
+    match xs {
+        [x | xx] -> flip_count(xx, keep, if perform Flip.flip() {
+            if keep(x) { acc + 1 } else { acc }
+        } else {
+            if keep(x + 1) { acc + 1 } else { acc }
+        }),
+        _ -> acc,
+    }
+}
+
+fn count_where(xs, keep, acc) {
+    match xs {
+        [x | xx] -> count_where(xx, keep, if keep(x) { acc + 1 } else { acc }),
+        _ -> acc,
+    }
+}
+
+fn logged(xs, scale, label) {
+    log_each(xs, \(x) -> x * scale + len(label)) handle Log {
+        log(resume, n) -> then(print(label + " " + to_string(n)), resume(n + 1))
+    }
+}
+
+fn all_counts(xs, limit) {
+    flip_count(xs, \(x) -> x > limit, 0) handle Flip {
+        flip(resume) -> resume(true) * 10 + resume(false)
+    }
+}
+
+fn inner_handled(xs, limit) {
+    count_where(xs, \(x) -> (perform Flip.flip() handle Flip { flip(resume) -> resume(x < limit) }), 0)
+}
+
+fn main() with IO {
+    print(logged([1, 2, 3], 10, "at"))
+    print(all_counts([1, 2, 3], 1))
+    print(all_counts([1, 2, 3], 2))
+    print(inner_handled([1, 2, 3, 4], 3))
+}

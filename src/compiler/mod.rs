@@ -78,6 +78,7 @@ pub mod module_linker;
 mod own_code;
 mod passes;
 pub(crate) mod pipeline;
+mod spec_copies;
 mod statement;
 pub mod suggestions;
 pub mod symbol_scope;
@@ -1302,6 +1303,12 @@ pub struct Compiler {
     /// When true, run two-phase inference with type-informed optimization
     /// between Phase 1 and Phase 2 (proposal 0077).
     type_optimize: bool,
+    /// The copies Core made of this unit's functions, and where each is
+    /// compiled (proposal 0212).
+    planned_copies: Vec<spec_copies::PlannedCopy>,
+    /// The copies the CFG compiler couldn't compile. Their callers fall back
+    /// to the AST compiler, which calls the function they were copied from.
+    uncompiled_copies: HashSet<Symbol>,
     /// When true, emit OpEnterCC at function entry for profiling.
     profiling: bool,
     /// Cost centre metadata accumulated during compilation.
@@ -1410,6 +1417,8 @@ enum LoweringPreparationMode {
 
 #[cfg(test)]
 mod compiler_test;
+#[cfg(test)]
+mod spec_copies_tests;
 
 impl Compiler {
     /// The solver's evidence for every predicate a call site raised.
@@ -1876,6 +1885,8 @@ impl Compiler {
             pipe_sites: debug_sites::PipeSites::default(),
             strict_require_main: true,
             type_optimize: false,
+            planned_copies: Vec::new(),
+            uncompiled_copies: HashSet::new(),
             profiling: false,
             cost_centre_infos: Vec::new(),
             class_env: crate::types::class_env::ClassEnv::new(),
@@ -2012,7 +2023,7 @@ impl Compiler {
 
     #[allow(clippy::result_large_err)]
     fn lower_core_from_program(
-        &self,
+        &mut self,
         program_to_lower: &Program,
         optimize: bool,
         define_dictionaries: bool,
@@ -2043,7 +2054,7 @@ impl Compiler {
 
     #[allow(clippy::result_large_err)]
     fn lower_core_from_program_capturing(
-        &self,
+        &mut self,
         program_to_lower: &Program,
         optimize: bool,
         define_dictionaries: bool,
@@ -2092,9 +2103,9 @@ impl Compiler {
                 optimize,
             )?
         } else {
-            crate::core::passes::run_core_passes_with_interner(
+            crate::core::passes::run_core_passes_making_copies(
                 &mut core,
-                &self.interner,
+                &mut self.interner,
                 optimize,
             )?;
             Vec::new()
@@ -2104,7 +2115,7 @@ impl Compiler {
 
     #[allow(clippy::result_large_err)]
     fn lower_aether_from_program(
-        &self,
+        &mut self,
         program_to_lower: &Program,
         optimize: bool,
         define_dictionaries: bool,
