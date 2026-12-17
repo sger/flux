@@ -189,6 +189,22 @@ name = "sfib_rust"
 path = "benchmarks/rust/sfib.rs"
 
 [[bin]]
+name = "rbtree_poly_rust"
+path = "benchmarks/rust/rbtree_poly.rs"
+
+[[bin]]
+name = "lookup_rust"
+path = "benchmarks/rust/lookup.rs"
+
+[[bin]]
+name = "pyth_rust"
+path = "benchmarks/rust/pyth.rs"
+
+[[bin]]
+name = "hamming_rust"
+path = "benchmarks/rust/hamming.rs"
+
+[[bin]]
 name = "tak_rust"
 path = "benchmarks/rust/tak.rs"
 

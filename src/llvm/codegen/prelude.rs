@@ -140,7 +140,7 @@ fn emit_untag_int(module: &mut LlvmModule) {
     });
 }
 
-fn emit_is_ptr(module: &mut LlvmModule) {
+pub(super) fn emit_is_ptr(module: &mut LlvmModule) {
     let name = "flux_is_ptr";
     if has_function(module, name) {
         return;

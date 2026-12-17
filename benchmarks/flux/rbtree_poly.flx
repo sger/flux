@@ -1,0 +1,93 @@
+// Red-black tree insertion from Koka's test/bench (rbtree-poly), with the key
+// type polymorphic as well as the value's, which Koka's isn't: each key
+// comparison goes through the Ord class. n keys go in, in ascending order, and
+// a fold with a closure counts the values that are true.
+import Flow.Env as Env
+import Flow.Array as Array
+
+type Color = Red | Black
+type Tree<k, v> = Leaf | Node(Color, Tree<k, v>, k, v, Tree<k, v>)
+
+fn is_red(t) {
+    match t {
+        Node(Red, _, _, _, _) -> true,
+        _ -> false,
+    }
+}
+
+fn balance_left(l, k, v, r) {
+    match l {
+        Node(_, Node(Red, lx, kx, vx, rx), ky, vy, ry) ->
+            Node(Red, Node(Black, lx, kx, vx, rx), ky, vy, Node(Black, ry, k, v, r)),
+        Node(_, ly, ky, vy, Node(Red, lx, kx, vx, rx)) ->
+            Node(Red, Node(Black, ly, ky, vy, lx), kx, vx, Node(Black, rx, k, v, r)),
+        Node(_, lx, kx, vx, rx) -> Node(Black, Node(Red, lx, kx, vx, rx), k, v, r),
+        Leaf -> Leaf,
+    }
+}
+
+fn balance_right(l, k, v, r) {
+    match r {
+        Node(_, Node(Red, lx, kx, vx, rx), ky, vy, ry) ->
+            Node(Red, Node(Black, l, k, v, lx), kx, vx, Node(Black, rx, ky, vy, ry)),
+        Node(_, lx, kx, vx, Node(Red, ly, ky, vy, ry)) ->
+            Node(Red, Node(Black, l, k, v, lx), kx, vx, Node(Black, ly, ky, vy, ry)),
+        Node(_, lx, kx, vx, rx) -> Node(Black, l, k, v, Node(Red, lx, kx, vx, rx)),
+        Leaf -> Leaf,
+    }
+}
+
+fn ins<k: Ord, v>(t: Tree<k, v>, key: k, value: v) -> Tree<k, v> {
+    match t {
+        Node(Red, l, kx, vx, r) ->
+            if key < kx { Node(Red, ins(l, key, value), kx, vx, r) }
+            else if kx < key { Node(Red, l, kx, vx, ins(r, key, value)) }
+            else { Node(Red, l, key, value, r) },
+        Node(Black, l, kx, vx, r) ->
+            if key < kx {
+                if is_red(l) { balance_left(ins(l, key, value), kx, vx, r) }
+                else { Node(Black, ins(l, key, value), kx, vx, r) }
+            } else if kx < key {
+                if is_red(r) { balance_right(l, kx, vx, ins(r, key, value)) }
+                else { Node(Black, l, kx, vx, ins(r, key, value)) }
+            } else { Node(Black, l, key, value, r) },
+        Leaf -> Node(Red, Leaf, key, value, Leaf),
+    }
+}
+
+fn set_black(t) {
+    match t {
+        Node(_, l, k, v, r) -> Node(Black, l, k, v, r),
+        Leaf -> Leaf,
+    }
+}
+
+fn insert<k: Ord, v>(t: Tree<k, v>, key: k, value: v) -> Tree<k, v> {
+    if is_red(t) { set_black(ins(t, key, value)) } else { ins(t, key, value) }
+}
+
+fn fold(t, acc, f) {
+    match t {
+        Node(_, l, k, v, r) -> fold(r, f(k, v, fold(l, acc, f)), f),
+        Leaf -> acc,
+    }
+}
+
+fn make_tree(i: Int, n: Int, t: Tree<Int, Bool>) -> Tree<Int, Bool> {
+    if i == n { t } else { make_tree(i + 1, n, insert(t, i, i % 10 == 0)) }
+}
+
+fn count(t: Tree<Int, Bool>) -> Int {
+    fold(t, 0, \(_, v, r) -> if v { r + 1 } else { r })
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(count(make_tree(0, size(4200000), Leaf)))
+}

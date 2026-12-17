@@ -1,0 +1,40 @@
+// Koka's lookup-borrow and lookup-owned, which differ only in an annotation:
+// here the compiler decides whether lookup borrows the list. A list of 1000000
+// numbers is searched to its end n times, with a closure for the test. The
+// closure reads the round, or a compiler could search once and keep the answer.
+import Flow.Env as Env
+import Flow.Array as Array
+
+// The list of f(1) to f(n), in front of acc.
+// @KI-268: f keeps the element type generic. Were acc a List<Int>, the VM
+// would check every element at each call.
+fn build(n, f, acc) {
+    if n == 0 { acc } else { build(n - 1, f, [f(n) | acc]) }
+}
+
+fn lookup(xs, pred) {
+    match xs {
+        [x | xx] -> if pred(x) { Some(x) } else { lookup(xx, pred) },
+        _ -> None,
+    }
+}
+
+fn run(i, xs, found) {
+    if i == 0 { found } else {
+        match lookup(xs, \(x) -> x + i == 0) {
+            Some(_) -> run(i - 1, xs, found + 1),
+            None -> run(i - 1, xs, found),
+        }
+    }
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(run(size(1000), build(1000000, \(x: Int) -> x, []), 0))
+}

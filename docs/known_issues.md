@@ -68,6 +68,94 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-288 — On the VM, a panic inside a lambda is reported at `<unknown>:0:1`
+
+**Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-12 (47260019), with and without `-O` · **From:** proposal 0212 on the VM
+
+```flux
+fn apply(f, x) { f(x) }
+
+fn main() with IO {
+    print(apply(\(x) -> if x > 1 { panic("too big") } else { x }, 2))
+}
+```
+
+The VM prints `error[E1009]: panic: too big` at `<unknown>:0:1`, and its
+stack trace starts `at Flow.Primops.panic`. Natively the error is placed at
+the `panic` call, 4:36. The same `panic` in a named function is placed at its
+call on the VM too.
+
+A function with a lambda is compiled by the AST compiler
+([KI-279](#ki-279)), which calls `panic` through the `Flow.Primops.panic`
+function. The error is raised in that function's frame, which has no place.
+The CFG compiler emits the primop where the call is, with its span.
+
+With `-O`, a copy (proposal 0212) can move a lambda's body into a function
+the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
+not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
+fixed.
+
+### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it
+
+**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`); the cause isn't traced · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c · **From:** a full parity run for proposal 0212 S1
+
+`tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
+alive while it builds and frees trees of about 0.5 MB many times. Built with
+`--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
+an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
+takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
+the change came before them.
+
+Parity gives a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
+so `llvm_heap` passes or times out on this fixture from one run to the next.
+It passed in a run on 2026-12-11 and timed out twice on 2026-12-12. The
+fixture skips `llvm_heap` until this is fixed.
+
+The debug heap records each block it hands out, so it is expected to be
+slower, but not by more than a thousand times. A cost that grows with the
+number of live blocks at each allocation or free would fit, since the large
+tree keeps many blocks live. That isn't checked.
+
+### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
+
+**Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (8fbe2ad2), and as far back as 08643f5d · **From:** writing the `rbtree_poly` benchmark
+
+```flux
+fn pick<k: Ord>(a: k, b: k, c: Int) -> Int { if a < b { c } else { 0 } }
+fn main() with IO { print(pick(1, 2, 3)) }
+```
+
+This should print `3`. On the VM and natively, with and without `-O`, the
+compiler stops with E056: "The `pick` function takes 2 arguments, but 4 were
+provided." `==` with an `Eq` bound fails the same way, and so does a body that
+calls another bounded function that compares.
+
+A call from a function other than `main` compiles without `-O` and can fail with
+it. A body with no comparison works, and so does a function with a `Show` bound,
+one that takes only the two compared values, or one with no annotations.
+
+**Workaround:** call the method by name, `lt(a, b)` for `a < b`. The program
+above then prints `3` on all four ways.
+
+The operator needn't be in the function that is refused (checked 2026-12-12,
+bdfc1fd5, on the VM). With `ins<k: Ord>(t: Tree<k>, key: k)` comparing with
+`key < kx`, a call `count_equal([1, 2, 1, 3, 1], 1, 0)` to
+`count_equal<a: Ord>(xs: List<a>, wanted: a, acc: Int)` is refused with E056,
+"takes 2 arguments, but 4 were provided", though `count_equal` compares with
+`eq(x, wanted)` and nothing calls `ins`. Without `ins`, it prints `3`. Writing
+`lt(key, kx)` in `ins` avoids it too, so the workaround has to be applied to
+every bounded function in the file. `tests/parity/class_copied_for_a_known_dictionary.flx`
+does so.
+
+The likely cause is the name the rewrite creates. `desugar.rs` turns `a < b`
+into a call of `lt` and gives the new name the id `ExprId::UNSET`. Inference
+records types by id, so the check can read the two-parameter type of `lt` for
+another callee with no id of its own. The workaround fits this, since a name
+written in the source has its own id. Which callee reads that record hasn't been
+traced.
+
+`tests/parity/bench_rbtree_poly.flx` covers only `Int` keys because of this.
+
 ### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
 
 **Severity:** Low (native speed; the output is right) · **Area:** how native objects are compiled and linked (`src/llvm/pipeline.rs`), and the runtime's hot paths (`runtime/c/rc.c`, `effects.c`) · **Verified:** 2026-12-10, at 46de5182 with `-O` on an Apple M5 Pro (macOS arm64 only), by disassembly and timing · **From:** Perf Gaps task T18
@@ -248,6 +336,11 @@ the VM. The reasons differ:
 Over the fixtures of `tests/parity` that is 46% of the functions, prelude
 included. It is also why the effects benchmarks gained less from KI-250 than
 the others: countdown and counter run 3 to 4% faster.
+
+The same holds for a copy that proposal 0212 makes with `-O`. A copy has no
+source to fall back on, so one with a handler, or whose lambda reads a
+module, isn't compiled. Its callers then fall back to the AST compiler and
+call the function it was copied from (`src/compiler/spec_copies.rs`).
 
 ### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn
 
@@ -642,44 +735,6 @@ code doesn't reach this path: its calls of a closure value go through
 calls through `flux_call_closure_c` can. No program is known to reach it.
 The fix is a test of the first call's result, which gives back the sentinel
 as it is.
-
-### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call
-
-**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
-
-`flux_call_closure` takes a closure, an argument array and a count. When
-the count is the closure's remaining arity, the common case, all it does is
-branch to the closure's entry. Its other paths, a partial application that
-builds a new closure and an over-application that calls twice, keep values
-in callee-saved registers across calls, and the prologue that saves them
-comes before the test, so the exact path runs it too:
-
-```
-stp x28, x27, [sp, #-0x60]!   ; six pairs saved
-...
-add x29, sp, #0x50
-sub sp, sp, #0x10
-ldr x3, [x0]                  ; the entry
-ldrsw x21, [x0, #0x8]         ; the remaining arity
-cmp w21, w2
-b.ne <not exact>
-sub sp, x29, #0x50
-ldp x29, x30, [sp, #0x50]     ; six pairs restored
-...
-br x3
-```
-
-That is 22 instructions where about 6 do the work. It takes 6.6% of
-generator's samples and 7.2% of resume_nontail's. KI-247's fix took it off
-the in-place perform by calling the clause's entry from the runtime; every
-other call still pays it: compiled code's calls of a closure value, and the
-runtime's calls through `flux_call_closure_c` (resume, compose and prompt
-trampolines).
-
-The fix to try: move the under- and over-application paths into a separate
-`noinline` function, so the exact path needs no saved registers, as KI-253's
-fix did for `flux_drop`. It changes emitted IR, and
-`tests/snapshots/llvm/adt_list_tuple_module.snap` holds the function.
 
 ### KI-260 — A clause whose last act, on some branch, performs another effect is classed `LastAct`, so every perform to it yields to the prompt
 
@@ -1510,6 +1565,15 @@ Calling the result straight away, `curried(1)(2)`, is KI-183 natively.
 A default run prints `3`, even the first one, which writes the cache. Koka's
 `mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
 annotates the parameter (`benchmarks/flux/mstate.flx`).
+
+2026-12-10 (bba60509): a lambda passed as an argument stops the same way, again
+only on the VM with `--no-cache`. `rep` here declares no types at all:
+
+```flux
+fn rep(i, n, f) { if i > n { 0 } else { f(i) + rep(i + 1, n, f) } }
+fn p(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> x + y))) }
+fn main() with IO { print(p(4)) }
+```
 
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
@@ -4527,6 +4591,127 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call — FIXED 2026-12-11
+
+**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
+
+`flux_call_closure` takes a closure, an argument array and a count. When
+the count is the closure's remaining arity, the common case, all it does is
+branch to the closure's entry. Its other paths, a partial application that
+builds a new closure and an over-application that calls twice, keep values
+in callee-saved registers across calls, and the prologue that saves them
+comes before the test, so the exact path runs it too:
+
+```
+stp x28, x27, [sp, #-0x60]!   ; six pairs saved
+...
+add x29, sp, #0x50
+sub sp, sp, #0x10
+ldr x3, [x0]                  ; the entry
+ldrsw x21, [x0, #0x8]         ; the remaining arity
+cmp w21, w2
+b.ne <not exact>
+sub sp, x29, #0x50
+ldp x29, x30, [sp, #0x50]     ; six pairs restored
+...
+br x3
+```
+
+That is 22 instructions where about 6 do the work. It takes 6.6% of
+generator's samples and 7.2% of resume_nontail's. KI-247's fix took it off
+the in-place perform by calling the clause's entry from the runtime; every
+other call still pays it: compiled code's calls of a closure value, and the
+runtime's calls through `flux_call_closure_c` (resume, compose and prompt
+trampolines).
+
+Compiled code paid more than that: its calls went to the C function
+`flux_call_closure_exact`, which checked the closure and then called the
+trampoline. The two took about 58% of the samples of the `lookup` benchmark,
+which calls a closure for every element of a list.
+
+**Fixed** in `src/llvm/codegen/closure.rs` and `src/lir/emit_llvm.rs`:
+
+- Compiled code makes the runtime's three checks in place
+  (`flux_call_closure_inline`): the value is a pointer, to a closure, that takes
+  this many arguments. It then calls the closure's entry. Anything else still
+  goes to `flux_call_closure_exact`, so the errors are the same.
+- The trampoline's other paths are in a function of their own,
+  `flux_call_closure_inexact`, so an exact call through the runtime saves no
+  registers for them.
+
+Natively with `-O`, `lookup` takes 0.35 s, from 0.57 s (0.583× the
+instructions), `pyth` 0.51 s, from 0.80 s (0.753×), and `rbtree_poly` 0.38 s,
+from 0.43 s (0.829×). The handler benchmarks that resume or install most retire
+0.90 to 0.95×, and no benchmark retires more. Tests: `*_ki262` in
+`closure.rs` and `tests/native_llvm/llvm_closures.rs`.
+
+### KI-285 — An argument with an effect runs once per read of the parameter, or never, when the call is reduced — FIXED 2026-12-11
+
+**Severity:** High (silent: an effect repeated, dropped or out of order, with no error) · **Area:** beta reduction in Core (`src/core/passes/beta.rs`) · **Verified:** 2026-12-11 (9e42bbf2) · **From:** the `pyth` benchmark, whose `size(4000)` ran at every step
+
+```flux
+fn noisy(x: Int) -> Int with Console {
+    print("ran")
+    x
+}
+
+fn twice() -> Int with IO { (\(x: Int) -> x + x)(noisy(2)) }
+fn main() with IO { print(twice()) }
+```
+
+This should print `"ran"` once, then `4`. It printed `"ran"` twice, on the VM and
+natively, with and without `-O`. A parameter nothing reads dropped the effect,
+and two parameters read in the other order swapped theirs.
+
+`beta_reduce` put each argument's expression in place of its parameter, whatever
+the argument did. A lambda called directly in the source was enough to reach it.
+With `-O`, `try_inline_call` (`src/ast/type_informed_fold.rs`) also makes such a
+call out of a call to a small pure function, so ordinary calls were affected too.
+A call in `main` looked right on the VM without `-O`, because `main` goes through
+the VM's AST compiler.
+
+[KI-168](#ki-168) was the same mistake in another pass.
+
+**Fixed** in `src/core/passes/beta.rs`: an argument that may have an effect is
+bound by a `let` around the body, in the order of the call, and a pure one is
+still substituted. Regression fixture:
+`tests/parity/beta_argument_with_an_effect_runs_once_ki285.flx`. Unit tests in
+`src/core/passes/tests.rs`: `beta_binds_an_argument_that_may_have_an_effect_ki285`
+and `beta_substitutes_a_pure_argument`.
+
+### KI-284 — The compiler crashes when an operation takes a variable that is read again later — FIXED 2026-12-10
+
+**Severity:** Medium (loud: the compiler panics; moving the operation into a named function works around it, though `-O` can inline that function back) · **Area:** lowering of Core's operations to CFG (`src/core/to_ir/primop.rs`) · **Verified:** 2026-12-10 (bba60509), and as far back as 08643f5d · **From:** writing Koka's `pyth` benchmark
+
+```flux
+fn ap(x, f) { f(x) }
+fn p(n: Int) -> Int { ap(n, \(x) -> ap(x + 1, \(y) -> ap(y + 1, \(z) -> x + y + z))) }
+fn main() with IO { print(p(1)) }
+```
+
+This should print `6`. On the VM and natively, with and without `-O`, the
+compiler stopped with a panic, "Aether-only expressions cannot be projected
+back into semantic Core" (`src/aether/mod.rs`). It needs no closures: a
+`panic(s)` in one branch of an `if`, with `s` read after the `if`, crashed it
+too.
+
+Aether marks the arguments an operation consumes (`CorePrimOp::takes_arg`),
+and wraps such an argument in a `Dup` when its variable is read again later.
+Above, `x + 1` takes `x`, a parameter of unknown type that is unboxed there,
+and the inner closure captures `x` afterwards. The lowering to CFG expected a
+`Dup` only in the arguments of collections and of the array changes. Every
+other operation's arguments were turned back into Core first, and Core has no
+`Dup`.
+
+KI-281 ends in the same panic for another reason: there the inliner has
+already read the wrong variable.
+
+**Fixed** in `src/core/to_ir/primop.rs`: the arguments of every operation are
+lowered from Aether as they are, so a `Dup` is lowered wherever it stands. The
+special cases for collections and arrays are gone. Regression fixtures:
+`tests/parity/closure_reads_its_parameter_then_captures_it_ki284.flx` and
+`tests/parity/toplevel_panic_argument_is_read_again_ki284.flx`.
 
 ### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path — FIXED 2026-12-10
 

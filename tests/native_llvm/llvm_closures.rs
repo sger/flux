@@ -118,6 +118,27 @@ fn main() {
 }
 
 #[test]
+fn a_closure_call_tests_its_arity_in_place_ki262() {
+    let rendered = compile_to_llvm_ir(
+        r#"
+fn apply(f, x) { f(x) }
+fn twice(f, x) { f(f(x)) + 1 }
+fn main() { apply(\x -> x + 1, twice(\x -> x * 2, 10)) }
+"#,
+    );
+
+    // One call in tail position, and two that aren't.
+    for function in ["flux_apply", "flux_twice"] {
+        let start = rendered
+            .find(&format!("@{function}("))
+            .unwrap_or_else(|| panic!("no {function} in:\n{rendered}"));
+        let body = &rendered[start..start + rendered[start..].find("\n}").unwrap()];
+        assert!(body.contains("@flux_call_closure_inline("), "{body}");
+        assert!(!body.contains("@flux_call_closure_exact("), "{body}");
+    }
+}
+
+#[test]
 fn emitted_closure_module_verifies_with_opt_when_available() {
     if Command::new("opt").arg("--version").output().is_err() {
         return;
