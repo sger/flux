@@ -1,0 +1,81 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark lambda at a small size: an interpreter for a lambda calculus
+//      with closures and environment lists.
+// parity-expected-stdout-begin
+// 30600
+// parity-expected-stdout-end
+
+type Term = Var(Int) | Lam(Term) | App(Term, Term) | Lit(Int) | Add(Term, Term)
+
+type Value = Num(Int) | Clo(Term, List<Value>)
+
+fn nth(env: List<Value>, i: Int) -> Value {
+    match env {
+        [] -> Num(0),
+        [v | rest] -> if i == 0 { v } else { nth(rest, i - 1) },
+    }
+}
+
+fn eval(t: Term, env: List<Value>) -> Value {
+    match t {
+        Var(i) -> nth(env, i),
+        Lam(body) -> Clo(body, env),
+        App(f, a) -> apply(eval(f, env), eval(a, env)),
+        Lit(n) -> Num(n),
+        Add(a, b) -> plus(eval(a, env), eval(b, env)),
+    }
+}
+
+fn apply(f: Value, v: Value) -> Value {
+    match f {
+        Clo(body, env) -> eval(body, [v | env]),
+        _ -> Num(-1),
+    }
+}
+
+fn plus(a: Value, b: Value) -> Value {
+    match a {
+        Num(x) -> match b {
+            Num(y) -> Num(x + y),
+            _ -> Num(-1),
+        },
+        _ -> Num(-1),
+    }
+}
+
+// f applied n times to x, with f = Var(1) and x = Var(0).
+fn church_body(n: Int) -> Term {
+    if n == 0 { Var(0) } else { App(Var(1), church_body(n - 1)) }
+}
+
+fn church(n: Int) -> Term {
+    Lam(Lam(church_body(n)))
+}
+
+// (\m n f. m (n f)) a b, applied to (\x. x + 1) and 0.
+fn product(a: Int, b: Int) -> Term {
+    let mul = Lam(Lam(Lam(App(Var(2), App(Var(1), Var(0))))))
+    let succ = Lam(Add(Var(0), Lit(1)))
+    App(App(App(App(mul, church(a)), church(b)), succ), Lit(0))
+}
+
+fn result(v: Value) -> Int {
+    match v {
+        Num(n) -> n,
+        _ -> -1,
+    }
+}
+
+fn run(i: Int, acc: Int) -> Int {
+    if i == 0 {
+        acc
+    } else {
+        run(i - 1, (acc + result(eval(product(100 + i % 7, 100), []))) % 1000000007)
+    }
+}
+
+
+fn main() with IO {
+    print(run(3, 0))
+}

@@ -14,6 +14,11 @@ pub enum Group {
     /// Programs written with effect handlers, from effect-handlers-bench and
     /// Koka's suite.
     Effects,
+    /// Programs from nofib and the Benchmarks Game, added in Phase 4.
+    Classic,
+    /// Programs that pass values between fibers over channels, added in
+    /// Phase 5.
+    Runtime,
 }
 
 pub struct Benchmark {
@@ -42,6 +47,13 @@ impl Benchmark {
     /// The size every program of this benchmark is run with.
     pub fn size(&self, full: bool) -> &'static str {
         if full { self.full } else { self.smoke }
+    }
+
+    /// A runtime program runs its fibers on one worker, so its ports run on
+    /// one core: Erlang and Elixir get one scheduler, and the Go ports set
+    /// `GOMAXPROCS` themselves.
+    pub fn one_core(&self) -> bool {
+        self.group == Group::Runtime
     }
 
     /// The Haskell sources name a benchmark with dashes.
@@ -126,6 +138,18 @@ pub const BENCHMARKS: &[Benchmark] = &[
     bench("lookup", "List Lookup", "lookup", Group::Extended, "3", "200"),
     bench("pyth", "Pythagorean Triples", "pyth", Group::Extended, "800", "4000"),
     bench("hamming", "Hamming Numbers", "hamming", Group::Extended, "20", "1000"),
+    bench("exp3_8", "Peano Powers", "exp3-8", Group::Classic, "200", "15000"),
+    bench("clausify", "Clausal Form", "clausify", Group::Classic, "10", "1000"),
+    bench("lambda", "Lambda Interpreter", "lambda", Group::Classic, "40", "4000"),
+    bench("life", "Game of Life", "life", Group::Classic, "200", "15000"),
+    bench("knights", "Knight's Tour", "knights", Group::Classic, "128", "30000"),
+    bench("boyer", "Boyer Rewriting", "boyer", Group::Classic, "4", "400"),
+    bench("constraints", "Constraint Solvers", "constraints", Group::Classic, "2", "350"),
+    bench("fannkuch_redux", "Fannkuch Redux", "fannkuch-redux", Group::Classic, "8", "10"),
+    bench("spectral_norm", "Spectral Norm", "spectral-norm", Group::Classic, "200", "2000"),
+    bench("mandelbrot", "Mandelbrot", "mandelbrot", Group::Classic, "280", "6000"),
+    bench("fasta", "FASTA", "fasta", Group::Classic, "40000", "2500000"),
+    bench("k_nucleotide", "K-Nucleotide", "k-nucleotide", Group::Classic, "20000", "1000000"),
     // The suite's 200000000 takes about 15 s natively, past the full size's
     // 0.1-2 s.
     effect_bench("countdown", "Countdown", "countdown", true, "2000000", "20000000"),
@@ -184,9 +208,12 @@ pub const BENCHMARKS: &[Benchmark] = &[
     // calls deep. Natively 1000000 runs in about 0.04 s, under the full
     // size's floor, and 2000000 overflows the stack.
     effect_bench("rec_evenodd", "Recursive Even/Odd", "rec-evenodd", true, "10000", "1000000"),
+    bench("ping_pong", "Channel Ping-Pong", "ping-pong", Group::Runtime, "300000", "800000"),
+    bench("chameneos", "Chameneos", "chameneos", Group::Runtime, "50000", "200000"),
 ];
 
-/// A benchmark's name, or `core`, `extended`, `effects` or `all`.
+/// A benchmark's name, or `core`, `extended`, `effects`, `classic`, `runtime`
+/// or `all`.
 pub fn select(target: &str) -> Result<Vec<&'static Benchmark>, String> {
     let in_group = |group: Option<Group>| -> Vec<&'static Benchmark> {
         BENCHMARKS.iter().filter(|b| group.is_none_or(|g| b.group == g)).collect()
@@ -195,11 +222,13 @@ pub fn select(target: &str) -> Result<Vec<&'static Benchmark>, String> {
         "core" => Ok(in_group(Some(Group::Core))),
         "extended" => Ok(in_group(Some(Group::Extended))),
         "effects" => Ok(in_group(Some(Group::Effects))),
+        "classic" => Ok(in_group(Some(Group::Classic))),
+        "runtime" => Ok(in_group(Some(Group::Runtime))),
         "all" => Ok(in_group(None)),
         name => BENCHMARKS.iter().find(|b| b.name == name).map(|b| vec![b]).ok_or_else(|| {
             let names: Vec<&str> = BENCHMARKS.iter().map(|b| b.name).collect();
             format!(
-                "unknown benchmark {name}; one of {}, or core, extended, effects, all",
+                "unknown benchmark {name}; one of {}, or core, extended, effects, classic, runtime, all",
                 names.join(", ")
             )
         }),
@@ -215,7 +244,9 @@ mod tests {
         let core = select("core").unwrap().len();
         let extended = select("extended").unwrap().len();
         let effects = select("effects").unwrap().len();
-        assert_eq!(core + extended + effects, select("all").unwrap().len());
+        let classic = select("classic").unwrap().len();
+        let runtime = select("runtime").unwrap().len();
+        assert_eq!(core + extended + effects + classic + runtime, select("all").unwrap().len());
         assert_eq!(core, 8);
         assert!(select("effects").unwrap().iter().all(|b| b.group == Group::Effects));
     }
@@ -234,6 +265,22 @@ mod tests {
             }
             let (smoke, full): (u64, u64) = (b.smoke.parse().unwrap(), b.full.parse().unwrap());
             assert!(smoke < full, "{}: the full size is the larger", b.name);
+        }
+    }
+
+    // verify's metrics step gates a program's VM counts through its parity
+    // fixture, so a benchmark without one would go ungated.
+    #[test]
+    fn each_benchmark_has_a_parity_fixture() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for b in BENCHMARKS {
+            let plain = format!("tests/parity/bench_{}.flx", b.name);
+            let effects = format!("tests/parity/effect_bench_{}.flx", b.name);
+            assert!(
+                root.join(&plain).is_file() || root.join(&effects).is_file(),
+                "{}: no parity fixture; add {plain}",
+                b.name
+            );
         }
     }
 

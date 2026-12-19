@@ -1,0 +1,99 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark fasta at a small size: fasta's ALU repeat and two random DNA sequences, a line
+//      at a time.
+// parity-expected-stdout-begin
+// ">ONE Homo sapiens alu"
+// "GGCCGGGCGCGGTGGCTCAC"
+// ">TWO IUB ambiguity codes"
+// "cttBtatcatatgctaKggNcataaaSatg"
+// ">THREE Homo sapiens frequency"
+// "taaatcttgtgcttcgttagaagtctcgactacgtgtagcctagtgtttg"
+// parity-expected-stdout-end
+import Flow.Array as Array
+import Flow.Math as Math
+import Flow.String as String
+
+let alu = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+
+type Freq = Freq(String, Float)
+
+let iub = [Freq("a", 0.27), Freq("c", 0.12), Freq("g", 0.12), Freq("t", 0.27), Freq("B", 0.02), Freq("D", 0.02), Freq("H", 0.02), Freq("K", 0.02), Freq("M", 0.02), Freq("N", 0.02), Freq("R", 0.02), Freq("S", 0.02), Freq("V", 0.02), Freq("W", 0.02), Freq("Y", 0.02)]
+
+let homo_sapiens = [Freq("a", 0.3029549426680), Freq("c", 0.1979883004921), Freq("g", 0.1975473066391), Freq("t", 0.3015094502008)]
+
+// Each probability replaced by the running sum, added in order.
+fn cumulative(fs: List<Freq>, sum: Float) -> List<Freq> {
+    match fs {
+        [Freq(c, p) | rest] -> [Freq(c, sum + p) | cumulative(rest, sum + p)],
+        _ -> [],
+    }
+}
+
+// The first character whose running sum is above r; the last if none is.
+fn pick(fs: List<Freq>, r: Float) -> String {
+    match fs {
+        [Freq(c, p) | rest] -> if r < p { c } else { pick_rest(rest, c, r) },
+        _ -> "",
+    }
+}
+
+fn pick_rest(fs: List<Freq>, last: String, r: Float) -> String {
+    match fs {
+        [] -> last,
+        _ -> pick(fs, r),
+    }
+}
+
+fn next_seed(seed: Float) -> Float {
+    let x = seed * 3877.0 + 29573.0
+    x - Math.floor(x / 139968.0) * 139968.0
+}
+
+// The ALU repeat: line after line of 60, starting where the last one ended.
+// `twice` is the ALU twice, so a line that wraps past its end is one slice.
+fn repeat(twice: String, pos: Int, left: Int) with IO {
+    if left > 0 {
+        let k = if left < 60 { left } else { 60 }
+        print(String.string_slice(twice, pos, pos + k))
+        repeat(twice, (pos + k) % 287, left - k)
+    }
+}
+
+// A random line of k characters; gives the line and the seed after it.
+fn random_line(fs: List<Freq>, seed: Float, k: Int, acc: Array<String>) -> (String, Float) {
+    if k == 0 {
+        (String.join(acc, ""), seed)
+    } else {
+        let s = next_seed(seed)
+        random_line(fs, s, k - 1, Array.push(acc, pick(fs, s / 139968.0)))
+    }
+}
+
+fn random(fs: List<Freq>, seed: Float, left: Int) -> Float with IO {
+    if left > 0 {
+        let k = if left < 60 { left } else { 60 }
+        match random_line(fs, seed, k, [||]) {
+            (line, s) -> random_after(fs, line, s, left - k),
+        }
+    } else {
+        seed
+    }
+}
+
+fn random_after(fs: List<Freq>, line: String, seed: Float, left: Int) -> Float with IO {
+    print(line)
+    random(fs, seed, left)
+}
+
+fn main() with IO {
+    let n = 10
+    print(">ONE Homo sapiens alu")
+    // @KI-290: built here and passed down; a top-level `let` would be built
+    // again, and leaked, at every line.
+    repeat(alu + alu, 0, n * 2)
+    print(">TWO IUB ambiguity codes")
+    let seed = random(cumulative(iub, 0.0), 42.0, n * 3)
+    print(">THREE Homo sapiens frequency")
+    random(cumulative(homo_sapiens, 0.0), seed, n * 5)
+}

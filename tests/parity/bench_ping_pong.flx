@@ -1,0 +1,53 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark ping_pong at a small size: a number passed back and forth between two
+//      fibers over two rendezvous channels.
+// parity-expected-stdout-begin
+// 10
+// 65
+// parity-expected-stdout-end
+import Flow.Async exposing (..)
+import Flow.Channel as Channel
+
+fn pinger(ping: Channel<Int>, pong: Channel<Int>, i: Int, n: Int, sum: Int) -> Int with Async {
+    if i > n {
+        Channel.close(ping)
+        sum
+    } else {
+        Channel.send(ping, i)
+        match Channel.recv(pong) {
+            Some(v) -> pinger(ping, pong, i + 1, n, sum + v),
+            None -> sum,
+        }
+    }
+}
+
+fn ponger(ping: Channel<Int>, pong: Channel<Int>, count: Int) -> Int with Async {
+    match Channel.recv(ping) {
+        Some(v) -> answer(ping, pong, v, count),
+        None -> count,
+    }
+}
+
+fn answer(ping: Channel<Int>, pong: Channel<Int>, v: Int, count: Int) -> Int with Async {
+    Channel.send(pong, v + 1)
+    ponger(ping, pong, count + 1)
+}
+
+// @KI-291: named functions, since a lambda that calls `pinger` is refused.
+fn game(n: Int) -> (Int, Int) with Async {
+    let ping = Channel.make(0)
+    let pong = Channel.make(0)
+    fn left() -> Int with Async { ponger(ping, pong, 0) }
+    fn right() -> Int with Async { pinger(ping, pong, 1, n, 0) }
+    both(left, right)
+}
+
+
+fn main() with IO {
+    let n = 10
+    fn body() -> (Int, Int) with Async { game(n) }
+    let r = run_async_with_workers(1, body)
+    print(r.0)
+    print(r.1)
+}

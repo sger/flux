@@ -1,0 +1,62 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark spectral_norm at a small size: spectral-norm's power method, in Float arrays.
+// parity-expected-stdout-begin
+// 1271844019
+// parity-expected-stdout-end
+import Flow.Array as Array
+import Flow.Math as Math
+
+fn a(fi: Float, fj: Float) -> Float {
+    1.0 / ((fi + fj) * (fi + fj + 1.0) / 2.0 + fi + 1.0)
+}
+
+fn at(u: Array<Float>, j: Int) -> Float {
+    Array.get_or(u, j, 0.0)
+}
+
+// sum over j of A(i, j) * u[j]
+fn row(u: Array<Float>, fi: Float, j: Int, fj: Float, n: Int, sum: Float) -> Float {
+    if j == n { sum } else { row(u, fi, j + 1, fj + 1.0, n, sum + a(fi, fj) * at(u, j)) }
+}
+
+// sum over j of A(j, i) * u[j]
+fn col(u: Array<Float>, fi: Float, j: Int, fj: Float, n: Int, sum: Float) -> Float {
+    if j == n { sum } else { col(u, fi, j + 1, fj + 1.0, n, sum + a(fj, fi) * at(u, j)) }
+}
+
+fn times(u: Array<Float>, i: Int, fi: Float, n: Int, acc: Array<Float>) -> Array<Float> {
+    if i == n { acc } else { times(u, i + 1, fi + 1.0, n, Array.push(acc, row(u, fi, 0, 0.0, n, 0.0))) }
+}
+
+fn times_t(u: Array<Float>, i: Int, fi: Float, n: Int, acc: Array<Float>) -> Array<Float> {
+    if i == n { acc } else { times_t(u, i + 1, fi + 1.0, n, Array.push(acc, col(u, fi, 0, 0.0, n, 0.0))) }
+}
+
+fn times_at_a(u: Array<Float>, n: Int) -> Array<Float> {
+    times_t(times(u, 0, 0.0, n, [||]), 0, 0.0, n, [||])
+}
+
+fn ones(i: Int, n: Int, acc: Array<Float>) -> Array<Float> {
+    if i == n { acc } else { ones(i + 1, n, Array.push(acc, 1.0)) }
+}
+
+fn dot(u: Array<Float>, v: Array<Float>, i: Int, n: Int, sum: Float) -> Float {
+    if i == n { sum } else { dot(u, v, i + 1, n, sum + at(u, i) * at(v, i)) }
+}
+
+// Ten rounds of v = AtA u, u = AtA v; the norm is sqrt(u.v / v.v).
+fn power(u: Array<Float>, round: Int, n: Int) -> Float {
+    let v = times_at_a(u, n)
+    let u2 = times_at_a(v, n)
+    if round == 1 {
+        Math.sqrt(dot(u2, v, 0, n, 0.0) / dot(v, v, 0, n, 0.0))
+    } else {
+        power(u2, round - 1, n)
+    }
+}
+
+fn main() with IO {
+    let n = 10
+    print(round(power(ones(0, n, [||]), 10, n) * 1.0e9))
+}
