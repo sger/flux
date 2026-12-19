@@ -68,6 +68,70 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-290 — Natively, a top-level `let` whose value is computed is computed again at each use, and each result leaks
+
+**Severity:** Medium (memory grows with each use; the answers are right) · **Area:** native lowering of a zero-argument top-level definition (`def x = …` in Core); the cause isn't traced · **Verified:** 2026-12-19 (452c47f8) · **From:** the fasta benchmark (Phase 4b), whose peak memory grew with its size
+
+```flux
+import Flow.String as String
+
+let base = "GGCCGGGCGC"
+
+let twice = base + base
+
+fn walk(i: Int, acc: Int) -> Int {
+    if i == 0 { acc } else { walk(i - 1, acc + String.string_len(twice)) }
+}
+
+fn main() with IO {
+    print(walk(1000, 0))
+}
+```
+
+Both backends print 20000. Built with `--native --leak-check`, the program
+reports 1,000 leaked Strings of 32 bytes, each allocated in `walk` at
+`glob3.flx:5:13`, the `base + base` of `twice`'s definition, and
+`FLUX_HEAP_STATS` shows
+`allocs=1005 frees=5 live=1000`. Core has `def twice = Add(base, base)`, so
+each read of `twice` runs the concatenation again, and nothing releases the
+result. With `base` 287 characters long, a million reads peak at 629 MiB
+natively; the VM stays at 18 MiB.
+
+A top-level list of constructors, such as knights' `moves`, doesn't grow:
+knights peaks at 1.7 MiB at its full size. Whether such a list is built once
+or is static data hasn't been checked.
+
+fasta now builds `alu + alu` once, in `main`, and passes it down.
+
+### KI-289 — `string_slice` counts characters on the VM and bytes natively, and on the VM it copies the whole string
+
+**Severity:** High (the backends give different answers on non-ASCII text) · **Area:** the `StringSlice` and `Substring` primops: the VM's in `src/vm/core_dispatch.rs`, the C runtime's `flux_string_slice` in `runtime/c/string.c` · **Verified:** 2026-12-19 (452c47f8) · **From:** writing the k-nucleotide benchmark (Phase 4b)
+
+```flux
+import Flow.String as String
+
+fn main() with IO {
+    print(String.string_len("héllo"))
+    print(String.string_slice("héllo", 0, 2))
+    print(String.string_slice("héllo", 2, 5))
+}
+```
+
+Both backends print 6 for the length, the string's bytes. The VM then prints
+`"hé"` and `"llo"`, taking the indices as characters. Natively the indices
+are bytes, so it prints `"h\xC3"` and `"\xA9ll"`, which cut `é` in half. On
+ASCII text the two agree.
+
+The VM's slice also collects the whole string into a `Vec<char>` before it
+takes the part asked for, so each call costs the string's length, wherever
+the slice starts. A loop of one-character slices over a 160,000-character
+string takes 8.8 s on the VM, and four times as long for twice the string.
+Natively a slice copies only its own bytes. k-nucleotide slices every k-mer
+out of its sequence, so its VM time is quadratic in the sequence's length.
+
+Deciding the fix means choosing the unit: bytes, as `string_len` and the C
+runtime use, or characters, as the VM's slice uses.
+
 ### KI-288 — On the VM, a panic inside a lambda is reported at `<unknown>:0:1`
 
 **Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-12 (47260019), with and without `-O` · **From:** proposal 0212 on the VM
