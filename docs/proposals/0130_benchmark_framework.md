@@ -3,10 +3,21 @@
 - Proposal PR:
 - Flux Issue:
 - Depends on: Proposal 0125 (Flow.List and Flow.Array)
+- Status: Partially Implemented. The goals of Phase 4 (allocation regression checks) and Phase 5 (a runner) are met by other means; see [Status](#status-2026-12-19). Phases 1–3 (`clock_ms`, `Flow.Bench`, list and array benchmarks) are open.
 
 ## Summary
 
 Add a Flux-level benchmarking library (`Flow.Bench`) and list/array benchmark programs that combine GHC's deterministic allocation counting with Koka's compiler-variant comparison approach. Currently all Flux benchmarking is external (hyperfine) or Rust-level (criterion) — there's no way for a Flux program to time its own operations.
+
+## Status (2026-12-19)
+
+The benchmark roadmap (branch `bench/phase4`) met the goals of Phases 4 and 5 without the mechanisms this proposal planned.
+
+- **Phase 4, allocation regression checks.** There is no `alloc_stats` feature. `flux --metrics` reports a program's VM counts: `vm_allocs`, `vm_instructions`, the `aether_*` counts, `compiler_allocs`, `core_size` and `bytecode_bytes`. `cargo xtask verify <tag> --base <tag>` runs every fixture in `tests/parity/` with `--metrics`, and its metrics step fails when a count is worse than the base's: by more than 1% for `vm_allocs` and `compiler_allocs`, by any amount for the others (`xtask/src/metrics.rs`). `--accept-metrics` accepts a worse count, as GHC's `Metric Increase:` line does. Every program in `benchmarks/flux/` has a fixture at a small size, `tests/parity/bench_<name>.flx` or `effect_bench_<name>.flx`, and a test in `xtask/src/bench/table.rs` fails when one is missing. An extra allocation on every call of `tak` failed the check: its `vm_allocs` went from 34,601 to 829,715.
+- **Phase 5, a runner.** `cargo xtask bench` runs the suite with hyperfine on every OS, checks that each port prints what the VM prints, and compares the results with per-machine baselines in `benchmarks/baselines/<os>-<arch>/`. `scripts/bench/` is gone. `benchmarks/README.md` documents the runner.
+- **Not covered.** The counts are the VM's; native counts exist only in the debug-heap runtime. They are totals, not per type as `alloc_stats` planned. `vm_instructions` varies by a few instructions between runs of some programs (KI-294).
+
+Phases 1–3 are open: nothing above lets a Flux program time its own operations, and `list_ops.flx` and `borrow_bench.flx` don't exist.
 
 ## Motivation
 
@@ -317,9 +328,9 @@ fi
 | `lib/Flow/Bench.flx` | New Flux module | ~60 lines | Phase 2 — ready to implement |
 | `benchmarks/flux/list_ops.flx` | New benchmark | ~40 lines | Phase 3 — ready to implement |
 | `benchmarks/flux/borrow_bench.flx` | New benchmark | ~25 lines | Phase 3 — ready to implement |
-| `benchmarks/flux/alloc_regression.flx` | New benchmark | ~20 lines | Phase 4 — blocked on `alloc_stats` feature |
-| `alloc_stats` feature + leak_detector extension | Compiler change | ~150 lines | Phase 4 — not yet implemented |
-| `scripts/bench/bench_flow.sh` | New script | ~30 lines | Phase 5 — ready to implement |
+| `benchmarks/flux/alloc_regression.flx` | New benchmark | ~20 lines | Phase 4 — goal met by verify's metrics step (see Status) |
+| `alloc_stats` feature + leak_detector extension | Compiler change | ~150 lines | Phase 4 — not built; superseded (see Status) |
+| `scripts/bench/bench_flow.sh` | New script | ~30 lines | Phase 5 — superseded by `cargo xtask bench` |
 
 ## Drawbacks
 
