@@ -68,6 +68,64 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-294 — On the VM, a program with nested closures runs a different number of instructions from run to run
+
+**Severity:** Medium (verify's metrics step fails with nothing changed) · **Area:** the VM's run counts (`vm_instructions`, `src/vm/dispatch.rs`); the cause isn't traced · **Verified:** 2026-12-19 (0a44a10b) · **From:** Phase 6 of the benchmark roadmap, where `cargo xtask verify p6-inject --base p6-base --only parity,metrics` failed on two runs of the same tree
+
+```flux
+fn fold_int(lo: Int, hi: Int, acc: Int, f: (Int, Int) -> Int) -> Int {
+    if lo > hi { acc } else { fold_int(lo + 1, hi, f(lo, acc), f) }
+}
+
+fn fold_while(lo: Int, hi: Int, acc: Int, f: (Int, Int) -> Option<Int>) -> Int {
+    if lo > hi { acc } else {
+        match f(lo, acc) {
+            Some(next) -> fold_while(lo + 1, hi, next, f),
+            None -> acc,
+        }
+    }
+}
+
+fn pyth(n: Int) -> Int {
+    fold_int(1, n / 3, 0, \(x, xcount) -> {
+        let xx = x * x
+        fold_int(x + 1, n / 2, xcount, \(y, ycount) -> {
+            let yy = y * y
+            fold_while(y + 1, n / 2, ycount, \(z, zcount) -> {
+                let zz = z * z
+                if xx + yy == zz { Some(zcount + 1) }
+                else if xx + yy >= zz && x + y + z <= n { Some(zcount) }
+                else { None }
+            })
+        })
+    })
+}
+
+fn main() with IO {
+    print(pyth(12))
+}
+```
+
+It prints 1 every time. Run 20 times with `flux program.flx --metrics m.tsv`,
+`vm_instructions` is 2710 in 18 runs and 2714 in 2. With `pyth(100)` it is
+167472 or 167505. `tests/parity/bench_pyth.flx`, which runs both and leaves
+the folds unannotated, gave 172534 or 172571 on `vm`, and four values from
+172550 to 172587 on `vm_opt`, with and without `--no-cache`. `vm_allocs`,
+`bytecode_bytes`, `core_size` and the `aether_*` counts are the same on
+every run, and so are the `--dump-core -O` and `--dump-cfg -O` output. An
+empty program and one fold with a single closure over 1..1000 give the same
+count every time.
+
+So the program compiles the same way and the VM runs more instructions on
+some runs. The counter is one increment per dispatched instruction, so some
+path the VM takes depends on something other than the program: an address,
+a hash order, or the time. Which one isn't known.
+
+verify's metrics step judges `vm_instructions` exactly (0190 §12), so a run
+that gets the other value fails it on `bench_pyth.flx` with nothing changed,
+as [KI-212](#ki-212) does for async programs. Pass such a run with
+`--accept-metrics` after checking that the only worse count is this one.
+
 ### KI-293 — Natively, joining many outstanding tasks takes time quadratic in their number
 
 **Severity:** Medium (the answers are right; 16,000 tasks take 7.9 s) · **Area:** native task runtime (`runtime/c/tasks.c`) · **Verified:** 2026-12-19 (7e0be73b), macOS arm64 only · **From:** the fan-out benchmark's prototype (Phase 5)
