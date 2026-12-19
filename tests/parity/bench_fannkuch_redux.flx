@@ -1,0 +1,86 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark fannkuch_redux at a small size: fannkuch-redux's pancake flips over every permutation,
+//      in arrays updated in place.
+// parity-expected-stdout-begin
+// 11
+// 7
+// parity-expected-stdout-end
+import Flow.Array as Array
+
+fn at(xs: Array<Int>, i: Int) -> Int {
+    Array.get_or(xs, i, 0)
+}
+
+// Reverses xs[i..j], both ends included.
+fn reverse(xs: Array<Int>, i: Int, j: Int) -> Array<Int> {
+    if i < j {
+        let a = at(xs, i)
+        let b = at(xs, j)
+        reverse(Array.update(Array.update(xs, i, b), j, a), i + 1, j - 1)
+    } else {
+        xs
+    }
+}
+
+fn flips(perm: Array<Int>, n: Int) -> Int {
+    let k = at(perm, 0)
+    if k == 0 { n } else { flips(reverse(perm, 0, k), n + 1) }
+}
+
+// count[i] = i + 1 for i < r - 1: the counters below r start again.
+fn reset(count: Array<Int>, r: Int) -> Array<Int> {
+    if r == 1 { count } else { reset(Array.update(count, r - 1, r), r - 1) }
+}
+
+// Moves perm[0] to position r, shifting perm[1..r] down by one.
+fn rotate(perm: Array<Int>, i: Int, r: Int, first: Int) -> Array<Int> {
+    if i < r {
+        rotate(Array.update(perm, i, at(perm, i + 1)), i + 1, r, first)
+    } else {
+        Array.update(perm, r, first)
+    }
+}
+
+type Step = Done | Next(Array<Int>, Array<Int>, Int)
+
+// The next permutation, and the r it leaves, or Done after the last one.
+fn advance(perm: Array<Int>, count: Array<Int>, r: Int, n: Int) -> Step {
+    if r == n {
+        Done
+    } else {
+        let rotated = rotate(perm, 0, r, at(perm, 0))
+        let left = at(count, r) - 1
+        let count2 = Array.update(count, r, left)
+        if left > 0 { Next(rotated, count2, r) } else { advance(rotated, count2, r + 1, n) }
+    }
+}
+
+fn run(perm: Array<Int>, count: Array<Int>, r: Int, n: Int, odd: Bool, checksum: Int, most: Int) -> (Int, Int) {
+    let count2 = reset(count, r)
+    let f = flips(perm, 0)
+    let sum = if odd { checksum - f } else { checksum + f }
+    let best = if f > most { f } else { most }
+    match advance(perm, count2, 1, n) {
+        Done -> (sum, best),
+        Next(p, c, r2) -> run(p, c, r2, n, !odd, sum, best),
+    }
+}
+
+fn identity(i: Int, n: Int, acc: Array<Int>) -> Array<Int> {
+    if i == n { acc } else { identity(i + 1, n, Array.push(acc, i)) }
+}
+
+fn report(sum: Int, best: Int) with IO {
+    print(sum)
+    print(best)
+}
+
+fn main() with IO {
+    let n = 5
+    // The counters: every entry is set before it is read, so any start will do.
+    let count = identity(0, n, [||])
+    match run(identity(0, n, [||]), count, n, n, false, 0, 0) {
+        (sum, best) -> report(sum, best),
+    }
+}

@@ -1,0 +1,163 @@
+// After the Benchmarks Game's k-nucleotide: count every substring of length
+// k in a DNA sequence, with a hash table per k, for k = 1, 2, 3, 4, 6, 12 and
+// 18. The reference programs read fasta's output; the harness passes a size,
+// so this one builds its sequence: n characters from fasta's Homo sapiens
+// frequencies and generator, from seed 42, in upper case. It prints the
+// 1- and 2-mers by count, highest first and then by name, and the counts of
+// GGT, GGTA, GGTATT, GGTATTTTAATT and GGTATTTTAATTTATAGT. It prints counts
+// where the reference programs print percentages, since Flux has no
+// fixed-precision float formatting. The tables are Flux's Map, keyed by
+// String. The sequence is joined by halves, not with String.join (see
+// join_range). On the VM each slice copies the whole sequence (KI-289), so
+// the VM's time grows with the square of the size; natively it is linear.
+import Flow.Array as Array
+import Flow.Env as Env
+import Flow.Map as Map
+import Flow.Math as Math
+import Flow.String as String
+
+type Freq = Freq(String, Float)
+
+// fasta's Homo sapiens frequencies.
+let homo_sapiens = [Freq("A", 0.3029549426680), Freq("C", 0.1979883004921), Freq("G", 0.1975473066391), Freq("T", 0.3015094502008)]
+
+// Each probability replaced by the running sum, added in order, as fasta does.
+fn cumulative(fs: List<Freq>, sum: Float) -> List<Freq> {
+    match fs {
+        [Freq(c, p) | rest] -> [Freq(c, sum + p) | cumulative(rest, sum + p)],
+        _ -> [],
+    }
+}
+
+fn pick(fs: List<Freq>, r: Float) -> String {
+    match fs {
+        [Freq(c, p) | rest] -> if r < p { c } else { pick_rest(rest, c, r) },
+        _ -> "",
+    }
+}
+
+fn pick_rest(fs: List<Freq>, last: String, r: Float) -> String {
+    match fs {
+        [] -> last,
+        _ -> pick(fs, r),
+    }
+}
+
+// fasta's generator, with the seed as a Float: see fasta.flx.
+fn next_seed(seed: Float) -> Float {
+    let x = seed * 3877.0 + 29573.0
+    x - Math.floor(x / 139968.0) * 139968.0
+}
+
+// The characters from lo up to hi, joined by halves. String.join appends one
+// element at a time and copies the whole result each time, which is
+// quadratic at this length.
+fn join_range(cs: Array<String>, lo: Int, hi: Int) -> String {
+    if hi - lo == 0 {
+        ""
+    } else if hi - lo == 1 {
+        Array.get_or(cs, lo, "")
+    } else {
+        let mid = lo + (hi - lo) / 2
+        join_range(cs, lo, mid) + join_range(cs, mid, hi)
+    }
+}
+
+fn sequence(fs: List<Freq>, seed: Float, left: Int, acc: Array<String>) -> String {
+    if left == 0 {
+        join_range(acc, 0, Array.length(acc))
+    } else {
+        let s = next_seed(seed)
+        sequence(fs, s, left - 1, Array.push(acc, pick(fs, s / 139968.0)))
+    }
+}
+
+fn count_from(seq: String, k: Int, i: Int, last: Int, table: Map<String, Int>) -> Map<String, Int> {
+    if i > last {
+        table
+    } else {
+        let key = String.string_slice(seq, i, i + k)
+        let n = match Map.get(table, key) {
+            Some(c) -> c + 1,
+            None -> 1,
+        }
+        count_from(seq, k, i + 1, last, Map.set(table, key, n))
+    }
+}
+
+fn frequencies(seq: String, k: Int) -> Map<String, Int> {
+    count_from(seq, k, 0, String.string_len(seq) - k, {})
+}
+
+type Entry = Entry(String, Int)
+
+// Higher count first; on a tie, the name first in byte order.
+fn before(a: Entry, b: Entry) -> Bool {
+    match (a, b) {
+        (Entry(ka, ca), Entry(kb, cb)) -> if ca == cb { ka < kb } else { ca > cb },
+    }
+}
+
+fn insert(e: Entry, sorted: List<Entry>) -> List<Entry> {
+    match sorted {
+        [x | rest] -> if before(e, x) { [e | sorted] } else { [x | insert(e, rest)] },
+        _ -> [e],
+    }
+}
+
+fn entries(table: Map<String, Int>, keys: Array<String>, i: Int, acc: List<Entry>) -> List<Entry> {
+    if i == Array.length(keys) {
+        acc
+    } else {
+        let key = Array.get_or(keys, i, "")
+        let c = match Map.get(table, key) {
+            Some(n) -> n,
+            None -> 0,
+        }
+        entries(table, keys, i + 1, insert(Entry(key, c), acc))
+    }
+}
+
+fn print_entries(es: List<Entry>) with IO {
+    match es {
+        [Entry(k, c) | rest] -> print_entry_then(k, c, rest),
+        _ -> (),
+    }
+}
+
+fn print_entry_then(k: String, c: Int, rest: List<Entry>) with IO {
+    print(k + " " + to_string(c))
+    print_entries(rest)
+}
+
+fn sorted_counts(seq: String, k: Int) with IO {
+    let table = frequencies(seq, k)
+    print_entries(entries(table, Map.keys(table), 0, []))
+}
+
+fn count_of(seq: String, fragment: String) with IO {
+    let table = frequencies(seq, String.string_len(fragment))
+    let c = match Map.get(table, fragment) {
+        Some(n) -> n,
+        None -> 0,
+    }
+    print(to_string(c) + " " + fragment)
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let seq = sequence(cumulative(homo_sapiens, 0.0), 42.0, size(10000), [||])
+    sorted_counts(seq, 1)
+    sorted_counts(seq, 2)
+    count_of(seq, "GGT")
+    count_of(seq, "GGTA")
+    count_of(seq, "GGTATT")
+    count_of(seq, "GGTATTTTAATT")
+    count_of(seq, "GGTATTTTAATTTATAGT")
+}
