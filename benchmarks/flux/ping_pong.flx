@@ -1,0 +1,58 @@
+// Channel ping-pong: two fibers on one worker pass a number back and forth
+// over two rendezvous channels, n round trips. The pinger sends 1..n, the
+// ponger answers each with one more, and the program prints how many the
+// ponger answered and the sum of the answers. Each round trip is two
+// channel handoffs and two fiber switches.
+import Flow.Async exposing (..)
+import Flow.Channel as Channel
+import Flow.Array as Array
+import Flow.Env as Env
+
+fn pinger(ping: Channel<Int>, pong: Channel<Int>, i: Int, n: Int, sum: Int) -> Int with Async {
+    if i > n {
+        Channel.close(ping)
+        sum
+    } else {
+        Channel.send(ping, i)
+        match Channel.recv(pong) {
+            Some(v) -> pinger(ping, pong, i + 1, n, sum + v),
+            None -> sum,
+        }
+    }
+}
+
+fn ponger(ping: Channel<Int>, pong: Channel<Int>, count: Int) -> Int with Async {
+    match Channel.recv(ping) {
+        Some(v) -> answer(ping, pong, v, count),
+        None -> count,
+    }
+}
+
+fn answer(ping: Channel<Int>, pong: Channel<Int>, v: Int, count: Int) -> Int with Async {
+    Channel.send(pong, v + 1)
+    ponger(ping, pong, count + 1)
+}
+
+// @KI-291: named functions, since a lambda that calls `pinger` is refused.
+fn game(n: Int) -> (Int, Int) with Async {
+    let ping = Channel.make(0)
+    let pong = Channel.make(0)
+    fn left() -> Int with Async { ponger(ping, pong, 0) }
+    fn right() -> Int with Async { pinger(ping, pong, 1, n, 0) }
+    both(left, right)
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let n = size(1000)
+    fn body() -> (Int, Int) with Async { game(n) }
+    let r = run_async_with_workers(1, body)
+    print(r.0)
+    print(r.1)
+}

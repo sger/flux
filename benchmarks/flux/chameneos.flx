@@ -1,0 +1,156 @@
+// After the Benchmarks Game's chameneos-redux, on channels and one worker.
+// Creatures, each a fiber, ask a mall fiber for a meeting; the mall pairs
+// two requests, and both creatures take the complement of their two colours.
+// After n meetings the mall turns every request away and each creature
+// reports how many meetings it had. The program prints the complement
+// table, then the total meetings of a game of 3 creatures and of a game of
+// 10, both 2n. The original also prints each creature's count and how often
+// it met itself; those depend on the order the fibers run in, so they
+// aren't printed here.
+import Flow.Async exposing (..)
+import Flow.Channel as Channel
+import Flow.Array as Array
+import Flow.Env as Env
+
+fn complement(a: Int, b: Int) -> Int {
+    if a == b { a } else { 3 - a - b }
+}
+
+fn name(c: Int) -> String {
+    if c == 0 { "blue" } else if c == 1 { "red" } else { "yellow" }
+}
+
+// @KI-229: `Channel.send` gives back `Unit`, which doesn't unify with `()`,
+// so the functions that send give back 0.
+fn send(ch: Channel<Int>, v: Int) -> Int with Async {
+    Channel.send(ch, v)
+    0
+}
+
+// The default is never used: every id has a reply channel.
+fn reply_to(replies: Array<Channel<Int>>, fallback: Channel<Int>, id: Int, v: Int) -> Int with Async {
+    send(Array.get_or(replies, id, fallback), v)
+}
+
+// A request is id * 4 + colour, and an answer the new colour, or -1 once
+// the n meetings are over. `waiting` is the request waiting for a partner,
+// or -1.
+fn mall(req: Channel<Int>, replies: Array<Channel<Int>>, left: Int, stopped: Int, creatures: Int, waiting: Int) -> Int with Async {
+    if stopped == creatures {
+        0
+    } else {
+        match Channel.recv(req) {
+            Some(r) -> serve(req, replies, left, stopped, creatures, waiting, r),
+            None -> 0,
+        }
+    }
+}
+
+fn serve(req: Channel<Int>, replies: Array<Channel<Int>>, left: Int, stopped: Int, creatures: Int, waiting: Int, r: Int) -> Int with Async {
+    if left == 0 {
+        let _ = reply_to(replies, req, r / 4, -1)
+        mall(req, replies, left, stopped + 1, creatures, waiting)
+    } else if waiting < 0 {
+        mall(req, replies, left, stopped, creatures, r)
+    } else {
+        let c = complement(waiting % 4, r % 4)
+        let _ = reply_to(replies, req, waiting / 4, c)
+        let _ = reply_to(replies, req, r / 4, c)
+        mall(req, replies, left - 1, stopped, creatures, -1)
+    }
+}
+
+fn creature(id: Int, colour: Int, req: Channel<Int>, reply: Channel<Int>, done: Channel<Int>, met: Int) -> Int with Async {
+    Channel.send(req, id * 4 + colour)
+    match Channel.recv(reply) {
+        Some(c) -> after(id, c, req, reply, done, met),
+        None -> 0,
+    }
+}
+
+fn after(id: Int, c: Int, req: Channel<Int>, reply: Channel<Int>, done: Channel<Int>, met: Int) -> Int with Async {
+    if c < 0 {
+        send(done, met)
+    } else {
+        creature(id, c, req, reply, done, met + 1)
+    }
+}
+
+fn reply_channels(k: Int, acc: Array<Channel<Int>>) -> Array<Channel<Int>> {
+    if k == 0 { acc } else { reply_channels(k - 1, Array.push(acc, Channel.make(1))) }
+}
+
+fn start(s: Scope, colours: List<Int>, id: Int, req: Channel<Int>, replies: Array<Channel<Int>>, done: Channel<Int>) -> Int with Async {
+    match colours {
+        [c | rest] -> start_one(s, c, rest, id, req, replies, done),
+        [] -> 0,
+    }
+}
+
+// @KI-291: a named function, since a lambda that calls `creature` is
+// refused.
+fn start_one(s: Scope, c: Int, rest: List<Int>, id: Int, req: Channel<Int>, replies: Array<Channel<Int>>, done: Channel<Int>) -> Int with Async {
+    let reply = Array.get_or(replies, id, req)
+    fn run() -> Int with Async { creature(id, c, req, reply, done, 0) }
+    fork(s, run)
+    start(s, rest, id + 1, req, replies, done)
+}
+
+fn collect(done: Channel<Int>, k: Int, sum: Int) -> Int with Async {
+    if k == 0 {
+        sum
+    } else {
+        match Channel.recv(done) {
+            Some(m) -> collect(done, k - 1, sum + m),
+            None -> sum,
+        }
+    }
+}
+
+fn game(n: Int, colours: List<Int>) -> Int with Async {
+    let creatures = List.length(colours)
+    let req = Channel.make(0)
+    let done = Channel.make(creatures)
+    let replies = reply_channels(creatures, [||])
+    fn the_mall() -> Int with Async { mall(req, replies, n, 0, creatures, -1) }
+    fn body(s: Scope) -> Int with Async {
+        fork(s, the_mall)
+        let _ = start(s, colours, 0, req, replies, done)
+        let total = collect(done, creatures, 0)
+        // @KI-292: the creatures and the mall return before the run ends,
+        // or natively their fibers leak.
+        yield_now()
+        yield_now()
+        total
+    }
+    scope(body)
+}
+
+fn table(a: Int, b: Int) with IO {
+    if a < 3 {
+        if b < 3 {
+            print(name(a) + " + " + name(b) + " -> " + name(complement(a, b)))
+            table(a, b + 1)
+        } else {
+            table(a + 1, 0)
+        }
+    } else {
+        ()
+    }
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let n = size(600)
+    table(0, 0)
+    fn three() -> Int with Async { game(n, [0, 1, 2]) }
+    fn ten() -> Int with Async { game(n, [0, 1, 2, 1, 2, 0, 1, 2, 1, 0]) }
+    print(run_async_with_workers(1, three))
+    print(run_async_with_workers(1, ten))
+}

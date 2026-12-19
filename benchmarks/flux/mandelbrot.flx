@@ -1,0 +1,71 @@
+// After the Benchmarks Game's mandelbrot: the Mandelbrot set on an n x n
+// grid over [-1.5, 0.5] x [-1, 1], 50 iterations a point, packed eight
+// pixels to a byte, most significant bit first, each row padded to a whole
+// byte. It prints a hash of the bytes, not the PBM file the reference
+// programs write. Flux has no Int to Float conversion, so the loops carry
+// their coordinates as Floats too; the ports convert and get the same values.
+// Every port iterates exactly as below:
+//   zi = 2 zr zi + ci, zr = tr - ti + cr, tr = zr^2, ti = zi^2,
+// stopping when tr + ti > 4.
+import Flow.Array as Array
+import Flow.Env as Env
+
+// 1 if the point stays bounded for 50 iterations, else 0.
+fn point(cr: Float, ci: Float, zr: Float, zi: Float, tr: Float, ti: Float, k: Int) -> Int {
+    if tr + ti > 4.0 {
+        0
+    } else if k == 0 {
+        1
+    } else {
+        let zi2 = 2.0 * zr * zi + ci
+        let zr2 = tr - ti + cr
+        point(cr, ci, zr2, zi2, zr2 * zr2, zi2 * zi2, k - 1)
+    }
+}
+
+let hash_mod = 1000000007
+
+// Walks a row, shifting each pixel into `byte`; every eighth pixel, and the
+// last of the row, adds the byte to the hash.
+fn row(x: Int, fx: Float, fn_: Float, n: Int, ci: Float, byte: Int, bits: Int, h: Int) -> Int {
+    if x == n {
+        if bits == 0 { h } else { (h * 31 + byte * pow2(8 - bits)) % hash_mod }
+    } else {
+        let cr = 2.0 * fx / fn_ - 1.5
+        let b = byte * 2 + point(cr, ci, 0.0, 0.0, 0.0, 0.0, 50)
+        if bits == 7 {
+            row(x + 1, fx + 1.0, fn_, n, ci, 0, 0, (h * 31 + b) % hash_mod)
+        } else {
+            row(x + 1, fx + 1.0, fn_, n, ci, b, bits + 1, h)
+        }
+    }
+}
+
+fn pow2(k: Int) -> Int {
+    if k == 0 { 1 } else { 2 * pow2(k - 1) }
+}
+
+fn rows(y: Int, fy: Float, fn_: Float, n: Int, h: Int) -> Int {
+    if y == n {
+        h
+    } else {
+        let ci = 2.0 * fy / fn_ - 1.0
+        rows(y + 1, fy + 1.0, fn_, n, row(0, 0.0, fn_, n, ci, 0, 0, h))
+    }
+}
+
+fn float_of(n: Int, acc: Float) -> Float {
+    if n == 0 { acc } else { float_of(n - 1, acc + 1.0) }
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    let n = size(200)
+    print(rows(0, 0.0, float_of(n, 0.0), n, 0))
+}

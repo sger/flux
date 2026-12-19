@@ -68,6 +68,240 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-294 — On the VM, a program with nested closures runs a different number of instructions from run to run
+
+**Severity:** Medium (verify's metrics step fails with nothing changed) · **Area:** the VM's run counts (`vm_instructions`, `src/vm/dispatch.rs`); the cause isn't traced · **Verified:** 2026-12-19 (0a44a10b) · **From:** Phase 6 of the benchmark roadmap, where `cargo xtask verify p6-inject --base p6-base --only parity,metrics` failed on two runs of the same tree
+
+```flux
+fn fold_int(lo: Int, hi: Int, acc: Int, f: (Int, Int) -> Int) -> Int {
+    if lo > hi { acc } else { fold_int(lo + 1, hi, f(lo, acc), f) }
+}
+
+fn fold_while(lo: Int, hi: Int, acc: Int, f: (Int, Int) -> Option<Int>) -> Int {
+    if lo > hi { acc } else {
+        match f(lo, acc) {
+            Some(next) -> fold_while(lo + 1, hi, next, f),
+            None -> acc,
+        }
+    }
+}
+
+fn pyth(n: Int) -> Int {
+    fold_int(1, n / 3, 0, \(x, xcount) -> {
+        let xx = x * x
+        fold_int(x + 1, n / 2, xcount, \(y, ycount) -> {
+            let yy = y * y
+            fold_while(y + 1, n / 2, ycount, \(z, zcount) -> {
+                let zz = z * z
+                if xx + yy == zz { Some(zcount + 1) }
+                else if xx + yy >= zz && x + y + z <= n { Some(zcount) }
+                else { None }
+            })
+        })
+    })
+}
+
+fn main() with IO {
+    print(pyth(12))
+}
+```
+
+It prints 1 every time. Run 20 times with `flux program.flx --metrics m.tsv`,
+`vm_instructions` is 2710 in 18 runs and 2714 in 2. With `pyth(100)` it is
+167472 or 167505. `tests/parity/bench_pyth.flx`, which runs both and leaves
+the folds unannotated, gave 172534 or 172571 on `vm`, and four values from
+172550 to 172587 on `vm_opt`, with and without `--no-cache`. `vm_allocs`,
+`bytecode_bytes`, `core_size` and the `aether_*` counts are the same on
+every run, and so are the `--dump-core -O` and `--dump-cfg -O` output. An
+empty program and one fold with a single closure over 1..1000 give the same
+count every time.
+
+So the program compiles the same way and the VM runs more instructions on
+some runs. The counter is one increment per dispatched instruction, so some
+path the VM takes depends on something other than the program: an address,
+a hash order, or the time. Which one isn't known.
+
+verify's metrics step judges `vm_instructions` exactly (0190 §12), so a run
+that gets the other value fails it on `bench_pyth.flx` with nothing changed,
+as [KI-212](#ki-212) does for async programs. Pass such a run with
+`--accept-metrics` after checking that the only worse count is this one.
+
+### KI-293 — Natively, joining many outstanding tasks takes time quadratic in their number
+
+**Severity:** Medium (the answers are right; 16,000 tasks take 7.9 s) · **Area:** native task runtime (`runtime/c/tasks.c`) · **Verified:** 2026-12-19 (7e0be73b), macOS arm64 only · **From:** the fan-out benchmark's prototype (Phase 5)
+
+```flux
+import Flow.Task as Task
+
+fn job(i: Int) -> Int { i * 2 }
+
+fn spawn_all(i: Int, n: Int, acc: List<Task<Int>>) -> List<Task<Int>> {
+    if i > n { acc } else { spawn_all(i + 1, n, [Task.spawn(fn() { job(i) }) | acc]) }
+}
+
+fn join_all(ts: List<Task<Int>>, sum: Int) -> Int {
+    match ts {
+        [t | rest] -> join_all(rest, sum + Task.blocking_join(t)),
+        [] -> sum
+    }
+}
+
+fn main() with IO {
+    print(join_all(spawn_all(1, 16000, []), 0))
+}
+```
+
+Both backends print the same sum. With each task looping 200 times, native
+runs take 0.02, 0.11, 0.46, 1.92 and 7.94 s for 1,000, 2,000, 4,000, 8,000
+and 16,000 tasks: four times as long for each doubling. The VM takes 0.83,
+1.14 and 2.31 s for 5,000, 10,000 and 20,000. Spawning each task and joining
+it at once is linear natively: 16,000 take 0.22 s.
+
+`flux_task_spawn` starts a pthread for every task, where the VM runs tasks on
+a pool of worker threads. `flux_task_blocking_join` calls `pthread_join` on a
+thread that has usually already exited, and a sample of the 20,000-task run
+has `_pthread_join` at the top of the stack almost all the time. So the cost
+of one join seems to grow with the number of exited threads not yet joined.
+That is a guess about macOS's libpthread, not read in its source. Linux and
+Windows weren't measured. The task registry is a linked list, and
+`flux_task_lookup` and `flux_task_free_slot` walk it, but with the newest
+task joined first, as here, that walk stops at the head.
+
+### KI-292 — Natively, under `run_async_with_workers`, a forked fiber still running when the root returns leaks
+
+**Severity:** Medium (a fixed number of blocks per run; the answers are right) · **Area:** native async scheduler, teardown of a run · **Verified:** 2026-12-19 (7e0be73b), `--native --debug-heap --leak-check` · **From:** the chameneos benchmark's prototype (Phase 5)
+
+```flux
+import Flow.Async exposing (..)
+import Flow.Channel as Channel
+
+fn child(done: Channel<Int>) -> Int with Async {
+    Channel.send(done, 1)
+    0
+}
+
+fn body() -> Int with Async {
+    let done = Channel.make(1)
+    fn run() -> Int with Async { child(done) }
+    fn inner(s: Scope) -> Int with Async {
+        fork(s, run)
+        match Channel.recv(done) { Some(v) -> v, None -> 0 }
+    }
+    scope(inner)
+}
+
+fn main() with IO {
+    print(run_async_with_workers(1, body))
+}
+```
+
+Both backends print 1. Natively, `--leak-check` reports 8 blocks live at exit,
+the first effect handlers allocated at `main`, then closures from
+`fiber_run_async_with_prim`. With `run_async(body)` nothing leaks;
+`run_async_with_workers(2, body)` leaks the same 8. Two `yield_now()`
+calls after the `recv`, which let `child` return before the root does, stop
+the leak. So it seems a fiber the run's teardown finds unfinished isn't freed.
+In the chameneos prototype, two `run_async` calls whose fibers were still
+running leaked too (12 blocks); a program with two `run_async` calls and no
+`fork` doesn't leak.
+
+### KI-291 — A lambda that calls a function declared `with Async` is refused: E400, missing `AsyncFail`
+
+**Severity:** Medium (a valid program is refused; a nested named function works) · **Area:** effect inference for lambdas, the `Async` effect alias · **Verified:** 2026-12-19 (7e0be73b), on the VM and natively · **From:** the ping-pong benchmark's prototype (Phase 5)
+
+```flux
+import Flow.Async exposing (..)
+
+fn work(x: Int) -> Int with Async { yield_now(); x + 1 }
+
+fn body() -> Int with Async {
+    let k = 5
+    let f = fn() { work(k) }
+    f()
+}
+
+fn main() with IO {
+    print(run_async(body))
+}
+```
+
+```text
+error[E400]: Missing Ambient Effect
+Call to `work` requires effect `AsyncFail` in this function signature.
+```
+
+The same lambda passed straight to `both` or `run_async` is refused the same
+way. A lambda that calls `yield_now()` itself, not through `work`, compiles,
+and so does a nested `fn left() -> Int with Async { work(k) }` that captures
+`k`. `Async` is an alias for `<Suspend | Fork | GetContext | AsyncFail>`
+(KI-094's entry tells how such an alias was left unexpanded once), so the
+lambda's inferred row likely misses the alias's expansion at some step; not
+traced.
+
+### KI-290 — Natively, a top-level `let` whose value is computed is computed again at each use, and each result leaks
+
+**Severity:** Medium (memory grows with each use; the answers are right) · **Area:** native lowering of a zero-argument top-level definition (`def x = …` in Core); the cause isn't traced · **Verified:** 2026-12-19 (452c47f8) · **From:** the fasta benchmark (Phase 4b), whose peak memory grew with its size
+
+```flux
+import Flow.String as String
+
+let base = "GGCCGGGCGC"
+
+let twice = base + base
+
+fn walk(i: Int, acc: Int) -> Int {
+    if i == 0 { acc } else { walk(i - 1, acc + String.string_len(twice)) }
+}
+
+fn main() with IO {
+    print(walk(1000, 0))
+}
+```
+
+Both backends print 20000. Built with `--native --leak-check`, the program
+reports 1,000 leaked Strings of 32 bytes, each allocated in `walk` at
+`glob3.flx:5:13`, the `base + base` of `twice`'s definition, and
+`FLUX_HEAP_STATS` shows
+`allocs=1005 frees=5 live=1000`. Core has `def twice = Add(base, base)`, so
+each read of `twice` runs the concatenation again, and nothing releases the
+result. With `base` 287 characters long, a million reads peak at 629 MiB
+natively; the VM stays at 18 MiB.
+
+A top-level list of constructors, such as knights' `moves`, doesn't grow:
+knights peaks at 1.7 MiB at its full size. Whether such a list is built once
+or is static data hasn't been checked.
+
+fasta now builds `alu + alu` once, in `main`, and passes it down.
+
+### KI-289 — `string_slice` counts characters on the VM and bytes natively, and on the VM it copies the whole string
+
+**Severity:** High (the backends give different answers on non-ASCII text) · **Area:** the `StringSlice` and `Substring` primops: the VM's in `src/vm/core_dispatch.rs`, the C runtime's `flux_string_slice` in `runtime/c/string.c` · **Verified:** 2026-12-19 (452c47f8) · **From:** writing the k-nucleotide benchmark (Phase 4b)
+
+```flux
+import Flow.String as String
+
+fn main() with IO {
+    print(String.string_len("héllo"))
+    print(String.string_slice("héllo", 0, 2))
+    print(String.string_slice("héllo", 2, 5))
+}
+```
+
+Both backends print 6 for the length, the string's bytes. The VM then prints
+`"hé"` and `"llo"`, taking the indices as characters. Natively the indices
+are bytes, so it prints `"h\xC3"` and `"\xA9ll"`, which cut `é` in half. On
+ASCII text the two agree.
+
+The VM's slice also collects the whole string into a `Vec<char>` before it
+takes the part asked for, so each call costs the string's length, wherever
+the slice starts. A loop of one-character slices over a 160,000-character
+string takes 8.8 s on the VM, and four times as long for twice the string.
+Natively a slice copies only its own bytes. k-nucleotide slices every k-mer
+out of its sequence, so its VM time is quadratic in the sequence's length.
+
+Deciding the fix means choosing the unit: bytes, as `string_len` and the C
+runtime use, or characters, as the VM's slice uses.
+
 ### KI-288 — On the VM, a panic inside a lambda is reported at `<unknown>:0:1`
 
 **Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-12 (47260019), with and without `-O` · **From:** proposal 0212 on the VM

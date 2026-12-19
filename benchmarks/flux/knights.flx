@@ -1,0 +1,78 @@
+// After nofib's knights: a knight's tour of an 8 x 8 board by Warnsdorff's
+// rule, which moves to the square with the fewest onward moves, the first in
+// move order on a tie. The squares visited are a list, searched at every
+// test, as nofib's are. Round i starts from square i % 64; a tour that gets
+// stuck ends there. It prints a hash of every tour's path.
+import Flow.Env as Env
+import Flow.Array as Array
+
+type Move = Move(Int, Int)
+
+let moves = [Move(1, 2), Move(2, 1), Move(2, -1), Move(1, -2), Move(-1, -2), Move(-2, -1), Move(-2, 1), Move(-1, 2)]
+
+fn member(x: Int, xs: List<Int>) -> Bool {
+    match xs {
+        [] -> false,
+        [y | ys] -> x == y || member(x, ys),
+    }
+}
+
+// Whether the knight can land on (r, c): on the board and not yet visited.
+fn free(r: Int, c: Int, n: Int, path: List<Int>) -> Bool {
+    r >= 0 && r < n && c >= 0 && c < n && !member(r * n + c, path)
+}
+
+fn degree(r: Int, c: Int, n: Int, path: List<Int>, ms: List<Move>, acc: Int) -> Int {
+    match ms {
+        [] -> acc,
+        [Move(dr, dc) | rest] -> degree(r, c, n, path, rest, if free(r + dr, c + dc, n, path) { acc + 1 } else { acc }),
+    }
+}
+
+// The free square with the fewest onward moves, or -1 if there is none.
+fn best(r: Int, c: Int, n: Int, path: List<Int>, ms: List<Move>, sq: Int, deg: Int) -> Int {
+    match ms {
+        [] -> sq,
+        [Move(dr, dc) | rest] -> if free(r + dr, c + dc, n, path) {
+            pick(r, c, n, path, rest, sq, deg, (r + dr) * n + c + dc, degree(r + dr, c + dc, n, path, moves, 0))
+        } else {
+            best(r, c, n, path, rest, sq, deg)
+        },
+    }
+}
+
+fn pick(r: Int, c: Int, n: Int, path: List<Int>, ms: List<Move>, sq: Int, deg: Int, cand: Int, d: Int) -> Int {
+    if d < deg { best(r, c, n, path, ms, cand, d) } else { best(r, c, n, path, ms, sq, deg) }
+}
+
+fn tour(sq: Int, n: Int, path: List<Int>) -> List<Int> {
+    let next = best(sq / n, sq % n, n, path, moves, -1, 9)
+    if next < 0 { path } else { tour(next, n, [next | path]) }
+}
+
+fn hash(path: List<Int>, acc: Int) -> Int {
+    match path {
+        [] -> acc,
+        [sq | rest] -> hash(rest, (acc * 67 + sq + 1) % 1000000007),
+    }
+}
+
+fn run(i: Int, acc: Int) -> Int {
+    if i == 0 {
+        acc
+    } else {
+        let start = i % 64
+        run(i - 1, (acc + hash(tour(start, 8, [start]), 0)) % 1000000007)
+    }
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(run(size(10), 0))
+}

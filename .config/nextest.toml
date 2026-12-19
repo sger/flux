@@ -67,6 +67,14 @@ test-group = "native"
 filter = "test(/a_hundred_times/)"
 slow-timeout = { period = "120s", terminate-after = 5 }
 
+# A native corpus part builds and runs about 25 fixtures one at a time, which
+# took 120-300 s on a loaded macOS or Windows runner. Each way of each fixture
+# has its own 60 s limit (`check_fixture`), so a hang still fails inside the
+# test; the 300 s kill only cut off parts that were slow but not stuck.
+[[profile.ci.overrides]]
+filter = "test(/parity_fixtures_run_the_same_natively_part_/)"
+slow-timeout = { period = "120s", terminate-after = 5 }
+
 # Known flakes. Each entry retries its tests and lets a pass on a retry pass
 # the run; its retries still show in junit.xml. Every entry with
 # `flaky-result = "pass"` must cite a KI that is open in
