@@ -1,0 +1,192 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark clausify at a small size: a formula rewritten to clausal form in
+//      passes, with nested constructor patterns.
+// parity-expected-stdout-begin
+// 72
+// parity-expected-stdout-end
+
+type Formula = Sym(Int) | Not(Formula) | Dis(Formula, Formula) | Con(Formula, Formula)
+    | Imp(Formula, Formula) | Eqv(Formula, Formula)
+
+// The symbols on the left of <= and on its right, each sorted.
+type Clause = Clause(List<Int>, List<Int>)
+
+// Eliminate => and =.
+fn elim(f: Formula) -> Formula {
+    match f {
+        Sym(s) -> Sym(s),
+        Not(p) -> Not(elim(p)),
+        Dis(p, q) -> Dis(elim(p), elim(q)),
+        Con(p, q) -> Con(elim(p), elim(q)),
+        Imp(p, q) -> Dis(Not(elim(p)), elim(q)),
+        Eqv(p, q) -> Con(elim(Imp(p, q)), elim(Imp(q, p))),
+    }
+}
+
+// Push negations down to the symbols.
+fn negin(f: Formula) -> Formula {
+    match f {
+        Not(Dis(p, q)) -> Con(negin(Not(p)), negin(Not(q))),
+        Not(Con(p, q)) -> Dis(negin(Not(p)), negin(Not(q))),
+        Not(Not(p)) -> negin(p),
+        Dis(p, q) -> Dis(negin(p), negin(q)),
+        Con(p, q) -> Con(negin(p), negin(q)),
+        _ -> f,
+    }
+}
+
+fn conjunct(f: Formula) -> Bool {
+    match f {
+        Con(_, _) -> true,
+        _ -> false,
+    }
+}
+
+// Push disjunctions below conjunctions.
+fn disin(f: Formula) -> Formula {
+    match f {
+        Dis(p, Con(q, r)) -> Con(disin(Dis(p, q)), disin(Dis(p, r))),
+        Dis(Con(p, q), r) -> Con(disin(Dis(p, r)), disin(Dis(q, r))),
+        Dis(p, q) -> disin_parts(disin(p), disin(q)),
+        Con(p, q) -> Con(disin(p), disin(q)),
+        _ -> f,
+    }
+}
+
+fn disin_parts(dp: Formula, dq: Formula) -> Formula {
+    if conjunct(dp) || conjunct(dq) { disin(Dis(dp, dq)) } else { Dis(dp, dq) }
+}
+
+// The conjuncts, onto acc.
+fn split(f: Formula, acc: List<Formula>) -> List<Formula> {
+    match f {
+        Con(p, q) -> split(p, split(q, acc)),
+        _ -> [f | acc],
+    }
+}
+
+// x into a sorted list, once.
+fn insert(x: Int, xs: List<Int>) -> List<Int> {
+    match xs {
+        [] -> [x],
+        [y | ys] -> if x < y { [x | xs] } else if x > y { [y | insert(x, ys)] } else { xs },
+    }
+}
+
+fn clause(f: Formula, c: Clause) -> Clause {
+    match f {
+        Dis(p, q) -> clause(p, clause(q, c)),
+        Sym(s) -> match c {
+            Clause(pos, neg) -> Clause(insert(s, pos), neg),
+        },
+        Not(Sym(s)) -> match c {
+            Clause(pos, neg) -> Clause(pos, insert(s, neg)),
+        },
+        _ -> c,
+    }
+}
+
+fn member(x: Int, xs: List<Int>) -> Bool {
+    match xs {
+        [] -> false,
+        [y | ys] -> x == y || member(x, ys),
+    }
+}
+
+// Whether a symbol is on both sides.
+fn taut(pos: List<Int>, neg: List<Int>) -> Bool {
+    match pos {
+        [] -> false,
+        [x | xs] -> member(x, neg) || taut(xs, neg),
+    }
+}
+
+fn compare_lists(xs: List<Int>, ys: List<Int>) -> Int {
+    match xs {
+        [] -> match ys {
+            [] -> 0,
+            _ -> -1,
+        },
+        [x | xt] -> match ys {
+            [] -> 1,
+            [y | yt] -> if x < y { -1 } else if x > y { 1 } else { compare_lists(xt, yt) },
+        },
+    }
+}
+
+fn compare_clauses(a: Clause, b: Clause) -> Int {
+    match a {
+        Clause(ap, an) -> match b {
+            Clause(bp, bn) -> then_compare(compare_lists(ap, bp), an, bn),
+        },
+    }
+}
+
+fn then_compare(c: Int, xs: List<Int>, ys: List<Int>) -> Int {
+    if c != 0 { c } else { compare_lists(xs, ys) }
+}
+
+// c into a sorted list of clauses, once.
+fn insert_clause(c: Clause, cs: List<Clause>) -> List<Clause> {
+    match cs {
+        [] -> [c],
+        [d | ds] -> insert_at(compare_clauses(c, d), c, d, ds, cs),
+    }
+}
+
+fn insert_at(o: Int, c: Clause, d: Clause, ds: List<Clause>, cs: List<Clause>) -> List<Clause> {
+    if o < 0 { [c | cs] } else if o > 0 { [d | insert_clause(c, ds)] } else { cs }
+}
+
+// The clauses of the conjuncts that aren't tautologies, sorted, as nofib's
+// foldr does it: from the last conjunct to the first.
+fn unicl(fs: List<Formula>) -> List<Clause> {
+    match fs {
+        [] -> [],
+        [f | rest] -> add_clause(clause(f, Clause([], [])), unicl(rest)),
+    }
+}
+
+fn add_clause(c: Clause, x: List<Clause>) -> List<Clause> {
+    match c {
+        Clause(pos, neg) -> if taut(pos, neg) { x } else { insert_clause(c, x) },
+    }
+}
+
+fn hash_list(xs: List<Int>, acc: Int) -> Int {
+    match xs {
+        [] -> acc,
+        [x | xt] -> hash_list(xt, (acc * 31 + x + 1) % 1000000007),
+    }
+}
+
+fn hash_clauses(cs: List<Clause>, acc: Int) -> Int {
+    match cs {
+        [] -> acc,
+        [Clause(pos, neg) | rest] -> hash_clauses(rest, hash_list(neg, hash_list(pos, acc) * 7 + 3)),
+    }
+}
+
+fn formula(s: Int) -> Formula {
+    let a = Sym(s)
+    let three = Eqv(a, Eqv(a, a))
+    Eqv(three, Eqv(three, three))
+}
+
+fn clausify(f: Formula) -> List<Clause> {
+    unicl(split(disin(negin(elim(f))), []))
+}
+
+fn run(i: Int, acc: Int) -> Int {
+    if i == 0 {
+        acc
+    } else {
+        run(i - 1, (acc + hash_clauses(clausify(formula(i % 26)), 0)) % 1000000007)
+    }
+}
+
+
+fn main() with IO {
+    print(run(3, 0))
+}

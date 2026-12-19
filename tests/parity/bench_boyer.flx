@@ -1,0 +1,392 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark boyer at a small size: terms rewritten with a table of lemmas
+//      until the theorem is a tautology.
+// parity-expected-stdout-begin
+// 1
+// parity-expected-stdout-end
+
+import Flow.Array as Array
+
+type Term = Var(Int) | Fun(Int, List<Term>)
+
+type Lemma = Lemma(Term, Term)
+
+type Bind = Bind(Int, Term)
+
+type Unified = Fail | Matched(List<Bind>)
+
+// Variables: a b c d x y z u w are 0 to 8. Symbols start at 9, in nofib's
+// order: add1 9, and 10, append 11, cons 12, consp 13, difference 14,
+// divides 15, equal 16, even 17, exp 18, f 19, false 20, four 21, gcd 22,
+// greatereqp 23, greaterp 24, if 25, iff 26, implies 27, length 28,
+// lesseqp 29, lessp 30, listp 31, member 32, nil 33, nilp 34, nlistp 35,
+// not 36, odd 37, one 38, or 39, plus 40, quotient 41, remainder 42,
+// reverse 43, sub1 44, times 45, true 46, two 47, zero 48, zerop 49.
+let va = Var(0)
+let vb = Var(1)
+let vc = Var(2)
+let vd = Var(3)
+let vx = Var(4)
+let vy = Var(5)
+let vz = Var(6)
+let vu = Var(7)
+let vw = Var(8)
+
+let k_false = Fun(20, [])
+let k_four = Fun(21, [])
+let k_nil = Fun(33, [])
+let k_one = Fun(38, [])
+let k_true = Fun(46, [])
+let k_two = Fun(47, [])
+let k_zero = Fun(48, [])
+
+fn add1(a: Term) -> Term { Fun(9, [a]) }
+fn and_(a: Term, b: Term) -> Term { Fun(10, [a, b]) }
+fn append(a: Term, b: Term) -> Term { Fun(11, [a, b]) }
+fn cons(a: Term, b: Term) -> Term { Fun(12, [a, b]) }
+fn consp(a: Term) -> Term { Fun(13, [a]) }
+fn difference(a: Term, b: Term) -> Term { Fun(14, [a, b]) }
+fn divides(a: Term, b: Term) -> Term { Fun(15, [a, b]) }
+fn equal(a: Term, b: Term) -> Term { Fun(16, [a, b]) }
+fn even_(a: Term) -> Term { Fun(17, [a]) }
+fn exp_(a: Term, b: Term) -> Term { Fun(18, [a, b]) }
+fn f(a: Term) -> Term { Fun(19, [a]) }
+fn gcd_(a: Term, b: Term) -> Term { Fun(22, [a, b]) }
+fn greatereqp(a: Term, b: Term) -> Term { Fun(23, [a, b]) }
+fn greaterp(a: Term, b: Term) -> Term { Fun(24, [a, b]) }
+fn if_(a: Term, b: Term, c: Term) -> Term { Fun(25, [a, b, c]) }
+fn iff(a: Term, b: Term) -> Term { Fun(26, [a, b]) }
+fn implies(a: Term, b: Term) -> Term { Fun(27, [a, b]) }
+fn length_(a: Term) -> Term { Fun(28, [a]) }
+fn lesseqp(a: Term, b: Term) -> Term { Fun(29, [a, b]) }
+fn lessp(a: Term, b: Term) -> Term { Fun(30, [a, b]) }
+fn listp(a: Term) -> Term { Fun(31, [a]) }
+fn member(a: Term, b: Term) -> Term { Fun(32, [a, b]) }
+fn nilp(a: Term) -> Term { Fun(34, [a]) }
+fn nlistp(a: Term) -> Term { Fun(35, [a]) }
+fn not_(a: Term) -> Term { Fun(36, [a]) }
+fn odd_(a: Term) -> Term { Fun(37, [a]) }
+fn or_(a: Term, b: Term) -> Term { Fun(39, [a, b]) }
+fn plus(a: Term, b: Term) -> Term { Fun(40, [a, b]) }
+fn quotient(a: Term, b: Term) -> Term { Fun(41, [a, b]) }
+fn remainder(a: Term, b: Term) -> Term { Fun(42, [a, b]) }
+fn reverse_(a: Term) -> Term { Fun(43, [a]) }
+fn sub1(a: Term) -> Term { Fun(44, [a]) }
+fn times(a: Term, b: Term) -> Term { Fun(45, [a, b]) }
+fn zerop(a: Term) -> Term { Fun(49, [a]) }
+
+fn lemmas_of(id: Int) -> List<Lemma> {
+    if id == 10 {
+        [Lemma(and_(vx, vy), if_(vx, if_(vy, k_true, k_false), k_false))]
+    } else if id == 11 {
+        [Lemma(append(append(vx, vy), vz), append(vx, append(vy, vz)))]
+    } else if id == 13 {
+        [Lemma(consp(cons(vx, vy)), k_true)]
+    } else if id == 14 {
+        [
+            Lemma(difference(vx, vx), k_zero),
+            Lemma(difference(plus(vx, vy), vx), vy),
+            Lemma(difference(plus(vy, vx), vx), vy),
+            Lemma(difference(plus(vx, vy), plus(vx, vz)), difference(vy, vz)),
+            Lemma(difference(plus(vy, plus(vx, vz)), vx), plus(vy, vz)),
+            Lemma(difference(add1(plus(vy, vz)), vz), add1(vy)),
+            Lemma(difference(add1(add1(vx)), k_two), vx),
+        ]
+    } else if id == 15 {
+        [Lemma(divides(vx, vy), zerop(remainder(vy, vx)))]
+    } else if id == 16 {
+        [
+            Lemma(equal(plus(vx, vy), k_zero), and_(zerop(vx), zerop(vy))),
+            Lemma(equal(plus(vx, vy), plus(vx, vz)), equal(vy, vz)),
+            Lemma(equal(k_zero, difference(vx, vy)), not_(lessp(vy, vx))),
+            Lemma(equal(vx, difference(vx, vy)), or_(equal(vx, k_zero), zerop(vy))),
+            Lemma(equal(times(vx, vy), k_zero), or_(zerop(vx), zerop(vy))),
+            Lemma(equal(append(vx, vy), append(vx, vz)), equal(vy, vz)),
+            Lemma(equal(vy, times(vx, vy)), or_(equal(vy, k_zero), equal(vx, k_one))),
+            Lemma(equal(vx, times(vx, vy)), or_(equal(vx, k_zero), equal(vy, k_one))),
+            Lemma(equal(times(vx, vy), k_one), and_(equal(vx, k_one), equal(vy, k_one))),
+            Lemma(
+                equal(difference(vx, vy), difference(vz, vy)),
+                if_(lessp(vx, vy), not_(lessp(vy, vz)), if_(lessp(vz, vy), not_(lessp(vy, vx)), equal(vx, vz))),
+            ),
+            Lemma(equal(lessp(vx, vy), vz), if_(lessp(vx, vy), equal(k_true, vz), equal(k_false, vz))),
+        ]
+    } else if id == 17 {
+        [Lemma(even_(vx), if_(zerop(vx), k_true, odd_(sub1(vx))))]
+    } else if id == 18 {
+        [
+            Lemma(exp_(vx, plus(vy, vz)), times(exp_(vx, vy), exp_(vx, vz))),
+            Lemma(exp_(vx, times(vy, vz)), exp_(exp_(vx, vy), vz)),
+        ]
+    } else if id == 21 {
+        [Lemma(k_four, add1(add1(k_two)))]
+    } else if id == 22 {
+        [
+            Lemma(gcd_(vx, vy), gcd_(vy, vx)),
+            Lemma(gcd_(times(vx, vz), times(vy, vz)), times(vz, gcd_(vx, vy))),
+        ]
+    } else if id == 23 {
+        [Lemma(greatereqp(vx, vy), not_(lessp(vx, vy)))]
+    } else if id == 24 {
+        [Lemma(greaterp(vx, vy), lessp(vy, vx))]
+    } else if id == 25 {
+        [Lemma(if_(if_(vx, vy, vz), vu, vw), if_(vx, if_(vy, vu, vw), if_(vz, vu, vw)))]
+    } else if id == 26 {
+        [Lemma(iff(vx, vy), and_(implies(vx, vy), implies(vy, vx)))]
+    } else if id == 27 {
+        [Lemma(implies(vx, vy), if_(vx, if_(vy, k_true, k_false), k_true))]
+    } else if id == 28 {
+        [
+            Lemma(length_(reverse_(vx)), length_(vx)),
+            Lemma(length_(cons(vx, cons(vy, cons(vz, cons(vu, vw))))), plus(k_four, length_(vw))),
+        ]
+    } else if id == 29 {
+        [Lemma(lesseqp(vx, vy), not_(lessp(vy, vx)))]
+    } else if id == 30 {
+        [
+            Lemma(lessp(remainder(vx, vy), vy), not_(zerop(vy))),
+            Lemma(lessp(quotient(vx, vy), vx), and_(not_(zerop(vx)), lessp(k_one, vy))),
+            Lemma(lessp(plus(vx, vy), plus(vx, vz)), lessp(vy, vz)),
+            Lemma(lessp(times(vx, vz), times(vy, vz)), and_(not_(zerop(vz)), lessp(vx, vy))),
+            Lemma(lessp(vy, plus(vx, vy)), not_(zerop(vx))),
+        ]
+    } else if id == 31 {
+        [Lemma(listp(vx), or_(nilp(vx), consp(vx)))]
+    } else if id == 32 {
+        [
+            Lemma(member(vx, append(vy, vz)), or_(member(vx, vy), member(vx, vz))),
+            Lemma(member(vx, reverse_(vy)), member(vx, vy)),
+        ]
+    } else if id == 34 {
+        [Lemma(nilp(vx), equal(vx, k_nil))]
+    } else if id == 35 {
+        [Lemma(nlistp(vx), not_(listp(vx)))]
+    } else if id == 36 {
+        [Lemma(not_(vx), if_(vx, k_false, k_true))]
+    } else if id == 37 {
+        [Lemma(odd_(vx), even_(sub1(vx)))]
+    } else if id == 38 {
+        [Lemma(k_one, add1(k_zero))]
+    } else if id == 39 {
+        [Lemma(or_(vx, vy), if_(vx, k_true, if_(vy, k_true, k_false)))]
+    } else if id == 40 {
+        [
+            Lemma(plus(plus(vx, vy), vz), plus(vx, plus(vy, vz))),
+            Lemma(plus(remainder(vx, vy), times(vy, quotient(vx, vy))), vx),
+            Lemma(plus(vx, add1(vy)), add1(plus(vx, vy))),
+        ]
+    } else if id == 41 {
+        [
+            Lemma(quotient(plus(vx, plus(vx, vy)), k_two), plus(vx, quotient(vy, k_two))),
+            Lemma(quotient(times(vy, vx), vy), if_(zerop(vy), k_zero, vx)),
+        ]
+    } else if id == 42 {
+        [
+            Lemma(remainder(vx, k_one), k_zero),
+            Lemma(remainder(vx, vx), k_zero),
+            Lemma(remainder(times(vx, vy), vx), k_zero),
+            Lemma(remainder(times(vx, vy), vy), k_zero),
+        ]
+    } else if id == 43 {
+        [Lemma(reverse_(append(vx, vy)), append(reverse_(vy), reverse_(vx)))]
+    } else if id == 44 {
+        [Lemma(sub1(add1(vx)), vx)]
+    } else if id == 45 {
+        [
+            Lemma(times(vx, plus(vy, vz)), plus(times(vx, vy), times(vx, vz))),
+            Lemma(times(times(vx, vy), vz), times(vx, times(vy, vz))),
+            Lemma(times(vx, difference(vy, vz)), difference(times(vy, vx), times(vz, vx))),
+            Lemma(times(vx, add1(vy)), plus(vx, times(vx, vy))),
+        ]
+    } else if id == 47 {
+        [Lemma(k_two, add1(k_one))]
+    } else if id == 49 {
+        [Lemma(zerop(vx), equal(vx, k_zero))]
+    } else {
+        []
+    }
+}
+
+fn build_table(id: Int, acc: Array<List<Lemma>>) -> Array<List<Lemma>> {
+    if id == 50 { acc } else { build_table(id + 1, Array.push(acc, lemmas_of(id))) }
+}
+
+fn term_eq(a: Term, b: Term) -> Bool {
+    match a {
+        Var(i) -> match b {
+            Var(j) -> i == j,
+            _ -> false,
+        },
+        Fun(f1, as1) -> match b {
+            Fun(f2, as2) -> f1 == f2 && terms_eq(as1, as2),
+            _ -> false,
+        },
+    }
+}
+
+fn terms_eq(xs: List<Term>, ys: List<Term>) -> Bool {
+    match xs {
+        [] -> match ys {
+            [] -> true,
+            _ -> false,
+        },
+        [x | xt] -> match ys {
+            [y | yt] -> term_eq(x, y) && terms_eq(xt, yt),
+            _ -> false,
+        },
+    }
+}
+
+fn find(v: Int, subst: List<Bind>) -> Option<Term> {
+    match subst {
+        [] -> None,
+        [Bind(w, t) | rest] -> if v == w { Some(t) } else { find(v, rest) },
+    }
+}
+
+// Match term1 against the pattern term2, whose variables subst may bind.
+fn unify1(term1: Term, term2: Term, subst: List<Bind>) -> Unified {
+    match term2 {
+        Var(v) -> match find(v, subst) {
+            Some(t) -> if term_eq(term1, t) { Matched(subst) } else { Fail },
+            None -> Matched([Bind(v, term1) | subst]),
+        },
+        Fun(f2, as2) -> match term1 {
+            Fun(f1, as1) -> if f1 == f2 { unify_list(as1, as2, subst) } else { Fail },
+            _ -> Fail,
+        },
+    }
+}
+
+fn unify_list(ts1: List<Term>, ts2: List<Term>, subst: List<Bind>) -> Unified {
+    match ts1 {
+        [] -> match ts2 {
+            [] -> Matched(subst),
+            _ -> Fail,
+        },
+        [t1 | rest1] -> match ts2 {
+            [t2 | rest2] -> match unify1(t1, t2, subst) {
+                Matched(s) -> unify_list(rest1, rest2, s),
+                Fail -> Fail,
+            },
+            _ -> Fail,
+        },
+    }
+}
+
+fn apply_subst(subst: List<Bind>, term: Term) -> Term {
+    match term {
+        Var(v) -> match find(v, subst) {
+            Some(t) -> t,
+            None -> term,
+        },
+        Fun(f, args) -> Fun(f, apply_list(subst, args)),
+    }
+}
+
+fn apply_list(subst: List<Bind>, ts: List<Term>) -> List<Term> {
+    match ts {
+        [] -> [],
+        [t | rest] -> [apply_subst(subst, t) | apply_list(subst, rest)],
+    }
+}
+
+fn rewrite(term: Term, table: Array<List<Lemma>>) -> Term {
+    match term {
+        Var(_) -> term,
+        Fun(f, args) -> rewrite_with(Fun(f, rewrite_list(args, table)), Array.get_or(table, f, []), table),
+    }
+}
+
+fn rewrite_list(ts: List<Term>, table: Array<List<Lemma>>) -> List<Term> {
+    match ts {
+        [] -> [],
+        [t | rest] -> [rewrite(t, table) | rewrite_list(rest, table)],
+    }
+}
+
+fn rewrite_with(term: Term, ls: List<Lemma>, table: Array<List<Lemma>>) -> Term {
+    match ls {
+        [] -> term,
+        [Lemma(lhs, rhs) | rest] -> match unify1(term, lhs, []) {
+            Matched(s) -> rewrite(apply_subst(s, rhs), table),
+            Fail -> rewrite_with(term, rest, table),
+        },
+    }
+}
+
+fn elem(x: Term, xs: List<Term>) -> Bool {
+    match xs {
+        [] -> false,
+        [y | ys] -> term_eq(x, y) || elem(x, ys),
+    }
+}
+
+fn truep(x: Term, l: List<Term>) -> Bool {
+    match x {
+        Fun(46, _) -> true,
+        _ -> elem(x, l),
+    }
+}
+
+fn falsep(x: Term, l: List<Term>) -> Bool {
+    match x {
+        Fun(20, _) -> true,
+        _ -> elem(x, l),
+    }
+}
+
+fn tautologyp(x: Term, true_lst: List<Term>, false_lst: List<Term>) -> Bool {
+    if truep(x, true_lst) {
+        true
+    } else if falsep(x, false_lst) {
+        false
+    } else {
+        match x {
+            Fun(25, args) -> taut_if(args, true_lst, false_lst),
+            _ -> false,
+        }
+    }
+}
+
+// An if is a tautology when each branch is, under what its condition says.
+fn taut_if(args: List<Term>, true_lst: List<Term>, false_lst: List<Term>) -> Bool {
+    match args {
+        [cond | [t | [e | _]]] -> if truep(cond, true_lst) {
+            tautologyp(t, true_lst, false_lst)
+        } else if falsep(cond, false_lst) {
+            tautologyp(e, true_lst, false_lst)
+        } else {
+            tautologyp(t, [cond | true_lst], false_lst) && tautologyp(e, true_lst, [cond | false_lst])
+        },
+        _ -> false,
+    }
+}
+
+fn subst0() -> List<Bind> {
+    [
+        Bind(4, f(plus(plus(va, vb), plus(vc, k_zero)))),
+        Bind(5, f(times(times(va, vb), plus(vc, vd)))),
+        Bind(6, f(reverse_(append(append(va, vb), k_nil)))),
+        Bind(7, equal(plus(va, vb), difference(vx, vy))),
+        Bind(8, lessp(remainder(va, vb), member(va, length_(vb)))),
+    ]
+}
+
+fn theorem(xxxx: Term) -> Term {
+    implies(and_(implies(xxxx, vy), and_(implies(vy, vz), and_(implies(vz, vu), implies(vu, vw)))), implies(vx, vw))
+}
+
+fn test0(xxxx: Term, table: Array<List<Lemma>>) -> Bool {
+    tautologyp(rewrite(apply_subst(subst0(), theorem(xxxx)), table), [], [])
+}
+
+fn run(i: Int, table: Array<List<Lemma>>, acc: Int) -> Int {
+    if i == 0 { acc } else { run(i - 1, table, if test0(vx, table) { acc + 1 } else { acc }) }
+}
+
+
+fn main() with IO {
+    print(run(1, build_table(0, [||]), 0))
+}

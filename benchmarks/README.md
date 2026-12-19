@@ -14,8 +14,8 @@ Benchmark sources are organized by language:
 
 ## Curated Suite
 
-The benchmark suite is split into a smaller `core` set, a broader `extended` set, and an
-`effects` set of programs written with effect handlers.
+The benchmark suite is split into a smaller `core` set, a broader `extended` set, an
+`effects` set of programs written with effect handlers, and a `classic` set from nofib.
 
 Core benchmarks:
 
@@ -38,6 +38,18 @@ Extended benchmarks:
 - `lookup`: a long list searched to its end with a closure, again and again
 - `pyth`: three nested folds whose steps are closures over the outer folds' values
 - `hamming`: ordered lists merged into new ones that share their tails
+
+Classic benchmarks, from GHC's [nofib](https://gitlab.haskell.org/ghc/nofib). nofib's
+Haskell is lazy; each Flux program says in its header where it had to be made strict, and
+the ports follow the Flux program:
+
+- `exp3_8`: Peano naturals, 3^8 built by repeated addition onto a shared tail
+- `clausify`: a formula rewritten to clausal form in passes of nested pattern matches
+- `lambda`: an interpreter for a lambda calculus with closures and environment lists
+- `life`: the Game of Life on a board kept as lists of rows
+- `knights`: Warnsdorff's knight's tour, with the visited squares searched in a list
+- `boyer`: the Gabriel benchmark, a theorem rewritten with a table of lemmas
+- `constraints`: five n-queens solvers, among them backmarking, backjumping and forward checking
 
 Effects benchmarks, from [effect-handlers-bench](https://github.com/effect-handlers/effect-handlers-bench),
 `counter` and `mstate` from [Koka](https://github.com/koka-lang/koka)'s `test/bench`, and the
@@ -78,7 +90,7 @@ cargo install --locked hyperfine samply critcmp
 
 ```bash
 cargo xtask bench nqueens          # one benchmark
-cargo xtask bench core             # or extended, effects, or all
+cargo xtask bench core             # or extended, effects, classic, or all
 ```
 
 The harness first builds a release `flux` with the native backend and the Rust ports
@@ -124,6 +136,13 @@ written with. The harness runs each benchmark at one of two sizes, listed in
 | `lookup` | searches of a list of 1,000,000 | 3 | 200 |
 | `pyth` | the largest perimeter | 800 | 4,000 |
 | `hamming` | times the list is built | 20 | 1,000 |
+| `exp3_8` | rounds of 3^8 | 200 | 15,000 |
+| `clausify` | formulas put in clausal form | 10 | 1,000 |
+| `lambda` | products of two Church numerals | 40 | 4,000 |
+| `life` | generations of a 48 × 48 board | 200 | 15,000 |
+| `knights` | tours of an 8 × 8 board | 128 | 30,000 |
+| `boyer` | proofs of the theorem | 4 | 400 |
+| `constraints` | rounds of 6 to 8 queens with all five solvers | 2 | 350 |
 | `countdown` | the counter's starting value | 2,000,000 | 20,000,000 |
 | `iterator` | the range's upper end | 2,000,000 | 40,000,000 |
 | `counter` | the state's starting value | 2,000,000 | 20,000,000 |
@@ -1746,6 +1765,504 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `vm_allocs` | 48100752 | 48100752 | +0.00% |
 | `vm_instructions` | 57276395 | 57276395 | +0.00% |
 <!-- hamming-report:end -->
+
+## Peano Powers
+
+nofib's `exp3_8`: 3^8 in Peano naturals, n times, as a sum. nofib's `x * S y = x * y + x`
+recurses on the large operand, which Haskell's laziness makes cheap; in a strict language
+it nests as deep as the result. Here multiplication and powers loop with an accumulator,
+so each addition copies only the small operand onto a shared tail. It allocates millions
+of one-field cells that die young. Odd rounds start the product at 2, so no round's
+result is another's.
+
+Sources:
+
+- `benchmarks/flux/exp3_8.flx`
+- `benchmarks/rust/exp3_8.rs`
+- `benchmarks/go/exp3_8/main.go`
+- `benchmarks/haskell/exp3-8.hs`
+- `benchmarks/ocaml/exp3_8.ml`
+- `benchmarks/koka/exp3-8.kk`
+- `benchmarks/python/exp3_8.py`
+- `benchmarks/erlang/exp3_8.erl`
+- `benchmarks/elixir/exp3_8.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench exp3_8
+```
+
+Latest report:
+
+<!-- exp3-8-report:start -->
+# Peano Powers Benchmark Report
+
+- Generated: 2026-12-19 07:54 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 200 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `exp3_8/flux` | 1.282 s | 20.4 ms | 1.261 s | 1.302 s | 18.7 MiB | 42.50 G | 87.27× |
+| `exp3_8/flux-native` | 14.7 ms | 0.32 ms | 14.3 ms | 15.7 ms | 2.0 MiB | 335.0 M | 1.00× |
+| `exp3_8/rust` | 49.9 ms | 1.17 ms | 47.9 ms | 53.8 ms | 2.5 MiB | 1.11 G | 3.39× |
+| `exp3_8/python` | 298.5 ms | 3.86 ms | 292.9 ms | 302.9 ms | 10.6 MiB | 7.39 G | 20.32× |
+| `exp3_8/haskell` | 16.0 ms | 0.74 ms | 14.1 ms | 19.4 ms | 11.0 MiB | 236.0 M | 1.09× |
+| `exp3_8/ocaml` | 6.57 ms | 0.24 ms | 6.12 ms | 7.07 ms | 5.1 MiB | 149.5 M | 0.45× |
+| `exp3_8/koka` | 12.6 ms | 0.92 ms | 12.1 ms | 18.7 ms | 2.8 MiB | 244.7 M | 0.86× |
+| `exp3_8/erlang` | 96.1 ms | 1.80 ms | 93.2 ms | 101.1 ms | 63.6 MiB | 2.08 G | 6.54× |
+| `exp3_8/elixir` | 155.1 ms | 2.24 ms | 151.6 ms | 160.8 ms | 69.7 MiB | 2.99 G | 10.56× |
+| `exp3_8/go` | 18.7 ms | 0.86 ms | 17.5 ms | 20.8 ms | 10.2 MiB | 420.3 M | 1.28× |
+
+VM / native: 87.27×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 43 | – | – |
+| `aether_dups` | 4 | – | – |
+| `aether_reuses` | 1 | – | – |
+| `bytecode_bytes` | 6353 | – | – |
+| `compiler_allocs` | 1920116 | – | – |
+| `core_size` | 363 | – | – |
+| `vm_allocs` | 69909586 | – | – |
+| `vm_instructions` | 75830495 | – | – |
+<!-- exp3-8-report:end -->
+
+## Clausal Form
+
+nofib's `clausify`: the formula `(a = a = a) = (a = a = a) = (a = a = a)` put in clausal
+form by eliminating `=` and `=>`, pushing negations in and disjunctions below
+conjunctions, then collecting the clauses that aren't tautologies. Eliminating each `=`
+doubles the formula. nofib parses the formula from its input; here it is built, with a
+different symbol each round. The passes are nested constructor patterns, and the
+compiler reports one arm of `disin` as redundant, which it is not (KI-280).
+
+Sources:
+
+- `benchmarks/flux/clausify.flx`
+- `benchmarks/rust/clausify.rs`
+- `benchmarks/go/clausify/main.go`
+- `benchmarks/haskell/clausify.hs`
+- `benchmarks/ocaml/clausify.ml`
+- `benchmarks/koka/clausify.kk`
+- `benchmarks/python/clausify.py`
+- `benchmarks/erlang/clausify.erl`
+- `benchmarks/elixir/clausify.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench clausify
+```
+
+Latest report:
+
+<!-- clausify-report:start -->
+# Clausal Form Benchmark Report
+
+- Generated: 2026-12-19 07:54 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 10 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `clausify/flux` | 1.106 s | 11.9 ms | 1.097 s | 1.120 s | 24.2 MiB | 32.68 G | 102.44× |
+| `clausify/flux-native` | 10.8 ms | 0.19 ms | 10.4 ms | 11.2 ms | 3.4 MiB | 211.5 M | 1.00× |
+| `clausify/rust` | 23.6 ms | 0.70 ms | 22.7 ms | 26.2 ms | 5.2 MiB | 589.8 M | 2.18× |
+| `clausify/python` | 293.8 ms | 4.42 ms | 288.9 ms | 301.9 ms | 19.4 MiB | 7.50 G | 27.21× |
+| `clausify/haskell` | 15.9 ms | 0.55 ms | 14.1 ms | 18.5 ms | 12.0 MiB | 149.0 M | 1.47× |
+| `clausify/ocaml` | 14.3 ms | 0.76 ms | 13.5 ms | 17.1 ms | 7.9 MiB | 317.4 M | 1.32× |
+| `clausify/koka` | 8.97 ms | 0.21 ms | 8.61 ms | 9.46 ms | 4.4 MiB | 179.5 M | 0.83× |
+| `clausify/erlang` | 91.4 ms | 3.14 ms | 87.8 ms | 99.0 ms | 86.6 MiB | 1.84 G | 8.47× |
+| `clausify/elixir` | 149.7 ms | 2.78 ms | 146.6 ms | 158.9 ms | 91.4 MiB | 2.74 G | 13.86× |
+| `clausify/go` | 17.2 ms | 1.09 ms | 15.7 ms | 20.9 ms | 10.9 MiB | 444.3 M | 1.60× |
+
+VM / native: 102.44×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 5 | – | – |
+| `aether_drops` | 66 | – | – |
+| `aether_dups` | 53 | – | – |
+| `aether_reuses` | 10 | – | – |
+| `bytecode_bytes` | 7980 | – | – |
+| `compiler_allocs` | 2044152 | – | – |
+| `core_size` | 922 | – | – |
+| `vm_allocs` | 50421236 | – | – |
+| `vm_instructions` | 62533747 | – | – |
+<!-- clausify-report:end -->
+
+## Lambda Interpreter
+
+After nofib's `lambda`: an interpreter for a small lambda calculus, with de Bruijn
+variables, environment lists and closures. Each round multiplies two Church numerals and
+applies the product to a successor function and 0, about 20,000 applications.
+
+Sources:
+
+- `benchmarks/flux/lambda.flx`
+- `benchmarks/rust/lambda.rs`
+- `benchmarks/go/lambda/main.go`
+- `benchmarks/haskell/lambda.hs`
+- `benchmarks/ocaml/lambda.ml`
+- `benchmarks/koka/lambda.kk`
+- `benchmarks/python/lambda.py`
+- `benchmarks/erlang/lambda.erl`
+- `benchmarks/elixir/lambda.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench lambda
+```
+
+Latest report:
+
+<!-- lambda-report:start -->
+# Lambda Interpreter Benchmark Report
+
+- Generated: 2026-12-19 07:54 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 40 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `lambda/flux` | 1.153 s | 14.3 ms | 1.137 s | 1.164 s | 18.0 MiB | 34.97 G | 101.99× |
+| `lambda/flux-native` | 11.3 ms | 0.24 ms | 10.8 ms | 11.7 ms | 1.7 MiB | 313.6 M | 1.00× |
+| `lambda/rust` | 8.26 ms | 0.25 ms | 7.89 ms | 9.22 ms | 1.7 MiB | 205.3 M | 0.73× |
+| `lambda/python` | 236.6 ms | 2.90 ms | 230.6 ms | 240.4 ms | 9.9 MiB | 6.48 G | 20.92× |
+| `lambda/haskell` | 15.9 ms | 0.66 ms | 13.9 ms | 16.9 ms | 11.0 MiB | 155.6 M | 1.41× |
+| `lambda/ocaml` | 5.40 ms | 0.26 ms | 5.06 ms | 6.07 ms | 4.5 MiB | 105.3 M | 0.48× |
+| `lambda/koka` | 9.08 ms | 0.22 ms | 8.67 ms | 9.57 ms | 2.5 MiB | 236.9 M | 0.80× |
+| `lambda/erlang` | 80.7 ms | 2.68 ms | 77.6 ms | 89.0 ms | 59.2 MiB | 1.66 G | 7.13× |
+| `lambda/elixir` | 140.0 ms | 4.24 ms | 136.7 ms | 155.5 ms | 66.0 MiB | 2.57 G | 12.38× |
+| `lambda/go` | 13.0 ms | 0.42 ms | 12.2 ms | 14.1 ms | 10.2 MiB | 278.5 M | 1.15× |
+
+VM / native: 101.99×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 2 | – | – |
+| `aether_drops` | 57 | – | – |
+| `aether_dups` | 18 | – | – |
+| `aether_reuses` | 3 | – | – |
+| `bytecode_bytes` | 6753 | – | – |
+| `compiler_allocs` | 1955557 | – | – |
+| `core_size` | 521 | – | – |
+| `vm_allocs` | 51935843 | – | – |
+| `vm_instructions` | 74786701 | – | – |
+<!-- lambda-report:end -->
+
+## Game of Life
+
+After nofib's `life`: Conway's Game of Life on a 48 × 48 board kept as a list of rows of
+0s and 1s, with dead cells past the edges. Each generation rebuilds every row from the
+sums of three rows. It starts from an R-pentomino and prints the population at the end.
+
+Sources:
+
+- `benchmarks/flux/life.flx`
+- `benchmarks/rust/life.rs`
+- `benchmarks/go/life/main.go`
+- `benchmarks/haskell/life.hs`
+- `benchmarks/ocaml/life.ml`
+- `benchmarks/koka/life.kk`
+- `benchmarks/python/life.py`
+- `benchmarks/erlang/life.erl`
+- `benchmarks/elixir/life.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench life
+```
+
+Latest report:
+
+<!-- life-report:start -->
+# Game of Life Benchmark Report
+
+- Generated: 2026-12-19 07:55 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 200 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `life/flux` | 1.253 s | 6.30 ms | 1.246 s | 1.259 s | 18.3 MiB | 38.74 G | 98.96× |
+| `life/flux-native` | 12.7 ms | 0.32 ms | 11.8 ms | 13.4 ms | 1.7 MiB | 365.9 M | 1.00× |
+| `life/rust` | 31.9 ms | 0.98 ms | 30.1 ms | 35.0 ms | 1.9 MiB | 740.8 M | 2.52× |
+| `life/python` | 197.7 ms | 2.00 ms | 195.2 ms | 201.1 ms | 10.2 MiB | 4.68 G | 15.61× |
+| `life/haskell` | 15.8 ms | 0.34 ms | 14.1 ms | 16.5 ms | 11.0 MiB | 188.0 M | 1.25× |
+| `life/ocaml` | 10.8 ms | 0.76 ms | 9.34 ms | 12.3 ms | 5.1 MiB | 130.4 M | 0.85× |
+| `life/koka` | 7.11 ms | 0.10 ms | 6.95 ms | 7.37 ms | 2.6 MiB | 148.1 M | 0.56× |
+| `life/erlang` | 83.2 ms | 1.99 ms | 80.1 ms | 89.1 ms | 59.6 MiB | 1.66 G | 6.57× |
+| `life/elixir` | 142.7 ms | 3.60 ms | 138.6 ms | 154.3 ms | 66.2 MiB | 2.57 G | 11.27× |
+| `life/go` | 18.7 ms | 0.30 ms | 17.9 ms | 19.5 ms | 10.4 MiB | 443.4 M | 1.47× |
+
+VM / native: 98.96×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 7 | – | – |
+| `aether_drops` | 79 | – | – |
+| `aether_dups` | 24 | – | – |
+| `aether_reuses` | 7 | – | – |
+| `bytecode_bytes` | 7115 | – | – |
+| `compiler_allocs` | 1995369 | – | – |
+| `core_size` | 663 | – | – |
+| `vm_allocs` | 54464503 | – | – |
+| `vm_instructions` | 93074236 | – | – |
+<!-- life-report:end -->
+
+## Knight's Tour
+
+After nofib's `knights`: a knight's tour of an 8 × 8 board by Warnsdorff's rule, which
+moves to the free square with the fewest onward moves. The visited squares are a list,
+searched at every test, as nofib's are. Each round starts from another square, and a
+tour that gets stuck ends there.
+
+Sources:
+
+- `benchmarks/flux/knights.flx`
+- `benchmarks/rust/knights.rs`
+- `benchmarks/go/knights/main.go`
+- `benchmarks/haskell/knights.hs`
+- `benchmarks/ocaml/knights.ml`
+- `benchmarks/koka/knights.kk`
+- `benchmarks/python/knights.py`
+- `benchmarks/erlang/knights.erl`
+- `benchmarks/elixir/knights.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench knights
+```
+
+Latest report:
+
+<!-- knights-report:start -->
+# Knight's Tour Benchmark Report
+
+- Generated: 2026-12-19 07:55 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 128 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `knights/flux` | 1.064 s | 30.8 ms | 1.042 s | 1.099 s | 18.1 MiB | 34.06 G | 221.77× |
+| `knights/flux-native` | 4.80 ms | 0.14 ms | 4.54 ms | 5.18 ms | 1.7 MiB | 56.8 M | 1.00× |
+| `knights/rust` | 4.56 ms | 0.21 ms | 4.14 ms | 5.05 ms | 1.6 MiB | 35.4 M | 0.95× |
+| `knights/python` | 94.4 ms | 2.51 ms | 89.4 ms | 99.6 ms | 9.7 MiB | 2.56 G | 19.69× |
+| `knights/haskell` | 15.4 ms | 0.66 ms | 13.3 ms | 15.9 ms | 10.9 MiB | 97.9 M | 3.22× |
+| `knights/ocaml` | 5.45 ms | 0.49 ms | 5.14 ms | 8.03 ms | 2.5 MiB | 64.5 M | 1.14× |
+| `knights/koka` | 6.41 ms | 0.10 ms | 6.18 ms | 6.70 ms | 2.5 MiB | 127.9 M | 1.34× |
+| `knights/erlang` | 80.7 ms | 1.02 ms | 78.7 ms | 83.2 ms | 59.2 MiB | 1.60 G | 16.83× |
+| `knights/elixir` | 148.0 ms | 11.0 ms | 138.9 ms | 172.7 ms | 65.8 MiB | 2.53 G | 30.86× |
+| `knights/go` | 6.37 ms | 0.79 ms | 5.42 ms | 10.0 ms | 4.2 MiB | 40.3 M | 1.33× |
+
+VM / native: 221.77×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 1 | – | – |
+| `aether_drops` | 42 | – | – |
+| `aether_dups` | 3 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6820 | – | – |
+| `compiler_allocs` | 1961743 | – | – |
+| `core_size` | 676 | – | – |
+| `vm_allocs` | 44032351 | – | – |
+| `vm_instructions` | 84924590 | – | – |
+<!-- knights-report:end -->
+
+## Boyer Rewriting
+
+nofib's `boyer`, the Gabriel benchmark: a theorem rewritten with a set of lemmas until it
+is a tautology of nested ifs. The lemmas and the theorem are nofib's, in its order.
+nofib keeps each symbol's lemmas inside every term that applies it, a cycle only
+laziness can build; here, as in the Scheme original, they are in a table built once and
+indexed by the symbol. Every round proves the same theorem, so the Haskell port stops
+GHC from sharing the work between rounds.
+
+Sources:
+
+- `benchmarks/flux/boyer.flx`
+- `benchmarks/rust/boyer.rs`
+- `benchmarks/go/boyer/main.go`
+- `benchmarks/haskell/boyer.hs`
+- `benchmarks/ocaml/boyer.ml`
+- `benchmarks/koka/boyer.kk`
+- `benchmarks/python/boyer.py`
+- `benchmarks/erlang/boyer.erl`
+- `benchmarks/elixir/boyer.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench boyer
+```
+
+Latest report:
+
+<!-- boyer-report:start -->
+# Boyer Rewriting Benchmark Report
+
+- Generated: 2026-12-19 07:56 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 4 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `boyer/flux` | 1.202 s | 4.03 ms | 1.199 s | 1.206 s | 24.5 MiB | 34.40 G | 111.49× |
+| `boyer/flux-native` | 10.8 ms | 0.25 ms | 10.3 ms | 11.3 ms | 3.3 MiB | 279.1 M | 1.00× |
+| `boyer/rust` | 9.61 ms | 0.24 ms | 9.20 ms | 10.2 ms | 3.4 MiB | 243.2 M | 0.89× |
+| `boyer/python` | 207.4 ms | 8.18 ms | 200.8 ms | 229.7 ms | 15.6 MiB | 4.82 G | 19.24× |
+| `boyer/haskell` | 15.8 ms | 0.51 ms | 13.7 ms | 16.5 ms | 12.0 MiB | 166.5 M | 1.46× |
+| `boyer/ocaml` | 7.61 ms | 0.16 ms | 7.29 ms | 8.06 ms | 6.5 MiB | 175.0 M | 0.71× |
+| `boyer/koka` | 8.64 ms | 0.29 ms | 8.26 ms | 9.36 ms | 3.7 MiB | 207.6 M | 0.80× |
+| `boyer/erlang` | 85.3 ms | 4.77 ms | 80.2 ms | 105.6 ms | 68.6 MiB | 1.71 G | 7.91× |
+| `boyer/elixir` | 147.8 ms | 5.03 ms | 141.9 ms | 161.6 ms | 75.5 MiB | 2.62 G | 13.72× |
+| `boyer/go` | 11.5 ms | 0.64 ms | 10.5 ms | 14.7 ms | 10.5 MiB | 304.0 M | 1.07× |
+
+VM / native: 111.49×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 6 | – | – |
+| `aether_drops` | 88 | – | – |
+| `aether_dups` | 28 | – | – |
+| `aether_reuses` | 3 | – | – |
+| `bytecode_bytes` | 11660 | – | – |
+| `compiler_allocs` | 2631588 | – | – |
+| `core_size` | 3016 | – | – |
+| `vm_allocs` | 54184312 | – | – |
+| `vm_instructions` | 69459581 | – | – |
+<!-- boyer-report:end -->
+
+## Constraint Solvers
+
+nofib's `constraints` (Tolmach and Nordin, WAAAPL '99): five solvers count the n-queens
+solutions, by backtracking, backmarking, conflict-directed backjumping in two forms, and
+forward checking. nofib writes each as a lazy pass over the whole search tree; a strict
+language can't build that tree, so each solver here is the search its passes force.
+Backmarking and forward checking build a node's table of conflicts whole when the node
+is expanded, where nofib's is built only as far as it is read, and the backjumping
+solvers compute a node's label and its solutions in one pass. Round i solves 6 + i % 3
+queens with all five.
+
+Sources:
+
+- `benchmarks/flux/constraints.flx`
+- `benchmarks/rust/constraints.rs`
+- `benchmarks/go/constraints/main.go`
+- `benchmarks/haskell/constraints.hs`
+- `benchmarks/ocaml/constraints.ml`
+- `benchmarks/koka/constraints.kk`
+- `benchmarks/python/constraints.py`
+- `benchmarks/erlang/constraints.erl`
+- `benchmarks/elixir/constraints.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench constraints
+```
+
+Latest report:
+
+<!-- constraints-report:start -->
+# Constraint Solvers Benchmark Report
+
+- Generated: 2026-12-19 07:56 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 2 (smoke)
+- Toolchains: flux 25164cb5; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; Koka 3.2.9, 05:24:29 Sep 18 2026 (ghc release version); erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `constraints/flux` | 917.1 ms | 2.66 ms | 914.2 ms | 919.4 ms | 19.2 MiB | 26.41 G | 94.71× |
+| `constraints/flux-native` | 9.68 ms | 0.20 ms | 9.25 ms | 10.2 ms | 1.7 MiB | 204.7 M | 1.00× |
+| `constraints/rust` | 11.6 ms | 0.71 ms | 11.0 ms | 14.1 ms | 1.8 MiB | 302.8 M | 1.20× |
+| `constraints/python` | 138.5 ms | 1.47 ms | 134.9 ms | 141.1 ms | 10.7 MiB | 3.50 G | 14.30× |
+| `constraints/haskell` | 16.0 ms | 0.82 ms | 13.4 ms | 20.1 ms | 10.9 MiB | 118.2 M | 1.66× |
+| `constraints/ocaml` | 5.32 ms | 0.34 ms | 4.84 ms | 6.08 ms | 4.5 MiB | 73.3 M | 0.55× |
+| `constraints/koka` | 8.20 ms | 0.18 ms | 7.90 ms | 8.81 ms | 2.6 MiB | 163.0 M | 0.85× |
+| `constraints/erlang` | 81.6 ms | 2.23 ms | 78.9 ms | 88.6 ms | 59.2 MiB | 1.63 G | 8.43× |
+| `constraints/elixir` | 139.7 ms | 1.18 ms | 137.7 ms | 142.0 ms | 65.9 MiB | 2.54 G | 14.42× |
+| `constraints/go` | 9.59 ms | 0.22 ms | 9.14 ms | 10.1 ms | 9.8 MiB | 203.8 M | 0.99× |
+
+VM / native: 94.71×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 11 | – | – |
+| `aether_drops` | 102 | – | – |
+| `aether_dups` | 53 | – | – |
+| `aether_reuses` | 6 | – | – |
+| `bytecode_bytes` | 8497 | – | – |
+| `compiler_allocs` | 2154961 | – | – |
+| `core_size` | 1590 | – | – |
+| `vm_allocs` | 36192940 | – | – |
+| `vm_instructions` | 60834660 | – | – |
+<!-- constraints-report:end -->
 
 ## Countdown
 

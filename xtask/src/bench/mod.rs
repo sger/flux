@@ -42,7 +42,7 @@ impl ProfileWay {
 }
 
 pub struct Options {
-    /// A benchmark's name, or `core`, `extended`, `effects` or `all`.
+    /// A benchmark's name, or `core`, `extended`, `effects`, `classic` or `all`.
     pub target: String,
     /// An exact number of runs; otherwise hyperfine picks between 3 and 50.
     pub runs: Option<usize>,
