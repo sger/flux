@@ -68,6 +68,118 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-293 — Natively, joining many outstanding tasks takes time quadratic in their number
+
+**Severity:** Medium (the answers are right; 16,000 tasks take 7.9 s) · **Area:** native task runtime (`runtime/c/tasks.c`) · **Verified:** 2026-12-19 (7e0be73b), macOS arm64 only · **From:** the fan-out benchmark's prototype (Phase 5)
+
+```flux
+import Flow.Task as Task
+
+fn job(i: Int) -> Int { i * 2 }
+
+fn spawn_all(i: Int, n: Int, acc: List<Task<Int>>) -> List<Task<Int>> {
+    if i > n { acc } else { spawn_all(i + 1, n, [Task.spawn(fn() { job(i) }) | acc]) }
+}
+
+fn join_all(ts: List<Task<Int>>, sum: Int) -> Int {
+    match ts {
+        [t | rest] -> join_all(rest, sum + Task.blocking_join(t)),
+        [] -> sum
+    }
+}
+
+fn main() with IO {
+    print(join_all(spawn_all(1, 16000, []), 0))
+}
+```
+
+Both backends print the same sum. With each task looping 200 times, native
+runs take 0.02, 0.11, 0.46, 1.92 and 7.94 s for 1,000, 2,000, 4,000, 8,000
+and 16,000 tasks: four times as long for each doubling. The VM takes 0.83,
+1.14 and 2.31 s for 5,000, 10,000 and 20,000. Spawning each task and joining
+it at once is linear natively: 16,000 take 0.22 s.
+
+`flux_task_spawn` starts a pthread for every task, where the VM runs tasks on
+a pool of worker threads. `flux_task_blocking_join` calls `pthread_join` on a
+thread that has usually already exited, and a sample of the 20,000-task run
+has `_pthread_join` at the top of the stack almost all the time. So the cost
+of one join seems to grow with the number of exited threads not yet joined.
+That is a guess about macOS's libpthread, not read in its source. Linux and
+Windows weren't measured. The task registry is a linked list, and
+`flux_task_lookup` and `flux_task_free_slot` walk it, but with the newest
+task joined first, as here, that walk stops at the head.
+
+### KI-292 — Natively, under `run_async_with_workers`, a forked fiber still running when the root returns leaks
+
+**Severity:** Medium (a fixed number of blocks per run; the answers are right) · **Area:** native async scheduler, teardown of a run · **Verified:** 2026-12-19 (7e0be73b), `--native --debug-heap --leak-check` · **From:** the chameneos benchmark's prototype (Phase 5)
+
+```flux
+import Flow.Async exposing (..)
+import Flow.Channel as Channel
+
+fn child(done: Channel<Int>) -> Int with Async {
+    Channel.send(done, 1)
+    0
+}
+
+fn body() -> Int with Async {
+    let done = Channel.make(1)
+    fn run() -> Int with Async { child(done) }
+    fn inner(s: Scope) -> Int with Async {
+        fork(s, run)
+        match Channel.recv(done) { Some(v) -> v, None -> 0 }
+    }
+    scope(inner)
+}
+
+fn main() with IO {
+    print(run_async_with_workers(1, body))
+}
+```
+
+Both backends print 1. Natively, `--leak-check` reports 8 blocks live at exit,
+the first effect handlers allocated at `main`, then closures from
+`fiber_run_async_with_prim`. With `run_async(body)` nothing leaks;
+`run_async_with_workers(2, body)` leaks the same 8. Two `yield_now()`
+calls after the `recv`, which let `child` return before the root does, stop
+the leak. So it seems a fiber the run's teardown finds unfinished isn't freed.
+In the chameneos prototype, two `run_async` calls whose fibers were still
+running leaked too (12 blocks); a program with two `run_async` calls and no
+`fork` doesn't leak.
+
+### KI-291 — A lambda that calls a function declared `with Async` is refused: E400, missing `AsyncFail`
+
+**Severity:** Medium (a valid program is refused; a nested named function works) · **Area:** effect inference for lambdas, the `Async` effect alias · **Verified:** 2026-12-19 (7e0be73b), on the VM and natively · **From:** the ping-pong benchmark's prototype (Phase 5)
+
+```flux
+import Flow.Async exposing (..)
+
+fn work(x: Int) -> Int with Async { yield_now(); x + 1 }
+
+fn body() -> Int with Async {
+    let k = 5
+    let f = fn() { work(k) }
+    f()
+}
+
+fn main() with IO {
+    print(run_async(body))
+}
+```
+
+```text
+error[E400]: Missing Ambient Effect
+Call to `work` requires effect `AsyncFail` in this function signature.
+```
+
+The same lambda passed straight to `both` or `run_async` is refused the same
+way. A lambda that calls `yield_now()` itself, not through `work`, compiles,
+and so does a nested `fn left() -> Int with Async { work(k) }` that captures
+`k`. `Async` is an alias for `<Suspend | Fork | GetContext | AsyncFail>`
+(KI-094's entry tells how such an alias was left unexpanded once), so the
+lambda's inferred row likely misses the alias's expansion at some step; not
+traced.
+
 ### KI-290 — Natively, a top-level `let` whose value is computed is computed again at each use, and each result leaks
 
 **Severity:** Medium (memory grows with each use; the answers are right) · **Area:** native lowering of a zero-argument top-level definition (`def x = …` in Core); the cause isn't traced · **Verified:** 2026-12-19 (452c47f8) · **From:** the fasta benchmark (Phase 4b), whose peak memory grew with its size
