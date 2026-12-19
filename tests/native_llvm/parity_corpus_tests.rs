@@ -18,7 +18,11 @@ use flux::parity::report::{DisplayFilter, print_result};
 
 /// The corpus is split so that no one test carries all of it: each part is
 /// every `PARTS`-th fixture, so a new fixture lands in some part on its own.
-const PARTS: usize = 8;
+/// A part must finish well inside the `ci` profile's 300 s kill limit
+/// (`.config/nextest.toml`) on a CI runner, which builds one fixture at a
+/// time: at 8 parts they took 150–235 s, and the benchmark fixtures pushed
+/// one past the limit.
+const PARTS: usize = 12;
 
 fn corpus_part(part: usize) {
     let files: Vec<PathBuf> = fixtures_in(&root().join("tests/parity"))
@@ -128,4 +132,24 @@ fn parity_fixtures_run_the_same_natively_part_7() {
 #[test]
 fn parity_fixtures_run_the_same_natively_part_8() {
     corpus_part(7)
+}
+
+#[test]
+fn parity_fixtures_run_the_same_natively_part_9() {
+    corpus_part(8)
+}
+
+#[test]
+fn parity_fixtures_run_the_same_natively_part_10() {
+    corpus_part(9)
+}
+
+#[test]
+fn parity_fixtures_run_the_same_natively_part_11() {
+    corpus_part(10)
+}
+
+#[test]
+fn parity_fixtures_run_the_same_natively_part_12() {
+    corpus_part(11)
 }
