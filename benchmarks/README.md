@@ -15,7 +15,8 @@ Benchmark sources are organized by language:
 ## Curated Suite
 
 The benchmark suite is split into a smaller `core` set, a broader `extended` set, an
-`effects` set of programs written with effect handlers, and a `classic` set from nofib.
+`effects` set of programs written with effect handlers, a `classic` set from nofib and
+the Benchmarks Game, and a `runtime` set whose fibers pass values over channels.
 
 Core benchmarks:
 
@@ -86,6 +87,21 @@ Each effects program but `fibonacci_recursive` has a direct-style twin,
 time ratio is the effect overhead. The other languages' ports follow the twin, except
 OCaml's, which use OCaml 5's effect handlers where a clause resumes at most once.
 
+Runtime benchmarks, which measure `Flow.Async` and `Flow.Channel`: the VM's scheduler is
+Rust, the native one is linked into the program. Each Flux program runs its fibers on one
+worker, with `run_async_with_workers(1, …)`, so the ports run on one core too: Go sets
+`GOMAXPROCS` to 1, Erlang and Elixir get one scheduler (`+S 1`), Haskell runs on GHC's
+non-threaded runtime, OCaml on a fiber scheduler written with its effect handlers in each
+port, and Python on `asyncio`. Rust's standard library has no green threads, so its ports
+use OS threads and `std::sync::mpsc`, on as many cores as the OS gives them. Koka's
+standard library has no channels, so there are no Koka ports.
+
+- `ping_pong`: a number passed back and forth between two fibers over two rendezvous channels
+- `chameneos`: the Benchmarks Game's chameneos-redux, creatures meeting through a mall fiber
+
+A third, `fanout`, n tasks spawned onto `Flow.Task`'s threads and joined, waits on
+KI-293: natively joining many tasks takes time quadratic in their number.
+
 ## Tools
 
 The harness is `cargo xtask bench` (`xtask/src/bench/`). It runs the same way on Linux,
@@ -101,7 +117,7 @@ cargo install --locked hyperfine samply critcmp
 
 ```bash
 cargo xtask bench nqueens          # one benchmark
-cargo xtask bench core             # or extended, effects, classic, or all
+cargo xtask bench core             # or extended, effects, classic, runtime, or all
 ```
 
 The harness first builds a release `flux` with the native backend and the Rust ports
@@ -178,6 +194,8 @@ written with. The harness runs each benchmark at one of two sizes, listed in
 | `rec_motzkin` | `n`, the Motzkin number's index | 16 | 20 |
 | `rec_sudan` | times `S(2, 2, 2)` is computed | 30,000 | 1,000,000 |
 | `rec_evenodd` | `n` in `even(n)` and `odd(n)` | 10,000 | 1,000,000 |
+| `ping_pong` | round trips | 300,000 | 800,000 |
+| `chameneos` | meetings in each of the two games | 50,000 | 200,000 |
 
 ```bash
 cargo xtask bench core --full --no-vm   # native Flux against the other languages
@@ -4648,3 +4666,141 @@ From `flux --metrics` on the VM case. They are the same on every run of the same
 | `vm_allocs` | 153006 | 153003 | +0.00% |
 | `vm_instructions` | 241902 | 241901 | +0.00% |
 <!-- rec-evenodd-report:end -->
+
+## Channel Ping-Pong
+
+Two fibers on one worker pass a number back and forth over two rendezvous channels, n
+round trips: the pinger sends 1 to n, the ponger answers each with one more. It prints
+how many the ponger answered and the sum of the answers. Each round trip is two channel
+handoffs and two fiber switches.
+
+Sources:
+
+- `benchmarks/flux/ping_pong.flx`
+- `benchmarks/rust/ping_pong.rs`
+- `benchmarks/go/ping_pong/main.go`
+- `benchmarks/haskell/ping-pong.hs`
+- `benchmarks/ocaml/ping_pong.ml`
+- `benchmarks/python/ping_pong.py`
+- `benchmarks/erlang/ping_pong.erl`
+- `benchmarks/elixir/ping_pong.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench ping_pong
+```
+
+Latest report:
+
+<!-- ping-pong-report:start -->
+# Channel Ping-Pong Benchmark Report
+
+- Generated: 2026-12-19 11:40 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 300000 (smoke)
+- Toolchains: flux 7e0be73b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `ping_pong/flux` | 1.231 s | 6.33 ms | 1.226 s | 1.238 s | 19.7 MiB | 30.26 G | 2.38× |
+| `ping_pong/flux-native` | 517.2 ms | 2.69 ms | 515.3 ms | 521.8 ms | 18.5 MiB | 10.60 G | 1.00× |
+| `ping_pong/rust` | 879.5 ms | 38.7 ms | 856.8 ms | 924.2 ms | 1.6 MiB | 8.35 G | 1.70× |
+| `ping_pong/python` | 8.941 s | 34.5 ms | 8.912 s | 8.979 s | 16.2 MiB | 43.73 G | 17.29× |
+| `ping_pong/haskell` | 27.9 ms | 1.98 ms | 16.3 ms | 32.2 ms | 11.0 MiB | 453.0 M | 0.05× |
+| `ping_pong/ocaml` | 36.0 ms | 0.23 ms | 35.5 ms | 36.4 ms | 4.7 MiB | 547.7 M | 0.07× |
+| `ping_pong/erlang` | 534.1 ms | 2.20 ms | 531.6 ms | 536.2 ms | 48.2 MiB | 3.03 G | 1.03× |
+| `ping_pong/elixir` | 581.6 ms | 4.34 ms | 575.6 ms | 586.5 ms | 55.5 MiB | 3.56 G | 1.12× |
+| `ping_pong/go` | 39.4 ms | 0.73 ms | 37.5 ms | 41.8 ms | 4.2 MiB | 894.1 M | 0.08× |
+
+VM / native: 2.38×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 54 | – | – |
+| `aether_dups` | 6 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 6890 | – | – |
+| `compiler_allocs` | 2188224 | – | – |
+| `core_size` | 369 | – | – |
+| `vm_allocs` | 34203492 | – | – |
+| `vm_instructions` | 29402223 | – | – |
+<!-- ping-pong-report:end -->
+
+## Chameneos
+
+The Benchmarks Game's chameneos-redux, on channels: creature fibers ask a mall fiber for
+a meeting, the mall pairs two requests, and both creatures take the complement of their
+two colours. After n meetings the mall turns every request away. It runs a game of 3
+creatures and one of 10, as the original does, and prints the complement table and each
+game's total of meetings, 2n. The original also prints each creature's count and how
+often it met itself; those depend on the order the fibers run in, so they aren't printed.
+
+Sources:
+
+- `benchmarks/flux/chameneos.flx`
+- `benchmarks/rust/chameneos.rs`
+- `benchmarks/go/chameneos/main.go`
+- `benchmarks/haskell/chameneos.hs`
+- `benchmarks/ocaml/chameneos.ml`
+- `benchmarks/python/chameneos.py`
+- `benchmarks/erlang/chameneos.erl`
+- `benchmarks/elixir/chameneos.ex`
+
+Run the cross-language benchmark:
+
+```bash
+cargo xtask bench chameneos
+```
+
+Latest report:
+
+<!-- chameneos-report:start -->
+# Chameneos Benchmark Report
+
+- Generated: 2026-12-19 11:41 UTC
+- Machine: macos-aarch64
+- Runs: 3 to 50, as hyperfine chose, warmup: 1
+- Workload: 50000 (smoke)
+- Toolchains: flux 7e0be73b; hyperfine 2.0.0; rustc 1.100.1 (20ddd0171 2026-11-25); Python 3.9.6; ghc 9.10.3; ocamlopt 5.5.2; erlang OTP 29; elixir 1.20.5; go1.27.5 darwin/arm64
+
+| Case | Mean | ± σ | Min | Max | Peak RSS | Instructions | × native |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| `chameneos/flux` | 989.1 ms | 5.81 ms | 982.4 ms | 992.6 ms | 20.4 MiB | 25.56 G | 2.78× |
+| `chameneos/flux-native` | 355.4 ms | 3.38 ms | 352.9 ms | 363.5 ms | 18.7 MiB | 6.97 G | 1.00× |
+| `chameneos/rust` | 793.4 ms | 4.23 ms | 790.3 ms | 798.2 ms | 2.0 MiB | 7.43 G | 2.23× |
+| `chameneos/python` | 6.420 s | 11.4 ms | 6.408 s | 6.431 s | 16.5 MiB | 34.87 G | 18.06× |
+| `chameneos/haskell` | 15.4 ms | 0.82 ms | 13.3 ms | 16.3 ms | 10.9 MiB | 251.4 M | 0.04× |
+| `chameneos/ocaml` | 19.0 ms | 0.25 ms | 18.6 ms | 20.0 ms | 4.6 MiB | 279.4 M | 0.05× |
+| `chameneos/erlang` | 280.0 ms | 2.60 ms | 273.9 ms | 283.4 ms | 48.2 MiB | 2.05 G | 0.79× |
+| `chameneos/elixir` | 332.5 ms | 2.91 ms | 327.8 ms | 337.4 ms | 55.6 MiB | 2.59 G | 0.94× |
+| `chameneos/go` | 27.9 ms | 0.51 ms | 26.8 ms | 28.7 ms | 4.2 MiB | 609.5 M | 0.08× |
+
+VM / native: 2.78×
+
+No baseline for macos-aarch64 yet: record one with --save-baseline.
+
+### VM counts
+
+From `flux --metrics` on the VM case. They are the same on every run of the same compiler.
+
+| Count | Now | Baseline | Change |
+|:---|---:|---:|---:|
+| `aether_allocs` | 0 | – | – |
+| `aether_drops` | 91 | – | – |
+| `aether_dups` | 13 | – | – |
+| `aether_reuses` | 0 | – | – |
+| `bytecode_bytes` | 7630 | – | – |
+| `compiler_allocs` | 2286864 | – | – |
+| `core_size` | 883 | – | – |
+| `vm_allocs` | 28408026 | – | – |
+| `vm_instructions` | 30507267 | – | – |
+<!-- chameneos-report:end -->
