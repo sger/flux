@@ -23,6 +23,7 @@ fn lifecycle_source(body: &str) -> String {
     format!(
         r#"
 import Flow.Async exposing (..)
+import Flow.Channel as Channel
 import Flow.Http exposing (..)
 import Flow.Map as Map
 import Flow.Stream as Stream
@@ -431,34 +432,42 @@ fn native_http_shutdown_now_cancels_streaming_response() {
     let port = free_port();
     let source = lifecycle_source(&format!(
         r#"
-fn very_late_chunk() {{
+// As in the VM's `streaming_shutdown_now_cancels_in_flight_stream`: the
+// server shuts down once the stream's first pull has run, so the headers are
+// out, rather than after a sleep a loaded runner can outlast.
+fn very_late_chunk(started) {{
     Stream.make(fn() {{
+        let _sent = Channel.try_send(started, 1)
         sleep(1000)
         Some(("too-late", Stream.empty()))
     }})
 }}
 
-fn handler(req) with Async {{
-    stream_response(200, {{}}, very_late_chunk())
-}}
-
-fn server() -> String with Async, AsyncFail {{
-    let h = serve_stream("127.0.0.1", {port}, handler)
-    let _sleep = sleep(100)
-    shutdown_now(h)
-    "forced"
-}}
-
-fn client() -> String with Async {{
-    let _wait = sleep(50)
-    let conn = Tcp.connect("127.0.0.1", {port})
-    let _write = Tcp.write_all(conn, "GET /force HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
-    let response = read_all_http(conn, "")
-    Tcp.close(conn)
-    response
-}}
-
 fn body() -> String with Async, AsyncFail {{
+    let ready = Channel.make(1)
+    let started = Channel.make(1)
+
+    fn handler(req) with Async {{
+        stream_response(200, {{}}, very_late_chunk(started))
+    }}
+
+    fn server() -> String with Async, AsyncFail {{
+        let h = serve_stream("127.0.0.1", {port}, handler)
+        Channel.send(ready, 1)
+        let _started = Channel.recv(started)
+        shutdown_now(h)
+        "forced"
+    }}
+
+    fn client() -> String with Async {{
+        let _ready = Channel.recv(ready)
+        let conn = Tcp.connect("127.0.0.1", {port})
+        let _write = Tcp.write_all(conn, "GET /force HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
+        let response = read_all_http(conn, "")
+        Tcp.close(conn)
+        response
+    }}
+
     let pair = both(server, client)
     pair.1
 }}
