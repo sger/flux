@@ -100,7 +100,7 @@
 //! cargo xtask phase <phase>... [--dry-run] [-- <nextest args>]
 //! cargo xtask phase --list
 //!     run the tests for compiler phases (`affected.rs`)
-//! cargo xtask bench <benchmark | core | extended | effects | classic | all> [--runs <n>] [--warmup <n>]
+//! cargo xtask bench <benchmark | core | extended | effects | classic | runtime | all> [--runs <n>] [--warmup <n>]
 //!                   [--full] [--save-baseline] [--no-check] [--no-readme]
 //!                   [--report-file <path>] [--no-vm] [--no-native] [--vms] [--no-build]
 //! cargo xtask bench <benchmark> --profile vm|native [--full] [--no-build]
@@ -164,7 +164,7 @@ const USAGE: &str = "usage:
   cargo xtask scale [--flux <path>] [<test>...]
   cargo xtask affected [<base ref>] [--path <path>]... [--dry-run] [-- <nextest args>]
   cargo xtask phase <phase>... [--dry-run] [-- <nextest args>] | --list
-  cargo xtask bench <benchmark | core | extended | effects | classic | all> [--runs <n>] [--warmup <n>] [--full] [--save-baseline] [--no-check] [--no-readme] [--report-file <path>] [--no-vm] [--no-native] [--vms] [--no-build]
+  cargo xtask bench <benchmark | core | extended | effects | classic | runtime | all> [--runs <n>] [--warmup <n>] [--full] [--save-baseline] [--no-check] [--no-readme] [--report-file <path>] [--no-vm] [--no-native] [--vms] [--no-build]
   cargo xtask bench <benchmark> --profile vm|native [--full] [--no-build]
   cargo xtask bench stats-diff <base.json> <head.json>
   cargo xtask tidy";

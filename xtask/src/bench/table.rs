@@ -16,6 +16,9 @@ pub enum Group {
     Effects,
     /// Programs from nofib and the Benchmarks Game, added in Phase 4.
     Classic,
+    /// Programs that pass values between fibers over channels, added in
+    /// Phase 5.
+    Runtime,
 }
 
 pub struct Benchmark {
@@ -44,6 +47,13 @@ impl Benchmark {
     /// The size every program of this benchmark is run with.
     pub fn size(&self, full: bool) -> &'static str {
         if full { self.full } else { self.smoke }
+    }
+
+    /// A runtime program runs its fibers on one worker, so its ports run on
+    /// one core: Erlang and Elixir get one scheduler, and the Go ports set
+    /// `GOMAXPROCS` themselves.
+    pub fn one_core(&self) -> bool {
+        self.group == Group::Runtime
     }
 
     /// The Haskell sources name a benchmark with dashes.
@@ -198,9 +208,12 @@ pub const BENCHMARKS: &[Benchmark] = &[
     // calls deep. Natively 1000000 runs in about 0.04 s, under the full
     // size's floor, and 2000000 overflows the stack.
     effect_bench("rec_evenodd", "Recursive Even/Odd", "rec-evenodd", true, "10000", "1000000"),
+    bench("ping_pong", "Channel Ping-Pong", "ping-pong", Group::Runtime, "300000", "800000"),
+    bench("chameneos", "Chameneos", "chameneos", Group::Runtime, "50000", "200000"),
 ];
 
-/// A benchmark's name, or `core`, `extended`, `effects`, `classic` or `all`.
+/// A benchmark's name, or `core`, `extended`, `effects`, `classic`, `runtime`
+/// or `all`.
 pub fn select(target: &str) -> Result<Vec<&'static Benchmark>, String> {
     let in_group = |group: Option<Group>| -> Vec<&'static Benchmark> {
         BENCHMARKS.iter().filter(|b| group.is_none_or(|g| b.group == g)).collect()
@@ -210,11 +223,12 @@ pub fn select(target: &str) -> Result<Vec<&'static Benchmark>, String> {
         "extended" => Ok(in_group(Some(Group::Extended))),
         "effects" => Ok(in_group(Some(Group::Effects))),
         "classic" => Ok(in_group(Some(Group::Classic))),
+        "runtime" => Ok(in_group(Some(Group::Runtime))),
         "all" => Ok(in_group(None)),
         name => BENCHMARKS.iter().find(|b| b.name == name).map(|b| vec![b]).ok_or_else(|| {
             let names: Vec<&str> = BENCHMARKS.iter().map(|b| b.name).collect();
             format!(
-                "unknown benchmark {name}; one of {}, or core, extended, effects, classic, all",
+                "unknown benchmark {name}; one of {}, or core, extended, effects, classic, runtime, all",
                 names.join(", ")
             )
         }),
@@ -231,7 +245,8 @@ mod tests {
         let extended = select("extended").unwrap().len();
         let effects = select("effects").unwrap().len();
         let classic = select("classic").unwrap().len();
-        assert_eq!(core + extended + effects + classic, select("all").unwrap().len());
+        let runtime = select("runtime").unwrap().len();
+        assert_eq!(core + extended + effects + classic + runtime, select("all").unwrap().len());
         assert_eq!(core, 8);
         assert!(select("effects").unwrap().iter().all(|b| b.group == Group::Effects));
     }

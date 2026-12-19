@@ -379,7 +379,11 @@ fn prepare_cases(
         let mut cmd = Command::new(erlc);
         cmd.current_dir(root).args(["-o", &erlang_dir, &format!("benchmarks/erlang/{name}.erl")]);
         build_port("Erlang", name, &mut cmd)?;
-        let mut argv = vec![tool("erl"), "-noshell".into(), "-pa".into(), erlang_dir.clone()];
+        let mut argv = vec![tool("erl"), "-noshell".into()];
+        if b.one_core() {
+            argv.extend(["+S".into(), "1".into()]);
+        }
+        argv.extend(["-pa".into(), erlang_dir.clone()]);
         argv.extend(["-run".into(), name.into(), "main".into()]);
         argv.extend(arg.iter().cloned());
         argv.extend(["-s".into(), "init".into(), "stop".into()]);
@@ -394,7 +398,11 @@ fn prepare_cases(
         let mut cmd = Command::new(elixirc);
         cmd.current_dir(root).args(["-o", &elixir_dir, &format!("benchmarks/elixir/{name}.ex")]);
         build_port("Elixir", name, &mut cmd)?;
-        let mut argv = vec![tool("elixir"), "-pa".into(), elixir_dir.clone(), "-e".into()];
+        let mut argv = vec![tool("elixir")];
+        if b.one_core() {
+            argv.extend(["--erl".into(), "+S 1".into()]);
+        }
+        argv.extend(["-pa".into(), elixir_dir.clone(), "-e".into()]);
         argv.push(format!("Bench.{}.main(System.argv())", b.elixir_module()));
         if !arg.is_empty() {
             argv.push("--".into());

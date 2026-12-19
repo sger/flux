@@ -253,6 +253,14 @@ name = "k_nucleotide_rust"
 path = "benchmarks/rust/k_nucleotide.rs"
 
 [[bin]]
+name = "ping_pong_rust"
+path = "benchmarks/rust/ping_pong.rs"
+
+[[bin]]
+name = "chameneos_rust"
+path = "benchmarks/rust/chameneos.rs"
+
+[[bin]]
 name = "tak_rust"
 path = "benchmarks/rust/tak.rs"
 
