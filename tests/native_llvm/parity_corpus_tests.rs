@@ -18,10 +18,9 @@ use flux::parity::report::{DisplayFilter, print_result};
 
 /// The corpus is split so that no one test carries all of it: each part is
 /// every `PARTS`-th fixture, so a new fixture lands in some part on its own.
-/// A part must finish well inside the `ci` profile's 300 s kill limit
-/// (`.config/nextest.toml`) on a CI runner, which builds one fixture at a
-/// time: at 8 parts they took 150–235 s, and the benchmark fixtures pushed
-/// one past the limit.
+/// A CI runner builds one fixture at a time, and a part took 120–300 s there,
+/// so the `ci` profile gives these tests a 600 s kill limit
+/// (`.config/nextest.toml`).
 const PARTS: usize = 12;
 
 fn corpus_part(part: usize) {
