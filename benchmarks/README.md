@@ -138,6 +138,12 @@ prints something else stops that benchmark before it is timed, and the run fails
 `print` shows a String in quotes, and the check ignores those quotes. `--no-check` skips
 the check. The VM's check run also writes its `flux --metrics` counts.
 
+Each program also has a parity fixture at a small size, `tests/parity/bench_<name>.flx`
+(`effect_bench_<name>.flx` for an effects program and its twin), and a test in
+`xtask/src/bench/table.rs` checks that none is missing. `cargo xtask verify --base` runs
+the fixtures with `--metrics`, so a change that makes a program's VM counts worse than
+the base's fails its metrics step.
+
 Every program, the Flux one and each port, takes its workload size as its first
 argument (Flux reads it after `--`), and without one runs at the size the suite was
 written with. The harness runs each benchmark at one of two sizes, listed in

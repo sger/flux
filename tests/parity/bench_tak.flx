@@ -1,0 +1,19 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark tak at a small size: call overhead, from the Takeuchi function's deep
+//      non-tail recursion.
+// parity-expected-stdout-begin
+// 7
+// parity-expected-stdout-end
+fn tak(x: Int, y: Int, z: Int) -> Int {
+    if y < x {
+        tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y))
+    } else {
+        z
+    }
+}
+
+fn main() with IO {
+    let n = 18
+    print(tak(n, n * 2 / 3, n / 3))
+}
