@@ -1,9 +1,9 @@
 aether_allocs	0
-aether_drops	65
-aether_dups	45
-aether_reuses	17
-bytecode_bytes	7830
-compiler_allocs	2080456
+aether_drops	67
+aether_dups	44
+aether_reuses	19
+bytecode_bytes	7776
+compiler_allocs	1996172
 core_size	647
-vm_allocs	81997993
-vm_instructions	104460666
+vm_allocs	55638540
+vm_instructions	74342720
