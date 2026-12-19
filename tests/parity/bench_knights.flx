@@ -1,0 +1,72 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark knights at a small size: Warnsdorff's knight's tour, with the
+//      visited squares in a list.
+// parity-expected-stdout-begin
+// 732244515
+// parity-expected-stdout-end
+
+type Move = Move(Int, Int)
+
+let moves = [Move(1, 2), Move(2, 1), Move(2, -1), Move(1, -2), Move(-1, -2), Move(-2, -1), Move(-2, 1), Move(-1, 2)]
+
+fn member(x: Int, xs: List<Int>) -> Bool {
+    match xs {
+        [] -> false,
+        [y | ys] -> x == y || member(x, ys),
+    }
+}
+
+// Whether the knight can land on (r, c): on the board and not yet visited.
+fn free(r: Int, c: Int, n: Int, path: List<Int>) -> Bool {
+    r >= 0 && r < n && c >= 0 && c < n && !member(r * n + c, path)
+}
+
+fn degree(r: Int, c: Int, n: Int, path: List<Int>, ms: List<Move>, acc: Int) -> Int {
+    match ms {
+        [] -> acc,
+        [Move(dr, dc) | rest] -> degree(r, c, n, path, rest, if free(r + dr, c + dc, n, path) { acc + 1 } else { acc }),
+    }
+}
+
+// The free square with the fewest onward moves, or -1 if there is none.
+fn best(r: Int, c: Int, n: Int, path: List<Int>, ms: List<Move>, sq: Int, deg: Int) -> Int {
+    match ms {
+        [] -> sq,
+        [Move(dr, dc) | rest] -> if free(r + dr, c + dc, n, path) {
+            pick(r, c, n, path, rest, sq, deg, (r + dr) * n + c + dc, degree(r + dr, c + dc, n, path, moves, 0))
+        } else {
+            best(r, c, n, path, rest, sq, deg)
+        },
+    }
+}
+
+fn pick(r: Int, c: Int, n: Int, path: List<Int>, ms: List<Move>, sq: Int, deg: Int, cand: Int, d: Int) -> Int {
+    if d < deg { best(r, c, n, path, ms, cand, d) } else { best(r, c, n, path, ms, sq, deg) }
+}
+
+fn tour(sq: Int, n: Int, path: List<Int>) -> List<Int> {
+    let next = best(sq / n, sq % n, n, path, moves, -1, 9)
+    if next < 0 { path } else { tour(next, n, [next | path]) }
+}
+
+fn hash(path: List<Int>, acc: Int) -> Int {
+    match path {
+        [] -> acc,
+        [sq | rest] -> hash(rest, (acc * 67 + sq + 1) % 1000000007),
+    }
+}
+
+fn run(i: Int, acc: Int) -> Int {
+    if i == 0 {
+        acc
+    } else {
+        let start = i % 64
+        run(i - 1, (acc + hash(tour(start, 8, [start]), 0)) % 1000000007)
+    }
+}
+
+
+fn main() with IO {
+    print(run(3, 0))
+}

@@ -205,6 +205,34 @@ name = "hamming_rust"
 path = "benchmarks/rust/hamming.rs"
 
 [[bin]]
+name = "exp3_8_rust"
+path = "benchmarks/rust/exp3_8.rs"
+
+[[bin]]
+name = "clausify_rust"
+path = "benchmarks/rust/clausify.rs"
+
+[[bin]]
+name = "lambda_rust"
+path = "benchmarks/rust/lambda.rs"
+
+[[bin]]
+name = "life_rust"
+path = "benchmarks/rust/life.rs"
+
+[[bin]]
+name = "knights_rust"
+path = "benchmarks/rust/knights.rs"
+
+[[bin]]
+name = "boyer_rust"
+path = "benchmarks/rust/boyer.rs"
+
+[[bin]]
+name = "constraints_rust"
+path = "benchmarks/rust/constraints.rs"
+
+[[bin]]
 name = "tak_rust"
 path = "benchmarks/rust/tak.rs"
 

@@ -1,0 +1,328 @@
+// nofib's constraints (Tolmach and Nordin, WAAAPL '99): five solvers count
+// the n-queens solutions: backtracking (bt), backmarking (bm), conflict-
+// directed backjumping (bjbt and bjbt'), and forward checking (fc). nofib
+// writes each as a lazy pass over the whole search tree; a strict language
+// can't build that tree, so each solver here is the search its passes force.
+// A node's children are tried in order, and a child whose label is a conflict
+// is pruned. Two changes follow from strictness: bm's and fc's table of
+// conflicts is built whole for a node's children when the node is expanded,
+// where nofib's is built only as far as it is read; and the backjumping
+// solvers compute a node's label and its subtree's solutions in one pass,
+// where nofib's lazy tree keeps the label for the search to read. Round i
+// solves 6 + i % 3 queens with all five, and adds up the counts.
+import Flow.Env as Env
+import Flow.Array as Array
+
+// Variable := value. A state lists the assignments, the latest first.
+type Asg = Asg(Int, Int)
+
+type Conflict = Unknown | Known(List<Int>)
+
+type Res = Res(List<Int>, Int)
+
+fn abs(x: Int) -> Int {
+    if x < 0 { -x } else { x }
+}
+
+// Whether two queens don't attack each other.
+fn rel(i: Int, m: Int, j: Int, k: Int) -> Bool {
+    m != k && abs(i - j) != abs(m - k)
+}
+
+fn max_level(s: List<Asg>) -> Int {
+    match s {
+        [Asg(v, _) | _] -> v,
+        _ -> 0,
+    }
+}
+
+fn reverse(xs: List<Asg>, acc: List<Asg>) -> List<Asg> {
+    match xs {
+        [] -> acc,
+        [x | rest] -> reverse(rest, [x | acc]),
+    }
+}
+
+fn elem(x: Int, xs: List<Int>) -> Bool {
+    match xs {
+        [] -> false,
+        [y | ys] -> x == y || elem(x, ys),
+    }
+}
+
+fn append(xs: List<Int>, ys: List<Int>) -> List<Int> {
+    match xs {
+        [] -> ys,
+        [x | rest] -> [x | append(rest, ys)],
+    }
+}
+
+// ys without the elements of xs.
+fn without(ys: List<Int>, xs: List<Int>) -> List<Int> {
+    match ys {
+        [] -> [],
+        [y | rest] -> if elem(y, xs) { without(rest, xs) } else { [y | without(rest, xs)] },
+    }
+}
+
+// Haskell's union, for lists without repeats.
+fn union(xs: List<Int>, ys: List<Int>) -> List<Int> {
+    append(xs, without(ys, xs))
+}
+
+fn is_conflict(c: Conflict) -> Bool {
+    match c {
+        Known([_ | _]) -> true,
+        _ -> false,
+    }
+}
+
+fn is_solution(c: Conflict) -> Bool {
+    match c {
+        Known([]) -> true,
+        _ -> false,
+    }
+}
+
+fn check_complete(s: List<Asg>, n: Int) -> Conflict {
+    if max_level(s) == n { Known([]) } else { Unknown }
+}
+
+// The first earlier assignment, oldest first, that a conflicts with.
+fn first_conflict(i: Int, m: Int, earlier: List<Asg>) -> List<Int> {
+    match earlier {
+        [] -> [],
+        [Asg(j, k) | rest] -> if rel(i, m, j, k) { first_conflict(i, m, rest) } else { [i, j] },
+    }
+}
+
+fn bt_label(s: List<Asg>, n: Int) -> Conflict {
+    match s {
+        [] -> Unknown,
+        [Asg(i, m) | rest] -> match first_conflict(i, m, reverse(rest, [])) {
+            [] -> check_complete(s, n),
+            c -> Known(c),
+        },
+    }
+}
+
+// Backtracking: the solutions below s, whose label is lab.
+fn bt(s: List<Asg>, n: Int, lab: Conflict) -> Int {
+    if max_level(s) == n { if is_solution(lab) { 1 } else { 0 } } else { bt_kids(s, n, 1, 0) }
+}
+
+fn bt_kids(s: List<Asg>, n: Int, j: Int, acc: Int) -> Int {
+    if j > n { acc } else { bt_kids(s, n, j + 1, acc + bt_child([Asg(max_level(s) + 1, j) | s], n)) }
+}
+
+fn bt_child(c: List<Asg>, n: Int) -> Int {
+    let lab = bt_label(c, n)
+    if is_conflict(lab) { 0 } else { bt(c, n, lab) }
+}
+
+// The table of conflicts: a row per variable, from a node's own, and in a
+// row an entry per value, Known([earlier, var]) once an earlier assignment
+// rules the value out.
+fn unknowns(k: Int) -> List<Conflict> {
+    if k == 0 { [] } else { [Unknown | unknowns(k - 1)] }
+}
+
+fn empty_rows(k: Int, n: Int) -> List<List<Conflict>> {
+    if k == 0 { [] } else { [unknowns(n) | empty_rows(k - 1, n)] }
+}
+
+fn empty_table(n: Int) -> List<List<Conflict>> {
+    [[] | empty_rows(n, n)]
+}
+
+fn mark(c: Conflict, v: Int, x: Int, var: Int, val: Int) -> Conflict {
+    match c {
+        Unknown -> if rel(v, x, var, val) { Unknown } else { Known([v, var]) },
+        _ -> c,
+    }
+}
+
+fn fill_row(v: Int, x: Int, row: List<Conflict>, var: Int, val: Int) -> List<Conflict> {
+    match row {
+        [] -> [],
+        [c | rest] -> [mark(c, v, x, var, val) | fill_row(v, x, rest, var, val + 1)],
+    }
+}
+
+fn fill_rows(v: Int, x: Int, rows: List<List<Conflict>>, var: Int) -> List<List<Conflict>> {
+    match rows {
+        [] -> [],
+        [row | rest] -> [fill_row(v, x, row, var, 1) | fill_rows(v, x, rest, var + 1)],
+    }
+}
+
+// The table for s's children: the rows after s's own, marked with what s's
+// latest assignment rules out.
+fn fill(s: List<Asg>, rows: List<List<Conflict>>) -> List<List<Conflict>> {
+    match s {
+        [] -> rows,
+        [Asg(v, x) | _] -> fill_rows(v, x, rows, v + 1),
+    }
+}
+
+fn tail(rows: List<List<Conflict>>) -> List<List<Conflict>> {
+    match rows {
+        [_ | rest] -> rest,
+        _ -> [],
+    }
+}
+
+fn nth(row: List<Conflict>, i: Int) -> Conflict {
+    match row {
+        [] -> Unknown,
+        [c | rest] -> if i == 0 { c } else { nth(rest, i - 1) },
+    }
+}
+
+// bm's label: the table's entry for s's latest assignment, or whether s is
+// complete.
+fn cached(s: List<Asg>, tbl: List<List<Conflict>>, n: Int) -> Conflict {
+    match s {
+        [] -> Unknown,
+        [Asg(_, x) | _] -> match tbl {
+            [row | _] -> match nth(row, x - 1) {
+                Unknown -> check_complete(s, n),
+                c -> c,
+            },
+            _ -> check_complete(s, n),
+        },
+    }
+}
+
+fn all_conflicts(row: List<Conflict>) -> Bool {
+    match row {
+        [] -> true,
+        [c | rest] -> is_conflict(c) && all_conflicts(rest),
+    }
+}
+
+fn collect(row: List<Conflict>) -> List<Int> {
+    match row {
+        [Known(cs) | rest] -> union(cs, collect(rest)),
+        _ -> [],
+    }
+}
+
+// fc's label: a conflict made of the first row of the table whose every
+// value is ruled out, or else bm's.
+fn wiped(tbl: List<List<Conflict>>, c: Conflict) -> Conflict {
+    match tbl {
+        [] -> c,
+        [row | rest] -> if all_conflicts(row) { Known(collect(row)) } else { wiped(rest, c) },
+    }
+}
+
+fn tab_label(s: List<Asg>, tbl: List<List<Conflict>>, n: Int, fc: Bool) -> Conflict {
+    if fc { wiped(tbl, cached(s, tbl, n)) } else { cached(s, tbl, n) }
+}
+
+// Backmarking, or with fc forward checking: the solutions below s.
+fn tab(s: List<Asg>, tbl: List<List<Conflict>>, n: Int, fc: Bool, lab: Conflict) -> Int {
+    if max_level(s) == n {
+        if is_solution(lab) { 1 } else { 0 }
+    } else {
+        tab_kids(s, fill(s, tail(tbl)), n, fc, 1, 0)
+    }
+}
+
+fn tab_kids(s: List<Asg>, ctbl: List<List<Conflict>>, n: Int, fc: Bool, j: Int, acc: Int) -> Int {
+    if j > n {
+        acc
+    } else {
+        tab_kids(s, ctbl, n, fc, j + 1, acc + tab_child([Asg(max_level(s) + 1, j) | s], ctbl, n, fc))
+    }
+}
+
+fn tab_child(c: List<Asg>, ctbl: List<List<Conflict>>, n: Int, fc: Bool) -> Int {
+    let lab = tab_label(c, ctbl, n, fc)
+    if is_conflict(lab) { 0 } else { tab(c, ctbl, n, fc, lab) }
+}
+
+// Backjumping: s's label after bj, and if the label is no conflict, the
+// solutions below s.
+fn bj(s: List<Asg>, n: Int) -> Res {
+    match bt_label(s, n) {
+        Known(cs) -> Res(cs, if max_level(s) == n && cs == [] { 1 } else { 0 }),
+        Unknown -> combine(s, n, 1, []),
+    }
+}
+
+// nofib's combine over s's children: the first child whose conflict set
+// leaves its own variable out gives s its label; else the union of them all.
+fn combine(s: List<Asg>, n: Int, j: Int, acc: List<Int>) -> Res {
+    if j > n {
+        Res(acc, 0)
+    } else {
+        combine_with(s, n, j, acc, bj([Asg(max_level(s) + 1, j) | s], n))
+    }
+}
+
+fn combine_with(s: List<Asg>, n: Int, j: Int, acc: List<Int>, r: Res) -> Res {
+    match r {
+        Res(cs, count) -> if elem(max_level(s) + 1, cs) {
+            combine(s, n, j + 1, union(cs, acc))
+        } else if cs == [] {
+            Res([], count + bj_rest(s, n, j + 1, 0))
+        } else {
+            Res(cs, 0)
+        },
+    }
+}
+
+// The solutions below s's children from the j-th on, which the search
+// reaches once s is kept.
+fn bj_rest(s: List<Asg>, n: Int, j: Int, acc: Int) -> Int {
+    if j > n { acc } else { bj_rest(s, n, j + 1, acc + kept(bj([Asg(max_level(s) + 1, j) | s], n))) }
+}
+
+fn kept(r: Res) -> Int {
+    match r {
+        Res(cs, count) -> if cs == [] { count } else { 0 },
+    }
+}
+
+// The root is never pruned, so the search reaches all its children whatever
+// its label. bj' keeps no children under a conflict, the root's included.
+fn bj_root(n: Int, j: Int, prime: Bool) -> Int {
+    if j > n { 0 } else { bj_root_with(n, j, prime, bj([Asg(1, j)], n)) }
+}
+
+fn bj_root_with(n: Int, j: Int, prime: Bool, r: Res) -> Int {
+    match r {
+        Res(cs, count) -> if elem(1, cs) {
+            bj_root(n, j + 1, prime)
+        } else if cs == [] {
+            count + bj_rest([], n, j + 1, 0)
+        } else if prime {
+            0
+        } else {
+            bj_rest([], n, j + 1, 0)
+        },
+    }
+}
+
+fn solve_all(n: Int) -> Int {
+    let t = empty_table(n)
+    bt([], n, Unknown) + tab([], t, n, false, Unknown) + bj_root(n, 1, false) + bj_root(n, 1, true)
+        + tab([], t, n, true, Known([]))
+}
+
+fn run(i: Int, acc: Int) -> Int {
+    if i == 0 { acc } else { run(i - 1, acc + solve_all(6 + i % 3)) }
+}
+
+fn size(default: Int) -> Int with Env {
+    match Array.get(Env.args(), 1) {
+        Some(s) -> parse_int(s),
+        None -> default,
+    }
+}
+
+fn main() with IO {
+    print(run(size(10), 0))
+}

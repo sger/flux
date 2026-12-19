@@ -14,6 +14,8 @@ pub enum Group {
     /// Programs written with effect handlers, from effect-handlers-bench and
     /// Koka's suite.
     Effects,
+    /// Programs from nofib and the Benchmarks Game, added in Phase 4.
+    Classic,
 }
 
 pub struct Benchmark {
@@ -126,6 +128,13 @@ pub const BENCHMARKS: &[Benchmark] = &[
     bench("lookup", "List Lookup", "lookup", Group::Extended, "3", "200"),
     bench("pyth", "Pythagorean Triples", "pyth", Group::Extended, "800", "4000"),
     bench("hamming", "Hamming Numbers", "hamming", Group::Extended, "20", "1000"),
+    bench("exp3_8", "Peano Powers", "exp3-8", Group::Classic, "200", "15000"),
+    bench("clausify", "Clausal Form", "clausify", Group::Classic, "10", "1000"),
+    bench("lambda", "Lambda Interpreter", "lambda", Group::Classic, "40", "4000"),
+    bench("life", "Game of Life", "life", Group::Classic, "200", "15000"),
+    bench("knights", "Knight's Tour", "knights", Group::Classic, "128", "30000"),
+    bench("boyer", "Boyer Rewriting", "boyer", Group::Classic, "4", "400"),
+    bench("constraints", "Constraint Solvers", "constraints", Group::Classic, "2", "350"),
     // The suite's 200000000 takes about 15 s natively, past the full size's
     // 0.1-2 s.
     effect_bench("countdown", "Countdown", "countdown", true, "2000000", "20000000"),
@@ -186,7 +195,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
     effect_bench("rec_evenodd", "Recursive Even/Odd", "rec-evenodd", true, "10000", "1000000"),
 ];
 
-/// A benchmark's name, or `core`, `extended`, `effects` or `all`.
+/// A benchmark's name, or `core`, `extended`, `effects`, `classic` or `all`.
 pub fn select(target: &str) -> Result<Vec<&'static Benchmark>, String> {
     let in_group = |group: Option<Group>| -> Vec<&'static Benchmark> {
         BENCHMARKS.iter().filter(|b| group.is_none_or(|g| b.group == g)).collect()
@@ -195,11 +204,12 @@ pub fn select(target: &str) -> Result<Vec<&'static Benchmark>, String> {
         "core" => Ok(in_group(Some(Group::Core))),
         "extended" => Ok(in_group(Some(Group::Extended))),
         "effects" => Ok(in_group(Some(Group::Effects))),
+        "classic" => Ok(in_group(Some(Group::Classic))),
         "all" => Ok(in_group(None)),
         name => BENCHMARKS.iter().find(|b| b.name == name).map(|b| vec![b]).ok_or_else(|| {
             let names: Vec<&str> = BENCHMARKS.iter().map(|b| b.name).collect();
             format!(
-                "unknown benchmark {name}; one of {}, or core, extended, effects, all",
+                "unknown benchmark {name}; one of {}, or core, extended, effects, classic, all",
                 names.join(", ")
             )
         }),
@@ -215,7 +225,8 @@ mod tests {
         let core = select("core").unwrap().len();
         let extended = select("extended").unwrap().len();
         let effects = select("effects").unwrap().len();
-        assert_eq!(core + extended + effects, select("all").unwrap().len());
+        let classic = select("classic").unwrap().len();
+        assert_eq!(core + extended + effects + classic, select("all").unwrap().len());
         assert_eq!(core, 8);
         assert!(select("effects").unwrap().iter().all(|b| b.group == Group::Effects));
     }
