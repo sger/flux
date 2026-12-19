@@ -135,6 +135,11 @@ pub const BENCHMARKS: &[Benchmark] = &[
     bench("knights", "Knight's Tour", "knights", Group::Classic, "128", "30000"),
     bench("boyer", "Boyer Rewriting", "boyer", Group::Classic, "4", "400"),
     bench("constraints", "Constraint Solvers", "constraints", Group::Classic, "2", "350"),
+    bench("fannkuch_redux", "Fannkuch Redux", "fannkuch-redux", Group::Classic, "8", "10"),
+    bench("spectral_norm", "Spectral Norm", "spectral-norm", Group::Classic, "200", "2000"),
+    bench("mandelbrot", "Mandelbrot", "mandelbrot", Group::Classic, "280", "6000"),
+    bench("fasta", "FASTA", "fasta", Group::Classic, "40000", "2500000"),
+    bench("k_nucleotide", "K-Nucleotide", "k-nucleotide", Group::Classic, "20000", "1000000"),
     // The suite's 200000000 takes about 15 s natively, past the full size's
     // 0.1-2 s.
     effect_bench("countdown", "Countdown", "countdown", true, "2000000", "20000000"),

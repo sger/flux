@@ -233,6 +233,26 @@ name = "constraints_rust"
 path = "benchmarks/rust/constraints.rs"
 
 [[bin]]
+name = "fannkuch_redux_rust"
+path = "benchmarks/rust/fannkuch_redux.rs"
+
+[[bin]]
+name = "spectral_norm_rust"
+path = "benchmarks/rust/spectral_norm.rs"
+
+[[bin]]
+name = "mandelbrot_rust"
+path = "benchmarks/rust/mandelbrot.rs"
+
+[[bin]]
+name = "fasta_rust"
+path = "benchmarks/rust/fasta.rs"
+
+[[bin]]
+name = "k_nucleotide_rust"
+path = "benchmarks/rust/k_nucleotide.rs"
+
+[[bin]]
 name = "tak_rust"
 path = "benchmarks/rust/tak.rs"
 

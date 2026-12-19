@@ -1,0 +1,61 @@
+// parity: vm, llvm
+// expect: success
+// bug: The benchmark mandelbrot at a small size: the Mandelbrot set packed into bytes, as a hash of the
+//      bytes.
+// parity-expected-stdout-begin
+// 438904354
+// parity-expected-stdout-end
+import Flow.Array as Array
+
+// 1 if the point stays bounded for 50 iterations, else 0.
+fn point(cr: Float, ci: Float, zr: Float, zi: Float, tr: Float, ti: Float, k: Int) -> Int {
+    if tr + ti > 4.0 {
+        0
+    } else if k == 0 {
+        1
+    } else {
+        let zi2 = 2.0 * zr * zi + ci
+        let zr2 = tr - ti + cr
+        point(cr, ci, zr2, zi2, zr2 * zr2, zi2 * zi2, k - 1)
+    }
+}
+
+let hash_mod = 1000000007
+
+// Walks a row, shifting each pixel into `byte`; every eighth pixel, and the
+// last of the row, adds the byte to the hash.
+fn row(x: Int, fx: Float, fn_: Float, n: Int, ci: Float, byte: Int, bits: Int, h: Int) -> Int {
+    if x == n {
+        if bits == 0 { h } else { (h * 31 + byte * pow2(8 - bits)) % hash_mod }
+    } else {
+        let cr = 2.0 * fx / fn_ - 1.5
+        let b = byte * 2 + point(cr, ci, 0.0, 0.0, 0.0, 0.0, 50)
+        if bits == 7 {
+            row(x + 1, fx + 1.0, fn_, n, ci, 0, 0, (h * 31 + b) % hash_mod)
+        } else {
+            row(x + 1, fx + 1.0, fn_, n, ci, b, bits + 1, h)
+        }
+    }
+}
+
+fn pow2(k: Int) -> Int {
+    if k == 0 { 1 } else { 2 * pow2(k - 1) }
+}
+
+fn rows(y: Int, fy: Float, fn_: Float, n: Int, h: Int) -> Int {
+    if y == n {
+        h
+    } else {
+        let ci = 2.0 * fy / fn_ - 1.0
+        rows(y + 1, fy + 1.0, fn_, n, row(0, 0.0, fn_, n, ci, 0, 0, h))
+    }
+}
+
+fn float_of(n: Int, acc: Float) -> Float {
+    if n == 0 { acc } else { float_of(n - 1, acc + 1.0) }
+}
+
+fn main() with IO {
+    let n = 10
+    print(rows(0, 0.0, float_of(n, 0.0), n, 0))
+}
