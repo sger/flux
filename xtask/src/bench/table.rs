@@ -268,6 +268,22 @@ mod tests {
         }
     }
 
+    // verify's metrics step gates a program's VM counts through its parity
+    // fixture, so a benchmark without one would go ungated.
+    #[test]
+    fn each_benchmark_has_a_parity_fixture() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for b in BENCHMARKS {
+            let plain = format!("tests/parity/bench_{}.flx", b.name);
+            let effects = format!("tests/parity/effect_bench_{}.flx", b.name);
+            assert!(
+                root.join(&plain).is_file() || root.join(&effects).is_file(),
+                "{}: no parity fixture; add {plain}",
+                b.name
+            );
+        }
+    }
+
     #[test]
     fn port_names_follow_each_language() {
         let b = select("rbtree_del").unwrap()[0];
