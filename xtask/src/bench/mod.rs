@@ -9,7 +9,11 @@
 //! the baseline recorded on the same kind of machine,
 //! `benchmarks/baselines/<os>-<arch>/`, using the Mann–Whitney U test
 //! (`stats.rs`).
+//!
+//! `cargo xtask bench compile` times compiling the same programs instead
+//! (`compile.rs`).
 
+pub mod compile;
 mod hyperfine;
 mod report;
 mod stats;
@@ -78,19 +82,11 @@ pub fn run_bench(root: &Path, options: &Options) -> Result<bool, String> {
         };
         return profile(root, benchmark, way, options);
     }
-    let hyperfine = on_path("hyperfine")
-        .ok_or("hyperfine is not installed: cargo install --locked hyperfine")?;
+    let hyperfine = hyperfine_path()?;
     if options.build {
         build_rust(root, &benchmarks, &["--release", "--features", "llvm"])?;
     }
-    let flux = root.join(exe("target/release/flux"));
-    if !flux.is_file() {
-        return Err(format!(
-            "{} is missing: cargo build --release --features llvm --bin flux",
-            flux.display()
-        ));
-    }
-    fs::create_dir_all(root.join(BENCH_DIR)).map_err(|e| format!("{BENCH_DIR}: {e}"))?;
+    prepare_bench_dir(root)?;
 
     let mut outcomes = Vec::new();
     for benchmark in &benchmarks {
@@ -132,26 +128,9 @@ fn run_one(
     }
 
     let results_file = format!("{BENCH_DIR}/{}{suffix}.json", b.name);
-    let mut cmd = Command::new(hyperfine);
-    cmd.current_dir(root).arg("--shell=none").args(["--warmup", &options.warmup.to_string()]);
-    match options.runs {
-        Some(n) => cmd.args(["--runs", &n.to_string()]),
-        // As Go's b.N: as many runs as fit hyperfine's time budget, so a
-        // short program gets enough samples and a long one is not run for
-        // an hour.
-        None => cmd.args(["--min-runs", "3", "--max-runs", "50"]),
-    };
-    for case in &cases {
-        cmd.args(["--command-name", &case.name]);
-    }
-    for case in &cases {
-        cmd.arg(case.argv.iter().map(|a| shell_word(a)).collect::<Vec<_>>().join(" "));
-    }
-    cmd.args(["--export-json", &results_file]);
-    let status = proc::run(&mut cmd).map_err(|e| format!("hyperfine: {e}"))?;
-    if status != 0 {
-        return Err(format!("hyperfine exited with {status}"));
-    }
+    let mut cmd =
+        hyperfine_command(root, hyperfine, &cases, options.runs, options.warmup, &results_file);
+    run_hyperfine(&mut cmd)?;
 
     let results = hyperfine::parse(&read(&root.join(&results_file))?)?;
     let metrics = fs::read_to_string(&metrics_file).map(|t| parse_metrics(&t)).unwrap_or_default();
@@ -235,6 +214,60 @@ fn run_one(
     })
 }
 
+/// Checks that the release `flux` the cases run is built, and makes the
+/// folder results go to.
+fn prepare_bench_dir(root: &Path) -> Result<(), String> {
+    let flux = root.join(exe("target/release/flux"));
+    if !flux.is_file() {
+        return Err(format!(
+            "{} is missing: cargo build --release --features llvm --bin flux",
+            flux.display()
+        ));
+    }
+    fs::create_dir_all(root.join(BENCH_DIR)).map_err(|e| format!("{BENCH_DIR}: {e}"))
+}
+
+fn hyperfine_path() -> Result<PathBuf, String> {
+    on_path("hyperfine")
+        .ok_or("hyperfine is not installed: cargo install --locked hyperfine".into())
+}
+
+/// hyperfine timing `cases` from the repository root, writing its results
+/// to `results_file`.
+fn hyperfine_command(
+    root: &Path,
+    hyperfine: &Path,
+    cases: &[Case],
+    runs: Option<usize>,
+    warmup: usize,
+    results_file: &str,
+) -> Command {
+    let mut cmd = Command::new(hyperfine);
+    cmd.current_dir(root).arg("--shell=none").args(["--warmup", &warmup.to_string()]);
+    match runs {
+        Some(n) => cmd.args(["--runs", &n.to_string()]),
+        // As Go's b.N: as many runs as fit hyperfine's time budget, so a
+        // short program gets enough samples and a long one is not run for
+        // an hour.
+        None => cmd.args(["--min-runs", "3", "--max-runs", "50"]),
+    };
+    for case in cases {
+        cmd.args(["--command-name", &case.name]);
+    }
+    for case in cases {
+        cmd.arg(case.argv.iter().map(|a| shell_word(a)).collect::<Vec<_>>().join(" "));
+    }
+    cmd.args(["--export-json", results_file]);
+    cmd
+}
+
+fn run_hyperfine(cmd: &mut Command) -> Result<(), String> {
+    match proc::run(cmd).map_err(|e| format!("hyperfine: {e}"))? {
+        0 => Ok(()),
+        status => Err(format!("hyperfine exited with {status}")),
+    }
+}
+
 /// Builds each port this machine has a toolchain for, and returns the
 /// cases to time. A missing toolchain drops its case with a note; a port
 /// that fails to build stops the run.
@@ -253,10 +286,12 @@ fn prepare_cases(
     };
     // The program, then its direct-style twin, if it has one: the twin's
     // cases end in `-direct`, and must print the same answer.
-    let mut programs = vec![(b.flux_program(), "", "")];
-    if let Some(twin) = b.flux_twin() {
-        programs.push((twin, "-direct", "_direct"));
-    }
+    let programs: Vec<(String, &str, &str)> = b
+        .flux_programs()
+        .into_iter()
+        .zip([("", ""), ("-direct", "_direct")])
+        .map(|(program, (case_suffix, file_suffix))| (program, case_suffix, file_suffix))
+        .collect();
     let mut cases = Vec::new();
     if options.vm {
         for (program, case_suffix, _) in &programs {

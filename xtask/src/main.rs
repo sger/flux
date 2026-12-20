@@ -115,6 +115,14 @@
 //!     README block; an effects benchmark also times its direct-style
 //!     twin and reports the effect overhead; --profile records a samply
 //!     profile instead (`bench/`)
+//! cargo xtask bench compile [<benchmark | group | all>] [--runs <n>] [--warmup <n>]
+//!                           [--save-baseline] [--report-file <path>] [--no-build]
+//!     time compiling each benchmark program and its twin, flux <program>
+//!     --dump-cfg -O --no-cache, plain and with --verify-each in one
+//!     hyperfine run; reports instructions, memory and what --verify-each
+//!     adds, compares with benchmarks/baselines/<os>-<arch>/compile.json
+//!     (compile_<target>.json for a part), and writes
+//!     target/bench/compile.md (`bench/compile.rs`)
 //! cargo xtask bench stats-diff <base.json> <head.json>
 //!     compare two flux --stats-json files phase by phase, with the counts
 //!     that changed (`bench/stats_diff.rs`)
@@ -166,6 +174,7 @@ const USAGE: &str = "usage:
   cargo xtask phase <phase>... [--dry-run] [-- <nextest args>] | --list
   cargo xtask bench <benchmark | core | extended | effects | classic | runtime | all> [--runs <n>] [--warmup <n>] [--full] [--save-baseline] [--no-check] [--no-readme] [--report-file <path>] [--no-vm] [--no-native] [--vms] [--no-build]
   cargo xtask bench <benchmark> --profile vm|native [--full] [--no-build]
+  cargo xtask bench compile [<benchmark | group | all>] [--runs <n>] [--warmup <n>] [--save-baseline] [--report-file <path>] [--no-build]
   cargo xtask bench stats-diff <base.json> <head.json>
   cargo xtask tidy";
 
@@ -401,6 +410,18 @@ fn dispatch(root: &Path, args: &[String]) -> Result<bool, String> {
                 let head = args.positional()?.ok_or_else(usage)?;
                 args.finish()?;
                 return bench::stats_diff::run(root, &resolve(root, &base), &resolve(root, &head));
+            }
+            if args.flag("compile") {
+                let options = bench::compile::Options {
+                    runs: args.number("--runs")?,
+                    warmup: args.number("--warmup")?.unwrap_or(1),
+                    save_baseline: args.flag("--save-baseline"),
+                    report_file: args.value("--report-file")?.map(|f| resolve(root, &f)),
+                    build: !args.flag("--no-build"),
+                    target: args.positional()?.unwrap_or_else(|| "all".to_string()),
+                };
+                args.finish()?;
+                return bench::compile::run(root, &options);
             }
             let profile = match args.value("--profile")? {
                 Some(way) => Some(

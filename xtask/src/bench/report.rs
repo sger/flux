@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use super::compile::{PLAIN, VERIFY_EACH};
 use super::hyperfine::Case;
 use super::stats::{geomean, mann_whitney_p, mean, stddev};
 
@@ -122,6 +123,137 @@ pub fn render(r: &Report<'_>) -> String {
     }
     render_metrics(&mut out, r.metrics, r.baseline_metrics);
     out
+}
+
+/// The report of `cargo xtask bench compile`.
+pub struct CompileReport<'a> {
+    pub generated: String,
+    pub platform: &'a str,
+    pub runs: String,
+    pub warmup: usize,
+    pub cases: &'a [Case],
+    /// The baseline's path, as the report shows it, and its cases.
+    pub baseline: Option<(String, &'a [Case])>,
+}
+
+pub fn render_compile(r: &CompileReport<'_>) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# Compile Time Report\n");
+    let _ = writeln!(out, "- Generated: {}", r.generated);
+    let _ = writeln!(out, "- Machine: {}", r.platform);
+    let _ = writeln!(out, "- Runs: {}, warmup: {}", r.runs, r.warmup);
+    let _ = writeln!(
+        out,
+        "- Workload: `flux <program> --dump-cfg -O --no-cache`, plain and with `--verify-each`; \
+         every run compiles the standard library too"
+    );
+
+    let _ = writeln!(
+        out,
+        "\n| Program | Mean | ± σ | Peak RSS | Instructions | With `--verify-each` |"
+    );
+    let _ = writeln!(out, "|:---|---:|---:|---:|---:|---:|");
+    for plain in r.cases.iter().filter(|c| c.name.ends_with(PLAIN)) {
+        let program = &plain.name[..plain.name.len() - PLAIN.len()];
+        let cost = find(r.cases, &format!("{program}{VERIFY_EACH}"))
+            .map(|verify| cost(plain, verify))
+            .map_or("–".into(), percent);
+        let _ = writeln!(
+            out,
+            "| `{program}` | {} | {} | {} | {} | {cost} |",
+            seconds(mean(&plain.times)),
+            seconds(stddev(&plain.times)),
+            plain.peak_rss.map_or("–".into(), bytes),
+            plain.instructions.map_or("–".into(), count),
+        );
+    }
+    let ending = |suffix: &'static str| move |c: &&Case| c.name.ends_with(suffix);
+    let plain = Totals::of(r.cases.iter().filter(ending(PLAIN)));
+    let verify = Totals::of(r.cases.iter().filter(ending(VERIFY_EACH)));
+    let _ = writeln!(out, "\n{}", plain.compared("Plain", &verify, "with `--verify-each`"));
+    let _ = writeln!(
+        out,
+        "\nThe last column is what `--verify-each` adds, in instructions retired where hyperfine \
+         counted them and in time otherwise. Instructions vary far less than time between runs."
+    );
+
+    match &r.baseline {
+        Some((path, baseline)) => {
+            render_baseline(&mut out, path, r.cases, baseline);
+            let _ = writeln!(out);
+            // Only programs both runs compiled, so a benchmark added since
+            // the baseline does not read as a slower compiler.
+            let shared = |cases: &'_ [Case], others: &[Case], suffix: &str| {
+                Totals::of(
+                    cases
+                        .iter()
+                        .filter(|c| c.name.ends_with(suffix) && find(others, &c.name).is_some()),
+                )
+            };
+            for (suffix, mode) in [(PLAIN, "Plain"), (VERIFY_EACH, "With `--verify-each`")] {
+                let then = shared(baseline, r.cases, suffix);
+                let now = shared(r.cases, baseline, suffix);
+                let _ =
+                    writeln!(out, "- {}", then.compared(&format!("{mode}: baseline"), &now, "now"));
+            }
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "\nNo baseline for {} yet: record one with --save-baseline.",
+                r.platform
+            );
+        }
+    }
+    out
+}
+
+/// Cases summed: instructions when hyperfine counted them for every case,
+/// and mean time always.
+struct Totals {
+    instructions: Option<f64>,
+    seconds: f64,
+}
+
+impl Totals {
+    fn of<'a>(cases: impl Iterator<Item = &'a Case>) -> Totals {
+        let chosen: Vec<&Case> = cases.collect();
+        Totals {
+            instructions: chosen.iter().map(|c| c.instructions).sum(),
+            seconds: chosen.iter().map(|c| mean(&c.times)).sum(),
+        }
+    }
+
+    /// `self` and `other` side by side, in instructions when both have
+    /// them, with the change from `self` to `other`.
+    fn compared(&self, name: &str, other: &Totals, other_name: &str) -> String {
+        match (self.instructions, other.instructions) {
+            (Some(a), Some(b)) => format!(
+                "{name} {} instructions, {other_name} {} ({}).",
+                count(a),
+                count(b),
+                percent(b / a)
+            ),
+            _ => format!(
+                "{name} {} in all, {other_name} {} ({}).",
+                seconds(self.seconds),
+                seconds(other.seconds),
+                percent(other.seconds / self.seconds)
+            ),
+        }
+    }
+}
+
+/// `b` over `a`: instructions when both have them, mean time otherwise.
+fn cost(a: &Case, b: &Case) -> f64 {
+    match (a.instructions, b.instructions) {
+        (Some(a), Some(b)) => b / a,
+        _ => mean(&b.times) / mean(&a.times),
+    }
+}
+
+fn percent(ratio: f64) -> String {
+    format!("{:+.1}%", (ratio - 1.0) * 100.0)
 }
 
 fn render_baseline(out: &mut String, path: &str, cases: &[Case], baseline: &[Case]) {
@@ -327,6 +459,83 @@ mod tests {
         assert_eq!(utc_timestamp(0), "1970-01-01 00:00 UTC");
         assert_eq!(utc_timestamp(1_795_595_488), "2026-11-25 08:31 UTC");
         assert_eq!(utc_timestamp(951_782_400), "2000-02-29 00:00 UTC");
+    }
+
+    fn counted(name: &str, seconds: f64, instructions: f64) -> Case {
+        Case {
+            name: name.into(),
+            times: vec![seconds; 4],
+            peak_rss: Some(40.0 * 1024.0 * 1024.0),
+            instructions: Some(instructions),
+        }
+    }
+
+    fn compile_report(cases: &[Case], baseline: Option<&[Case]>) -> String {
+        render_compile(&CompileReport {
+            generated: "now".into(),
+            platform: "macos-aarch64",
+            runs: "4".into(),
+            warmup: 1,
+            cases,
+            baseline: baseline.map(|cases| ("compile.json".into(), cases)),
+        })
+    }
+
+    #[test]
+    fn a_compile_report_shows_what_verify_each_adds() {
+        let cases = [
+            counted("a/compile", 0.2, 4e9),
+            counted("a/compile-verify-each", 0.25, 4.4e9),
+            counted("b/compile", 0.3, 6e9),
+            counted("b/compile-verify-each", 0.33, 6.6e9),
+        ];
+        let text = compile_report(&cases, None);
+        assert!(
+            text.contains("| `a` | 200.0 ms | 0.00 ms | 40.0 MiB | 4.00 G | +10.0% |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Plain 10.00 G instructions, with `--verify-each` 11.00 G (+10.0%)."),
+            "{text}"
+        );
+        assert!(!text.contains("a/compile-verify-each` |"), "{text}");
+        assert!(text.contains("No baseline for macos-aarch64 yet"), "{text}");
+    }
+
+    #[test]
+    fn a_compile_report_without_instructions_compares_time() {
+        let cases = [case("a/compile", &[0.2; 4]), case("a/compile-verify-each", &[0.3; 4])];
+        let text = compile_report(&cases, None);
+        assert!(text.contains("| `a` | 200.0 ms | 0.00 ms | – | – | +50.0% |"), "{text}");
+        assert!(
+            text.contains("Plain 200.0 ms in all, with `--verify-each` 300.0 ms (+50.0%)."),
+            "{text}"
+        );
+    }
+
+    /// A program added since the baseline was recorded is left out of the
+    /// totals, or it would read as a slower compiler.
+    #[test]
+    fn compile_totals_against_the_baseline_count_only_shared_programs() {
+        let base = [counted("a/compile", 0.2, 4e9), counted("a/compile-verify-each", 0.2, 4.4e9)];
+        let cases = [
+            counted("a/compile", 0.2, 4.4e9),
+            counted("a/compile-verify-each", 0.2, 4.4e9),
+            counted("new/compile", 0.2, 9e9),
+            counted("new/compile-verify-each", 0.2, 9e9),
+        ];
+        let text = compile_report(&cases, Some(&base));
+        assert!(text.contains("### Against the baseline"), "{text}");
+        assert!(
+            text.contains("- Plain: baseline 4.00 G instructions, now 4.40 G (+10.0%)."),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "- With `--verify-each`: baseline 4.40 G instructions, now 4.40 G (+0.0%)."
+            ),
+            "{text}"
+        );
     }
 
     #[test]
