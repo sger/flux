@@ -137,10 +137,16 @@ jobs:
       # The Windows runner is the slowest, so its hang limits are doubled
       # (`scaled` in tests/support/flux_runner.rs). Limits that tell right
       # behaviour from wrong do not scale.
+      #
+      # FLUX_VERIFY_EACH runs every IR's checker after every pass of every
+      # compile, as GHC's testsuite passes -dcore-lint to every test. A test
+      # of the cache opts out with NO_VERIFY_EACH (tests/support/scratch.rs),
+      # since the checks turn the cache off.
       - name: Tests
         if: ${{ runner.os != 'macOS' }}
         env:
           FLUX_TEST_TIMEOUT_SCALE: ${{ runner.os == 'Windows' && '2' || '1' }}
+          FLUX_VERIFY_EACH: "1"
         run: cargo test-all
 
       # The same run through insta, which after a passing run also fails on a
@@ -150,6 +156,7 @@ jobs:
         if: ${{ runner.os == 'macOS' }}
         env:
           NEXTEST_PROFILE: ci
+          FLUX_VERIFY_EACH: "1"
         run: cargo insta test --workspace --all-features --test-runner nextest --disable-nextest-doctest --unreferenced=reject
 
       # nextest does not run doctests.
