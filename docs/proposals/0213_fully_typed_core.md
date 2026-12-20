@@ -413,9 +413,11 @@ recorded.
 - 0.5 Record compile time and memory for the benchmark programs
   (`--dump-cfg -O --no-cache` under hyperfine). On 2026-12-19 today's
   `--verify-each` added 8 to 11% to that time.
+- 0.6 Make 0.5 one command with a committed baseline, so each later phase
+  measures the same way: `cargo xtask bench compile`.
 
-Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.5 are done. What Phase 0
-decided:
+Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.5 are done and 0.6 waits
+for its baseline. What Phase 0 decided:
 
 - **Rule 8 until task 1.4.** It checks the binders that their binding form
   types (a lambda's parameters, a handler's parameters and state) or that the
@@ -448,6 +450,12 @@ decided:
   above 56.5 MiB (`boyer.flx`). `--verify-each` adds 10.0% to instructions,
   8.0 to 10.9% per program, and at most 1.1 MiB. Wall time varied too much
   between runs to judge, so later phases compare instructions retired.
+- **0.6, `cargo xtask bench compile`.** It times each program in the bench
+  table and its twin (67, without `binarytrees_fbip` and `binarytrees_smoke`)
+  plain and with `--verify-each` in one hyperfine run, and compares the
+  instruction totals with `benchmarks/baselines/<os>-<arch>/compile.json`.
+  The cases run without `MallocNanoZone`: VS Code's terminal sets it to 0,
+  which added 9% to the instructions of the same binary.
 
 #### Phase 1: the type language and typed binders (L)
 
@@ -527,8 +535,9 @@ and benchmark instruction counts are no worse.
 
 #### Phase 5: representation from types, and the erasure boundary (M)
 
-Gate: parity green, benchmark instruction counts within run-to-run noise, and
-`cargo xtask verify`.
+Gate: parity green, benchmark instruction counts within run-to-run noise
+(`cargo xtask bench all` for running, `cargo xtask bench compile` for
+compiling), and `cargo xtask verify`.
 
 - 5.1 Binders lose `rep` before Aether; explicit boxing calls `rep_of(ty)`.
 - 5.2 Explicit boxing reads types (`src/aether/explicit_boxing/mod.rs:52`);
