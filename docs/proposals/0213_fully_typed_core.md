@@ -414,8 +414,8 @@ recorded.
   (`--dump-cfg -O --no-cache` under hyperfine). On 2026-12-19 today's
   `--verify-each` added 8 to 11% to that time.
 
-Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.4 are done and 0.5 is open.
-What Phase 0 decided:
+Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.5 are done. What Phase 0
+decided:
 
 - **Rule 8 until task 1.4.** It checks the binders that their binding form
   types (a lambda's parameters, a handler's parameters and state) or that the
@@ -442,6 +442,12 @@ What Phase 0 decided:
   binders in 389 fixtures on `vm` (`core_size` 119,401), and 44,198 in 390 on
   `vm_opt`.
 - **No exemptions.** Nothing needed one, so task 2.6's list is not built yet.
+- **0.5, the compile-time baseline.** Measured on the 69 programs in
+  `benchmarks/flux/`, each run compiling the standard library too. They retire
+  336.5G instructions in all and take 232 ms at the median, and none peaks
+  above 56.5 MiB (`boyer.flx`). `--verify-each` adds 10.0% to instructions,
+  8.0 to 10.9% per program, and at most 1.1 MiB. Wall time varied too much
+  between runs to judge, so later phases compare instructions retired.
 
 #### Phase 1: the type language and typed binders (L)
 
