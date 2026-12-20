@@ -2743,15 +2743,15 @@ letrec keep_or_dup_left : (Tree, Bool) -> Tree =
 
 letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λ.
-    let %t476:Box = (λ__resume_default#1361:Box, __arg0#1359, __arg1#1360.
+    let %t476:Box = (λ__resume_default#1361:Box, __arg0#1359:Box, __arg1#1360:Box.
       let %t477:Box = ProcRun(__arg0#1359, __arg1#1360)
       __resume_default#1361(#4001826[synthetic]#1826))
     handle Process {
-      proc_run(__arg0#1359, __arg1#1360; __resume_default#1361:Box) →
+      proc_run(__arg0#1359:Box, __arg1#1360:Box; __resume_default#1361:Box) →
         let %t478:Box = ProcRun(__arg0#1359, __arg1#1360)
         __resume_default#1361(#4001853[synthetic]#1853)
     } with
-      let %t479:Box = (λ__resume_default#1355:Box, __arg0#1354.
+      let %t479:Box = (λ__resume_default#1355:Box, __arg0#1354:Box.
         let %t480:Box = EnvVar(__arg0#1354)
         __resume_default#1355(#4001827[synthetic]#1827))
       let %t481:Box = (λ__resume_default#1356:Box.
@@ -2764,7 +2764,7 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
         let %t486:Box = EnvHomeDir()
         __resume_default#1358(#4001830[synthetic]#1830))
       handle Env {
-        env_var(__arg0#1354; __resume_default#1355:Box) →
+        env_var(__arg0#1354:Box; __resume_default#1355:Box) →
           let %t487:Box = EnvVar(__arg0#1354)
           __resume_default#1355(#4001849[synthetic]#1849)
         env_args(; __resume_default#1356:Box) →
@@ -2785,24 +2785,24 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
             let %t493 = __primop_read_stdin#1227()
             __resume_default#1353(#4001848[synthetic]#1848)
         } with
-          let %t494:Box = (λ__resume_default#1346:Box, __arg0#1345.
+          let %t494:Box = (λ__resume_default#1346:Box, __arg0#1345:Box.
             let %t495 = __primop_read_file#1220(__arg0#1345)
             __resume_default#1346(#4001832[synthetic]#1832))
-          let %t496:Box = (λ__resume_default#1348:Box, __arg0#1347.
+          let %t496:Box = (λ__resume_default#1348:Box, __arg0#1347:Box.
             let %t497 = __primop_read_lines#1222(__arg0#1347)
             __resume_default#1348(#4001833[synthetic]#1833))
-          let %t498:Box = (λ__resume_default#1351:Box, __arg0#1349, __arg1#1350.
+          let %t498:Box = (λ__resume_default#1351:Box, __arg0#1349:Box, __arg1#1350:Box.
             let %t499:Unit = __primop_write_file#1224(__arg0#1349, __arg1#1350)
             let %t500:Box = MakeTuple()
             __resume_default#1351(#4001834[synthetic]#1834))
           handle FileSystem {
-            read_file(__arg0#1345; __resume_default#1346:Box) →
+            read_file(__arg0#1345:Box; __resume_default#1346:Box) →
               let %t501 = __primop_read_file#1220(__arg0#1345)
               __resume_default#1346(#4001845[synthetic]#1845)
-            read_lines(__arg0#1347; __resume_default#1348:Box) →
+            read_lines(__arg0#1347:Box; __resume_default#1348:Box) →
               let %t502 = __primop_read_lines#1222(__arg0#1347)
               __resume_default#1348(#4001846[synthetic]#1846)
-            write_file(__arg0#1349, __arg1#1350; __resume_default#1351:Box) →
+            write_file(__arg0#1349:Box, __arg1#1350:Box; __resume_default#1351:Box) →
               let %t499:Unit = __primop_write_file#1224(__arg0#1349, __arg1#1350)
               let %t503:Box = MakeTuple()
               __resume_default#1351(#4001847[synthetic]#1847)
