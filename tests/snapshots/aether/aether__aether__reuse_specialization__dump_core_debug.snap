@@ -2719,7 +2719,7 @@ letrec str_contains : (String, String) -> Bool =
 letrec set_black : (Tree) -> Tree =
 λt#1326:Box.
     case t#1326 of
-      Node(_, left#1327, key#1328:Int, right#1329) →
+      Node(_, left#1327:Box, key#1328:Int, right#1329:Box) →
         Node#?[external](Black#?[external], left#1327, key#1328, right#1329)
       _ →
         t#1326
@@ -2727,7 +2727,7 @@ letrec set_black : (Tree) -> Tree =
 letrec keep_right_only : (Tree) -> Tree =
 λt#1331:Box.
     case t#1331 of
-      Node(color#1332, left#1333, key#1334:Int, right#1335) →
+      Node(color#1332:Box, left#1333:Box, key#1334:Int, right#1335:Box) →
         Node#?[external](Black#?[external], Leaf#?[external], 0, right#1335)
       _ →
         t#1331

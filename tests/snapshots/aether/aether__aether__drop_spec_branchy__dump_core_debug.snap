@@ -2732,7 +2732,7 @@ letrec copy_or_keep_head : (List<Int>, Bool) -> List<Int> =
 letrec keep_or_dup_left : (Tree, Bool) -> Tree =
 λt#1331:Box, keep#1332:Bool.
     case t#1331 of
-      Node(color#1333, left#1334, key#1335:Int, right#1336) →
+      Node(color#1333:Box, left#1334:Box, key#1335:Int, right#1336:Box) →
         case keep#1332 of
           true →
             Node#?[external](color#1333, left#1334, key#1335, right#1336)

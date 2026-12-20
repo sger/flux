@@ -1,10 +1,11 @@
 use crate::{
     diagnostics::position::Span,
     syntax::expression::{ExprId, Expression, HandleArm, MatchArm, Pattern},
-    types::infer_type::InferType,
 };
 
-use crate::core::{CoreAlt, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat, CoreTag, FluxRep};
+use crate::core::{
+    CoreAlt, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat, CoreTag, CoreType, FluxRep,
+};
 
 impl<'a> super::AstLowerer<'a> {
     // ── Pattern lowering ─────────────────────────────────────────────────────
@@ -13,7 +14,7 @@ impl<'a> super::AstLowerer<'a> {
     pub(super) fn lower_match_arm_typed(
         &mut self,
         arm: &MatchArm,
-        scrutinee_ty: Option<&InferType>,
+        scrutinee_ty: Option<&CoreType>,
     ) -> CoreAlt {
         CoreAlt {
             pat: self.lower_pattern_typed(&arm.pattern, scrutinee_ty),
@@ -117,56 +118,27 @@ impl<'a> super::AstLowerer<'a> {
 
     // ── Pure pattern lowering (no side effects) ─────────────────────────────
 
-    pub(super) fn lower_pattern(&mut self, pat: &Pattern) -> CorePat {
-        self.lower_pattern_typed(pat, None)
-    }
-
-    /// The types a constructor pattern knows for its `arity` fields: `Int` or
-    /// `Bool` where the constructor declares one, when the matched value's
-    /// type is the data type declaring it, and nothing anywhere else.
-    fn scalar_field_types(
+    /// The types of constructor `ctor`'s fields in a value of type `ty`, or
+    /// nothing for each of its `arity` fields when they aren't known.
+    fn ctor_field_types_at(
         &self,
         ctor: crate::syntax::Identifier,
-        ty: Option<&InferType>,
+        ty: Option<&CoreType>,
         arity: usize,
-    ) -> Vec<Option<InferType>> {
-        use crate::types::type_constructor::TypeConstructor;
-
-        let declared = match (ty, self.ctor_field_types.get(&ctor)) {
-            (
-                Some(
-                    InferType::Con(TypeConstructor::Adt(adt))
-                    | InferType::App(TypeConstructor::Adt(adt), _),
-                ),
-                Some(Some((data, fields))),
-            ) if adt == data && fields.len() == arity => Some(fields),
-            _ => None,
-        };
-        (0..arity)
-            .map(|i| match self.core_type_from_type_expr(declared?.get(i)?)? {
-                crate::core::CoreType::Int => Some(InferType::Con(TypeConstructor::Int)),
-                crate::core::CoreType::Bool => Some(InferType::Con(TypeConstructor::Bool)),
-                _ => None,
-            })
-            .collect()
+    ) -> Vec<Option<CoreType>> {
+        match ty.and_then(|ty| self.ctors.get(ctor)?.fields_at(ty)) {
+            Some(fields) if fields.len() == arity => fields.into_iter().map(Some).collect(),
+            _ => vec![None; arity],
+        }
     }
 
-    /// Lower a pattern with an optional known type for the value being matched.
-    ///
-    /// When `ty` is `Some`, pattern variable binders get their `FluxRep` from
-    /// the decomposed type (mirroring HM inference's `bind_pattern_variables`).
-    /// When `ty` is `None`, falls back to `TaggedRep` (the default).
-    pub(super) fn lower_pattern_typed(&mut self, pat: &Pattern, ty: Option<&InferType>) -> CorePat {
-        use crate::types::type_constructor::TypeConstructor;
-
+    /// Lower a pattern that matches a value of type `ty`, when it is known.
+    /// Each variable takes the type of the part of the value it binds.
+    pub(super) fn lower_pattern_typed(&mut self, pat: &Pattern, ty: Option<&CoreType>) -> CorePat {
         match pat {
             Pattern::Wildcard { .. } => CorePat::Wildcard,
             Pattern::Identifier { name, .. } => {
-                if let Some(t) = ty {
-                    CorePat::Var(self.bind_name_with_type(*name, t))
-                } else {
-                    CorePat::Var(self.bind_name(*name))
-                }
+                CorePat::Var(self.bind_name_of_type(*name, ty.cloned()))
             }
             Pattern::Literal { expression, .. } => match expression {
                 Expression::Integer { value, .. } => CorePat::Lit(CoreLit::Int(*value)),
@@ -177,49 +149,40 @@ impl<'a> super::AstLowerer<'a> {
             },
             Pattern::None { .. } => CorePat::Con { tag: CoreTag::None, fields: Vec::new() },
             Pattern::Some { pattern, .. } => {
-                // Extract inner type from Option<T>
-                let inner_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::Option, args) if args.len() == 1 => {
-                        Some(&args[0])
-                    }
+                let inner_ty = match ty {
+                    Some(CoreType::Option(inner)) => Some(inner.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Some,
                     fields: vec![self.lower_pattern_typed(pattern, inner_ty)],
                 }
             }
             Pattern::Left { pattern, .. } => {
-                let left_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::Either, args) if args.len() == 2 => {
-                        Some(&args[0])
-                    }
+                let left_ty = match ty {
+                    Some(CoreType::Either(left, _)) => Some(left.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Left,
                     fields: vec![self.lower_pattern_typed(pattern, left_ty)],
                 }
             }
             Pattern::Right { pattern, .. } => {
-                let right_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::Either, args) if args.len() == 2 => {
-                        Some(&args[1])
-                    }
+                let right_ty = match ty {
+                    Some(CoreType::Either(_, right)) => Some(right.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Right,
                     fields: vec![self.lower_pattern_typed(pattern, right_ty)],
                 }
             }
             Pattern::Cons { head, tail, .. } => {
-                let elem_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::List, args) if args.len() == 1 => {
-                        Some(&args[0])
-                    }
+                let elem_ty = match ty {
+                    Some(CoreType::List(elem)) => Some(elem.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Cons,
                     fields: vec![
@@ -230,25 +193,22 @@ impl<'a> super::AstLowerer<'a> {
             }
             Pattern::EmptyList { .. } => CorePat::EmptyList,
             Pattern::Tuple { elements, .. } => {
-                let elem_types: Option<&[InferType]> = ty.and_then(|t| match t {
-                    InferType::Tuple(elems) if elems.len() == elements.len() => {
-                        Some(elems.as_slice())
+                let elem_types: Vec<Option<&CoreType>> = match ty {
+                    Some(CoreType::Tuple(elems)) if elems.len() == elements.len() => {
+                        elems.iter().map(Some).collect()
                     }
-                    _ => None,
-                });
-                CorePat::Tuple(match elem_types {
-                    Some(types) => elements
+                    _ => vec![None; elements.len()],
+                };
+                CorePat::Tuple(
+                    elements
                         .iter()
-                        .zip(types.iter())
-                        .map(|(p, t)| self.lower_pattern_typed(p, Some(t)))
+                        .zip(elem_types)
+                        .map(|(p, t)| self.lower_pattern_typed(p, t))
                         .collect(),
-                    None => elements.iter().map(|p| self.lower_pattern_typed(p, None)).collect(),
-                })
+                )
             }
             Pattern::Constructor { name, fields, .. } => {
-                // Only an Int or Bool field is typed: any other field's type
-                // can depend on the data type's parameters.
-                let field_types = self.scalar_field_types(*name, ty, fields.len());
+                let field_types = self.ctor_field_types_at(*name, ty, fields.len());
                 CorePat::Con {
                     tag: CoreTag::Named(*name),
                     fields: fields
@@ -264,20 +224,18 @@ impl<'a> super::AstLowerer<'a> {
                 // duplicate fields have already been diagnosed in HM; we
                 // recover with wildcards for any missing slot.
                 let declared = self.ctor_field_names.get(name).cloned().unwrap_or_default();
-                let field_types = self.scalar_field_types(*name, ty, declared.len());
+                let field_types = self.ctor_field_types_at(*name, ty, declared.len());
                 let mut positional: Vec<CorePat> =
                     (0..declared.len()).map(|_| CorePat::Wildcard).collect();
                 for field in fields {
                     if let Some(index) = declared.iter().position(|n| *n == field.name) {
                         let field_ty = field_types[index].as_ref();
-                        let sub = match (&field.pattern, field_ty) {
-                            (Some(p), _) => self.lower_pattern_typed(p, field_ty),
-                            (None, Some(t)) => {
-                                CorePat::Var(self.bind_name_with_type(field.name, t))
+                        positional[index] = match &field.pattern {
+                            Some(p) => self.lower_pattern_typed(p, field_ty),
+                            None => {
+                                CorePat::Var(self.bind_name_of_type(field.name, field_ty.cloned()))
                             }
-                            (None, None) => CorePat::Var(self.bind_name(field.name)),
                         };
-                        positional[index] = sub;
                     }
                 }
                 CorePat::Con { tag: CoreTag::Named(*name), fields: positional }
