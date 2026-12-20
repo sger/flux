@@ -91,6 +91,7 @@ fn compile_metrics(request: &mut VmRunRequest<'_>, bytecode: &Bytecode) -> Metri
         ("aether_dups", program.aether.dups as u64),
         ("aether_reuses", program.aether.reuses as u64),
         ("core_size", program.core_size as u64),
+        ("core_untyped_binders", program.core_untyped_binders as u64),
         ("bytecode_bytes", entry_bytecode_bytes(bytecode, request.path) as u64),
     ]);
     if let Some(allocations) = flux::alloc_count::allocations() {

@@ -1402,6 +1402,8 @@ pub struct ProgramMetrics {
     /// Core nodes after optimization, counted as the optimizer's size
     /// guards count them.
     pub core_size: usize,
+    /// Binders in that Core with no recorded type (proposal 0213, task 0.4).
+    pub core_untyped_binders: usize,
 }
 
 struct FinalInferenceResult<'a> {
@@ -6756,13 +6758,10 @@ impl Compiler {
         for def in aether.defs().iter().filter(|def| own.contains(&def.name)) {
             metrics.aether.add(&crate::aether::collect_stats(&def.expr));
         }
-        metrics.core_size = aether
-            .core
-            .defs
-            .iter()
-            .filter(|def| own.contains(&def.name))
-            .map(|def| crate::core::passes::expr_size(&def.expr))
-            .sum();
+        let own_defs = || aether.core.defs.iter().filter(|def| own.contains(&def.name));
+        metrics.core_size = own_defs().map(|def| crate::core::passes::expr_size(&def.expr)).sum();
+        metrics.core_untyped_binders =
+            own_defs().map(crate::core::passes::lint::untyped_binders).sum();
         Ok(metrics)
     }
 

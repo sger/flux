@@ -15,7 +15,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::{
-    CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CorePat, CoreProgram, CoreType, rep_of,
+    CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CorePat, CoreProgram, CoreType,
+    rep_of,
 };
 
 /// Fatal Core lint error.
@@ -105,6 +106,20 @@ pub fn lint_core_expr(
     linter.finish()
 }
 
+/// The binders in `def`'s body with no type Core records: neither their
+/// binding form nor the definition's `binder_types` gives one, so rule 8 has
+/// nothing to check them against. `--metrics` reports the sum as
+/// `core_untyped_binders` (proposal 0213, task 0.4), and Phases 1–3 bring it
+/// to zero.
+pub fn untyped_binders(def: &CoreDef) -> usize {
+    // Only the count is wanted: the walk starts with nothing in scope, and
+    // what it reports is dropped.
+    let mut linter =
+        Linter::new(HashSet::new(), &def.binder_types, LintFlags { check_reps: false });
+    linter.expr(&def.expr);
+    linter.untyped
+}
+
 /// One definition's walk: the binders in scope, the types its definition
 /// records for its binders, and what has been found so far.
 struct Linter<'a> {
@@ -112,6 +127,8 @@ struct Linter<'a> {
     binder_types: &'a HashMap<CoreBinderId, CoreType>,
     flags: LintFlags,
     errors: Vec<CoreLintError>,
+    /// Binders bound so far with no type to check, for [`untyped_binders`].
+    untyped: usize,
 }
 
 impl<'a> Linter<'a> {
@@ -120,7 +137,7 @@ impl<'a> Linter<'a> {
         binder_types: &'a HashMap<CoreBinderId, CoreType>,
         flags: LintFlags,
     ) -> Self {
-        Self { in_scope, binder_types, flags, errors: Vec::new() }
+        Self { in_scope, binder_types, flags, errors: Vec::new(), untyped: 0 }
     }
 
     fn finish(self) -> Result<(), Vec<CoreLintError>> {
@@ -144,14 +161,12 @@ impl<'a> Linter<'a> {
     /// proposal 0213's task 1.4, and rule 8 has nothing to check them against.
     fn bind(&mut self, binder: &CoreBinder, ty: Option<&CoreType>) {
         self.in_scope.insert(binder.id);
-        if !self.flags.check_reps {
-            return;
-        }
         let Some(ty) = ty.or_else(|| self.binder_types.get(&binder.id)) else {
+            self.untyped += 1;
             return;
         };
         let expected = rep_of(ty);
-        if binder.rep != expected {
+        if self.flags.check_reps && binder.rep != expected {
             self.report(
                 CoreLintErrorKind::RepMismatch,
                 format!(
@@ -582,6 +597,29 @@ mod tests {
         let per_pass =
             lint_core_expr(&def.expr, &top_level, &def.binder_types, LintFlags::default());
         assert_eq!(rep_mismatches(per_pass), 1);
+    }
+
+    /// `\(x: Int) -> let y = 1 in y`: the lambda types `x`, nothing types `y`
+    /// until the definition records it.
+    #[test]
+    fn untyped_binders_counts_the_binders_rule_8_has_no_type_for() {
+        let body = CoreExpr::Let {
+            var: binder(2),
+            rhs: Box::new(CoreExpr::Lit(CoreLit::Int(1), s())),
+            body: Box::new(CoreExpr::Var { var: var_ref(2), span: s() }),
+            span: s(),
+        };
+        let lam = CoreExpr::Lam {
+            params: vec![binder(1)],
+            param_types: vec![Some(CoreType::Int)],
+            result_ty: None,
+            body: Box::new(body),
+            span: s(),
+        };
+        let mut def = make_def(0, lam);
+        assert_eq!(untyped_binders(&def), 1);
+        def.binder_types.insert(CoreBinderId(2), CoreType::Int);
+        assert_eq!(untyped_binders(&def), 0);
     }
 
     #[test]
