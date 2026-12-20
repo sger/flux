@@ -93,46 +93,6 @@ What has been ruled out:
 Another process listening in 20000–29999 at that moment, such as a second
 test run on the same machine, would explain it, as KI-141 allowed.
 
-### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit
-
-**Severity:** Medium (heap parity fails, so `cargo xtask verify` fails, on programs that are right) · **Area:** the debug heap (`runtime/c/rc.c` under `FLUX_DEBUG_HEAP`, which records stacks through `flux_capture_site` in `src/runtime/backtrace_abi.rs`); a limitation of its design · **Verified:** 2026-12-20 (`main` at de991e52 through verify's heap parity, and `feat/typed-core`) · **From:** heap parity in `cargo xtask verify`, which timed out on both fixtures on `main`
-
-```flux
-type Gen = Empty | Thunk(Int, () -> Gen)
-
-fn gen(i: Int) -> Gen {
-    if i == 0 { Empty } else { Thunk(i, \() -> gen(i - 1)) }
-}
-
-fn pull(a: Int, g: Gen) -> Int {
-    match g {
-        Empty -> a,
-        Thunk(v, f) -> pull(v + a, f()),
-    }
-}
-
-fn main() with IO {
-    print(pull(0, gen(2000000)))
-}
-```
-
-This is `tail_call_passes_a_closure_calls_result_ki234.flx`. Built with
-`--native`, it prints 2000001000000 in 0.22 s. Built with `--native
---leak-check`, it prints the same and reports no leak, but takes 73.4 s and
-peaks at 1.04 GB. Parity stops it at 60 s, so its `llvm_heap` way fails.
-`tail_call_to_another_function_ki235.flx` takes 0.26 s and 109.1 s.
-
-The time grows with the stream's length: 1.15 s for 25,000 elements, 2.09 s
-for 50,000 and 3.97 s for 100,000, about 38 µs an element with the debug
-heap against 0.1 µs without. Each element allocates a `Thunk` and a closure.
-The debug heap gives every block a prefix and records a 16-frame stack with
-`backtrace::trace` when it is allocated and again when it is freed. It never
-gives a freed block back, so it can report a later use of it, which is where
-the memory goes.
-
-Both fixtures need their 2,000,000 turns: at that length the bugs they guard
-overflowed the stack. So they skip their `llvm_heap` way under this KI.
-
 ### KI-298 — Natively, the value `main` returns is never released
 
 **Severity:** Low (one value leaks at exit; the answers are right) · **Area:** native code for `main`'s result; the cause isn't traced · **Verified:** 2026-12-20 (`main` at de991e52 through `bench_fasta.flx`, and `feat/typed-core`) · **From:** heap parity in `cargo xtask verify`, which found the fasta fixture failing on `main`
@@ -2602,9 +2562,9 @@ freed block's count is 0, which they hand to the runtime.
 Not decided: compile the generated code with the same `-fsanitize` flags in
 those variants, which makes the object cache depend on the variant.
 
-### KI-158 — Two lldb tests fail now and then in a full sequential run of the `debug` suite
+### KI-158 — lldb sessions differ now and then under load: two `debug` tests and a debug-parity fixture
 
-**Severity:** Low · **Area:** tests, native debugger · **Verified:** 2026-11-02 (5f30cb65), macOS arm64, lldb-2103.0.34.407 · **From:** verification runs for the native runtime roadmap, tasks 5 and 6
+**Severity:** Low · **Area:** tests, native debugger · **Verified:** 2026-11-02 (5f30cb65), macOS arm64, lldb-2103.0.34.407; `effect_steps` on 2026-12-20 · **From:** verification runs for the native runtime roadmap, tasks 5 and 6
 
 In five full runs of `cargo test --all-features --test debug --
 --test-threads=1` on 2026-11-01 and 2026-11-02, two failed, each on one test
@@ -2620,6 +2580,14 @@ Both passed 5 of 5 times when re-run alone straight after, and 10 of 10 each
 on 2026-11-02; the other three full runs passed. The failing runs kept only
 the panic line, not the session, so which line was missing is not known, nor
 the cause: lldb timing under load, or state left by an earlier test.
+
+On 2026-12-20 the debug parity step of `cargo xtask verify typed-core-p0b`,
+which runs its fixtures in parallel jobs, failed on
+`tests/parity_debug/effect_steps.flx`. After `step` from the `perform` at line
+25, lldb stopped at `decide` line 26 where the VM debugger stopped in the
+handler at line 36, and its backtraces listed the frames in a different
+order. The compiler hadn't changed since a run where it passed, and rerun
+alone the fixture passed 5 of 5 (`feat/typed-core`).
 
 ### KI-157 — A map key or ordering operand that is not an Int, Bool or String type-checks, then stops at run time
 
@@ -5031,6 +4999,58 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit — FIXED 2026-12-20
+
+**Severity:** Medium (heap parity failed, so `cargo xtask verify` failed, on programs that are right) · **Area:** the debug heap (`runtime/c/rc.c` under `FLUX_DEBUG_HEAP`, which records stacks through `flux_capture_site` in `src/runtime/backtrace_abi.rs`); a limitation of its design · **Verified fixed:** 2026-12-20 (`feat/typed-core`), by heap parity on both fixtures with the new limit · **From:** heap parity in `cargo xtask verify`, which timed out on both fixtures on `main`
+
+```flux
+type Gen = Empty | Thunk(Int, () -> Gen)
+
+fn gen(i: Int) -> Gen {
+    if i == 0 { Empty } else { Thunk(i, \() -> gen(i - 1)) }
+}
+
+fn pull(a: Int, g: Gen) -> Int {
+    match g {
+        Empty -> a,
+        Thunk(v, f) -> pull(v + a, f()),
+    }
+}
+
+fn main() with IO {
+    print(pull(0, gen(2000000)))
+}
+```
+
+This is `tail_call_passes_a_closure_calls_result_ki234.flx`. Built with
+`--native`, it prints 2000001000000 in 0.22 s. Built with `--native
+--leak-check`, it prints the same and reports no leak, but takes 73.4 s and
+peaks at 1.04 GB. Parity stopped it at 60 s, so its `llvm_heap` way failed.
+`tail_call_to_another_function_ki235.flx` takes 0.26 s and 109.1 s.
+
+The time grows with the stream's length: 1.15 s for 25,000 elements, 2.09 s
+for 50,000 and 3.97 s for 100,000, about 38 µs an element with the debug
+heap against 0.1 µs without. Each element allocates a `Thunk` and a closure.
+The debug heap gives every block a prefix and records a 16-frame stack with
+`backtrace::trace` when it is allocated and again when it is freed. It never
+gives a freed block back, so it can report a later use of it, which is where
+the memory goes.
+
+Both fixtures need their 2,000,000 turns: at that length the bugs they guard
+overflowed the stack.
+
+Fixtures that finish well inside 60 s alone can still cross it among verify's
+parallel jobs. In `verify typed-core-p0b` two more timed out:
+`bench_constraints.flx`, 32.1 s alone on the debug heap against 0.32 s
+without it, and `effect_forwarded_performs_ki244.flx`, 21.5 s against
+0.22 s.
+
+**Fixed** in `xtask/src/parity.rs`: a parity run with `llvm_heap` among its
+ways gives each way 300 s, about twice the slowest fixture's time alone, as
+nextest's `terminate-after` does, so a program that hangs still fails. The
+two tail-call fixtures no longer skip `llvm_heap`, and both pass on it. The
+debug heap's cost per block is by design and stays.
 
 ### KI-300 — `free_port()` picks a new offset at every call, so two tests in one process can get the same port — FIXED 2026-12-20
 
