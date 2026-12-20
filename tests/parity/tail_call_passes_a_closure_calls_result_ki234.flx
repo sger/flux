@@ -1,5 +1,6 @@
 // parity: vm, llvm, vm_opt, llvm_opt
 // expect: success
+// skip-way: llvm_heap: KI-299 its 2,000,000 turns take 73 s under the debug heap, past parity's 60 s
 // bug: KI-234. A recursive tail call that passed on a closure call's result
 //      lent it to a borrowed parameter, so the caller's release came after
 //      the call and each turn kept a frame. Pulling a stream of closures

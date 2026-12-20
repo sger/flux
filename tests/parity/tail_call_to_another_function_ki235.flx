@@ -1,5 +1,6 @@
 // parity: vm, llvm, vm_opt, llvm_opt
 // expect: success
+// skip-way: llvm_heap: KI-299 its 2,000,000 turns take 109 s under the debug heap, past parity's 60 s
 // bug: KI-235. Two loops whose calls are all tail calls, each passing
 //      through a second function that releases a value just before its
 //      tail call: a fresh list, and a closure whose result is the next
