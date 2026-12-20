@@ -316,34 +316,32 @@ impl RawKind {
     }
 }
 
+/// The runtime representation of a value of type `ty`: the one map from a
+/// Core type to a representation (proposal 0213), as GHC's `typePrimRep` is.
+///
+/// Before explicit boxing a binder's `rep` must equal `rep_of` of its type,
+/// which Core lint checks. Explicit boxing then changes reps by position (raw
+/// workers, uniform slots), so after it Aether keeps its own.
+pub fn rep_of(ty: &CoreType) -> FluxRep {
+    match ty {
+        CoreType::Int => FluxRep::IntRep,
+        CoreType::Float => FluxRep::FloatRep,
+        CoreType::Bool => FluxRep::BoolRep,
+        CoreType::Unit | CoreType::Never => FluxRep::UnitRep,
+        CoreType::String
+        | CoreType::List(_)
+        | CoreType::Array(_)
+        | CoreType::Tuple(_)
+        | CoreType::Function(_, _)
+        | CoreType::Option(_)
+        | CoreType::Either(_, _)
+        | CoreType::Map(_, _)
+        | CoreType::Adt(_, _) => FluxRep::BoxedRep,
+        CoreType::Var(_) | CoreType::Forall(_, _) | CoreType::Abstract(_) => FluxRep::TaggedRep,
+    }
+}
+
 impl FluxRep {
-    /// Derive the runtime representation from a `CoreType`.
-    pub fn from_core_type(ty: &CoreType) -> Self {
-        match ty {
-            CoreType::Int => FluxRep::IntRep,
-            CoreType::Float => FluxRep::FloatRep,
-            CoreType::Bool => FluxRep::BoolRep,
-            CoreType::Unit | CoreType::Never => FluxRep::UnitRep,
-            CoreType::String
-            | CoreType::List(_)
-            | CoreType::Array(_)
-            | CoreType::Tuple(_)
-            | CoreType::Function(_, _)
-            | CoreType::Option(_)
-            | CoreType::Either(_, _)
-            | CoreType::Map(_, _)
-            | CoreType::Adt(_, _) => FluxRep::BoxedRep,
-            CoreType::Var(_) | CoreType::Forall(_, _) | CoreType::Abstract(_) => FluxRep::TaggedRep,
-        }
-    }
-
-    /// Derive the runtime representation from an HM `InferType`.
-    pub fn from_infer_type(ty: &crate::types::infer_type::InferType) -> Self {
-        CoreType::try_from_infer(ty)
-            .map(|ty| FluxRep::from_core_type(&ty))
-            .unwrap_or(FluxRep::TaggedRep)
-    }
-
     /// Whether this rep is unboxed (no tagging or boxing overhead).
     pub fn is_unboxed(self) -> bool {
         matches!(self, FluxRep::IntRep | FluxRep::FloatRep | FluxRep::BoolRep)
@@ -2638,6 +2636,38 @@ mod tests {
 
     use crate::syntax::{lexer::Lexer, parser::Parser};
     use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
+
+    /// `rep_of` is the one map from a type to its representation: scalars
+    /// are their own reps, every heap type is boxed, and a type that doesn't
+    /// fix one (a variable, a scheme, a residue) is the uniform word.
+    #[test]
+    fn rep_of_maps_each_type_to_its_representation() {
+        use super::{CoreAbstractType, CoreType as T, FluxRep as R, rep_of};
+        let adt = crate::syntax::interner::Interner::new().intern("Tree");
+        let int = || Box::new(T::Int);
+        let cases = [
+            (T::Int, R::IntRep),
+            (T::Float, R::FloatRep),
+            (T::Bool, R::BoolRep),
+            (T::Unit, R::UnitRep),
+            (T::Never, R::UnitRep),
+            (T::String, R::BoxedRep),
+            (T::List(int()), R::BoxedRep),
+            (T::Array(int()), R::BoxedRep),
+            (T::Tuple(vec![T::Int, T::Bool]), R::BoxedRep),
+            (T::Function(vec![T::Int], int()), R::BoxedRep),
+            (T::Option(int()), R::BoxedRep),
+            (T::Either(int(), int()), R::BoxedRep),
+            (T::Map(int(), int()), R::BoxedRep),
+            (T::Adt(adt, vec![T::Int]), R::BoxedRep),
+            (T::Var(0), R::TaggedRep),
+            (T::Forall(vec![0], Box::new(T::Var(0))), R::TaggedRep),
+            (T::Abstract(CoreAbstractType::HigherKindedApp), R::TaggedRep),
+        ];
+        for (ty, rep) in cases {
+            assert_eq!(rep_of(&ty), rep, "{ty:?}");
+        }
+    }
 
     /// The boxing primops come only from the native boxing pass: each takes
     /// one Int, survives a round trip through its id, and has no source name.

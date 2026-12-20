@@ -10,7 +10,7 @@ use crate::aether::drop_spec::is_tested_without_binding;
 use crate::aether::{AetherAlt, AetherExpr, AetherHandler};
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
-    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, FluxRep, RawKind,
+    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, FluxRep, RawKind, rep_of,
 };
 use crate::lir::*;
 use crate::syntax::Identifier;
@@ -78,7 +78,7 @@ fn peel_function_type(ty: &CoreType) -> Option<(&[CoreType], &CoreType)> {
 }
 
 fn rep_from_semantic_type(ty: Option<&CoreType>) -> FluxRep {
-    ty.map(FluxRep::from_core_type).unwrap_or(FluxRep::TaggedRep)
+    ty.map(rep_of).unwrap_or(FluxRep::TaggedRep)
 }
 
 /// A parameter's rep. Where Ints are raw words, explicit_boxing has made
@@ -92,16 +92,16 @@ fn param_rep(
 }
 
 fn rep_for_typed_binder(binder: &CoreBinder, ty: Option<&CoreType>) -> FluxRep {
-    ty.map(FluxRep::from_core_type).unwrap_or(binder.rep)
+    ty.map(rep_of).unwrap_or(binder.rep)
 }
 
 fn result_rep_for_def_expr(expr: &CoreExpr, def_result_ty: Option<&CoreType>) -> FluxRep {
     match expr {
-        CoreExpr::Lam { result_ty: Some(result_ty), .. } => FluxRep::from_core_type(result_ty),
+        CoreExpr::Lam { result_ty: Some(result_ty), .. } => rep_of(result_ty),
         _ => match def_result_ty {
             Some(def_result_ty) => peel_function_type(def_result_ty)
-                .map(|(_, ret_ty)| FluxRep::from_core_type(ret_ty))
-                .unwrap_or_else(|| FluxRep::from_core_type(def_result_ty)),
+                .map(|(_, ret_ty)| rep_of(ret_ty))
+                .unwrap_or_else(|| rep_of(def_result_ty)),
             None => FluxRep::TaggedRep,
         },
     }
@@ -109,11 +109,11 @@ fn result_rep_for_def_expr(expr: &CoreExpr, def_result_ty: Option<&CoreType>) ->
 
 fn result_rep_for_aether_def_expr(expr: &AetherExpr, def_result_ty: Option<&CoreType>) -> FluxRep {
     match expr {
-        AetherExpr::Lam { result_ty: Some(result_ty), .. } => FluxRep::from_core_type(result_ty),
+        AetherExpr::Lam { result_ty: Some(result_ty), .. } => rep_of(result_ty),
         _ => match def_result_ty {
             Some(def_result_ty) => peel_function_type(def_result_ty)
-                .map(|(_, ret_ty)| FluxRep::from_core_type(ret_ty))
-                .unwrap_or_else(|| FluxRep::from_core_type(def_result_ty)),
+                .map(|(_, ret_ty)| rep_of(ret_ty))
+                .unwrap_or_else(|| rep_of(def_result_ty)),
             None => FluxRep::TaggedRep,
         },
     }
@@ -125,16 +125,16 @@ fn lambda_result_rep(result_ty: Option<&CoreType>) -> FluxRep {
 
 fn handler_resume_result_rep(handler: &CoreHandler) -> FluxRep {
     match handler.resume_ty.as_ref() {
-        Some(CoreType::Function(_, ret_ty)) => FluxRep::from_core_type(ret_ty),
-        Some(other) => FluxRep::from_core_type(other),
+        Some(CoreType::Function(_, ret_ty)) => rep_of(ret_ty),
+        Some(other) => rep_of(other),
         None => FluxRep::TaggedRep,
     }
 }
 
 fn aether_handler_resume_result_rep(handler: &AetherHandler) -> FluxRep {
     match handler.resume_ty.as_ref() {
-        Some(CoreType::Function(_, ret_ty)) => FluxRep::from_core_type(ret_ty),
-        Some(other) => FluxRep::from_core_type(other),
+        Some(CoreType::Function(_, ret_ty)) => rep_of(ret_ty),
+        Some(other) => rep_of(other),
         None => FluxRep::TaggedRep,
     }
 }

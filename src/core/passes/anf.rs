@@ -58,7 +58,7 @@ pub fn def_result_rep(def: &CoreDef) -> Option<(usize, FluxRep)> {
         CoreExpr::Lam { params, .. } => (params.len(), returned_type(def.result_ty.as_ref()?)?),
         _ => return None,
     };
-    Some((arity, FluxRep::from_core_type(ret)))
+    Some((arity, crate::core::rep_of(ret)))
 }
 
 fn returned_type(ty: &CoreType) -> Option<&CoreType> {
