@@ -35,6 +35,7 @@ impl Compiler {
         let hm_final = final_inference.hm_final;
         self.type_env = hm_final.type_env;
         self.hm_expr_types = hm_final.expr_types;
+        self.type_records = hm_final.records;
         let module_member_schemes = hm_final.module_member_schemes;
         self.private_member_schemes = hm_final.private_member_schemes;
         self.lowering_member_schemes_override = None;
@@ -62,7 +63,7 @@ impl Compiler {
             final_program.as_ref(),
             &StaticTypeValidationCtx {
                 resolved_schemes: &resolved_binding_schemes,
-                binding_schemes: &hm_final.records.binding_schemes,
+                binding_schemes: &self.type_records.binding_schemes,
                 expr_types: &self.hm_expr_types,
                 module_member_schemes: &module_member_schemes,
                 fallback_vars: &hm_final.fallback_vars,

@@ -215,7 +215,7 @@ letrec debug_with =
 
 letrec map =
 λarr#119:Box, f#120.
-    letrec map_go#121 = (λidx#122, acc#123.
+    letrec map_go#121 = (λidx#122:Int, acc#123:Box.
       let %t36:Bool = (let %t37 = Len(arr#119)
       ICmpGe(idx#122, #4001409[synthetic]#1409))
       case #4001410[synthetic]#1410 of
@@ -237,7 +237,7 @@ letrec map =
 
 letrec filter =
 λarr#126:Box, pred#127.
-    letrec filter_go#128 = (λidx#129, acc#130.
+    letrec filter_go#128 = (λidx#129:Int, acc#130:Box.
       let %t44:Bool = (let %t45 = Len(arr#126)
       ICmpGe(idx#129, #4001417[synthetic]#1417))
       case #4001418[synthetic]#1418 of
@@ -264,7 +264,7 @@ letrec filter =
 
 letrec fold =
 λarr#133:Box, acc#134, f#135.
-    letrec fold_go#136 = (λidx#137, a#138.
+    letrec fold_go#136 = (λidx#137:Int, a#138.
       let %t53:Bool = (let %t54 = Len(arr#133)
       ICmpGe(idx#137, #4001426[synthetic]#1426))
       case #4001427[synthetic]#1427 of
@@ -284,7 +284,7 @@ letrec fold =
 
 letrec each =
 λarr#141:Box, f#142.
-    letrec each_go#143 = (λidx#144.
+    letrec each_go#143 = (λidx#144:Int.
       let %t59:Bool = (let %t60 = Len(arr#141)
       ICmpGe(idx#144, #4001432[synthetic]#1432))
       case #4001433[synthetic]#1433 of
@@ -304,7 +304,7 @@ letrec each =
 
 letrec any =
 λarr#148:Box, pred#149.
-    letrec any_go#150 = (λidx#151.
+    letrec any_go#150 = (λidx#151:Int.
       let %t65:Bool = (let %t66 = Len(arr#148)
       ICmpGe(idx#151, #4001437[synthetic]#1437))
       case #4001438[synthetic]#1438 of
@@ -328,7 +328,7 @@ letrec any =
 
 letrec all =
 λarr#154:Box, pred#155.
-    letrec all_go#156 = (λidx#157.
+    letrec all_go#156 = (λidx#157:Int.
       let %t71:Bool = (let %t72 = Len(arr#154)
       ICmpGe(idx#157, #4001443[synthetic]#1443))
       case #4001444[synthetic]#1444 of
@@ -352,7 +352,7 @@ letrec all =
 
 letrec find =
 λarr#160:Box, pred#161.
-    letrec find_go#162 = (λidx#163.
+    letrec find_go#162 = (λidx#163:Int.
       let %t77:Bool = (let %t78 = Len(arr#160)
       ICmpGe(idx#163, #4001449[synthetic]#1449))
       case #4001450[synthetic]#1450 of
@@ -376,7 +376,7 @@ letrec find =
 
 letrec count =
 λarr#166:Box, pred#167.
-    letrec count_go#168 = (λidx#169, n#170.
+    letrec count_go#168 = (λidx#169:Int, n#170:Int.
       let %t83:Bool = (let %t84 = Len(arr#166)
       ICmpGe(idx#169, #4001455[synthetic]#1455))
       case #4001456[synthetic]#1456 of
@@ -402,7 +402,7 @@ letrec count =
 
 letrec flat_map =
 λarr#173:Box, f#174.
-    letrec flat_map_go#175 = (λidx#176, acc#177.
+    letrec flat_map_go#175 = (λidx#176:Int, acc#177:Box.
       let %t91:Bool = (let %t92 = Len(arr#173)
       ICmpGe(idx#176, #4001463[synthetic]#1463))
       case #4001464[synthetic]#1464 of
@@ -424,7 +424,7 @@ letrec flat_map =
 
 letrec flatten =
 λarr#180:Box.
-    letrec flatten_go#181 = (λidx#182, acc#183.
+    letrec flatten_go#181 = (λidx#182:Int, acc#183:Box.
       let %t99:Bool = (let %t100 = Len(arr#180)
       ICmpGe(idx#182, #4001471[synthetic]#1471))
       case #4001472[synthetic]#1472 of
@@ -453,7 +453,7 @@ letrec zip =
         Len(a_arr#186)
       _ →
         Len(b_arr#187))
-    letrec zip_go#188 = (λidx#189, acc#190.
+    letrec zip_go#188 = (λidx#189:Int, acc#190:Box.
       let %t109:Bool = ICmpGe(idx#189, min_len#193)
       case #4001481[synthetic]#1481 of
         true →
@@ -544,7 +544,7 @@ letrec product =
 
 letrec maximum =
 λarr#234:Box.
-    letrec maximum_go#236 = (λi#237, best#238.
+    letrec maximum_go#236 = (λi#237:Int, best#238:Int.
       let %t127:Bool = (let %t128 = Len(arr#234)
       ICmpGe(i#237, #4001499[synthetic]#1499))
       case #4001500[synthetic]#1500 of
@@ -580,7 +580,7 @@ letrec maximum =
 
 letrec minimum =
 λarr#241:Box.
-    letrec minimum_go#243 = (λi#244, best#245.
+    letrec minimum_go#243 = (λi#244:Int, best#245:Int.
       let %t137:Bool = (let %t138 = Len(arr#241)
       ICmpGe(i#244, #4001509[synthetic]#1509))
       case #4001510[synthetic]#1510 of
@@ -631,7 +631,7 @@ letrec last =
 
 letrec range =
 λstart#253:Int, stop#254:Int.
-    letrec range_go#255 = (λi#256, acc#257.
+    letrec range_go#255 = (λi#256:Int, acc#257:Box.
       let %t149:Bool = ICmpGe(i#256, stop#254)
       case #4001521[synthetic]#1521 of
         true →
@@ -651,7 +651,7 @@ letrec sort =
 
 letrec sort_by =
 λ__dict_m8_466C6F772E4F7264_Ord#265:Box, arr#263:Box, f#264.
-    letrec insert_tagged#271 = (λsorted#272, pair#273, idx#274.
+    letrec insert_tagged#271 = (λsorted#272:Box, pair#273:Box, idx#274:Int.
       let %t154:Bool = (let %t155 = Len(sorted#272)
       ICmpGe(idx#274, #4001526[synthetic]#1526))
       case #4001527[synthetic]#1527 of
@@ -677,7 +677,7 @@ letrec sort_by =
                   insert_tagged#271(sorted#272, pair#273, #4001535[synthetic]#1535)
             _ →
               push#1333(sorted#272, pair#273))
-    letrec sort_by_go#267 = (λidx#268, pairs#269.
+    letrec sort_by_go#267 = (λidx#268:Int, pairs#269:Box.
       let %t164:Bool = (let %t165 = Len(arr#263)
       ICmpGe(idx#268, #4001536[synthetic]#1536))
       case #4001537[synthetic]#1537 of
@@ -741,7 +741,7 @@ letrec swap =
 
 letrec enumerate =
 λarr#291:Box.
-    letrec enumerate_go#292 = (λidx#293, acc#294.
+    letrec enumerate_go#292 = (λidx#293:Int, acc#294:Box.
       let %t185:Bool = (let %t186 = Len(arr#291)
       ICmpGe(idx#293, #4001557[synthetic]#1557))
       case #4001558[synthetic]#1558 of
@@ -763,7 +763,7 @@ letrec enumerate =
 
 letrec tabulate =
 λn#297:Int, f#298.
-    letrec tabulate_go#299 = (λi#300, acc#301.
+    letrec tabulate_go#299 = (λi#300:Int, acc#301:Box.
       let %t193:Bool = ICmpGe(i#300, n#297)
       case #4001565[synthetic]#1565 of
         true →
@@ -778,7 +778,7 @@ letrec tabulate =
 
 letrec from_list =
 λxs#303:Box.
-    letrec from_list_go#304 = (λys#305, acc#306.
+    letrec from_list_go#304 = (λys#305:Box, acc#306:Box.
       case ys#305 of
         ::(h#307, t#308:Box) →
           let %t198 = push#1333(acc#306, h#307)
@@ -790,7 +790,7 @@ letrec from_list =
 
 letrec find_index =
 λarr#310:Box, pred#311.
-    letrec find_index_go#312 = (λidx#313.
+    letrec find_index_go#312 = (λidx#313:Int.
       let %t200:Bool = (let %t201 = Len(arr#310)
       ICmpGe(idx#313, #4001572[synthetic]#1572))
       case #4001573[synthetic]#1573 of
@@ -814,7 +814,7 @@ letrec find_index =
 
 letrec each_indexed =
 λarr#316:Box, f#317.
-    letrec each_indexed_go#318 = (λidx#319.
+    letrec each_indexed_go#318 = (λidx#319:Int.
       let %t206:Bool = (let %t207 = Len(arr#316)
       ICmpGe(idx#319, #4001578[synthetic]#1578))
       case #4001579[synthetic]#1579 of
@@ -834,7 +834,7 @@ letrec each_indexed =
 
 letrec update_many =
 λarr#323:Box, pairs#324:Box.
-    letrec update_many_go#325 = (λa#326, ps#327.
+    letrec update_many_go#325 = (λa#326:Box, ps#327:Box.
       case ps#327 of
         ::(p#328:Box, rest#329:Box) →
           let %t212 = (let %t213 = p#328.0
@@ -850,7 +850,7 @@ letrec accum =
     let base#341:Box = (let %t215:Box = (λ_#342.
       init#332)
     tabulate#296(size#331, #4001586[synthetic]#1586))
-    letrec accum_go#335 = (λa#336, ps#337.
+    letrec accum_go#335 = (λa#336:Box, ps#337:Box.
       case ps#337 of
         ::(p#338:Box, rest#339:Box) →
           let %t216 = (let %t217 = p#338.0
@@ -870,7 +870,7 @@ letrec accum =
 
 letrec to_list =
 λarr#344:Box.
-    letrec to_list_go#345 = (λidx#346.
+    letrec to_list_go#345 = (λidx#346:Int.
       let %t222:Bool = (let %t223 = Len(arr#344)
       ICmpGe(idx#346, #4001593[synthetic]#1593))
       case #4001594[synthetic]#1594 of
@@ -890,7 +890,7 @@ letrec to_list =
 
 letrec map =
 λxs#349:Box, f#350.
-    letrec map_acc#351 = (λys#352, acc#353.
+    letrec map_acc#351 = (λys#352:Box, acc#353:Box.
       case ys#352 of
         ::(h#354, t#355:Box) →
           let %t228:Box = (let %t229 = f#350(h#354)
@@ -903,7 +903,7 @@ letrec map =
 
 letrec filter =
 λxs#357:Box, pred#358.
-    letrec filter_acc#359 = (λys#360, acc#361.
+    letrec filter_acc#359 = (λys#360:Box, acc#361:Box.
       case ys#360 of
         ::(h#362, t#363:Box) →
           let %t231 = pred#358(h#362)
@@ -920,7 +920,7 @@ letrec filter =
 
 letrec fold =
 λxs#365:Box, acc#366, f#367.
-    letrec fold_list#368 = (λys#369, a#370.
+    letrec fold_list#368 = (λys#369:Box, a#370.
       case ys#369 of
         ::(h#371, t#372:Box) →
           let %t234 = f#367(a#370, h#371)
@@ -948,7 +948,7 @@ letrec fold1 =
 
 letrec flat_map =
 λxs#385:Box, f#386.
-    letrec flat_map_acc#387 = (λys#388, acc#389.
+    letrec flat_map_acc#387 = (λys#388:Box, acc#389:Box.
       case ys#388 of
         ::(h#390, t#391:Box) →
           let %t236 = (let %t237 = (let %t238 = f#386(h#390)
@@ -962,7 +962,7 @@ letrec flat_map =
 
 letrec flatten =
 λxs#393:Box.
-    letrec flatten_acc#394 = (λys#395, acc#396.
+    letrec flatten_acc#394 = (λys#395:Box, acc#396:Box.
       case ys#395 of
         ::(h#397:Box, t#398:Box) →
           let %t240 = (let %t241 = reverse#526(h#397)
@@ -1018,7 +1018,7 @@ letrec find =
 
 letrec count =
 λxs#417:Box, pred#418.
-    letrec count_go#419 = (λys#420, n#421.
+    letrec count_go#419 = (λys#420:Box, n#421:Int.
       case ys#420 of
         ::(h#422, t#423:Box) →
           let %t246 = pred#418(h#422)
@@ -1043,7 +1043,7 @@ letrec each =
 
 letrec take =
 λxs#431:Box, n#432:Int.
-    letrec take_acc#433 = (λys#434, remaining#435, acc#436.
+    letrec take_acc#433 = (λys#434:Box, remaining#435:Int, acc#436:Box.
       let %t249:Bool = ICmpLe(remaining#435, 0)
       case #4001619[synthetic]#1619 of
         true →
@@ -1075,7 +1075,7 @@ letrec drop =
 
 letrec take_while =
 λxs#445:Box, pred#446.
-    letrec take_while_acc#447 = (λys#448, acc#449.
+    letrec take_while_acc#447 = (λys#448:Box, acc#449:Box.
       case ys#448 of
         ::(h#450, t#451:Box) →
           let %t255 = pred#446(h#450)
@@ -1196,7 +1196,7 @@ letrec rest =
 
 letrec length =
 λxs#504:Box.
-    letrec length_go#505 = (λys#506, acc#507.
+    letrec length_go#505 = (λys#506:Box, acc#507:Int.
       case ys#506 of
         ::(h#508, t#509:Box) →
           let %t275:Int = IAdd(acc#507, 1)
@@ -1228,7 +1228,7 @@ letrec null =
 
 letrec range =
 λstart#521:Int, stop#522:Int.
-    letrec range_go#523 = (λcurrent#524, acc#525.
+    letrec range_go#523 = (λcurrent#524:Int, acc#525:Box.
       let %t277:Bool = ICmpGe(current#524, stop#522)
       case #4001647[synthetic]#1647 of
         true →
@@ -1242,7 +1242,7 @@ letrec range =
 
 letrec reverse =
 λxs#527:Box.
-    letrec rev_acc#528 = (λys#529, acc#530.
+    letrec rev_acc#528 = (λys#529:Box, acc#530:Box.
       case ys#529 of
         ::(h#531, t#532:Box) →
           let %t281:Box = ::(h#531, acc#530)
@@ -1484,7 +1484,7 @@ letrec minimum =
 
 letrec sum =
 λxs#639:Box.
-    letrec sum_go#640 = (λys#641, acc#642.
+    letrec sum_go#640 = (λys#641:Box, acc#642:Int.
       case ys#641 of
         ::(h#643:Int, t#644:Box) →
           let %t332:Int = IAdd(acc#642, h#643)
@@ -1495,7 +1495,7 @@ letrec sum =
 
 letrec product =
 λxs#646:Box.
-    letrec product_go#647 = (λys#648, acc#649.
+    letrec product_go#647 = (λys#648:Box, acc#649:Int.
       case ys#648 of
         ::(h#650:Int, t#651:Box) →
           let %t333:Int = IMul(acc#649, h#650)
@@ -1739,7 +1739,7 @@ letrec minimum_go =
 
 letrec to_array =
 λxs#785:Box.
-    letrec to_array_go#786 = (λys#787, acc#788.
+    letrec to_array_go#786 = (λys#787:Box, acc#788:Box.
       case ys#787 of
         ::(h#789, t#790:Box) →
           let %t377 = Array#?[external].push(acc#788, h#789)
@@ -1759,7 +1759,7 @@ letrec either =
 
 letrec lefts =
 λxs#798:Box.
-    letrec lefts_acc#799 = (λys#800, acc#801.
+    letrec lefts_acc#799 = (λys#800:Box, acc#801:Box.
       case ys#800 of
         ::(Left(x#802), t#803:Box) →
           let %t379:Box = ::(x#802, acc#801)
@@ -1773,7 +1773,7 @@ letrec lefts =
 
 letrec rights =
 λxs#806:Box.
-    letrec rights_acc#807 = (λys#808, acc#809.
+    letrec rights_acc#807 = (λys#808:Box, acc#809:Box.
       case ys#808 of
         ::(Right(y#810), t#811:Box) →
           let %t381:Box = ::(y#810, acc#809)
@@ -1787,7 +1787,7 @@ letrec rights =
 
 letrec partition_eithers =
 λxs#814:Box.
-    letrec partition_acc#815 = (λys#816, ls#817, rs#818.
+    letrec partition_acc#815 = (λys#816:Box, ls#817:Box, rs#818:Box.
       case ys#816 of
         ::(Left(x#819), t#820:Box) →
           let %t383:Box = ::(x#819, ls#817)
@@ -1934,7 +1934,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Opt
 
 letrec print_all =
 λarr#913:Box.
-    letrec pa_go#915 = (λi#916.
+    letrec pa_go#915 = (λi#916:Int.
       let %t394:Bool = (let %t395 = Len(arr#913)
       ICmpLt(i#916, #4001764[synthetic]#1764))
       case #4001765[synthetic]#1765 of
@@ -1954,7 +1954,7 @@ letrec print_all =
 
 letrec println_all =
 λarr#920:Box.
-    letrec pla_go#922 = (λi#923.
+    letrec pla_go#922 = (λi#923:Int.
       let %t400:Bool = (let %t401 = Len(arr#920)
       ICmpLt(i#923, #4001768[synthetic]#1768))
       case #4001769[synthetic]#1769 of
@@ -1979,7 +1979,7 @@ letrec read_lines =
 
 letrec parse_ints =
 λarr#930:Box.
-    letrec pi_go#931 = (λi#932, result#933.
+    letrec pi_go#931 = (λi#932:Int, result#933:Box.
       let %t406:Bool = (let %t407 = Len(arr#930)
       ICmpGe(i#932, #4001772[synthetic]#1772))
       case #4001773[synthetic]#1773 of
@@ -2143,7 +2143,7 @@ letrec gcd =
         ISub(0, b#1026)
       _ →
         b#1026)
-    letrec gcd_go#1027 = (λx#1028, y#1029.
+    letrec gcd_go#1027 = (λx#1028:Int, y#1029:Int.
       let %t418:Bool = ICmpEq(y#1029, 0)
       case #4001784[synthetic]#1784 of
         true →
@@ -2630,7 +2630,7 @@ letrec ends_with =
 
 letrec chars =
 λs#1297:Box.
-    letrec chars_go#1298 = (λi#1299, result#1300.
+    letrec chars_go#1298 = (λi#1299:Int, result#1300:Box.
       let %t451:Bool = (let %t452 = Len(s#1297)
       ICmpGe(i#1299, #4001817[synthetic]#1817))
       case #4001818[synthetic]#1818 of
@@ -2653,7 +2653,7 @@ letrec join =
       true →
         ""
       _ →
-        letrec join_go#1305 = (λi#1306, result#1307.
+        letrec join_go#1305 = (λi#1306:Int, result#1307:Box.
           let %t460:Bool = (let %t461 = Len(arr#1302)
           ICmpGe(i#1306, #4001826[synthetic]#1826))
           case #4001827[synthetic]#1827 of
@@ -2698,7 +2698,7 @@ letrec str_contains =
       true →
         false
       _ →
-        letrec sc_go#1321 = (λi#1322.
+        letrec sc_go#1321 = (λi#1322:Int.
           let %t469:Bool = (let %t470:Int = IAdd(i#1322, nlen#1323)
           ICmpGt(#4001835[synthetic]#1835, slen#1324))
           case #4001836[synthetic]#1836 of
@@ -2755,7 +2755,7 @@ letrec pop : (Queue<Int>) -> Pop<Int> =
 
 letrec build_queue : (Int) -> Queue<Int> =
 λn#1344:Int.
-    letrec go#1345 = (λi#1346, q#1347.
+    letrec go#1345 = (λi#1346:Int, q#1347:Box.
       let %t482:Bool = ICmpLe(i#1346, 0)
       case #4001848[synthetic]#1848 of
         true →

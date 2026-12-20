@@ -1245,6 +1245,9 @@ pub struct Compiler {
     /// HM-inferred type environment, populated before PASS 2 by `infer_program`.
     pub(super) type_env: TypeEnv,
     pub(super) hm_expr_types: HashMap<ExprId, InferType>,
+    /// What inference recorded beside expression types, for lowering
+    /// (proposal 0213).
+    pub(super) type_records: crate::ast::type_infer::TypeRecords,
     /// The solver's answer for every predicate a call site raised, keyed by
     /// that site (proposal 0186 stage 5). Populated by the whole-program solve;
     /// consumed where a dictionary argument has to be produced, so that
@@ -1867,6 +1870,7 @@ impl Compiler {
             preloaded_effect_op_signatures: HashMap::new(),
             type_env: TypeEnv::new(),
             hm_expr_types: HashMap::new(),
+            type_records: Default::default(),
             evidence_map: crate::types::evidence::EvidenceMap::new(),
             contextual_function_contracts: HashMap::new(),
             private_member_schemes: HashMap::new(),
@@ -1950,6 +1954,7 @@ impl Compiler {
         self.effect_alias_scopes.push(HashMap::new());
         self.type_env = TypeEnv::new();
         self.hm_expr_types.clear();
+        self.type_records = Default::default();
         self.contextual_function_contracts.clear();
         self.function_effects.clear();
         self.function_param_effect_rows.clear();
@@ -2013,6 +2018,7 @@ impl Compiler {
     fn apply_hm_final(&mut self, hm_final: &InferProgramResult) {
         self.type_env = hm_final.type_env.clone();
         self.hm_expr_types = hm_final.expr_types.clone();
+        self.type_records = hm_final.records.clone();
         self.lowering_member_schemes_override =
             Some((hm_final.module_member_schemes.clone(), hm_final.private_member_schemes.clone()));
         // The program being lowered may not be the one the unit's inference
@@ -2073,7 +2079,7 @@ impl Compiler {
             &self.hm_expr_types,
             Some(&self.interner),
             Some(&self.type_env),
-            None,
+            Some(&self.type_records),
             class_env_ref,
             Some(&self.evidence_map),
             Some(self.module_member_schemes()),
@@ -2316,6 +2322,7 @@ impl Compiler {
         self.preloaded_adt_variants = preloaded_adt_variants;
         self.type_env = TypeEnv::new();
         self.hm_expr_types.clear();
+        self.type_records = Default::default();
         self.contextual_function_contracts.clear();
         self.effect_ops_registry = preloaded_effect_ops;
         self.effect_op_signatures = preloaded_effect_sigs;
@@ -6528,6 +6535,7 @@ impl Compiler {
             Some(&self.interner),
             optimize,
             Some(&self.type_env),
+            Some(&self.type_records),
             class_env_ref,
             Some(&self.evidence_map),
             Some(self.module_member_schemes()),

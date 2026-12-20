@@ -36,10 +36,6 @@ mod pattern;
 
 use binder_resolution::{resolve_program_binders, validate_program_binders};
 
-/// Pre-resolved effect operation signatures: `(effect, operation) → (param_types, return_type)`.
-/// Used by the lowerer to assign `FluxRep` to handler arm binders.
-pub type EffectOpSigs = HashMap<(Identifier, Identifier), (Vec<InferType>, InferType)>;
-
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /// Lower a typed Flux `Program` into a `CoreProgram`.
@@ -77,23 +73,16 @@ pub fn lower_program_ast_full(
     lower_program_ast_complete(program, hm_expr_types, interner, type_env, None)
 }
 
-/// Lower with interner, TypeEnv, and effect op signatures for fully typed binders.
+/// Lower with interner, TypeEnv, and inference's records for typed binders.
 /// This is the most complete entry point — all optional context is available.
 pub fn lower_program_ast_complete(
     program: &Program,
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&crate::syntax::interner::Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
-    effect_op_sigs: Option<&EffectOpSigs>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
 ) -> CoreProgram {
-    lower_program_ast_with_class_env(
-        program,
-        hm_expr_types,
-        interner,
-        type_env,
-        effect_op_sigs,
-        None,
-    )
+    lower_program_ast_with_class_env(program, hm_expr_types, interner, type_env, records, None)
 }
 
 /// Lower with all context including ClassEnv for compile-time class method dispatch.
@@ -104,7 +93,7 @@ pub fn lower_program_ast_with_class_env(
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&crate::syntax::interner::Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
-    effect_op_sigs: Option<&EffectOpSigs>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
 ) -> CoreProgram {
     lower_program_ast_with_evidence(
@@ -112,7 +101,7 @@ pub fn lower_program_ast_with_class_env(
         hm_expr_types,
         interner,
         type_env,
-        effect_op_sigs,
+        records,
         class_env,
         None,
         None,
@@ -133,13 +122,13 @@ pub fn lower_program_ast_with_evidence(
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&crate::syntax::interner::Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
-    effect_op_sigs: Option<&EffectOpSigs>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<ModuleMemberSchemes<'_>>,
 ) -> (CoreProgram, Vec<crate::diagnostics::Diagnostic>) {
     let mut lowerer =
-        AstLowerer::new(hm_expr_types, interner, type_env, effect_op_sigs, class_env, evidence);
+        AstLowerer::new(hm_expr_types, interner, type_env, records, class_env, evidence);
     lowerer.member_schemes = member_schemes;
     lowerer.collect_ctor_field_names(program);
     lowerer.collect_local_function_names(program);
@@ -320,7 +309,8 @@ pub(super) struct AstLowerer<'a> {
     /// Optional TypeEnv for looking up function parameter types (Phase 7).
     type_env: Option<&'a crate::types::type_env::TypeEnv>,
     /// Optional effect op signatures for typed handler binders (Phase 7f).
-    pub(super) effect_op_sigs: Option<&'a EffectOpSigs>,
+    /// What inference recorded beside expression types (proposal 0213).
+    pub(super) records: Option<&'a crate::ast::type_infer::TypeRecords>,
     /// Optional ClassEnv for compile-time class method dispatch (Phase 4 Step 5).
     pub(super) class_env: Option<&'a crate::types::class_env::ClassEnv>,
     pub(super) local_function_names: std::collections::HashSet<Identifier>,
@@ -399,7 +389,7 @@ impl<'a> AstLowerer<'a> {
         hm_expr_types: &'a HashMap<ExprId, InferType>,
         interner: Option<&'a crate::syntax::interner::Interner>,
         type_env: Option<&'a crate::types::type_env::TypeEnv>,
-        effect_op_sigs: Option<&'a EffectOpSigs>,
+        records: Option<&'a crate::ast::type_infer::TypeRecords>,
         class_env: Option<&'a crate::types::class_env::ClassEnv>,
         evidence: Option<&'a crate::types::evidence::EvidenceMap>,
     ) -> Self {
@@ -410,7 +400,7 @@ impl<'a> AstLowerer<'a> {
             binder_types: HashMap::new(),
             interner,
             type_env,
-            effect_op_sigs,
+            records,
             class_env,
             local_function_names: std::collections::HashSet::new(),
             user_function_names: std::collections::HashSet::new(),
@@ -643,9 +633,9 @@ impl<'a> AstLowerer<'a> {
         CoreBinder::new(id, name)
     }
 
-    /// A nested function's parameter. Its annotation, when it says `Int` or
-    /// `Bool`, gives the representation: the function's own HM type is looked
-    /// up by name, which two nested functions of one module may share.
+    /// A nested function's parameter when inference recorded no scheme for
+    /// the function. Its annotation, when it says `Int` or `Bool`, gives the
+    /// representation.
     fn bind_annotated_param(
         &mut self,
         name: crate::syntax::Identifier,
@@ -770,20 +760,37 @@ impl<'a> AstLowerer<'a> {
         fn_name: crate::syntax::Identifier,
         parameters: &[crate::syntax::Identifier],
     ) -> Vec<CoreBinder> {
-        // Try to get parameter types from the function's HM scheme.
-        if let Some(scheme) = self.function_scheme(fn_name) {
-            let fn_ty = self.under_active_subst(&scheme.infer_type).into_owned();
-            let param_types = fn_ty.param_types();
-            if param_types.len() == parameters.len() && !param_types.is_empty() {
-                return parameters
-                    .iter()
-                    .zip(param_types.iter())
-                    .map(|(&p, ty)| self.bind_name_with_type(p, ty))
-                    .collect();
-            }
-        }
-        // Fallback: untyped binders
-        parameters.iter().map(|&p| self.bind_name(p)).collect()
+        let scheme = self.function_scheme(fn_name);
+        self.bind_params_from_scheme(scheme, parameters)
+            .unwrap_or_else(|| parameters.iter().map(|&p| self.bind_name(p)).collect())
+    }
+
+    /// Binders for `parameters` typed from `scheme`'s function type under the
+    /// active substitution, or `None` when there is no scheme or its function
+    /// type takes another number of parameters.
+    fn bind_params_from_scheme(
+        &mut self,
+        scheme: Option<&crate::types::scheme::Scheme>,
+        parameters: &[crate::syntax::Identifier],
+    ) -> Option<Vec<CoreBinder>> {
+        let fn_ty = self.under_active_subst(&scheme?.infer_type).into_owned();
+        let param_types = fn_ty.param_types();
+        (param_types.len() == parameters.len()).then(|| {
+            parameters
+                .iter()
+                .zip(param_types)
+                .map(|(&p, ty)| self.bind_name_with_type(p, ty))
+                .collect()
+        })
+    }
+
+    /// A nested function's own scheme, which inference records by the
+    /// function's id (proposal 0213).
+    ///
+    /// @KI-295: not looked up by name, which finds whatever function of that
+    /// name the final type environment bound last.
+    fn nested_function_scheme(&self, id: ExprId) -> Option<&'a crate::types::scheme::Scheme> {
+        self.records?.binding_schemes.get(&id)
     }
 
     /// Allocate a fresh synthetic `Identifier` for compiler-generated bindings.
@@ -839,20 +846,21 @@ impl<'a> AstLowerer<'a> {
         )
     }
 
-    /// A nested function's signature. Its scheme is looked up by its bare
-    /// name, which may find another function of that name (see
-    /// `bind_annotated_param`), so no parameter types are recorded: its
-    /// binders take no rep from that scheme either, and a recorded type that
-    /// disagrees with a binder's rep fails Core lint (proposal 0213, rule 8).
-    /// Task 2.2 gives lowering each function's own scheme.
-    ///
-    /// @KI-295: the result type still comes from that lookup.
+    /// A nested function's signature, from its own scheme. No parameter
+    /// types are recorded when they don't match the `arity` it is lowered
+    /// with, as for a top-level function.
     fn nested_function_signature(
         &self,
-        fn_name: crate::syntax::Identifier,
+        id: ExprId,
+        arity: usize,
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
-        let (_, result_ty) = self.lambda_signature_from_function_name(fn_name);
-        (Vec::new(), result_ty)
+        let (mut param_types, result_ty) = self.lambda_signature_from_infer_type(
+            self.nested_function_scheme(id).map(|scheme| &scheme.infer_type),
+        );
+        if param_types.len() != arity {
+            param_types = Vec::new();
+        }
+        (param_types, result_ty)
     }
 
     fn full_function_core_type_from_name(
@@ -1346,8 +1354,11 @@ impl<'a> AstLowerer<'a> {
                 else {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
-                let params: Vec<_> = parameters.iter().map(|&p| self.bind_name(p)).collect();
-                let (param_types, result_ty) = self.nested_function_signature(*name);
+                let scheme = self.nested_function_scheme(*id);
+                let params = self
+                    .bind_params_from_scheme(scheme, parameters)
+                    .unwrap_or_else(|| parameters.iter().map(|&p| self.bind_name(p)).collect());
+                let (param_types, result_ty) = self.nested_function_signature(*id, params.len());
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1403,17 +1414,21 @@ impl<'a> AstLowerer<'a> {
                     unreachable!();
                 };
                 let binder = self.bind_name(*name);
-                let params: Vec<_> = parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &p)| {
-                        self.bind_annotated_param(
-                            p,
-                            parameter_types.get(i).and_then(Option::as_ref),
-                        )
-                    })
-                    .collect();
-                let (param_types, result_ty) = self.nested_function_signature(*name);
+                let scheme = self.nested_function_scheme(*id);
+                let params =
+                    self.bind_params_from_scheme(scheme, parameters).unwrap_or_else(|| {
+                        parameters
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &p)| {
+                                self.bind_annotated_param(
+                                    p,
+                                    parameter_types.get(i).and_then(Option::as_ref),
+                                )
+                            })
+                            .collect()
+                    });
+                let (param_types, result_ty) = self.nested_function_signature(*id, params.len());
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1938,7 +1953,13 @@ fn main() {
         hm: &crate::ast::type_infer::InferProgramResult,
         interner: &Interner,
     ) -> CoreProgram {
-        lower_program_ast_full(prog, &hm.expr_types, Some(interner), Some(&hm.type_env))
+        lower_program_ast_complete(
+            prog,
+            &hm.expr_types,
+            Some(interner),
+            Some(&hm.type_env),
+            Some(&hm.records),
+        )
     }
 
     /// The right-hand side of the first `letrec` binding `name` in `expr`.

@@ -219,22 +219,14 @@ impl<'a> super::AstLowerer<'a> {
                 }
             }
 
-            Expression::Handle { expr, effect, parameter, arms, span, id } => {
+            Expression::Handle { expr, effect, parameter, arms, span, .. } => {
                 let body = self.lower_expr(expr);
                 let parameter_ty =
                     parameter.as_ref().and_then(|p| self.infer_core_type(p.expr_id()));
                 let parameter = parameter.as_ref().map(|p| Box::new(self.lower_expr(p)));
-                let handle_result_ty = self.infer_core_type(*id);
                 let handlers: Vec<CoreHandler> = arms
                     .iter()
-                    .map(|arm| {
-                        self.lower_handle_arm_typed(
-                            arm,
-                            *effect,
-                            handle_result_ty.clone(),
-                            parameter_ty.clone(),
-                        )
-                    })
+                    .map(|arm| self.lower_handle_arm(arm, parameter_ty.clone()))
                     .collect();
                 CoreExpr::Handle {
                     body: Box::new(body),

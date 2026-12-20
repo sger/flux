@@ -52,7 +52,18 @@ pub fn lower_program_to_ir_with_interner_and_warnings(
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&Interner>,
 ) -> Result<(IrProgram, Vec<Diagnostic>), Diagnostic> {
-    lower_program_to_ir_impl(program, hm_expr_types, interner, false, None, None, None, None, None)
+    lower_program_to_ir_impl(
+        program,
+        hm_expr_types,
+        interner,
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
 }
 
 #[allow(clippy::result_large_err)]
@@ -67,6 +78,7 @@ pub fn lower_program_to_ir_with_optimize(
         hm_expr_types,
         interner,
         optimize,
+        None,
         None,
         None,
         None,
@@ -90,6 +102,7 @@ pub fn lower_program_to_ir_typed(
     interner: Option<&Interner>,
     optimize: bool,
     type_env: Option<&crate::types::type_env::TypeEnv>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
@@ -101,6 +114,7 @@ pub fn lower_program_to_ir_typed(
         interner,
         optimize,
         type_env,
+        records,
         class_env,
         evidence,
         member_schemes,
@@ -115,6 +129,7 @@ fn lower_program_to_ir_impl(
     interner: Option<&Interner>,
     optimize: bool,
     type_env: Option<&crate::types::type_env::TypeEnv>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
@@ -125,6 +140,7 @@ fn lower_program_to_ir_impl(
         hm_expr_types,
         interner,
         type_env,
+        records,
         class_env,
         evidence,
         member_schemes,
@@ -150,6 +166,7 @@ pub fn lower_program_to_core_typed(
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
@@ -163,7 +180,7 @@ pub fn lower_program_to_core_typed(
         hm_expr_types,
         interner,
         type_env,
-        None,
+        records,
         class_env,
         evidence,
         member_schemes,

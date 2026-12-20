@@ -31,6 +31,7 @@ impl Compiler {
             &self.hm_expr_types,
             Some(&self.interner),
             Some(&self.type_env),
+            Some(&self.type_records),
             class_env_ref,
             Some(&self.evidence_map),
             Some(self.module_member_schemes()),
