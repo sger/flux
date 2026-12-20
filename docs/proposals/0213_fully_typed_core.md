@@ -432,11 +432,17 @@ decided:
   binder now has its parameter's rep. A nested function's scheme is looked up
   by its bare name and can be another function's, so it records no parameter
   types; its result type still comes from that lookup (KI-295, fixed by 2.2).
-- **0.2 covers the whole suite.** CI sets `FLUX_VERIFY_EACH=1` for every test.
-  The checks turn the module cache off, so a test of the cache, or of what a
-  cached run prints, opts out with `NO_VERIFY_EACH`
+- **0.2 covers the whole suite, in its own CI job.** The `verify-each` job runs
+  every test with `FLUX_VERIFY_EACH=1`, on Linux only, since the checks don't
+  depend on the platform. The checks turn the module cache off, so a test of
+  the cache, or of what a cached run prints, opts out with `NO_VERIFY_EACH`
   (`tests/support/scratch.rs`), as GHC's `no_lint` takes `-dcore-lint` off a
   test. Running uncached showed KI-190 again and found KI-296 and KI-297.
+  Uncached, each compile builds the standard library again: on the Linux
+  runner the suite took 53 minutes instead of about 10, and nine tests passed
+  nextest's 300 s limit. So the job has 120 minutes, and its nextest profile,
+  `ci-verify-each`, gives each test 20. The three platform jobs run without the
+  checks, as before.
 - **0.4 is a metric, not a per-pass count.** `flux --metrics` reports
   `core_untyped_binders` over the program's own definitions, counted on the
   Core that reaches Aether by the same reckoning as rule 8. `cargo xtask
