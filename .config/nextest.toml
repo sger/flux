@@ -34,6 +34,19 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 [profile.ci.junit]
 path = "junit.xml"
 
+# `ci` with FLUX_VERIFY_EACH=1, in CI's verify-each job. The checks after every
+# pass turn the module cache off, so each compile builds the standard library
+# again. On a 4-core Linux runner the tests that compile many programs took 280
+# to 530 s with them (PR #93), so a test gets twenty minutes here. An override,
+# because this profile's overrides come before the ones it inherits from `ci`,
+# and a profile-level limit would not reach the tests those name.
+[profile.ci-verify-each]
+inherits = "ci"
+
+[[profile.ci-verify-each.overrides]]
+filter = "all()"
+slow-timeout = { period = "120s", terminate-after = 10 }
+
 # Each native test builds and links a binary; too many at once
 # oversubscribe the machine (tests/README.md#running).
 [test-groups]
