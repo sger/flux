@@ -17,6 +17,7 @@ use crate::{
         infer_effect_row::InferEffectRow,
         infer_type::InferType,
         kind::Kind,
+        scheme::Scheme,
         type_constructor::TypeConstructor,
         type_env::TypeEnv,
     },
@@ -93,18 +94,8 @@ impl CoreType {
     /// The Core type of an inferred type. `None` only for an associated type
     /// that hasn't reduced, which must never reach Core.
     ///
+    /// Its free variables stay free: only [`Self::from_scheme`] quantifies.
     pub fn try_from_infer(ty: &InferType) -> Option<Self> {
-        Self::convert(ty, true)
-    }
-
-    /// The Core type of an inferred type whose variables an enclosing
-    /// quantifier binds, such as a constructor's field or a class method's
-    /// signature. Unlike [`Self::try_from_infer`] it adds no `Forall`.
-    pub fn try_from_infer_bound(ty: &InferType) -> Option<Self> {
-        Self::convert(ty, false)
-    }
-
-    fn convert(ty: &InferType, quantify: bool) -> Option<Self> {
         Some(match ty {
             // An unreduced associated type must never reach Core: by this
             // point it has either reduced or been reported. Refusing it keeps
@@ -126,37 +117,40 @@ impl CoreType {
                 TypeConstructor::Adt(sym) => CoreType::Adt(*sym, Vec::new()),
             },
             InferType::App(tc, args) => {
-                CoreType::apply(CoreType::Con(tc.clone()), Self::all_from_infer(args, quantify)?)
+                CoreType::apply(CoreType::Con(tc.clone()), Self::all_from_infer(args)?)
             }
-            InferType::Fun(params, ret, effects) => {
-                let function = CoreType::Function(
-                    Self::all_from_infer(params, quantify)?,
-                    CoreEffectRow::from_infer(effects),
-                    Box::new(Self::convert(ret, quantify)?),
-                );
-                if !quantify {
-                    return Some(function);
-                }
-                // A function type's free type variables are quantified here
-                // until lowering has each binding's scheme (proposal 0213,
-                // task 1.5). Its row's tail is not: a function polymorphic in
-                // its effects alone keeps the rep of a function.
-                let mut kinds = BTreeMap::new();
-                function.collect_kinds(&mut kinds);
-                let vars: Vec<_> =
-                    kinds.into_iter().filter(|(_, kind)| *kind != Kind::Effect).collect();
-                if vars.is_empty() { function } else { CoreType::Forall(vars, Box::new(function)) }
-            }
-            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems, quantify)?),
-            InferType::HktApp(head, args) => CoreType::App(
-                Box::new(Self::convert(head, quantify)?),
-                Self::all_from_infer(args, quantify)?,
+            InferType::Fun(params, ret, effects) => CoreType::Function(
+                Self::all_from_infer(params)?,
+                CoreEffectRow::from_infer(effects),
+                Box::new(Self::try_from_infer(ret)?),
             ),
+            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems)?),
+            InferType::HktApp(head, args) => {
+                CoreType::App(Box::new(Self::try_from_infer(head)?), Self::all_from_infer(args)?)
+            }
         })
     }
 
-    fn all_from_infer(tys: &[InferType], quantify: bool) -> Option<Vec<Self>> {
-        tys.iter().map(|ty| Self::convert(ty, quantify)).collect()
+    fn all_from_infer(tys: &[InferType]) -> Option<Vec<Self>> {
+        tys.iter().map(Self::try_from_infer).collect()
+    }
+
+    /// The Core type of `scheme`: its body under a `Forall` of its
+    /// variables, each with the kind its uses give it.
+    pub fn from_scheme(scheme: &Scheme) -> Option<Self> {
+        Some(Self::quantified(&scheme.forall, Self::try_from_infer(&scheme.infer_type)?))
+    }
+
+    /// `body` under a `Forall` of those of `vars` it mentions, each with the
+    /// kind its uses give it: the head of an application of n arguments has
+    /// an arrow kind of n, a row's tail is `Effect`, and anything else is
+    /// `Type`. `body` itself when it mentions none.
+    pub fn quantified(vars: &[TypeVarId], body: CoreType) -> Self {
+        let mut kinds = BTreeMap::new();
+        body.collect_kinds(&mut kinds);
+        let bound: Vec<_> =
+            vars.iter().filter_map(|var| Some((*var, kinds.remove(var)?))).collect();
+        if bound.is_empty() { body } else { CoreType::Forall(bound, Box::new(body)) }
     }
 
     /// `head` applied to `args`, in the head's saturated shape where it has
@@ -420,7 +414,7 @@ impl CtorTable {
                 .iter()
                 .map(|field| {
                     TypeEnv::infer_type_from_type_expr(field, &vars, interner)
-                        .and_then(|ty| CoreType::try_from_infer_bound(&ty))
+                        .and_then(|ty| CoreType::try_from_infer(&ty))
                 })
                 .collect::<Option<Vec<_>>>()
                 .map(|fields| CtorType { adt, params: params.clone(), fields });
@@ -492,7 +486,7 @@ impl DictTable {
                     .iter()
                     .map(|arg| {
                         TypeEnv::infer_type_from_type_expr(arg, &vars, interner)
-                            .and_then(|ty| CoreType::try_from_infer_bound(&ty))
+                            .and_then(|ty| CoreType::try_from_infer(&ty))
                     })
                     .collect::<Option<_>>()?;
                 Some(CoreType::Dict(superclass, args))
@@ -510,15 +504,13 @@ impl DictTable {
                     interner,
                 )?,
             };
-            let signature = CoreType::try_from_infer_bound(&signature)?;
-            let mut kinds = BTreeMap::new();
-            signature.collect_kinds(&mut kinds);
-            let own: Vec<_> = kinds.into_iter().filter(|(var, _)| !params.contains(var)).collect();
-            Some(if own.is_empty() {
-                signature
-            } else {
-                CoreType::Forall(own, Box::new(signature))
-            })
+            let signature = CoreType::try_from_infer(&signature)?;
+            let own: Vec<_> = signature
+                .free_type_vars()
+                .into_iter()
+                .filter(|var| !params.contains(var))
+                .collect();
+            Some(CoreType::quantified(&own, signature))
         });
         let fields: Vec<CoreType> = superclasses.chain(methods).collect::<Option<_>>()?;
         let mut kinds = BTreeMap::new();
@@ -565,7 +557,7 @@ mod tests {
         syntax::{interner::Interner, lexer::Lexer, parser::Parser, symbol::Symbol},
         types::{
             class_env::ClassEnv, infer_effect_row::InferEffectRow, infer_type::InferType as I,
-            kind::Kind, type_constructor::TypeConstructor as Tc,
+            kind::Kind, scheme::Scheme, type_constructor::TypeConstructor as Tc,
         },
     };
 
@@ -664,41 +656,43 @@ mod tests {
         );
     }
 
-    /// Until lowering has each binding's scheme, a function type's free type
-    /// variables are quantified where it is converted, each with the kind its
-    /// uses give it: the head of an application of one argument is
-    /// `Type -> Type`. The row's tail stays free, so a function polymorphic
-    /// only in its effects keeps a function's rep.
+    /// A type's variables stay free: the scheme binding them quantifies.
     #[test]
-    fn a_polymorphic_function_type_quantifies_its_type_variables_with_kinds() {
-        let inferred = I::Fun(
+    fn a_polymorphic_function_type_is_not_quantified() {
+        let inferred =
+            I::Fun(vec![I::Var(1)], Box::new(I::Var(1)), InferEffectRow::open_from_symbols([], 9));
+        let ty = T::try_from_infer(&inferred).expect("a function type");
+        assert_eq!(
+            ty,
+            T::Function(vec![T::Var(1)], CoreEffectRow::new([], Some(9)), Box::new(T::Var(1)))
+        );
+        assert_eq!(rep_of(&ty), R::BoxedRep);
+    }
+
+    /// Each variable gets the kind its uses give it: the head of an
+    /// application of one argument is `Type -> Type`, and a row's tail is
+    /// `Effect`. A variable the body doesn't mention isn't quantified.
+    #[test]
+    fn a_scheme_quantifies_its_variables_with_their_kinds() {
+        let body = I::Fun(
             vec![I::HktApp(Box::new(I::Var(5)), vec![I::Var(1)])],
             Box::new(I::Var(1)),
             InferEffectRow::open_from_symbols([], 9),
         );
+        let scheme = |forall| Scheme { forall, constraints: Vec::new(), infer_type: body.clone() };
+        let function = T::Function(
+            vec![T::App(Box::new(T::Var(5)), vec![T::Var(1)])],
+            CoreEffectRow::new([], Some(9)),
+            Box::new(T::Var(1)),
+        );
         assert_eq!(
-            T::try_from_infer(&inferred),
+            T::from_scheme(&scheme(vec![1, 5, 7, 9])),
             Some(T::Forall(
-                vec![(1, Kind::Type), (5, Kind::type1())],
-                Box::new(T::Function(
-                    vec![T::App(Box::new(T::Var(5)), vec![T::Var(1)])],
-                    CoreEffectRow::new([], Some(9)),
-                    Box::new(T::Var(1))
-                ))
+                vec![(1, Kind::Type), (5, Kind::type1()), (9, Kind::Effect)],
+                Box::new(function.clone())
             ))
         );
-    }
-
-    #[test]
-    fn a_function_polymorphic_only_in_its_row_is_not_quantified() {
-        let inferred =
-            I::Fun(vec![int()], Box::new(int()), InferEffectRow::open_from_symbols([], 9));
-        let ty = T::try_from_infer(&inferred).expect("a function type");
-        assert_eq!(
-            ty,
-            T::Function(vec![T::Int], CoreEffectRow::new([], Some(9)), Box::new(T::Int))
-        );
-        assert_eq!(rep_of(&ty), R::BoxedRep);
+        assert_eq!(T::from_scheme(&scheme(Vec::new())), Some(function));
     }
 
     #[test]

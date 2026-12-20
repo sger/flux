@@ -190,7 +190,7 @@ letrec assert_msg =
     ()
 
 letrec try_catch =
-λf#106.
+λf#106:Box.
     Try(f#106)
 
 letrec debug =
@@ -208,13 +208,13 @@ letrec debug_labeled =
     x#112
 
 letrec debug_with =
-λf#115, x#116.
+λf#115:Box, x#116.
     let %t34 = (let %t35 = f#115(x#116)
     perform Debug.trace(#4001408[synthetic]#1408))
     x#116
 
 letrec map =
-λarr#119:Box, f#120.
+λarr#119:Box, f#120:Box.
     letrec map_go#121 = (λidx#122:Int, acc#123:Box.
       let %t36:Bool = (let %t37 = Len(arr#119)
       ICmpGe(idx#122, #4001409[synthetic]#1409))
@@ -236,7 +236,7 @@ letrec map =
     map_go#121(0, #4001416[synthetic]#1416)
 
 letrec filter =
-λarr#126:Box, pred#127.
+λarr#126:Box, pred#127:Box.
     letrec filter_go#128 = (λidx#129:Int, acc#130:Box.
       let %t44:Bool = (let %t45 = Len(arr#126)
       ICmpGe(idx#129, #4001417[synthetic]#1417))
@@ -263,7 +263,7 @@ letrec filter =
     filter_go#128(0, #4001425[synthetic]#1425)
 
 letrec fold =
-λarr#133:Box, acc#134, f#135.
+λarr#133:Box, acc#134, f#135:Box.
     letrec fold_go#136 = (λidx#137:Int, a#138.
       let %t53:Bool = (let %t54 = Len(arr#133)
       ICmpGe(idx#137, #4001426[synthetic]#1426))
@@ -283,7 +283,7 @@ letrec fold =
     fold_go#136(0, acc#134)
 
 letrec each =
-λarr#141:Box, f#142.
+λarr#141:Box, f#142:Box.
     letrec each_go#143 = (λidx#144:Int.
       let %t59:Bool = (let %t60 = Len(arr#141)
       ICmpGe(idx#144, #4001432[synthetic]#1432))
@@ -303,7 +303,7 @@ letrec each =
     each_go#143(0)
 
 letrec any =
-λarr#148:Box, pred#149.
+λarr#148:Box, pred#149:Box.
     letrec any_go#150 = (λidx#151:Int.
       let %t65:Bool = (let %t66 = Len(arr#148)
       ICmpGe(idx#151, #4001437[synthetic]#1437))
@@ -327,7 +327,7 @@ letrec any =
     any_go#150(0)
 
 letrec all =
-λarr#154:Box, pred#155.
+λarr#154:Box, pred#155:Box.
     letrec all_go#156 = (λidx#157:Int.
       let %t71:Bool = (let %t72 = Len(arr#154)
       ICmpGe(idx#157, #4001443[synthetic]#1443))
@@ -351,7 +351,7 @@ letrec all =
     all_go#156(0)
 
 letrec find =
-λarr#160:Box, pred#161.
+λarr#160:Box, pred#161:Box.
     letrec find_go#162 = (λidx#163:Int.
       let %t77:Bool = (let %t78 = Len(arr#160)
       ICmpGe(idx#163, #4001449[synthetic]#1449))
@@ -375,7 +375,7 @@ letrec find =
     find_go#162(0)
 
 letrec count =
-λarr#166:Box, pred#167.
+λarr#166:Box, pred#167:Box.
     letrec count_go#168 = (λidx#169:Int, n#170:Int.
       let %t83:Bool = (let %t84 = Len(arr#166)
       ICmpGe(idx#169, #4001455[synthetic]#1455))
@@ -401,7 +401,7 @@ letrec count =
     count_go#168(0, 0)
 
 letrec flat_map =
-λarr#173:Box, f#174.
+λarr#173:Box, f#174:Box.
     letrec flat_map_go#175 = (λidx#176:Int, acc#177:Box.
       let %t91:Bool = (let %t92 = Len(arr#173)
       ICmpGe(idx#176, #4001463[synthetic]#1463))
@@ -650,7 +650,7 @@ letrec sort =
     sort_by#485(__dict_m8_466C6F772E4F7264_Ord#260, arr#259, #4001525[synthetic]#1525)
 
 letrec sort_by =
-λ__dict_m8_466C6F772E4F7264_Ord#265:Box, arr#263:Box, f#264.
+λ__dict_m8_466C6F772E4F7264_Ord#265:Box, arr#263:Box, f#264:Box.
     letrec insert_tagged#271 = (λsorted#272:Box, pair#273:Box, idx#274:Int.
       let %t154:Bool = (let %t155 = Len(sorted#272)
       ICmpGe(idx#274, #4001526[synthetic]#1526))
@@ -762,7 +762,7 @@ letrec enumerate =
     enumerate_go#292(0, #4001564[synthetic]#1564)
 
 letrec tabulate =
-λn#297:Int, f#298.
+λn#297:Int, f#298:Box.
     letrec tabulate_go#299 = (λi#300:Int, acc#301:Box.
       let %t193:Bool = ICmpGe(i#300, n#297)
       case #4001565[synthetic]#1565 of
@@ -789,7 +789,7 @@ letrec from_list =
     from_list_go#304(xs#303, #4001571[synthetic]#1571)
 
 letrec find_index =
-λarr#310:Box, pred#311.
+λarr#310:Box, pred#311:Box.
     letrec find_index_go#312 = (λidx#313:Int.
       let %t200:Bool = (let %t201 = Len(arr#310)
       ICmpGe(idx#313, #4001572[synthetic]#1572))
@@ -813,7 +813,7 @@ letrec find_index =
     find_index_go#312(0)
 
 letrec each_indexed =
-λarr#316:Box, f#317.
+λarr#316:Box, f#317:Box.
     letrec each_indexed_go#318 = (λidx#319:Int.
       let %t206:Bool = (let %t207 = Len(arr#316)
       ICmpGe(idx#319, #4001578[synthetic]#1578))
@@ -846,7 +846,7 @@ letrec update_many =
     update_many_go#325(arr#323, pairs#324)
 
 letrec accum =
-λsize#331:Int, init#332, pairs#333:Box, f#334.
+λsize#331:Int, init#332, pairs#333:Box, f#334:Box.
     let base#341:Box = (let %t215:Box = (λ_#342.
       init#332)
     tabulate#296(size#331, #4001586[synthetic]#1586))
@@ -889,7 +889,7 @@ letrec to_list =
     to_list_go#345(0)
 
 letrec map =
-λxs#349:Box, f#350.
+λxs#349:Box, f#350:Box.
     letrec map_acc#351 = (λys#352:Box, acc#353:Box.
       case ys#352 of
         ::(h#354, t#355:Box) →
@@ -902,7 +902,7 @@ letrec map =
     map_acc#351(xs#349, #4001601[synthetic]#1601)
 
 letrec filter =
-λxs#357:Box, pred#358.
+λxs#357:Box, pred#358:Box.
     letrec filter_acc#359 = (λys#360:Box, acc#361:Box.
       case ys#360 of
         ::(h#362, t#363:Box) →
@@ -919,7 +919,7 @@ letrec filter =
     filter_acc#359(xs#357, #4001604[synthetic]#1604)
 
 letrec fold =
-λxs#365:Box, acc#366, f#367.
+λxs#365:Box, acc#366, f#367:Box.
     letrec fold_list#368 = (λys#369:Box, a#370.
       case ys#369 of
         ::(h#371, t#372:Box) →
@@ -930,7 +930,7 @@ letrec fold =
     fold_list#368(xs#365, acc#366)
 
 letrec foldr =
-λxs#374:Box, acc#375, f#376.
+λxs#374:Box, acc#375, f#376:Box.
     case xs#374 of
       ::(h#377, t#378:Box) →
         let %t235 = foldr#373(t#378, acc#375, f#376)
@@ -939,7 +939,7 @@ letrec foldr =
         acc#375
 
 letrec fold1 =
-λxs#380:Box, f#381.
+λxs#380:Box, f#381:Box.
     case xs#380 of
       ::(h#382, t#383:Box) →
         fold#364(t#383, h#382, f#381)
@@ -947,7 +947,7 @@ letrec fold1 =
         panic#1214("fold1 called on empty list")
 
 letrec flat_map =
-λxs#385:Box, f#386.
+λxs#385:Box, f#386:Box.
     letrec flat_map_acc#387 = (λys#388:Box, acc#389:Box.
       case ys#388 of
         ::(h#390, t#391:Box) →
@@ -978,7 +978,7 @@ letrec concat =
     flatten#392(xss#400)
 
 letrec any =
-λxs#402:Box, pred#403.
+λxs#402:Box, pred#403:Box.
     case xs#402 of
       ::(h#404, t#405:Box) →
         let %t243 = pred#403(h#404)
@@ -991,7 +991,7 @@ letrec any =
         false
 
 letrec all =
-λxs#407:Box, pred#408.
+λxs#407:Box, pred#408:Box.
     case xs#407 of
       ::(h#409, t#410:Box) →
         let %t244 = pred#408(h#409)
@@ -1004,7 +1004,7 @@ letrec all =
         true
 
 letrec find =
-λxs#412:Box, pred#413.
+λxs#412:Box, pred#413:Box.
     case xs#412 of
       ::(h#414, t#415:Box) →
         let %t245 = pred#413(h#414)
@@ -1017,7 +1017,7 @@ letrec find =
         None
 
 letrec count =
-λxs#417:Box, pred#418.
+λxs#417:Box, pred#418:Box.
     letrec count_go#419 = (λys#420:Box, n#421:Int.
       case ys#420 of
         ::(h#422, t#423:Box) →
@@ -1033,7 +1033,7 @@ letrec count =
     count_go#419(xs#417, 0)
 
 letrec each =
-λxs#425:Box, f#426.
+λxs#425:Box, f#426:Box.
     case xs#425 of
       ::(h#427, t#428:Box) →
         let %t248 = f#426(h#427)
@@ -1074,7 +1074,7 @@ letrec drop =
             []
 
 letrec take_while =
-λxs#445:Box, pred#446.
+λxs#445:Box, pred#446:Box.
     letrec take_while_acc#447 = (λys#448:Box, acc#449:Box.
       case ys#448 of
         ::(h#450, t#451:Box) →
@@ -1091,7 +1091,7 @@ letrec take_while =
     take_while_acc#447(xs#445, #4001627[synthetic]#1627)
 
 letrec drop_while =
-λxs#453:Box, pred#454.
+λxs#453:Box, pred#454:Box.
     case xs#453 of
       ::(h#455, t#456:Box) →
         let %t258 = pred#454(h#455)
@@ -1125,7 +1125,7 @@ letrec split_at =
             MakeTuple(#4001634[synthetic]#1634, #4001635[synthetic]#1635)
 
 letrec span =
-λxs#465:Box, pred#466.
+λxs#465:Box, pred#466:Box.
     case xs#465 of
       ::(h#467, t#468:Box) →
         let %t266 = pred#466(h#467)
@@ -1145,12 +1145,12 @@ letrec span =
         MakeTuple(#4001640[synthetic]#1640, #4001641[synthetic]#1641)
 
 letrec scanl =
-λxs#472:Box, acc#473, f#474.
+λxs#472:Box, acc#473, f#474:Box.
     let %t272 = scanl_rest#687(xs#472, acc#473, f#474)
     ::(acc#473, #4001642[synthetic]#1642)
 
 letrec scanr =
-λxs#476:Box, acc#477, f#478.
+λxs#476:Box, acc#477, f#478:Box.
     let %t273 = scanr_go#713(xs#476, acc#477, f#478)
     case #4001643[synthetic]#1643 of
       (result#479:Box, last_acc#480) →
@@ -1163,7 +1163,7 @@ letrec sort =
     merge_sort_by#732(xs#482, #4001644[synthetic]#1644)
 
 letrec sort_by =
-λ__dict_m8_466C6F772E4F7264_Ord#488:Box, xs#486:Box, f#487.
+λ__dict_m8_466C6F772E4F7264_Ord#488:Box, xs#486:Box, f#487:Box.
     merge_sort_by#732(xs#486, f#487)
 
 letrec first =
@@ -1259,7 +1259,7 @@ letrec zip =
     reverse#526(#4001654[synthetic]#1654)
 
 letrec zip_with =
-λxs#537:Box, ys#538:Box, f#539.
+λxs#537:Box, ys#538:Box, f#539:Box.
     let %t285 = (let %t286:Unit = []
     zip_with_go#758(xs#537, ys#538, f#539, #4001655[synthetic]#1655))
     reverse#526(#4001656[synthetic]#1656)
@@ -1304,7 +1304,7 @@ letrec nub =
     unique_by#624(__dict_m7_466C6F772E4571_Eq#557, xs#556, #4001664[synthetic]#1664)
 
 letrec partition =
-λxs#560:Box, pred#561.
+λxs#560:Box, pred#561:Box.
     case xs#560 of
       ::(h#562, t#563:Box) →
         let %t295 = partition#559(t#563, pred#561)
@@ -1426,7 +1426,7 @@ letrec replicate =
         ::(x#610, #4001688[synthetic]#1688)
 
 letrec iterate =
-λx#612, f#613, n#614:Int.
+λx#612, f#613:Box, n#614:Int.
     let %t319:Bool = ICmpLe(n#614, 0)
     case #4001689[synthetic]#1689 of
       true →
@@ -1438,7 +1438,7 @@ letrec iterate =
         ::(x#612, #4001692[synthetic]#1692)
 
 letrec unfold =
-λseed#616, f#617.
+λseed#616, f#617:Box.
     let %t323 = f#617(seed#616)
     case #4001693[synthetic]#1693 of
       Some(step#618:Box) →
@@ -1450,7 +1450,7 @@ letrec unfold =
         []
 
 letrec group_by =
-λxs#620:Box, eq#621.
+λxs#620:Box, eq#621:Box.
     case xs#620 of
       ::(h#622, t#623:Box) →
         group_by_head#767(h#622, t#623, eq#621)
@@ -1458,7 +1458,7 @@ letrec group_by =
         []
 
 letrec unique_by =
-λ__dict_m7_466C6F772E4571_Eq#627:Box, xs#625:Box, f#626.
+λ__dict_m7_466C6F772E4571_Eq#627:Box, xs#625:Box, f#626:Box.
     let %t327 = (let %t328:Unit = []
     let %t329:Unit = []
     unique_by_go#697(__dict_m7_466C6F772E4571_Eq#627, xs#625, f#626, #4001697[synthetic]#1697, #4001698[synthetic]#1698))
@@ -1514,7 +1514,7 @@ letrec concat_lists =
         ys#654
 
 letrec break_at =
-λxs#658:Box, pred#659.
+λxs#658:Box, pred#659:Box.
     let %t335:Box = (λx#660.
       let %t336 = pred#659(x#660)
       Not(#4001705[synthetic]#1705))
@@ -1571,7 +1571,7 @@ letrec intercalate_rest =
         []
 
 letrec scanl_rest =
-λxs#688:Box, acc#689, f#690.
+λxs#688:Box, acc#689, f#690:Box.
     case xs#688 of
       ::(h#691, t#692:Box) →
         let %t347 = f#690(acc#689, h#691)
@@ -1580,12 +1580,12 @@ letrec scanl_rest =
         []
 
 letrec scanl_emit =
-λxs#694:Box, next#695, f#696.
+λxs#694:Box, next#695, f#696:Box.
     let %t348 = scanl_rest#687(xs#694, next#695, f#696)
     ::(next#695, #4001718[synthetic]#1718)
 
 letrec unique_by_go =
-λ__dict_m7_466C6F772E4571_Eq#702:Box, xs#698:Box, f#699, seen#700:Box, acc#701:Box.
+λ__dict_m7_466C6F772E4571_Eq#702:Box, xs#698:Box, f#699:Box, seen#700:Box, acc#701:Box.
     case xs#698 of
       ::(h#703, t#704:Box) →
         let %t349 = f#699(h#703)
@@ -1594,7 +1594,7 @@ letrec unique_by_go =
         acc#701
 
 letrec unique_by_step =
-λ__dict_m7_466C6F772E4571_Eq#712:Box, xs#706:Box, value#707, key#708, f#709, seen#710:Box, acc#711:Box.
+λ__dict_m7_466C6F772E4571_Eq#712:Box, xs#706:Box, value#707, key#708, f#709:Box, seen#710:Box, acc#711:Box.
     let %t350:Bool = contains#549(__dict_m7_466C6F772E4571_Eq#712, seen#710, key#708)
     case #4001720[synthetic]#1720 of
       true →
@@ -1621,7 +1621,7 @@ letrec scanr_step =
         scanr_finish#726(rest#724, next_acc#725, h#720, f#723)
 
 letrec scanr_finish =
-λrest#727:Box, next_acc#728, h#729, f#730.
+λrest#727:Box, next_acc#728, h#729, f#730:Box.
     let current#731 = f#730(h#729, next_acc#728)
     let %t355:Box = ::(current#731, rest#727)
     MakeTuple(#4001725[synthetic]#1725, current#731)
@@ -1650,7 +1650,7 @@ letrec merge_sort_do =
         merge_by_key#742(#4001728[synthetic]#1728, #4001729[synthetic]#1729, key_fn#738)
 
 letrec merge_by_key =
-λleft#743:Box, right#744:Box, key_fn#745.
+λleft#743:Box, right#744:Box, key_fn#745:Box.
     case left#743 of
       ::(a#746, at#747:Box) →
         case right#744 of
@@ -1685,7 +1685,7 @@ letrec zip_go =
         acc#753
 
 letrec zip_with_go =
-λxs#759:Box, ys#760:Box, f#761, acc#762:Box.
+λxs#759:Box, ys#760:Box, f#761:Box, acc#762:Box.
     case xs#759 of
       ::(a#763, at#764:Box) →
         case ys#760 of
@@ -1699,7 +1699,7 @@ letrec zip_with_go =
         acc#762
 
 letrec group_by_head =
-λh#768, t#769:Box, eq#770.
+λh#768, t#769:Box, eq#770:Box.
     let %t369 = (let %t370:Box = (λx#771.
       eq#770(h#768, x#771))
     span#464(t#769, #4001739[synthetic]#1739))
@@ -1750,7 +1750,7 @@ letrec to_array =
     to_array_go#786(xs#785, #4001748[synthetic]#1748)
 
 letrec either =
-λe#792:Box, on_left#793, on_right#794.
+λe#792:Box, on_left#793:Box, on_right#794:Box.
     case e#792 of
       Left(x#795) →
         on_left#793(x#795)
@@ -2242,7 +2242,7 @@ letrec unwrap_or =
         default#1054
 
 letrec map_option =
-λopt#1057:Box, f#1058.
+λopt#1057:Box, f#1058:Box.
     case opt#1057 of
       Some(v#1059) →
         let %t435 = f#1058(v#1059)
@@ -2251,7 +2251,7 @@ letrec map_option =
         None
 
 letrec flat_map_option =
-λopt#1061:Box, f#1062.
+λopt#1061:Box, f#1062:Box.
     case opt#1061 of
       Some(v#1063) →
         f#1062(v#1063)
@@ -2716,8 +2716,8 @@ letrec str_contains =
                   sc_go#1321(#4001840[synthetic]#1840))
         sc_go#1321(0)
 
-letrec my_map : forall a, b. (List<a>, forall a, b. (a) -> <c> b) -> List<b> =
-λxs#1326:Box, f#1327.
+letrec my_map : forall a, b, c. (List<a>, (a) -> <c> b) -> List<b> =
+λxs#1326:Box, f#1327:Box.
     case xs#1326 of
       ::(h#1328, t#1329:Box) →
         let %t475 = f#1327(h#1328)
@@ -2726,8 +2726,8 @@ letrec my_map : forall a, b. (List<a>, forall a, b. (a) -> <c> b) -> List<b> =
       _ →
         []
 
-letrec option_map : forall a, b. (Option<a>, forall a, b. (a) -> <c> b) -> Option<b> =
-λopt#1331:Box, f#1332.
+letrec option_map : forall a, b, c. (Option<a>, (a) -> <c> b) -> Option<b> =
+λopt#1331:Box, f#1332:Box.
     case opt#1331 of
       Some(x#1333) →
         let %t477 = f#1332(x#1333)
@@ -2752,8 +2752,8 @@ letrec my_len : (List<Int>) -> Int =
       _ →
         0
 
-letrec my_filter : forall a. (List<a>, forall a. (a) -> <b> Bool) -> List<a> =
-λxs#1343:Box, f#1344.
+letrec my_filter : forall a, b. (List<a>, (a) -> <b> Bool) -> List<a> =
+λxs#1343:Box, f#1344:Box.
     case xs#1343 of
       ::(h#1345, t#1346:Box) →
         let %t479 = f#1344(h#1345)

@@ -885,13 +885,34 @@ impl<'a> AstLowerer<'a> {
         (param_types, result_ty)
     }
 
+    /// A top-level function's type. Nothing outside the function binds a
+    /// variable its type mentions, so each one is quantified, whether or not
+    /// its scheme lists it: a generated instance method's scheme leaves its
+    /// dictionary parameter's out.
     fn full_function_core_type_from_name(
         &self,
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
-        self.function_scheme(fn_name).and_then(|scheme| {
-            super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))
-        })
+        let scheme = self.function_scheme(fn_name)?;
+        let body = super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))?;
+        let vars: Vec<_> = scheme.forall.iter().copied().chain(body.free_type_vars()).collect();
+        Some(super::CoreType::quantified(&vars, body))
+    }
+
+    /// `scheme`'s Core type under the specialisation in force, which leaves
+    /// unquantified each variable it replaces.
+    fn scheme_core_type(&self, scheme: &crate::types::scheme::Scheme) -> Option<super::CoreType> {
+        let body = super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))?;
+        Some(super::CoreType::quantified(&scheme.forall, body))
+    }
+
+    /// A `let`'s type: the scheme inference recorded for it by its value's
+    /// id, or else its value's type.
+    fn let_core_type(&self, value: ExprId) -> Option<super::CoreType> {
+        match self.records.and_then(|records| records.binding_schemes.get(&value)) {
+            Some(scheme) => self.scheme_core_type(scheme),
+            None => self.infer_core_type(value),
+        }
     }
 
     /// Convert a source-level type annotation to a `CoreType`, if the interner
@@ -1061,7 +1082,7 @@ impl<'a> AstLowerer<'a> {
 
             // Value binding → CoreDef for the RHS expression.
             Statement::Let { name, value, span, .. } => {
-                let result_ty = self.infer_core_type(value.expr_id());
+                let result_ty = self.let_core_type(value.expr_id());
                 let binder = self.bind_name_with_expr_type(*name, value.expr_id());
                 let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
                 def.result_ty = result_ty;
@@ -1133,7 +1154,7 @@ impl<'a> AstLowerer<'a> {
         for stmt in stmts {
             match stmt {
                 Statement::Let { name, value, span, .. } => {
-                    let result_ty = self.infer_core_type(value.expr_id());
+                    let result_ty = self.let_core_type(value.expr_id());
                     let binder = self.bind_name_with_expr_type(*name, value.expr_id());
                     let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
                     def.result_ty = result_ty;
