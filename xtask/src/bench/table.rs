@@ -44,6 +44,11 @@ impl Benchmark {
         self.twin.then(|| format!("benchmarks/flux/{}_direct.flx", self.name))
     }
 
+    /// The program, then its direct-style twin if it has one.
+    pub fn flux_programs(&self) -> Vec<String> {
+        std::iter::once(self.flux_program()).chain(self.flux_twin()).collect()
+    }
+
     /// The size every program of this benchmark is run with.
     pub fn size(&self, full: bool) -> &'static str {
         if full { self.full } else { self.smoke }
