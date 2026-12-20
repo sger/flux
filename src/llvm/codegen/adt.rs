@@ -270,9 +270,9 @@ mod tests {
         let some_i = interner.intern("SomeI");
         let pair = interner.intern("Pair");
         let pair_ctor = interner.intern("PairCtor");
-        let program = CoreProgram {
-            defs: vec![],
-            top_level_items: vec![
+        let program = CoreProgram::new(
+            vec![],
+            vec![
                 CoreTopLevelItem::Data {
                     name: option,
                     type_params: vec![],
@@ -304,7 +304,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-        };
+        );
 
         let metadata = AdtMetadata::collect(&program, Some(&interner)).expect("collect");
         assert_eq!(metadata.user_tag_for_constructor(none_i), Some(5));

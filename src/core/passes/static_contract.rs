@@ -183,7 +183,7 @@ mod tests {
     }
 
     fn make_program(defs: Vec<CoreDef>) -> CoreProgram {
-        CoreProgram { defs, top_level_items: Vec::new() }
+        CoreProgram::new(defs, Vec::new())
     }
 
     #[test]

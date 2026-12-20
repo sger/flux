@@ -167,7 +167,7 @@ pub fn lower_program_ast_with_evidence(
             }
         }
     }
-    let mut core = CoreProgram { defs, top_level_items };
+    let mut core = CoreProgram::new(defs, top_level_items);
     let is_dict = |name: Identifier| {
         interner
             .and_then(|interner| interner.try_resolve(name))

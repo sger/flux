@@ -419,13 +419,13 @@ mod tests {
         body: CoreExpr,
         workers: &WorkerMap,
     ) -> Vec<String> {
-        let program = CoreProgram {
-            defs: vec![
+        let program = CoreProgram::new(
+            vec![
                 CoreDef::new(global, int(0), false, s()),
                 CoreDef::new(tagged(901), CoreExpr::lambda(params, body, s()), false, s()),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         match check_program(&program, workers, &Default::default()) {
             Ok(()) => Vec::new(),
             Err(violations) => violations.into_iter().map(|v| v.message).collect(),

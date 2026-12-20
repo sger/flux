@@ -5,7 +5,7 @@
 //! arguments, is an [`CoreType::App`]. A function type carries its effect row,
 //! and a `Forall` gives each quantified variable its kind.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::FluxRep;
 use crate::{
@@ -220,6 +220,45 @@ impl CoreType {
     }
 }
 
+/// A type in a program's [`TypeTable`]. Two ids are equal exactly when their
+/// types are, so a binder can carry one and stay `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TypeId(u32);
+
+/// The types of one program, each stored once (proposal 0213, task 1.1), as
+/// the debug-information builder stores its types.
+#[derive(Debug, Clone, Default)]
+pub struct TypeTable {
+    types: Vec<CoreType>,
+    ids: HashMap<CoreType, TypeId>,
+}
+
+impl TypeTable {
+    /// The id of `ty`, adding it if the table doesn't have it yet.
+    pub fn intern(&mut self, ty: CoreType) -> TypeId {
+        if let Some(&id) = self.ids.get(&ty) {
+            return id;
+        }
+        let id = TypeId(u32::try_from(self.types.len()).expect("fewer than 2^32 types"));
+        self.types.push(ty.clone());
+        self.ids.insert(ty, id);
+        id
+    }
+
+    /// The type `id` stands for. `id` must come from this table.
+    pub fn get(&self, id: TypeId) -> &CoreType {
+        &self.types[id.0 as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.types.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.types.is_empty()
+    }
+}
+
 /// The runtime representation of a value of type `ty`: the one map from a
 /// Core type to a representation (proposal 0213), as GHC's `typePrimRep` is.
 ///
@@ -249,7 +288,7 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
 
 #[cfg(test)]
 mod tests {
-    use super::{CoreEffectRow, CoreType as T, rep_of};
+    use super::{CoreEffectRow, CoreType as T, TypeTable, rep_of};
     use crate::{
         core::FluxRep as R,
         syntax::symbol::Symbol,
@@ -408,5 +447,18 @@ mod tests {
         assert_eq!(scheme.peel_function(), Some((&[T::Int][..], &T::Bool)));
         assert_eq!(function.peel_function(), scheme.peel_function());
         assert_eq!(T::Int.peel_function(), None);
+    }
+
+    #[test]
+    fn equal_types_are_interned_once() {
+        let mut table = TypeTable::default();
+        let list = |elem| T::List(Box::new(elem));
+        let ints = table.intern(list(T::Int));
+        let bools = table.intern(list(T::Bool));
+        assert_ne!(ints, bools);
+        assert_eq!(table.intern(list(T::Int)), ints);
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.get(ints), &list(T::Int));
+        assert_eq!(table.get(bools), &list(T::Bool));
     }
 }

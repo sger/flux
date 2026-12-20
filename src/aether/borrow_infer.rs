@@ -1040,8 +1040,7 @@ mod tests {
             false,
         );
 
-        let mut program =
-            CoreProgram { defs: vec![read_def, main_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![read_def, main_def], Vec::new());
 
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         let sig = registry.lookup_binder(read_binder.id).expect("read signature should exist");
@@ -1067,7 +1066,7 @@ mod tests {
             true,
         );
 
-        let mut program = CoreProgram { defs: vec![loop_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![loop_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(loop_binder.id).expect("loop signature").params,
@@ -1131,7 +1130,7 @@ mod tests {
             true,
         );
 
-        let mut program = CoreProgram { defs: vec![loop_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![loop_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(loop_binder.id).expect("loop signature").params,
@@ -1189,7 +1188,7 @@ mod tests {
             true,
         );
 
-        let mut program = CoreProgram { defs: vec![loop_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![loop_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(loop_binder.id).expect("loop signature").params,
@@ -1305,8 +1304,7 @@ mod tests {
             true,
         );
 
-        let mut program =
-            CoreProgram { defs: vec![even_def, odd_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![even_def, odd_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(even_binder.id).expect("even signature").params,
@@ -1352,7 +1350,7 @@ mod tests {
             false,
         );
 
-        let mut program = CoreProgram { defs: vec![outer_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![outer_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(outer_binder.id).expect("outer signature").params,
@@ -1379,7 +1377,7 @@ mod tests {
             false,
         );
 
-        let mut program = CoreProgram { defs: vec![make_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![make_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(make_binder.id).expect("make signature").params,
@@ -1394,8 +1392,7 @@ mod tests {
         body: CoreExpr,
     ) -> Vec<BorrowMode> {
         let f = binder(100, interner.intern("f"));
-        let mut program =
-            CoreProgram { defs: vec![def(f, params, body, false)], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![def(f, params, body, false)], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(interner));
         registry.lookup_binder(f.id).expect("f's signature").params.clone()
     }
@@ -1466,10 +1463,7 @@ mod tests {
             join_ty: None,
             span: span(),
         };
-        let mut program = CoreProgram {
-            defs: vec![def(walk, vec![n, prev], body, true)],
-            top_level_items: Vec::new(),
-        };
+        let mut program = CoreProgram::new(vec![def(walk, vec![n, prev], body, true)], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         registry.lookup_binder(walk.id).expect("walk's signature").params[1]
     }
@@ -1567,10 +1561,7 @@ mod tests {
         params: Vec<CoreBinder>,
         body: CoreExpr,
     ) -> Vec<BorrowMode> {
-        let mut program = CoreProgram {
-            defs: vec![def(function, params, body, true)],
-            top_level_items: Vec::new(),
-        };
+        let mut program = CoreProgram::new(vec![def(function, params, body, true)], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(interner));
         registry.lookup_binder(function.id).expect("the signature").params.clone()
     }
@@ -1735,13 +1726,13 @@ mod tests {
                 otherwise(zero()),
             ],
         );
-        let mut program = CoreProgram {
-            defs: vec![
+        let mut program = CoreProgram::new(
+            vec![
                 def(down, vec![tree, stack], down_body, true),
                 def(up, vec![up_stack], up_body, true),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(down.id).expect("down").params,
@@ -1849,7 +1840,7 @@ mod tests {
             false,
         );
 
-        let mut program = CoreProgram { defs: vec![push_def], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![push_def], Vec::new());
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_binder(push_binder.id).expect("push signature").params,
@@ -1883,8 +1874,8 @@ mod tests {
         let main = binder(1, interner.intern("main"));
         let ch = binder(2, interner.intern("ch"));
         let value = binder(3, interner.intern("value"));
-        let mut program = CoreProgram {
-            defs: vec![def(
+        let mut program = CoreProgram::new(
+            vec![def(
                 main,
                 vec![ch, value],
                 CoreExpr::App {
@@ -1894,8 +1885,8 @@ mod tests {
                 },
                 false,
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         assert_eq!(
             registry.lookup_name(send).expect("send signature").params,
@@ -1913,8 +1904,8 @@ mod tests {
         let push_main = binder(3, interner.intern("push_main"));
         let ys = binder(4, interner.intern("ys"));
         let value = binder(5, interner.intern("value"));
-        let mut program = CoreProgram {
-            defs: vec![
+        let mut program = CoreProgram::new(
+            vec![
                 def(
                     main,
                     vec![xs],
@@ -1936,8 +1927,8 @@ mod tests {
                     false,
                 ),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let registry = infer_borrow_modes(&mut program, Some(&interner));
 
         assert_eq!(
@@ -1966,8 +1957,8 @@ mod tests {
         let main_binder = binder(1, main_name);
         let xs = binder(2, interner.intern("xs"));
 
-        let mut program = CoreProgram {
-            defs: vec![def(
+        let mut program = CoreProgram::new(
+            vec![def(
                 main_binder,
                 vec![xs],
                 CoreExpr::App {
@@ -1977,8 +1968,8 @@ mod tests {
                 },
                 false,
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let registry = infer_borrow_modes(&mut program, Some(&interner));
         let sig =
@@ -2016,8 +2007,8 @@ mod tests {
         let fn_binder = binder(0, interner.intern("f"));
         let x = binder(1, interner.intern("x"));
 
-        let mut program = CoreProgram {
-            defs: vec![CoreDef::new(
+        let mut program = CoreProgram::new(
+            vec![CoreDef::new(
                 fn_binder,
                 CoreExpr::Lam {
                     params: vec![x],
@@ -2040,8 +2031,8 @@ mod tests {
                 false,
                 span(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let mut preloaded = BorrowRegistry::default();
         preloaded.by_member_access.insert(
             (module, member),

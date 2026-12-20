@@ -6980,7 +6980,7 @@ mod tests {
                 span,
             ));
             let program = AetherProgram::new(
-                CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+                CoreProgram::new(Vec::new(), Vec::new()),
                 vec![AetherDef { expr, ..def }],
                 Vec::new(),
             );
@@ -7029,11 +7029,8 @@ mod tests {
             span,
         ));
         let def = AetherDef { expr, ..def };
-        let program = AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            vec![def],
-            Vec::new(),
-        );
+        let program =
+            AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), vec![def], Vec::new());
         let lowered = super::lower_aether_program(&program);
         let consts: Vec<_> = lowered
             .functions
@@ -7073,11 +7070,8 @@ mod tests {
             span,
         ));
         let def = AetherDef { expr, ..def };
-        let program = AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            vec![def],
-            Vec::new(),
-        );
+        let program =
+            AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), vec![def], Vec::new());
         let lowered = super::lower_aether_program(&program);
         let consts: Vec<_> = lowered
             .functions
@@ -7156,11 +7150,8 @@ mod tests {
             span,
         ));
         let def = AetherDef { expr, ..def };
-        let program = AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            vec![def],
-            Vec::new(),
-        );
+        let program =
+            AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), vec![def], Vec::new());
         let lowered = super::lower_aether_program(&program);
         let func = lowered
             .functions
@@ -7286,8 +7277,8 @@ mod tests {
             args: vec![CoreExpr::bound_var(&inc, span), CoreExpr::bound_var(&inc, span)],
             span,
         };
-        let program = CoreProgram {
-            defs: vec![
+        let program = CoreProgram::new(
+            vec![
                 CoreDef::new(
                     inc,
                     CoreExpr::lambda(vec![x], CoreExpr::bound_var(&x, span), span),
@@ -7296,8 +7287,8 @@ mod tests {
                 ),
                 CoreDef::new(main, CoreExpr::lambda(vec![], both, span), false, span),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         // `main` is lowered twice (its def and the entry point), so check every
         // function that builds the closure.
@@ -7338,10 +7329,10 @@ mod tests {
         let y = mk_binder(50, Identifier::new(50));
         let inner = CoreExpr::lambda(vec![y], tuple, span);
         let f = mk_binder(100, Identifier::new(100));
-        let program = CoreProgram {
-            defs: vec![CoreDef::new(f, CoreExpr::lambda(params, inner, span), false, span)],
-            top_level_items: Vec::new(),
-        };
+        let program = CoreProgram::new(
+            vec![CoreDef::new(f, CoreExpr::lambda(params, inner, span), false, span)],
+            Vec::new(),
+        );
         let first = super::display_program(&super::lower_program(&program));
         for _ in 0..8 {
             assert_eq!(super::display_program(&super::lower_program(&program)), first);
@@ -7352,8 +7343,8 @@ mod tests {
     fn anonymous_top_level_defs_get_unique_lir_symbols() {
         let span = Span::new(Position::new(1, 1), Position::new(1, 1));
         let add = Identifier::new(1);
-        let program = CoreProgram {
-            defs: vec![
+        let program = CoreProgram::new(
+            vec![
                 CoreDef {
                     binder_types: Default::default(),
                     name: add,
@@ -7381,7 +7372,7 @@ mod tests {
                     span,
                 },
             ],
-            top_level_items: vec![CoreTopLevelItem::Function {
+            vec![CoreTopLevelItem::Function {
                 is_public: false,
                 name: add,
                 type_params: vec![],
@@ -7391,7 +7382,7 @@ mod tests {
                 effects: vec![],
                 span,
             }],
-        };
+        );
 
         let qualified = build_qualified_names(&program, None, Some("fn_keyword_error"));
         assert_eq!(

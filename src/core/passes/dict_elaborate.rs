@@ -910,7 +910,7 @@ mod tests {
             s(),
         );
         let f = CoreDef::new(mk_binder(0, interner.intern("f")), body.clone(), false, s());
-        let mut program = CoreProgram { defs: vec![f], top_level_items: Vec::new() };
+        let mut program = CoreProgram::new(vec![f], Vec::new());
         let mut next_id = 2;
 
         build_referenced_dictionaries(&mut program, &class_env, &interner, &mut next_id);
