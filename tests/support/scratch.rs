@@ -359,11 +359,16 @@ static NEXT_PORT: AtomicU64 = AtomicU64::new(0);
 /// are skipped.
 #[allow(dead_code)]
 pub fn free_port() -> u16 {
+    // @KI-300: drawn once per process; drawn per call, two tests in one
+    // `cargo test` process could get the same port.
+    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let span = u64::from(TEST_PORTS.end - TEST_PORTS.start);
-    let clock = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos());
-    let start = u64::from(std::process::id()).wrapping_mul(7919) ^ u64::from(clock);
+    let start = *START.get_or_init(|| {
+        let clock = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        u64::from(std::process::id()).wrapping_mul(7919) ^ u64::from(clock)
+    });
     for _ in 0..span {
         let step = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
         let port = TEST_PORTS.start + ((start.wrapping_add(step)) % span) as u16;
