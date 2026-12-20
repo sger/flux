@@ -31,9 +31,9 @@ error[E1004]: Type Error
 
 I found a value with the wrong runtime type.
 
-  examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:42:11
+  examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:44:11
    |
-42 |     print(twice(dbl, 2))
+44 |     print(twice(dbl, 2))
    |           ^^^^^^^^^^^^^
    |           ------------- this value has runtime type `Closure`
 
@@ -46,5 +46,5 @@ Help:
   Check the value flowing into this operation or add a conversion before this point.
 
 Stack trace:
-  at main (examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:42:11)
+  at main (examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:44:11)
   at <main>
