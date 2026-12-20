@@ -258,8 +258,22 @@ fn hyperfine_command(
         cmd.arg(case.argv.iter().map(|a| shell_word(a)).collect::<Vec<_>>().join(" "));
     }
     cmd.args(["--export-json", results_file]);
+    for name in ENV_REMOVED {
+        cmd.env_remove(name);
+    }
     cmd
 }
+
+/// Variables the timed cases run without, so a result does not depend on
+/// the shell it was started from.
+/// - `FLUX_VERIFY_EACH=1` turns the checks on, and with them the module
+///   cache off: a VM case would compile every run, and `bench compile`'s
+///   plain cases would verify too.
+/// - VS Code's terminal sets `MallocNanoZone=0`, which turns off macOS's
+///   allocator for small blocks. On 2026-12-20 that added 9% to the
+///   instructions of compiling `rec_fib`; without it every terminal measures
+///   the system's default allocator.
+const ENV_REMOVED: [&str; 2] = ["FLUX_VERIFY_EACH", "MallocNanoZone"];
 
 fn run_hyperfine(cmd: &mut Command) -> Result<(), String> {
     match proc::run(cmd).map_err(|e| format!("hyperfine: {e}"))? {
@@ -807,6 +821,20 @@ mod tests {
     #[test]
     fn a_port_that_builds_gives_its_case() {
         assert!(build_port("Go", "countdown", &mut cargo("--version")).is_ok());
+    }
+
+    /// A runtime case timed from VS Code's terminal ran with
+    /// `MallocNanoZone=0`, and one from a shell exporting
+    /// `FLUX_VERIFY_EACH=1` compiled uncached with the checks on.
+    #[test]
+    fn timed_cases_do_not_inherit_variables_that_change_the_result() {
+        let cmd = hyperfine_command(Path::new("."), Path::new("hyperfine"), &[], None, 1, "x.json");
+        for name in ["FLUX_VERIFY_EACH", "MallocNanoZone"] {
+            assert!(
+                cmd.get_envs().any(|(key, value)| key == name && value.is_none()),
+                "{name} is not removed"
+            );
+        }
     }
 
     #[test]

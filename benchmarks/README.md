@@ -249,6 +249,10 @@ How to read it:
   it can't get that low. Across many cases, about one in twenty unchanged ones will dip
   below 0.05 by chance.
 - The VM counts repeat exactly, except `compiler_allocs`, which moves by a few dozen.
+- The timed runs leave out two variables a shell may set, so the terminal a run starts
+  from doesn't change its result. `FLUX_VERIFY_EACH=1` would turn the checks on and the
+  module cache off. VS Code's terminal sets `MallocNanoZone=0`, which turns off macOS's
+  allocator for small blocks and adds about 9% to a compile's instructions.
 
 Record a baseline on a quiet machine: on mains power, with Low Power Mode or power
 saving off, and with other heavy programs closed. Then commit it:
@@ -297,10 +301,6 @@ the totals for both modes against the baseline, counted over the programs both r
 compiled. Judge a change by the instruction totals: time varies by several percent
 between runs. A run of a group or one benchmark reads and writes
 `compile_<target>.json`, so it never replaces the baseline of every program.
-
-The cases run without `FLUX_VERIFY_EACH` and `MallocNanoZone`. VS Code's terminal sets
-`MallocNanoZone=0`, which turns off macOS's allocator for small blocks and adds about 9%
-to a compile's instructions.
 
 ## Compiler microbenchmarks
 
