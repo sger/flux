@@ -898,8 +898,10 @@ impl<'a> AstLowerer<'a> {
                     "Map" if args.len() == 2 => {
                         super::CoreType::Map(Box::new(args[0].clone()), Box::new(args[1].clone()))
                     }
+                    // A type variable written in an annotation has no
+                    // inference variable to stand for it here.
                     _ if resolved.chars().next().is_some_and(|ch| ch.is_lowercase()) => {
-                        super::CoreType::Abstract(super::CoreAbstractType::Named(*name, args))
+                        return None;
                     }
                     _ => super::CoreType::Adt(*name, args),
                 })
@@ -912,15 +914,20 @@ impl<'a> AstLowerer<'a> {
                         .collect::<Option<Vec<_>>>()?,
                 ))
             }
-            crate::syntax::type_expr::TypeExpr::Function { params, ret, .. } => {
+            // Effects written in an annotation are not resolved to a row here.
+            crate::syntax::type_expr::TypeExpr::Function { params, ret, effects, .. }
+                if effects.is_empty() =>
+            {
                 Some(super::CoreType::Function(
                     params
                         .iter()
                         .map(|param| self.core_type_from_type_expr(param))
                         .collect::<Option<Vec<_>>>()?,
+                    super::CoreEffectRow::pure(),
                     Box::new(self.core_type_from_type_expr(ret)?),
                 ))
             }
+            crate::syntax::type_expr::TypeExpr::Function { .. } => None,
         }
     }
 

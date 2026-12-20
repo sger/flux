@@ -83,7 +83,7 @@ impl<'a> super::AstLowerer<'a> {
             self.next_binder_id += 1;
             super::super::CoreBinder::with_rep(id, arm.resume_param, FluxRep::BoxedRep)
         };
-        let resume_ty = op_sig.and_then(|(_param_tys, ret_ty)| {
+        let resume_ty = op_sig.zip(handle_result_ty).and_then(|((_param_tys, ret_ty), result)| {
             crate::core::CoreType::try_from_infer(ret_ty).map(|op_ret_ty| {
                 let mut params = vec![op_ret_ty];
                 if let Some(parameter_ty) = parameter_ty.clone() {
@@ -91,9 +91,8 @@ impl<'a> super::AstLowerer<'a> {
                 }
                 crate::core::CoreType::Function(
                     params,
-                    Box::new(handle_result_ty.clone().unwrap_or(crate::core::CoreType::Abstract(
-                        crate::core::CoreAbstractType::Named(arm.resume_param, Vec::new()),
-                    ))),
+                    crate::core::CoreEffectRow::pure(),
+                    Box::new(result),
                 )
             })
         });

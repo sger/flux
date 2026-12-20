@@ -1,55 +1,55 @@
 ---
 source: tests/aether/cli_snapshots.rs
 ---
-letrec eq : forall a. (a, a) -> Bool =
+letrec eq : forall a. (a, a) -> <Panic> Bool =
 λ__x0#1, __x1#2.
     panic#1214("No instance of Eq.eq for the given type")
 
-letrec neq : forall a. (a, a) -> Bool =
+letrec neq : forall a. (a, a) -> <Panic> Bool =
 λ__x0#4, __x1#5.
     panic#1214("No instance of Eq.neq for the given type")
 
-letrec compare : forall a. (a, a) -> Int =
+letrec compare : forall a. (a, a) -> <Panic> Int =
 λ__x0#7, __x1#8.
     panic#1214("No instance of Ord.compare for the given type")
 
-letrec lt : forall a. (a, a) -> Bool =
+letrec lt : forall a. (a, a) -> <Panic> Bool =
 λ__x0#10, __x1#11.
     panic#1214("No instance of Ord.lt for the given type")
 
-letrec lte : forall a. (a, a) -> Bool =
+letrec lte : forall a. (a, a) -> <Panic> Bool =
 λ__x0#13, __x1#14.
     panic#1214("No instance of Ord.lte for the given type")
 
-letrec gt : forall a. (a, a) -> Bool =
+letrec gt : forall a. (a, a) -> <Panic> Bool =
 λ__x0#16, __x1#17.
     panic#1214("No instance of Ord.gt for the given type")
 
-letrec gte : forall a. (a, a) -> Bool =
+letrec gte : forall a. (a, a) -> <Panic> Bool =
 λ__x0#19, __x1#20.
     panic#1214("No instance of Ord.gte for the given type")
 
-letrec add : forall a. (a, a) -> a =
+letrec add : forall a. (a, a) -> <Panic> a =
 λ__x0#22, __x1#23.
     panic#1214("No instance of Add.add for the given type")
 
-letrec sub : forall a. (a, a) -> a =
+letrec sub : forall a. (a, a) -> <Panic> a =
 λ__x0#25, __x1#26.
     panic#1214("No instance of Num.sub for the given type")
 
-letrec mul : forall a. (a, a) -> a =
+letrec mul : forall a. (a, a) -> <Panic> a =
 λ__x0#28, __x1#29.
     panic#1214("No instance of Num.mul for the given type")
 
-letrec div : forall a. (a, a) -> a =
+letrec div : forall a. (a, a) -> <Panic> a =
 λ__x0#31, __x1#32.
     panic#1214("No instance of Num.div for the given type")
 
-letrec show : forall a. (a) -> String =
+letrec show : forall a. (a) -> <Panic> String =
 λ__x0#34.
     panic#1214("No instance of Show.show for the given type")
 
-letrec append : forall a. (a, a) -> a =
+letrec append : forall a. (a, a) -> <Panic> a =
 λ__x0#36, __x1#37.
     panic#1214("No instance of Semigroup.append for the given type")
 
@@ -2741,7 +2741,7 @@ letrec keep_or_dup_left : (Tree, Bool) -> Tree =
       _ →
         t#1331
 
-letrec main : () -> Unit =
+letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λ.
     let %t476:Box = (λ__resume_default#1361:Box, __arg0#1359, __arg1#1360.
       let %t477:Box = ProcRun(__arg0#1359, __arg1#1360)

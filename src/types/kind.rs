@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 pub enum Kind {
     /// The kind of value types: `Int`, `String`, `Bool`, `List<Int>`, etc.
     Type,
+    /// The kind of an effect row variable (proposal 0213): the tail of an
+    /// open row, such as `e` in `<IO | e>`.
+    Effect,
     /// The kind of type constructors: `k1 -> k2`.
     /// `List` has kind `Type -> Type`, `Map` has kind `Type -> Type -> Type`.
     Arrow(Box<Kind>, Box<Kind>),
@@ -37,7 +40,7 @@ impl Kind {
     /// Returns the arity (number of type arguments expected).
     pub fn arity(&self) -> usize {
         match self {
-            Kind::Type => 0,
+            Kind::Type | Kind::Effect => 0,
             Kind::Arrow(_, rest) => 1 + rest.arity(),
         }
     }
@@ -47,6 +50,7 @@ impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Kind::Type => write!(f, "Type"),
+            Kind::Effect => write!(f, "Effect"),
             Kind::Arrow(from, to) => {
                 if matches!(from.as_ref(), Kind::Arrow(_, _)) {
                     write!(f, "({from}) -> {to}")

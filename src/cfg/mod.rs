@@ -374,7 +374,7 @@ impl IrType {
             CoreType::Array(_) => Self::Array,
             CoreType::Map(_, _) => Self::Hash,
             CoreType::Tuple(elems) => Self::Tuple(elems.len()),
-            CoreType::Function(params, _) => Self::Function(params.len()),
+            CoreType::Function(params, _, _) => Self::Function(params.len()),
             _ => Self::Tagged,
         }
     }

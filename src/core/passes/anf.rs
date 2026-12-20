@@ -20,9 +20,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    core::{
-        CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, CoreProgram, CoreType, FluxRep,
-    },
+    core::{CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, CoreProgram, FluxRep},
     diagnostics::position::Span,
 };
 
@@ -55,18 +53,10 @@ pub fn scalar_result_reps(program: &CoreProgram) -> HashMap<CoreBinderId, (usize
 pub fn def_result_rep(def: &CoreDef) -> Option<(usize, FluxRep)> {
     let (arity, ret) = match &def.expr {
         CoreExpr::Lam { params, result_ty: Some(ret), .. } => (params.len(), ret),
-        CoreExpr::Lam { params, .. } => (params.len(), returned_type(def.result_ty.as_ref()?)?),
+        CoreExpr::Lam { params, .. } => (params.len(), def.result_ty.as_ref()?.peel_function()?.1),
         _ => return None,
     };
     Some((arity, crate::core::rep_of(ret)))
-}
-
-fn returned_type(ty: &CoreType) -> Option<&CoreType> {
-    match ty {
-        CoreType::Function(_, ret) => Some(ret),
-        CoreType::Forall(_, body) => returned_type(body),
-        _ => None,
-    }
 }
 
 /// The expression a `let` chain gives: its innermost body.
