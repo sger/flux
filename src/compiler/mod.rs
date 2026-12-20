@@ -6760,8 +6760,9 @@ impl Compiler {
         }
         let own_defs = || aether.core.defs.iter().filter(|def| own.contains(&def.name));
         metrics.core_size = own_defs().map(|def| crate::core::passes::expr_size(&def.expr)).sum();
-        metrics.core_untyped_binders =
-            own_defs().map(crate::core::passes::lint::untyped_binders).sum();
+        metrics.core_untyped_binders = own_defs()
+            .map(|def| crate::core::passes::lint::untyped_binders(def, &aether.core.types))
+            .sum();
         Ok(metrics)
     }
 

@@ -1723,12 +1723,13 @@ fn verify_each_names_the_core_pass_after_which_lint_fails() {
     let broken = var_ref(binder(99, ghost));
     let scope: HashSet<CoreBinderId> = [f_binder.id].into_iter().collect();
 
-    let error =
-        check_pass(&def, &broken, "inline_lets", Some(&scope), Some(&interner)).unwrap_err();
+    let types = crate::core::TypeTable::default();
+    let error = check_pass(&def, &broken, "inline_lets", Some(&scope), &types, Some(&interner))
+        .unwrap_err();
     assert_eq!(error.code(), Some("E998"));
     let message = error.message().unwrap_or_default();
     assert!(message.contains("after `inline_lets` in `f`"), "{message}");
-    assert!(check_pass(&def, &broken, "inline_lets", None, Some(&interner)).is_ok());
+    assert!(check_pass(&def, &broken, "inline_lets", None, &types, Some(&interner)).is_ok());
 
     let empty = CoreProgram::new(Vec::new(), Vec::new());
     crate::shared::verify_each::with_disabled(|| assert!(lint_scope(&empty).is_none()));

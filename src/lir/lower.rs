@@ -6933,7 +6933,7 @@ mod tests {
     use crate::syntax::Identifier;
 
     fn mk_binder(id: u32, name: Identifier) -> CoreBinder {
-        CoreBinder { id: CoreBinderId(id), name, rep: FluxRep::TaggedRep }
+        CoreBinder::new(CoreBinderId(id), name)
     }
 
     fn resume_call(resume: CoreBinder, arg: CoreBinder) -> AetherExpr {
