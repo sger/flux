@@ -839,6 +839,22 @@ impl<'a> AstLowerer<'a> {
         )
     }
 
+    /// A nested function's signature. Its scheme is looked up by its bare
+    /// name, which may find another function of that name (see
+    /// `bind_annotated_param`), so no parameter types are recorded: its
+    /// binders take no rep from that scheme either, and a recorded type that
+    /// disagrees with a binder's rep fails Core lint (proposal 0213, rule 8).
+    /// Task 2.2 gives lowering each function's own scheme.
+    ///
+    /// @KI-295: the result type still comes from that lookup.
+    fn nested_function_signature(
+        &self,
+        fn_name: crate::syntax::Identifier,
+    ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
+        let (_, result_ty) = self.lambda_signature_from_function_name(fn_name);
+        (Vec::new(), result_ty)
+    }
+
     fn full_function_core_type_from_name(
         &self,
         fn_name: crate::syntax::Identifier,
@@ -1324,10 +1340,7 @@ impl<'a> AstLowerer<'a> {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
                 let params: Vec<_> = parameters.iter().map(|&p| self.bind_name(p)).collect();
-                let (mut param_types, result_ty) = self.lambda_signature_from_function_name(*name);
-                if !param_types.is_empty() && param_types.len() != params.len() {
-                    param_types = Vec::new();
-                }
+                let (param_types, result_ty) = self.nested_function_signature(*name);
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1393,10 +1406,7 @@ impl<'a> AstLowerer<'a> {
                         )
                     })
                     .collect();
-                let (mut param_types, result_ty) = self.lambda_signature_from_function_name(*name);
-                if !param_types.is_empty() && param_types.len() != params.len() {
-                    param_types = Vec::new();
-                }
+                let (param_types, result_ty) = self.nested_function_signature(*name);
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1860,6 +1870,48 @@ fn main() -> Int {
         assert_eq!(handler.state_ty, Some(crate::core::CoreType::Int));
         let state = handler.state.expect("a state binder");
         assert_eq!(state.rep, crate::core::FluxRep::IntRep, "{state:?}");
+    }
+
+    /// A nested function's scheme is looked up by its bare name, which here
+    /// finds the top-level `helper(x: Int)`. Its parameter must not be
+    /// recorded as an Int: it is a String (proposal 0213, rule 8).
+    #[test]
+    fn a_nested_function_does_not_take_a_shadowed_functions_parameter_types() {
+        let src = r#"
+fn helper(x: Int) -> Int { x }
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+fn main() {
+    print(outer())
+    print(helper(1))
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let outer = interner.intern("outer");
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let def = core.defs.iter().find(|def| def.name == outer).expect("outer");
+        let nested = find_nested_lam(&def.expr).expect("the nested helper");
+        let CoreExpr::Lam { params, param_types, .. } = nested else { unreachable!() };
+        for (param, ty) in params.iter().zip(param_types) {
+            assert_ne!(ty.as_ref(), Some(&crate::core::CoreType::Int), "{param:?}");
+        }
+    }
+
+    /// The first lambda bound by a `letrec` inside `expr`.
+    fn find_nested_lam(expr: &CoreExpr) -> Option<&CoreExpr> {
+        match expr {
+            CoreExpr::LetRec { rhs, .. } if matches!(rhs.as_ref(), CoreExpr::Lam { .. }) => {
+                Some(rhs)
+            }
+            CoreExpr::Lam { body, .. } => find_nested_lam(body),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+                find_nested_lam(rhs).or_else(|| find_nested_lam(body))
+            }
+            _ => None,
+        }
     }
 
     fn find_handler(expr: &CoreExpr) -> Option<crate::core::CoreHandler> {
