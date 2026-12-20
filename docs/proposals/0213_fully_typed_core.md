@@ -416,8 +416,8 @@ recorded.
 - 0.6 Make 0.5 one command with a committed baseline, so each later phase
   measures the same way: `cargo xtask bench compile`.
 
-Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.5 are done and 0.6 waits
-for its baseline. What Phase 0 decided:
+Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.6 are done. What Phase 0
+decided:
 
 - **Rule 8 until task 1.4.** It checks the binders that their binding form
   types (a lambda's parameters, a handler's parameters and state) or that the
@@ -455,7 +455,9 @@ for its baseline. What Phase 0 decided:
   plain and with `--verify-each` in one hyperfine run, and compares the
   instruction totals with `benchmarks/baselines/<os>-<arch>/compile.json`.
   The cases run without `MallocNanoZone`: VS Code's terminal sets it to 0,
-  which added 9% to the instructions of the same binary.
+  which added 9% to the instructions of the same binary. Its baseline: 329.09G
+  instructions plain and 361.60G with `--verify-each` (+9.9%, 7.7 to 10.6%
+  per program), and at most 57.7 MiB (`boyer.flx`).
 
 #### Phase 1: the type language and typed binders (L)
 
