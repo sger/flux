@@ -1,6 +1,6 @@
 use crate::{
     diagnostics::position::Span,
-    syntax::expression::{Expression, HandleArm, MatchArm, Pattern},
+    syntax::expression::{ExprId, Expression, HandleArm, MatchArm, Pattern},
     types::infer_type::InferType,
 };
 
@@ -75,6 +75,7 @@ impl<'a> super::AstLowerer<'a> {
         &mut self,
         pat: CorePat,
         rhs: CoreExpr,
+        value: ExprId,
         span: Span,
         out: &mut Vec<CoreDef>,
     ) {
@@ -83,7 +84,7 @@ impl<'a> super::AstLowerer<'a> {
                 // Bind to a tmp first so rhs is evaluated once.
                 let tmp = crate::syntax::symbol::Symbol::new(5_000_000 + self.fresh);
                 self.fresh += 1;
-                let tmp_binder = self.fresh_binder(tmp);
+                let tmp_binder = self.bind_name_with_expr_type(tmp, value);
                 out.push(CoreDef::new(tmp_binder, rhs, false, span));
                 for (i, field_pat) in fields.into_iter().enumerate() {
                     if let CorePat::Var(binder) = field_pat {
@@ -108,7 +109,8 @@ impl<'a> super::AstLowerer<'a> {
                 // General case: bind to a tmp.
                 let tmp = crate::syntax::symbol::Symbol::new(5_000_000 + self.fresh);
                 self.fresh += 1;
-                out.push(CoreDef::new(self.fresh_binder(tmp), rhs, false, span));
+                let tmp_binder = self.bind_name_with_expr_type(tmp, value);
+                out.push(CoreDef::new(tmp_binder, rhs, false, span));
             }
         }
     }

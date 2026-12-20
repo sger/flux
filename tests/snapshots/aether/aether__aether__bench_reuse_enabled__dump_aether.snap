@@ -15,7 +15,7 @@ lam(name) ->
     Add("ASSERTION FAILED: ", name#57)
   perform /*yield_to*/ Console.println(<sym:4001370>#1370)
 ── fn assert_eq [yield×2] ──
-  Dups: 0  Drops: 6  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1  Yields: 2  Handles: 0  HandlerArms: 0
+  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1  Yields: 2  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(a, b) ->
@@ -30,18 +30,15 @@ lam(a, b) ->
       _ ->
         let <sym:2000003> =
           aether_call[borrowed] assert_failed#56("assert_eq")
-        drop <sym:2000003>#64 in
-          let <sym:2000002> =
-            perform /*yield_to*/ Console.println(a#59)
-          drop <sym:2000002>#63 in
-            let <sym:2000001> =
-              perform /*yield_to*/ Console.println(b#60)
-            drop <sym:2000001>#62 in
-              aether_call[owned] panic#1214("assert_eq failed")
+        let <sym:2000002> =
+          perform /*yield_to*/ Console.println(a#59)
+        let <sym:2000001> =
+          perform /*yield_to*/ Console.println(b#60)
+        aether_call[owned] panic#1214("assert_eq failed")
   drop <sym:2000000>#61 in
     ()
 ── fn assert_neq ──
-  Dups: 0  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1
+  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1
   FreshAllocs: 0
   verifier: ok
 lam(a, b) ->
@@ -54,8 +51,7 @@ lam(a, b) ->
       _ ->
         let <sym:2000005> =
           aether_call[borrowed] assert_failed#56("assert_neq")
-        drop <sym:2000005>#69 in
-          aether_call[owned] panic#1214("assert_neq failed")
+        aether_call[owned] panic#1214("assert_neq failed")
   drop <sym:2000004>#68 in
     ()
 ── fn assert_true ──
@@ -202,7 +198,7 @@ lam(condition, message) ->
   drop <sym:2000013>#104 in
     ()
 ── fn debug [yield×1] ──
-  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
+  Dups: 0  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(x) ->
@@ -210,10 +206,9 @@ lam(x) ->
     let <sym:4001383> =
       ToString(x#108)
     perform /*yield_to*/ Debug.trace(<sym:4001383>#1383)
-  drop <sym:2000014>#109 in
-    x#108
+  x#108
 ── fn debug_labeled [yield×1] ──
-  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
+  Dups: 0  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(label, x) ->
@@ -229,10 +224,9 @@ lam(label, x) ->
       drop <sym:4001384>#1384 in
           <sym:7000000>#4026531840
     perform /*yield_to*/ Debug.trace(<sym:4001386>#1386)
-  drop <sym:2000015>#113 in
-    x#112
+  x#112
 ── fn debug_with [yield×1] ──
-  Dups: 1  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
+  Dups: 1  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(f, x) ->
@@ -240,8 +234,7 @@ lam(f, x) ->
     let <sym:4001387> =
       aether_call[owned] f#115(dup x#116 in x#116)
     perform /*yield_to*/ Debug.trace(<sym:4001387>#1387)
-  drop <sym:2000016>#117 in
-    x#116
+  x#116
 ── fn map ──
   Dups: 1  Drops: 4  Reuses: 0  DropSpecs: 1  BorrowedCallGuards: 0  FreeShells: 1
   FreshAllocs: 0
@@ -431,7 +424,7 @@ lam(arr, acc, f) ->
   drop fold_go#136 in
     <sym:7000000>#4026531840
 ── fn each ──
-  Dups: 1  Drops: 6  Reuses: 0  DropSpecs: 1  BorrowedCallGuards: 0  FreeShells: 1
+  Dups: 1  Drops: 4  Reuses: 0  DropSpecs: 1  BorrowedCallGuards: 0  FreeShells: 1
   FreshAllocs: 0
   verifier: ok
 lam(arr, f) ->
@@ -463,23 +456,21 @@ lam(arr, f) ->
                   free_shell <sym:4001413>#1413 in
                     let <sym:2000017> =
                       aether_call[owned] f#142(v#145)
-                    drop <sym:2000017>#146 in
-                      let <sym:4001414> =
-                        IAdd(idx#1891, 1)
-                      let <sym:8001894> =
-                        BoxInt(<sym:4001414>#1414)
-                      aether_call[owned] each_go#143(<sym:8001894>#1894)
+                    let <sym:4001414> =
+                      IAdd(idx#1891, 1)
+                    let <sym:8001894> =
+                      BoxInt(<sym:4001414>#1414)
+                    aether_call[owned] each_go#143(<sym:8001894>#1894)
                 shared ->
                   dup v#145 in
                     drop <sym:4001413>#1413 in
                       let <sym:2000017> =
                         aether_call[owned] f#142(v#145)
-                      drop <sym:2000017>#146 in
-                        let <sym:4001414> =
-                          IAdd(idx#1891, 1)
-                        let <sym:8001894> =
-                          BoxInt(<sym:4001414>#1414)
-                        aether_call[owned] each_go#143(<sym:8001894>#1894)
+                      let <sym:4001414> =
+                        IAdd(idx#1891, 1)
+                      let <sym:8001894> =
+                        BoxInt(<sym:4001414>#1414)
+                      aether_call[owned] each_go#143(<sym:8001894>#1894)
               }
             _ ->
               drop <sym:4001413>#1413 in
@@ -1700,7 +1691,7 @@ lam(arr, pred) ->
   drop find_index_go#312 in
     <sym:7000000>#4026531840
 ── fn each_indexed ──
-  Dups: 1  Drops: 6  Reuses: 0  DropSpecs: 1  BorrowedCallGuards: 0  FreeShells: 1
+  Dups: 1  Drops: 4  Reuses: 0  DropSpecs: 1  BorrowedCallGuards: 0  FreeShells: 1
   FreshAllocs: 0
   verifier: ok
 lam(arr, f) ->
@@ -1734,12 +1725,11 @@ lam(arr, f) ->
                       let <sym:8002013> =
                         BoxInt(idx#2010)
                       aether_call[owned, owned] f#317(<sym:8002013>#2013, v#320)
-                    drop <sym:2000018>#321 in
-                      let <sym:4001560> =
-                        IAdd(idx#2010, 1)
-                      let <sym:8002014> =
-                        BoxInt(<sym:4001560>#1560)
-                      aether_call[owned] each_indexed_go#318(<sym:8002014>#2014)
+                    let <sym:4001560> =
+                      IAdd(idx#2010, 1)
+                    let <sym:8002014> =
+                      BoxInt(<sym:4001560>#1560)
+                    aether_call[owned] each_indexed_go#318(<sym:8002014>#2014)
                 shared ->
                   dup v#320 in
                     drop <sym:4001559>#1559 in
@@ -1747,12 +1737,11 @@ lam(arr, f) ->
                         let <sym:8002013> =
                           BoxInt(idx#2010)
                         aether_call[owned, owned] f#317(<sym:8002013>#2013, v#320)
-                      drop <sym:2000018>#321 in
-                        let <sym:4001560> =
-                          IAdd(idx#2010, 1)
-                        let <sym:8002014> =
-                          BoxInt(<sym:4001560>#1560)
-                        aether_call[owned] each_indexed_go#318(<sym:8002014>#2014)
+                      let <sym:4001560> =
+                        IAdd(idx#2010, 1)
+                      let <sym:8002014> =
+                        BoxInt(<sym:4001560>#1560)
+                      aether_call[owned] each_indexed_go#318(<sym:8002014>#2014)
               }
             _ ->
               drop <sym:4001559>#1559 in
@@ -2258,7 +2247,7 @@ lam(xs, pred) ->
   drop count_go#419 in
     <sym:7000000>#4026531840
 ── fn each ──
-  Dups: 1  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 1  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(xs, f) ->
@@ -2266,8 +2255,7 @@ lam(xs, f) ->
     Cons(h, t) ->
       let <sym:2000019> =
         aether_call[owned] f#426(dup h#427 in h#427)
-      drop <sym:2000019>#429 in
-        aether_call[borrowed, owned] Flow.List.each(t#428, f#426)
+      aether_call[borrowed, owned] Flow.List.each(t#428, f#426)
     _ ->
       drop f#426 in
         MakeTuple()
@@ -3770,7 +3758,7 @@ lam(__dict_m7_466C6F772E4571_Eq, x, y) ->
           _ ->
             true
 ── fn print_all [yield×2] ──
-  Dups: 1  Drops: 6  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
+  Dups: 1  Drops: 5  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(arr) ->
@@ -3803,12 +3791,11 @@ lam(arr) ->
               _ ->
                 drop <sym:4001745>#1745 in
                   perform /*yield_to*/ Console.print("")
-          drop <sym:2000021>#917 in
-            let <sym:4001746> =
-              IAdd(i#2065, 1)
-            let <sym:8002068> =
-              BoxInt(<sym:4001746>#1746)
-            aether_call[owned] pa_go#915(<sym:8002068>#2068)
+          let <sym:4001746> =
+            IAdd(i#2065, 1)
+          let <sym:8002068> =
+            BoxInt(<sym:4001746>#1746)
+          aether_call[owned] pa_go#915(<sym:8002068>#2068)
         _ ->
           MakeTuple()
   let <sym:2000020> =
@@ -3817,7 +3804,7 @@ lam(arr) ->
   drop <sym:2000020>#914 in
       ()
 ── fn println_all [yield×2] ──
-  Dups: 1  Drops: 6  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
+  Dups: 1  Drops: 5  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(arr) ->
@@ -3850,12 +3837,11 @@ lam(arr) ->
               _ ->
                 drop <sym:4001749>#1749 in
                   perform /*yield_to*/ Console.println("")
-          drop <sym:2000023>#924 in
-            let <sym:4001750> =
-              IAdd(i#2069, 1)
-            let <sym:8002072> =
-              BoxInt(<sym:4001750>#1750)
-            aether_call[owned] pla_go#922(<sym:8002072>#2072)
+          let <sym:4001750> =
+            IAdd(i#2069, 1)
+          let <sym:8002072> =
+            BoxInt(<sym:4001750>#1750)
+          aether_call[owned] pla_go#922(<sym:8002072>#2072)
         _ ->
           MakeTuple()
   let <sym:2000022> =
@@ -4451,7 +4437,7 @@ lam(xs, iterations) ->
   drop go#1338 in
     <sym:7000000>#4026531840
 ── fn main [handle×5] ──
-  Dups: 0  Drops: 36  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 0  Handles: 5  HandlerArms: 11
+  Dups: 0  Drops: 30  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 0  Handles: 5  HandlerArms: 11
   FreshAllocs: 0
   verifier: ok
 lam() ->
@@ -4464,14 +4450,14 @@ lam() ->
       drop __resume_default#1369 in
         <sym:7000012>#4026531852
   drop <sym:6001830>#1830 in
-    handle /*evv_insert+yield_prompt*/ let <sym:6001831> = lam(__resume_default, __arg0) -> let <sym:4001843> = EnvVar(__arg0#1362) let <sym:7000011> = aether_call[owned] __resume_default#1363(<sym:4001843>#1843) drop __resume_default#1363 in <sym:7000011>#4026531851 drop <sym:6001831>#1831 in let <sym:6001832> = lam(__resume_default) -> let <sym:4001844> = EnvArgs() let <sym:7000010> = aether_call[owned] __resume_default#1364(<sym:4001844>#1844) drop __resume_default#1364 in <sym:7000010>#4026531850 drop <sym:6001832>#1832 in let <sym:6001833> = lam(__resume_default) -> let <sym:4001845> = EnvCwd() let <sym:7000009> = aether_call[owned] __resume_default#1365(<sym:4001845>#1845) drop __resume_default#1365 in <sym:7000009>#4026531849 drop <sym:6001833>#1833 in let <sym:6001834> = lam(__resume_default) -> let <sym:4001846> = EnvHomeDir() let <sym:7000008> = aether_call[owned] __resume_default#1366(<sym:4001846>#1846) drop __resume_default#1366 in <sym:7000008>#4026531848 drop <sym:6001834>#1834 in handle /*evv_insert+yield_prompt*/ let <sym:6001835> = lam(__resume_default) -> let <sym:4001847> = aether_call[] __primop_read_stdin#1227() let <sym:7000007> = aether_call[owned] __resume_default#1361(<sym:4001847>#1847) drop __resume_default#1361 in <sym:7000007>#4026531847 drop <sym:6001835>#1835 in handle /*evv_insert+yield_prompt*/ let <sym:6001836> = lam(__resume_default, __arg0) -> let <sym:4001848> = aether_call[borrowed] __primop_read_file#1220(__arg0#1353) drop __arg0#1353 in let <sym:7000006> = aether_call[owned] __resume_default#1354(<sym:4001848>#1848) drop __resume_default#1354 in <sym:7000006>#4026531846 drop <sym:6001836>#1836 in let <sym:6001837> = lam(__resume_default, __arg0) -> let <sym:4001849> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1355) drop __arg0#1355 in let <sym:7000005> = aether_call[owned] __resume_default#1356(<sym:4001849>#1849) drop __resume_default#1356 in <sym:7000005>#4026531845 drop <sym:6001837>#1837 in let <sym:6001838> = lam(__resume_default, __arg0, __arg1) -> let <sym:2000026> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1357, __arg1#1358) drop <sym:2000026>#1360 in drop __arg0#1357 in drop __arg1#1358 in let <sym:4001850> = MakeTuple() let <sym:7000004> = aether_call[owned] __resume_default#1359(<sym:4001850>#1850) drop __resume_default#1359 in <sym:7000004>#4026531844 drop <sym:6001838>#1838 in handle /*evv_insert+yield_prompt*/ let <sym:6001839> = lam(__resume_default, __arg0) -> let <sym:2000024> = aether_call[borrowed] __primop_print#1216(__arg0#1347) drop <sym:2000024>#1349 in drop __arg0#1347 in let <sym:4001851> = MakeTuple() let <sym:7000003> = aether_call[owned] __resume_default#1348(<sym:4001851>#1851) drop __resume_default#1348 in <sym:7000003>#4026531843 let <sym:6001840> = lam(__resume_default, __arg0) -> let <sym:2000025> = aether_call[borrowed] __primop_println#1218(__arg0#1350) drop <sym:2000025>#1352 in drop __arg0#1350 in let <sym:4001852> = MakeTuple() let <sym:7000001> = aether_call[owned] __resume_default#1351(<sym:4001852>#1852) drop __resume_default#1351 in <sym:7000001>#4026531841 drop <sym:6001840>#1840 in let <sym:7000002> = handle /*evv_insert+yield_prompt*/ let xs = aether_call[owned] build_list#1325(5000) let mapped = aether_call[owned, owned] bench_map#1335(xs#1344, 100) let <sym:4001853> = lam(<sym:6001841>) -> <sym:6001841>#1841 let <sym:4001855> = let <sym:4001854> = aether_call[borrowed] first#489(mapped#1343) let <sym:7000000> = Interpolate("enabled: result head = ", <sym:4001854>#1854) drop <sym:4001854>#1854 in <sym:7000000>#4026531840 drop mapped#1343 in aether_call[owned, owned] <sym:6001839>#1839(<sym:4001853>#1853, <sym:4001855>#1855) with Console print(__resume_default, __arg0) -> let <sym:2000024> = aether_call[borrowed] __primop_print#1216(__arg0#1347) drop <sym:2000024>#1349 in let <sym:4001856> = MakeTuple() aether_call[owned] __resume_default#1348(<sym:4001856>#1856) println(__resume_default, __arg0) -> let <sym:2000025> = aether_call[borrowed] __primop_println#1218(__arg0#1350) drop <sym:2000025>#1352 in let <sym:4001857> = MakeTuple() aether_call[owned] __resume_default#1351(<sym:4001857>#1857) drop <sym:6001839>#1839 in <sym:7000002>#4026531842 with FileSystem read_file(__resume_default, __arg0) -> let <sym:4001858> = aether_call[borrowed] __primop_read_file#1220(__arg0#1353) aether_call[owned] __resume_default#1354(<sym:4001858>#1858) read_lines(__resume_default, __arg0) -> let <sym:4001859> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1355) aether_call[owned] __resume_default#1356(<sym:4001859>#1859) write_file(__resume_default, __arg0, __arg1) -> let <sym:2000026> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1357, __arg1#1358) drop <sym:2000026>#1360 in let <sym:4001860> = MakeTuple() aether_call[owned] __resume_default#1359(<sym:4001860>#1860) with Stdin read_stdin(__resume_default) -> let <sym:4001861> = aether_call[] __primop_read_stdin#1227() aether_call[owned] __resume_default#1361(<sym:4001861>#1861) with Env env_var(__resume_default, __arg0) -> let <sym:4001862> = EnvVar(__arg0#1362) aether_call[owned] __resume_default#1363(<sym:4001862>#1862) env_args(__resume_default) -> let <sym:4001863> = EnvArgs() aether_call[owned] __resume_default#1364(<sym:4001863>#1863) env_cwd(__resume_default) -> let <sym:4001864> = EnvCwd() aether_call[owned] __resume_default#1365(<sym:4001864>#1864) env_home_dir(__resume_default) -> let <sym:4001865> = EnvHomeDir() aether_call[owned] __resume_default#1366(<sym:4001865>#1865) with Process
+    handle /*evv_insert+yield_prompt*/ let <sym:6001831> = lam(__resume_default, __arg0) -> let <sym:4001843> = EnvVar(__arg0#1362) let <sym:7000011> = aether_call[owned] __resume_default#1363(<sym:4001843>#1843) drop __resume_default#1363 in <sym:7000011>#4026531851 drop <sym:6001831>#1831 in let <sym:6001832> = lam(__resume_default) -> let <sym:4001844> = EnvArgs() let <sym:7000010> = aether_call[owned] __resume_default#1364(<sym:4001844>#1844) drop __resume_default#1364 in <sym:7000010>#4026531850 drop <sym:6001832>#1832 in let <sym:6001833> = lam(__resume_default) -> let <sym:4001845> = EnvCwd() let <sym:7000009> = aether_call[owned] __resume_default#1365(<sym:4001845>#1845) drop __resume_default#1365 in <sym:7000009>#4026531849 drop <sym:6001833>#1833 in let <sym:6001834> = lam(__resume_default) -> let <sym:4001846> = EnvHomeDir() let <sym:7000008> = aether_call[owned] __resume_default#1366(<sym:4001846>#1846) drop __resume_default#1366 in <sym:7000008>#4026531848 drop <sym:6001834>#1834 in handle /*evv_insert+yield_prompt*/ let <sym:6001835> = lam(__resume_default) -> let <sym:4001847> = aether_call[] __primop_read_stdin#1227() let <sym:7000007> = aether_call[owned] __resume_default#1361(<sym:4001847>#1847) drop __resume_default#1361 in <sym:7000007>#4026531847 drop <sym:6001835>#1835 in handle /*evv_insert+yield_prompt*/ let <sym:6001836> = lam(__resume_default, __arg0) -> let <sym:4001848> = aether_call[borrowed] __primop_read_file#1220(__arg0#1353) drop __arg0#1353 in let <sym:7000006> = aether_call[owned] __resume_default#1354(<sym:4001848>#1848) drop __resume_default#1354 in <sym:7000006>#4026531846 drop <sym:6001836>#1836 in let <sym:6001837> = lam(__resume_default, __arg0) -> let <sym:4001849> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1355) drop __arg0#1355 in let <sym:7000005> = aether_call[owned] __resume_default#1356(<sym:4001849>#1849) drop __resume_default#1356 in <sym:7000005>#4026531845 drop <sym:6001837>#1837 in let <sym:6001838> = lam(__resume_default, __arg0, __arg1) -> let <sym:2000026> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1357, __arg1#1358) drop __arg0#1357 in drop __arg1#1358 in let <sym:4001850> = MakeTuple() let <sym:7000004> = aether_call[owned] __resume_default#1359(<sym:4001850>#1850) drop __resume_default#1359 in <sym:7000004>#4026531844 drop <sym:6001838>#1838 in handle /*evv_insert+yield_prompt*/ let <sym:6001839> = lam(__resume_default, __arg0) -> let <sym:2000024> = aether_call[borrowed] __primop_print#1216(__arg0#1347) drop __arg0#1347 in let <sym:4001851> = MakeTuple() let <sym:7000003> = aether_call[owned] __resume_default#1348(<sym:4001851>#1851) drop __resume_default#1348 in <sym:7000003>#4026531843 let <sym:6001840> = lam(__resume_default, __arg0) -> let <sym:2000025> = aether_call[borrowed] __primop_println#1218(__arg0#1350) drop __arg0#1350 in let <sym:4001852> = MakeTuple() let <sym:7000001> = aether_call[owned] __resume_default#1351(<sym:4001852>#1852) drop __resume_default#1351 in <sym:7000001>#4026531841 drop <sym:6001840>#1840 in let <sym:7000002> = handle /*evv_insert+yield_prompt*/ let xs = aether_call[owned] build_list#1325(5000) let mapped = aether_call[owned, owned] bench_map#1335(xs#1344, 100) let <sym:4001853> = lam(<sym:6001841>) -> <sym:6001841>#1841 let <sym:4001855> = let <sym:4001854> = aether_call[borrowed] first#489(mapped#1343) let <sym:7000000> = Interpolate("enabled: result head = ", <sym:4001854>#1854) drop <sym:4001854>#1854 in <sym:7000000>#4026531840 drop mapped#1343 in aether_call[owned, owned] <sym:6001839>#1839(<sym:4001853>#1853, <sym:4001855>#1855) with Console print(__resume_default, __arg0) -> let <sym:2000024> = aether_call[borrowed] __primop_print#1216(__arg0#1347) let <sym:4001856> = MakeTuple() aether_call[owned] __resume_default#1348(<sym:4001856>#1856) println(__resume_default, __arg0) -> let <sym:2000025> = aether_call[borrowed] __primop_println#1218(__arg0#1350) let <sym:4001857> = MakeTuple() aether_call[owned] __resume_default#1351(<sym:4001857>#1857) drop <sym:6001839>#1839 in <sym:7000002>#4026531842 with FileSystem read_file(__resume_default, __arg0) -> let <sym:4001858> = aether_call[borrowed] __primop_read_file#1220(__arg0#1353) aether_call[owned] __resume_default#1354(<sym:4001858>#1858) read_lines(__resume_default, __arg0) -> let <sym:4001859> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1355) aether_call[owned] __resume_default#1356(<sym:4001859>#1859) write_file(__resume_default, __arg0, __arg1) -> let <sym:2000026> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1357, __arg1#1358) let <sym:4001860> = MakeTuple() aether_call[owned] __resume_default#1359(<sym:4001860>#1860) with Stdin read_stdin(__resume_default) -> let <sym:4001861> = aether_call[] __primop_read_stdin#1227() aether_call[owned] __resume_default#1361(<sym:4001861>#1861) with Env env_var(__resume_default, __arg0) -> let <sym:4001862> = EnvVar(__arg0#1362) aether_call[owned] __resume_default#1363(<sym:4001862>#1862) env_args(__resume_default) -> let <sym:4001863> = EnvArgs() aether_call[owned] __resume_default#1364(<sym:4001863>#1863) env_cwd(__resume_default) -> let <sym:4001864> = EnvCwd() aether_call[owned] __resume_default#1365(<sym:4001864>#1864) env_home_dir(__resume_default) -> let <sym:4001865> = EnvHomeDir() aether_call[owned] __resume_default#1366(<sym:4001865>#1865) with Process
       proc_run(__resume_default, __arg0, __arg1) ->
         let <sym:4001866> =
           ProcRun(__arg0#1367, __arg1#1368)
         aether_call[owned] __resume_default#1369(<sym:4001866>#1866)
 
 ── Total ──
-  Dups: 209  Drops: 463  Reuses: 16  DropSpecs: 45  BorrowedCallGuards: 14  FBIP: fbip(54)  FreeShells: 32  Yields: 11  Handles: 5  HandlerArms: 11
+  Dups: 209  Drops: 443  Reuses: 16  DropSpecs: 45  BorrowedCallGuards: 14  FBIP: fbip(54)  FreeShells: 32  Yields: 11  Handles: 5  HandlerArms: 11
   FreshAllocs: 54
 
 [ 1 of 18] Compiling  Add

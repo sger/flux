@@ -84,31 +84,31 @@ letrec assert_failed : (String) -> <Console> Unit =
 
 letrec assert_eq : forall a. (a, a) -> <Console> Unit =
 λa#59, b#60.
-    let %t2 = (let %t3 = CmpEq(a#59, b#60)
+    let %t2:Box = (let %t3 = CmpEq(a#59, b#60)
     case #4001389[synthetic]#1389 of
       true →
         MakeTuple()
       _ →
-        let %t4 = assert_failed#56("assert_eq")
-        let %t5 = perform Console.println(a#59)
-        let %t6 = perform Console.println(b#60)
+        let %t4:Unit = assert_failed#56("assert_eq")
+        let %t5:Unit = perform Console.println(a#59)
+        let %t6:Unit = perform Console.println(b#60)
         panic#1214("assert_eq failed"))
     ()
 
 letrec assert_neq : forall a. (a, a) -> <Console> Unit =
 λa#66, b#67.
-    let %t7 = (let %t8 = CmpNe(a#66, b#67)
+    let %t7:Box = (let %t8 = CmpNe(a#66, b#67)
     case #4001390[synthetic]#1390 of
       true →
         MakeTuple()
       _ →
-        let %t9 = assert_failed#56("assert_neq")
+        let %t9:Unit = assert_failed#56("assert_neq")
         panic#1214("assert_neq failed"))
     ()
 
 letrec assert_true : (Bool) -> <Console> Unit =
 λx#71:Bool.
-    let %t10 = (case x#71 of
+    let %t10:Box = (case x#71 of
       true →
         MakeTuple()
       _ →
@@ -117,7 +117,7 @@ letrec assert_true : (Bool) -> <Console> Unit =
 
 letrec assert_false : (Bool) -> <Console> Unit =
 λx#74:Bool.
-    let %t11 = (let %t12:Bool = Not(x#74)
+    let %t11:Box = (let %t12:Bool = Not(x#74)
     case #4001391[synthetic]#1391 of
       true →
         MakeTuple()
@@ -127,7 +127,7 @@ letrec assert_false : (Bool) -> <Console> Unit =
 
 letrec assert_gt : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#79:Box, a#77, b#78.
-    let %t13 = (let %t14 = (let %t15 = __dict_m8_466C6F772E4F7264_Ord#79.4
+    let %t13:Box = (let %t14 = (let %t15 = __dict_m8_466C6F772E4F7264_Ord#79.4
     #4001392[synthetic]#1392(a#77, b#78))
     case #4001393[synthetic]#1393 of
       true →
@@ -138,7 +138,7 @@ letrec assert_gt : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_lt : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#84:Box, a#82, b#83.
-    let %t16 = (let %t17 = (let %t18 = __dict_m8_466C6F772E4F7264_Ord#84.2
+    let %t16:Box = (let %t17 = (let %t18 = __dict_m8_466C6F772E4F7264_Ord#84.2
     #4001394[synthetic]#1394(a#82, b#83))
     case #4001395[synthetic]#1395 of
       true →
@@ -149,7 +149,7 @@ letrec assert_lt : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_gte : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#89:Box, a#87, b#88.
-    let %t19 = (let %t20 = (let %t21 = __dict_m8_466C6F772E4F7264_Ord#89.5
+    let %t19:Box = (let %t20 = (let %t21 = __dict_m8_466C6F772E4F7264_Ord#89.5
     #4001396[synthetic]#1396(a#87, b#88))
     case #4001397[synthetic]#1397 of
       true →
@@ -160,7 +160,7 @@ letrec assert_gte : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_lte : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#94:Box, a#92, b#93.
-    let %t22 = (let %t23 = (let %t24 = __dict_m8_466C6F772E4F7264_Ord#94.3
+    let %t22:Box = (let %t23 = (let %t24 = __dict_m8_466C6F772E4F7264_Ord#94.3
     #4001398[synthetic]#1398(a#92, b#93))
     case #4001399[synthetic]#1399 of
       true →
@@ -172,7 +172,7 @@ letrec assert_lte : forall a. (a, a) -> <Console> Unit =
 letrec assert_len : forall a. (a, Int) -> <Console> Unit =
 λcollection#97, expected#98:Int.
     let actual#100:Int = Len(collection#97)
-    let %t25 = (let %t26:Bool = ICmpEq(actual#100, expected#98)
+    let %t25:Box = (let %t26:Bool = ICmpEq(actual#100, expected#98)
     case #4001400[synthetic]#1400 of
       true →
         MakeTuple()
@@ -182,7 +182,7 @@ letrec assert_len : forall a. (a, Int) -> <Console> Unit =
 
 letrec assert_msg : (Bool, String) -> <Console> Unit =
 λcondition#102:Bool, message#103:Box.
-    let %t27 = (case condition#102 of
+    let %t27:Box = (case condition#102 of
       true →
         MakeTuple()
       _ →
@@ -195,13 +195,13 @@ letrec try_catch : forall a, b. (() -> <b> a) -> (String, String) =
 
 letrec debug : forall a. (a) -> <Debug> a =
 λx#108.
-    let %t28 = (let %t29:Box = ToString(x#108)
+    let %t28:Unit = (let %t29:Box = ToString(x#108)
     perform Debug.trace(#4001401[synthetic]#1401))
     x#108
 
 letrec debug_labeled : forall a. (String, a) -> <Debug> a =
 λlabel#111:Box, x#112.
-    let %t30 = (let %t31 = (let %t32 = Add(label#111, " = ")
+    let %t30:Unit = (let %t31 = (let %t32 = Add(label#111, " = ")
     let %t33:Box = ToString(x#112)
     Add(#4001402[synthetic]#1402, #4001403[synthetic]#1403))
     perform Debug.trace(#4001404[synthetic]#1404))
@@ -209,7 +209,7 @@ letrec debug_labeled : forall a. (String, a) -> <Debug> a =
 
 letrec debug_with : forall a. ((a) -> String, a) -> <Debug> a =
 λf#115:Box, x#116.
-    let %t34 = (let %t35 = f#115(x#116)
+    let %t34:Unit = (let %t35 = f#115(x#116)
     perform Debug.trace(#4001405[synthetic]#1405))
     x#116
 
@@ -294,7 +294,7 @@ letrec each : forall a. (Array<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, 
           let %t61 = Index(arr#141, idx#144)
           case #4001431[synthetic]#1431 of
             Some(v#145) →
-              let %t62 = f#142(v#145)
+              let %t62:Unit = f#142(v#145)
               let %t63:Int = IAdd(idx#144, 1)
               each_go#143(#4001432[synthetic]#1432)
             _ →
@@ -824,7 +824,7 @@ letrec each_indexed : forall a. (Array<a>, (Int, a) -> Unit) -> <Console, FileSy
           let %t208 = Index(arr#316, idx#319)
           case #4001577[synthetic]#1577 of
             Some(v#320) →
-              let %t209 = f#317(idx#319, v#320)
+              let %t209:Unit = f#317(idx#319, v#320)
               let %t210:Int = IAdd(idx#319, 1)
               each_indexed_go#318(#4001578[synthetic]#1578)
             _ →
@@ -1036,7 +1036,7 @@ letrec each : forall a. (List<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, E
 λxs#425:Box, f#426:Box.
     case xs#425 of
       ::(h#427, t#428:Box) →
-        let %t248 = f#426(h#427)
+        let %t248:Unit = f#426(h#427)
         Flow.List#?[external].each(t#428, f#426)
       _ →
         MakeTuple()
@@ -1939,7 +1939,7 @@ letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Pro
       ICmpLt(i#916, #4001761[synthetic]#1761))
       case #4001762[synthetic]#1762 of
         true →
-          let %t396 = (let %t397 = Index(arr#913, i#916)
+          let %t396:Unit = (let %t397 = Index(arr#913, i#916)
           case #4001763[synthetic]#1763 of
             Some(v#918) →
               perform Console.print(v#918)
@@ -1949,7 +1949,7 @@ letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Pro
           pa_go#915(#4001764[synthetic]#1764)
         _ →
           MakeTuple())
-    let %t399 = pa_go#915(0)
+    let %t399:Box = pa_go#915(0)
     ()
 
 letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
@@ -1959,7 +1959,7 @@ letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, P
       ICmpLt(i#923, #4001765[synthetic]#1765))
       case #4001766[synthetic]#1766 of
         true →
-          let %t402 = (let %t403 = Index(arr#920, i#923)
+          let %t402:Unit = (let %t403 = Index(arr#920, i#923)
           case #4001767[synthetic]#1767 of
             Some(v#925) →
               perform Console.println(v#925)
@@ -1969,7 +1969,7 @@ letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, P
           pla_go#922(#4001768[synthetic]#1768)
         _ →
           MakeTuple())
-    let %t405 = pla_go#922(0)
+    let %t405:Box = pla_go#922(0)
     ()
 
 letrec read_lines : (String) -> <Console, FileSystem, Stdin, Env, Process> Array<String> =
@@ -2819,7 +2819,7 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
             let %t498 = __primop_read_lines#1222(__arg0#1373)
             __resume_default#1374(#4001865[synthetic]#1865))
           let %t499:Box = (λ__resume_default#1377:Box, __arg0#1375, __arg1#1376.
-            let %t500 = __primop_write_file#1224(__arg0#1375, __arg1#1376)
+            let %t500:Unit = __primop_write_file#1224(__arg0#1375, __arg1#1376)
             let %t501:Box = MakeTuple()
             __resume_default#1377(#4001866[synthetic]#1866))
           handle FileSystem {
@@ -2830,50 +2830,50 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
               let %t503 = __primop_read_lines#1222(__arg0#1373)
               __resume_default#1374(#4001884[synthetic]#1884)
             write_file(__arg0#1375, __arg1#1376; __resume_default#1377:Box) →
-              let %t500 = __primop_write_file#1224(__arg0#1375, __arg1#1376)
+              let %t500:Unit = __primop_write_file#1224(__arg0#1375, __arg1#1376)
               let %t504:Box = MakeTuple()
               __resume_default#1377(#4001885[synthetic]#1885)
           } with
             let %t505:Box = (λ__resume_default#1366:Box, __arg0#1365.
-              let %t506 = __primop_print#1216(__arg0#1365)
+              let %t506:Unit = __primop_print#1216(__arg0#1365)
               let %t507:Box = MakeTuple()
               __resume_default#1366(#4001867[synthetic]#1867))
             let %t508:Box = (λ__resume_default#1369:Box, __arg0#1368.
-              let %t509 = __primop_println#1218(__arg0#1368)
+              let %t509:Unit = __primop_println#1218(__arg0#1368)
               let %t510:Box = MakeTuple()
               __resume_default#1369(#4001868[synthetic]#1868))
             handle Console {
               print(__arg0#1365; __resume_default#1366:Box) →
-                let %t506 = __primop_print#1216(__arg0#1365)
+                let %t506:Unit = __primop_print#1216(__arg0#1365)
                 let %t511:Box = MakeTuple()
                 __resume_default#1366(#4001881[synthetic]#1881)
               println(__arg0#1368; __resume_default#1369:Box) →
-                let %t509 = __primop_println#1218(__arg0#1368)
+                let %t509:Unit = __primop_println#1218(__arg0#1368)
                 let %t512:Box = MakeTuple()
                 __resume_default#1369(#4001882[synthetic]#1882)
             } with
               let tree#1364:Box = Node#?[external](Red#?[external], Leaf#?[external], 5, Leaf#?[external])
               let updated#1363:Box = churn_tree#1346(tree#1364, 500)
-              let %t513 = (let %t514:Box = (λ%t515:Box.
+              let %t513:Unit = (let %t514:Box = (λ%t515:Box.
                 #6001851[synthetic]#1851)
               #6001849[synthetic]#1849(#4001869[synthetic]#1869, "Tree workload"))
-              let %t516 = (let %t517:Box = (λ%t518:Box.
+              let %t516:Unit = (let %t517:Box = (λ%t518:Box.
                 #6001852[synthetic]#1852)
               #6001849[synthetic]#1849(#4001870[synthetic]#1870, "============="))
-              let %t519 = (let %t520:Box = (λ%t521:Box.
+              let %t519:Unit = (let %t520:Box = (λ%t521:Box.
                 #6001853[synthetic]#1853)
               let %t522 = set_black#1325(tree#1364)
               #6001849[synthetic]#1849(#4001871[synthetic]#1871, #4001872[synthetic]#1872))
-              let %t523 = (let %t524:Box = (λ%t525:Box.
+              let %t523:Unit = (let %t524:Box = (λ%t525:Box.
                 #6001854[synthetic]#1854)
               let %t526 = (let %t527 = Node#?[external](Black#?[external], Leaf#?[external], 9, Leaf#?[external])
               rebuild_same#1330(#4001874[synthetic]#1874))
               #6001849[synthetic]#1849(#4001873[synthetic]#1873, #4001875[synthetic]#1875))
-              let %t528 = (let %t529:Box = (λ%t530:Box.
+              let %t528:Unit = (let %t529:Box = (λ%t530:Box.
                 #6001855[synthetic]#1855)
               let %t531 = rewrite_many#1336(tree#1364)
               #6001849[synthetic]#1849(#4001876[synthetic]#1876, #4001877[synthetic]#1877))
-              let %t532 = (let %t533:Box = (λ%t534:Box.
+              let %t532:Unit = (let %t533:Box = (λ%t534:Box.
                 #6001856[synthetic]#1856)
               let %t535 = keep_or_dup_left#1339(tree#1364, false)
               #6001849[synthetic]#1849(#4001878[synthetic]#1878, #4001879[synthetic]#1879))
