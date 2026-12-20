@@ -68,6 +68,42 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-295 — A nested function that shadows another records that function's result type in Core
+
+**Severity:** Low (a wrong type in Core; no wrong output found) · **Area:** AST to Core lowering of nested functions (`nested_function_signature`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, where Core lint's rep check (rule 8) found nested functions recording the wrong parameter types
+
+```flux
+fn helper(x: Int) -> Int { x }
+
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+
+fn main() {
+    print(outer())
+    print(helper(1))
+}
+```
+
+Lowering looks up a nested function's scheme by its bare name in the final
+type environment, which finds whatever was bound last under that name: here
+the top-level `helper(x: Int) -> Int`. So the nested `helper`'s `Lam` records
+`result_ty: Int` for a function that returns a String. Both backends print
+`"hi!"` and `1`.
+
+Its parameter types came from the same lookup and recorded `s` as an Int,
+which the rep check reports. Phase 0 stopped recording a nested function's
+parameter types, since its binders already take no rep from that scheme
+(`bind_annotated_param`). The result type is still recorded, because LIR
+reads a closure's result rep from it, and dropping it would change how every
+nested Int function returns natively.
+
+The fix is proposal 0213's task 2.2: inference keeps each binding's scheme by
+its id, and lowering reads the nested function's own scheme
+(`resolved_binding_schemes_by_span` has it today, keyed by span, and doesn't
+reach lowering).
+
 ### KI-294 — On the VM, a program with nested closures runs a different number of instructions from run to run
 
 **Severity:** Medium (verify's metrics step fails with nothing changed) · **Area:** the VM's run counts (`vm_instructions`, `src/vm/dispatch.rs`); the cause isn't traced · **Verified:** 2026-12-19 (0a44a10b) · **From:** Phase 6 of the benchmark roadmap, where `cargo xtask verify p6-inject --base p6-base --only parity,metrics` failed on two runs of the same tree
