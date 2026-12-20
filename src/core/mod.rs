@@ -38,6 +38,10 @@ pub struct CoreBinder {
     /// Determined by HM type inference during AST→Core lowering.
     /// Defaults to `TaggedRep` (a tagged word) when type is unknown.
     pub rep: FluxRep,
+    /// The binder's type, in its program's [`TypeTable`] (proposal 0213).
+    /// Lowering gives every binder it makes one; a pass's new binders have
+    /// none until Phase 3.
+    pub ty: Option<TypeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,12 +54,18 @@ pub struct CoreVarRef {
 
 impl CoreBinder {
     pub fn new(id: CoreBinderId, name: Identifier) -> Self {
-        Self { id, name, rep: FluxRep::TaggedRep }
+        Self { id, name, rep: FluxRep::TaggedRep, ty: None }
     }
 
     /// Create a binder with a known runtime representation.
     pub fn with_rep(id: CoreBinderId, name: Identifier, rep: FluxRep) -> Self {
-        Self { id, name, rep }
+        Self { id, name, rep, ty: None }
+    }
+
+    /// Create a binder of type `ty`, whose rep is the one its type gives
+    /// (proposal 0213, rule 8).
+    pub fn typed(id: CoreBinderId, name: Identifier, ty: TypeId, types: &TypeTable) -> Self {
+        Self { id, name, rep: rep_of(types.get(ty)), ty: Some(ty) }
     }
 }
 
