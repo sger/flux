@@ -1185,7 +1185,8 @@ impl<'a> AstLowerer<'a> {
                         body: Box::new(body_expr),
                         span: *span,
                     };
-                    let def = CoreDef::new(binder, expr, true, *span);
+                    let mut def = CoreDef::new(binder, expr, true, *span);
+                    def.result_ty = self.full_function_core_type_from_name(*name);
                     out.push(def);
                 }
                 Statement::Module { name, body, .. } => {
