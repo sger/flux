@@ -106,7 +106,7 @@ gives a freed block back, so it can report a later use of it, which is where
 the memory goes.
 
 Both fixtures need their 2,000,000 turns: at that length the bugs they guard
-overflowed the stack.
+overflowed the stack. So they skip their `llvm_heap` way under this KI.
 
 ### KI-298 — Natively, the value `main` returns is never released
 
@@ -128,8 +128,9 @@ and nothing leaks. A `main` that ends with a call returning a two-element
 list leaks both cells.
 
 The fasta parity fixture, `bench_fasta.flx`, ends its `main` with
-`random(…)`, which returns the last seed. So its `llvm_heap` way fails with
-one Float live at exit, allocated in `next_seed`.
+`random(…)`, which returns the last seed. So one Float allocated in
+`next_seed` is live at exit, and the fixture's `llvm_heap` way allows that one
+block under this KI.
 
 ### KI-297 — On the VM, a function with no annotations checks its arguments' types on entry only when compiled without the cache
 
@@ -433,8 +434,8 @@ eight `Move`s in a list, and the knights parity fixture,
 blocks live, all allocated at `moves`' definition: 609 reads of 16 blocks
 each. Knights still peaks at only 1.7 MiB at its full size, because each
 leaked copy is small. `FLUX_HEAP_STATS` shows `allocs=9941 frees=197`
-(2026-12-20, `feat/typed-core`). The fixture's `llvm_heap` way fails under
-this KI.
+(2026-12-20, `feat/typed-core`). The fixture's `llvm_heap` way allows those
+9,744 blocks under this KI.
 
 fasta now builds `alu + alu` once, in `main`, and passes it down.
 
