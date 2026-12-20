@@ -27,6 +27,15 @@ fn free_port_is_outside_the_ephemeral_range() {
     assert_ne!(first, second, "two calls in one process gave the same port");
 }
 
+/// Under `cargo test` a binary's tests share one process, so two of them
+/// must never draw the same port.
+#[test]
+fn free_port_gives_each_call_in_a_process_its_own_port_ki300() {
+    let ports: Vec<u16> = (0..1000).map(|_| free_port()).collect();
+    let distinct: std::collections::HashSet<u16> = ports.iter().copied().collect();
+    assert_eq!(distinct.len(), ports.len(), "1000 calls gave only {} ports", distinct.len());
+}
+
 #[test]
 fn tcp_loopback_echo_round_trips() {
     let port = free_port();
