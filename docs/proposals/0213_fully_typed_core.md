@@ -477,14 +477,27 @@ Gate: every binder in lowering's output has a type, across the corpus.
 - 1.4 Add `CoreBinder.ty`, optional while migrating, and a typed
   constructor.
 - 1.5 Lowering fills `ty` on every path, including plain `bind_name`
-  binders, pattern variables and handler state, and passes the effect
-  operations' signatures instead of `None` (`src/compiler/mod.rs:2074`,
-  `src/cfg/mod.rs:166`).
-- 1.6 Typed tables: constructors and their fields, primitive signatures, and
-  one generated dictionary type per class.
+  binders, pattern variables and handler state. A handler's binders take the
+  types inference gave that arm, which it records, instead of the operation's
+  signature, which is a scheme and is passed as `None` today
+  (`src/compiler/mod.rs:2074`, `src/cfg/mod.rs:166`).
+- 1.6 Typed tables: constructors and their fields, and one generated
+  dictionary type per class.
 - 1.7 `--dump-core` prints types and rows.
 - 1.8 Bump `CACHE_FORMAT` (`src/shared/cache_paths.rs:16`) if the module
   interface changes.
+
+Changed on 2026-12-20, before the work began:
+
+- **2.2's scheme record comes first.** A nested function has no type without
+  its own scheme, so inference's record of each generalised binding's scheme,
+  keyed by `ExprId`, moves into Phase 1 with 1.5, and fixes KI-295. Phase 2
+  keeps the record of type arguments (2.1).
+- **Primitive signatures move to 2.5**, beside rule 6, which is the first
+  code to read them.
+- **1.8 needs no bump.** Core is never serialized, and the module cache is
+  keyed by the compiler's build id (proposal 0204), so `CACHE_FORMAT` changes
+  only if an artifact's header does.
 
 #### Phase 2: explicit polymorphism and the typed lint (L)
 
@@ -497,14 +510,15 @@ corpus and fuzz seeds 1 and 2, with exemptions only for open KIs.
   replacing the span-keyed `binding_schemes_by_span`, and passes both records
   to lowering (`src/cfg/mod.rs:161`, `src/compiler/mod.rs:2069`). A nested
   function then records its own parameter and result types, which Phase 0
-  left out (KI-295).
+  left out (KI-295). Done in Phase 1, except for passing 2.1's record.
 - 2.3 Add `TyLam` and `TyApp`; make `Case.result_ty` required; add type
   arguments to `Con` and `Perform`, the result type to `Handle`, and a typed
   `resume`.
 - 2.4 Lowering emits them, with typed dictionary parameters and arguments
   (`src/core/lower_ast/dict_params.rs`, `src/core/passes/dict_elaborate.rs`).
 - 2.5 The typed lint's value rules (1 to 8) in `src/core/passes/lint.rs`,
-  run from `core_lint_stage` on lowering's output.
+  run from `core_lint_stage` on lowering's output, and the table of primitive
+  signatures that rule 6 reads.
 - 2.6 Exemptions: an `@KI-nnn`-tagged list, and a `cargo xtask tidy` check
   that each cites an open KI.
 
