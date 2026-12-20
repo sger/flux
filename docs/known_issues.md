@@ -68,6 +68,33 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-296 — On the VM, a run with a cached stdlib and one without show different stack traces and reference counts
+
+**Severity:** Low (what a stack trace and the debugger show; no program prints differently) · **Area:** VM entry function and module loading under `--no-cache` · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, running the suite with `FLUX_VERIFY_EACH=1`, which turns the cache off
+
+```flux
+fn f(x: Int) -> Int { 10 / x }
+
+fn main() with IO {
+    print(f(0))
+}
+```
+
+The stack trace of this division by zero ends `at <entry>` on a default run
+and `at <main>` with `--no-cache`. The uncached path builds the entry function
+with `Compiler::bytecode`, which names it `<main>` (`src/compiler/mod.rs`); the
+cached path's entry has no name, and the trace falls back to `<entry>`
+(`src/vm/trace.rs`).
+
+In the debugger, `tests/debug/vm/refs.flx` stopped at line 6 shows `pair.1`,
+the literal `"pair"`, with 2 references cached and 3 uncached. The extra
+reference isn't traced.
+
+Uncached runs also load the stdlib under bare module names (`Add`, not
+`Flow.Add`, as in KI-037), which may be the common cause. The VM debugger's
+snapshot tests record the cached run, so their runner keeps the cache on
+(`NO_VERIFY_EACH`).
+
 ### KI-295 — A nested function that shadows another records that function's result type in Core
 
 **Severity:** Low (a wrong type in Core; no wrong output found) · **Area:** AST to Core lowering of nested functions (`nested_function_signature`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, where Core lint's rep check (rule 8) found nested functions recording the wrong parameter types
