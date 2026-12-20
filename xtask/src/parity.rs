@@ -245,8 +245,13 @@ pub(crate) fn parity(
 /// that allocates a lot runs several times slower on it than the default
 /// allows.
 fn timeout_args(ways: &str) -> Option<[&'static str; 2]> {
-    ways.split(',').any(|way| way == "llvm_heap").then_some(["--timeout", "60"])
+    ways.split(',').any(|way| way == "llvm_heap").then_some(["--timeout", HEAP_TIMEOUT_SECS])
 }
+
+// @KI-299: the KI-235 fixture takes 109 s alone on the debug heap and about
+// twice that among verify's parallel jobs. Five minutes, as nextest's
+// terminate-after, so a program that hangs still fails.
+const HEAP_TIMEOUT_SECS: &str = "300";
 
 /// [`parity`], with `env` set for `parity-check` and the runs it starts, and
 /// `extra` arguments for `parity-check` itself.
