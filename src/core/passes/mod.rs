@@ -166,7 +166,7 @@ pub fn run_core_passes_making_copies(
         && !keep::is_keeping()
         && spec_args::specialise_arguments(program, interner, &mut next_id)
     {
-        core_lint_stage(program, "spec_args", Some(interner))?;
+        core_lint_stage(program, "spec_args", lint::LintFlags::default(), Some(interner))?;
         // Reduces each call of the argument in a copy.
         simplify_round(program, Some(interner))?;
     }
@@ -255,7 +255,7 @@ fn simplify_round(
     normalize_lam_param_type_lengths(program, interner);
 
     // Verify Core invariants after each simplification round.
-    core_lint_stage(program, "simplification", interner)?;
+    core_lint_stage(program, "simplification", lint::LintFlags::default(), interner)?;
     Ok(())
 }
 
@@ -338,7 +338,7 @@ fn normalize(
     }
 
     // Verify Core invariants after normalization.
-    core_lint_stage(program, "normalization", interner)?;
+    core_lint_stage(program, "normalization", lint::LintFlags::default(), interner)?;
 
     limits::check_field_counts(program)?;
 
@@ -577,9 +577,10 @@ fn collect_max_pattern_binder_id(pat: &CorePat, max: &mut u32) {
 pub(crate) fn core_lint_stage(
     program: &CoreProgram,
     stage: &'static str,
+    flags: lint::LintFlags,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
-    if let Err(errors) = lint::lint_core_program(program) {
+    if let Err(errors) = lint::lint_core_program(program, flags) {
         return Err(core_lint_failure(&errors, &format!("`{stage}`"), interner));
     }
     Ok(())
@@ -631,7 +632,8 @@ fn check_pass(
 ) -> Result<(), Diagnostic> {
     verify_aether_contract_stage(def, expr, pass)?;
     if let Some(scope) = scope
-        && let Err(errors) = lint::lint_core_expr(expr, scope)
+        && let Err(errors) =
+            lint::lint_core_expr(expr, scope, &def.binder_types, lint::LintFlags::default())
     {
         let name = interner.and_then(|i| i.try_resolve(def.name)).unwrap_or("?");
         return Err(core_lint_failure(&errors, &format!("`{pass}` in `{name}`"), interner));
