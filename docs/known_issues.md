@@ -68,6 +68,69 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit
+
+**Severity:** Medium (heap parity fails, so `cargo xtask verify` fails, on programs that are right) · **Area:** the debug heap (`runtime/c/rc.c` under `FLUX_DEBUG_HEAP`, which records stacks through `flux_capture_site` in `src/runtime/backtrace_abi.rs`); a limitation of its design · **Verified:** 2026-12-20 (`main` at de991e52 through verify's heap parity, and `feat/typed-core`) · **From:** heap parity in `cargo xtask verify`, which timed out on both fixtures on `main`
+
+```flux
+type Gen = Empty | Thunk(Int, () -> Gen)
+
+fn gen(i: Int) -> Gen {
+    if i == 0 { Empty } else { Thunk(i, \() -> gen(i - 1)) }
+}
+
+fn pull(a: Int, g: Gen) -> Int {
+    match g {
+        Empty -> a,
+        Thunk(v, f) -> pull(v + a, f()),
+    }
+}
+
+fn main() with IO {
+    print(pull(0, gen(2000000)))
+}
+```
+
+This is `tail_call_passes_a_closure_calls_result_ki234.flx`. Built with
+`--native`, it prints 2000001000000 in 0.22 s. Built with `--native
+--leak-check`, it prints the same and reports no leak, but takes 73.4 s and
+peaks at 1.04 GB. Parity stops it at 60 s, so its `llvm_heap` way fails.
+`tail_call_to_another_function_ki235.flx` takes 0.26 s and 109.1 s.
+
+The time grows with the stream's length: 1.15 s for 25,000 elements, 2.09 s
+for 50,000 and 3.97 s for 100,000, about 38 µs an element with the debug
+heap against 0.1 µs without. Each element allocates a `Thunk` and a closure.
+The debug heap gives every block a prefix and records a 16-frame stack with
+`backtrace::trace` when it is allocated and again when it is freed. It never
+gives a freed block back, so it can report a later use of it, which is where
+the memory goes.
+
+Both fixtures need their 2,000,000 turns: at that length the bugs they guard
+overflowed the stack.
+
+### KI-298 — Natively, the value `main` returns is never released
+
+**Severity:** Low (one value leaks at exit; the answers are right) · **Area:** native code for `main`'s result; the cause isn't traced · **Verified:** 2026-12-20 (`main` at de991e52 through `bench_fasta.flx`, and `feat/typed-core`) · **From:** heap parity in `cargo xtask verify`, which found the fasta fixture failing on `main`
+
+```flux
+fn half(x: Float) -> Float { x / 2.0 }
+
+fn main() with IO {
+    print(1)
+    half(3.0)
+}
+```
+
+Both backends print 1. Built with `--native --leak-check`, the program
+reports one block live at exit, a Float allocated at `main` (line 5,
+`half(3.0)`). Printed instead, as `print(half(3.0))`, the value is released
+and nothing leaks. A `main` that ends with a call returning a two-element
+list leaks both cells.
+
+The fasta parity fixture, `bench_fasta.flx`, ends its `main` with
+`random(…)`, which returns the last seed. So its `llvm_heap` way fails with
+one Float live at exit, allocated in `next_seed`.
+
 ### KI-297 — On the VM, a function with no annotations checks its arguments' types on entry only when compiled without the cache
 
 **Severity:** Low (only a program that already fails at run time fails differently) · **Area:** VM function contracts (`compile_function_statement`, `src/compiler/statement.rs`) under the module cache; the cause isn't traced · **Verified:** 2026-12-20 (`main` at de991e52, and `feat/typed-core`) · **From:** proposal 0213's Phase 0, where `cargo xtask verify` found the KI-090 fixture failing differently on `vm` and `vm_cached`
@@ -364,9 +427,14 @@ each read of `twice` runs the concatenation again, and nothing releases the
 result. With `base` 287 characters long, a million reads peak at 629 MiB
 natively; the VM stays at 18 MiB.
 
-A top-level list of constructors, such as knights' `moves`, doesn't grow:
-knights peaks at 1.7 MiB at its full size. Whether such a list is built once
-or is static data hasn't been checked.
+A top-level list of constructors leaks the same way. Knights' `moves` is
+eight `Move`s in a list, and the knights parity fixture,
+`bench_knights.flx`, built with `--native --leak-check`, ends with 9,744
+blocks live, all allocated at `moves`' definition: 609 reads of 16 blocks
+each. Knights still peaks at only 1.7 MiB at its full size, because each
+leaked copy is small. `FLUX_HEAP_STATS` shows `allocs=9941 frees=197`
+(2026-12-20, `feat/typed-core`). The fixture's `llvm_heap` way fails under
+this KI.
 
 fasta now builds `alu + alu` once, in `main`, and passes it down.
 
