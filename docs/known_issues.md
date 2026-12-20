@@ -68,6 +68,25 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-300 — `free_port()` picks a new offset at every call, so two tests in one process can get the same port
+
+**Severity:** Low (a network test fails now and then, and passes rerun) · **Area:** tests, `free_port()` in `tests/support/scratch.rs` · **Verified:** 2026-12-20 (`feat/typed-core`), by reading the code; the collision itself wasn't reproduced · **From:** `cargo xtask verify typed-core-p0b`, where `replay_cli_tests::async_replay_opens_no_sockets` failed
+
+The test records `async_tcp.flx`, which listens on a port from
+`free_port()`. In that run the recording stopped at once:
+`listen failed: Address already in use (os error 48)`. Rerun alone, the test
+passed.
+
+KI-141's fix meant each process to start at its own offset in 20000–29999
+and count up from it, so that calls in one process never repeat a port. But
+`free_port()` computes the offset inside the call, from the process id and
+the clock's nanoseconds, so every call starts somewhere new and the counter
+only adds to a random number. `verify` runs the suite with `cargo test`,
+where a binary's tests run as threads of one process. Two tests that call
+`free_port()` can then draw the same port, and the second to bind it fails.
+Under nextest each test is its own process, and the network tests run one at
+a time in the `network` group, so the CI runs rarely meet it.
+
 ### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit
 
 **Severity:** Medium (heap parity fails, so `cargo xtask verify` fails, on programs that are right) · **Area:** the debug heap (`runtime/c/rc.c` under `FLUX_DEBUG_HEAP`, which records stacks through `flux_capture_site` in `src/runtime/backtrace_abi.rs`); a limitation of its design · **Verified:** 2026-12-20 (`main` at de991e52 through verify's heap parity, and `feat/typed-core`) · **From:** heap parity in `cargo xtask verify`, which timed out on both fixtures on `main`
