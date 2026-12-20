@@ -2728,7 +2728,7 @@ letrec rev_append : forall a. (List<a>, List<a>) -> List<a> =
 letrec normalize : forall a. (Queue<a>) -> Queue<a> =
 λq#1331:Box.
     case q#1331 of
-      Queue([], back#1332) →
+      Queue([], back#1332:Box) →
         let %t476 = (let %t477:Unit = []
         rev_append#1325(back#1332, #4001842[synthetic]#1842))
         let %t478:Unit = []
@@ -2739,7 +2739,7 @@ letrec normalize : forall a. (Queue<a>) -> Queue<a> =
 letrec push : forall a. (Queue<a>, a) -> Queue<a> =
 λq#1334:Box, value#1335.
     case q#1334 of
-      Queue(front#1336, back#1337) →
+      Queue(front#1336:Box, back#1337:Box) →
         let %t479:Box = ::(value#1335, back#1337)
         Queue#?[external](front#1336, #4001845[synthetic]#1845)
 
@@ -2747,7 +2747,7 @@ letrec pop : (Queue<Int>) -> Pop<Int> =
 λq#1339:Box.
     let %t480 = normalize#1330(q#1339)
     case #4001846[synthetic]#1846 of
-      Queue(::(h#1340, t#1341), back#1342) →
+      Queue(::(h#1340:Int, t#1341:Box), back#1342:Box) →
         let %t481 = Queue#?[external](t#1341, back#1342)
         Popped#?[external](h#1340, #4001847[synthetic]#1847)
       _ →
@@ -2778,7 +2778,7 @@ letrec rotate_sum : (Queue<Int>, Int, Int) -> Int =
       _ →
         let %t489 = pop#1338(q#1349)
         case #4001855[synthetic]#1855 of
-          Popped(value#1352, rest#1353) →
+          Popped(value#1352:Int, rest#1353:Box) →
             let %t490 = (let %t491:Int = IAdd(value#1352, 1)
             push#1333(rest#1353, #4001856[synthetic]#1856))
             let %t492:Int = ISub(rounds#1350, 1)
@@ -2791,7 +2791,7 @@ letrec drain_sum : (Queue<Int>, Int) -> Int =
 λq#1355:Box, total#1356:Int.
     let %t494 = pop#1338(q#1355)
     case #4001860[synthetic]#1860 of
-      Popped(value#1357, rest#1358) →
+      Popped(value#1357:Int, rest#1358:Box) →
         let %t495:Int = IAdd(total#1356, value#1357)
         drain_sum#1354(rest#1358, #4001861[synthetic]#1861)
       _ →

@@ -352,12 +352,6 @@ pub(super) struct AstLowerer<'a> {
     /// desugaring dot access on multi-variant ADTs.
     pub(super) adt_variants:
         std::collections::HashMap<crate::syntax::Identifier, Vec<crate::syntax::Identifier>>,
-    /// Variant name → the data type declaring it and its declared field types,
-    /// or `None` when two declarations share the name.
-    pub(super) ctor_field_types: std::collections::HashMap<
-        crate::syntax::Identifier,
-        Option<(crate::syntax::Identifier, Vec<crate::syntax::type_expr::TypeExpr>)>,
-    >,
     /// The type of each constructor the program declares (proposal 0213).
     pub(super) ctors: super::CtorTable,
     /// 0187 B1: for each generalized function whose call sites all agree on one
@@ -415,7 +409,6 @@ impl<'a> AstLowerer<'a> {
             member_schemes: None,
             ctor_field_names: std::collections::HashMap::new(),
             adt_variants: std::collections::HashMap::new(),
-            ctor_field_types: std::collections::HashMap::new(),
             ctors: super::CtorTable::default(),
             specializations: HashMap::new(),
             active_subst: None,
@@ -594,15 +587,10 @@ impl<'a> AstLowerer<'a> {
     /// declarations, and `ctors` with each constructor's type (proposal
     /// 0213). Walks both top-level and module-nested statements.
     pub(super) fn collect_ctor_field_names(&mut self, program: &Program) {
-        type FieldTypes = std::collections::HashMap<
-            Identifier,
-            Option<(Identifier, Vec<crate::syntax::type_expr::TypeExpr>)>,
-        >;
         fn walk(
             stmts: &[Statement],
             field_names: &mut std::collections::HashMap<Identifier, Vec<Identifier>>,
             adt_variants: &mut std::collections::HashMap<Identifier, Vec<Identifier>>,
-            field_types: &mut FieldTypes,
             ctors: &mut super::CtorTable,
             interner: Option<&crate::syntax::interner::Interner>,
         ) {
@@ -617,21 +605,10 @@ impl<'a> AstLowerer<'a> {
                             if let Some(names) = variant.field_names.as_ref() {
                                 field_names.insert(variant.name, names.clone());
                             }
-                            field_types
-                                .entry(variant.name)
-                                .and_modify(|seen| *seen = None)
-                                .or_insert_with(|| Some((*name, variant.fields.clone())));
                         }
                     }
                     Statement::Module { body, .. } => {
-                        walk(
-                            &body.statements,
-                            field_names,
-                            adt_variants,
-                            field_types,
-                            ctors,
-                            interner,
-                        );
+                        walk(&body.statements, field_names, adt_variants, ctors, interner);
                     }
                     _ => {}
                 }
@@ -641,7 +618,6 @@ impl<'a> AstLowerer<'a> {
             &program.statements,
             &mut self.ctor_field_names,
             &mut self.adt_variants,
-            &mut self.ctor_field_types,
             &mut self.ctors,
             self.interner,
         );
@@ -697,7 +673,7 @@ impl<'a> AstLowerer<'a> {
         name: crate::syntax::Identifier,
         expr_id: ExprId,
     ) -> CoreBinder {
-        let ty = self.hm_type(expr_id).as_ref().and_then(super::CoreType::try_from_infer);
+        let ty = self.expr_core_type(expr_id);
         let binder = self.bind_name_of_type(name, ty.clone());
         if let Some(ty) = ty {
             self.binder_types.insert(binder.id, ty);
@@ -714,6 +690,12 @@ impl<'a> AstLowerer<'a> {
     /// type is only reached by applying the substitution.
     pub(super) fn hm_type(&self, id: ExprId) -> Option<InferType> {
         self.hm_expr_types.get(&id).map(|ty| self.under_active_subst(ty).into_owned())
+    }
+
+    /// The Core type of the expression `id`, under any specialisation in
+    /// force.
+    pub(super) fn expr_core_type(&self, id: ExprId) -> Option<super::CoreType> {
+        self.hm_type(id).as_ref().and_then(super::CoreType::try_from_infer)
     }
 
     /// `ty` under the specialisation in force, if any. Binders' reps and the
@@ -1135,7 +1117,8 @@ impl<'a> AstLowerer<'a> {
             // Destructuring let → synthetic tmp var + Case alt for the pattern.
             Statement::LetDestructure { pattern, value, span, .. } => {
                 let rhs = self.lower_expr(value);
-                let core_pat = self.lower_pattern(pattern);
+                let value_ty = self.expr_core_type(value.expr_id());
+                let core_pat = self.lower_pattern_typed(pattern, value_ty.as_ref());
                 // Wrap: let $destructure = value in case $destructure of { pat -> () }
                 // At the top level we emit this as one def per bound variable by
                 // expanding the pattern into field accesses where possible.
@@ -1525,7 +1508,8 @@ impl<'a> AstLowerer<'a> {
             Statement::LetDestructure { pattern, value, span: s, .. } => {
                 // Bind the scrutinee to a tmp var and use Case to extract fields.
                 let rhs = self.lower_expr(value);
-                let core_pat = self.lower_pattern(pattern);
+                let value_ty = self.expr_core_type(value.expr_id());
+                let core_pat = self.lower_pattern_typed(pattern, value_ty.as_ref());
                 // Build: Let($tmp, rhs, Case($tmp, [core_pat → tail]))
                 // We use a special sentinel name for the tmp var.
                 let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 1_000_000);

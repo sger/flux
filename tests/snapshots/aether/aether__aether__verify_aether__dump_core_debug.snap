@@ -2738,7 +2738,7 @@ letrec option_map : forall a, b, c. (Option<a>, (a) -> <c> b) -> Option<b> =
 letrec set_black : (Tree) -> Tree =
 λt#1335:Box.
     case t#1335 of
-      Node(_, left#1336, key#1337:Int, right#1338) →
+      Node(_, left#1336:Box, key#1337:Int, right#1338:Box) →
         Node#?[external](Black#?[external], left#1336, key#1337, right#1338)
       _ →
         t#1335

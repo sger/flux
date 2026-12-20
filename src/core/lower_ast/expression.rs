@@ -171,7 +171,7 @@ impl<'a> super::AstLowerer<'a> {
 
             Expression::Match { scrutinee, arms, span, id } => {
                 // Look up the scrutinee's HM-inferred type for typed pattern binders.
-                let scrutinee_ty = self.hm_type(scrutinee.expr_id());
+                let scrutinee_ty = self.expr_core_type(scrutinee.expr_id());
                 let scrut = self.lower_expr(scrutinee);
                 let alts: Vec<CoreAlt> = arms
                     .iter()
