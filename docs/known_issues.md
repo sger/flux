@@ -1872,6 +1872,12 @@ fn p(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> 
 fn main() with IO { print(p(4)) }
 ```
 
+2026-12-20 (`feat/typed-core`): `FLUX_VERIFY_EACH=1` turns the cache off, so
+it reaches this bug too. `a_value_with_255_fields_runs`
+(`tests/debug/native_debug_heap_tests/effects.rs`) returns a lambda over 255
+captures from an unannotated `make`, and its VM run stops with E1004 under the
+variable. That run keeps the cache on (`NO_VERIFY_EACH`) until this is fixed.
+
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
 **Severity:** High (formatting changes what a program prints, with no warning) · **Area:** Formatter (`src/syntax/formatter.rs`), LSP formatting · **Verified:** 2026-11-11 (f3e8e651) · **From:** 0201 (formatting `examples/guide/newline_calls.flx`)

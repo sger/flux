@@ -9,15 +9,19 @@ fn flux_bin() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_flux"))
 }
 
-fn run(args: &[&str], cwd: &Path, scratch: &Scratch) -> std::process::Output {
-    Command::new(flux_bin())
+fn command(args: &[&str], cwd: &Path, scratch: &Scratch) -> Command {
+    let mut command = Command::new(flux_bin());
+    command
         .current_dir(cwd)
         .args(args)
         .args(scratch.cache_args())
         .env("FLUX_HOME", scratch.join("flux-home"))
-        .env("NO_COLOR", "1")
-        .output()
-        .expect("run flux")
+        .env("NO_COLOR", "1");
+    command
+}
+
+fn run(args: &[&str], cwd: &Path, scratch: &Scratch) -> std::process::Output {
+    command(args, cwd, scratch).output().expect("run flux")
 }
 
 fn text(output: &std::process::Output) -> String {
@@ -41,7 +45,11 @@ fn metadata_is_versioned_json() {
     let scratch = Scratch::new("pkg-phase3-metadata");
     let project = scratch.join("app");
     package(&project, "app", "fn main() with IO { print(\"ok\") }\n");
-    let build = run(&["run"], &project, &scratch);
+    // The store holds what the build cached.
+    let build = command(&["run"], &project, &scratch)
+        .envs([scratch::NO_VERIFY_EACH])
+        .output()
+        .expect("run flux");
     assert!(build.status.success(), "{}", text(&build));
     assert!(scratch.join("flux-home/store").join("flux-fxmc-26").is_dir());
     let output = run(&["metadata", "--format", "json"], &project, &scratch);

@@ -249,6 +249,7 @@ fn a_debug_build_does_not_reuse_modules_cached_without_debug() {
             .args(extra)
             .args(scratch.cache_args())
             .env("FLUX_HOME", &home)
+            .envs([scratch::NO_VERIFY_EACH])
             .output()
             .expect("run flux");
         assert!(
@@ -292,6 +293,7 @@ fn a_different_compiler_build_does_not_reuse_cached_modules() {
             .args(scratch.cache_args())
             .env("FLUX_BUILD_ID", build_id)
             .env("FLUX_HOME", &home)
+            .envs([scratch::NO_VERIFY_EACH])
             .output()
             .expect("run flux");
         assert!(
