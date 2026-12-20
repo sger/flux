@@ -68,24 +68,30 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-300 — `free_port()` picks a new offset at every call, so two tests in one process can get the same port
+### KI-301 — `async_replay_opens_no_sockets` fails now and then: the recording can't listen on its port
 
-**Severity:** Low (a network test fails now and then, and passes rerun) · **Area:** tests, `free_port()` in `tests/support/scratch.rs` · **Verified:** 2026-12-20 (`feat/typed-core`), by reading the code; the collision itself wasn't reproduced · **From:** `cargo xtask verify typed-core-p0b`, where `replay_cli_tests::async_replay_opens_no_sockets` failed
+**Severity:** Low (one test fails now and then, and passes rerun) · **Area:** tests, `assert_tcp_replays_without_sockets` in `tests/replay/replay_cli_tests.rs`; the cause isn't found · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** `cargo xtask verify typed-core-p0b`
 
-The test records `async_tcp.flx`, which listens on a port from
-`free_port()`. In that run the recording stopped at once:
-`listen failed: Address already in use (os error 48)`. Rerun alone, the test
-passed.
+`replay_cli_tests::async_replay_opens_no_sockets` records `async_tcp.flx`,
+which listens on a port from `free_port()`. Now and then the recording stops
+at once with `listen failed: Address already in use (os error 48)`, so the
+assertion on its exit code fails. It failed in `verify typed-core-p0b`'s
+suite, under `cargo test`, and once in 20 runs of
+`cargo test --all-features --test replay` after KI-300's fix. Both failures
+were this test on the VM; its native twin and
+`each_async_fixture_replays_on_the_vm`, which records the same program, did
+not fail. The second failure's output wasn't kept.
 
-KI-141's fix meant each process to start at its own offset in 20000–29999
-and count up from it, so that calls in one process never repeat a port. But
-`free_port()` computes the offset inside the call, from the process id and
-the clock's nanoseconds, so every call starts somewhere new and the counter
-only adds to a random number. `verify` runs the suite with `cargo test`,
-where a binary's tests run as threads of one process. Two tests that call
-`free_port()` can then draw the same port, and the second to bind it fails.
-Under nextest each test is its own process, and the network tests run one at
-a time in the `network` group, so the CI runs rarely meet it.
+What has been ruled out:
+- two calls in one process getting the same port: KI-300, fixed before the
+  second failure;
+- an outgoing connection taking the port: macOS's ephemeral range here is
+  49152–65535, and test ports are 20000–29999;
+- a closing connection still holding the port: `mio` binds with
+  `SO_REUSEADDR` on Unix.
+
+Another process listening in 20000–29999 at that moment, such as a second
+test run on the same machine, would explain it, as KI-141 allowed.
 
 ### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit
 
@@ -5025,6 +5031,30 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-300 — `free_port()` picks a new offset at every call, so two tests in one process can get the same port — FIXED 2026-12-20
+
+**Severity:** Low (a network test could fail now and then) · **Area:** tests, `free_port()` in `tests/support/scratch.rs` · **Verified fixed:** 2026-12-20 (`feat/typed-core`), by `free_port_gives_each_call_in_a_process_its_own_port_ki300` · **From:** looking into KI-301 after `cargo xtask verify typed-core-p0b`
+
+KI-141's fix meant each process to start at its own offset in 20000–29999
+and count up from it, so that calls in one process never repeat a port. But
+`free_port()` computed the offset inside the call, from the process id and
+the clock's nanoseconds, so every call started somewhere new and the counter
+only added to a random number. `verify` runs the suite with `cargo test`,
+where a binary's tests run as threads of one process. Two tests that called
+`free_port()` could then draw the same port, and the second to bind it
+failed.
+Under nextest each test is its own process, and the network tests run one at
+a time in the `network` group, so the CI runs rarely met it. A thousand
+calls in one process gave 954 different ports.
+
+This was the first suspect for KI-301, but that failure came back after the
+fix.
+
+**Fixed** in `tests/support/scratch.rs`: the offset is drawn once per process
+and kept in a `OnceLock`, so the counter's steps give each call its own port.
+Test: `free_port_gives_each_call_in_a_process_its_own_port_ki300` in
+`tests/vm_runtime/vm_tcp_echo.rs`, where 1,000 calls give 1,000 ports.
 
 ### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call — FIXED 2026-12-11
 
