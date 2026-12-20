@@ -68,6 +68,40 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-297 — On the VM, a function with no annotations checks its arguments' types on entry only when compiled without the cache
+
+**Severity:** Low (only a program that already fails at run time fails differently) · **Area:** VM function contracts (`compile_function_statement`, `src/compiler/statement.rs`) under the module cache; the cause isn't traced · **Verified:** 2026-12-20 (`main` at de991e52, and `feat/typed-core`) · **From:** proposal 0213's Phase 0, where `cargo xtask verify` found the KI-090 fixture failing differently on `vm` and `vm_cached`
+
+```flux
+fn twice(f, x) {
+    f(f(x)) + 0
+}
+
+fn dbl<a: Num>(x: a) -> a {
+    x + x
+}
+
+fn main() with IO {
+    print(twice(dbl, 2))
+}
+```
+
+This is KI-090's program with `twice` left unannotated. With `--no-cache` the
+VM stops at the call to `twice` with `error[E1004]`, expected `(Int) -> Int`;
+with the cache, first run included, it stops inside `twice` with `error[E1000]`,
+wrong number of arguments, want=2, got=1. Both are KI-090; only where it is
+caught differs.
+
+A function with no annotations takes its runtime contract from the types its
+CFG function records (`runtime_contract_from_ir_function`). The uncached build
+gets one for `twice`; the cached build, which compiles module by module, checks
+nothing on entry. A function whose types are a variable gets no contract either
+way, which is why the two agreed on the generic `twice` until Phase 0 recorded
+a specialised function's types as its instantiation's.
+
+`ki_090_constrained_fn_as_value.flx` skips its uncached VM ways (`vm`,
+`vm_opt`, `vm_verify`) under this KI.
+
 ### KI-296 — On the VM, a run with a cached stdlib and one without show different stack traces and reference counts
 
 **Severity:** Low (what a stack trace and the debugger show; no program prints differently) · **Area:** VM entry function and module loading under `--no-cache` · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, running the suite with `FLUX_VERIFY_EACH=1`, which turns the cache off
@@ -4745,11 +4779,12 @@ types. Fixing that is the next step, not more work on evidence.
 
 **Since 2026-12-20** (proposal 0213, Phase 0): `twice` has one instantiation,
 so it is lowered at `a = Int`, and its parameter types are now recorded as
-that instantiation's. The VM checks a typed function's arguments on entry, so
-it now rejects the closure at the call to `twice`, `error[E1004]` with
-`expected type: (Int) -> Int`, rather than at `f(f(x))` with `E1000`. The bug
-is the same; the fixture `ki_090_constrained_fn_as_value.flx` pins the new
-error.
+that instantiation's. An uncached VM build checks those types on entry, so it
+rejects the closure at the call to `twice`, `error[E1004]` with
+`expected type: (Int) -> Int`. A cached VM build and the native backend still
+stop at `f(f(x))` with `E1000` (KI-297). The bug is the same. The fixture
+`ki_090_constrained_fn_as_value.flx` pins `E1000` and skips the uncached VM
+ways; its runtime snapshot, an uncached VM run, shows `E1004`.
 
 ### KI-086 — A class declared inside a `module` loses its default method bodies
 
