@@ -1734,7 +1734,7 @@ fn verify_each_names_the_core_pass_after_which_lint_fails() {
     assert!(check_pass(&def, &broken, "inline_lets", None, Some(&interner)).is_ok());
 
     let empty = CoreProgram { defs: Vec::new(), top_level_items: Vec::new() };
-    assert!(lint_scope(&empty).is_none());
+    crate::shared::verify_each::with_disabled(|| assert!(lint_scope(&empty).is_none()));
     crate::shared::verify_each::with_enabled(|| assert!(lint_scope(&empty).is_some()));
 }
 

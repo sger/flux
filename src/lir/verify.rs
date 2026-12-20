@@ -1778,8 +1778,10 @@ mod tests {
     fn verify_each_names_the_lir_stage_that_broke_the_program() {
         let mut broken = valid();
         broken.functions[0].blocks[2].terminator = LirTerminator::Jump(BlockId(40));
-        check_stage(&broken, "promote_tail_calls");
-        assert!(take_stage_failure().is_none(), "nothing is checked without the flag");
+        crate::shared::verify_each::with_disabled(|| {
+            check_stage(&broken, "promote_tail_calls");
+            assert!(take_stage_failure().is_none(), "nothing is checked without the flag");
+        });
         crate::shared::verify_each::with_enabled(|| {
             check_stage(&valid(), "lowering");
             check_stage(&broken, "promote_tail_calls");
