@@ -480,27 +480,6 @@ the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
 not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
 fixed.
 
-### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it
-
-**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`); the cause isn't traced · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c · **From:** a full parity run for proposal 0212 S1
-
-`tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
-alive while it builds and frees trees of about 0.5 MB many times. Built with
-`--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
-an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
-takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
-the change came before them.
-
-Parity gives a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
-so `llvm_heap` passes or times out on this fixture from one run to the next.
-It passed in a run on 2026-12-11 and timed out twice on 2026-12-12. The
-fixture skips `llvm_heap` until this is fixed.
-
-The debug heap records each block it hands out, so it is expected to be
-slower, but not by more than a thousand times. A cost that grows with the
-number of live blocks at each allocation or free would fit, since the large
-tree keeps many blocks live. That isn't checked.
-
 ### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
 
 **Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (8fbe2ad2), and as far back as 08643f5d · **From:** writing the `rbtree_poly` benchmark
@@ -5000,6 +4979,33 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it — FIXED 2026-12-20
+
+**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`) · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c; **verified fixed** 2026-12-20 (`feat/typed-core`), 19.7 s and passing on `llvm_heap` · **From:** a full parity run for proposal 0212 S1
+
+`tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
+alive while it builds and frees trees of about 0.5 MB many times. Built with
+`--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
+an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
+takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
+the change came before them.
+
+Parity gave a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
+so `llvm_heap` passed or timed out on this fixture from one run to the next.
+It passed in a run on 2026-12-11 and timed out twice on 2026-12-12, so the
+fixture skipped `llvm_heap`.
+
+The debug heap records each block it hands out, so it was expected to be
+slower, but not by more than a thousand times. A cost that grows with the
+number of live blocks at each allocation or free would have fitted, since the
+large tree keeps many blocks live.
+
+**Fixed** with KI-299, which found the cost: the debug heap records a
+16-frame stack at every allocation and every free, a fixed cost per block
+rather than one that grows with the live blocks. Heap parity now gives each
+way 300 s (`xtask/src/parity.rs`), and the fixture no longer skips
+`llvm_heap`: it takes 19.7 s there and passes. The debug heap's cost stays.
+
 ### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit — FIXED 2026-12-20
 
 **Severity:** Medium (heap parity failed, so `cargo xtask verify` failed, on programs that are right) · **Area:** the debug heap (`runtime/c/rc.c` under `FLUX_DEBUG_HEAP`, which records stacks through `flux_capture_site` in `src/runtime/backtrace_abi.rs`); a limitation of its design · **Verified fixed:** 2026-12-20 (`feat/typed-core`), by heap parity on both fixtures with the new limit · **From:** heap parity in `cargo xtask verify`, which timed out on both fixtures on `main`
@@ -5051,6 +5057,11 @@ ways gives each way 300 s, about twice the slowest fixture's time alone, as
 nextest's `terminate-after` does, so a program that hangs still fails. The
 two tail-call fixtures no longer skip `llvm_heap`, and both pass on it. The
 debug heap's cost per block is by design and stays.
+
+KI-287 was this cost too, filed on 2026-12-12 for
+`collection_alloc_chunk_refill.flx` (20 s on the debug heap, 0.014 s
+without), before its cause was known. It is resolved with this entry, and its
+fixture no longer skips `llvm_heap` either.
 
 ### KI-300 — `free_port()` picks a new offset at every call, so two tests in one process can get the same port — FIXED 2026-12-20
 
