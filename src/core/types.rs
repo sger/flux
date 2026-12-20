@@ -9,10 +9,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::FluxRep;
 use crate::{
-    syntax::Identifier,
+    syntax::{Identifier, data_variant::DataVariant, interner::Interner},
     types::{
-        TypeVarId, infer_effect_row::InferEffectRow, infer_type::InferType, kind::Kind,
+        TypeVarId,
+        class_env::{ClassDef, ClassEnv, method_infer_type},
+        class_id::ClassId,
+        infer_effect_row::InferEffectRow,
+        infer_type::InferType,
+        kind::Kind,
         type_constructor::TypeConstructor,
+        type_env::TypeEnv,
     },
 };
 
@@ -43,6 +49,9 @@ pub enum CoreType {
     /// Quantified variables with their kinds. It appears only where a scheme
     /// is quantified, such as a definition's type.
     Forall(Vec<(TypeVarId, Kind)>, Box<CoreType>),
+    /// The dictionary of a class at the given arguments, whose fields
+    /// [`DictTable`] gives.
+    Dict(ClassId, Vec<CoreType>),
 }
 
 /// The effects a function may perform: a set of labels, and a tail variable
@@ -85,6 +94,17 @@ impl CoreType {
     /// that hasn't reduced, which must never reach Core.
     ///
     pub fn try_from_infer(ty: &InferType) -> Option<Self> {
+        Self::convert(ty, true)
+    }
+
+    /// The Core type of an inferred type whose variables an enclosing
+    /// quantifier binds, such as a constructor's field or a class method's
+    /// signature. Unlike [`Self::try_from_infer`] it adds no `Forall`.
+    pub fn try_from_infer_bound(ty: &InferType) -> Option<Self> {
+        Self::convert(ty, false)
+    }
+
+    fn convert(ty: &InferType, quantify: bool) -> Option<Self> {
         Some(match ty {
             // An unreduced associated type must never reach Core: by this
             // point it has either reduced or been reported. Refusing it keeps
@@ -106,29 +126,17 @@ impl CoreType {
                 TypeConstructor::Adt(sym) => CoreType::Adt(*sym, Vec::new()),
             },
             InferType::App(tc, args) => {
-                let mut args = Self::all_from_infer(args)?;
-                match (tc, args.len()) {
-                    (TypeConstructor::List, 1) => CoreType::List(Box::new(args.remove(0))),
-                    (TypeConstructor::Array, 1) => CoreType::Array(Box::new(args.remove(0))),
-                    (TypeConstructor::Option, 1) => CoreType::Option(Box::new(args.remove(0))),
-                    (TypeConstructor::Either, 2) => {
-                        let right = args.remove(1);
-                        CoreType::Either(Box::new(args.remove(0)), Box::new(right))
-                    }
-                    (TypeConstructor::Map, 2) => {
-                        let value = args.remove(1);
-                        CoreType::Map(Box::new(args.remove(0)), Box::new(value))
-                    }
-                    (TypeConstructor::Adt(sym), _) => CoreType::Adt(*sym, args),
-                    _ => CoreType::App(Box::new(CoreType::Con(tc.clone())), args),
-                }
+                CoreType::apply(CoreType::Con(tc.clone()), Self::all_from_infer(args, quantify)?)
             }
             InferType::Fun(params, ret, effects) => {
                 let function = CoreType::Function(
-                    Self::all_from_infer(params)?,
+                    Self::all_from_infer(params, quantify)?,
                     CoreEffectRow::from_infer(effects),
-                    Box::new(Self::try_from_infer(ret)?),
+                    Box::new(Self::convert(ret, quantify)?),
                 );
+                if !quantify {
+                    return Some(function);
+                }
                 // A function type's free type variables are quantified here
                 // until lowering has each binding's scheme (proposal 0213,
                 // task 1.5). Its row's tail is not: a function polymorphic in
@@ -139,15 +147,115 @@ impl CoreType {
                     kinds.into_iter().filter(|(_, kind)| *kind != Kind::Effect).collect();
                 if vars.is_empty() { function } else { CoreType::Forall(vars, Box::new(function)) }
             }
-            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems)?),
-            InferType::HktApp(head, args) => {
-                CoreType::App(Box::new(Self::try_from_infer(head)?), Self::all_from_infer(args)?)
-            }
+            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems, quantify)?),
+            InferType::HktApp(head, args) => CoreType::App(
+                Box::new(Self::convert(head, quantify)?),
+                Self::all_from_infer(args, quantify)?,
+            ),
         })
     }
 
-    fn all_from_infer(tys: &[InferType]) -> Option<Vec<Self>> {
-        tys.iter().map(Self::try_from_infer).collect()
+    fn all_from_infer(tys: &[InferType], quantify: bool) -> Option<Vec<Self>> {
+        tys.iter().map(|ty| Self::convert(ty, quantify)).collect()
+    }
+
+    /// `head` applied to `args`, in the head's saturated shape where it has
+    /// one: `List` applied to `Int` is `List<Int>`, and an application of an
+    /// application is one application.
+    pub fn apply(head: CoreType, mut args: Vec<CoreType>) -> CoreType {
+        match head {
+            CoreType::Con(TypeConstructor::Adt(adt)) => CoreType::Adt(adt, args),
+            CoreType::Adt(adt, mut prior) => {
+                prior.append(&mut args);
+                CoreType::Adt(adt, prior)
+            }
+            head if args.is_empty() => head,
+            CoreType::App(inner, mut prior) => {
+                prior.append(&mut args);
+                CoreType::apply(*inner, prior)
+            }
+            CoreType::Con(tc) => match (&tc, args.len()) {
+                (TypeConstructor::List, 1) => CoreType::List(Box::new(args.remove(0))),
+                (TypeConstructor::Array, 1) => CoreType::Array(Box::new(args.remove(0))),
+                (TypeConstructor::Option, 1) => CoreType::Option(Box::new(args.remove(0))),
+                (TypeConstructor::Either, 2) => {
+                    let right = args.remove(1);
+                    CoreType::Either(Box::new(args.remove(0)), Box::new(right))
+                }
+                (TypeConstructor::Map, 2) => {
+                    let value = args.remove(1);
+                    CoreType::Map(Box::new(args.remove(0)), Box::new(value))
+                }
+                _ => CoreType::App(Box::new(CoreType::Con(tc)), args),
+            },
+            head => CoreType::App(Box::new(head), args),
+        }
+    }
+
+    /// This type with each variable `subst` maps replaced by its image, all
+    /// at once. A `Forall` that binds a variable free in an image renames its
+    /// own first, so the image's variable isn't captured.
+    pub fn substitute(&self, subst: &HashMap<TypeVarId, CoreType>) -> CoreType {
+        if subst.is_empty() {
+            return self.clone();
+        }
+        let all = |tys: &[CoreType]| tys.iter().map(|ty| ty.substitute(subst)).collect();
+        let one = |ty: &CoreType| Box::new(ty.substitute(subst));
+        match self {
+            CoreType::Var(var) => subst.get(var).cloned().unwrap_or(CoreType::Var(*var)),
+            CoreType::App(head, args) => CoreType::apply(head.substitute(subst), all(args)),
+            CoreType::Forall(bound, body) => {
+                let mut inner = subst.clone();
+                for (var, _) in bound {
+                    inner.remove(var);
+                }
+                let captured: BTreeSet<TypeVarId> =
+                    inner.values().flat_map(CoreType::free_type_vars).collect();
+                let mut fresh = body
+                    .free_type_vars()
+                    .into_iter()
+                    .chain(captured.iter().copied())
+                    .chain(bound.iter().map(|(var, _)| *var))
+                    .max()
+                    .map_or(0, |max| max + 1);
+                let mut bound = bound.clone();
+                for (var, _) in &mut bound {
+                    if captured.contains(var) {
+                        inner.insert(*var, CoreType::Var(fresh));
+                        *var = fresh;
+                        fresh += 1;
+                    }
+                }
+                CoreType::Forall(bound, Box::new(body.substitute(&inner)))
+            }
+            CoreType::Function(params, row, ret) => {
+                // Only a renaming reaches a row's tail: no type is a row.
+                let tail = row.tail.map(|tail| match subst.get(&tail) {
+                    Some(CoreType::Var(renamed)) => *renamed,
+                    _ => tail,
+                });
+                CoreType::Function(
+                    all(params),
+                    CoreEffectRow { labels: row.labels.clone(), tail },
+                    one(ret),
+                )
+            }
+            CoreType::List(elem) => CoreType::List(one(elem)),
+            CoreType::Array(elem) => CoreType::Array(one(elem)),
+            CoreType::Option(elem) => CoreType::Option(one(elem)),
+            CoreType::Either(left, right) => CoreType::Either(one(left), one(right)),
+            CoreType::Map(key, value) => CoreType::Map(one(key), one(value)),
+            CoreType::Tuple(elems) => CoreType::Tuple(all(elems)),
+            CoreType::Adt(adt, args) => CoreType::Adt(*adt, all(args)),
+            CoreType::Dict(class, args) => CoreType::Dict(*class, all(args)),
+            CoreType::Int
+            | CoreType::Float
+            | CoreType::Bool
+            | CoreType::String
+            | CoreType::Unit
+            | CoreType::Never
+            | CoreType::Con(_) => self.clone(),
+        }
     }
 
     /// The parameters and result of a function type, under any `Forall`.
@@ -199,7 +307,7 @@ impl CoreType {
                 left.collect_kinds(out);
                 right.collect_kinds(out);
             }
-            CoreType::Tuple(elems) | CoreType::Adt(_, elems) => {
+            CoreType::Tuple(elems) | CoreType::Adt(_, elems) | CoreType::Dict(_, elems) => {
                 elems.iter().for_each(|elem| elem.collect_kinds(out))
             }
             CoreType::Function(params, row, ret) => {
@@ -259,6 +367,168 @@ impl TypeTable {
     }
 }
 
+/// A constructor's type: the data type it builds, that type's parameters,
+/// and its fields' types over them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CtorType {
+    pub adt: Identifier,
+    pub params: Vec<TypeVarId>,
+    pub fields: Vec<CoreType>,
+}
+
+impl CtorType {
+    /// Its fields' types in a value of type `ty`: at `Pair<Int, String>`,
+    /// `Pair(a, b)`'s fields are an Int and a String. `None` when `ty` isn't
+    /// an instance of this constructor's data type.
+    pub fn fields_at(&self, ty: &CoreType) -> Option<Vec<CoreType>> {
+        let CoreType::Adt(adt, args) = ty else {
+            return None;
+        };
+        if *adt != self.adt || args.len() != self.params.len() {
+            return None;
+        }
+        let subst = self.params.iter().copied().zip(args.iter().cloned()).collect();
+        Some(self.fields.iter().map(|field| field.substitute(&subst)).collect())
+    }
+}
+
+/// The type of each constructor a program declares (proposal 0213, task 1.6).
+#[derive(Debug, Clone, Default)]
+pub struct CtorTable {
+    /// `None` for a name two declarations give a constructor: the name alone
+    /// doesn't say which one a pattern means.
+    ctors: HashMap<Identifier, Option<CtorType>>,
+}
+
+impl CtorTable {
+    /// Adds the constructors of `data adt<type_params> { variants }`. A
+    /// constructor whose fields don't convert gets no type.
+    pub fn add_data(
+        &mut self,
+        adt: Identifier,
+        type_params: &[Identifier],
+        variants: &[DataVariant],
+        interner: &Interner,
+    ) {
+        let params: Vec<TypeVarId> = (0..type_params.len())
+            .map(|i| TypeVarId::try_from(i).expect("fewer than 2^32 type parameters"))
+            .collect();
+        let vars = type_params.iter().copied().zip(params.iter().copied()).collect();
+        for variant in variants {
+            let ctor = variant
+                .fields
+                .iter()
+                .map(|field| {
+                    TypeEnv::infer_type_from_type_expr(field, &vars, interner)
+                        .and_then(|ty| CoreType::try_from_infer_bound(&ty))
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|fields| CtorType { adt, params: params.clone(), fields });
+            self.ctors.entry(variant.name).and_modify(|seen| *seen = None).or_insert(ctor);
+        }
+    }
+
+    pub fn get(&self, ctor: Identifier) -> Option<&CtorType> {
+        self.ctors.get(&ctor)?.as_ref()
+    }
+}
+
+/// A class's dictionary type: what [`CoreType::Dict`] stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DictType {
+    /// The class's parameters, with the kinds its methods use them at.
+    pub params: Vec<(TypeVarId, Kind)>,
+    /// One per slot of [`ClassEnv::dictionary_layout`]: each direct
+    /// superclass's dictionary, then each method, `Forall` where the method
+    /// is polymorphic beyond the class's parameters.
+    pub fields: Vec<CoreType>,
+}
+
+impl DictType {
+    /// Its fields' types in the dictionary at `args`, as `Eq<Int>`'s `eq` is
+    /// `(Int, Int) -> Bool`. `None` when `args` has the wrong length.
+    pub fn fields_at(&self, args: &[CoreType]) -> Option<Vec<CoreType>> {
+        if args.len() != self.params.len() {
+            return None;
+        }
+        let subst = self.params.iter().map(|(var, _)| *var).zip(args.iter().cloned()).collect();
+        Some(self.fields.iter().map(|field| field.substitute(&subst)).collect())
+    }
+}
+
+/// The dictionary type of each class (proposal 0213, task 1.6).
+#[derive(Debug, Clone, Default)]
+pub struct DictTable {
+    dicts: HashMap<ClassId, DictType>,
+}
+
+impl DictTable {
+    /// The dictionary type of each class in `env` whose signatures convert.
+    pub fn from_class_env(env: &ClassEnv, interner: &Interner) -> Self {
+        let dicts = env
+            .classes
+            .iter()
+            .filter_map(|(&id, class)| Some((id, Self::dict_type(class, interner)?)))
+            .collect();
+        Self { dicts }
+    }
+
+    pub fn get(&self, class: ClassId) -> Option<&DictType> {
+        self.dicts.get(&class)
+    }
+
+    /// Class parameter `i` is variable `i`, the numbering
+    /// [`MethodSig::infer_type`](crate::types::class_env::MethodSig::infer_type)
+    /// uses, so the variables past the class's are a method's own.
+    fn dict_type(class: &ClassDef, interner: &Interner) -> Option<DictType> {
+        let params: Vec<TypeVarId> = (0..class.type_params.len())
+            .map(|i| TypeVarId::try_from(i).ok())
+            .collect::<Option<_>>()?;
+        let vars = class.type_params.iter().copied().zip(params.iter().copied()).collect();
+        let superclasses = class.superclass_class_ids.iter().zip(&class.superclasses).map(
+            |(&superclass, constraint)| {
+                let args = constraint
+                    .type_args
+                    .iter()
+                    .map(|arg| {
+                        TypeEnv::infer_type_from_type_expr(arg, &vars, interner)
+                            .and_then(|ty| CoreType::try_from_infer_bound(&ty))
+                    })
+                    .collect::<Option<_>>()?;
+                Some(CoreType::Dict(superclass, args))
+            },
+        );
+        let methods = class.methods.iter().map(|method| {
+            let signature = match &method.infer_type {
+                Some(signature) => signature.clone(),
+                None => method_infer_type(
+                    &class.type_params,
+                    &method.type_params,
+                    &method.param_types,
+                    &method.return_type,
+                    &method.effects,
+                    interner,
+                )?,
+            };
+            let signature = CoreType::try_from_infer_bound(&signature)?;
+            let mut kinds = BTreeMap::new();
+            signature.collect_kinds(&mut kinds);
+            let own: Vec<_> = kinds.into_iter().filter(|(var, _)| !params.contains(var)).collect();
+            Some(if own.is_empty() {
+                signature
+            } else {
+                CoreType::Forall(own, Box::new(signature))
+            })
+        });
+        let fields: Vec<CoreType> = superclasses.chain(methods).collect::<Option<_>>()?;
+        let mut kinds = BTreeMap::new();
+        fields.iter().for_each(|field| field.collect_kinds(&mut kinds));
+        let params =
+            params.into_iter().map(|var| (var, kinds.remove(&var).unwrap_or(Kind::Type))).collect();
+        Some(DictType { params, fields })
+    }
+}
+
 /// The runtime representation of a value of type `ty`: the one map from a
 /// Core type to a representation (proposal 0213), as GHC's `typePrimRep` is.
 ///
@@ -279,7 +549,8 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
         | CoreType::Option(_)
         | CoreType::Either(_, _)
         | CoreType::Map(_, _)
-        | CoreType::Adt(_, _) => FluxRep::BoxedRep,
+        | CoreType::Adt(_, _)
+        | CoreType::Dict(_, _) => FluxRep::BoxedRep,
         CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) | CoreType::Forall(..) => {
             FluxRep::TaggedRep
         }
@@ -288,13 +559,13 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
 
 #[cfg(test)]
 mod tests {
-    use super::{CoreEffectRow, CoreType as T, TypeTable, rep_of};
+    use super::{CoreEffectRow, CoreType as T, CtorTable, DictTable, DictType, TypeTable, rep_of};
     use crate::{
         core::FluxRep as R,
-        syntax::symbol::Symbol,
+        syntax::{interner::Interner, lexer::Lexer, parser::Parser, symbol::Symbol},
         types::{
-            infer_effect_row::InferEffectRow, infer_type::InferType as I, kind::Kind,
-            type_constructor::TypeConstructor as Tc,
+            class_env::ClassEnv, infer_effect_row::InferEffectRow, infer_type::InferType as I,
+            kind::Kind, type_constructor::TypeConstructor as Tc,
         },
     };
 
@@ -447,6 +718,165 @@ mod tests {
         assert_eq!(scheme.peel_function(), Some((&[T::Int][..], &T::Bool)));
         assert_eq!(function.peel_function(), scheme.peel_function());
         assert_eq!(T::Int.peel_function(), None);
+    }
+
+    fn parse(src: &str) -> (Vec<crate::syntax::statement::Statement>, Interner) {
+        let mut parser = Parser::new(Lexer::new(src));
+        let program = parser.parse_program();
+        assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
+        let interner = parser.take_interner();
+        (program.statements, interner)
+    }
+
+    fn ctor_table(src: &str) -> (CtorTable, Interner) {
+        let (statements, interner) = parse(src);
+        let mut table = CtorTable::default();
+        for statement in &statements {
+            if let crate::syntax::statement::Statement::Data {
+                name, type_params, variants, ..
+            } = statement
+            {
+                table.add_data(*name, type_params, variants, &interner);
+            }
+        }
+        (table, interner)
+    }
+
+    fn dict_type(src: &str, class: &str) -> DictType {
+        let (statements, interner) = parse(src);
+        let (env, _, diagnostics) = ClassEnv::from_statements(&statements, &interner);
+        assert!(diagnostics.is_empty(), "class errors: {diagnostics:?}");
+        let class = env
+            .classes
+            .values()
+            .find(|def| interner.resolve(def.name) == class)
+            .expect("the class is declared");
+        DictTable::from_class_env(&env, &interner).get(class.class_id()).expect("a type").clone()
+    }
+
+    #[test]
+    fn a_constructor_s_fields_are_typed_at_an_instance() {
+        let (table, interner) =
+            ctor_table("data Pair<a, b> { Pair(a, b), Swap(b, List<a>) }\ndata Other { Other }");
+        let name = |text| interner.lookup(text).expect("interned");
+        let at = T::Adt(name("Pair"), vec![T::Int, T::String]);
+        let fields = |ctor| table.get(name(ctor)).expect("a type").fields_at(&at);
+        assert_eq!(fields("Pair"), Some(vec![T::Int, T::String]));
+        assert_eq!(fields("Swap"), Some(vec![T::String, T::List(Box::new(T::Int))]));
+        let pair = table.get(name("Pair")).expect("a type");
+        assert_eq!(pair.fields_at(&T::Adt(name("Other"), Vec::new())), None);
+        assert_eq!(pair.fields_at(&T::Adt(name("Pair"), vec![T::Int])), None);
+    }
+
+    /// The name alone can't say which declaration a pattern means.
+    #[test]
+    fn a_constructor_name_two_declarations_give_has_no_type() {
+        let (table, interner) = ctor_table("data A { Same(Int) }\ndata B { Same(Bool) }");
+        assert_eq!(table.get(interner.lookup("Same").expect("interned")), None);
+    }
+
+    #[test]
+    fn a_dictionary_leads_with_its_superclass_dictionaries() {
+        let src = "class S<a> { fn app(x: a, y: a) -> a }\nclass S<a> => M<a> { fn emp() -> a }";
+        let dict = dict_type(src, "M");
+        let s = match &dict.fields[0] {
+            T::Dict(class, args) => {
+                assert_eq!(args, &[T::Var(0)]);
+                *class
+            }
+            other => panic!("expected S's dictionary first, found {other:?}"),
+        };
+        assert_eq!(dict.params, vec![(0, Kind::Type)]);
+        assert_eq!(
+            dict.fields_at(&[T::Int]),
+            Some(vec![
+                T::Dict(s, vec![T::Int]),
+                T::Function(Vec::new(), CoreEffectRow::pure(), Box::new(T::Int)),
+            ])
+        );
+        assert_eq!(dict.fields_at(&[]), None);
+    }
+
+    /// `fmap` is polymorphic in `a`, `b` and its row beyond `f`, so its field
+    /// quantifies them, and `f` takes its kind from its use.
+    #[test]
+    fn a_method_polymorphic_beyond_the_class_is_quantified() {
+        let src =
+            "class Functor<f> { fn fmap<a, b>(x: f<a>, g: ((a) -> b with |e)) -> f<b> with |e }";
+        let dict = dict_type(src, "Functor");
+        assert_eq!(dict.params, vec![(0, Kind::type1())]);
+        let open = || CoreEffectRow::new([], Some(3));
+        let fmap = |f: &dyn Fn(T) -> T| {
+            T::Forall(
+                vec![(1, Kind::Type), (2, Kind::Type), (3, Kind::Effect)],
+                Box::new(T::Function(
+                    vec![f(T::Var(1)), T::Function(vec![T::Var(1)], open(), Box::new(T::Var(2)))],
+                    open(),
+                    Box::new(f(T::Var(2))),
+                )),
+            )
+        };
+        assert_eq!(dict.fields, vec![fmap(&|arg| T::App(Box::new(T::Var(0)), vec![arg]))]);
+        assert_eq!(
+            dict.fields_at(&[T::Con(Tc::List)]),
+            Some(vec![fmap(&|arg| T::List(Box::new(arg)))])
+        );
+    }
+
+    #[test]
+    fn an_application_takes_its_head_s_saturated_shape() {
+        let either_string = T::App(Box::new(T::Con(Tc::Either)), vec![T::String]);
+        assert_eq!(
+            T::apply(either_string, vec![T::Int]),
+            T::Either(Box::new(T::String), Box::new(T::Int))
+        );
+        let applied = T::App(Box::new(T::Var(0)), vec![T::Int]);
+        let subst = [(0, T::Con(Tc::Option))].into_iter().collect();
+        assert_eq!(applied.substitute(&subst), T::Option(Box::new(T::Int)));
+    }
+
+    /// Substituting `1` for `0` under a `Forall` binding `1` renames the bound
+    /// variable, in a row's tail too, rather than capturing the image.
+    #[test]
+    fn substitution_renames_a_bound_variable_an_image_would_capture() {
+        let subst = [(0, T::Var(1))].into_iter().collect();
+        let param = |bound, row| {
+            T::Forall(
+                vec![(bound, Kind::Type)],
+                Box::new(T::Function(vec![T::Var(0), T::Var(bound)], row, Box::new(T::Int))),
+            )
+        };
+        let renamed = |bound, row| {
+            T::Forall(
+                vec![(bound, Kind::Type)],
+                Box::new(T::Function(vec![T::Var(1), T::Var(bound)], row, Box::new(T::Int))),
+            )
+        };
+        assert_eq!(
+            param(1, CoreEffectRow::pure()).substitute(&subst),
+            renamed(2, CoreEffectRow::pure())
+        );
+        let tail = |bound| {
+            T::Forall(
+                vec![(bound, Kind::Effect)],
+                Box::new(T::Function(
+                    vec![T::Var(0)],
+                    CoreEffectRow::new([], Some(bound)),
+                    Box::new(T::Int),
+                )),
+            )
+        };
+        assert_eq!(
+            tail(1).substitute(&subst),
+            T::Forall(
+                vec![(2, Kind::Effect)],
+                Box::new(T::Function(
+                    vec![T::Var(1)],
+                    CoreEffectRow::new([], Some(2)),
+                    Box::new(T::Int)
+                ))
+            )
+        );
     }
 
     #[test]

@@ -21,7 +21,9 @@ pub mod passes;
 pub mod to_ir;
 pub mod types;
 
-pub use types::{CoreEffectRow, CoreType, TypeId, TypeTable, rep_of};
+pub use types::{
+    CoreEffectRow, CoreType, CtorTable, CtorType, DictTable, DictType, TypeId, TypeTable, rep_of,
+};
 
 // ── Binder identity ──────────────────────────────────────────────────────────
 
@@ -2312,12 +2314,22 @@ pub struct CoreProgram {
     pub top_level_items: Vec<CoreTopLevelItem>,
     /// The types its binders carry (proposal 0213).
     pub types: TypeTable,
+    /// The type of each constructor it declares.
+    pub ctors: CtorTable,
+    /// The dictionary type of each class it can see.
+    pub dicts: DictTable,
 }
 
 impl CoreProgram {
     /// A program with no types yet.
     pub fn new(defs: Vec<CoreDef>, top_level_items: Vec<CoreTopLevelItem>) -> Self {
-        Self { defs, top_level_items, types: TypeTable::default() }
+        Self {
+            defs,
+            top_level_items,
+            types: TypeTable::default(),
+            ctors: CtorTable::default(),
+            dicts: DictTable::default(),
+        }
     }
 }
 
