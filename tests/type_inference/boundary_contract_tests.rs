@@ -208,13 +208,16 @@ fn core_contract_violation_includes_boundary_label() {
     // from BoundaryKind::BackendConcreteBoundary.
     use flux::ast::type_infer::boundary::BoundaryKind;
     use flux::core::passes::static_contract::validate_core_static_contract;
-    use flux::core::{CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreLit, CoreProgram, CoreType};
+    use flux::core::{
+        CoreBinder, CoreBinderId, CoreDef, CoreEffectRow, CoreExpr, CoreLit, CoreProgram, CoreType,
+    };
     use flux::diagnostics::position::Span;
 
     let mut interner = Interner::new();
     let name = interner.intern("some_fn");
     // Function returning an unbound type variable — illegal residue.
-    let ty = CoreType::Function(vec![CoreType::Int], Box::new(CoreType::Var(7)));
+    let ty =
+        CoreType::Function(vec![CoreType::Int], CoreEffectRow::pure(), Box::new(CoreType::Var(7)));
     let def = CoreDef {
         binder_types: Default::default(),
         name,

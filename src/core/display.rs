@@ -709,18 +709,22 @@ fn collect_core_bound_var_order(
                 collect_core_bound_var_order(elem, bound, order);
             }
         }
-        CoreType::Function(params, ret) => {
+        CoreType::Function(params, row, ret) => {
             for param in params {
                 collect_core_bound_var_order(param, bound, order);
             }
             collect_core_bound_var_order(ret, bound, order);
+            if let Some(tail) = row.tail() {
+                collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
+            }
         }
         CoreType::Adt(_, args) => {
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
             }
         }
-        CoreType::Abstract(super::CoreAbstractType::Named(_, args)) => {
+        CoreType::App(head, args) => {
+            collect_core_bound_var_order(head, bound, order);
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
             }
@@ -731,12 +735,12 @@ fn collect_core_bound_var_order(
         | CoreType::String
         | CoreType::Unit
         | CoreType::Never
-        | CoreType::Abstract(_) => {}
+        | CoreType::Con(_) => {}
     }
 }
 
 fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
-    use super::{CoreAbstractType, CoreType};
+    use super::CoreType;
     use std::collections::HashMap;
     fn go(
         ty: &CoreType,
@@ -760,9 +764,10 @@ fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
                 })
                 .clone(),
             CoreType::Forall(vars, body) => {
+                let vars: Vec<_> = vars.iter().map(|(var, _)| *var).collect();
                 let mut ordered = Vec::new();
-                collect_core_bound_var_order(body, vars, &mut ordered);
-                for var in vars {
+                collect_core_bound_var_order(body, &vars, &mut ordered);
+                for var in &vars {
                     if !ordered.contains(var) {
                         ordered.push(*var);
                     }
@@ -785,23 +790,12 @@ fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
                 }
                 rendered
             }
-            CoreType::Abstract(CoreAbstractType::ConstructorHead(tc)) => format!("{tc:?}"),
-            CoreType::Abstract(CoreAbstractType::HigherKindedApp) => "Abstract<HKT>".to_string(),
-            CoreType::Abstract(CoreAbstractType::UnsupportedApp(tc)) => {
-                format!("Abstract<{tc:?}>")
-            }
-            CoreType::Abstract(CoreAbstractType::Named(name, args)) => {
-                let name = interner
-                    .try_resolve(*name)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Abstract#{}", name.as_u32()));
-                if args.is_empty() {
-                    name
-                } else {
-                    let rendered =
-                        args.iter().map(|arg| go(arg, interner, names, next)).collect::<Vec<_>>();
-                    format!("{name}<{}>", rendered.join(", "))
-                }
+            CoreType::Con(tc) => format!("{tc:?}"),
+            CoreType::App(head, args) => {
+                let head = go(head, interner, names, next);
+                let rendered =
+                    args.iter().map(|arg| go(arg, interner, names, next)).collect::<Vec<_>>();
+                format!("{head}<{}>", rendered.join(", "))
             }
             CoreType::List(elem) => format!("List<{}>", go(elem, interner, names, next)),
             CoreType::Array(elem) => format!("Array<{}>", go(elem, interner, names, next)),
@@ -818,9 +812,10 @@ fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
                 let parts: Vec<_> = elems.iter().map(|e| go(e, interner, names, next)).collect();
                 format!("({})", parts.join(", "))
             }
-            CoreType::Function(params, ret) => {
+            CoreType::Function(params, row, ret) => {
                 let parts: Vec<_> = params.iter().map(|p| go(p, interner, names, next)).collect();
-                format!("({}) -> {}", parts.join(", "), go(ret, interner, names, next))
+                let row = format_row(row, interner, names, next);
+                format!("({}) -> {row}{}", parts.join(", "), go(ret, interner, names, next))
             }
             CoreType::Adt(name, args) => {
                 let name = interner
@@ -838,6 +833,33 @@ fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
         }
     }
 
+    /// A row before a function's result, `<IO, State | e> `, and nothing for
+    /// the closed empty row.
+    fn format_row(
+        row: &super::CoreEffectRow,
+        interner: &Interner,
+        names: &mut HashMap<crate::types::TypeVarId, String>,
+        next: &mut usize,
+    ) -> String {
+        let labels: Vec<_> = row
+            .labels()
+            .iter()
+            .map(|label| {
+                interner
+                    .try_resolve(*label)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Effect#{}", label.as_u32()))
+            })
+            .collect();
+        let tail = row.tail().map(|tail| go(&CoreType::Var(tail), interner, names, next));
+        match (labels.is_empty(), tail) {
+            (true, None) => String::new(),
+            (true, Some(tail)) => format!("<{tail}> "),
+            (false, None) => format!("<{}> ", labels.join(", ")),
+            (false, Some(tail)) => format!("<{} | {tail}> ", labels.join(", ")),
+        }
+    }
+
     let mut names = HashMap::new();
     let mut next = 0;
     go(ty, interner, &mut names, &mut next)
@@ -846,8 +868,9 @@ fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
 #[cfg(test)]
 mod tests {
     use crate::{
-        core::{CoreAbstractType, CoreType},
+        core::{CoreEffectRow, CoreType},
         syntax::interner::Interner,
+        types::{kind::Kind, type_constructor::TypeConstructor},
     };
 
     use super::format_core_type;
@@ -856,19 +879,24 @@ mod tests {
     fn format_core_type_renders_explicit_semantic_forms() {
         let mut interner = Interner::new();
         let result = interner.intern("Result");
-        let elem = interner.intern("a");
+        let io = interner.intern("IO");
 
         let ty = CoreType::Forall(
-            vec![3],
+            vec![(3, Kind::Type), (4, Kind::type1())],
             Box::new(CoreType::Function(
                 vec![
                     CoreType::Adt(result, vec![CoreType::Var(3), CoreType::Int]),
-                    CoreType::Abstract(CoreAbstractType::Named(elem, vec![])),
+                    CoreType::App(Box::new(CoreType::Var(4)), vec![CoreType::Var(3)]),
+                    CoreType::Con(TypeConstructor::List),
                 ],
+                CoreEffectRow::new([io], Some(5)),
                 Box::new(CoreType::Var(3)),
             )),
         );
 
-        assert_eq!(format_core_type(&ty, &interner), "forall a. (Result<a, Int>, a) -> a");
+        assert_eq!(
+            format_core_type(&ty, &interner),
+            "forall a, b. (Result<a, Int>, b<a>, List) -> <IO | c> a"
+        );
     }
 }

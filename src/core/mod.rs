@@ -21,7 +21,7 @@ pub mod passes;
 pub mod to_ir;
 pub mod types;
 
-pub use types::{CoreAbstractType, CoreType, rep_of};
+pub use types::{CoreEffectRow, CoreType, rep_of};
 
 // ── Binder identity ──────────────────────────────────────────────────────────
 
@@ -2436,39 +2436,6 @@ mod tests {
     use std::collections::HashMap;
 
     use crate::syntax::{lexer::Lexer, parser::Parser};
-    use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
-
-    /// `rep_of` is the one map from a type to its representation: scalars
-    /// are their own reps, every heap type is boxed, and a type that doesn't
-    /// fix one (a variable, a scheme, a residue) is the uniform word.
-    #[test]
-    fn rep_of_maps_each_type_to_its_representation() {
-        use super::{CoreAbstractType, CoreType as T, FluxRep as R, rep_of};
-        let adt = crate::syntax::interner::Interner::new().intern("Tree");
-        let int = || Box::new(T::Int);
-        let cases = [
-            (T::Int, R::IntRep),
-            (T::Float, R::FloatRep),
-            (T::Bool, R::BoolRep),
-            (T::Unit, R::UnitRep),
-            (T::Never, R::UnitRep),
-            (T::String, R::BoxedRep),
-            (T::List(int()), R::BoxedRep),
-            (T::Array(int()), R::BoxedRep),
-            (T::Tuple(vec![T::Int, T::Bool]), R::BoxedRep),
-            (T::Function(vec![T::Int], int()), R::BoxedRep),
-            (T::Option(int()), R::BoxedRep),
-            (T::Either(int(), int()), R::BoxedRep),
-            (T::Map(int(), int()), R::BoxedRep),
-            (T::Adt(adt, vec![T::Int]), R::BoxedRep),
-            (T::Var(0), R::TaggedRep),
-            (T::Forall(vec![0], Box::new(T::Var(0))), R::TaggedRep),
-            (T::Abstract(CoreAbstractType::HigherKindedApp), R::TaggedRep),
-        ];
-        for (ty, rep) in cases {
-            assert_eq!(rep_of(&ty), rep, "{ty:?}");
-        }
-    }
 
     /// The boxing primops come only from the native boxing pass: each takes
     /// one Int, survives a round trip through its id, and has no source name.
@@ -2596,63 +2563,6 @@ fn main() { inc(41) }
         let ir = super::to_ir::lower_core_to_ir(&core);
 
         assert!(!ir.functions.is_empty(), "expected backend IR functions");
-    }
-
-    #[test]
-    fn try_from_infer_preserves_unresolved_vars() {
-        assert_eq!(
-            super::CoreType::try_from_infer(&InferType::Var(0)),
-            Some(super::CoreType::Var(0))
-        );
-    }
-
-    #[test]
-    fn try_from_infer_preserves_concrete_map_shape() {
-        let inferred = InferType::App(
-            TypeConstructor::Map,
-            vec![InferType::Con(TypeConstructor::String), InferType::Con(TypeConstructor::Int)],
-        );
-        assert_eq!(
-            super::CoreType::try_from_infer(&inferred),
-            Some(super::CoreType::Map(
-                Box::new(super::CoreType::String),
-                Box::new(super::CoreType::Int),
-            ))
-        );
-    }
-
-    #[test]
-    fn try_from_infer_preserves_parameterized_adt_shape() {
-        let inferred = InferType::App(
-            TypeConstructor::Adt(crate::syntax::symbol::Symbol::new(7)),
-            vec![InferType::Con(TypeConstructor::Int), InferType::Var(3)],
-        );
-        assert_eq!(
-            super::CoreType::try_from_infer(&inferred),
-            Some(super::CoreType::Adt(
-                crate::syntax::symbol::Symbol::new(7),
-                vec![super::CoreType::Int, super::CoreType::Var(3)]
-            ))
-        );
-    }
-
-    #[test]
-    fn try_from_infer_wraps_polymorphic_function_in_forall() {
-        let inferred = InferType::Fun(
-            vec![InferType::Var(1)],
-            Box::new(InferType::Var(1)),
-            crate::types::infer_effect_row::InferEffectRow::closed_empty(),
-        );
-        assert_eq!(
-            super::CoreType::try_from_infer(&inferred),
-            Some(super::CoreType::Forall(
-                vec![1],
-                Box::new(super::CoreType::Function(
-                    vec![super::CoreType::Var(1)],
-                    Box::new(super::CoreType::Var(1))
-                ))
-            ))
-        );
     }
 
     #[test]

@@ -314,7 +314,7 @@ impl Compiler {
                     .map(|element| self.core_type_to_runtime_type(element, bindings))
                     .collect::<Option<Vec<_>>>()?,
             )),
-            CoreType::Function(params, ret) => Some(RuntimeType::Function {
+            CoreType::Function(params, _, ret) => Some(RuntimeType::Function {
                 params: params
                     .iter()
                     .map(|param| self.core_type_to_runtime_type(param, bindings))
@@ -326,8 +326,7 @@ impl Compiler {
                 self.core_adt_type_to_runtime_type(*name, args, bindings, &mut HashSet::new())
             }
             CoreType::Forall(_, body) => self.core_type_to_runtime_type(body, bindings),
-            CoreType::Var(_) => None,
-            CoreType::Abstract(_) => None,
+            CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) => None,
         }
     }
 

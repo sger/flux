@@ -347,16 +347,13 @@ impl<'a> Builder<'a> {
             CoreType::Tuple(elems) => {
                 DebugType::Tuple(elems.iter().map(|elem| self.type_id(elem)).collect())
             }
-            CoreType::Function(params, result) => DebugType::Function(
+            CoreType::Function(params, _, result) => DebugType::Function(
                 params.iter().map(|param| self.type_id(param)).collect(),
                 self.type_id(result),
             ),
             CoreType::Adt(name, args) => self.adt(*name, args),
-            CoreType::Abstract(crate::core::CoreAbstractType::Named(name, args)) => {
-                self.adt(*name, args)
-            }
             CoreType::Forall(_, body) => return self.type_id(body),
-            CoreType::Var(_) | CoreType::Abstract(_) => DebugType::Dynamic,
+            CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) => DebugType::Dynamic,
         };
         self.intern(debug_ty)
     }

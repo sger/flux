@@ -1,19 +1,20 @@
 //! The type language of Core (proposal 0213).
+//!
+//! Every type inference can give a value has a `CoreType`: a type constructor
+//! applied to arguments it isn't saturated by, or a type variable applied to
+//! arguments, is an [`CoreType::App`]. A function type carries its effect row,
+//! and a `Forall` gives each quantified variable its kind.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::FluxRep;
-use crate::syntax::Identifier;
-
-/// Core-level type representation.
-///
-/// Simplified from `InferType`, but capable of preserving semantic residue that
-/// reaches Core instead of erasing it to a fake dynamic type.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CoreAbstractType {
-    ConstructorHead(crate::types::type_constructor::TypeConstructor),
-    HigherKindedApp,
-    UnsupportedApp(crate::types::type_constructor::TypeConstructor),
-    Named(Identifier, Vec<CoreType>),
-}
+use crate::{
+    syntax::Identifier,
+    types::{
+        TypeVarId, infer_effect_row::InferEffectRow, infer_type::InferType, kind::Kind,
+        type_constructor::TypeConstructor,
+    },
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CoreType {
@@ -26,21 +27,64 @@ pub enum CoreType {
     List(Box<CoreType>),
     Array(Box<CoreType>),
     Tuple(Vec<CoreType>),
-    Function(Vec<CoreType>, Box<CoreType>),
+    /// Parameters, the effects a call may perform, and the result.
+    Function(Vec<CoreType>, CoreEffectRow, Box<CoreType>),
     Option(Box<CoreType>),
     Either(Box<CoreType>, Box<CoreType>),
     Map(Box<CoreType>, Box<CoreType>),
     Adt(Identifier, Vec<CoreType>),
-    Var(crate::types::TypeVarId),
-    Forall(Vec<crate::types::TypeVarId>, Box<CoreType>),
-    Abstract(CoreAbstractType),
+    Var(TypeVarId),
+    /// A type constructor with no arguments where it takes some, such as the
+    /// `List` a `Functor<List>` instance is for.
+    Con(TypeConstructor),
+    /// A head applied to arguments: a type variable of an arrow kind, or a
+    /// type constructor given a number of arguments it isn't saturated by.
+    App(Box<CoreType>, Vec<CoreType>),
+    /// Quantified variables with their kinds. It appears only where a scheme
+    /// is quantified, such as a definition's type.
+    Forall(Vec<(TypeVarId, Kind)>, Box<CoreType>),
+}
+
+/// The effects a function may perform: a set of labels, and a tail variable
+/// of kind `Effect` when the row is open. The labels are sorted and have no
+/// duplicates, so two equal rows are equal values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct CoreEffectRow {
+    labels: Vec<Identifier>,
+    tail: Option<TypeVarId>,
+}
+
+impl CoreEffectRow {
+    /// The closed row with no labels: a call performs no effect.
+    pub fn pure() -> Self {
+        Self::default()
+    }
+
+    pub fn new(labels: impl IntoIterator<Item = Identifier>, tail: Option<TypeVarId>) -> Self {
+        // Ordered by symbol number, which is fixed within one compilation.
+        let labels: BTreeMap<u32, Identifier> =
+            labels.into_iter().map(|label| (label.as_u32(), label)).collect();
+        Self { labels: labels.into_values().collect(), tail }
+    }
+
+    pub fn from_infer(row: &InferEffectRow) -> Self {
+        Self::new(row.concrete().iter().copied(), row.tail())
+    }
+
+    pub fn labels(&self) -> &[Identifier] {
+        &self.labels
+    }
+
+    pub fn tail(&self) -> Option<TypeVarId> {
+        self.tail
+    }
 }
 
 impl CoreType {
-    /// Convert an HM-inferred `InferType` into a `CoreType` without
-    /// manufacturing a semantic fallback.
-    pub fn try_from_infer(ty: &crate::types::infer_type::InferType) -> Option<Self> {
-        use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
+    /// The Core type of an inferred type. `None` only for an associated type
+    /// that hasn't reduced, which must never reach Core.
+    ///
+    pub fn try_from_infer(ty: &InferType) -> Option<Self> {
         Some(match ty {
             // An unreduced associated type must never reach Core: by this
             // point it has either reduced or been reported. Refusing it keeps
@@ -58,122 +102,120 @@ impl CoreType {
                 | TypeConstructor::Array
                 | TypeConstructor::Option
                 | TypeConstructor::Either
-                | TypeConstructor::Map => {
-                    CoreType::Abstract(CoreAbstractType::ConstructorHead(tc.clone()))
-                }
+                | TypeConstructor::Map => CoreType::Con(tc.clone()),
                 TypeConstructor::Adt(sym) => CoreType::Adt(*sym, Vec::new()),
             },
             InferType::App(tc, args) => {
-                let core_args: Vec<CoreType> =
-                    args.iter().map(CoreType::try_from_infer).collect::<Option<_>>()?;
-                match tc {
-                    TypeConstructor::List if core_args.len() == 1 => {
-                        CoreType::List(Box::new(core_args.into_iter().next().unwrap()))
+                let mut args = Self::all_from_infer(args)?;
+                match (tc, args.len()) {
+                    (TypeConstructor::List, 1) => CoreType::List(Box::new(args.remove(0))),
+                    (TypeConstructor::Array, 1) => CoreType::Array(Box::new(args.remove(0))),
+                    (TypeConstructor::Option, 1) => CoreType::Option(Box::new(args.remove(0))),
+                    (TypeConstructor::Either, 2) => {
+                        let right = args.remove(1);
+                        CoreType::Either(Box::new(args.remove(0)), Box::new(right))
                     }
-                    TypeConstructor::Array if core_args.len() == 1 => {
-                        CoreType::Array(Box::new(core_args.into_iter().next().unwrap()))
+                    (TypeConstructor::Map, 2) => {
+                        let value = args.remove(1);
+                        CoreType::Map(Box::new(args.remove(0)), Box::new(value))
                     }
-                    TypeConstructor::Option if core_args.len() == 1 => {
-                        CoreType::Option(Box::new(core_args.into_iter().next().unwrap()))
-                    }
-                    TypeConstructor::Either if core_args.len() == 2 => {
-                        let mut it = core_args.into_iter();
-                        CoreType::Either(Box::new(it.next().unwrap()), Box::new(it.next().unwrap()))
-                    }
-                    TypeConstructor::Map if core_args.len() == 2 => {
-                        let mut it = core_args.into_iter();
-                        CoreType::Map(Box::new(it.next().unwrap()), Box::new(it.next().unwrap()))
-                    }
-                    TypeConstructor::Adt(sym) => CoreType::Adt(*sym, core_args),
-                    _ => CoreType::Abstract(CoreAbstractType::UnsupportedApp(tc.clone())),
+                    (TypeConstructor::Adt(sym), _) => CoreType::Adt(*sym, args),
+                    _ => CoreType::App(Box::new(CoreType::Con(tc.clone())), args),
                 }
             }
-            InferType::Fun(params, ret, _effects) => {
-                let param_tys: Vec<CoreType> =
-                    params.iter().map(CoreType::try_from_infer).collect::<Option<_>>()?;
-                let ret_ty = CoreType::try_from_infer(ret)?;
-                let free_vars: std::collections::BTreeSet<_> = param_tys
-                    .iter()
-                    .chain(std::iter::once(&ret_ty))
-                    .flat_map(CoreType::free_type_vars)
-                    .collect();
-                let body = CoreType::Function(param_tys, Box::new(ret_ty));
-                if free_vars.is_empty() {
-                    body
-                } else {
-                    CoreType::Forall(free_vars.into_iter().collect(), Box::new(body))
-                }
+            InferType::Fun(params, ret, effects) => {
+                let function = CoreType::Function(
+                    Self::all_from_infer(params)?,
+                    CoreEffectRow::from_infer(effects),
+                    Box::new(Self::try_from_infer(ret)?),
+                );
+                // A function type's free type variables are quantified here
+                // until lowering has each binding's scheme (proposal 0213,
+                // task 1.5). Its row's tail is not: a function polymorphic in
+                // its effects alone keeps the rep of a function.
+                let mut kinds = BTreeMap::new();
+                function.collect_kinds(&mut kinds);
+                let vars: Vec<_> =
+                    kinds.into_iter().filter(|(_, kind)| *kind != Kind::Effect).collect();
+                if vars.is_empty() { function } else { CoreType::Forall(vars, Box::new(function)) }
             }
-            InferType::Tuple(elems) => {
-                CoreType::Tuple(elems.iter().map(CoreType::try_from_infer).collect::<Option<_>>()?)
+            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems)?),
+            InferType::HktApp(head, args) => {
+                CoreType::App(Box::new(Self::try_from_infer(head)?), Self::all_from_infer(args)?)
             }
-            InferType::HktApp(_, _) => CoreType::Abstract(CoreAbstractType::HigherKindedApp),
         })
     }
 
-    /// Convert an HM-inferred `InferType` into a `CoreType`.
-    pub fn from_infer(ty: &crate::types::infer_type::InferType) -> Self {
-        Self::try_from_infer(ty).expect("CoreType::try_from_infer is total")
+    fn all_from_infer(tys: &[InferType]) -> Option<Vec<Self>> {
+        tys.iter().map(Self::try_from_infer).collect()
     }
 
-    pub fn free_type_vars(&self) -> Vec<crate::types::TypeVarId> {
-        let mut vars = std::collections::BTreeSet::new();
-        self.collect_free_type_vars(&mut vars);
-        vars.into_iter().collect()
+    /// The parameters and result of a function type, under any `Forall`.
+    pub fn peel_function(&self) -> Option<(&[CoreType], &CoreType)> {
+        match self {
+            CoreType::Function(params, _, ret) => Some((params.as_slice(), ret.as_ref())),
+            CoreType::Forall(_, body) => body.peel_function(),
+            _ => None,
+        }
     }
 
-    fn collect_free_type_vars(
-        &self,
-        out: &mut std::collections::BTreeSet<crate::types::TypeVarId>,
-    ) {
+    /// The type variables free in this type, row tails included.
+    pub fn free_type_vars(&self) -> BTreeSet<TypeVarId> {
+        let mut kinds = BTreeMap::new();
+        self.collect_kinds(&mut kinds);
+        kinds.into_keys().collect()
+    }
+
+    /// Each type variable free in this type, with the kind its uses give it.
+    fn collect_kinds(&self, out: &mut BTreeMap<TypeVarId, Kind>) {
         match self {
             CoreType::Var(var) => {
-                out.insert(*var);
+                out.entry(*var).or_insert(Kind::Type);
+            }
+            CoreType::App(head, args) => {
+                if let CoreType::Var(var) = head.as_ref() {
+                    let kind = (0..args.len()).fold(Kind::Type, |result, _| {
+                        Kind::Arrow(Box::new(Kind::Type), Box::new(result))
+                    });
+                    out.insert(*var, kind);
+                } else {
+                    head.collect_kinds(out);
+                }
+                args.iter().for_each(|arg| arg.collect_kinds(out));
             }
             CoreType::Forall(bound, body) => {
-                let mut nested = std::collections::BTreeSet::new();
-                body.collect_free_type_vars(&mut nested);
-                for var in nested {
-                    if !bound.contains(&var) {
-                        out.insert(var);
+                let mut nested = BTreeMap::new();
+                body.collect_kinds(&mut nested);
+                for (var, kind) in nested {
+                    if !bound.iter().any(|(bound, _)| *bound == var) {
+                        out.entry(var).or_insert(kind);
                     }
                 }
             }
             CoreType::List(elem) | CoreType::Array(elem) | CoreType::Option(elem) => {
-                elem.collect_free_type_vars(out)
+                elem.collect_kinds(out)
             }
             CoreType::Either(left, right) | CoreType::Map(left, right) => {
-                left.collect_free_type_vars(out);
-                right.collect_free_type_vars(out);
+                left.collect_kinds(out);
+                right.collect_kinds(out);
             }
-            CoreType::Tuple(elems) => {
-                for elem in elems {
-                    elem.collect_free_type_vars(out);
-                }
+            CoreType::Tuple(elems) | CoreType::Adt(_, elems) => {
+                elems.iter().for_each(|elem| elem.collect_kinds(out))
             }
-            CoreType::Function(params, ret) => {
-                for param in params {
-                    param.collect_free_type_vars(out);
+            CoreType::Function(params, row, ret) => {
+                params.iter().for_each(|param| param.collect_kinds(out));
+                if let Some(tail) = row.tail {
+                    out.insert(tail, Kind::Effect);
                 }
-                ret.collect_free_type_vars(out);
-            }
-            CoreType::Adt(_, args) => {
-                for arg in args {
-                    arg.collect_free_type_vars(out);
-                }
+                ret.collect_kinds(out);
             }
             CoreType::Int
             | CoreType::Float
             | CoreType::Bool
             | CoreType::String
             | CoreType::Unit
-            | CoreType::Never => {}
-            CoreType::Abstract(CoreAbstractType::Named(_, args)) => {
-                for arg in args {
-                    arg.collect_free_type_vars(out);
-                }
-            }
-            CoreType::Abstract(_) => {}
+            | CoreType::Never
+            | CoreType::Con(_) => {}
         }
     }
 }
@@ -194,11 +236,177 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
         | CoreType::List(_)
         | CoreType::Array(_)
         | CoreType::Tuple(_)
-        | CoreType::Function(_, _)
+        | CoreType::Function(..)
         | CoreType::Option(_)
         | CoreType::Either(_, _)
         | CoreType::Map(_, _)
         | CoreType::Adt(_, _) => FluxRep::BoxedRep,
-        CoreType::Var(_) | CoreType::Forall(_, _) | CoreType::Abstract(_) => FluxRep::TaggedRep,
+        CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) | CoreType::Forall(..) => {
+            FluxRep::TaggedRep
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CoreEffectRow, CoreType as T, rep_of};
+    use crate::{
+        core::FluxRep as R,
+        syntax::symbol::Symbol,
+        types::{
+            infer_effect_row::InferEffectRow, infer_type::InferType as I, kind::Kind,
+            type_constructor::TypeConstructor as Tc,
+        },
+    };
+
+    fn int() -> I {
+        I::Con(Tc::Int)
+    }
+
+    /// `rep_of` is the one map from a type to its representation: scalars
+    /// are their own reps, every heap type is boxed, and a type that doesn't
+    /// fix one (a variable, a scheme, an application of a variable) is the
+    /// uniform word.
+    #[test]
+    fn rep_of_maps_each_type_to_its_representation() {
+        let adt = Symbol::new(7);
+        let boxed_int = || Box::new(T::Int);
+        let cases = [
+            (T::Int, R::IntRep),
+            (T::Float, R::FloatRep),
+            (T::Bool, R::BoolRep),
+            (T::Unit, R::UnitRep),
+            (T::Never, R::UnitRep),
+            (T::String, R::BoxedRep),
+            (T::List(boxed_int()), R::BoxedRep),
+            (T::Array(boxed_int()), R::BoxedRep),
+            (T::Tuple(vec![T::Int, T::Bool]), R::BoxedRep),
+            (T::Function(vec![T::Int], CoreEffectRow::pure(), boxed_int()), R::BoxedRep),
+            (T::Option(boxed_int()), R::BoxedRep),
+            (T::Either(boxed_int(), boxed_int()), R::BoxedRep),
+            (T::Map(boxed_int(), boxed_int()), R::BoxedRep),
+            (T::Adt(adt, vec![T::Int]), R::BoxedRep),
+            (T::Var(0), R::TaggedRep),
+            (T::Con(Tc::List), R::TaggedRep),
+            (T::App(Box::new(T::Var(0)), vec![T::Int]), R::TaggedRep),
+            (T::Forall(vec![(0, Kind::Type)], Box::new(T::Var(0))), R::TaggedRep),
+        ];
+        for (ty, rep) in cases {
+            assert_eq!(rep_of(&ty), rep, "{ty:?}");
+        }
+    }
+
+    #[test]
+    fn saturated_constructors_keep_their_own_shapes() {
+        let cases = [
+            (I::Var(0), T::Var(0)),
+            (
+                I::App(Tc::Map, vec![I::Con(Tc::String), int()]),
+                T::Map(Box::new(T::String), Box::new(T::Int)),
+            ),
+            (
+                I::App(Tc::Adt(Symbol::new(7)), vec![int(), I::Var(3)]),
+                T::Adt(Symbol::new(7), vec![T::Int, T::Var(3)]),
+            ),
+        ];
+        for (inferred, core) in cases {
+            assert_eq!(T::try_from_infer(&inferred), Some(core));
+        }
+    }
+
+    /// What `Abstract` stood for before: a bare constructor head, a
+    /// constructor applied to the wrong number of arguments, and a type
+    /// variable applied to arguments.
+    #[test]
+    fn heads_and_applications_have_types() {
+        let cases = [
+            (I::Con(Tc::List), T::Con(Tc::List)),
+            (
+                I::App(Tc::List, vec![int(), int()]),
+                T::App(Box::new(T::Con(Tc::List)), vec![T::Int, T::Int]),
+            ),
+            (
+                I::HktApp(Box::new(I::Var(4)), vec![int()]),
+                T::App(Box::new(T::Var(4)), vec![T::Int]),
+            ),
+        ];
+        for (inferred, core) in cases {
+            assert_eq!(T::try_from_infer(&inferred), Some(core));
+        }
+    }
+
+    #[test]
+    fn a_function_type_keeps_its_row() {
+        let io = Symbol::new(2);
+        let console = Symbol::new(1);
+        let inferred = I::Fun(
+            vec![int()],
+            Box::new(int()),
+            InferEffectRow::closed_from_symbols([io, console, io]),
+        );
+        assert_eq!(
+            T::try_from_infer(&inferred),
+            Some(T::Function(
+                vec![T::Int],
+                CoreEffectRow::new([console, io], None),
+                Box::new(T::Int)
+            ))
+        );
+    }
+
+    /// Until lowering has each binding's scheme, a function type's free type
+    /// variables are quantified where it is converted, each with the kind its
+    /// uses give it: the head of an application of one argument is
+    /// `Type -> Type`. The row's tail stays free, so a function polymorphic
+    /// only in its effects keeps a function's rep.
+    #[test]
+    fn a_polymorphic_function_type_quantifies_its_type_variables_with_kinds() {
+        let inferred = I::Fun(
+            vec![I::HktApp(Box::new(I::Var(5)), vec![I::Var(1)])],
+            Box::new(I::Var(1)),
+            InferEffectRow::open_from_symbols([], 9),
+        );
+        assert_eq!(
+            T::try_from_infer(&inferred),
+            Some(T::Forall(
+                vec![(1, Kind::Type), (5, Kind::type1())],
+                Box::new(T::Function(
+                    vec![T::App(Box::new(T::Var(5)), vec![T::Var(1)])],
+                    CoreEffectRow::new([], Some(9)),
+                    Box::new(T::Var(1))
+                ))
+            ))
+        );
+    }
+
+    #[test]
+    fn a_function_polymorphic_only_in_its_row_is_not_quantified() {
+        let inferred =
+            I::Fun(vec![int()], Box::new(int()), InferEffectRow::open_from_symbols([], 9));
+        let ty = T::try_from_infer(&inferred).expect("a function type");
+        assert_eq!(
+            ty,
+            T::Function(vec![T::Int], CoreEffectRow::new([], Some(9)), Box::new(T::Int))
+        );
+        assert_eq!(rep_of(&ty), R::BoxedRep);
+    }
+
+    #[test]
+    fn an_unreduced_associated_type_has_no_core_type() {
+        let assoc = I::Assoc(
+            crate::types::class_id::ClassId::from_local_name(Symbol::new(1)),
+            Symbol::new(2),
+            vec![int()],
+        );
+        assert_eq!(T::try_from_infer(&assoc), None);
+    }
+
+    #[test]
+    fn peel_function_looks_under_forall() {
+        let function = T::Function(vec![T::Int], CoreEffectRow::pure(), Box::new(T::Bool));
+        let scheme = T::Forall(vec![(0, Kind::Type)], Box::new(function.clone()));
+        assert_eq!(scheme.peel_function(), Some((&[T::Int][..], &T::Bool)));
+        assert_eq!(function.peel_function(), scheme.peel_function());
+        assert_eq!(T::Int.peel_function(), None);
     }
 }

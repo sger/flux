@@ -35,16 +35,6 @@ fn core_type_to_ir_type(ct: &crate::core::CoreType) -> IrType {
 
 use fn_ctx::FnCtx;
 
-fn peel_function_type(
-    ty: &crate::core::CoreType,
-) -> Option<(&[crate::core::CoreType], &crate::core::CoreType)> {
-    match ty {
-        crate::core::CoreType::Function(params, ret) => Some((params.as_slice(), ret.as_ref())),
-        crate::core::CoreType::Forall(_, body) => peel_function_type(body),
-        _ => None,
-    }
-}
-
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /// Lower a `CoreProgram` into an `IrProgram` ready for backend code generation.
@@ -164,7 +154,7 @@ impl ToIrCtx {
                     if !param_types.is_empty() {
                         fn_ctx.inferred_param_types = param_types.clone();
                     } else if let Some((inferred_params, _)) =
-                        def.result_ty.as_ref().and_then(peel_function_type)
+                        def.result_ty.as_ref().and_then(crate::core::CoreType::peel_function)
                     {
                         // `CoreDef::result_ty` for named functions is normally the
                         // full function signature when available. Only
@@ -186,7 +176,7 @@ impl ToIrCtx {
                     if let Some(ret_ty) = result_ty.clone() {
                         fn_ctx.inferred_return_type = Some(ret_ty);
                     } else if let Some((_, ret_ty)) =
-                        def.result_ty.as_ref().and_then(peel_function_type)
+                        def.result_ty.as_ref().and_then(crate::core::CoreType::peel_function)
                     {
                         fn_ctx.inferred_return_type = Some(ret_ty.clone());
                     } else {
@@ -313,7 +303,7 @@ impl ToIrCtx {
                         effects.clone(),
                     );
                     fn_ctx.name = Some(def.name);
-                    if let Some(crate::core::CoreType::Function(ref param_tys, ref ret_ty)) =
+                    if let Some(crate::core::CoreType::Function(ref param_tys, _, ref ret_ty)) =
                         def.result_ty
                     {
                         if param_tys.len() == params.len() {
@@ -777,6 +767,7 @@ mod tests {
         );
         hash_def.result_ty = Some(crate::core::CoreType::Function(
             Vec::new(),
+            crate::core::CoreEffectRow::pure(),
             Box::new(crate::core::CoreType::Map(
                 Box::new(crate::core::CoreType::String),
                 Box::new(crate::core::CoreType::Int),
@@ -801,6 +792,7 @@ mod tests {
         );
         abort_def.result_ty = Some(crate::core::CoreType::Function(
             Vec::new(),
+            crate::core::CoreEffectRow::pure(),
             Box::new(crate::core::CoreType::Never),
         ));
 
