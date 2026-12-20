@@ -33,21 +33,36 @@ impl<'a> super::AstLowerer<'a> {
     ) -> CoreHandler {
         let has_state = parameter_ty.is_some() && !arm.params.is_empty();
         let source_op_param_count = arm.params.len().saturating_sub(usize::from(has_state));
-        // The state has the handler parameter's type, so its binder has that
-        // type's rep (proposal 0213, rule 8).
-        let state_rep = parameter_ty.as_ref().map_or(FluxRep::TaggedRep, crate::core::rep_of);
-        let state = has_state.then(|| arm.params[source_op_param_count]).map(|p| {
-            let binder = self.bind_name(p);
-            crate::core::CoreBinder { rep: state_rep, ..binder }
+        // The types inference gave this arm's operation parameters and
+        // `resume` (proposal 0213).
+        let arm_types =
+            self.records.and_then(|records| records.handle_arms.get(&arm.body.expr_id()));
+        let param_types: Vec<Option<CoreType>> = match arm_types {
+            Some(types) if types.params.len() == source_op_param_count => types
+                .params
+                .iter()
+                .map(|ty| CoreType::try_from_infer(&self.under_active_subst(ty)))
+                .collect(),
+            _ => vec![None; source_op_param_count],
+        };
+        let resume_ty = arm_types
+            .and_then(|types| CoreType::try_from_infer(&self.under_active_subst(&types.resume)));
+        let state = has_state.then(|| {
+            self.bind_name_of_type(arm.params[source_op_param_count], parameter_ty.clone())
         });
-        let params =
-            arm.params.iter().take(source_op_param_count).map(|&p| self.bind_name(p)).collect();
-
-        // Resume is always a closure (boxed).
-        let resume = {
-            let id = super::super::CoreBinderId(self.next_binder_id);
-            self.next_binder_id += 1;
-            super::super::CoreBinder::with_rep(id, arm.resume_param, FluxRep::BoxedRep)
+        let params = arm
+            .params
+            .iter()
+            .zip(param_types)
+            .map(|(&p, ty)| self.bind_name_of_type(p, ty))
+            .collect();
+        // `resume` is a closure: without a recorded type it is still boxed.
+        let resume = match resume_ty {
+            Some(ty) => self.bind_name_of_type(arm.resume_param, Some(ty)),
+            None => {
+                let binder = self.bind_name(arm.resume_param);
+                crate::core::CoreBinder { rep: FluxRep::BoxedRep, ..binder }
+            }
         };
 
         CoreHandler {
