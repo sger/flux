@@ -277,6 +277,31 @@ cargo build --profile profiling --features llvm --bin flux
 samply record target/profiling/flux examples/io/aoc_day1.flx
 ```
 
+## Compile time
+
+`cargo xtask bench compile` times compiling the benchmark programs rather than
+running them. Each program and its direct-style twin is compiled with
+`flux <program> --dump-cfg -O --no-cache` twice, plain and with `--verify-each`, in one
+hyperfine run. `--no-cache` compiles the standard library on every run too, so each
+figure includes it.
+
+```bash
+cargo xtask bench compile                    # every program
+cargo xtask bench compile effects --runs 5   # a group or one benchmark
+cargo xtask bench compile --save-baseline    # record benchmarks/baselines/<os>-<arch>/compile.json
+```
+
+The report, `target/bench/compile.md`, gives each program's time, peak memory and
+instructions retired, and what `--verify-each` adds to its instructions. It ends with
+the totals for both modes against the baseline, counted over the programs both runs
+compiled. Judge a change by the instruction totals: time varies by several percent
+between runs. A run of a group or one benchmark reads and writes
+`compile_<target>.json`, so it never replaces the baseline of every program.
+
+The cases run without `FLUX_VERIFY_EACH` and `MallocNanoZone`. VS Code's terminal sets
+`MallocNanoZone=0`, which turns off macOS's allocator for small blocks and adds about 9%
+to a compile's instructions.
+
 ## Compiler microbenchmarks
 
 `benches/` holds criterion benchmarks of the compiler's own code (lexer, parser, Aether,
