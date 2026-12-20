@@ -284,7 +284,7 @@ letrec fold : forall a, b. (Array<a>, b, (b, a) -> b) -> b =
 
 letrec each : forall a. (Array<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> () =
 λarr#141:Box, f#142:Box.
-    letrec each_go#143 = (λidx#144:Int.
+    letrec each_go#143:Box = (λidx#144:Int.
       let %t59:Bool = (let %t60 = Len(arr#141)
       ICmpGe(idx#144, #4001429[synthetic]#1429))
       case #4001430[synthetic]#1430 of
@@ -304,7 +304,7 @@ letrec each : forall a. (Array<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, 
 
 letrec any : forall a. (Array<a>, (a) -> Bool) -> Bool =
 λarr#148:Box, pred#149:Box.
-    letrec any_go#150 = (λidx#151:Int.
+    letrec any_go#150:Box = (λidx#151:Int.
       let %t65:Bool = (let %t66 = Len(arr#148)
       ICmpGe(idx#151, #4001434[synthetic]#1434))
       case #4001435[synthetic]#1435 of
@@ -328,7 +328,7 @@ letrec any : forall a. (Array<a>, (a) -> Bool) -> Bool =
 
 letrec all : forall a. (Array<a>, (a) -> Bool) -> Bool =
 λarr#154:Box, pred#155:Box.
-    letrec all_go#156 = (λidx#157:Int.
+    letrec all_go#156:Box = (λidx#157:Int.
       let %t71:Bool = (let %t72 = Len(arr#154)
       ICmpGe(idx#157, #4001440[synthetic]#1440))
       case #4001441[synthetic]#1441 of
@@ -376,7 +376,7 @@ letrec find : forall a. (Array<a>, (a) -> Bool) -> Option<a> =
 
 letrec count : forall a. (Array<a>, (a) -> Bool) -> Int =
 λarr#166:Box, pred#167:Box.
-    letrec count_go#168 = (λidx#169:Int, n#170:Int.
+    letrec count_go#168:Box = (λidx#169:Int, n#170:Int.
       let %t83:Bool = (let %t84 = Len(arr#166)
       ICmpGe(idx#169, #4001452[synthetic]#1452))
       case #4001453[synthetic]#1453 of
@@ -544,7 +544,7 @@ letrec product : (Array<Int>) -> Int =
 
 letrec maximum : (Array<Int>) -> Int =
 λarr#234:Box.
-    letrec maximum_go#236 = (λi#237:Int, best#238:Int.
+    letrec maximum_go#236:Box = (λi#237:Int, best#238:Int.
       let %t127:Bool = (let %t128 = Len(arr#234)
       ICmpGe(i#237, #4001496[synthetic]#1496))
       case #4001497[synthetic]#1497 of
@@ -580,7 +580,7 @@ letrec maximum : (Array<Int>) -> Int =
 
 letrec minimum : (Array<Int>) -> Int =
 λarr#241:Box.
-    letrec minimum_go#243 = (λi#244:Int, best#245:Int.
+    letrec minimum_go#243:Box = (λi#244:Int, best#245:Int.
       let %t137:Bool = (let %t138 = Len(arr#241)
       ICmpGe(i#244, #4001506[synthetic]#1506))
       case #4001507[synthetic]#1507 of
@@ -631,7 +631,7 @@ letrec last : forall a. (Array<a>) -> Option<a> =
 
 letrec range : (Int, Int) -> Array<Int> =
 λstart#253:Int, stop#254:Int.
-    letrec range_go#255 = (λi#256:Int, acc#257:Box.
+    letrec range_go#255:Box = (λi#256:Int, acc#257:Box.
       let %t149:Bool = ICmpGe(i#256, stop#254)
       case #4001518[synthetic]#1518 of
         true →
@@ -790,7 +790,7 @@ letrec from_list : forall a. (List<a>) -> Array<a> =
 
 letrec find_index : forall a. (Array<a>, (a) -> Bool) -> Option<Int> =
 λarr#310:Box, pred#311:Box.
-    letrec find_index_go#312 = (λidx#313:Int.
+    letrec find_index_go#312:Box = (λidx#313:Int.
       let %t200:Bool = (let %t201 = Len(arr#310)
       ICmpGe(idx#313, #4001569[synthetic]#1569))
       case #4001570[synthetic]#1570 of
@@ -814,7 +814,7 @@ letrec find_index : forall a. (Array<a>, (a) -> Bool) -> Option<Int> =
 
 letrec each_indexed : forall a. (Array<a>, (Int, a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> () =
 λarr#316:Box, f#317:Box.
-    letrec each_indexed_go#318 = (λidx#319:Int.
+    letrec each_indexed_go#318:Box = (λidx#319:Int.
       let %t206:Bool = (let %t207 = Len(arr#316)
       ICmpGe(idx#319, #4001575[synthetic]#1575))
       case #4001576[synthetic]#1576 of
@@ -1228,7 +1228,7 @@ letrec null : forall a. (List<a>) -> Bool =
 
 letrec range : (Int, Int) -> List<Int> =
 λstart#521:Int, stop#522:Int.
-    letrec range_go#523 = (λcurrent#524:Int, acc#525:Box.
+    letrec range_go#523:Box = (λcurrent#524:Int, acc#525:Box.
       let %t277:Bool = ICmpGe(current#524, stop#522)
       case #4001644[synthetic]#1644 of
         true →
@@ -1484,7 +1484,7 @@ letrec minimum : forall a. (List<a>) -> Option<a> =
 
 letrec sum : (List<Int>) -> Int =
 λxs#639:Box.
-    letrec sum_go#640 = (λys#641:Box, acc#642:Int.
+    letrec sum_go#640:Box = (λys#641:Box, acc#642:Int.
       case ys#641 of
         ::(h#643:Int, t#644:Box) →
           let %t332:Int = IAdd(acc#642, h#643)
@@ -1495,7 +1495,7 @@ letrec sum : (List<Int>) -> Int =
 
 letrec product : (List<Int>) -> Int =
 λxs#646:Box.
-    letrec product_go#647 = (λys#648:Box, acc#649:Int.
+    letrec product_go#647:Box = (λys#648:Box, acc#649:Int.
       case ys#648 of
         ::(h#650:Int, t#651:Box) →
           let %t333:Int = IMul(acc#649, h#650)
@@ -1934,7 +1934,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Opt
 
 letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#913:Box.
-    letrec pa_go#915 = (λi#916:Int.
+    letrec pa_go#915:Box = (λi#916:Int.
       let %t394:Bool = (let %t395 = Len(arr#913)
       ICmpLt(i#916, #4001761[synthetic]#1761))
       case #4001762[synthetic]#1762 of
@@ -1954,7 +1954,7 @@ letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Pro
 
 letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#920:Box.
-    letrec pla_go#922 = (λi#923:Int.
+    letrec pla_go#922:Box = (λi#923:Int.
       let %t400:Bool = (let %t401 = Len(arr#920)
       ICmpLt(i#923, #4001765[synthetic]#1765))
       case #4001766[synthetic]#1766 of
@@ -1979,7 +1979,7 @@ letrec read_lines : (String) -> <Console, FileSystem, Stdin, Env, Process> Array
 
 letrec parse_ints : (Array<String>) -> Array<Int> =
 λarr#930:Box.
-    letrec pi_go#931 = (λi#932:Int, result#933:Box.
+    letrec pi_go#931:Box = (λi#932:Int, result#933:Box.
       let %t406:Bool = (let %t407 = Len(arr#930)
       ICmpGe(i#932, #4001769[synthetic]#1769))
       case #4001770[synthetic]#1770 of
@@ -2143,7 +2143,7 @@ letrec gcd : (Int, Int) -> Int =
         ISub(0, b#1026)
       _ →
         b#1026)
-    letrec gcd_go#1027 = (λx#1028:Int, y#1029:Int.
+    letrec gcd_go#1027:Box = (λx#1028:Int, y#1029:Int.
       let %t418:Bool = ICmpEq(y#1029, 0)
       case #4001781[synthetic]#1781 of
         true →
@@ -2630,7 +2630,7 @@ letrec ends_with : (String, String) -> Bool =
 
 letrec chars : (String) -> Array<String> =
 λs#1297:Box.
-    letrec chars_go#1298 = (λi#1299:Int, result#1300:Box.
+    letrec chars_go#1298:Box = (λi#1299:Int, result#1300:Box.
       let %t451:Bool = (let %t452 = Len(s#1297)
       ICmpGe(i#1299, #4001814[synthetic]#1814))
       case #4001815[synthetic]#1815 of
@@ -2653,7 +2653,7 @@ letrec join : (Array<String>, String) -> String =
       true →
         ""
       _ →
-        letrec join_go#1305 = (λi#1306:Int, result#1307:Box.
+        letrec join_go#1305:Box = (λi#1306:Int, result#1307:Box.
           let %t460:Bool = (let %t461 = Len(arr#1302)
           ICmpGe(i#1306, #4001823[synthetic]#1823))
           case #4001824[synthetic]#1824 of
@@ -2698,7 +2698,7 @@ letrec str_contains : (String, String) -> Bool =
       true →
         false
       _ →
-        letrec sc_go#1321 = (λi#1322:Int.
+        letrec sc_go#1321:Box = (λi#1322:Int.
           let %t469:Bool = (let %t470:Int = IAdd(i#1322, nlen#1323)
           ICmpGt(#4001832[synthetic]#1832, slen#1324))
           case #4001833[synthetic]#1833 of
@@ -2754,7 +2754,7 @@ letrec keep_or_dup_left : (Tree, Bool) -> Tree =
 
 letrec churn_tree : (Tree, Int) -> Tree =
 λt#1347:Box, iterations#1348:Int.
-    letrec go#1349 = (λi#1350:Int, current#1351:Box.
+    letrec go#1349:Box = (λi#1350:Int, current#1351:Box.
       let %t475:Bool = ICmpLe(i#1350, 0)
       case #4001838[synthetic]#1838 of
         true →

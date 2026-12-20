@@ -820,6 +820,23 @@ impl<'a> AstLowerer<'a> {
         self.records?.binding_schemes.get(&id)
     }
 
+    /// The binder of the top-level or module function `fn_name`, of its
+    /// whole type.
+    fn bind_function_name(&mut self, fn_name: crate::syntax::Identifier) -> CoreBinder {
+        let ty = self.full_function_core_type_from_name(fn_name);
+        self.bind_name_of_type(fn_name, ty)
+    }
+
+    /// The binder of the nested function `id`, of its own scheme's type.
+    fn bind_nested_function_name(
+        &mut self,
+        name: crate::syntax::Identifier,
+        id: ExprId,
+    ) -> CoreBinder {
+        let ty = self.nested_function_scheme(id).and_then(|scheme| self.scheme_core_type(scheme));
+        self.bind_name_of_type(name, ty)
+    }
+
     /// Allocate a fresh synthetic `Identifier` for compiler-generated bindings.
     /// Used by future passes that need to introduce new named temporaries.
     #[allow(dead_code)]
@@ -1034,7 +1051,7 @@ impl<'a> AstLowerer<'a> {
                 // are the whole point.
                 let restore_subst = self.active_subst.take();
                 self.active_subst = self.specializations.get(name).cloned();
-                let binder = self.bind_name(*name);
+                let binder = self.bind_function_name(*name);
                 let params = self.bind_fn_params(*name, parameters);
                 let (mut param_types, inferred_result_ty) =
                     self.lambda_signature_from_function_name(*name);
@@ -1107,7 +1124,10 @@ impl<'a> AstLowerer<'a> {
             Statement::Expression { expression, span, .. } => {
                 let result_ty = self.infer_core_type(expression.expr_id());
                 let mut def = CoreDef::new_anonymous(
-                    self.bind_name(crate::syntax::symbol::Symbol::new(0)),
+                    self.bind_name_with_expr_type(
+                        crate::syntax::symbol::Symbol::new(0),
+                        expression.expr_id(),
+                    ),
                     self.lower_expr(expression),
                     false,
                     *span,
@@ -1130,7 +1150,10 @@ impl<'a> AstLowerer<'a> {
             Statement::Return { value, span } => {
                 if let Some(val) = value {
                     out.push(CoreDef::new_anonymous(
-                        self.bind_name(crate::syntax::symbol::Symbol::new(0)),
+                        self.bind_name_with_expr_type(
+                            crate::syntax::symbol::Symbol::new(0),
+                            val.expr_id(),
+                        ),
                         self.lower_expr(val),
                         false,
                         *span,
@@ -1166,7 +1189,7 @@ impl<'a> AstLowerer<'a> {
                     out.push(def);
                 }
                 Statement::Function { name, parameters, body, intrinsic, span, id, .. } => {
-                    let binder = self.bind_name(*name);
+                    let binder = self.bind_function_name(*name);
                     let params = self.bind_fn_params(*name, parameters);
                     let (mut param_types, result_ty) =
                         self.lambda_signature_from_function_name(*name);
@@ -1387,10 +1410,10 @@ impl<'a> AstLowerer<'a> {
         let binders: Vec<_> = stmts
             .iter()
             .map(|stmt| {
-                let Statement::Function { name, .. } = stmt else {
+                let Statement::Function { name, id, .. } = stmt else {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
-                self.bind_name(*name)
+                self.bind_nested_function_name(*name, *id)
             })
             .collect();
 
@@ -1462,7 +1485,7 @@ impl<'a> AstLowerer<'a> {
                 else {
                     unreachable!();
                 };
-                let binder = self.bind_name(*name);
+                let binder = self.bind_nested_function_name(*name, *id);
                 let scheme = self.nested_function_scheme(*id);
                 let params =
                     self.bind_params_from_scheme(scheme, parameters).unwrap_or_else(|| {
