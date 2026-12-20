@@ -23,59 +23,24 @@ impl<'a> super::AstLowerer<'a> {
         }
     }
 
-    /// Lower an effect handler arm with typed binders from effect op signatures.
-    pub(super) fn lower_handle_arm_typed(
+    /// Lower an effect handler arm. The state has the handler parameter's
+    /// type, `parameter_ty`.
+    pub(super) fn lower_handle_arm(
         &mut self,
         arm: &HandleArm,
-        effect: crate::syntax::Identifier,
-        handle_result_ty: Option<crate::core::CoreType>,
         parameter_ty: Option<crate::core::CoreType>,
     ) -> CoreHandler {
-        // Look up op signature: (effect, operation) → (param_types, return_type)
-        let op_sig = self.effect_op_sigs.and_then(|sigs| sigs.get(&(effect, arm.operation_name)));
-
         let has_state = parameter_ty.is_some() && !arm.params.is_empty();
         let source_op_param_count = arm.params.len().saturating_sub(usize::from(has_state));
         // The state has the handler parameter's type, so its binder has that
         // type's rep (proposal 0213, rule 8).
         let state_rep = parameter_ty.as_ref().map_or(FluxRep::TaggedRep, crate::core::rep_of);
-        let state_source = has_state.then(|| arm.params[source_op_param_count]).map(|p| {
+        let state = has_state.then(|| arm.params[source_op_param_count]).map(|p| {
             let binder = self.bind_name(p);
             crate::core::CoreBinder { rep: state_rep, ..binder }
         });
-
-        let (params, param_types, state, state_ty) = if let Some((param_tys, _ret_ty)) = op_sig {
-            if param_tys.len() == source_op_param_count {
-                let params = arm
-                    .params
-                    .iter()
-                    .take(source_op_param_count)
-                    .zip(param_tys.iter())
-                    .map(|(&p, ty)| self.bind_name_with_type(p, ty))
-                    .collect();
-                let param_types =
-                    param_tys.iter().map(crate::core::CoreType::try_from_infer).collect();
-                (params, param_types, state_source, parameter_ty.clone())
-            } else {
-                (
-                    arm.params
-                        .iter()
-                        .take(source_op_param_count)
-                        .map(|&p| self.bind_name(p))
-                        .collect(),
-                    Vec::new(),
-                    state_source,
-                    parameter_ty.clone(),
-                )
-            }
-        } else {
-            (
-                arm.params.iter().take(source_op_param_count).map(|&p| self.bind_name(p)).collect(),
-                Vec::new(),
-                state_source,
-                parameter_ty.clone(),
-            )
-        };
+        let params =
+            arm.params.iter().take(source_op_param_count).map(|&p| self.bind_name(p)).collect();
 
         // Resume is always a closure (boxed).
         let resume = {
@@ -83,28 +48,15 @@ impl<'a> super::AstLowerer<'a> {
             self.next_binder_id += 1;
             super::super::CoreBinder::with_rep(id, arm.resume_param, FluxRep::BoxedRep)
         };
-        let resume_ty = op_sig.zip(handle_result_ty).and_then(|((_param_tys, ret_ty), result)| {
-            crate::core::CoreType::try_from_infer(ret_ty).map(|op_ret_ty| {
-                let mut params = vec![op_ret_ty];
-                if let Some(parameter_ty) = parameter_ty.clone() {
-                    params.push(parameter_ty);
-                }
-                crate::core::CoreType::Function(
-                    params,
-                    crate::core::CoreEffectRow::pure(),
-                    Box::new(result),
-                )
-            })
-        });
 
         CoreHandler {
             operation: arm.operation_name,
             params,
-            param_types,
+            param_types: Vec::new(),
             state,
-            state_ty,
+            state_ty: parameter_ty,
             resume,
-            resume_ty,
+            resume_ty: None,
             body: self.lower_expr(&arm.body),
             span: arm.span,
         }
