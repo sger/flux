@@ -387,6 +387,12 @@ pub(super) struct AstLowerer<'a> {
     errors: Vec<crate::diagnostics::Diagnostic>,
 }
 
+/// [`super::rep_of`] for an inferred type. A type Core cannot hold yet is
+/// `TaggedRep`, the uniform word.
+fn rep_of_infer(ty: &InferType) -> super::FluxRep {
+    super::CoreType::try_from_infer(ty).map_or(super::FluxRep::TaggedRep, |ty| super::rep_of(&ty))
+}
+
 impl<'a> AstLowerer<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -648,7 +654,7 @@ impl<'a> AstLowerer<'a> {
         let binder = self.bind_name(name);
         let rep = annotation
             .and_then(|ty| self.core_type_from_type_expr(ty))
-            .map(|ty| super::FluxRep::from_core_type(&ty));
+            .map(|ty| super::rep_of(&ty));
         match rep {
             Some(rep @ (super::FluxRep::IntRep | super::FluxRep::BoolRep)) => {
                 CoreBinder { rep, ..binder }
@@ -691,9 +697,7 @@ impl<'a> AstLowerer<'a> {
 
     /// Get the `FluxRep` for an expression from HM type info.
     pub(super) fn rep_for_expr(&self, id: ExprId) -> super::FluxRep {
-        self.hm_type(id)
-            .map(|ty| super::FluxRep::from_infer_type(&ty))
-            .unwrap_or(super::FluxRep::TaggedRep)
+        self.hm_type(id).map(|ty| rep_of_infer(&ty)).unwrap_or(super::FluxRep::TaggedRep)
     }
 
     pub(super) fn fresh_binder(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
@@ -708,7 +712,7 @@ impl<'a> AstLowerer<'a> {
     ) -> CoreBinder {
         let id = super::CoreBinderId(self.next_binder_id);
         self.next_binder_id += 1;
-        let rep = super::FluxRep::from_infer_type(ty);
+        let rep = rep_of_infer(ty);
         CoreBinder::with_rep(id, name, rep)
     }
 
