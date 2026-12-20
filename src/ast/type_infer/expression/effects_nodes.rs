@@ -78,26 +78,26 @@ impl InferCtx<'_> {
         }
     }
 
-    /// Bind the arm-local `resume` continuation with ordinary or stateful arity.
+    /// Bind the arm-local `resume` continuation with ordinary or stateful
+    /// arity, and return its type.
     fn bind_handle_arm_resume(
         &mut self,
         arm: &HandleArm,
         op_ret_ty: &InferType,
         parameter_ty: Option<&InferType>,
         handled_ty: &InferType,
-    ) {
+    ) -> InferType {
         let mut resume_params = vec![Self::resume_argument_type_for_operation_return(op_ret_ty)];
         if let Some(parameter_ty) = parameter_ty {
             resume_params.push(parameter_ty.clone());
         }
-        self.env.bind(
-            arm.resume_param,
-            Scheme::mono(InferType::Fun(
-                resume_params,
-                Box::new(handled_ty.clone()),
-                crate::types::infer_effect_row::InferEffectRow::closed_empty(),
-            )),
+        let resume = InferType::Fun(
+            resume_params,
+            Box::new(handled_ty.clone()),
+            crate::types::infer_effect_row::InferEffectRow::closed_empty(),
         );
+        self.env.bind(arm.resume_param, Scheme::mono(resume.clone()));
+        resume
     }
 
     /// Infer one handler arm under an arm-local scope.
@@ -113,7 +113,16 @@ impl InferCtx<'_> {
             self.effect_op_signature_types(effect, arm.operation_name, arm.span)
         {
             self.bind_handle_arm_params(arm, &param_tys, parameter_ty);
-            self.bind_handle_arm_resume(arm, &op_ret_ty, parameter_ty, handled_ty);
+            let resume = self.bind_handle_arm_resume(arm, &op_ret_ty, parameter_ty, handled_ty);
+            // Lowering types the arm's binders from these (proposal 0213).
+            self.records.handle_arms.insert(
+                arm.body.expr_id(),
+                super::super::HandleArmTypes {
+                    params: param_tys,
+                    state: parameter_ty.cloned(),
+                    resume,
+                },
+            );
         }
         // @KI-226: a clause runs outside its own handler, so its own effect
         // is available in it only as the function and the handles around it
