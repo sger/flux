@@ -116,8 +116,10 @@ The LLVM tests compile under `#[cfg(feature = "llvm")]`, so without that
 feature they are not built at all. Each of them also builds and links a native
 program, which makes them the slowest part of the suite. `cargo test-all` runs them
 in a nextest test group capped at four at a time, so they don't swamp the
-machine. The group and both profiles are defined in
-[`.config/nextest.toml`](.config/nextest.toml).
+machine. The group and the profiles are defined in
+[`.config/nextest.toml`](.config/nextest.toml). CI's `verify-each` job uses a
+third profile, `ci-verify-each`, which gives each test longer, since with
+`FLUX_VERIFY_EACH=1` every compile builds the standard library again.
 
 ## Affected tests
 
