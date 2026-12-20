@@ -31,7 +31,8 @@ use super::display::display_infer_type;
 /// nothing is consumed.
 pub struct StaticTypeValidationCtx<'a> {
     pub resolved_schemes: &'a HashMap<Identifier, Scheme>,
-    pub resolved_binding_schemes_by_span: &'a HashMap<super::BindingSpanKey, Scheme>,
+    /// Each generalised binding's scheme, by [`Statement::binding_id`].
+    pub binding_schemes: &'a HashMap<ExprId, Scheme>,
     pub expr_types: &'a HashMap<ExprId, InferType>,
     pub module_member_schemes: &'a HashMap<(Identifier, Identifier), Scheme>,
     pub fallback_vars: &'a HashSet<TypeVarId>,
@@ -58,7 +59,7 @@ pub fn validate_static_types(
     let mut emitted_exprs = HashSet::new();
     StrictTypeValidator {
         resolved_schemes: ctx.resolved_schemes,
-        resolved_binding_schemes_by_span: ctx.resolved_binding_schemes_by_span,
+        binding_schemes: ctx.binding_schemes,
         expr_types: ctx.expr_types,
         module_member_schemes: ctx.module_member_schemes,
         fallback_vars: ctx.fallback_vars,
@@ -77,7 +78,7 @@ pub fn validate_static_types(
 
 struct StrictTypeValidator<'a> {
     resolved_schemes: &'a HashMap<Identifier, Scheme>,
-    resolved_binding_schemes_by_span: &'a HashMap<super::BindingSpanKey, Scheme>,
+    binding_schemes: &'a HashMap<ExprId, Scheme>,
     expr_types: &'a HashMap<ExprId, InferType>,
     module_member_schemes: &'a HashMap<(Identifier, Identifier), Scheme>,
     /// Consulted by [`StrictTypeValidator::is_illegal_residue`] as the
@@ -161,7 +162,7 @@ impl<'a> StrictTypeValidator<'a> {
             self.emit_binding_diagnostic(*name, *span, kind);
             return;
         }
-        self.with_binding_allowance(*span, *name, |validator| {
+        self.with_binding_allowance(stmt.binding_id(), *name, |validator| {
             validator.with_boundary(kind, |v| v.validate_block(body))
         });
         self.emit_binding_diagnostic(*name, *span, kind);
@@ -179,7 +180,7 @@ impl<'a> StrictTypeValidator<'a> {
         } else {
             self.current_boundary
         };
-        self.with_binding_allowance(*span, *name, |validator| {
+        self.with_binding_allowance(stmt.binding_id(), *name, |validator| {
             validator.with_boundary(kind, |v| v.validate_expression(value))
         });
         self.emit_binding_diagnostic(*name, *span, kind);
@@ -232,12 +233,12 @@ impl<'a> StrictTypeValidator<'a> {
     /// Run a validation subpass with the enclosing binding's generalized vars.
     fn with_binding_allowance<R>(
         &mut self,
-        span: Span,
+        binding: Option<ExprId>,
         name: Identifier,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let previous = std::mem::take(&mut self.allowed_generalized_vars);
-        if let Some(scheme) = self.lookup_binding_scheme(span, name) {
+        if let Some(scheme) = self.lookup_binding_scheme(binding, name) {
             self.allowed_generalized_vars = scheme.forall.iter().copied().collect();
         } else {
             self.allowed_generalized_vars = previous.clone();
@@ -256,8 +257,8 @@ impl<'a> StrictTypeValidator<'a> {
     }
 
     /// Resolve the current binding scheme from either top-level or module-member maps.
-    fn lookup_binding_scheme(&self, span: Span, name: Identifier) -> Option<&Scheme> {
-        self.resolved_binding_schemes_by_span.get(&super::binding_span_key(span)).or_else(|| {
+    fn lookup_binding_scheme(&self, binding: Option<ExprId>, name: Identifier) -> Option<&Scheme> {
+        binding.and_then(|id| self.binding_schemes.get(&id)).or_else(|| {
             self.current_module
                 .and_then(|module_name| self.module_member_schemes.get(&(module_name, name)))
                 .or_else(|| self.resolved_schemes.get(&name))
@@ -519,7 +520,7 @@ impl<'a> StrictTypeValidator<'a> {
                 } else {
                     self.current_boundary
                 };
-                self.with_binding_allowance(statement.span(), *name, |validator| {
+                self.with_binding_allowance(statement.binding_id(), *name, |validator| {
                     validator.with_boundary(kind, |v| v.validate_expression(value))
                 })
             }
@@ -532,7 +533,7 @@ impl<'a> StrictTypeValidator<'a> {
             Statement::Expression { expression, .. } => self.validate_expression(expression),
             Statement::Function { name, body, is_public, return_type, .. } => {
                 let kind = function_boundary_kind(*is_public, return_type.is_some());
-                self.with_binding_allowance(statement.span(), *name, |validator| {
+                self.with_binding_allowance(statement.binding_id(), *name, |validator| {
                     validator.with_boundary(kind, |v| v.block_has_unresolved(body))
                 })
             }

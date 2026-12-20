@@ -62,7 +62,7 @@ impl Compiler {
             final_program.as_ref(),
             &StaticTypeValidationCtx {
                 resolved_schemes: &resolved_binding_schemes,
-                resolved_binding_schemes_by_span: &hm_final.resolved_binding_schemes_by_span,
+                binding_schemes: &hm_final.records.binding_schemes,
                 expr_types: &self.hm_expr_types,
                 module_member_schemes: &module_member_schemes,
                 fallback_vars: &hm_final.fallback_vars,
