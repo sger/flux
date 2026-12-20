@@ -326,7 +326,7 @@ impl Compiler {
                 self.core_adt_type_to_runtime_type(*name, args, bindings, &mut HashSet::new())
             }
             CoreType::Forall(_, body) => self.core_type_to_runtime_type(body, bindings),
-            CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) => None,
+            CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) | CoreType::Dict(..) => None,
         }
     }
 

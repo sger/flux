@@ -157,6 +157,10 @@ pub fn lower_program_ast_with_evidence(
         }
     }
     let mut core = CoreProgram::new(defs, top_level_items);
+    core.ctors = lowerer.ctors;
+    if let (Some(class_env), Some(interner)) = (class_env, interner) {
+        core.dicts = super::DictTable::from_class_env(class_env, interner);
+    }
     let is_dict = |name: Identifier| {
         interner
             .and_then(|interner| interner.try_resolve(name))
@@ -351,6 +355,8 @@ pub(super) struct AstLowerer<'a> {
         crate::syntax::Identifier,
         Option<(crate::syntax::Identifier, Vec<crate::syntax::type_expr::TypeExpr>)>,
     >,
+    /// The type of each constructor the program declares (proposal 0213).
+    pub(super) ctors: super::CtorTable,
     /// 0187 B1: for each generalized function whose call sites all agree on one
     /// concrete instantiation, the substitution that reaches it.
     ///
@@ -412,6 +418,7 @@ impl<'a> AstLowerer<'a> {
             ctor_field_names: std::collections::HashMap::new(),
             adt_variants: std::collections::HashMap::new(),
             ctor_field_types: std::collections::HashMap::new(),
+            ctors: super::CtorTable::default(),
             specializations: HashMap::new(),
             active_subst: None,
             evidence,
@@ -586,7 +593,8 @@ impl<'a> AstLowerer<'a> {
     }
 
     /// Proposal 0152: populate `ctor_field_names` from a program's `data`
-    /// declarations. Walks both top-level and module-nested statements.
+    /// declarations, and `ctors` with each constructor's type (proposal
+    /// 0213). Walks both top-level and module-nested statements.
     pub(super) fn collect_ctor_field_names(&mut self, program: &Program) {
         type FieldTypes = std::collections::HashMap<
             Identifier,
@@ -597,10 +605,15 @@ impl<'a> AstLowerer<'a> {
             field_names: &mut std::collections::HashMap<Identifier, Vec<Identifier>>,
             adt_variants: &mut std::collections::HashMap<Identifier, Vec<Identifier>>,
             field_types: &mut FieldTypes,
+            ctors: &mut super::CtorTable,
+            interner: Option<&crate::syntax::interner::Interner>,
         ) {
             for stmt in stmts {
                 match stmt {
-                    Statement::Data { name, variants, .. } => {
+                    Statement::Data { name, type_params, variants, .. } => {
+                        if let Some(interner) = interner {
+                            ctors.add_data(*name, type_params, variants, interner);
+                        }
                         adt_variants.insert(*name, variants.iter().map(|v| v.name).collect());
                         for variant in variants {
                             if let Some(names) = variant.field_names.as_ref() {
@@ -613,7 +626,14 @@ impl<'a> AstLowerer<'a> {
                         }
                     }
                     Statement::Module { body, .. } => {
-                        walk(&body.statements, field_names, adt_variants, field_types);
+                        walk(
+                            &body.statements,
+                            field_names,
+                            adt_variants,
+                            field_types,
+                            ctors,
+                            interner,
+                        );
                     }
                     _ => {}
                 }
@@ -624,6 +644,8 @@ impl<'a> AstLowerer<'a> {
             &mut self.ctor_field_names,
             &mut self.adt_variants,
             &mut self.ctor_field_types,
+            &mut self.ctors,
+            self.interner,
         );
     }
 

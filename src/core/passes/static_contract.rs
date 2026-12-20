@@ -98,7 +98,7 @@ fn find_unbound_var(
         CoreType::Either(l, r) | CoreType::Map(l, r) => {
             find_unbound_var(l, bound, def, span).or_else(|| find_unbound_var(r, bound, def, span))
         }
-        CoreType::Tuple(items) | CoreType::Adt(_, items) => {
+        CoreType::Tuple(items) | CoreType::Adt(_, items) | CoreType::Dict(_, items) => {
             items.iter().find_map(|t| find_unbound_var(t, bound, def, span))
         }
         CoreType::Function(params, _, ret) => params
