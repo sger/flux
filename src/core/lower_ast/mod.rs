@@ -1833,6 +1833,46 @@ fn main() {
         assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::Int));
     }
 
+    /// A parameterised handler's state has the handler parameter's type, so
+    /// its binder has that type's rep (proposal 0213, rule 8).
+    #[test]
+    fn a_handlers_state_binder_has_its_parameters_rep() {
+        let src = r#"
+effect Counter {
+    next : () -> Int
+}
+
+fn compute() -> Int with Counter {
+    perform Counter.next()
+}
+
+fn main() -> Int {
+    compute() handle Counter(0) {
+        next(resume, state) -> resume(state, state + 1)
+    }
+}
+"#;
+        let (prog, hm, interner) = parse_and_infer_full(src);
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let handler =
+            core.defs.iter().find_map(|def| find_handler(&def.expr)).expect("the Counter handler");
+        assert_eq!(handler.state_ty, Some(crate::core::CoreType::Int));
+        let state = handler.state.expect("a state binder");
+        assert_eq!(state.rep, crate::core::FluxRep::IntRep, "{state:?}");
+    }
+
+    fn find_handler(expr: &CoreExpr) -> Option<crate::core::CoreHandler> {
+        match expr {
+            CoreExpr::Handle { handlers, .. } => handlers.first().cloned(),
+            CoreExpr::Lam { body, .. } => find_handler(body),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+                find_handler(rhs).or_else(|| find_handler(body))
+            }
+            _ => None,
+        }
+    }
+
     /// KI-217: a module function's parameters came from a bare-name lookup
     /// in the final type environment, which returns the last binding of that
     /// name, here the top-level `size(x: Int)`. `M.size` takes Strings.
