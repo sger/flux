@@ -40,6 +40,15 @@ use std::time::Duration;
 /// `cargo test` runs on multiple threads by default.
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Set on a run that has to use the cache. `FLUX_VERIFY_EACH=1` runs every
+/// IR check after every pass, so it turns the module cache off, which a
+/// cached module would skip (proposal 0190 §14). A test of the cache, or of
+/// what a cached run prints, takes it off with this, as GHC's testsuite takes
+/// `-dcore-lint` off a test with `no_lint`. A pair, for `Command::envs` and
+/// for the runners that take a list of variables.
+#[allow(dead_code)]
+pub const NO_VERIFY_EACH: (&str, &str) = ("FLUX_VERIFY_EACH", "0");
+
 #[allow(dead_code)]
 pub fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -244,6 +253,8 @@ fn build_template(root: &Path, key: &str) {
             .args(*variant)
             .args(cache_args_for(&cache))
             .env("NO_COLOR", "1")
+            // The template is a cache, so it is built with the cache on.
+            .envs([NO_VERIFY_EACH])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();

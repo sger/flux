@@ -28,7 +28,14 @@ fn prepare(name: &str) -> Scratch {
 
 fn flux(scratch: &Scratch, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flux"));
-    command.current_dir(scratch.path()).args(args).args(scratch.cache_args()).env("NO_COLOR", "1");
+    // The sessions are snapshots of a cached run: uncached, the VM shows
+    // some of them differently (KI-296).
+    command
+        .current_dir(scratch.path())
+        .args(args)
+        .args(scratch.cache_args())
+        .env("NO_COLOR", "1")
+        .envs([scratch::NO_VERIFY_EACH]);
     for (key, value) in env {
         command.env(key, value);
     }

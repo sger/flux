@@ -76,6 +76,8 @@ fn run_flux_trace_snapshot(args: &[&str]) -> String {
         .args(scratch.cache_args())
         .args(args)
         .env("NO_COLOR", "1")
+        // The trace reports whether the cache is on.
+        .envs([scratch::NO_VERIFY_EACH])
         .output()
         .unwrap_or_else(|e| panic!("failed to run flux with args {:?}: {e}", args));
 
