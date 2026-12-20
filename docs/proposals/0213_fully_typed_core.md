@@ -372,8 +372,9 @@ A call whose callee has a closed, empty row performs no effect, so
 [representation]: #representation
 
 `rep_of(&CoreType) -> FluxRep` is the one function that maps a type to its
-representation. It replaces `FluxRep::from_infer_type` and
-`FluxRep::from_core_type` (`src/core/mod.rs:321-345`). Until Phase 5 the lint
+representation. Phase 0 put it in `src/core/mod.rs` in place of
+`FluxRep::from_infer_type` and `FluxRep::from_core_type`; lowering reaches it
+for an inferred type through `rep_of_infer`. Until Phase 5 the lint
 checks each binder's `rep` against it. In Phase 5 binders lose `rep` before
 Aether, and Aether's explicit boxing calls `rep_of` once per binder. After
 explicit boxing, Aether keeps its own representation annotations, which depend
@@ -413,6 +414,35 @@ recorded.
   (`--dump-cfg -O --no-cache` under hyperfine). On 2026-12-19 today's
   `--verify-each` added 8 to 11% to that time.
 
+Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.4 are done and 0.5 is open.
+What Phase 0 decided:
+
+- **Rule 8 until task 1.4.** It checks the binders that their binding form
+  types (a lambda's parameters, a handler's parameters and state) or that the
+  definition's `binder_types` records. Pattern and definition binders have no
+  type yet, so it does not check them.
+- **`LintFlags { check_reps }`.** The rep check is switched per stage, as
+  GHC's `lf_check_fixed_rep` is. It is off for explicit boxing's output, where
+  reps follow position as well as type (0210).
+- **What rule 8 found.** Three lowering bugs, fixed. A specialised function
+  (0187 B1) recorded its scheme's types while its binders took its
+  instantiation's reps; it now records the instantiation's. A handler's state
+  binder now has its parameter's rep. A nested function's scheme is looked up
+  by its bare name and can be another function's, so it records no parameter
+  types; its result type still comes from that lookup (KI-295, fixed by 2.2).
+- **0.2 covers the whole suite.** CI sets `FLUX_VERIFY_EACH=1` for every test.
+  The checks turn the module cache off, so a test of the cache, or of what a
+  cached run prints, opts out with `NO_VERIFY_EACH`
+  (`tests/support/scratch.rs`), as GHC's `no_lint` takes `-dcore-lint` off a
+  test. Running uncached showed KI-190 again and found KI-296 and KI-297.
+- **0.4 is a metric, not a per-pass count.** `flux --metrics` reports
+  `core_untyped_binders` over the program's own definitions, counted on the
+  Core that reaches Aether by the same reckoning as rule 8. `cargo xtask
+  verify`'s metrics step fails when it grows. The baseline is 43,436 untyped
+  binders in 389 fixtures on `vm` (`core_size` 119,401), and 44,198 in 390 on
+  `vm_opt`.
+- **No exemptions.** Nothing needed one, so task 2.6's list is not built yet.
+
 #### Phase 1: the type language and typed binders (L)
 
 Gate: every binder in lowering's output has a type, across the corpus.
@@ -443,7 +473,9 @@ corpus and fuzz seeds 1 and 2, with exemptions only for open KIs.
   included, keyed by `ExprId` (`src/ast/type_infer/expression/mod.rs:20`).
 - 2.2 Inference keeps each generalised binding's scheme by `ExprId`,
   replacing the span-keyed `binding_schemes_by_span`, and passes both records
-  to lowering (`src/cfg/mod.rs:161`, `src/compiler/mod.rs:2069`).
+  to lowering (`src/cfg/mod.rs:161`, `src/compiler/mod.rs:2069`). A nested
+  function then records its own parameter and result types, which Phase 0
+  left out (KI-295).
 - 2.3 Add `TyLam` and `TyApp`; make `Case.result_ty` required; add type
   arguments to `Con` and `Perform`, the result type to `Handle`, and a typed
   `resume`.
