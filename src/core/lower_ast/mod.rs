@@ -726,10 +726,6 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
-    pub(super) fn fresh_binder(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
-        self.bind_name(name)
-    }
-
     /// A binder of the inferred type `ty`.
     pub(super) fn bind_name_with_type(
         &mut self,
@@ -1143,7 +1139,7 @@ impl<'a> AstLowerer<'a> {
                 // Wrap: let $destructure = value in case $destructure of { pat -> () }
                 // At the top level we emit this as one def per bound variable by
                 // expanding the pattern into field accesses where possible.
-                self.expand_destructure_top_level(core_pat, rhs, *span, out);
+                self.expand_destructure_top_level(core_pat, rhs, value.expr_id(), *span, out);
             }
 
             // Return at top level is unusual but syntactically valid in some contexts.
@@ -1534,7 +1530,7 @@ impl<'a> AstLowerer<'a> {
                 // We use a special sentinel name for the tmp var.
                 let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 1_000_000);
                 self.fresh += 1;
-                let tmp_binder = self.fresh_binder(tmp_name);
+                let tmp_binder = self.bind_name_with_expr_type(tmp_name, value.expr_id());
                 let tmp_var = CoreExpr::bound_var(&tmp_binder, *s);
                 let alt = CoreAlt { pat: core_pat, guard: None, rhs: tail, span: *s };
                 CoreExpr::Let {
@@ -1555,7 +1551,7 @@ impl<'a> AstLowerer<'a> {
                 let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
                 self.fresh += 1;
                 CoreExpr::Let {
-                    var: self.fresh_binder(tmp_name),
+                    var: self.bind_name_with_expr_type(tmp_name, expression.expr_id()),
                     rhs: Box::new(self.lower_expr(expression)),
                     body: Box::new(tail),
                     span: *s,
@@ -1568,7 +1564,7 @@ impl<'a> AstLowerer<'a> {
                 let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
                 self.fresh += 1;
                 CoreExpr::Let {
-                    var: self.fresh_binder(tmp_name),
+                    var: self.bind_name_with_expr_type(tmp_name, expression.expr_id()),
                     rhs: Box::new(self.lower_expr(expression)),
                     body: Box::new(tail),
                     span: *s,
@@ -1607,7 +1603,7 @@ impl<'a> AstLowerer<'a> {
                 let tmp = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
                 self.fresh += 1;
                 CoreExpr::Let {
-                    var: self.fresh_binder(tmp),
+                    var: self.bind_name_with_expr_type(tmp, expression.expr_id()),
                     rhs: Box::new(self.lower_expr(expression)),
                     body: Box::new(CoreExpr::Lit(CoreLit::Unit, *s)),
                     span: *s,

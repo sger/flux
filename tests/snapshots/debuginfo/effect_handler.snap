@@ -9,8 +9,8 @@ main [fn] @11:1
   handler resume: ? @13:9
   handler __arg0: ? @11:1 (artificial)
   handler __resume_default: ? @11:1 (artificial)
-  let __tmp_2000000: ? @11:1 (artificial)
+  let __tmp_2000000: Unit @11:1 (artificial)
   handler __arg0: ? @11:1 (artificial)
   handler __resume_default: ? @11:1 (artificial)
-  let __tmp_2000001: ? @11:1 (artificial)
+  let __tmp_2000001: Unit @11:1 (artificial)
 effect Audit @3:1: log

@@ -80,9 +80,10 @@ impl<'a> super::AstLowerer<'a> {
                     | CoreExpr::LetRecGroup { .. }
                     | CoreExpr::Case { .. } => inner,
                     other => CoreExpr::Let {
-                        var: self.fresh_binder(crate::syntax::symbol::Symbol::new(
-                            3_000_000 + self.fresh,
-                        )),
+                        var: self.bind_name_of_type(
+                            crate::syntax::symbol::Symbol::new(3_000_000 + self.fresh),
+                            Some(crate::core::CoreType::Unit),
+                        ),
                         rhs: Box::new(CoreExpr::Lit(CoreLit::Unit, *span)),
                         body: Box::new(other),
                         span: *span,
