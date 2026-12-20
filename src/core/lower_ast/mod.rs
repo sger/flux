@@ -157,6 +157,7 @@ pub fn lower_program_ast_with_evidence(
         }
     }
     let mut core = CoreProgram::new(defs, top_level_items);
+    core.types = lowerer.types;
     core.ctors = lowerer.ctors;
     if let (Some(class_env), Some(interner)) = (class_env, interner) {
         core.dicts = super::DictTable::from_class_env(class_env, interner);
@@ -308,11 +309,13 @@ pub(super) struct AstLowerer<'a> {
     /// pick between two dictionaries for one class, so it is recorded here and
     /// handed to each `CoreDef` (Proposal 0179 Stage 4).
     pub(super) binder_types: HashMap<super::CoreBinderId, super::CoreType>,
+    /// The types of the binders made so far, which become the program's
+    /// (proposal 0213).
+    pub(super) types: super::TypeTable,
     /// Optional interner for resolving source-level type annotations.
     pub(super) interner: Option<&'a crate::syntax::interner::Interner>,
     /// Optional TypeEnv for looking up function parameter types (Phase 7).
     type_env: Option<&'a crate::types::type_env::TypeEnv>,
-    /// Optional effect op signatures for typed handler binders (Phase 7f).
     /// What inference recorded beside expression types (proposal 0213).
     pub(super) records: Option<&'a crate::ast::type_infer::TypeRecords>,
     /// Optional ClassEnv for compile-time class method dispatch (Phase 4 Step 5).
@@ -383,12 +386,6 @@ pub(super) struct AstLowerer<'a> {
     errors: Vec<crate::diagnostics::Diagnostic>,
 }
 
-/// [`super::rep_of`] for an inferred type. A type Core cannot hold yet is
-/// `TaggedRep`, the uniform word.
-fn rep_of_infer(ty: &InferType) -> super::FluxRep {
-    super::CoreType::try_from_infer(ty).map_or(super::FluxRep::TaggedRep, |ty| super::rep_of(&ty))
-}
-
 impl<'a> AstLowerer<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -404,6 +401,7 @@ impl<'a> AstLowerer<'a> {
             fresh: 0,
             next_binder_id: 0,
             binder_types: HashMap::new(),
+            types: super::TypeTable::default(),
             interner,
             type_env,
             records,
@@ -650,9 +648,27 @@ impl<'a> AstLowerer<'a> {
     }
 
     pub(super) fn bind_name(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
+        CoreBinder::new(self.next_binder_id(), name)
+    }
+
+    fn next_binder_id(&mut self) -> super::CoreBinderId {
         let id = super::CoreBinderId(self.next_binder_id);
         self.next_binder_id += 1;
-        CoreBinder::new(id, name)
+        id
+    }
+
+    /// A binder of type `ty`, whose rep is the one `ty` gives. Without a type
+    /// it is untyped and `TaggedRep`.
+    pub(super) fn bind_name_of_type(
+        &mut self,
+        name: crate::syntax::Identifier,
+        ty: Option<super::CoreType>,
+    ) -> CoreBinder {
+        let id = self.next_binder_id();
+        match ty {
+            Some(ty) => CoreBinder::typed(id, name, self.types.intern(ty), &self.types),
+            None => CoreBinder::new(id, name),
+        }
     }
 
     /// A nested function's parameter when inference recorded no scheme for
@@ -675,21 +691,18 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
-    /// Create a binder with a known runtime representation from HM type info.
+    /// A binder of the type inference gave the expression `expr_id`.
     pub(super) fn bind_name_with_expr_type(
         &mut self,
         name: crate::syntax::Identifier,
         expr_id: ExprId,
     ) -> CoreBinder {
-        let id = super::CoreBinderId(self.next_binder_id);
-        self.next_binder_id += 1;
-        let rep = self.rep_for_expr(expr_id);
-        // Keep the full type too: `rep` collapses every boxed type to
-        // `TaggedRep`, which cannot tell one rigid parameter from another.
-        if let Some(ty) = self.hm_type(expr_id).as_ref().and_then(super::CoreType::try_from_infer) {
-            self.binder_types.insert(id, ty);
+        let ty = self.hm_type(expr_id).as_ref().and_then(super::CoreType::try_from_infer);
+        let binder = self.bind_name_of_type(name, ty.clone());
+        if let Some(ty) = ty {
+            self.binder_types.insert(binder.id, ty);
         }
-        CoreBinder::with_rep(id, name, rep)
+        binder
     }
 
     /// The HM type recorded for an expression, under any specialisation in
@@ -713,25 +726,17 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
-    /// Get the `FluxRep` for an expression from HM type info.
-    pub(super) fn rep_for_expr(&self, id: ExprId) -> super::FluxRep {
-        self.hm_type(id).map(|ty| rep_of_infer(&ty)).unwrap_or(super::FluxRep::TaggedRep)
-    }
-
     pub(super) fn fresh_binder(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
         self.bind_name(name)
     }
 
-    /// Create a binder with a rep derived from a known `InferType`.
+    /// A binder of the inferred type `ty`.
     pub(super) fn bind_name_with_type(
         &mut self,
         name: crate::syntax::Identifier,
         ty: &InferType,
     ) -> CoreBinder {
-        let id = super::CoreBinderId(self.next_binder_id);
-        self.next_binder_id += 1;
-        let rep = rep_of_infer(ty);
-        CoreBinder::with_rep(id, name, rep)
+        self.bind_name_of_type(name, super::CoreType::try_from_infer(ty))
     }
 
     /// Create binders whose runtime representation is derived from HM param types.
