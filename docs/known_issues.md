@@ -4674,6 +4674,14 @@ native backend segfaults. So the defect is downstream of Core: a synthesized
 selection and closure conversion; every lambda the ordinary path builds carries
 types. Fixing that is the next step, not more work on evidence.
 
+**Since 2026-12-20** (proposal 0213, Phase 0): `twice` has one instantiation,
+so it is lowered at `a = Int`, and its parameter types are now recorded as
+that instantiation's. The VM checks a typed function's arguments on entry, so
+it now rejects the closure at the call to `twice`, `error[E1004]` with
+`expected type: (Int) -> Int`, rather than at `f(f(x))` with `E1000`. The bug
+is the same; the fixture `ki_090_constrained_fn_as_value.flx` pins the new
+error.
+
 ### KI-086 — A class declared inside a `module` loses its default method bodies
 
 **Severity:** High · **Area:** type classes, module interfaces · **Verified:** 2026-09-11 · **From:** Proposal 0186

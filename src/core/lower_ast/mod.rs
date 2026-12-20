@@ -688,11 +688,17 @@ impl<'a> AstLowerer<'a> {
     /// recorded type still names the generalized variable, and the concrete
     /// type is only reached by applying the substitution.
     pub(super) fn hm_type(&self, id: ExprId) -> Option<InferType> {
-        let ty = self.hm_expr_types.get(&id)?;
-        Some(match self.active_subst.as_ref() {
-            Some(subst) => ty.apply_type_subst(subst),
-            None => ty.clone(),
-        })
+        self.hm_expr_types.get(&id).map(|ty| self.under_active_subst(ty).into_owned())
+    }
+
+    /// `ty` under the specialisation in force, if any. Binders' reps and the
+    /// types Core records for them both read through here, so they agree
+    /// (proposal 0213, rule 8).
+    fn under_active_subst<'t>(&self, ty: &'t InferType) -> std::borrow::Cow<'t, InferType> {
+        match self.active_subst.as_ref() {
+            Some(subst) => std::borrow::Cow::Owned(ty.apply_type_subst(subst)),
+            None => std::borrow::Cow::Borrowed(ty),
+        }
     }
 
     /// Get the `FluxRep` for an expression from HM type info.
@@ -722,7 +728,7 @@ impl<'a> AstLowerer<'a> {
         parameters: &[crate::syntax::Identifier],
         lambda_expr_id: crate::syntax::expression::ExprId,
     ) -> Vec<CoreBinder> {
-        if let Some(fn_ty) = self.hm_expr_types.get(&lambda_expr_id) {
+        if let Some(fn_ty) = self.hm_type(lambda_expr_id) {
             let param_types = fn_ty.param_types();
             if param_types.len() == parameters.len() && !param_types.is_empty() {
                 return parameters
@@ -766,17 +772,9 @@ impl<'a> AstLowerer<'a> {
     ) -> Vec<CoreBinder> {
         // Try to get parameter types from the function's HM scheme.
         if let Some(scheme) = self.function_scheme(fn_name) {
-            let param_types = scheme.infer_type.param_types();
+            let fn_ty = self.under_active_subst(&scheme.infer_type).into_owned();
+            let param_types = fn_ty.param_types();
             if param_types.len() == parameters.len() && !param_types.is_empty() {
-                let param_types: std::borrow::Cow<'_, [InferType]> =
-                    match self.active_subst.as_ref() {
-                        Some(subst) => param_types
-                            .iter()
-                            .map(|ty| ty.apply_type_subst(subst))
-                            .collect::<Vec<_>>()
-                            .into(),
-                        None => param_types.into(),
-                    };
                 return parameters
                     .iter()
                     .zip(param_types.iter())
@@ -816,7 +814,7 @@ impl<'a> AstLowerer<'a> {
         &self,
         ty: Option<&InferType>,
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
-        match ty {
+        match ty.map(|ty| self.under_active_subst(ty)).as_deref() {
             Some(InferType::Fun(params, ret, _)) => (
                 params.iter().map(super::CoreType::try_from_infer).collect(),
                 super::CoreType::try_from_infer(ret),
@@ -845,8 +843,9 @@ impl<'a> AstLowerer<'a> {
         &self,
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
-        self.function_scheme(fn_name)
-            .and_then(|scheme| super::CoreType::try_from_infer(&scheme.infer_type))
+        self.function_scheme(fn_name).and_then(|scheme| {
+            super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))
+        })
     }
 
     /// Convert a source-level type annotation to a `CoreType`, if the interner
@@ -1808,6 +1807,30 @@ fn main() {
             panic!("twice is not a lambda: {:?}", def.expr);
         };
         assert_ne!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+    }
+
+    /// A function with one instantiation is lowered under it (0187 B1), so
+    /// its parameters are Int. Its recorded signature must say Int too, not
+    /// the scheme's variable, or the two disagree (proposal 0213, rule 8).
+    #[test]
+    fn a_specialised_function_records_its_instantiations_types() {
+        let src = r#"
+fn pick(a, b) { a }
+fn main() {
+    pick(1, 2)
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let pick = interner.intern("pick");
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let def = core.defs.iter().find(|def| def.name == pick).expect("pick");
+        let CoreExpr::Lam { params, param_types, result_ty, .. } = &def.expr else {
+            panic!("pick is not a lambda: {:?}", def.expr);
+        };
+        assert_eq!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+        assert_eq!(param_types[0], Some(crate::core::CoreType::Int));
+        assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::Int));
     }
 
     /// KI-217: a module function's parameters came from a bare-name lookup

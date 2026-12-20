@@ -2743,7 +2743,7 @@ letrec push : forall a. (Queue<a>, a) -> Queue<a> =
         let %t479:Box = ::(value#1335, back#1337)
         Queue#?[external](front#1336, #4001845[synthetic]#1845)
 
-letrec pop : forall a. (Queue<a>) -> Pop<a> =
+letrec pop : (Queue<Int>) -> Pop<Int> =
 λq#1339:Box.
     let %t480 = normalize#1330(q#1339)
     case #4001846[synthetic]#1846 of
@@ -2787,7 +2787,7 @@ letrec rotate_sum : (Queue<Int>, Int, Int) -> Int =
           _ →
             total#1351
 
-letrec drain_sum : forall a. (Queue<a>, a) -> a =
+letrec drain_sum : (Queue<Int>, Int) -> Int =
 λq#1355:Box, total#1356:Int.
     let %t494 = pop#1338(q#1355)
     case #4001860[synthetic]#1860 of

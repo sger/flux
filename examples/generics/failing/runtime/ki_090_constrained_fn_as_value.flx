@@ -1,8 +1,11 @@
 // expect: runtime_error
 // skip-way: vm_strict: KI-090 strict rejects the unresolved boundary (E425) that the normal run reaches at run time
 // GAP — owner: KI-090, High, 0.0.8 (item C7 / D5).
-// Measured 2026-09-11 on the VM: error[E1000] wrong number of arguments:
-// want=2, got=1.
+// Measured 2026-12-20 on the VM: error[E1004] at the call to `twice`, which
+// checks that its argument is an `(Int) -> Int` and finds `dbl`'s two-argument
+// closure. Until `twice`, specialised at Int, recorded its parameter types as
+// Int (proposal 0213, Phase 0), the error came from inside it: E1000, wrong
+// number of arguments, want=2, got=1.
 //
 // NOTE: this file compiles. The gap is at run time, which is why it lives here
 // rather than in ../compile/ — a compile-only snapshot records it as `ok` and
@@ -28,7 +31,7 @@
 // what breaks is the evidence reaching the value.
 
 fn twice<a>(f: (a) -> a, x: a) -> a {
-    f(f(x)) //~ E1000
+    f(f(x))
 }
 
 fn dbl<a: Num>(x: a) -> a {
@@ -36,5 +39,5 @@ fn dbl<a: Num>(x: a) -> a {
 }
 
 fn main() with IO {
-    print(twice(dbl, 2))
+    print(twice(dbl, 2)) //~ E1004
 }
