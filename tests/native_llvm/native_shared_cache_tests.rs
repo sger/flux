@@ -59,6 +59,7 @@ fn an_edit_recompiles_only_the_edited_file_on_the_next_build() {
             .args(scratch.cache_args())
             .env("NO_COLOR", "1")
             .env_remove("FLUX_AETHER_VERIFY")
+            .envs([scratch::NO_VERIFY_EACH])
             .output()
             .expect("run flux");
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -180,6 +181,7 @@ fn another_compiler_build_does_not_link_the_cached_support_object_ki197() {
             .env("FLUX_BUILD_ID", build_id)
             .env("FLUX_HOME", scratch.join("flux-home"))
             .env("NO_COLOR", "1")
+            .envs([scratch::NO_VERIFY_EACH])
             .output()
             .expect("run flux");
         assert!(

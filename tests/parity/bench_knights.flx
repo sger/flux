@@ -1,5 +1,6 @@
 // parity: vm, llvm
 // expect: success
+// expect-leak: llvm_heap <= 9744: KI-290 the top-level moves list is built again, and leaked, at each read
 // bug: The benchmark knights at a small size: Warnsdorff's knight's tour, with the
 //      visited squares in a list.
 // parity-expected-stdout-begin

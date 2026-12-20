@@ -2716,7 +2716,7 @@ letrec str_contains =
                   sc_go#1321(#4001811[synthetic]#1811))
         sc_go#1321(0)
 
-letrec copy_or_keep_head : forall a. (List<a>, Bool) -> List<a> =
+letrec copy_or_keep_head : (List<Int>, Bool) -> List<Int> =
 λxs#1326:Box, copy#1327:Bool.
     case xs#1326 of
       ::(h#1328:Int, t#1329:Box) →

@@ -387,6 +387,12 @@ pub(super) struct AstLowerer<'a> {
     errors: Vec<crate::diagnostics::Diagnostic>,
 }
 
+/// [`super::rep_of`] for an inferred type. A type Core cannot hold yet is
+/// `TaggedRep`, the uniform word.
+fn rep_of_infer(ty: &InferType) -> super::FluxRep {
+    super::CoreType::try_from_infer(ty).map_or(super::FluxRep::TaggedRep, |ty| super::rep_of(&ty))
+}
+
 impl<'a> AstLowerer<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -648,7 +654,7 @@ impl<'a> AstLowerer<'a> {
         let binder = self.bind_name(name);
         let rep = annotation
             .and_then(|ty| self.core_type_from_type_expr(ty))
-            .map(|ty| super::FluxRep::from_core_type(&ty));
+            .map(|ty| super::rep_of(&ty));
         match rep {
             Some(rep @ (super::FluxRep::IntRep | super::FluxRep::BoolRep)) => {
                 CoreBinder { rep, ..binder }
@@ -682,18 +688,22 @@ impl<'a> AstLowerer<'a> {
     /// recorded type still names the generalized variable, and the concrete
     /// type is only reached by applying the substitution.
     pub(super) fn hm_type(&self, id: ExprId) -> Option<InferType> {
-        let ty = self.hm_expr_types.get(&id)?;
-        Some(match self.active_subst.as_ref() {
-            Some(subst) => ty.apply_type_subst(subst),
-            None => ty.clone(),
-        })
+        self.hm_expr_types.get(&id).map(|ty| self.under_active_subst(ty).into_owned())
+    }
+
+    /// `ty` under the specialisation in force, if any. Binders' reps and the
+    /// types Core records for them both read through here, so they agree
+    /// (proposal 0213, rule 8).
+    fn under_active_subst<'t>(&self, ty: &'t InferType) -> std::borrow::Cow<'t, InferType> {
+        match self.active_subst.as_ref() {
+            Some(subst) => std::borrow::Cow::Owned(ty.apply_type_subst(subst)),
+            None => std::borrow::Cow::Borrowed(ty),
+        }
     }
 
     /// Get the `FluxRep` for an expression from HM type info.
     pub(super) fn rep_for_expr(&self, id: ExprId) -> super::FluxRep {
-        self.hm_type(id)
-            .map(|ty| super::FluxRep::from_infer_type(&ty))
-            .unwrap_or(super::FluxRep::TaggedRep)
+        self.hm_type(id).map(|ty| rep_of_infer(&ty)).unwrap_or(super::FluxRep::TaggedRep)
     }
 
     pub(super) fn fresh_binder(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
@@ -708,7 +718,7 @@ impl<'a> AstLowerer<'a> {
     ) -> CoreBinder {
         let id = super::CoreBinderId(self.next_binder_id);
         self.next_binder_id += 1;
-        let rep = super::FluxRep::from_infer_type(ty);
+        let rep = rep_of_infer(ty);
         CoreBinder::with_rep(id, name, rep)
     }
 
@@ -718,7 +728,7 @@ impl<'a> AstLowerer<'a> {
         parameters: &[crate::syntax::Identifier],
         lambda_expr_id: crate::syntax::expression::ExprId,
     ) -> Vec<CoreBinder> {
-        if let Some(fn_ty) = self.hm_expr_types.get(&lambda_expr_id) {
+        if let Some(fn_ty) = self.hm_type(lambda_expr_id) {
             let param_types = fn_ty.param_types();
             if param_types.len() == parameters.len() && !param_types.is_empty() {
                 return parameters
@@ -762,17 +772,9 @@ impl<'a> AstLowerer<'a> {
     ) -> Vec<CoreBinder> {
         // Try to get parameter types from the function's HM scheme.
         if let Some(scheme) = self.function_scheme(fn_name) {
-            let param_types = scheme.infer_type.param_types();
+            let fn_ty = self.under_active_subst(&scheme.infer_type).into_owned();
+            let param_types = fn_ty.param_types();
             if param_types.len() == parameters.len() && !param_types.is_empty() {
-                let param_types: std::borrow::Cow<'_, [InferType]> =
-                    match self.active_subst.as_ref() {
-                        Some(subst) => param_types
-                            .iter()
-                            .map(|ty| ty.apply_type_subst(subst))
-                            .collect::<Vec<_>>()
-                            .into(),
-                        None => param_types.into(),
-                    };
                 return parameters
                     .iter()
                     .zip(param_types.iter())
@@ -812,7 +814,7 @@ impl<'a> AstLowerer<'a> {
         &self,
         ty: Option<&InferType>,
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
-        match ty {
+        match ty.map(|ty| self.under_active_subst(ty)).as_deref() {
             Some(InferType::Fun(params, ret, _)) => (
                 params.iter().map(super::CoreType::try_from_infer).collect(),
                 super::CoreType::try_from_infer(ret),
@@ -837,12 +839,29 @@ impl<'a> AstLowerer<'a> {
         )
     }
 
+    /// A nested function's signature. Its scheme is looked up by its bare
+    /// name, which may find another function of that name (see
+    /// `bind_annotated_param`), so no parameter types are recorded: its
+    /// binders take no rep from that scheme either, and a recorded type that
+    /// disagrees with a binder's rep fails Core lint (proposal 0213, rule 8).
+    /// Task 2.2 gives lowering each function's own scheme.
+    ///
+    /// @KI-295: the result type still comes from that lookup.
+    fn nested_function_signature(
+        &self,
+        fn_name: crate::syntax::Identifier,
+    ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
+        let (_, result_ty) = self.lambda_signature_from_function_name(fn_name);
+        (Vec::new(), result_ty)
+    }
+
     fn full_function_core_type_from_name(
         &self,
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
-        self.function_scheme(fn_name)
-            .and_then(|scheme| super::CoreType::try_from_infer(&scheme.infer_type))
+        self.function_scheme(fn_name).and_then(|scheme| {
+            super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))
+        })
     }
 
     /// Convert a source-level type annotation to a `CoreType`, if the interner
@@ -1321,10 +1340,7 @@ impl<'a> AstLowerer<'a> {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
                 let params: Vec<_> = parameters.iter().map(|&p| self.bind_name(p)).collect();
-                let (mut param_types, result_ty) = self.lambda_signature_from_function_name(*name);
-                if !param_types.is_empty() && param_types.len() != params.len() {
-                    param_types = Vec::new();
-                }
+                let (param_types, result_ty) = self.nested_function_signature(*name);
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1390,10 +1406,7 @@ impl<'a> AstLowerer<'a> {
                         )
                     })
                     .collect();
-                let (mut param_types, result_ty) = self.lambda_signature_from_function_name(*name);
-                if !param_types.is_empty() && param_types.len() != params.len() {
-                    param_types = Vec::new();
-                }
+                let (param_types, result_ty) = self.nested_function_signature(*name);
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1804,6 +1817,112 @@ fn main() {
             panic!("twice is not a lambda: {:?}", def.expr);
         };
         assert_ne!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+    }
+
+    /// A function with one instantiation is lowered under it (0187 B1), so
+    /// its parameters are Int. Its recorded signature must say Int too, not
+    /// the scheme's variable, or the two disagree (proposal 0213, rule 8).
+    #[test]
+    fn a_specialised_function_records_its_instantiations_types() {
+        let src = r#"
+fn pick(a, b) { a }
+fn main() {
+    pick(1, 2)
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let pick = interner.intern("pick");
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let def = core.defs.iter().find(|def| def.name == pick).expect("pick");
+        let CoreExpr::Lam { params, param_types, result_ty, .. } = &def.expr else {
+            panic!("pick is not a lambda: {:?}", def.expr);
+        };
+        assert_eq!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+        assert_eq!(param_types[0], Some(crate::core::CoreType::Int));
+        assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::Int));
+    }
+
+    /// A parameterised handler's state has the handler parameter's type, so
+    /// its binder has that type's rep (proposal 0213, rule 8).
+    #[test]
+    fn a_handlers_state_binder_has_its_parameters_rep() {
+        let src = r#"
+effect Counter {
+    next : () -> Int
+}
+
+fn compute() -> Int with Counter {
+    perform Counter.next()
+}
+
+fn main() -> Int {
+    compute() handle Counter(0) {
+        next(resume, state) -> resume(state, state + 1)
+    }
+}
+"#;
+        let (prog, hm, interner) = parse_and_infer_full(src);
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let handler =
+            core.defs.iter().find_map(|def| find_handler(&def.expr)).expect("the Counter handler");
+        assert_eq!(handler.state_ty, Some(crate::core::CoreType::Int));
+        let state = handler.state.expect("a state binder");
+        assert_eq!(state.rep, crate::core::FluxRep::IntRep, "{state:?}");
+    }
+
+    /// A nested function's scheme is looked up by its bare name, which here
+    /// finds the top-level `helper(x: Int)`. Its parameter must not be
+    /// recorded as an Int: it is a String (proposal 0213, rule 8).
+    #[test]
+    fn a_nested_function_does_not_take_a_shadowed_functions_parameter_types() {
+        let src = r#"
+fn helper(x: Int) -> Int { x }
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+fn main() {
+    print(outer())
+    print(helper(1))
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let outer = interner.intern("outer");
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let def = core.defs.iter().find(|def| def.name == outer).expect("outer");
+        let nested = find_nested_lam(&def.expr).expect("the nested helper");
+        let CoreExpr::Lam { params, param_types, .. } = nested else { unreachable!() };
+        for (param, ty) in params.iter().zip(param_types) {
+            assert_ne!(ty.as_ref(), Some(&crate::core::CoreType::Int), "{param:?}");
+        }
+    }
+
+    /// The first lambda bound by a `letrec` inside `expr`.
+    fn find_nested_lam(expr: &CoreExpr) -> Option<&CoreExpr> {
+        match expr {
+            CoreExpr::LetRec { rhs, .. } if matches!(rhs.as_ref(), CoreExpr::Lam { .. }) => {
+                Some(rhs)
+            }
+            CoreExpr::Lam { body, .. } => find_nested_lam(body),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+                find_nested_lam(rhs).or_else(|| find_nested_lam(body))
+            }
+            _ => None,
+        }
+    }
+
+    fn find_handler(expr: &CoreExpr) -> Option<crate::core::CoreHandler> {
+        match expr {
+            CoreExpr::Handle { handlers, .. } => handlers.first().cloned(),
+            CoreExpr::Lam { body, .. } => find_handler(body),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+                find_handler(rhs).or_else(|| find_handler(body))
+            }
+            _ => None,
+        }
     }
 
     /// KI-217: a module function's parameters came from a bare-name lookup

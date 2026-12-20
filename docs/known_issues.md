@@ -68,6 +68,152 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-301 — `async_replay_opens_no_sockets` fails now and then: the recording can't listen on its port
+
+**Severity:** Low (one test fails now and then, and passes rerun) · **Area:** tests, `assert_tcp_replays_without_sockets` in `tests/replay/replay_cli_tests.rs`; the cause isn't found · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** `cargo xtask verify typed-core-p0b`
+
+`replay_cli_tests::async_replay_opens_no_sockets` records `async_tcp.flx`,
+which listens on a port from `free_port()`. Now and then the recording stops
+at once with `listen failed: Address already in use (os error 48)`, so the
+assertion on its exit code fails. It failed in `verify typed-core-p0b`'s
+suite, under `cargo test`, and once in 20 runs of
+`cargo test --all-features --test replay` after KI-300's fix. Both failures
+were this test on the VM; its native twin and
+`each_async_fixture_replays_on_the_vm`, which records the same program, did
+not fail. The second failure's output wasn't kept.
+
+What has been ruled out:
+- two calls in one process getting the same port: KI-300, fixed before the
+  second failure;
+- an outgoing connection taking the port: macOS's ephemeral range here is
+  49152–65535, and test ports are 20000–29999;
+- a closing connection still holding the port: `mio` binds with
+  `SO_REUSEADDR` on Unix.
+
+Another process listening in 20000–29999 at that moment, such as a second
+test run on the same machine, would explain it, as KI-141 allowed.
+
+### KI-298 — Natively, the value `main` returns is never released
+
+**Severity:** Low (one value leaks at exit; the answers are right) · **Area:** native code for `main`'s result; the cause isn't traced · **Verified:** 2026-12-20 (`main` at de991e52 through `bench_fasta.flx`, and `feat/typed-core`) · **From:** heap parity in `cargo xtask verify`, which found the fasta fixture failing on `main`
+
+```flux
+fn half(x: Float) -> Float { x / 2.0 }
+
+fn main() with IO {
+    print(1)
+    half(3.0)
+}
+```
+
+Both backends print 1. Built with `--native --leak-check`, the program
+reports one block live at exit, a Float allocated at `main` (line 5,
+`half(3.0)`). Printed instead, as `print(half(3.0))`, the value is released
+and nothing leaks. A `main` that ends with a call returning a two-element
+list leaks both cells.
+
+The fasta parity fixture, `bench_fasta.flx`, ends its `main` with
+`random(…)`, which returns the last seed. So one Float allocated in
+`next_seed` is live at exit, and the fixture's `llvm_heap` way allows that one
+block under this KI.
+
+### KI-297 — On the VM, a function with no annotations checks its arguments' types on entry only when compiled without the cache
+
+**Severity:** Low (only a program that already fails at run time fails differently) · **Area:** VM function contracts (`compile_function_statement`, `src/compiler/statement.rs`) under the module cache; the cause isn't traced · **Verified:** 2026-12-20 (`main` at de991e52, and `feat/typed-core`) · **From:** proposal 0213's Phase 0, where `cargo xtask verify` found the KI-090 fixture failing differently on `vm` and `vm_cached`
+
+```flux
+fn twice(f, x) {
+    f(f(x)) + 0
+}
+
+fn dbl<a: Num>(x: a) -> a {
+    x + x
+}
+
+fn main() with IO {
+    print(twice(dbl, 2))
+}
+```
+
+This is KI-090's program with `twice` left unannotated. With `--no-cache` the
+VM stops at the call to `twice` with `error[E1004]`, expected `(Int) -> Int`;
+with the cache, first run included, it stops inside `twice` with `error[E1000]`,
+wrong number of arguments, want=2, got=1. Both are KI-090; only where it is
+caught differs.
+
+A function with no annotations takes its runtime contract from the types its
+CFG function records (`runtime_contract_from_ir_function`). The uncached build
+gets one for `twice`; the cached build, which compiles module by module, checks
+nothing on entry. A function whose types are a variable gets no contract either
+way, which is why the two agreed on the generic `twice` until Phase 0 recorded
+a specialised function's types as its instantiation's.
+
+`ki_090_constrained_fn_as_value.flx` skips its uncached VM ways (`vm`,
+`vm_opt`, `vm_verify`) under this KI.
+
+### KI-296 — On the VM, a run with a cached stdlib and one without show different stack traces and reference counts
+
+**Severity:** Low (what a stack trace and the debugger show; no program prints differently) · **Area:** VM entry function and module loading under `--no-cache` · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, running the suite with `FLUX_VERIFY_EACH=1`, which turns the cache off
+
+```flux
+fn f(x: Int) -> Int { 10 / x }
+
+fn main() with IO {
+    print(f(0))
+}
+```
+
+The stack trace of this division by zero ends `at <entry>` on a default run
+and `at <main>` with `--no-cache`. The uncached path builds the entry function
+with `Compiler::bytecode`, which names it `<main>` (`src/compiler/mod.rs`); the
+cached path's entry has no name, and the trace falls back to `<entry>`
+(`src/vm/trace.rs`).
+
+In the debugger, `tests/debug/vm/refs.flx` stopped at line 6 shows `pair.1`,
+the literal `"pair"`, with 2 references cached and 3 uncached. The extra
+reference isn't traced.
+
+Uncached runs also load the stdlib under bare module names (`Add`, not
+`Flow.Add`, as in KI-037), which may be the common cause. The VM debugger's
+snapshot tests record the cached run, so their runner keeps the cache on
+(`NO_VERIFY_EACH`).
+
+### KI-295 — A nested function that shadows another records that function's result type in Core
+
+**Severity:** Low (a wrong type in Core; no wrong output found) · **Area:** AST to Core lowering of nested functions (`nested_function_signature`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, where Core lint's rep check (rule 8) found nested functions recording the wrong parameter types
+
+```flux
+fn helper(x: Int) -> Int { x }
+
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+
+fn main() {
+    print(outer())
+    print(helper(1))
+}
+```
+
+Lowering looks up a nested function's scheme by its bare name in the final
+type environment, which finds whatever was bound last under that name: here
+the top-level `helper(x: Int) -> Int`. So the nested `helper`'s `Lam` records
+`result_ty: Int` for a function that returns a String. Both backends print
+`"hi!"` and `1`.
+
+Its parameter types came from the same lookup and recorded `s` as an Int,
+which the rep check reports. Phase 0 stopped recording a nested function's
+parameter types, since its binders already take no rep from that scheme
+(`bind_annotated_param`). The result type is still recorded, because LIR
+reads a closure's result rep from it, and dropping it would change how every
+nested Int function returns natively.
+
+The fix is proposal 0213's task 2.2: inference keeps each binding's scheme by
+its id, and lowering reads the nested function's own scheme
+(`resolved_binding_schemes_by_span` has it today, keyed by span, and doesn't
+reach lowering).
+
 ### KI-294 — On the VM, a program with nested closures runs a different number of instructions from run to run
 
 **Severity:** Medium (verify's metrics step fails with nothing changed) · **Area:** the VM's run counts (`vm_instructions`, `src/vm/dispatch.rs`); the cause isn't traced · **Verified:** 2026-12-19 (0a44a10b) · **From:** Phase 6 of the benchmark roadmap, where `cargo xtask verify p6-inject --base p6-base --only parity,metrics` failed on two runs of the same tree
@@ -267,9 +413,14 @@ each read of `twice` runs the concatenation again, and nothing releases the
 result. With `base` 287 characters long, a million reads peak at 629 MiB
 natively; the VM stays at 18 MiB.
 
-A top-level list of constructors, such as knights' `moves`, doesn't grow:
-knights peaks at 1.7 MiB at its full size. Whether such a list is built once
-or is static data hasn't been checked.
+A top-level list of constructors leaks the same way. Knights' `moves` is
+eight `Move`s in a list, and the knights parity fixture,
+`bench_knights.flx`, built with `--native --leak-check`, ends with 9,744
+blocks live, all allocated at `moves`' definition: 609 reads of 16 blocks
+each. Knights still peaks at only 1.7 MiB at its full size, because each
+leaked copy is small. `FLUX_HEAP_STATS` shows `allocs=9941 frees=197`
+(2026-12-20, `feat/typed-core`). The fixture's `llvm_heap` way allows those
+9,744 blocks under this KI.
 
 fasta now builds `alu + alu` once, in `main`, and passes it down.
 
@@ -328,27 +479,6 @@ With `-O`, a copy (proposal 0212) can move a lambda's body into a function
 the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
 not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
 fixed.
-
-### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it
-
-**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`); the cause isn't traced · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c · **From:** a full parity run for proposal 0212 S1
-
-`tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
-alive while it builds and frees trees of about 0.5 MB many times. Built with
-`--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
-an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
-takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
-the change came before them.
-
-Parity gives a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
-so `llvm_heap` passes or times out on this fixture from one run to the next.
-It passed in a run on 2026-12-11 and timed out twice on 2026-12-12. The
-fixture skips `llvm_heap` until this is fixed.
-
-The debug heap records each block it hands out, so it is expected to be
-slower, but not by more than a thousand times. A cost that grows with the
-number of live blocks at each allocation or free would fit, since the large
-tree keeps many blocks live. That isn't checked.
 
 ### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
 
@@ -1809,6 +1939,12 @@ fn p(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> 
 fn main() with IO { print(p(4)) }
 ```
 
+2026-12-20 (`feat/typed-core`): `FLUX_VERIFY_EACH=1` turns the cache off, so
+it reaches this bug too. `a_value_with_255_fields_runs`
+(`tests/debug/native_debug_heap_tests/effects.rs`) returns a lambda over 255
+captures from an unannotated `make`, and its VM run stops with E1004 under the
+variable. That run keeps the cache on (`NO_VERIFY_EACH`) until this is fixed.
+
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
 **Severity:** High (formatting changes what a program prints, with no warning) · **Area:** Formatter (`src/syntax/formatter.rs`), LSP formatting · **Verified:** 2026-11-11 (f3e8e651) · **From:** 0201 (formatting `examples/guide/newline_calls.flx`)
@@ -2405,9 +2541,9 @@ freed block's count is 0, which they hand to the runtime.
 Not decided: compile the generated code with the same `-fsanitize` flags in
 those variants, which makes the object cache depend on the variant.
 
-### KI-158 — Two lldb tests fail now and then in a full sequential run of the `debug` suite
+### KI-158 — lldb sessions differ now and then under load: two `debug` tests and a debug-parity fixture
 
-**Severity:** Low · **Area:** tests, native debugger · **Verified:** 2026-11-02 (5f30cb65), macOS arm64, lldb-2103.0.34.407 · **From:** verification runs for the native runtime roadmap, tasks 5 and 6
+**Severity:** Low · **Area:** tests, native debugger · **Verified:** 2026-11-02 (5f30cb65), macOS arm64, lldb-2103.0.34.407; `effect_steps` on 2026-12-20 · **From:** verification runs for the native runtime roadmap, tasks 5 and 6
 
 In five full runs of `cargo test --all-features --test debug --
 --test-threads=1` on 2026-11-01 and 2026-11-02, two failed, each on one test
@@ -2423,6 +2559,14 @@ Both passed 5 of 5 times when re-run alone straight after, and 10 of 10 each
 on 2026-11-02; the other three full runs passed. The failing runs kept only
 the panic line, not the session, so which line was missing is not known, nor
 the cause: lldb timing under load, or state left by an earlier test.
+
+On 2026-12-20 the debug parity step of `cargo xtask verify typed-core-p0b`,
+which runs its fixtures in parallel jobs, failed on
+`tests/parity_debug/effect_steps.flx`. After `step` from the `perform` at line
+25, lldb stopped at `decide` line 26 where the VM debugger stopped in the
+handler at line 36, and its backtraces listed the frames in a different
+order. The compiler hadn't changed since a run where it passed, and rerun
+alone the fixture passed 5 of 5 (`feat/typed-core`).
 
 ### KI-157 — A map key or ordering operand that is not an Int, Bool or String type-checks, then stops at run time
 
@@ -4674,6 +4818,15 @@ native backend segfaults. So the defect is downstream of Core: a synthesized
 selection and closure conversion; every lambda the ordinary path builds carries
 types. Fixing that is the next step, not more work on evidence.
 
+**Since 2026-12-20** (proposal 0213, Phase 0): `twice` has one instantiation,
+so it is lowered at `a = Int`, and its parameter types are now recorded as
+that instantiation's. An uncached VM build checks those types on entry, so it
+rejects the closure at the call to `twice`, `error[E1004]` with
+`expected type: (Int) -> Int`. A cached VM build and the native backend still
+stop at `f(f(x))` with `E1000` (KI-297). The bug is the same. The fixture
+`ki_090_constrained_fn_as_value.flx` pins `E1000` and skips the uncached VM
+ways; its runtime snapshot, an uncached VM run, shows `E1004`.
+
 ### KI-086 — A class declared inside a `module` loses its default method bodies
 
 **Severity:** High · **Area:** type classes, module interfaces · **Verified:** 2026-09-11 · **From:** Proposal 0186
@@ -4825,6 +4978,114 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it — FIXED 2026-12-20
+
+**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`) · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c; **verified fixed** 2026-12-20 (`feat/typed-core`), 19.7 s and passing on `llvm_heap` · **From:** a full parity run for proposal 0212 S1
+
+`tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
+alive while it builds and frees trees of about 0.5 MB many times. Built with
+`--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
+an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
+takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
+the change came before them.
+
+Parity gave a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
+so `llvm_heap` passed or timed out on this fixture from one run to the next.
+It passed in a run on 2026-12-11 and timed out twice on 2026-12-12, so the
+fixture skipped `llvm_heap`.
+
+The debug heap records each block it hands out, so it was expected to be
+slower, but not by more than a thousand times. A cost that grows with the
+number of live blocks at each allocation or free would have fitted, since the
+large tree keeps many blocks live.
+
+**Fixed** with KI-299, which found the cost: the debug heap records a
+16-frame stack at every allocation and every free, a fixed cost per block
+rather than one that grows with the live blocks. Heap parity now gives each
+way 300 s (`xtask/src/parity.rs`), and the fixture no longer skips
+`llvm_heap`: it takes 19.7 s there and passes. The debug heap's cost stays.
+
+### KI-299 — Under `--leak-check`, a native loop that allocates millions of blocks outruns parity's 60-second limit — FIXED 2026-12-20
+
+**Severity:** Medium (heap parity failed, so `cargo xtask verify` failed, on programs that are right) · **Area:** the debug heap (`runtime/c/rc.c` under `FLUX_DEBUG_HEAP`, which records stacks through `flux_capture_site` in `src/runtime/backtrace_abi.rs`); a limitation of its design · **Verified fixed:** 2026-12-20 (`feat/typed-core`), by heap parity on both fixtures with the new limit · **From:** heap parity in `cargo xtask verify`, which timed out on both fixtures on `main`
+
+```flux
+type Gen = Empty | Thunk(Int, () -> Gen)
+
+fn gen(i: Int) -> Gen {
+    if i == 0 { Empty } else { Thunk(i, \() -> gen(i - 1)) }
+}
+
+fn pull(a: Int, g: Gen) -> Int {
+    match g {
+        Empty -> a,
+        Thunk(v, f) -> pull(v + a, f()),
+    }
+}
+
+fn main() with IO {
+    print(pull(0, gen(2000000)))
+}
+```
+
+This is `tail_call_passes_a_closure_calls_result_ki234.flx`. Built with
+`--native`, it prints 2000001000000 in 0.22 s. Built with `--native
+--leak-check`, it prints the same and reports no leak, but takes 73.4 s and
+peaks at 1.04 GB. Parity stopped it at 60 s, so its `llvm_heap` way failed.
+`tail_call_to_another_function_ki235.flx` takes 0.26 s and 109.1 s.
+
+The time grows with the stream's length: 1.15 s for 25,000 elements, 2.09 s
+for 50,000 and 3.97 s for 100,000, about 38 µs an element with the debug
+heap against 0.1 µs without. Each element allocates a `Thunk` and a closure.
+The debug heap gives every block a prefix and records a 16-frame stack with
+`backtrace::trace` when it is allocated and again when it is freed. It never
+gives a freed block back, so it can report a later use of it, which is where
+the memory goes.
+
+Both fixtures need their 2,000,000 turns: at that length the bugs they guard
+overflowed the stack.
+
+Fixtures that finish well inside 60 s alone can still cross it among verify's
+parallel jobs. In `verify typed-core-p0b` two more timed out:
+`bench_constraints.flx`, 32.1 s alone on the debug heap against 0.32 s
+without it, and `effect_forwarded_performs_ki244.flx`, 21.5 s against
+0.22 s.
+
+**Fixed** in `xtask/src/parity.rs`: a parity run with `llvm_heap` among its
+ways gives each way 300 s, about twice the slowest fixture's time alone, as
+nextest's `terminate-after` does, so a program that hangs still fails. The
+two tail-call fixtures no longer skip `llvm_heap`, and both pass on it. The
+debug heap's cost per block is by design and stays.
+
+KI-287 was this cost too, filed on 2026-12-12 for
+`collection_alloc_chunk_refill.flx` (20 s on the debug heap, 0.014 s
+without), before its cause was known. It is resolved with this entry, and its
+fixture no longer skips `llvm_heap` either.
+
+### KI-300 — `free_port()` picks a new offset at every call, so two tests in one process can get the same port — FIXED 2026-12-20
+
+**Severity:** Low (a network test could fail now and then) · **Area:** tests, `free_port()` in `tests/support/scratch.rs` · **Verified fixed:** 2026-12-20 (`feat/typed-core`), by `free_port_gives_each_call_in_a_process_its_own_port_ki300` · **From:** looking into KI-301 after `cargo xtask verify typed-core-p0b`
+
+KI-141's fix meant each process to start at its own offset in 20000–29999
+and count up from it, so that calls in one process never repeat a port. But
+`free_port()` computed the offset inside the call, from the process id and
+the clock's nanoseconds, so every call started somewhere new and the counter
+only added to a random number. `verify` runs the suite with `cargo test`,
+where a binary's tests run as threads of one process. Two tests that called
+`free_port()` could then draw the same port, and the second to bind it
+failed.
+Under nextest each test is its own process, and the network tests run one at
+a time in the `network` group, so the CI runs rarely met it. A thousand
+calls in one process gave 954 different ports.
+
+This was the first suspect for KI-301, but that failure came back after the
+fix.
+
+**Fixed** in `tests/support/scratch.rs`: the offset is drawn once per process
+and kept in a `OnceLock`, so the counter's steps give each call its own port.
+Test: `free_port_gives_each_call_in_a_process_its_own_port_ki300` in
+`tests/vm_runtime/vm_tcp_echo.rs`, where 1,000 calls give 1,000 ports.
 
 ### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call — FIXED 2026-12-11
 

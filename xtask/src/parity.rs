@@ -240,6 +240,19 @@ pub(crate) fn parity(
     parity_with_env(root, flux, dir, ways, check_skips, log, &[], &[])
 }
 
+/// The `--timeout` a run of `ways` needs beyond `parity-check`'s default.
+/// The debug heap records a stack at every allocation and free, so a program
+/// that allocates a lot runs several times slower on it than the default
+/// allows.
+fn timeout_args(ways: &str) -> Option<[&'static str; 2]> {
+    ways.split(',').any(|way| way == "llvm_heap").then_some(["--timeout", HEAP_TIMEOUT_SECS])
+}
+
+// @KI-299: the KI-235 fixture takes 109 s alone on the debug heap and about
+// twice that among verify's parallel jobs. Five minutes, as nextest's
+// terminate-after, so a program that hangs still fails.
+const HEAP_TIMEOUT_SECS: &str = "300";
+
 /// [`parity`], with `env` set for `parity-check` and the runs it starts, and
 /// `extra` arguments for `parity-check` itself.
 #[allow(clippy::too_many_arguments)]
@@ -270,16 +283,7 @@ pub(crate) fn parity_with_env(
             .args(["--known-issues", "docs/known_issues.md"])
             .args(check_skips.then_some("--check-skips"))
             .args(extra)
-            // The debug heap records a stack at every allocation and free,
-            // so a program that allocates a lot runs several times slower
-            // on it than parity-check's default allows.
-            .args(
-                ways.split(',')
-                    .any(|way| way == "llvm_heap")
-                    .then_some(["--timeout", "60"])
-                    .into_iter()
-                    .flatten(),
-            ),
+            .args(timeout_args(ways).into_iter().flatten()),
         None,
         |line| {
             if is_cargo_progress(line) {
@@ -422,6 +426,16 @@ fn is_parity_line(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The KI-235 fixture takes 109 s alone on the debug heap, and about
+    /// twice that among verify's parallel jobs (KI-299).
+    #[test]
+    fn a_heap_way_has_time_for_the_slowest_fixture_under_load() {
+        let [flag, secs] = timeout_args("llvm,llvm_heap").unwrap();
+        assert_eq!(flag, "--timeout");
+        assert!(secs.parse::<u64>().unwrap() >= 2 * 109, "{secs} s");
+        assert_eq!(timeout_args("vm,llvm"), None);
+    }
 
     #[test]
     fn colours_summary_numbers_by_meaning() {

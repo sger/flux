@@ -2165,8 +2165,10 @@ mod tests {
             let _ = checked(kept, "reuse", None);
             assert_eq!(take_pass_failure().map(|(pass, _)| pass), Some("drop_spec"));
         });
-        let _ = checked(twice, "reuse", None);
-        assert!(take_pass_failure().is_none(), "nothing is checked without the flag");
+        crate::shared::verify_each::with_disabled(|| {
+            let _ = checked(twice, "reuse", None);
+            assert!(take_pass_failure().is_none(), "nothing is checked without the flag");
+        });
     }
 
     /// `filter`'s unique path: the cell is freed first, then `h`, which the

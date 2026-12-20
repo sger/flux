@@ -249,6 +249,10 @@ How to read it:
   it can't get that low. Across many cases, about one in twenty unchanged ones will dip
   below 0.05 by chance.
 - The VM counts repeat exactly, except `compiler_allocs`, which moves by a few dozen.
+- The timed runs leave out two variables a shell may set, so the terminal a run starts
+  from doesn't change its result. `FLUX_VERIFY_EACH=1` would turn the checks on and the
+  module cache off. VS Code's terminal sets `MallocNanoZone=0`, which turns off macOS's
+  allocator for small blocks and adds about 9% to a compile's instructions.
 
 Record a baseline on a quiet machine: on mains power, with Low Power Mode or power
 saving off, and with other heavy programs closed. Then commit it:
@@ -276,6 +280,27 @@ To profile a program outside `benchmarks/`, run samply on the same build:
 cargo build --profile profiling --features llvm --bin flux
 samply record target/profiling/flux examples/io/aoc_day1.flx
 ```
+
+## Compile time
+
+`cargo xtask bench compile` times compiling the benchmark programs rather than
+running them. Each program and its direct-style twin is compiled with
+`flux <program> --dump-cfg -O --no-cache` twice, plain and with `--verify-each`, in one
+hyperfine run. `--no-cache` compiles the standard library on every run too, so each
+figure includes it.
+
+```bash
+cargo xtask bench compile                    # every program
+cargo xtask bench compile effects --runs 5   # a group or one benchmark
+cargo xtask bench compile --save-baseline    # record benchmarks/baselines/<os>-<arch>/compile.json
+```
+
+The report, `target/bench/compile.md`, gives each program's time, peak memory and
+instructions retired, and what `--verify-each` adds to its instructions. It ends with
+the totals for both modes against the baseline, counted over the programs both runs
+compiled. Judge a change by the instruction totals: time varies by several percent
+between runs. A run of a group or one benchmark reads and writes
+`compile_<target>.json`, so it never replaces the baseline of every program.
 
 ## Compiler microbenchmarks
 
