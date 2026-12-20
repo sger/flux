@@ -395,8 +395,8 @@ fn run_core_passes_reports_aether_contract_stage() {
     let mut interner = Interner::new();
     let x = interner.intern("x");
     let x_binder = binder(0, x);
-    let mut program = CoreProgram {
-        defs: vec![CoreDef {
+    let mut program = CoreProgram::new(
+        vec![CoreDef {
             binder_types: Default::default(),
             name: x,
             binder: x_binder,
@@ -409,8 +409,8 @@ fn run_core_passes_reports_aether_contract_stage() {
             fip: None,
             span: s(),
         }],
-        top_level_items: Vec::new(),
-    };
+        Vec::new(),
+    );
 
     run_core_passes_with_interner(&mut program, &interner, false)
         .expect("semantic core passes should succeed without Aether validation");
@@ -472,9 +472,9 @@ fn primop_promote_keeps_bare_delete_bound_to_flow_list_delete() {
         span: s(),
     };
 
-    let mut program = CoreProgram {
-        defs: vec![delete_def, main_def],
-        top_level_items: vec![
+    let mut program = CoreProgram::new(
+        vec![delete_def, main_def],
+        vec![
             CoreTopLevelItem::Module {
                 name: flow,
                 body: vec![CoreTopLevelItem::Module {
@@ -504,7 +504,7 @@ fn primop_promote_keeps_bare_delete_bound_to_flow_list_delete() {
                 span: s(),
             },
         ],
-    };
+    );
 
     promote_builtins(&mut program, &interner);
 
@@ -542,9 +542,9 @@ fn primop_promote_promotes_explicit_map_delete_name() {
         span: s(),
     };
 
-    let mut program = CoreProgram {
-        defs: vec![main_def],
-        top_level_items: vec![CoreTopLevelItem::Function {
+    let mut program = CoreProgram::new(
+        vec![main_def],
+        vec![CoreTopLevelItem::Function {
             is_public: true,
             name: main,
             type_params: Vec::new(),
@@ -554,7 +554,7 @@ fn primop_promote_promotes_explicit_map_delete_name() {
             effects: Vec::new(),
             span: s(),
         }],
-    };
+    );
 
     promote_builtins(&mut program, &interner);
 
@@ -1159,7 +1159,7 @@ fn a_rejected_plan_reads_as_a_compiler_bug_and_names_its_function() {
         s(),
     ));
     let program = crate::aether::AetherProgram::new(
-        CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+        CoreProgram::new(Vec::new(), Vec::new()),
         vec![crate::aether::AetherDef { expr, ..def }],
         Vec::new(),
     );
@@ -1194,7 +1194,7 @@ fn a_rejected_top_level_expression_is_not_named_after_another_symbol_ki167() {
         s(),
     ));
     let program = crate::aether::AetherProgram::new(
-        CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+        CoreProgram::new(Vec::new(), Vec::new()),
         vec![crate::aether::AetherDef { expr, ..def }],
         Vec::new(),
     );
@@ -1228,8 +1228,7 @@ fn a_fresh_binder_id_is_above_every_id_a_pattern_binds_ki167() {
         join_ty: None,
         span: s(),
     };
-    let program =
-        CoreProgram { defs: vec![CoreDef::new(f, expr, false, s())], top_level_items: Vec::new() };
+    let program = CoreProgram::new(vec![CoreDef::new(f, expr, false, s())], Vec::new());
     assert_eq!(next_fresh_binder_id(&program), 10);
 }
 
@@ -1239,8 +1238,8 @@ fn core_lint_is_fatal_with_e998() {
     let f = interner.intern("f");
     let x = interner.intern("x");
     let x_binder = binder(0, x);
-    let mut program = CoreProgram {
-        defs: vec![CoreDef {
+    let mut program = CoreProgram::new(
+        vec![CoreDef {
             binder_types: Default::default(),
             name: f,
             binder: binder(1, f),
@@ -1259,8 +1258,8 @@ fn core_lint_is_fatal_with_e998() {
             fip: None,
             span: s(),
         }],
-        top_level_items: Vec::new(),
-    };
+        Vec::new(),
+    );
 
     let err = run_core_passes_with_interner(&mut program, &interner, false)
         .expect_err("malformed Core should fail");
@@ -1619,10 +1618,8 @@ fn the_program_s_own_binders_are_kept_not_the_compiler_s() {
         }),
         span: at(2, 4, 13),
     };
-    let program = CoreProgram {
-        defs: vec![CoreDef::new(binder(9, main), body, false, s())],
-        top_level_items: Vec::new(),
-    };
+    let program =
+        CoreProgram::new(vec![CoreDef::new(binder(9, main), body, false, s())], Vec::new());
     let kept = keep::source_binders(&program, &interner);
     assert_eq!(kept, [y.id].into_iter().collect());
 }
@@ -1733,7 +1730,7 @@ fn verify_each_names_the_core_pass_after_which_lint_fails() {
     assert!(message.contains("after `inline_lets` in `f`"), "{message}");
     assert!(check_pass(&def, &broken, "inline_lets", None, Some(&interner)).is_ok());
 
-    let empty = CoreProgram { defs: Vec::new(), top_level_items: Vec::new() };
+    let empty = CoreProgram::new(Vec::new(), Vec::new());
     crate::shared::verify_each::with_disabled(|| assert!(lint_scope(&empty).is_none()));
     crate::shared::verify_each::with_enabled(|| assert!(lint_scope(&empty).is_some()));
 }

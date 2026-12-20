@@ -21,7 +21,7 @@ pub mod passes;
 pub mod to_ir;
 pub mod types;
 
-pub use types::{CoreEffectRow, CoreType, rep_of};
+pub use types::{CoreEffectRow, CoreType, TypeId, TypeTable, rep_of};
 
 // ── Binder identity ──────────────────────────────────────────────────────────
 
@@ -2300,6 +2300,15 @@ pub struct InlineSite {
 pub struct CoreProgram {
     pub defs: Vec<CoreDef>,
     pub top_level_items: Vec<CoreTopLevelItem>,
+    /// The types its binders carry (proposal 0213).
+    pub types: TypeTable,
+}
+
+impl CoreProgram {
+    /// A program with no types yet.
+    pub fn new(defs: Vec<CoreDef>, top_level_items: Vec<CoreTopLevelItem>) -> Self {
+        Self { defs, top_level_items, types: TypeTable::default() }
+    }
 }
 
 // ── CoreExpr helpers ──────────────────────────────────────────────────────────

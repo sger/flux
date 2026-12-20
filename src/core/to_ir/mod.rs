@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn lower_empty_program() {
-        let prog = CoreProgram { defs: Vec::new(), top_level_items: Vec::new() };
+        let prog = CoreProgram::new(Vec::new(), Vec::new());
         let ir = lower_core_to_ir(&prog);
         // Entry function is always emitted.
         assert!(!ir.functions.is_empty());
@@ -565,15 +565,15 @@ mod tests {
         let mut interner = make_interner();
         let name = interner.intern("answer");
         let binder = binder(0, name);
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 binder,
                 CoreExpr::Lit(CoreLit::Int(42), Span::default()),
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let ir = lower_core_to_ir(&prog);
         assert!(!ir.functions.is_empty());
         assert!(ir.globals.contains(&name));
@@ -586,8 +586,8 @@ mod tests {
         let x_name = interner.intern("x");
         let f_binder = binder(0, f_name);
         let x_binder = binder(1, x_name);
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 f_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder],
@@ -599,8 +599,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let ir = lower_core_to_ir(&prog);
         // Should produce: entry function + the id function body.
         assert!(ir.functions.len() >= 2);
@@ -625,7 +625,7 @@ mod tests {
                 )
             })
             .collect();
-        let prog = CoreProgram { defs, top_level_items: Vec::new() };
+        let prog = CoreProgram::new(defs, Vec::new());
         let first = lower_core_to_ir(&prog).dump_text();
         for _ in 0..8 {
             assert_eq!(lower_core_to_ir(&prog).dump_text(), first);
@@ -713,8 +713,8 @@ mod tests {
         let add_binder = binder(0, add_name);
         let a_binder = binder(1, a);
         let b_binder = binder(2, b);
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 add_binder,
                 CoreExpr::Lam {
                     params: vec![a_binder, b_binder],
@@ -730,8 +730,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let ir = lower_core_to_ir(&prog);
         // add(a, b) = a + b: entry + the add function.
         assert!(ir.functions.len() >= 2);
@@ -796,10 +796,7 @@ mod tests {
             Box::new(crate::core::CoreType::Never),
         ));
 
-        let ir = lower_core_to_ir(&CoreProgram {
-            defs: vec![hash_def, abort_def],
-            top_level_items: Vec::new(),
-        });
+        let ir = lower_core_to_ir(&CoreProgram::new(vec![hash_def, abort_def], Vec::new()));
 
         let hash_fn = ir
             .functions
@@ -822,15 +819,15 @@ mod tests {
         let mut interner = make_interner();
         let name = interner.intern("bad");
         let bogus = binder(99, interner.intern("x"));
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 binder(0, name),
                 CoreExpr::bound_var(&bogus, Span::default()),
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let _ = lower_core_to_ir(&prog);
     }
 
@@ -847,9 +844,9 @@ mod tests {
         let string_name = interner.intern("String");
         let unit_name = interner.intern("Unit");
 
-        let core = CoreProgram {
-            defs: Vec::new(),
-            top_level_items: vec![
+        let core = CoreProgram::new(
+            Vec::new(),
+            vec![
                 crate::core::CoreTopLevelItem::Module {
                     name: module_name,
                     body: vec![crate::core::CoreTopLevelItem::Function {
@@ -910,7 +907,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-        };
+        );
         let ir = lower_core_to_ir(&core);
 
         assert!(matches!(ir.top_level_items.first(), Some(IrTopLevelItem::Module { .. })));
@@ -926,8 +923,8 @@ mod tests {
         let f_binder = binder(0, f_name);
         let xs_binder = binder(1, xs_name);
 
-        let core = CoreProgram {
-            defs: vec![CoreDef::new(
+        let core = CoreProgram::new(
+            vec![CoreDef::new(
                 f_binder,
                 CoreExpr::Lam {
                     params: vec![xs_binder],
@@ -939,8 +936,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let aether = AetherProgram::new(
             core.clone(),
             vec![AetherDef {
@@ -1004,8 +1001,8 @@ mod tests {
         let f_binder = binder(3, f_name);
         let z_binder = binder(4, z_name);
 
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 main_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder, y_binder],
@@ -1032,8 +1029,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let ir = lower_core_to_ir(&prog);
         let closure_fn = ir
@@ -1079,8 +1076,8 @@ mod tests {
         let n_binder = binder(13, n_name);
         let tmp_binder = binder(14, tmp_name);
 
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 main_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder],
@@ -1112,8 +1109,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let ir = lower_core_to_ir(&prog);
         let closure_fn = ir
@@ -1144,8 +1141,8 @@ mod tests {
         let resume_binder = binder(23, resume_name);
         let arg_binder = binder(24, arg_name);
 
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 main_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder, y_binder],
@@ -1177,8 +1174,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let ir = lower_core_to_ir(&prog);
         let handler_fn = ir

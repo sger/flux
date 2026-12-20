@@ -186,7 +186,7 @@ fn core_contract_accepts_concrete_result() {
     use flux::core::{CoreProgram, CoreType};
 
     // An empty program with no defs trivially satisfies the contract.
-    let prog = CoreProgram { defs: Vec::new(), top_level_items: Vec::new() };
+    let prog = CoreProgram::new(Vec::new(), Vec::new());
     let interner = Interner::new();
     let report = validate_core_static_contract(&prog, &interner);
     assert!(report.is_clean(), "empty program must pass Core contract");
@@ -231,7 +231,7 @@ fn core_contract_violation_includes_boundary_label() {
         fip: None,
         span: Span::default(),
     };
-    let prog = CoreProgram { defs: vec![def], top_level_items: Vec::new() };
+    let prog = CoreProgram::new(vec![def], Vec::new());
     let report = validate_core_static_contract(&prog, &interner);
     assert_eq!(report.violations.len(), 1, "expected one violation");
     let expected = BoundaryKind::BackendConcreteBoundary.label();
