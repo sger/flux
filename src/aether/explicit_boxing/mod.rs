@@ -59,7 +59,12 @@ pub(crate) fn run(
     if !crate::shared::verify_each::is_active() {
         return Ok(());
     }
-    crate::core::passes::core_lint_stage(program, PASS, interner)?;
+    crate::core::passes::core_lint_stage(
+        program,
+        PASS,
+        crate::core::passes::lint::LintFlags::AFTER_BOXING,
+        interner,
+    )?;
     check::check_program(program, workers, ctor_raw).map_err(|violations| {
         let detail = violations
             .iter()
