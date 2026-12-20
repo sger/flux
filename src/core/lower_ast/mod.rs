@@ -1932,6 +1932,55 @@ fn main() {
         }
     }
 
+    /// Lowers `prog` with everything inference gave it, as the compiler does.
+    fn lower_inferred(
+        prog: &crate::syntax::program::Program,
+        hm: &crate::ast::type_infer::InferProgramResult,
+        interner: &Interner,
+    ) -> CoreProgram {
+        lower_program_ast_full(prog, &hm.expr_types, Some(interner), Some(&hm.type_env))
+    }
+
+    /// The right-hand side of the first `letrec` binding `name` in `expr`.
+    fn find_letrec(expr: &CoreExpr, name: crate::syntax::Identifier) -> Option<&CoreExpr> {
+        match expr {
+            CoreExpr::LetRec { var, rhs, .. } if var.name == name => Some(rhs),
+            CoreExpr::Lam { body, .. } => find_letrec(body, name),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+                find_letrec(rhs, name).or_else(|| find_letrec(body, name))
+            }
+            _ => None,
+        }
+    }
+
+    /// KI-295: a nested function's scheme was looked up by its bare name in
+    /// the final type environment, which finds the top-level `helper(x: Int)`
+    /// bound last, so the nested `helper` recorded an Int result and no
+    /// parameter types. It takes Strings and returns one.
+    #[test]
+    fn a_nested_function_records_its_own_types_not_a_same_named_ones_ki295() {
+        let src = r#"
+fn helper(x: Int) -> Int { x }
+
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let (outer, helper) = (interner.intern("outer"), interner.intern("helper"));
+        let core = lower_inferred(&prog, &hm, &interner);
+        let def = core.defs.iter().find(|def| def.name == outer).expect("outer");
+        let Some(CoreExpr::Lam { params, param_types, result_ty, .. }) =
+            find_letrec(&def.expr, helper)
+        else {
+            panic!("the nested helper is not a letrec lambda: {:?}", def.expr);
+        };
+        assert_eq!(param_types, &[Some(crate::core::CoreType::String)]);
+        assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::String));
+        assert_eq!(params[0].rep, crate::core::FluxRep::BoxedRep, "{:?}", params[0]);
+    }
+
     /// KI-217: a module function's parameters came from a bare-name lookup
     /// in the final type environment, which returns the last binding of that
     /// name, here the top-level `size(x: Int)`. `M.size` takes Strings.
