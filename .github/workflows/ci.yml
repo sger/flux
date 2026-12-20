@@ -155,3 +155,48 @@ jobs:
       # nextest does not run doctests.
       - name: Doctests
         run: cargo test --workspace --all-features --doc
+
+  # The suite with FLUX_VERIFY_EACH=1, which runs every IR's checker after every
+  # pass of every compile, as GHC's testsuite passes -dcore-lint to every test
+  # (proposal 0213, task 0.2). A test of the cache opts out with NO_VERIFY_EACH
+  # (tests/support/scratch.rs), since the checks turn the cache off.
+  #
+  # Its own job, on one OS: with the cache off each compile builds the standard
+  # library again, which took the suite from about 10 to 53 minutes on the Linux
+  # runner (PR #93), and the checks do not depend on the platform. The
+  # `ci-verify-each` profile gives each test twenty minutes.
+  verify-each:
+    name: verify-each (ubuntu-24.04)
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.93.0
+
+      # The same cache key as `test`: both build the suite with every feature.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: test
+
+      - name: Install Linux native build toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential binutils lld lldb-18 llvm-18
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.143
+
+      - name: Build tests
+        run: cargo test-all --no-run
+
+      # `cargo test-all` with the profile changed; the alias names `ci`.
+      - name: Tests
+        env:
+          FLUX_VERIFY_EACH: "1"
+        run: cargo nextest run --workspace --all-features --profile ci-verify-each

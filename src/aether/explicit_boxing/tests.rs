@@ -96,7 +96,10 @@ fn boxed_with_ctors(
     if let Err(violations) = check::check_program(&program, workers, ctor_raw) {
         panic!("the checker rejects the output: {violations:?}\n{}", show(&program.defs[1].expr));
     }
-    if let Err(errors) = crate::core::passes::lint::lint_core_program(&program) {
+    if let Err(errors) = crate::core::passes::lint::lint_core_program(
+        &program,
+        crate::core::passes::lint::LintFlags::AFTER_BOXING,
+    ) {
         panic!("Core lint rejects the output: {errors:?}\n{}", show(&program.defs[1].expr));
     }
     let once = format!("{:?}", program.defs);

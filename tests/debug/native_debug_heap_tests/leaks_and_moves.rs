@@ -679,8 +679,9 @@ fn the_debug_heap_needs_the_native_backend() {
 #[test]
 fn debug_heap_binaries_are_cached_apart() {
     let scratch = Scratch::new("debug-heap-cache");
-    run(&scratch, FIXTURE, &["--native"], None);
-    run(&scratch, FIXTURE, &["--native", "--debug-heap"], None);
+    let cached = [scratch::NO_VERIFY_EACH];
+    run_env(&scratch, FIXTURE, &["--native"], &cached);
+    run_env(&scratch, FIXTURE, &["--native", "--debug-heap"], &cached);
     let binaries: Vec<String> = walk(scratch.path())
         .into_iter()
         .filter_map(|path| {

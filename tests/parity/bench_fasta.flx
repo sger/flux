@@ -1,5 +1,6 @@
 // parity: vm, llvm
 // expect: success
+// expect-leak: llvm_heap <= 1: KI-298 the last seed, which main returns, is never released
 // bug: The benchmark fasta at a small size: fasta's ALU repeat and two random DNA sequences, a line
 //      at a time.
 // parity-expected-stdout-begin

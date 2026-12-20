@@ -553,13 +553,19 @@ mod native {
     #[test]
     fn a_warm_native_replay_reuses_the_binary() {
         const UP_TO_DATE: &str = "binary up-to-date, skipping link";
+        // The binary is reused from the cache.
+        let cached = [scratch::NO_VERIFY_EACH];
         let case = Case::new("console");
         let tape = case.tape("run.jsonl");
-        let recorded = case.record(Backend::Native, &tape, "", &[]);
+        let recorded = case.record(Backend::Native, &tape, "", &cached);
         assert_eq!(recorded.code, 0, "{}", recorded.stderr);
 
-        let replayed =
-            case.run(Backend::Native, &["--verbose", "--replay", tape.to_str().unwrap()], "", &[]);
+        let replayed = case.run(
+            Backend::Native,
+            &["--verbose", "--replay", tape.to_str().unwrap()],
+            "",
+            &cached,
+        );
         assert_eq!(replayed.stdout, recorded.stdout, "{}", replayed.stderr);
         assert!(
             replayed.stderr.contains(UP_TO_DATE),
@@ -568,8 +574,12 @@ mod native {
         );
 
         let again = case.tape("again.jsonl");
-        let rerecorded =
-            case.run(Backend::Native, &["--verbose", "--record", again.to_str().unwrap()], "", &[]);
+        let rerecorded = case.run(
+            Backend::Native,
+            &["--verbose", "--record", again.to_str().unwrap()],
+            "",
+            &cached,
+        );
         assert_eq!(rerecorded.code, 0, "{}", rerecorded.stderr);
         assert!(
             rerecorded.stderr.contains(UP_TO_DATE),

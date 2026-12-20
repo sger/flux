@@ -1,4 +1,4 @@
-//! Core IR structural verification.
+//! Core IR verification.
 //!
 //! Validates invariants that must hold after every Core pass:
 //! - Binder scope: every variable reference resolves to an in-scope binder
@@ -6,13 +6,18 @@
 //! - Lambda/handler parameter count matches type annotation count
 //! - Case expressions have at least one alternative
 //! - LetRecGroup has at least one binding
+//! - A binder whose type Core records has the rep `rep_of` gives that type
+//!   (proposal 0213, rule 8), while `LintFlags::check_reps` is on
 //!
 //! Modeled after GHC's Core Lint (`GHC.Core.Lint`) and Flux's Aether
 //! verifier (`src/aether/verify.rs`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::core::{CoreBinderId, CoreDef, CoreExpr, CoreHandler, CorePat, CoreProgram};
+use crate::core::{
+    CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CorePat, CoreProgram, CoreType,
+    rep_of,
+};
 
 /// Fatal Core lint error.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +43,28 @@ pub enum CoreLintErrorKind {
     EmptyCaseAlts,
     /// `LetRecGroup` with zero bindings.
     LetRecGroupEmpty,
+    /// A binder's `rep` differs from `rep_of` of the type Core records for it.
+    RepMismatch,
+}
+
+/// Which checks a lint runs, as GHC's `LintFlags` switch checks by pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LintFlags {
+    /// Whether each typed binder's `rep` must be `rep_of` its type. Explicit
+    /// boxing changes reps by position on purpose (proposal 0210), so it is
+    /// off for that pass's output, like GHC's `lf_check_fixed_rep`.
+    pub check_reps: bool,
+}
+
+impl LintFlags {
+    /// For explicit boxing's output, where reps no longer follow types.
+    pub const AFTER_BOXING: Self = Self { check_reps: false };
+}
+
+impl Default for LintFlags {
+    fn default() -> Self {
+        Self { check_reps: true }
+    }
 }
 
 /// Verify Core IR invariants for an entire program.
@@ -47,253 +74,286 @@ pub enum CoreLintErrorKind {
 ///
 /// All top-level definition binders are in scope for every definition
 /// (mutual recursion at the module level).
-pub fn lint_core_program(program: &CoreProgram) -> Result<(), Vec<CoreLintError>> {
+pub fn lint_core_program(
+    program: &CoreProgram,
+    flags: LintFlags,
+) -> Result<(), Vec<CoreLintError>> {
+    let top_level: HashSet<CoreBinderId> = program.defs.iter().map(|d| d.binder.id).collect();
     let mut errors = Vec::new();
-    // Collect all top-level binder IDs — they are mutually in scope.
-    let top_level_scope: HashSet<CoreBinderId> = program.defs.iter().map(|d| d.binder.id).collect();
     for def in &program.defs {
-        let before = errors.len();
-        lint_expr(&def.expr, &mut top_level_scope.clone(), &mut errors);
-        // Tag new errors with the definition name.
-        for e in &mut errors[before..] {
-            e.def_name = Some(def.name);
-        }
+        let mut linter = Linter::new(top_level.clone(), &def.binder_types, flags);
+        linter.expr(&def.expr);
+        errors.extend(
+            linter.errors.into_iter().map(|e| CoreLintError { def_name: Some(def.name), ..e }),
+        );
     }
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
-}
-
-/// Verify Core IR invariants for a single definition.
-pub fn lint_core_def(def: &CoreDef) -> Result<(), Vec<CoreLintError>> {
-    let mut errors = Vec::new();
-    let mut in_scope = HashSet::new();
-    in_scope.insert(def.binder.id);
-    lint_expr(&def.expr, &mut in_scope, &mut errors);
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
 /// Verify one definition's body as `lint_core_program` does: every top-level
 /// binder in `top_level` is in scope. The body is passed on its own because
 /// `--verify-each` checks it between passes, while it is out of its
-/// definition (0190 §14).
+/// definition (0190 §14), so the definition's recorded binder types come with
+/// it.
 pub fn lint_core_expr(
     expr: &CoreExpr,
     top_level: &HashSet<CoreBinderId>,
+    binder_types: &HashMap<CoreBinderId, CoreType>,
+    flags: LintFlags,
 ) -> Result<(), Vec<CoreLintError>> {
-    let mut errors = Vec::new();
-    lint_expr(expr, &mut top_level.clone(), &mut errors);
-    if errors.is_empty() { Ok(()) } else { Err(errors) }
+    let mut linter = Linter::new(top_level.clone(), binder_types, flags);
+    linter.expr(expr);
+    linter.finish()
 }
 
-/// Recursively lint a Core expression, maintaining the in-scope binder set.
-fn lint_expr(
-    expr: &CoreExpr,
-    in_scope: &mut HashSet<CoreBinderId>,
-    errors: &mut Vec<CoreLintError>,
-) {
-    match expr {
-        CoreExpr::Var { var, .. } => {
-            if let Some(id) = var.binder
-                && !in_scope.contains(&id)
-            {
-                errors.push(CoreLintError {
-                    kind: CoreLintErrorKind::UnresolvedVar,
-                    def_name: None,
-                    message: format!(
-                        "variable `{}` references binder {:?} which is not in scope",
-                        var.name.as_u32(),
-                        id
-                    ),
-                });
-            }
+/// The binders in `def`'s body with no type Core records: neither their
+/// binding form nor the definition's `binder_types` gives one, so rule 8 has
+/// nothing to check them against. `--metrics` reports the sum as
+/// `core_untyped_binders` (proposal 0213, task 0.4), and Phases 1–3 bring it
+/// to zero.
+pub fn untyped_binders(def: &CoreDef) -> usize {
+    // Only the count is wanted: the walk starts with nothing in scope, and
+    // what it reports is dropped.
+    let mut linter =
+        Linter::new(HashSet::new(), &def.binder_types, LintFlags { check_reps: false });
+    linter.expr(&def.expr);
+    linter.untyped
+}
+
+/// One definition's walk: the binders in scope, the types its definition
+/// records for its binders, and what has been found so far.
+struct Linter<'a> {
+    in_scope: HashSet<CoreBinderId>,
+    binder_types: &'a HashMap<CoreBinderId, CoreType>,
+    flags: LintFlags,
+    errors: Vec<CoreLintError>,
+    /// Binders bound so far with no type to check, for [`untyped_binders`].
+    untyped: usize,
+}
+
+impl<'a> Linter<'a> {
+    fn new(
+        in_scope: HashSet<CoreBinderId>,
+        binder_types: &'a HashMap<CoreBinderId, CoreType>,
+        flags: LintFlags,
+    ) -> Self {
+        Self { in_scope, binder_types, flags, errors: Vec::new(), untyped: 0 }
+    }
+
+    fn finish(self) -> Result<(), Vec<CoreLintError>> {
+        if self.errors.is_empty() { Ok(()) } else { Err(self.errors) }
+    }
+
+    fn report(&mut self, kind: CoreLintErrorKind, message: String) {
+        self.errors.push(CoreLintError { kind, message, def_name: None });
+    }
+
+    /// Runs `f` with the current scope, then puts the scope back.
+    fn scoped(&mut self, f: impl FnOnce(&mut Self)) {
+        let saved = self.in_scope.clone();
+        f(self);
+        self.in_scope = saved;
+    }
+
+    /// Brings `binder` into scope. `ty` is the type its binding form records,
+    /// if any; otherwise the definition's `binder_types` may record one.
+    /// Binders with neither, such as pattern variables, are untyped until
+    /// proposal 0213's task 1.4, and rule 8 has nothing to check them against.
+    fn bind(&mut self, binder: &CoreBinder, ty: Option<&CoreType>) {
+        self.in_scope.insert(binder.id);
+        let Some(ty) = ty.or_else(|| self.binder_types.get(&binder.id)) else {
+            self.untyped += 1;
+            return;
+        };
+        let expected = rep_of(ty);
+        if self.flags.check_reps && binder.rep != expected {
+            self.report(
+                CoreLintErrorKind::RepMismatch,
+                format!(
+                    "binder {:?} (`{}`) has rep {:?}, but its type {ty:?} has rep {expected:?}",
+                    binder.id,
+                    binder.name.as_u32(),
+                    binder.rep
+                ),
+            );
         }
+    }
 
-        CoreExpr::Lit(..) => {}
-
-        CoreExpr::Lam { params, param_types, body, .. } => {
-            if !param_types.is_empty() && param_types.len() != params.len() {
-                errors.push(CoreLintError {
-                    kind: CoreLintErrorKind::LamParamTypeMismatch,
-                    def_name: None,
-                    message: format!(
-                        "Lam has {} params but {} param_types",
-                        params.len(),
-                        param_types.len()
-                    ),
-                });
-            }
-            check_duplicate_binders(params.iter().map(|b| b.id), "Lam", errors);
-            let saved = save_scope(in_scope);
-            for p in params {
-                in_scope.insert(p.id);
-            }
-            lint_expr(body, in_scope, errors);
-            restore_scope(in_scope, saved);
-        }
-
-        CoreExpr::App { func, args, .. } => {
-            lint_expr(func, in_scope, errors);
-            for arg in args {
-                lint_expr(arg, in_scope, errors);
-            }
-        }
-
-        CoreExpr::Let { var, rhs, body, .. } => {
-            lint_expr(rhs, in_scope, errors);
-            let saved = save_scope(in_scope);
-            in_scope.insert(var.id);
-            lint_expr(body, in_scope, errors);
-            restore_scope(in_scope, saved);
-        }
-
-        CoreExpr::LetRec { var, rhs, body, .. } => {
-            let saved = save_scope(in_scope);
-            in_scope.insert(var.id);
-            lint_expr(rhs, in_scope, errors);
-            lint_expr(body, in_scope, errors);
-            restore_scope(in_scope, saved);
-        }
-
-        CoreExpr::LetRecGroup { bindings, body, .. } => {
-            if bindings.is_empty() {
-                errors.push(CoreLintError {
-                    kind: CoreLintErrorKind::LetRecGroupEmpty,
-                    def_name: None,
-                    message: "LetRecGroup has zero bindings".to_string(),
-                });
-            }
-            check_duplicate_binders(bindings.iter().map(|(b, _)| b.id), "LetRecGroup", errors);
-            let saved = save_scope(in_scope);
-            for (binder, _) in bindings {
-                in_scope.insert(binder.id);
-            }
-            for (_, rhs) in bindings {
-                lint_expr(rhs, in_scope, errors);
-            }
-            lint_expr(body, in_scope, errors);
-            restore_scope(in_scope, saved);
-        }
-
-        CoreExpr::Case { scrutinee, alts, .. } => {
-            lint_expr(scrutinee, in_scope, errors);
-            for alt in alts {
-                let saved = save_scope(in_scope);
-                collect_pat_binders(&alt.pat, in_scope);
-                if let Some(guard) = &alt.guard {
-                    lint_expr(guard, in_scope, errors);
+    fn expr(&mut self, expr: &CoreExpr) {
+        match expr {
+            CoreExpr::Var { var, .. } => {
+                if let Some(id) = var.binder
+                    && !self.in_scope.contains(&id)
+                {
+                    self.report(
+                        CoreLintErrorKind::UnresolvedVar,
+                        format!(
+                            "variable `{}` references binder {:?} which is not in scope",
+                            var.name.as_u32(),
+                            id
+                        ),
+                    );
                 }
-                lint_expr(&alt.rhs, in_scope, errors);
-                restore_scope(in_scope, saved);
             }
-        }
 
-        CoreExpr::Con { fields, .. } => {
-            for field in fields {
-                lint_expr(field, in_scope, errors);
+            CoreExpr::Lit(..) => {}
+
+            CoreExpr::Lam { params, param_types, body, .. } => {
+                if !param_types.is_empty() && param_types.len() != params.len() {
+                    self.report(
+                        CoreLintErrorKind::LamParamTypeMismatch,
+                        format!(
+                            "Lam has {} params but {} param_types",
+                            params.len(),
+                            param_types.len()
+                        ),
+                    );
+                }
+                self.check_duplicate_binders(params.iter().map(|b| b.id), "Lam");
+                self.scoped(|this| {
+                    for (i, p) in params.iter().enumerate() {
+                        this.bind(p, param_types.get(i).and_then(Option::as_ref));
+                    }
+                    this.expr(body);
+                });
             }
-        }
 
-        CoreExpr::PrimOp { args, .. } => {
-            for arg in args {
-                lint_expr(arg, in_scope, errors);
+            CoreExpr::App { func, args, .. } => {
+                self.expr(func);
+                for arg in args {
+                    self.expr(arg);
+                }
             }
-        }
 
-        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-            lint_expr(object, in_scope, errors);
-        }
-
-        CoreExpr::Return { value, .. } => {
-            lint_expr(value, in_scope, errors);
-        }
-
-        CoreExpr::Perform { args, .. } => {
-            for arg in args {
-                lint_expr(arg, in_scope, errors);
+            CoreExpr::Let { var, rhs, body, .. } => {
+                self.expr(rhs);
+                self.scoped(|this| {
+                    this.bind(var, None);
+                    this.expr(body);
+                });
             }
-        }
 
-        CoreExpr::Handle { body, parameter, handlers, .. } => {
-            if let Some(parameter) = parameter {
-                lint_expr(parameter, in_scope, errors);
+            CoreExpr::LetRec { var, rhs, body, .. } => {
+                self.scoped(|this| {
+                    this.bind(var, None);
+                    this.expr(rhs);
+                    this.expr(body);
+                });
             }
-            lint_expr(body, in_scope, errors);
-            for handler in handlers {
-                lint_handler(handler, in_scope, errors);
+
+            CoreExpr::LetRecGroup { bindings, body, .. } => {
+                if bindings.is_empty() {
+                    self.report(
+                        CoreLintErrorKind::LetRecGroupEmpty,
+                        "LetRecGroup has zero bindings".to_string(),
+                    );
+                }
+                self.check_duplicate_binders(bindings.iter().map(|(b, _)| b.id), "LetRecGroup");
+                self.scoped(|this| {
+                    for (binder, _) in bindings {
+                        this.bind(binder, None);
+                    }
+                    for (_, rhs) in bindings {
+                        this.expr(rhs);
+                    }
+                    this.expr(body);
+                });
+            }
+
+            CoreExpr::Case { scrutinee, alts, .. } => {
+                self.expr(scrutinee);
+                for alt in alts {
+                    self.scoped(|this| {
+                        this.bind_pat(&alt.pat);
+                        if let Some(guard) = &alt.guard {
+                            this.expr(guard);
+                        }
+                        this.expr(&alt.rhs);
+                    });
+                }
+            }
+
+            CoreExpr::Con { fields, .. } => {
+                for field in fields {
+                    self.expr(field);
+                }
+            }
+
+            CoreExpr::PrimOp { args, .. } | CoreExpr::Perform { args, .. } => {
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+
+            CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+                self.expr(object);
+            }
+
+            CoreExpr::Return { value, .. } => {
+                self.expr(value);
+            }
+
+            CoreExpr::Handle { body, parameter, handlers, .. } => {
+                if let Some(parameter) = parameter {
+                    self.expr(parameter);
+                }
+                self.expr(body);
+                for handler in handlers {
+                    self.handler(handler);
+                }
             }
         }
     }
-}
 
-/// Lint one effect handler arm.
-fn lint_handler(
-    handler: &CoreHandler,
-    in_scope: &mut HashSet<CoreBinderId>,
-    errors: &mut Vec<CoreLintError>,
-) {
-    if !handler.param_types.is_empty() && handler.param_types.len() != handler.params.len() {
-        errors.push(CoreLintError {
-            kind: CoreLintErrorKind::HandlerParamTypeMismatch,
-            def_name: None,
-            message: format!(
-                "Handler has {} params but {} param_types",
-                handler.params.len(),
-                handler.param_types.len()
-            ),
+    /// Lint one effect handler arm.
+    fn handler(&mut self, handler: &CoreHandler) {
+        if !handler.param_types.is_empty() && handler.param_types.len() != handler.params.len() {
+            self.report(
+                CoreLintErrorKind::HandlerParamTypeMismatch,
+                format!(
+                    "Handler has {} params but {} param_types",
+                    handler.params.len(),
+                    handler.param_types.len()
+                ),
+            );
+        }
+        self.scoped(|this| {
+            for (i, p) in handler.params.iter().enumerate() {
+                this.bind(p, handler.param_types.get(i).and_then(Option::as_ref));
+            }
+            if let Some(state) = &handler.state {
+                this.bind(state, handler.state_ty.as_ref());
+            }
+            this.bind(&handler.resume, None);
+            this.expr(&handler.body);
         });
     }
-    let saved = save_scope(in_scope);
-    for p in &handler.params {
-        in_scope.insert(p.id);
-    }
-    if let Some(state) = &handler.state {
-        in_scope.insert(state.id);
-    }
-    in_scope.insert(handler.resume.id);
-    lint_expr(&handler.body, in_scope, errors);
-    restore_scope(in_scope, saved);
-}
 
-/// Collect binder IDs introduced by a pattern into the in-scope set.
-fn collect_pat_binders(pat: &CorePat, in_scope: &mut HashSet<CoreBinderId>) {
-    match pat {
-        CorePat::Var(binder) => {
-            in_scope.insert(binder.id);
+    /// Brings the binders a pattern introduces into scope.
+    fn bind_pat(&mut self, pat: &CorePat) {
+        match pat {
+            CorePat::Var(binder) => self.bind(binder, None),
+            CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
+                for f in fields {
+                    self.bind_pat(f);
+                }
+            }
+            CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
         }
-        CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
-            for f in fields {
-                collect_pat_binders(f, in_scope);
+    }
+
+    /// Check for duplicate binder IDs in a single binding form.
+    fn check_duplicate_binders(&mut self, ids: impl Iterator<Item = CoreBinderId>, context: &str) {
+        let mut seen = HashSet::new();
+        for id in ids {
+            if !seen.insert(id) {
+                self.report(
+                    CoreLintErrorKind::DuplicateBinder,
+                    format!("duplicate binder {id:?} in {context}"),
+                );
             }
         }
-        CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
     }
-}
-
-/// Check for duplicate binder IDs in a single binding form.
-fn check_duplicate_binders(
-    ids: impl Iterator<Item = CoreBinderId>,
-    context: &str,
-    errors: &mut Vec<CoreLintError>,
-) {
-    let mut seen = HashSet::new();
-    for id in ids {
-        if !seen.insert(id) {
-            errors.push(CoreLintError {
-                kind: CoreLintErrorKind::DuplicateBinder,
-                def_name: None,
-                message: format!("duplicate binder {:?} in {context}", id),
-            });
-        }
-    }
-}
-
-/// Snapshot the current scope for later restoration.
-fn save_scope(in_scope: &HashSet<CoreBinderId>) -> HashSet<CoreBinderId> {
-    in_scope.clone()
-}
-
-/// Restore the scope to a previous snapshot.
-fn restore_scope(in_scope: &mut HashSet<CoreBinderId>, saved: HashSet<CoreBinderId>) {
-    *in_scope = saved;
 }
 
 #[cfg(test)]
@@ -344,7 +404,7 @@ mod tests {
     #[test]
     fn lint_passes_for_simple_literal() {
         let program = make_program(vec![make_def(0, CoreExpr::Lit(CoreLit::Int(42), s()))]);
-        assert!(lint_core_program(&program).is_ok());
+        assert!(lint_core_program(&program, LintFlags::default()).is_ok());
     }
 
     #[test]
@@ -359,14 +419,14 @@ mod tests {
                 span: s(),
             },
         )]);
-        assert!(lint_core_program(&program).is_ok());
+        assert!(lint_core_program(&program, LintFlags::default()).is_ok());
     }
 
     #[test]
     fn lint_passes_for_external_var() {
         let program =
             make_program(vec![make_def(0, CoreExpr::Var { var: external_var_ref(99), span: s() })]);
-        assert!(lint_core_program(&program).is_ok());
+        assert!(lint_core_program(&program, LintFlags::default()).is_ok());
     }
 
     #[test]
@@ -380,7 +440,7 @@ mod tests {
                 span: s(),
             },
         )]);
-        assert!(lint_core_program(&program).is_ok());
+        assert!(lint_core_program(&program, LintFlags::default()).is_ok());
     }
 
     #[test]
@@ -395,7 +455,7 @@ mod tests {
                 span: s(),
             },
         )]);
-        assert!(lint_core_program(&program).is_ok());
+        assert!(lint_core_program(&program, LintFlags::default()).is_ok());
     }
 
     // ── Failing cases ────────────────────────────────────────────────────
@@ -409,7 +469,7 @@ mod tests {
                 span: s(),
             },
         )]);
-        let errors = lint_core_program(&program).unwrap_err();
+        let errors = lint_core_program(&program, LintFlags::default()).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].kind, CoreLintErrorKind::UnresolvedVar);
     }
@@ -426,7 +486,7 @@ mod tests {
                 span: s(),
             },
         )]);
-        let errors = lint_core_program(&program).unwrap_err();
+        let errors = lint_core_program(&program, LintFlags::default()).unwrap_err();
         assert!(errors.iter().any(|e| e.kind == CoreLintErrorKind::DuplicateBinder));
     }
 
@@ -442,7 +502,7 @@ mod tests {
                 span: s(),
             },
         )]);
-        let errors = lint_core_program(&program).unwrap_err();
+        let errors = lint_core_program(&program, LintFlags::default()).unwrap_err();
         assert!(errors.iter().any(|e| e.kind == CoreLintErrorKind::LamParamTypeMismatch));
     }
 
@@ -456,7 +516,7 @@ mod tests {
                 span: s(),
             },
         )]);
-        let errors = lint_core_program(&program).unwrap_err();
+        let errors = lint_core_program(&program, LintFlags::default()).unwrap_err();
         assert!(errors.iter().any(|e| e.kind == CoreLintErrorKind::LetRecGroupEmpty));
     }
 
@@ -476,8 +536,96 @@ mod tests {
                 span: s(),
             },
         )]);
-        let errors = lint_core_program(&program).unwrap_err();
+        let errors = lint_core_program(&program, LintFlags::default()).unwrap_err();
         assert_eq!(errors[0].kind, CoreLintErrorKind::UnresolvedVar);
+    }
+
+    // ── Rule 8: a typed binder's rep is `rep_of` its type ────────────────
+
+    fn int_lam(param: CoreBinder) -> CoreExpr {
+        CoreExpr::Lam {
+            params: vec![param],
+            param_types: vec![Some(CoreType::Int)],
+            result_ty: None,
+            body: Box::new(CoreExpr::Var { var: var_ref(1), span: s() }),
+            span: s(),
+        }
+    }
+
+    /// `let x = 1 in x`, with `x` recorded as an `Int` in the definition.
+    fn typed_let_def(var: CoreBinder) -> CoreDef {
+        let mut def = make_def(
+            0,
+            CoreExpr::Let {
+                var,
+                rhs: Box::new(CoreExpr::Lit(CoreLit::Int(1), s())),
+                body: Box::new(CoreExpr::Var { var: var_ref(1), span: s() }),
+                span: s(),
+            },
+        );
+        def.binder_types.insert(CoreBinderId(1), CoreType::Int);
+        def
+    }
+
+    fn rep_mismatches(result: Result<(), Vec<CoreLintError>>) -> usize {
+        result
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e.kind == CoreLintErrorKind::RepMismatch)
+            .count()
+    }
+
+    #[test]
+    fn a_lambda_parameter_typed_int_must_be_int_rep() {
+        let tagged = make_program(vec![make_def(0, int_lam(binder(1)))]);
+        assert_eq!(rep_mismatches(lint_core_program(&tagged, LintFlags::default())), 1);
+
+        let raw = CoreBinder::with_rep(CoreBinderId(1), Symbol::new(1), FluxRep::IntRep);
+        let matching = make_program(vec![make_def(0, int_lam(raw))]);
+        assert!(lint_core_program(&matching, LintFlags::default()).is_ok());
+    }
+
+    #[test]
+    fn a_let_binder_the_definition_types_must_match_its_rep() {
+        let program = make_program(vec![typed_let_def(binder(1))]);
+        assert_eq!(rep_mismatches(lint_core_program(&program, LintFlags::default())), 1);
+
+        // `--verify-each` lints a body between passes, out of its definition.
+        let def = &program.defs[0];
+        let top_level = HashSet::from([def.binder.id]);
+        let per_pass =
+            lint_core_expr(&def.expr, &top_level, &def.binder_types, LintFlags::default());
+        assert_eq!(rep_mismatches(per_pass), 1);
+    }
+
+    /// `\(x: Int) -> let y = 1 in y`: the lambda types `x`, nothing types `y`
+    /// until the definition records it.
+    #[test]
+    fn untyped_binders_counts_the_binders_rule_8_has_no_type_for() {
+        let body = CoreExpr::Let {
+            var: binder(2),
+            rhs: Box::new(CoreExpr::Lit(CoreLit::Int(1), s())),
+            body: Box::new(CoreExpr::Var { var: var_ref(2), span: s() }),
+            span: s(),
+        };
+        let lam = CoreExpr::Lam {
+            params: vec![binder(1)],
+            param_types: vec![Some(CoreType::Int)],
+            result_ty: None,
+            body: Box::new(body),
+            span: s(),
+        };
+        let mut def = make_def(0, lam);
+        assert_eq!(untyped_binders(&def), 1);
+        def.binder_types.insert(CoreBinderId(2), CoreType::Int);
+        assert_eq!(untyped_binders(&def), 0);
+    }
+
+    #[test]
+    fn reps_are_not_checked_after_explicit_boxing() {
+        let program = make_program(vec![make_def(0, int_lam(binder(1))), typed_let_def(binder(1))]);
+        assert!(lint_core_program(&program, LintFlags::AFTER_BOXING).is_ok());
     }
 
     #[test]
@@ -496,6 +644,6 @@ mod tests {
                 span: s(),
             },
         )]);
-        assert!(lint_core_program(&program).is_ok());
+        assert!(lint_core_program(&program, LintFlags::default()).is_ok());
     }
 }

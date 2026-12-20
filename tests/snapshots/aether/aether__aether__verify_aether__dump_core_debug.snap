@@ -2743,7 +2743,7 @@ letrec set_black : (Tree) -> Tree =
       _ →
         t#1335
 
-letrec my_len : forall a. (List<a>) -> Int =
+letrec my_len : (List<Int>) -> Int =
 λxs#1340:Box.
     case xs#1340 of
       ::(_, t#1341:Box) →

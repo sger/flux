@@ -36,8 +36,13 @@ impl<'a> super::AstLowerer<'a> {
 
         let has_state = parameter_ty.is_some() && !arm.params.is_empty();
         let source_op_param_count = arm.params.len().saturating_sub(usize::from(has_state));
-        let state_source =
-            has_state.then(|| arm.params[source_op_param_count]).map(|p| self.bind_name(p));
+        // The state has the handler parameter's type, so its binder has that
+        // type's rep (proposal 0213, rule 8).
+        let state_rep = parameter_ty.as_ref().map_or(FluxRep::TaggedRep, crate::core::rep_of);
+        let state_source = has_state.then(|| arm.params[source_op_param_count]).map(|p| {
+            let binder = self.bind_name(p);
+            crate::core::CoreBinder { rep: state_rep, ..binder }
+        });
 
         let (params, param_types, state, state_ty) = if let Some((param_tys, _ret_ty)) = op_sig {
             if param_tys.len() == source_op_param_count {

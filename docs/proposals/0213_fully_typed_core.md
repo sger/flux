@@ -1,0 +1,641 @@
+- Feature Name: Fully typed Core, with effect rows checked as limits
+- Start Date: 2026-12-19
+- Status: Accepted 2026-12-19
+- Proposal PR:
+- Flux Issue:
+- Depends on: 0104 (Flux Core IR), 0157 (explicit Core types), 0158 (its
+  execution record)
+
+## Summary
+[summary]: #summary
+
+Core becomes System F with effect rows. Every binder carries a type, type
+abstraction and application are explicit nodes, and every function type
+carries the effect row inference already computes. A typed lint checks the
+program after lowering and after every Core pass, and a failure is a hard
+error that names the pass. Each binder's runtime representation is derived
+from its type by one function, and types are erased at one boundary, after
+explicit boxing.
+
+The structure is GHC's: inference records every instantiation, lowering writes
+it into Core, the lint re-checks every pass in the whole test suite, and
+representation is read off the type. The content of the types is Flux's own,
+which for effects means Koka's rows. Rows are checked as **limits**, not kept
+exact: a body may perform no more than its row says, and a function with a
+smaller row may be used where a larger one is expected. A row that says too
+much stays correct, so passes don't have to keep rows exact.
+
+The work is six phases, 0 to 5, each closed by a gate on the parity corpus and
+the fuzzer, and each split into tasks in [Phases and tasks](#phases-and-tasks).
+
+## Motivation
+[motivation]: #motivation
+
+Both backends consume the same Core and the same Aether, so a pass that
+produces wrong Core gives both of them the same wrong program, and parity
+cannot see it. Today the only check on Core is structural
+(`src/core/passes/lint.rs`): scope, duplicate binders, parameter-list lengths
+and empty cases. It cannot see a wrong type, a wrong arity, a wrong dictionary
+or an unhandled effect.
+
+Proposal 0157 removed `CoreType::Dynamic`, but it left Core types optional:
+
+- `CoreBinder` (`src/core/mod.rs:29`) carries only `rep: FluxRep`, which
+  defaults to `TaggedRep`.
+- `Lam.param_types` is `Vec<Option<CoreType>>` and may be empty;
+  `Lam.result_ty`, `Case.join_ty` and `CoreDef.result_ty` are `Option`.
+- There is no type abstraction or application. `try_from_infer` wraps any
+  function type with free variables in a `Forall` it makes up, and drops the
+  effect row (`src/core/mod.rs:156-170`).
+- Inference instantiates a scheme at each use and keeps only the monotype
+  (`src/ast/type_infer/expression/mod.rs:20`). Generalised schemes are
+  recorded by span (`binding_schemes_by_span`) and never reach lowering.
+- A dictionary is a `MakeTuple` with a `BoxedRep` binder and no type
+  (`src/core/passes/dict_elaborate.rs:245-275`). Dictionary parameters are
+  padded with `None`, so a definition's `result_ty` disagrees with its
+  lambda's arity.
+- Every production caller of lowering passes `None` for the effect
+  operations' signatures (`src/compiler/mod.rs:2074`, `src/cfg/mod.rs:166`),
+  so handler parameters are untyped and `resume_ty` is a placeholder.
+- Passes make binders without types: ANF guesses each temporary's
+  representation from its shape and patches it afterwards
+  (`src/core/passes/anf.rs:87`); the evidence pass builds untyped lambdas and
+  reuses a handler's `resume` binder at a different type
+  (`src/core/passes/evidence.rs:111-124`); `canonicalize` merges
+  `App(App(f, a), b)` into `App(f, [a, b])` whatever `f`'s arity.
+
+Known issues show what this costs. Each of these was, or is, a wrong value
+type, arity or dictionary in Core, which a typed lint would likely have
+reported before either backend ran:
+
+| KI | Status | What was wrong in Core |
+| --- | --- | --- |
+| KI-097 | open | a top-level `Float` recorded as `List<Int>` |
+| KI-183 | open | a one-parameter function applied to two arguments |
+| KI-090 | open | a constrained function passed as a value loses its dictionary |
+| KI-216 | fixed | a generic function lowered with an `Int` parameter, also used at `String` |
+| KI-217 | fixed | a module function took another function's scheme |
+| KI-175 | fixed | a call given two dictionaries |
+| KI-077 | fixed | a superclass slot filled from the wrong dictionary |
+
+The ratings are judgements from each issue's description; nobody has run a
+typed lint on these programs.
+
+Core's lack of effect information also costs optimisation. `is_pure` and
+`can_discard` (`src/core/passes/helpers.rs:336, 392`) return `false` for
+every `App`, because Core can't tell a call to a pure function from any other
+call. The simplifier can't drop an unused call, share two equal ones, or move
+one, however pure the callee is.
+
+### What GHC and Koka do
+
+GHC's Core is System FC. A variable stores its type
+(`compiler/GHC/Types/Var.hs:279`), type application is `App e (Type ty)`, and
+`Case` caches its result type. The typechecker records every instantiation as
+a wrapper (`WpTyApp`, `WpEvApp`; `Tc/Types/Evidence.hs:288-308`), and the
+desugarer translates wrappers into Core mechanically
+(`HsToCore/Binds.hs:1608-1638`). Core Lint (`Core/Lint.hs`) re-checks the
+program after the desugarer and after every optimiser pass
+(`Core/Opt/Pipeline.hs:487`). It is off by default, and the testsuite turns it
+on for every test (`testsuite/mk/test.mk:40`). Representation is read off the
+type by `typePrimRep` (`Types/RepType.hs:586`), which both the native code
+generator and the bytecode backend call. A function type also carries a
+multiplicity for linear types (`ft_mult`, `Core/TyCo/Rep.hs:221`), which Lint
+checks only on the desugarer's output, because the optimiser does not keep it
+exact (Note [Linting linearity], `Core/Lint.hs:3141`).
+
+GHC's Core has no effect rows, but it is not blind to effects: Haskell puts
+them in types through monads, and `IO` is state passing
+(`newtype IO a = IO (State# RealWorld -> (# State# RealWorld, a #))`,
+`libraries/ghc-internal/src/GHC/Internal/Types.hs:576`). Flux has no monads,
+so a Flux Core with value types only would see no effects at all.
+
+Koka's Core is System F with an effect row on every function type
+(`src/Core/Core.hs:712-728`, `src/Type/Type.hs:95`), produced directly by
+inference. Koka keeps rows exact, because its runtime depends on them: its
+evidence is a vector indexed by row position, and widening a row is an `.open`
+cast that becomes code (`Core/OpenResolve.hs:128-200`). Its checker
+(`src/Core/Check.hs`) is opt-in (`--checkcore`), reports warnings rather than
+errors (`Check.hs:53`), does not check the effects a body performs
+(`Check.hs:195-208`), and is commented out of the test suite
+(`test/Spec.hs:30`). Wrong Core built up while it was off; a series of fixes
+in late 2026 (8a0e823a, b04eeee6, 351b938e) removed some of it.
+
+This proposal takes GHC's structure and Koka's rows, and avoids both pain
+points: rows are limits, so no pass has to keep them exact, and the lint is a
+hard error in the whole test suite from the first day.
+
+## Guide-level explanation
+[guide-level-explanation]: #guide-level-explanation
+
+Nothing changes for Flux programmers. For contributors, four things change.
+
+**Every binder has a type.** A pass that creates a binder must say its type:
+
+```rust
+let tmp = CoreBinder::new(id, name, ty); // ty: CoreType, required
+```
+
+Most passes get the type from `type_of(expr)`, which computes the type of a
+Core expression structurally, as GHC's `exprType` does.
+
+**Polymorphism is explicit, effects included.** A polymorphic definition is a
+`TyLam`, and each use of it is a `TyApp`. Effect variables are type variables
+of kind `Effect`:
+
+```text
+map : forall a b (e: Effect). ((a) -> b with e, List<a>) -> List<b> with e
+map = TyLam [a, b, e] (Lam [f: (a) -> b with e, xs: List<a>] ...)
+
+main = App (TyApp map [Int, String, <>]) [show, ints]
+```
+
+Inlining or specialising `map` at those arguments beta-reduces the `TyApp` by
+extending a type substitution, so specialisation and inlining share one
+mechanism.
+
+**Rows are limits.** A function whose row is `<Read>` may perform `Read` and
+nothing else. A pure function, row `<>`, may be passed where a function with
+row `<Read>` is expected; no cast is needed. A pass that removes a handler or
+inlines a call may leave a row larger than it needs to be, and the program is
+still correct.
+
+**A broken invariant fails at the pass that broke it.** With
+`--verify-each` (or `FLUX_VERIFY_EACH=1`), the typed lint runs after every
+pass:
+
+```text
+error[E998]: Core lint failure after `spec_args` in `go`
+  argument 2 of `step` has type String, but `step` takes Int
+```
+
+The test suite runs with `FLUX_VERIFY_EACH=1`, so a pass that breaks typing
+fails its tests, whichever backend runs them.
+
+## Reference-level explanation
+[reference-level-explanation]: #reference-level-explanation
+
+### Architecture
+
+```text
+ source ── parse ── AST ── HM inference
+                             │ records, all keyed by ExprId:
+                             │   the type of each expression
+                             │   the type arguments at each use (effects included)
+                             │   the scheme of each generalised binding
+                             ▼
+ ┌──────────────── typed Core: System F + effect rows ─────────────────────┐
+ │ lowering: TyLam / TyApp, typed binders, typed Perform / Handle / resume │── typed lint
+ │ simplify rounds, spec_args                                              │── typed lint after each pass
+ │ evidence, handle_frame, ANF                                             │── typed lint after each pass
+ │ Aether: worker choice, explicit boxing   (rep_of(ty) decides reps)      │── typed lint
+ └────────────────────────────── types erased here ────────────────────────┘
+                             │
+   Aether: borrow inference, dup/drop, reuse, FBIP   ── Aether contract
+                             │
+              ┌──────────────┴──────────────┐
+      CFG ── validate_ir             LIR ── lir::verify
+      bytecode VM                    LLVM
+```
+
+Everything inside the box is typed and checked by the typed lint. Everything
+below it carries representations and is checked by the checks that exist
+today: the Aether contract (`src/aether/verify.rs`), `validate_ir`
+(`src/cfg/validate.rs`) and `lir::verify` (`src/lir/verify.rs`). This is GHC's
+shape: typed Core, then STG and Cmm checked on representations.
+
+### The type language
+
+`CoreType` (`src/core/mod.rs:84`) becomes total:
+
+- `Abstract` and `UnsupportedApp` go. A type constructor applied to
+  arguments, including a higher-kinded type variable, is `App(head, args)`.
+- Type variables carry a kind: `Type`, `Effect`, or an arrow between kinds.
+- `Function(params, row, result)`. A row is a set of effect labels and an
+  optional tail variable of kind `Effect`, the same shape as inference's
+  `InferEffectRow` (`src/types/infer_effect_row.rs:27-31`).
+- `Forall(vars, body)` appears only where a scheme is quantified: a
+  definition's type, a `TyLam`'s type, and a polymorphic method field in a
+  dictionary type.
+
+Types are interned: a binder holds a small id into a type table, so carrying a
+type on every binder costs little memory, and comparing two types is cheap.
+
+### Nodes
+
+| Node | Change |
+| --- | --- |
+| `CoreBinder` | gains `ty`; `rep` stays until [Representation](#representation) |
+| `Lam` | `param_types` goes, since each parameter binder carries its type; `result_ty` becomes derivable and goes; the lambda's row comes from its type |
+| `TyLam { vars, body }` | new |
+| `TyApp { expr, tys }` | new; effect arguments are rows |
+| `Case` | `result_ty`, required, replacing `join_ty` |
+| `Con`, `CorePat::Con` | carry type arguments |
+| `PrimOp` | typed by a signature table, effects included; generic operations (`Add`, `Eq`) take type arguments |
+| `Perform` | carries the operation's type arguments; its parameter and result types come from the effect declaration |
+| `Handle` | carries its result type; each clause's `resume` binder has type `op_result -> handle_result` |
+| `CoreDef` | `ty`, the full type including dictionary parameters and the row |
+| `CoreDef.binder_types` | goes |
+
+Data declarations become a typed table of constructors and field types,
+built once and shared by lowering, the lint and `type_of`.
+
+### Dictionaries
+
+Each class gets a generated dictionary type: a data type with one field per
+method, where a method that is polymorphic beyond the class's own parameter
+has a `Forall` field. A superclass is a field holding the superclass's
+dictionary. Dictionary parameters, dictionary arguments and `TupleField`
+method selections are then typed like any other value, so a dictionary of the
+wrong class, a missing one or an extra one is a type error.
+
+### Producing typed Core
+
+Inference keeps two records, both keyed by `ExprId`:
+
+- at each use of a polymorphic name, its type arguments in the order of the
+  scheme's quantifiers, effect variables included, taken from the mapping
+  `scheme.instantiate` already returns;
+- at each generalised binding, its scheme.
+
+They are zonked with the rest of `expr_types` (`resolve_expr_types`) and
+passed to lowering beside `hm_expr_types`. Lowering writes `TyLam` at each
+generalised binding and `TyApp` at each use, as GHC's desugarer writes them
+from wrappers. Imported definitions take their schemes from the module
+interface, which already stores them (`src/types/module_interface.rs:155`).
+
+A missing type in lowering is an internal compiler error, never a
+`TaggedRep` default. During migration it is counted instead (task 0.4).
+
+### Keeping types through the passes
+
+- `type_of(expr)` computes a type from the binder types and the node.
+- Substitution gets a type part. Beta-reducing `TyApp(TyLam(vars, body),
+  tys)` extends it, and substituting into a binder rewrites the binder's type.
+- Rows need no upkeep for correctness: a pass may leave a row larger than
+  necessary.
+- `canonicalize` merges nested applications only when the function's type
+  takes all the arguments (KI-183).
+- `spec_args` computes each copy's type from its new parameters instead of
+  copying the original's.
+- The evidence pass types each evidence lambda from the operation's
+  signature and creates a fresh `resume` binder for it instead of reusing the
+  handler's at a different type.
+- ANF types each temporary with `type_of`, which makes `type_call_results`
+  unnecessary.
+- `dict_elaborate` types dictionaries with the generated dictionary types.
+
+### The typed lint
+
+The lint extends `src/core/passes/lint.rs`. Its value rules:
+
+1. every variable is in scope, with its binder's type;
+2. each argument's type matches the parameter's, and the number of arguments
+   matches the function's type;
+3. each type argument matches its quantifier's kind, and the body is checked
+   under the substitution;
+4. a `let` binder's type matches its right-hand side, and a definition's
+   type matches its body;
+5. the scrutinee matches each pattern, and every alternative has the case's
+   result type;
+6. a primitive's arguments and result match its signature, and a
+   constructor's fields match its declaration;
+7. a `Perform`'s arguments and result match the operation, and a clause's
+   `resume` type matches its `Handle`;
+8. until [Representation](#representation) lands, each binder's `rep` equals
+   `rep_of(ty)`.
+
+Its effect rules, all checks of containment, written `⊆`:
+
+9. the effects of a lambda's body are contained in the lambda's row. The
+   effects of an expression are those of its `Perform`s, plus the rows of the
+   functions it calls, minus those discharged by an enclosing `Handle`;
+10. a definition's body is contained in the row of its type;
+11. where a function value is passed, bound or returned at a function type,
+    its row is contained in the expected row: rows are compared covariantly
+    in results and contravariantly in parameters;
+12. a row with a tail variable is contained in another only when the other
+    has the same tail.
+
+`Panic` is treated as inference treats it: it is allowed in any body without
+appearing in the row (`src/ast/type_infer/effects.rs:272, 370`).
+
+The lint runs where `core_lint_stage` runs today (`src/core/passes/mod.rs:577`):
+after lowering, after each simplifier round and after normalisation. Under
+`--verify-each` it also runs after every pass (`check_pass`,
+`src/core/passes/mod.rs:625`). A failure is the existing `E998
+CORE_LINT_FAILURE`, naming the pass, the definition and the rule.
+
+An exemption is allowed only for an open known issue: it names the pass and
+the rule, cites the KI with an `@KI-nnn` tag, and goes when the KI is fixed.
+`cargo xtask tidy` checks that every exemption cites an open KI.
+
+### Effect rows checked as limits
+[effect-rows-checked-as-limits]: #effect-rows-checked-as-limits
+
+Rows are upper bounds on what code may do. Three consequences:
+
+- **No casts.** A function with a smaller row is accepted where a larger one
+  is expected (rule 11). Koka needs its `.open` cast because its evidence is a
+  runtime vector indexed by row position. Flux's calling convention does not
+  depend on rows: the evidence pass is lexical
+  (`src/core/passes/evidence.rs:1-20`), and handlers that are not
+  tail-resumptive use the runtime's handler stack.
+- **Passes keep rows for free.** A row that is too large is still correct.
+  After the evidence pass removes a handler, the rows under it may keep the
+  handled effect; after inlining, the caller's row is already large enough.
+  Only specialisation has work to do: it substitutes row variables, as it
+  substitutes type variables.
+- **Precision is local.** A pass that needs precise rows, such as a
+  compile-time evidence index (0208 S2), computes them for the code it
+  changes, rather than every pass keeping rows exact.
+
+This is how GHC treats its multiplicity on arrows: carried through Core,
+checked where it is reliable, and not required to stay exact through every
+pass.
+
+### Purity from rows
+
+A call whose callee has a closed, empty row performs no effect, so
+`can_discard` may drop it when its result is unused. Two limits:
+
+- `Panic` does not appear in declared rows (see above), so purity reads the
+  effects the lint computes for the callee's body, which include `Panic`,
+  not the declared row.
+- Rows don't track non-termination, so a pure call may be discarded but not
+  speculated or duplicated, the same policy as today's `CanFail` primitives
+  (`src/core/passes/helpers.rs:346-365`). Whether dropping an unused call
+  that might not terminate is acceptable is an
+  [unresolved question](#unresolved-questions).
+
+### Representation
+[representation]: #representation
+
+`rep_of(&CoreType) -> FluxRep` is the one function that maps a type to its
+representation. Phase 0 put it in `src/core/mod.rs` in place of
+`FluxRep::from_infer_type` and `FluxRep::from_core_type`; lowering reaches it
+for an inferred type through `rep_of_infer`. Until Phase 5 the lint
+checks each binder's `rep` against it. In Phase 5 binders lose `rep` before
+Aether, and Aether's explicit boxing calls `rep_of` once per binder. After
+explicit boxing, Aether keeps its own representation annotations, which depend
+on position (raw workers, uniform slots) as well as type.
+
+### Where types stop
+
+Core is typed through explicit boxing (`src/aether/explicit_boxing/mod.rs:52`),
+which already runs Core lint under `--verify-each`. The rest of Aether, CFG and
+LIR carry representations. `AetherExpr`'s optional type fields go, and LIR
+picks representations from Aether's annotations instead of falling back to
+`TaggedRep` when a `CoreType` is missing (`src/lir/lower.rs:72-131`).
+
+### Phases and tasks
+[phases-and-tasks]: #phases-and-tasks
+
+Each phase ends at a gate. Every phase touches a soundness area (types, the
+Core passes, Aether), so each needs `cargo xtask verify <tag> --base <tag>`
+before it merges. Sizes are S, M or L.
+
+#### Phase 0: baseline (S)
+
+Gate: the suite passes with `FLUX_VERIFY_EACH=1`, and the baselines below are
+recorded.
+
+- 0.1 Run the test suite locally with `FLUX_VERIFY_EACH=1`
+  (`src/shared/verify_each.rs`) and triage what fails.
+- 0.2 Run the parity corpus tests in CI with `FLUX_VERIFY_EACH=1`
+  (`.github/workflows/ci.yml`), within the nextest time limits
+  (`.config/nextest.toml`).
+- 0.3 Add `rep_of(&CoreType)`, replacing `FluxRep::from_core_type` and
+  `from_infer_type` (`src/core/mod.rs:321, 341`), and a lint rule that a
+  binder's `rep` equals `rep_of(ty)` wherever a type is known.
+- 0.4 Count untyped binders after each pass under `--verify-each`, and record
+  the corpus total.
+- 0.5 Record compile time and memory for the benchmark programs
+  (`--dump-cfg -O --no-cache` under hyperfine). On 2026-12-19 today's
+  `--verify-each` added 8 to 11% to that time.
+- 0.6 Make 0.5 one command with a committed baseline, so each later phase
+  measures the same way: `cargo xtask bench compile`.
+
+Outcome, 2026-12-20 on `feat/typed-core`: 0.1 to 0.6 are done. What Phase 0
+decided:
+
+- **Rule 8 until task 1.4.** It checks the binders that their binding form
+  types (a lambda's parameters, a handler's parameters and state) or that the
+  definition's `binder_types` records. Pattern and definition binders have no
+  type yet, so it does not check them.
+- **`LintFlags { check_reps }`.** The rep check is switched per stage, as
+  GHC's `lf_check_fixed_rep` is. It is off for explicit boxing's output, where
+  reps follow position as well as type (0210).
+- **What rule 8 found.** Three lowering bugs, fixed. A specialised function
+  (0187 B1) recorded its scheme's types while its binders took its
+  instantiation's reps; it now records the instantiation's. A handler's state
+  binder now has its parameter's rep. A nested function's scheme is looked up
+  by its bare name and can be another function's, so it records no parameter
+  types; its result type still comes from that lookup (KI-295, fixed by 2.2).
+- **0.2 covers the whole suite, in its own CI job.** The `verify-each` job runs
+  every test with `FLUX_VERIFY_EACH=1`, on Linux only, since the checks don't
+  depend on the platform. The checks turn the module cache off, so a test of
+  the cache, or of what a cached run prints, opts out with `NO_VERIFY_EACH`
+  (`tests/support/scratch.rs`), as GHC's `no_lint` takes `-dcore-lint` off a
+  test. Running uncached showed KI-190 again and found KI-296 and KI-297.
+  Uncached, each compile builds the standard library again: on the Linux
+  runner the suite took 53 minutes instead of about 10, and nine tests passed
+  nextest's 300 s limit. So the job has 120 minutes, and its nextest profile,
+  `ci-verify-each`, gives each test 20. The three platform jobs run without the
+  checks, as before.
+- **0.4 is a metric, not a per-pass count.** `flux --metrics` reports
+  `core_untyped_binders` over the program's own definitions, counted on the
+  Core that reaches Aether by the same reckoning as rule 8. `cargo xtask
+  verify`'s metrics step fails when it grows. The baseline is 43,436 untyped
+  binders in 389 fixtures on `vm` (`core_size` 119,401), and 44,198 in 390 on
+  `vm_opt`.
+- **No exemptions.** Nothing needed one, so task 2.6's list is not built yet.
+- **0.5, the compile-time baseline.** Measured on the 69 programs in
+  `benchmarks/flux/`, each run compiling the standard library too. They retire
+  336.5G instructions in all and take 232 ms at the median, and none peaks
+  above 56.5 MiB (`boyer.flx`). `--verify-each` adds 10.0% to instructions,
+  8.0 to 10.9% per program, and at most 1.1 MiB. Wall time varied too much
+  between runs to judge, so later phases compare instructions retired.
+- **0.6, `cargo xtask bench compile`.** It times each program in the bench
+  table and its twin (67, without `binarytrees_fbip` and `binarytrees_smoke`)
+  plain and with `--verify-each` in one hyperfine run, and compares the
+  instruction totals with `benchmarks/baselines/<os>-<arch>/compile.json`.
+  The cases run without `MallocNanoZone`: VS Code's terminal sets it to 0,
+  which added 9% to the instructions of the same binary. Its baseline: 329.09G
+  instructions plain and 361.60G with `--verify-each` (+9.9%, 7.7 to 10.6%
+  per program), and at most 57.7 MiB (`boyer.flx`).
+
+#### Phase 1: the type language and typed binders (L)
+
+Gate: every binder in lowering's output has a type, across the corpus.
+
+- 1.1 Intern types: a `TypeId` and a type table.
+- 1.2 Make `CoreType` total: remove `Abstract` and `UnsupportedApp`
+  (`src/core/mod.rs:76-101`), add `App(head, args)` and kinds.
+- 1.3 Add the row to `Function`; `try_from_infer` keeps it instead of
+  dropping `_effects` (`src/core/mod.rs:156`).
+- 1.4 Add `CoreBinder.ty`, optional while migrating, and a typed
+  constructor.
+- 1.5 Lowering fills `ty` on every path, including plain `bind_name`
+  binders, pattern variables and handler state, and passes the effect
+  operations' signatures instead of `None` (`src/compiler/mod.rs:2074`,
+  `src/cfg/mod.rs:166`).
+- 1.6 Typed tables: constructors and their fields, primitive signatures, and
+  one generated dictionary type per class.
+- 1.7 `--dump-core` prints types and rows.
+- 1.8 Bump `CACHE_FORMAT` (`src/shared/cache_paths.rs:16`) if the module
+  interface changes.
+
+#### Phase 2: explicit polymorphism and the typed lint (L)
+
+Gate: the typed lint's value rules are clean on lowering's output for the
+corpus and fuzz seeds 1 and 2, with exemptions only for open KIs.
+
+- 2.1 Inference keeps the type arguments of each use, effect variables
+  included, keyed by `ExprId` (`src/ast/type_infer/expression/mod.rs:20`).
+- 2.2 Inference keeps each generalised binding's scheme by `ExprId`,
+  replacing the span-keyed `binding_schemes_by_span`, and passes both records
+  to lowering (`src/cfg/mod.rs:161`, `src/compiler/mod.rs:2069`). A nested
+  function then records its own parameter and result types, which Phase 0
+  left out (KI-295).
+- 2.3 Add `TyLam` and `TyApp`; make `Case.result_ty` required; add type
+  arguments to `Con` and `Perform`, the result type to `Handle`, and a typed
+  `resume`.
+- 2.4 Lowering emits them, with typed dictionary parameters and arguments
+  (`src/core/lower_ast/dict_params.rs`, `src/core/passes/dict_elaborate.rs`).
+- 2.5 The typed lint's value rules (1 to 8) in `src/core/passes/lint.rs`,
+  run from `core_lint_stage` on lowering's output.
+- 2.6 Exemptions: an `@KI-nnn`-tagged list, and a `cargo xtask tidy` check
+  that each cites an open KI.
+
+#### Phase 3: every pass keeps types (M to L)
+
+Gate: the value rules are clean after every pass, for the corpus and fuzz.
+
+- 3.1 `type_of(expr)`, typed substitution, and a required binder type.
+- 3.2 The simplify passes: beta (including `TyApp` of `TyLam`),
+  case-of-case, case-of-known-constructor, the inliners, specialisation, dead
+  `let`, constant folding, `primop_promote`; `canonicalize` merges only when
+  the arity allows (KI-183).
+- 3.3 `spec_args` computes each copy's type.
+- 3.4 `dict_elaborate` produces typed dictionaries.
+- 3.5 `evidence` and `handle_frame` type their lambdas, and the evidence pass
+  creates a fresh `resume` binder (`src/core/passes/evidence.rs:111-124`).
+- 3.6 ANF types its temporaries with `type_of`; `type_call_results` goes
+  (`src/core/passes/anf.rs:87`).
+- 3.7 The lint runs after every pass under `--verify-each`; measure whether
+  it can stay on by default at the stage points.
+
+#### Phase 4: effect rows checked as limits (M)
+
+Gate: the effect rules are clean after every pass, for the corpus and fuzz,
+and benchmark instruction counts are no worse.
+
+- 4.1 The lint's effect rules (9 to 12), with `Panic` treated as inference
+  treats it.
+- 4.2 Specialisation substitutes row variables; `TyApp` checks effect
+  arguments against kind `Effect`.
+- 4.3 Purity from rows: `is_pure` and `can_discard`
+  (`src/core/passes/helpers.rs:336, 392`) accept a call whose callee's
+  computed effects are empty, for discarding only.
+- 4.4 Tests: a unit test per effect rule, and a fixture that fails if a pass
+  moves a `Perform` out from under its `Handle`.
+
+#### Phase 5: representation from types, and the erasure boundary (M)
+
+Gate: parity green, benchmark instruction counts within run-to-run noise
+(`cargo xtask bench all` for running, `cargo xtask bench compile` for
+compiling), and `cargo xtask verify`.
+
+- 5.1 Binders lose `rep` before Aether; explicit boxing calls `rep_of(ty)`.
+- 5.2 Explicit boxing reads types (`src/aether/explicit_boxing/mod.rs:52`);
+  `AetherExpr`'s optional type fields go.
+- 5.3 LIR picks representations from Aether's annotations instead of
+  `Option` fallbacks (`src/lir/lower.rs:72-131`).
+- 5.4 Bump `NATIVE_CACHE_ABI_TAG` (`src/llvm/module_cache.rs:17`), and
+  `CACHE_FORMAT` if the cache format changes.
+
+## Drawbacks
+[drawbacks]: #drawbacks
+
+- It is a large change: about 97 non-test places construct a `CoreBinder`,
+  214 lines construct or match a `Lam` across 49 files, and Aether mirrors
+  the same optional fields.
+- Carrying and checking types costs compile time. On 2026-12-19 today's
+  `--verify-each`, a structural lint and the Aether contract after every pass,
+  added 8 to 11% to lowering the benchmark programs. A typed lint does more per
+  node; the estimate is 15 to 35% after every pass, unmeasured, and a few
+  percent at the stage points alone. Interned types keep the memory small.
+- Effect polymorphism adds type arguments at every call of a higher-order
+  function such as `map`.
+- The lint fails on open bugs first (KI-097, KI-183, KI-090), so the gates
+  start with a list of exemptions.
+- Every new Core pass must keep value types, which makes passes harder to
+  write. Rows need no upkeep.
+
+## Rationale and alternatives
+[rationale-and-alternatives]: #rationale-and-alternatives
+
+- **Value types only, as GHC.** GHC's Core sees effects through monadic
+  types. Flux has no monads, so a value-only Core would be blind to effects:
+  no check that every effect is handled, and no purity for the optimiser.
+  Flux's inference already has the rows; dropping them throws information
+  away.
+- **Exact rows, as Koka.** Koka needs exactness for its runtime evidence
+  vector and its `.open` casts. Flux's runtime needs neither, so exactness
+  would cost every pass and buy nothing. Koka's own checker fell behind its
+  passes.
+- **A per-function effect set instead of rows.** It closes the same gap but
+  can't express effect polymorphism, so a call like `map(pure_f, xs)` would
+  never be seen as pure. Rows checked as limits do everything a set does.
+- **A Core evaluator as an oracle, without types.** An evaluator checks
+  values on the programs it runs. The lint checks every program on every
+  compile and names the pass. They are complementary; the lint comes first.
+- **A representation-only lint.** It would catch some raw and tagged
+  mix-ups, but none of the type, arity, dictionary or effect bugs above.
+- **A typed, elaborated AST from inference**, as GHC's typechecker produces,
+  instead of side records keyed by `ExprId`. This is the cleaner end state and
+  much larger; the records here are a step towards it.
+
+## Prior art
+[prior-art]: #prior-art
+
+- GHC: `compiler/GHC/Core.hs`, `Core/Lint.hs`, `Core/TyCo/Rep.hs`
+  (multiplicity on arrows), `Tc/Types/Evidence.hs`, `HsToCore/Binds.hs`,
+  `Types/RepType.hs`, `CoreToStg.hs`, `Stg/Lint.hs`, read at commit
+  59058fbf27.
+- Koka: `src/Core/Core.hs`, `Core/Check.hs`, `Core/OpenResolve.hs`,
+  `Type/Type.hs`, `Type/Operations.hs`, `Backend/C/Box.hs`,
+  `Backend/C/Parc.hs`, read at commit 60ccc012.
+- Proposal 0157 named GHC's typed Core with a separate runtime
+  representation as "the clearest precedent for Flux".
+
+## Unresolved questions
+[unresolved-questions]: #unresolved-questions
+
+- Should a binder keep `rep` before Aether at all, or should passes call
+  `rep_of(ty)` when they need it?
+- Is the typed lint cheap enough to stay on in normal compiles at the stage
+  points, as the structural lint is today?
+- May the optimiser drop an unused call to a pure function that might not
+  terminate? Rows don't track non-termination.
+- Should `Panic` become an ordinary row label, so declared rows say when a
+  function can panic?
+- Dispatch functions for type class instances are generated as AST before
+  inference (`src/compiler/pipeline.rs:57-60`). Can their dictionaries be
+  typed from the records above, or does that rewrite have to move after
+  inference?
+- Does inference keep enough kind information to give every higher-kinded
+  type variable a kind in Core?
+
+## Future possibilities
+[future-possibilities]: #future-possibilities
+
+- A compile-time evidence index from rows (0208 S2), computing precise rows
+  for the code it changes.
+- Removing a handler that no code under it can reach, from the rows.
+- Type-directed optimisations that are unsafe without types today, such as
+  unboxing a field from its declared type.
+- A typed, elaborated AST from inference, replacing the side records.
+- A Core evaluator over typed Core, which can reject an ill-typed program
+  instead of getting stuck on it.

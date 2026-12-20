@@ -27,14 +27,24 @@ stderr:
 [18 of 18] Compiling  ki_090_constrained_fn_as_value
 [cfg→vm] Running via CFG → bytecode VM backend...
 • 1 error • examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx
-error[E1000]: wrong number of arguments: want=2, got=1
+error[E1004]: Type Error
 
-  examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:31:7
+I found a value with the wrong runtime type.
+
+  examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:44:11
    |
-31 |     f(f(x))
-   |       ^^^^
+44 |     print(twice(dbl, 2))
+   |           ^^^^^^^^^^^^^
+   |           ------------- this value has runtime type `Closure`
+
+Note:
+  expected type: (Int) -> Int
+  found type:    Closure
+  runtime value:  <closure>
+
+Help:
+  Check the value flowing into this operation or add a conversion before this point.
 
 Stack trace:
-  at twice (examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:31:7)
-  at main (examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:39:11)
+  at main (examples/generics/failing/runtime/ki_090_constrained_fn_as_value.flx:44:11)
   at <main>
