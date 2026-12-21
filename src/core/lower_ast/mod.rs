@@ -598,6 +598,15 @@ impl<'a> AstLowerer<'a> {
             &mut self.ctors,
             self.interner,
         );
+        if let (Some(records), Some(interner)) = (self.records, self.interner) {
+            let mut imported = super::CtorTable::default();
+            for stmt in &records.imported_data {
+                if let Statement::Data { name, type_params, variants, .. } = stmt {
+                    imported.add_data(*name, type_params, variants, interner);
+                }
+            }
+            self.ctors.add_missing(imported);
+        }
     }
 
     pub(super) fn bind_name(&mut self, name: crate::syntax::Identifier) -> CoreBinder {

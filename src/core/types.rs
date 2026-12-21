@@ -5,7 +5,7 @@
 //! arguments, is an [`CoreType::App`]. A function type carries its effect row,
 //! and a `Forall` gives each quantified variable its kind.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 use super::FluxRep;
 use crate::{
@@ -365,24 +365,20 @@ impl TypeTable {
     }
 }
 
-/// A constructor's type: the data type it builds, that type's parameters,
-/// and its fields' types over them.
+/// A constructor's type: the parameters of the data type it builds, and its
+/// fields' types over them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CtorType {
-    pub adt: Identifier,
     pub params: Vec<TypeVarId>,
     pub fields: Vec<CoreType>,
 }
 
 impl CtorType {
-    /// Its fields' types in a value of type `ty`: at `Pair<Int, String>`,
-    /// `Pair(a, b)`'s fields are an Int and a String. `None` when `ty` isn't
-    /// an instance of this constructor's data type.
-    pub fn fields_at(&self, ty: &CoreType) -> Option<Vec<CoreType>> {
-        let CoreType::Adt(adt, args) = ty else {
-            return None;
-        };
-        if *adt != self.adt || args.len() != self.params.len() {
+    /// Its fields' types in the data type at `args`: at `Pair<Int, String>`,
+    /// `Pair(a, b)`'s fields are an Int and a String. `None` when `args` has
+    /// the wrong length.
+    pub fn fields_at(&self, args: &[CoreType]) -> Option<Vec<CoreType>> {
+        if args.len() != self.params.len() {
             return None;
         }
         let subst = self.params.iter().copied().zip(args.iter().cloned()).collect();
@@ -390,17 +386,18 @@ impl CtorType {
     }
 }
 
-/// The type of each constructor a program declares (proposal 0213, task 1.6).
+/// The type of each constructor a program can name (proposal 0213, task 1.6).
 #[derive(Debug, Clone, Default)]
 pub struct CtorTable {
-    /// `None` for a name two declarations give a constructor: the name alone
-    /// doesn't say which one a pattern means.
-    ctors: HashMap<Identifier, Option<CtorType>>,
+    /// By data type and constructor, since two types may each have an `Ok`.
+    /// `None` where two declarations disagree, which only a dump sees: it
+    /// merges a program's modules, and types of one name become one type.
+    ctors: HashMap<(Identifier, Identifier), Option<CtorType>>,
 }
 
 impl CtorTable {
-    /// Adds the constructors of `data adt<type_params> { variants }`. A
-    /// constructor whose fields don't convert gets no type.
+    /// Adds the constructors of `data adt<type_params> { variants }`, but not
+    /// one with a field that doesn't convert.
     pub fn add_data(
         &mut self,
         adt: Identifier,
@@ -413,21 +410,53 @@ impl CtorTable {
             .collect();
         let vars = type_params.iter().copied().zip(params.iter().copied()).collect();
         for variant in variants {
-            let ctor = variant
+            let fields: Option<Vec<_>> = variant
                 .fields
                 .iter()
-                .map(|field| {
-                    TypeEnv::infer_type_from_type_expr(field, &vars, interner)
-                        .map(|ty| CoreType::from_infer(&ty))
-                })
-                .collect::<Option<Vec<_>>>()
-                .map(|fields| CtorType { adt, params: params.clone(), fields });
-            self.ctors.entry(variant.name).and_modify(|seen| *seen = None).or_insert(ctor);
+                .map(|field| TypeEnv::infer_type_from_type_expr(field, &vars, interner))
+                .map(|field| field.as_ref().map(CoreType::from_infer))
+                .collect();
+            let Some(fields) = fields else {
+                continue;
+            };
+            let ctor = Some(CtorType { params: params.clone(), fields });
+            match self.ctors.entry((adt, variant.name)) {
+                Entry::Vacant(entry) => {
+                    entry.insert(ctor);
+                }
+                Entry::Occupied(mut entry) if *entry.get() != ctor => {
+                    entry.insert(None);
+                }
+                Entry::Occupied(_) => {}
+            }
         }
     }
 
-    pub fn get(&self, ctor: Identifier) -> Option<&CtorType> {
-        self.ctors.get(&ctor)?.as_ref()
+    /// Adds `other`'s constructors, but keeps this table's own type for a
+    /// pair both have, as a declaration shadows an imported one.
+    pub fn add_missing(&mut self, other: CtorTable) {
+        for (key, ctor) in other.ctors {
+            self.ctors.entry(key).or_insert(ctor);
+        }
+    }
+
+    pub fn get(&self, adt: Identifier, ctor: Identifier) -> Option<&CtorType> {
+        self.ctors.get(&(adt, ctor))?.as_ref()
+    }
+
+    /// Whether two declarations disagree on `ctor`'s fields in the data type
+    /// `ty` is an instance of.
+    pub fn is_ambiguous(&self, ctor: Identifier, ty: &CoreType) -> bool {
+        matches!(ty, CoreType::Adt(adt, _) if self.ctors.get(&(*adt, ctor)) == Some(&None))
+    }
+
+    /// The types of `ctor`'s fields in a value of type `ty`, or `None` when
+    /// `ty` isn't an instance of a data type with such a constructor.
+    pub fn fields_at(&self, ctor: Identifier, ty: &CoreType) -> Option<Vec<CoreType>> {
+        match ty {
+            CoreType::Adt(adt, args) => self.get(*adt, ctor)?.fields_at(args),
+            _ => None,
+        }
     }
 }
 
@@ -760,19 +789,57 @@ mod tests {
             ctor_table("data Pair<a, b> { Pair(a, b), Swap(b, List<a>) }\ndata Other { Other }");
         let name = |text| interner.lookup(text).expect("interned");
         let at = T::Adt(name("Pair"), vec![T::Int, T::String]);
-        let fields = |ctor| table.get(name(ctor)).expect("a type").fields_at(&at);
+        let fields = |ctor| table.fields_at(name(ctor), &at);
         assert_eq!(fields("Pair"), Some(vec![T::Int, T::String]));
         assert_eq!(fields("Swap"), Some(vec![T::String, T::List(Box::new(T::Int))]));
-        let pair = table.get(name("Pair")).expect("a type");
-        assert_eq!(pair.fields_at(&T::Adt(name("Other"), Vec::new())), None);
-        assert_eq!(pair.fields_at(&T::Adt(name("Pair"), vec![T::Int])), None);
+        assert_eq!(table.fields_at(name("Pair"), &T::Adt(name("Other"), Vec::new())), None);
+        assert_eq!(table.fields_at(name("Pair"), &T::Adt(name("Pair"), vec![T::Int])), None);
     }
 
-    /// The name alone can't say which declaration a pattern means.
+    /// The value's type says which of two types' constructors a name means.
     #[test]
-    fn a_constructor_name_two_declarations_give_has_no_type() {
+    fn two_types_may_share_a_constructor_name() {
         let (table, interner) = ctor_table("data A { Same(Int) }\ndata B { Same(Bool) }");
-        assert_eq!(table.get(interner.lookup("Same").expect("interned")), None);
+        let name = |text| interner.lookup(text).expect("interned");
+        let fields = |adt| table.fields_at(name("Same"), &T::Adt(name(adt), Vec::new()));
+        assert_eq!(fields("A"), Some(vec![T::Int]));
+        assert_eq!(fields("B"), Some(vec![T::Bool]));
+    }
+
+    /// A dump merges modules, which can declare one type twice or two types
+    /// of one name.
+    #[test]
+    fn a_constructor_two_declarations_disagree_on_is_ambiguous() {
+        let (table, interner) =
+            ctor_table("data A { Same(Int), Other(Int) }\ndata A { Same(Int), Other(Bool) }");
+        let name = |text| interner.lookup(text).expect("interned");
+        let a = T::Adt(name("A"), Vec::new());
+        assert_eq!(table.fields_at(name("Same"), &a), Some(vec![T::Int]));
+        assert!(!table.is_ambiguous(name("Same"), &a));
+        assert_eq!(table.fields_at(name("Other"), &a), None);
+        assert!(table.is_ambiguous(name("Other"), &a));
+    }
+
+    /// A program's own declaration shadows an imported one.
+    #[test]
+    fn a_table_keeps_its_own_constructors_over_the_missing_ones() {
+        let (statements, interner) = parse("data A { Same(Int) }\ndata A { Same(Bool), More }");
+        let table = |statement: &crate::syntax::statement::Statement| {
+            let mut table = CtorTable::default();
+            let crate::syntax::statement::Statement::Data { name, type_params, variants, .. } =
+                statement
+            else {
+                panic!("not a data declaration: {statement:?}");
+            };
+            table.add_data(*name, type_params, variants, &interner);
+            table
+        };
+        let mut own = table(&statements[0]);
+        own.add_missing(table(&statements[1]));
+        let name = |text| interner.lookup(text).expect("interned");
+        let a = T::Adt(name("A"), Vec::new());
+        assert_eq!(own.fields_at(name("Same"), &a), Some(vec![T::Int]));
+        assert_eq!(own.fields_at(name("More"), &a), Some(Vec::new()));
     }
 
     #[test]

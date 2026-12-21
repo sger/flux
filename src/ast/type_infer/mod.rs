@@ -810,7 +810,9 @@ pub fn infer_program(
     ctx.predeclare_data_constructors_in_statements(&config.preloaded_adt_data);
     ctx.infer_program(program);
     ctx.solve_deferred_constraints();
-    build_infer_result(ctx)
+    let mut result = build_infer_result(ctx);
+    result.records.imported_data = config.preloaded_adt_data;
+    result
 }
 
 /// Map each import binding to the module it names, `alias` or not.
@@ -1183,7 +1185,7 @@ fn resolve_type_records(
             (id, arm)
         })
         .collect();
-    TypeRecords { binding_schemes, handle_arms }
+    TypeRecords { binding_schemes, handle_arms, imported_data: Vec::new() }
 }
 
 /// Apply the final substitution to all recorded expression types.
@@ -1247,8 +1249,8 @@ fn init_class_env(
 }
 
 /// What inference records for lowering beside each expression's type
-/// (proposal 0213): each generalised binding's scheme, and the types a
-/// handler arm binds.
+/// (proposal 0213): each generalised binding's scheme, the types a handler
+/// arm binds, and the data types declared elsewhere.
 #[derive(Debug, Clone, Default)]
 pub struct TypeRecords {
     /// Each statement-level generalization site's scheme, keyed by
@@ -1257,6 +1259,9 @@ pub struct TypeRecords {
     pub binding_schemes: HashMap<ExprId, Scheme>,
     /// The types each handler arm binds, keyed by the arm body's id.
     pub handle_arms: HashMap<ExprId, HandleArmTypes>,
+    /// The `data` declarations in scope from outside the program: its
+    /// imports' and, in the REPL, earlier lines'.
+    pub imported_data: Vec<Statement>,
 }
 
 /// The types one handler arm binds, at the instance of the operation's
