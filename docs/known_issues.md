@@ -98,77 +98,6 @@ types since KI-302's fix, so it is `IMul`, and the string is now built twice.
 **Likely fix:** copy a right-hand side with several uses only when it is cheap
 as well as small, so an operation that allocates or loops is never copied.
 
-### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false
-
-**Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
-
-```flux
-fn f(n: Int) -> Int {
-    let y = if n < 2 { n }
-    y + 1
-}
-
-fn main() with IO {
-    print(f(1))
-    print(f(5))
-}
-```
-
-This compiles. `f(5)` stops with E1009 on the VM (`Cannot add None and Int
-values`), and native prints `1`. With Float in place of Int, native crashes
-with SIGSEGV. `fn f(n: Int) -> Int { if n < 2 { n } }` compiles too, and
-natively `f(5)` is `0`. With `--verify-each` the first program is an E997: a
-literal gives a Uniform word where a Raw(Int) one is wanted.
-
-**Cause.** With no `else`, inference returns the type of the `then` block and
-says nothing about the missing branch, which lowering fills with `()`.
-
-**Worked around in lowering**, for an `if` whose value is discarded, such as
-`if n < 2 { return n; }`: `discard_value` (`src/core/lower_ast/mod.rs`) gives
-that temporary a new type variable instead of the branch's type. The
-workaround goes when inference is right.
-
-**Likely fix:** an `if` with no `else` has type `Unit`. What a branch of
-another type means then has to be decided: an error, as in Rust and OCaml, or
-a value that is discarded. Either way, `print(if c { 5 })` no longer prints 5.
-A branch that returns, as in `if n < 2 { return n; }`, has to stay valid.
-
-### KI-304 — A function may return a value that isn't of its declared type when a declared type parameter is involved
-
-**Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
-
-```flux
-fn swap<a, b>(x: a, y: b) -> (a, b) { (y, x) }
-
-fn main() with IO {
-    let p = swap(1, "s")
-    print(p.0 + 1)
-}
-```
-
-This compiles. The VM stops with E1004, a value with the wrong runtime type,
-and native prints `2182492389`. The smallest case is
-`fn cast<a>(x: a) -> String { x }`: `cast(5) + "!"` compiles, and both
-backends stop at run time with E1009. `fn cast<a, b>(x: a) -> b { x }`
-compiles too.
-
-**Cause.** The type of the body doesn't unify with the annotation, since `a`
-is rigid. `check_return_annotation` reports that only when both types pass
-`is_settled`, which means concrete, or an associated type that can't reduce
-over the signature's own rigid variables. A type that mentions `a` in any
-other way passes neither test, so the mismatch is dropped, and inference goes
-on with the declared type.
-
-The other checks of a rigid variable work: `x + 1` with `x: a`, a call such
-as `get(0) + 1` whose result is `a`, and an early `return x` are all E305.
-
-**Likely fix:** a rigid variable of the signature counts as settled, wherever
-it appears. The comment on `is_settled` warns that this reports ordinary types
-whose annotation isn't resolved yet, so the fix has to look at the unification
-error (`UnifyErrorKind::RigidBind`) or find those cases first. The programs in
-`lib/`, `examples/` and `tests/` that it newly rejects have to be read one by
-one.
-
 ### KI-303 — With `-O`, the message for a wrong argument doesn't name the function when the call is inlined
 
 **Severity:** Low (the error is right and in the right place; its message says less) · **Area:** source-level inlining (`type_informed_fold`, `src/ast/type_informed_fold.rs`), which runs before the inference that reports type errors · **Verified:** 2026-12-21 (`feat/typed-core-p1` on the VM and natively, and on the VM a build from before its first commit) · **From:** proposal 0213's Phase 1, where KI-302's fixture printed two messages in `parity-check --ways vm,vm_opt`
@@ -1606,6 +1535,12 @@ Without the annotation the program prints `1`. An effect operation declared
 `-> Unit` with a `()` body is rejected the same way, so the annotation and
 the value have two different unit types.
 
+2026-12-21: since [KI-305](#ki-305)'s fix, an `if` with no `else` requires its
+branch to be `Unit` when it can't tell the type. With
+`fn run_if(c: Bool, f) with IO { if c { f() } }`, the call
+`run_if(true, \() -> ())` is refused, "expected type: Unit", because the
+lambda gives the other unit. `\() -> print("x")` works.
+
 ### KI-228 — On the VM, `resume` passed to a parameter annotated with a function type fails the runtime type check
 
 **Severity:** Low (loud; leaving the parameter unannotated works) · **Area:** VM runtime boundary checks (`src/runtime/runtime_type.rs`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's nqueens)
@@ -1976,6 +1911,10 @@ parameters, and a unit test pins that
 is that a lambda with unannotated parameters is compiled without a contract,
 although inference knows its type, and the return check then sees no contract.
 Not confirmed in the code.
+
+2026-12-21: a lambda whose parameter is annotated with a type variable stops
+too. `fn constant<a, b>(x: a) -> ((b) -> a) { \(y: b) -> x }`, called as
+`constant("kept")(1)`, is an E1004 on the VM, expected `(Int) -> String`.
 
 Calling the result straight away, `curried(1)(2)`, stops the same way on the
 VM. Natively it printed a closure until KI-183 was fixed.
@@ -5033,6 +4972,106 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false — FIXED 2026-12-21
+
+**Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively); **verified fixed** 2026-12-21 (`fix/ki183-ki304-ki305`) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
+
+```flux
+fn f(n: Int) -> Int {
+    let y = if n < 2 { n }
+    y + 1
+}
+
+fn main() with IO {
+    print(f(1))
+    print(f(5))
+}
+```
+
+This compiles. `f(5)` stops with E1009 on the VM (`Cannot add None and Int
+values`), and native prints `1`. With Float in place of Int, native crashes
+with SIGSEGV. `fn f(n: Int) -> Int { if n < 2 { n } }` compiles too, and
+natively `f(5)` is `0`. With `--verify-each` the first program is an E997: a
+literal gives a Uniform word where a Raw(Int) one is wanted.
+
+**Cause.** With no `else`, inference returns the type of the `then` block and
+says nothing about the missing branch, which lowering fills with `()`.
+
+**Fixed.** An `if` with no `else` is `()`, so its branch may give only `()`,
+or not finish, as in `if n < 2 { return n; }` when every path returns. Any
+other value is an E300, "Missing Else Branch", on that value; ending it with
+`;` discards it. `if_without_else_type`
+(`src/ast/type_infer/expression/control_flow.rs`) decides this, both when the
+`if` is inferred and when it is checked against an expected type.
+`fn f(n: Int) -> Int { if n < 2 { return n; } }` is refused too, since it
+gives no Int when the condition is false. With `-O`, `if false { … }` used to
+become `None`, an Option, and is now `()`.
+
+The workaround in `discard_value` (`src/core/lower_ast/mod.rs`) is gone. The
+tests are `if_without_else_type_error_ki305.flx` and
+`if_without_else_ok_ki305.flx` in `tests/parity/`, and
+`a_discarded_if_without_an_else_does_not_have_its_branch_s_type_ki305`. No
+program in `lib/`, `examples/`, `tests/` or `benchmarks/` had to change.
+
+A branch whose type isn't known has to be `Unit`, so
+[KI-229](#ki-229)'s two unit types show up in one more place.
+
+### KI-304 — A function may return a value that isn't of its declared type when a declared type parameter is involved — FIXED 2026-12-21
+
+**Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively); **verified fixed** 2026-12-21 (`fix/ki183-ki304-ki305`) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
+
+```flux
+fn swap<a, b>(x: a, y: b) -> (a, b) { (y, x) }
+
+fn main() with IO {
+    let p = swap(1, "s")
+    print(p.0 + 1)
+}
+```
+
+This compiles. The VM stops with E1004, a value with the wrong runtime type,
+and native prints `2182492389`. The smallest case is
+`fn cast<a>(x: a) -> String { x }`: `cast(5) + "!"` compiles, and both
+backends stop at run time with E1009. `fn cast<a, b>(x: a) -> b { x }`
+compiles too.
+
+**Cause.** The type of the body doesn't unify with the annotation, since `a`
+is rigid. `check_return_annotation` reports that only when both types pass
+`is_settled`, which means concrete, or an associated type that can't reduce
+over the signature's own rigid variables. A type that mentions `a` in any
+other way passes neither test, so the mismatch is dropped, and inference goes
+on with the declared type.
+
+The other checks of a rigid variable work: `x + 1` with `x: a`, a call such
+as `get(0) + 1` whose result is `a`, and an early `return x` are all E305.
+
+**Fixed.** `check_return_annotation` now reports a mismatch no later inference
+can undo (`is_certain_mismatch`, `src/ast/type_infer/function.rs`): every
+variable on both sides is rigid, or the error itself is that a rigid variable
+would be bound. A type over a variable still to be solved is left alone as
+before. The message names the type parameters, "declared to return `(a, b)`",
+where every variable used to print as `_`.
+
+Reporting it needed two more fixes, for correct programs the dropped error had
+hidden:
+- A nested function or a lambda didn't see the enclosing function's type
+  parameters. In `fn outer<a>`, the `a` of a nested `fn inner() -> List<a>` was
+  an unrelated type that shared the name, as in 16 functions of
+  `lib/Flow/Stream.flx`. It is now the enclosing `a`
+  (`type_params_in_scope`), unless the nested function declares its own.
+- The scheme of a class method held `Element<c>` as an ordinary type, not as
+  the class's associated type, so it didn't equal the `Element<c>` of an
+  annotation. Schemes are normalized before inference uses them
+  (`normalize_preloaded_schemes`, `src/ast/type_infer/mod.rs`).
+
+An instance method is checked the same way: `fn fmap(x, func) { x }` compiled
+for a `Functor<List>`. One example had that mistake,
+`examples/compiler_errors/kind_invalid_instance_head_e473.flx`, and was
+changed so that it still shows only its own error. The tests are
+`return_type_param_mismatch_ki304.flx` and `return_type_param_ok_ki304.flx` in
+`tests/parity/`, and two in
+`tests/type_inference/static_type_validation_tests.rs`.
 
 ### KI-183 — Natively, `f(a)(b)` gives back the closure `f(a)` returns, without calling it — FIXED 2026-12-21
 

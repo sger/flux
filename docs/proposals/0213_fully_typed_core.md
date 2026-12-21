@@ -538,11 +538,11 @@ not needed. What Phase 1 decided:
 - **Inference had gaps.** An expression that is only checked, such as a lambda
   passed as an argument, had no recorded type. A field read or a spread lost
   its id when it was rewritten to a `match`. An interpolated string's parts
-  were not inferred at all, which was a soundness bug (KI-302). Two gaps are
-  still open: a body whose type disagrees with the declared return type over a
-  type parameter isn't reported (KI-304), and an `if` with no `else` has its
-  branch's type (KI-305). Phase 2's typed lint would report such programs as
-  compiler bugs, so both have to be fixed before it.
+  were not inferred at all, which was a soundness bug (KI-302). Two more were
+  found here and fixed after Phase 1, since Phase 2's typed lint would report
+  such programs as compiler bugs: a body whose type disagreed with the declared
+  return type over a type parameter wasn't reported (KI-304), and an `if` with
+  no `else` had its branch's type (KI-305).
 - **Codegen changed.** Binders that were `TaggedRep` for lack of a type now
   have the representation of their type, and a discarded Unit result is no
   longer dropped, so the `vm` way has 21% fewer drops.
