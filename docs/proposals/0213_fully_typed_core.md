@@ -499,6 +499,62 @@ Changed on 2026-12-20, before the work began:
   keyed by the compiler's build id (proposal 0204), so `CACHE_FORMAT` changes
   only if an artifact's header does.
 
+Outcome, 2026-12-21 on `feat/typed-core-p1`: 1.1 to 1.7 are done, and 1.8 was
+not needed. What Phase 1 decided:
+
+- **The gate is a lint.** Core lint checks lowering's output before any pass
+  (`LintFlags::LOWERED`), and an untyped binder there is an `E998`. It runs on
+  every compile, not only under `--verify-each`: Phase 1 as a whole, this
+  check included, adds 0.4% to the instructions `cargo xtask bench compile`
+  counts. Over the 1,512 programs in `examples`, `tests/parity` and
+  `tests/flux`, only programs with errors of their own have untyped binders,
+  and their own errors are the ones reported.
+- **The passes still make untyped binders.** `core_untyped_binders`, counted
+  after them, is 23,575 on the `vm` way, from 43,350 on `main`. The rest are
+  Phase 3's.
+- **The conversion from an inferred type is total** (`CoreType::from_infer`).
+  The last type with no Core form was an associated type that can't reduce
+  yet, as `Element<c>` is in a function whose callers choose `c`; it is
+  `CoreType::Assoc`, represented as a type variable is. Phase 2's lint has to
+  reduce it when it compares types.
+- **Only a scheme quantifies.** Nothing else adds a `Forall`. A top-level
+  definition quantifies every free variable its type has, effect rows
+  included, since a generated instance method's scheme leaves its dictionary
+  parameter's out. A nested function is quantified over its own variables
+  only, and one it captures from the enclosing function stays free in its
+  type.
+- **A polymorphic `let` in a function has its value's type**, not its
+  generalised scheme. Typing its uses is Phase 2's `TyApp`.
+- **Constructors are looked up by data type and name.** Two types may share a
+  constructor name, and the types of imported constructors come from the
+  declarations inference already receives (`TypeRecords.imported_data`). A
+  dump merges a program's modules, so there two data types of one name can
+  disagree, and their fields are then new type variables.
+- **A pattern the value can't match has the type it would match.** Inference
+  accepts `[h | t]` on an array. Phase 2's rule for `Case` has to allow for
+  such an alternative, or inference has to reject it.
+- **Inference had gaps.** An expression that is only checked, such as a lambda
+  passed as an argument, had no recorded type. A field read or a spread lost
+  its id when it was rewritten to a `match`. An interpolated string's parts
+  were not inferred at all, which was a soundness bug (KI-302). Two gaps are
+  still open: a body whose type disagrees with the declared return type over a
+  type parameter isn't reported (KI-304), and an `if` with no `else` has its
+  branch's type (KI-305). Phase 2's typed lint would report such programs as
+  compiler bugs, so both have to be fixed before it.
+- **Codegen changed.** Binders that were `TaggedRep` for lack of a type now
+  have the representation of their type, and a discarded Unit result is no
+  longer dropped, so the `vm` way has 21% fewer drops.
+- **Native instructions are level**, 1.0005× the baseline over 67 cases, with
+  `iterator`, `countdown` and `counter` 2 to 4% lower. `pyth` is the one
+  program that got slower: 10% more instructions and 8% more time. Its
+  specialised folds now take every captured Int raw, so its LIR has fewer
+  boxes and one `dup` fewer, but LLVM no longer peels the first iteration of
+  the inner loop and spends one more `add` on each.
+- **Runtime contracts keep an empty effect set.** `RuntimeType::Function` does
+  not take the row's effects, so the VM's contract checks are as they were.
+- **`--dump-core=debug` prints types:** `x#12: Int`, and `x#12: ?` for the
+  binders passes still make untyped, which Phase 3 types.
+
 #### Phase 2: explicit polymorphism and the typed lint (L)
 
 Gate: the typed lint's value rules are clean on lowering's output for the
