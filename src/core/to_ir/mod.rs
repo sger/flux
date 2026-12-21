@@ -813,6 +813,58 @@ mod tests {
         assert_eq!(abort_fn.ret_type, IrType::Never);
     }
 
+    /// A function polymorphic only in the effects of a function it takes keeps
+    /// its parameter and result types, which its run-time contract is made
+    /// from: `apply: forall e. ((Int) -> <e> Int, Int) -> Int`.
+    #[test]
+    fn a_function_quantified_over_an_effect_row_keeps_its_inferred_types() {
+        use crate::core::{CoreEffectRow, CoreType};
+        use crate::types::kind::Kind;
+
+        let mut interner = make_interner();
+        let name = interner.intern("apply");
+        let (f, x) = (binder(1, interner.intern("f")), binder(2, interner.intern("x")));
+        let callback = CoreType::Function(
+            vec![CoreType::Int],
+            CoreEffectRow::new([], Some(7)),
+            Box::new(CoreType::Int),
+        );
+        let params = vec![callback, CoreType::Int];
+        let ty = CoreType::Function(
+            params.clone(),
+            CoreEffectRow::new([], Some(7)),
+            Box::new(CoreType::Int),
+        );
+        let core = CoreProgram::new(Vec::new(), Vec::new());
+        let aether = AetherProgram::new(
+            core,
+            vec![AetherDef {
+                name,
+                binder: binder(0, name),
+                expr: AetherExpr::Lam {
+                    params: vec![f, x],
+                    param_types: vec![],
+                    result_ty: None,
+                    body: Box::new(AetherExpr::Lit(CoreLit::Int(1), Span::default())),
+                    span: Span::default(),
+                },
+                is_dict_def: false,
+                borrow_signature: None,
+                result_ty: Some(CoreType::Forall(vec![(7, Kind::Effect)], Box::new(ty))),
+                is_anonymous: false,
+                is_recursive: false,
+                fip: None,
+                span: Span::default(),
+                owned_clone_of: None,
+            }],
+            Vec::new(),
+        );
+        let ir = lower_aether_to_ir(&aether);
+        let function = ir.functions.iter().find(|f| f.name == Some(name)).expect("apply");
+        assert_eq!(function.inferred_param_types, params.into_iter().map(Some).collect::<Vec<_>>());
+        assert_eq!(function.inferred_return_type, Some(CoreType::Int));
+    }
+
     #[test]
     #[should_panic(expected = "Core binder resolution invariant failed during Core→IR lowering")]
     fn lower_panics_on_missing_bound_binder() {
