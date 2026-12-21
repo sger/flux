@@ -194,15 +194,17 @@ impl<'a> super::AstLowerer<'a> {
                 }
             }
             Pattern::Cons { head, tail, .. } => {
-                let elem_ty = match ty {
-                    Some(CoreType::List(elem)) => Some(elem.as_ref()),
-                    _ => None,
+                // Inference accepts a list pattern on a value that isn't a
+                // list, such as None, whose type isn't the tail's.
+                let (elem_ty, tail_ty) = match ty {
+                    Some(CoreType::List(elem)) => (Some(elem.as_ref()), ty),
+                    _ => (None, None),
                 };
                 CorePat::Con {
                     tag: CoreTag::Cons,
                     fields: vec![
                         self.lower_pattern_typed(head, elem_ty),
-                        self.lower_pattern_typed(tail, ty),
+                        self.lower_pattern_typed(tail, tail_ty),
                     ],
                 }
             }
