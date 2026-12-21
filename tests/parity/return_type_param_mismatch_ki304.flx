@@ -1,0 +1,21 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: a body whose type didn't match the declared return type was accepted when either one held a type parameter, so native read a value at the wrong type
+
+fn swap<a, b>(x: a, y: b) -> (a, b) { (y, x) } //~ E300
+fn param_as_string<a>(x: a) -> String { x } //~ E300
+fn param_as_another<a, b>(x: a) -> b { x } //~ E300
+fn list_of_strings<a>(xs: List<a>) -> List<String> { xs } //~ E300
+fn list_as_string<a>(xs: List<a>) -> String { xs } //~ E300
+fn both_branches<a>(c: Bool, x: a, y: a) -> Int { if c { x } else { y } } //~ E300
+fn returned_function<a, b>(x: a) -> ((b) -> b) { \(y: b) -> x } //~ E300
+
+fn outer<a>(x: a) -> String {
+    fn inner(n: Int) -> String { x } //~ E300
+    inner(0)
+}
+
+fn main() with IO {
+    fn nested<a>(x: a) -> String { x } //~ E300
+    print(nested(5))
+}
