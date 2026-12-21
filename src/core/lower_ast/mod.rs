@@ -19,7 +19,11 @@ use std::collections::HashMap;
 use crate::{
     diagnostics::position::Span,
     syntax::{
-        Identifier, block::Block, expression::ExprId, program::Program, statement::Statement,
+        Identifier,
+        block::Block,
+        expression::{ExprId, Expression},
+        program::Program,
+        statement::Statement,
     },
     types::{infer_type::InferType, type_subst::TypeSubst},
 };
@@ -1520,29 +1524,10 @@ impl<'a> AstLowerer<'a> {
                 }
             }
 
-            // Expression statement: evaluate for its effect, discard result.
-            Statement::Expression { expression, has_semicolon: true, span: s } => {
-                let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
-                self.fresh += 1;
-                CoreExpr::Let {
-                    var: self.bind_name_with_expr_type(tmp_name, expression.expr_id()),
-                    rhs: Box::new(self.lower_expr(expression)),
-                    body: Box::new(tail),
-                    span: *s,
-                }
-            }
-
-            // Expression without semicolon in a non-last position is unusual.
-            // Treat as sequencing (result discarded).
-            Statement::Expression { expression, has_semicolon: false, span: s } => {
-                let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
-                self.fresh += 1;
-                CoreExpr::Let {
-                    var: self.bind_name_with_expr_type(tmp_name, expression.expr_id()),
-                    rhs: Box::new(self.lower_expr(expression)),
-                    body: Box::new(tail),
-                    span: *s,
-                }
+            // An expression that isn't the last is evaluated for its effect,
+            // with or without a semicolon.
+            Statement::Expression { expression, span: s, .. } => {
+                self.discard_value(expression, tail, *s)
             }
 
             Statement::Return { value, span: s } => {
@@ -1565,6 +1550,27 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
+    /// `rest` after evaluating `expression` for its effect.
+    fn discard_value(&mut self, expression: &Expression, rest: CoreExpr, span: Span) -> CoreExpr {
+        let name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
+        self.fresh += 1;
+        // @KI-305: inference types an `if` with no `else` by its branch, and
+        // the value is `()` when the condition is false. An Int temporary
+        // would be given that `()` as a raw word, so it takes neither type.
+        let ty = match self.expr_core_type(expression.expr_id()) {
+            Some(ty) if ty != super::CoreType::Unit && may_be_a_missing_else(expression) => {
+                Some(self.fresh_type_var())
+            }
+            ty => ty,
+        };
+        CoreExpr::Let {
+            var: self.bind_name_of_type(name, ty),
+            rhs: Box::new(self.lower_expr(expression)),
+            body: Box::new(rest),
+            span,
+        }
+    }
+
     /// Lower the last (or only) statement in a block as an expression.
     fn lower_stmt_as_expr(&mut self, stmt: &Statement, span: Span) -> CoreExpr {
         match stmt {
@@ -1574,14 +1580,7 @@ impl<'a> AstLowerer<'a> {
             // Semicolon-terminated expression discards its value — evaluate
             // for effect, then return unit.
             Statement::Expression { expression, has_semicolon: true, span: s } => {
-                let tmp = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
-                self.fresh += 1;
-                CoreExpr::Let {
-                    var: self.bind_name_with_expr_type(tmp, expression.expr_id()),
-                    rhs: Box::new(self.lower_expr(expression)),
-                    body: Box::new(CoreExpr::Lit(CoreLit::Unit, *s)),
-                    span: *s,
-                }
+                self.discard_value(expression, CoreExpr::Lit(CoreLit::Unit, *s), *s)
             }
             Statement::Return { value, span: s } => match value {
                 Some(v) => CoreExpr::Return { value: Box::new(self.lower_expr(v)), span: *s },
@@ -1595,6 +1594,32 @@ impl<'a> AstLowerer<'a> {
                 self.prepend_one_stmt(other, unit, span)
             }
         }
+    }
+}
+
+/// Whether `expression`'s value can be the `()` of an `if` that has no `else`.
+///
+/// @KI-305: needed only while inference gives such an `if` its branch's type.
+fn may_be_a_missing_else(expression: &Expression) -> bool {
+    let ends_in_one = |block: &Block| {
+        matches!(
+            block.statements.last(),
+            Some(Statement::Expression { expression, has_semicolon: false, .. })
+                if may_be_a_missing_else(expression)
+        )
+    };
+    match expression {
+        Expression::If { alternative: None, .. } => true,
+        Expression::If { consequence, alternative: Some(alternative), .. } => {
+            ends_in_one(consequence) || ends_in_one(alternative)
+        }
+        Expression::DoBlock { block, .. } => ends_in_one(block),
+        Expression::Match { arms, .. } => arms.iter().any(|arm| may_be_a_missing_else(&arm.body)),
+        Expression::Handle { expr, arms, .. } => {
+            may_be_a_missing_else(expr) || arms.iter().any(|arm| may_be_a_missing_else(&arm.body))
+        }
+        Expression::Sealing { expr, .. } => may_be_a_missing_else(expr),
+        _ => false,
     }
 }
 
