@@ -272,7 +272,10 @@ impl Folder for TypeInformedFoldCtx<'_> {
                         if let Some(alt) = alternative {
                             block_to_expr(alt, span, id)
                         } else {
-                            Expression::None { span, id }
+                            // @KI-305: an `if` with no `else` is `()`, and
+                            // `None` is an Option.
+                            let block = Block { statements: Vec::new(), span };
+                            Expression::DoBlock { block, span, id }
                         }
                     }
                     _ => Expression::If {

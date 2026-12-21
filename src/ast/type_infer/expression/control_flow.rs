@@ -4,7 +4,7 @@ use crate::ast::type_infer::pattern_coverage::check_match;
 use crate::ast::type_infer::pattern_coverage_adapter::{AdtResolver, pat_of, ty_shape_of};
 use crate::diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticCategory,
-    compiler_errors::{EMPTY_MATCH, NON_EXHAUSTIVE_MATCH},
+    compiler_errors::{EMPTY_MATCH, NON_EXHAUSTIVE_MATCH, if_without_else_type_mismatch},
     diagnostic_for,
 };
 use crate::types::type_constructor::TypeConstructor;
@@ -42,6 +42,31 @@ impl<'a> AdtResolver for InferAdtResolver<'a> {
     }
 }
 
+/// Whether every path through `block` leaves the function with a `return`, so
+/// the block itself never gives a value.
+fn block_always_returns(block: &Block) -> bool {
+    block.statements.iter().any(|statement| match statement {
+        Statement::Return { .. } => true,
+        Statement::Expression { expression, .. } => always_returns(expression),
+        _ => false,
+    })
+}
+
+/// [`block_always_returns`] for the expressions that run a block of the
+/// function they are in.
+fn always_returns(expression: &Expression) -> bool {
+    match expression {
+        Expression::DoBlock { block, .. } => block_always_returns(block),
+        Expression::If { consequence, alternative: Some(alternative), .. } => {
+            block_always_returns(consequence) && block_always_returns(alternative)
+        }
+        Expression::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|arm| always_returns(&arm.body))
+        }
+        _ => false,
+    }
+}
+
 impl<'a> InferCtx<'a> {
     /// Infer `if` expressions, constraining condition to `Bool` and joining branch results.
     pub(super) fn infer_if_expression(
@@ -70,8 +95,44 @@ impl<'a> InferCtx<'a> {
                     },
                 )
             }
-            None => then_ty,
+            None => self.if_without_else_type(consequence, then_ty),
         }
+    }
+
+    /// The type of an `if` with no `else`, whose `consequence` has type
+    /// `then_ty`.
+    ///
+    /// @KI-305: its value is `()` when the condition is false, so the branch
+    /// may only give `()` or not finish at all. Typing the whole `if` as the
+    /// branch made native read that `()` as an Int.
+    ///
+    /// On a mismatch it is still typed as the branch, so that a use of the
+    /// value doesn't report the same mistake again.
+    pub(super) fn if_without_else_type(
+        &mut self,
+        consequence: &Block,
+        then_ty: InferType,
+    ) -> InferType {
+        let unit = InferType::Con(TypeConstructor::Unit);
+        if block_always_returns(consequence) {
+            return unit;
+        }
+        let then_ty = then_ty.apply_type_subst(&self.subst);
+        // `()` infers as an empty tuple, which doesn't unify with `Unit`
+        // (KI-229, KI-242).
+        if matches!(&then_ty, InferType::Tuple(elements) if elements.is_empty()) {
+            return then_ty;
+        }
+        let value_span = self.block_value_span(consequence);
+        if self.try_unify_and_compose_subst(&then_ty, &unit, value_span).is_ok() {
+            return unit;
+        }
+        self.errors.push(if_without_else_type_mismatch(
+            self.file_path.clone(),
+            value_span,
+            &self.display_type(&then_ty),
+        ));
+        then_ty
     }
 
     /// Infer `match` expressions while preserving existing arm-order diagnostics.
