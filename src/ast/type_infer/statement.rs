@@ -240,7 +240,7 @@ impl<'a> InferCtx<'a> {
             span: let_span,
             definition: None,
         });
-        self.binding_schemes_by_span.insert(binding_span_key(let_span), scheme.clone());
+        self.records.binding_schemes.insert(value.expr_id(), scheme.clone());
         self.env.bind(name, scheme);
     }
 

@@ -205,7 +205,7 @@ every pass instead of at a few points (proposal 0190 §14).
 | Code | Constant | Description |
 |------|----------|-------------|
 | <a id="e997"></a>`E997` | `IR_VERIFY_FAILURE` | The CFG (after each CFG pass) or the LIR (under `--verify-each`) is invalid |
-| <a id="e998"></a>`E998` | `CORE_LINT_FAILURE` | Core lint failed after a simplification round, normalization, or (under `--verify-each`) a Core pass |
+| <a id="e998"></a>`E998` | `CORE_LINT_FAILURE` | Core lint failed after lowering, a simplification round, normalization, or (under `--verify-each`) a Core pass |
 | <a id="e999"></a>`E999` | (built in `core/passes/mod.rs`) | Aether verification failed: the ownership plan is unsound. FBIP NOT PROVABLE also uses E999, as an ordinary error |
 
 ### Lexer / Parser

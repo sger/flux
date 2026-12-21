@@ -477,14 +477,83 @@ Gate: every binder in lowering's output has a type, across the corpus.
 - 1.4 Add `CoreBinder.ty`, optional while migrating, and a typed
   constructor.
 - 1.5 Lowering fills `ty` on every path, including plain `bind_name`
-  binders, pattern variables and handler state, and passes the effect
-  operations' signatures instead of `None` (`src/compiler/mod.rs:2074`,
-  `src/cfg/mod.rs:166`).
-- 1.6 Typed tables: constructors and their fields, primitive signatures, and
-  one generated dictionary type per class.
+  binders, pattern variables and handler state. A handler's binders take the
+  types inference gave that arm, which it records, instead of the operation's
+  signature, which is a scheme and is passed as `None` today
+  (`src/compiler/mod.rs:2074`, `src/cfg/mod.rs:166`).
+- 1.6 Typed tables: constructors and their fields, and one generated
+  dictionary type per class.
 - 1.7 `--dump-core` prints types and rows.
 - 1.8 Bump `CACHE_FORMAT` (`src/shared/cache_paths.rs:16`) if the module
   interface changes.
+
+Changed on 2026-12-20, before the work began:
+
+- **2.2's scheme record comes first.** A nested function has no type without
+  its own scheme, so inference's record of each generalised binding's scheme,
+  keyed by `ExprId`, moves into Phase 1 with 1.5, and fixes KI-295. Phase 2
+  keeps the record of type arguments (2.1).
+- **Primitive signatures move to 2.5**, beside rule 6, which is the first
+  code to read them.
+- **1.8 needs no bump.** Core is never serialized, and the module cache is
+  keyed by the compiler's build id (proposal 0204), so `CACHE_FORMAT` changes
+  only if an artifact's header does.
+
+Outcome, 2026-12-21 on `feat/typed-core-p1`: 1.1 to 1.7 are done, and 1.8 was
+not needed. What Phase 1 decided:
+
+- **The gate is a lint.** Core lint checks lowering's output before any pass
+  (`LintFlags::LOWERED`), and an untyped binder there is an `E998`. It runs on
+  every compile, not only under `--verify-each`: Phase 1 as a whole, this
+  check included, adds 0.4% to the instructions `cargo xtask bench compile`
+  counts. Over the 1,512 programs in `examples`, `tests/parity` and
+  `tests/flux`, only programs with errors of their own have untyped binders,
+  and their own errors are the ones reported.
+- **The passes still make untyped binders.** `core_untyped_binders`, counted
+  after them, is 23,575 on the `vm` way, from 43,350 on `main`. The rest are
+  Phase 3's.
+- **The conversion from an inferred type is total** (`CoreType::from_infer`).
+  The last type with no Core form was an associated type that can't reduce
+  yet, as `Element<c>` is in a function whose callers choose `c`; it is
+  `CoreType::Assoc`, represented as a type variable is. Phase 2's lint has to
+  reduce it when it compares types.
+- **Only a scheme quantifies.** Nothing else adds a `Forall`. A top-level
+  definition quantifies every free variable its type has, effect rows
+  included, since a generated instance method's scheme leaves its dictionary
+  parameter's out. A nested function is quantified over its own variables
+  only, and one it captures from the enclosing function stays free in its
+  type.
+- **A polymorphic `let` in a function has its value's type**, not its
+  generalised scheme. Typing its uses is Phase 2's `TyApp`.
+- **Constructors are looked up by data type and name.** Two types may share a
+  constructor name, and the types of imported constructors come from the
+  declarations inference already receives (`TypeRecords.imported_data`). A
+  dump merges a program's modules, so there two data types of one name can
+  disagree, and their fields are then new type variables.
+- **A pattern the value can't match has the type it would match.** Inference
+  accepts `[h | t]` on an array. Phase 2's rule for `Case` has to allow for
+  such an alternative, or inference has to reject it.
+- **Inference had gaps.** An expression that is only checked, such as a lambda
+  passed as an argument, had no recorded type. A field read or a spread lost
+  its id when it was rewritten to a `match`. An interpolated string's parts
+  were not inferred at all, which was a soundness bug (KI-302). Two gaps are
+  still open: a body whose type disagrees with the declared return type over a
+  type parameter isn't reported (KI-304), and an `if` with no `else` has its
+  branch's type (KI-305). Phase 2's typed lint would report such programs as
+  compiler bugs, so both have to be fixed before it.
+- **Codegen changed.** Binders that were `TaggedRep` for lack of a type now
+  have the representation of their type, and a discarded Unit result is no
+  longer dropped, so the `vm` way has 21% fewer drops.
+- **Native instructions are level**, 1.0005× the baseline over 67 cases, with
+  `iterator`, `countdown` and `counter` 2 to 4% lower. `pyth` is the one
+  program that got slower: 10% more instructions and 8% more time. Its
+  specialised folds now take every captured Int raw, so its LIR has fewer
+  boxes and one `dup` fewer, but LLVM no longer peels the first iteration of
+  the inner loop and spends one more `add` on each.
+- **Runtime contracts keep an empty effect set.** `RuntimeType::Function` does
+  not take the row's effects, so the VM's contract checks are as they were.
+- **`--dump-core=debug` prints types:** `x#12: Int`, and `x#12: ?` for the
+  binders passes still make untyped, which Phase 3 types.
 
 #### Phase 2: explicit polymorphism and the typed lint (L)
 
@@ -497,14 +566,15 @@ corpus and fuzz seeds 1 and 2, with exemptions only for open KIs.
   replacing the span-keyed `binding_schemes_by_span`, and passes both records
   to lowering (`src/cfg/mod.rs:161`, `src/compiler/mod.rs:2069`). A nested
   function then records its own parameter and result types, which Phase 0
-  left out (KI-295).
+  left out (KI-295). Done in Phase 1, except for passing 2.1's record.
 - 2.3 Add `TyLam` and `TyApp`; make `Case.result_ty` required; add type
   arguments to `Con` and `Perform`, the result type to `Handle`, and a typed
   `resume`.
 - 2.4 Lowering emits them, with typed dictionary parameters and arguments
   (`src/core/lower_ast/dict_params.rs`, `src/core/passes/dict_elaborate.rs`).
 - 2.5 The typed lint's value rules (1 to 8) in `src/core/passes/lint.rs`,
-  run from `core_lint_stage` on lowering's output.
+  run from `core_lint_stage` on lowering's output, and the table of primitive
+  signatures that rule 6 reads.
 - 2.6 Exemptions: an `@KI-nnn`-tagged list, and a `cargo xtask tidy` check
   that each cites an open KI.
 

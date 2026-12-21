@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::{
     CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePat, CorePrimOp, CoreProgram, CoreType,
-    CoreVarRef,
+    CoreVarRef, TypeTable,
 };
 use crate::shared::opt_bisect;
 use crate::syntax::Identifier;
@@ -93,7 +93,7 @@ pub(super) fn specialise_arguments(
     let mut index = 0;
     while index < program.defs.len() {
         if !program.defs[index].is_dict_def {
-            let scope = binders_of(&program.defs[index]);
+            let scope = binders_of(&program.defs[index], &program.types);
             let def = &mut program.defs[index];
             opt_bisect::set_def(|| opt_bisect::def_name(def.name, Some(pass.interner)));
             pass.rewrite(&mut def.expr, &scope);
@@ -597,10 +597,8 @@ fn copy_of(
         param_types = vec![None; params.len()];
     }
 
-    let free_params: Vec<CoreBinder> = free
-        .iter()
-        .map(|(binder, _)| CoreBinder::with_rep(fresh_id(next_id), binder.name, binder.rep))
-        .collect();
+    let free_params: Vec<CoreBinder> =
+        free.iter().map(|(binder, _)| CoreBinder { id: fresh_id(next_id), ..*binder }).collect();
     let mut arg = arg.clone();
     let to_params: HashMap<CoreBinderId, CoreBinderId> =
         free.iter().zip(&free_params).map(|((outer, _), param)| (outer.id, param.id)).collect();
@@ -620,11 +618,6 @@ fn copy_of(
 
     params.extend(free_params.iter().copied());
     param_types.extend(free.iter().map(|(_, ty)| ty.clone()));
-    let binder_types = origin
-        .binder_types
-        .iter()
-        .filter_map(|(id, ty)| renames.get(id).map(|renamed| (*renamed, ty.clone())))
-        .collect();
     CoreDef {
         name: copy.name,
         binder: copy,
@@ -632,7 +625,6 @@ fn copy_of(
         is_dict_def: false,
         borrow_signature: None,
         result_ty: origin.result_ty.clone(),
-        binder_types,
         is_anonymous: false,
         is_recursive: true,
         fip: None,
@@ -719,20 +711,24 @@ fn uses_in(expr: &CoreExpr, found: &mut impl FnMut(CoreBinderId)) {
 /// Every binder `expr` binds, with its type where Core knows it.
 type Scope = HashMap<CoreBinderId, (CoreBinder, Option<CoreType>)>;
 
-fn binders_of(def: &CoreDef) -> Scope {
+fn binders_of(def: &CoreDef, types: &TypeTable) -> Scope {
     let mut scope = Scope::new();
-    collect_binders(&def.expr, &def.binder_types, &mut scope);
+    collect_binders(&def.expr, Some(types), &mut scope);
     scope
 }
 
-fn collect_binders(expr: &CoreExpr, types: &HashMap<CoreBinderId, CoreType>, scope: &mut Scope) {
-    let typed = |binder: &CoreBinder| (*binder, types.get(&binder.id).cloned());
+/// Adds the binders of `expr` to `scope`. Without `types`, for a caller that
+/// wants only the binders, their own types are left out.
+fn collect_binders(expr: &CoreExpr, types: Option<&TypeTable>, scope: &mut Scope) {
+    let typed = |binder: &CoreBinder| {
+        (*binder, types.zip(binder.ty).map(|(types, ty)| types.get(ty).clone()))
+    };
     match expr {
         CoreExpr::Lam { params, param_types, .. } => {
             let aligned = param_types.len() == params.len();
             for (index, param) in params.iter().enumerate() {
                 let ty = if aligned { param_types[index].clone() } else { None };
-                scope.insert(param.id, (*param, ty.or_else(|| typed(param).1)));
+                scope.insert(param.id, (*param, typed(param).1.or(ty)));
             }
         }
         CoreExpr::Let { var, .. } | CoreExpr::LetRec { var, .. } => {
@@ -756,11 +752,13 @@ fn collect_binders(expr: &CoreExpr, types: &HashMap<CoreBinderId, CoreType>, sco
             for handler in handlers {
                 for (index, param) in handler.params.iter().enumerate() {
                     let ty = handler.param_types.get(index).cloned().flatten();
-                    scope.insert(param.id, (*param, ty));
+                    scope.insert(param.id, (*param, typed(param).1.or(ty)));
                 }
-                scope.insert(handler.resume.id, (handler.resume, handler.resume_ty.clone()));
+                let ty = typed(&handler.resume).1.or_else(|| handler.resume_ty.clone());
+                scope.insert(handler.resume.id, (handler.resume, ty));
                 if let Some(state) = handler.state {
-                    scope.insert(state.id, (state, handler.state_ty.clone()));
+                    let ty = typed(&state).1.or_else(|| handler.state_ty.clone());
+                    scope.insert(state.id, (state, ty));
                 }
             }
         }
@@ -785,7 +783,7 @@ fn pattern_binders(pat: &CorePat, out: &mut Vec<CoreBinder>) {
 
 fn bound_in(expr: &CoreExpr, out: &mut Vec<CoreBinderId>) {
     let mut scope = Scope::new();
-    collect_binders(expr, &HashMap::new(), &mut scope);
+    collect_binders(expr, None, &mut scope);
     out.extend(scope.into_keys());
 }
 

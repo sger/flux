@@ -158,7 +158,7 @@ These are the same checks CI runs:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --all --all-features
 ```
 

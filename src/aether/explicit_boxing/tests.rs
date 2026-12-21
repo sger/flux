@@ -85,13 +85,13 @@ fn boxed_with_ctors(
     workers: &WorkerMap,
     ctor_raw: &ConstructorRaw,
 ) -> String {
-    let mut program = CoreProgram {
-        defs: vec![
+    let mut program = CoreProgram::new(
+        vec![
             CoreDef::new(tagged(GLOBAL), int(0), false, s()),
             CoreDef::new(tagged(FUNCTION), lam(params, body), false, s()),
         ],
-        top_level_items: Vec::new(),
-    };
+        Vec::new(),
+    );
     explicit_boxing(&mut program, workers, ctor_raw);
     if let Err(violations) = check::check_program(&program, workers, ctor_raw) {
         panic!("the checker rejects the output: {violations:?}\n{}", show(&program.defs[1].expr));
@@ -554,7 +554,7 @@ fn a_dictionarys_floats_stay_boxed() {
     let x = float_binder(1);
     let mut dict = CoreDef::new(tagged(FUNCTION), lam(vec![x], v(x)), false, s());
     dict.is_dict_def = true;
-    let mut program = CoreProgram { defs: vec![dict], top_level_items: Vec::new() };
+    let mut program = CoreProgram::new(vec![dict], Vec::new());
     explicit_boxing(&mut program, &Default::default(), &Default::default());
     assert_eq!(check::check_program(&program, &Default::default(), &Default::default()), Ok(()));
     let CoreExpr::Lam { params, .. } = &program.defs[0].expr else { panic!("not a lambda") };
@@ -566,7 +566,7 @@ fn a_dictionary_is_left_alone() {
     let n = int_binder(1);
     let mut dict = CoreDef::new(tagged(FUNCTION), lam(vec![n], v(n)), false, s());
     dict.is_dict_def = true;
-    let mut program = CoreProgram { defs: vec![dict], top_level_items: Vec::new() };
+    let mut program = CoreProgram::new(vec![dict], Vec::new());
     let before = format!("{:?}", program.defs);
     explicit_boxing(&mut program, &Default::default(), &Default::default());
     assert_eq!(format!("{:?}", program.defs), before);

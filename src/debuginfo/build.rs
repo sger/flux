@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::core::{
     CoreAlt, CoreBinder, CoreDef, CoreExpr, CorePat, CoreProgram, CoreTopLevelItem, CoreType,
+    TypeTable,
 };
 use crate::diagnostics::position::Span;
 use crate::syntax::interner::Interner;
@@ -23,7 +24,7 @@ pub fn build_program_debug_info(
     file: &str,
     interner: &Interner,
 ) -> ProgramDebugInfo {
-    let mut builder = Builder::new(file, interner);
+    let mut builder = Builder::new(file, interner, &core.types);
     builder.collect_declarations(&core.top_level_items);
     for def in &core.defs {
         builder.add_def(def);
@@ -33,6 +34,8 @@ pub fn build_program_debug_info(
 
 struct Builder<'a> {
     interner: &'a Interner,
+    /// The types of the program's binders.
+    types: &'a TypeTable,
     info: ProgramDebugInfo,
     file: FileId,
     /// The file name used in lambda names (`<lambda app.flx:12:5>`).
@@ -43,7 +46,7 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(file: &str, interner: &'a Interner) -> Self {
+    fn new(file: &str, interner: &'a Interner, types: &'a TypeTable) -> Self {
         let file_label = Path::new(file)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -52,6 +55,7 @@ impl<'a> Builder<'a> {
         info.files.push(DebugFile { path: file.to_string() });
         Self {
             interner,
+            types,
             info,
             file: FileId(0),
             file_label,
@@ -132,15 +136,14 @@ impl<'a> Builder<'a> {
             artificial,
             vars: Vec::new(),
         });
-        let ctx = DefCtx { def, function: id };
         // A definition whose body is a lambda is a function: the lambda's
         // parameters are the function's own, not a nested lambda's.
         match &def.expr {
             CoreExpr::Lam { params, param_types, body, span, .. } => {
-                self.add_params(&ctx, params, param_types, *span);
-                self.walk(&ctx, body);
+                self.add_params(id, params, param_types, *span);
+                self.walk(id, body);
             }
-            expr => self.walk(&ctx, expr),
+            expr => self.walk(id, expr),
         }
     }
 
@@ -153,28 +156,27 @@ impl<'a> Builder<'a> {
 
     fn add_params(
         &mut self,
-        ctx: &DefCtx<'_>,
+        function: DebugFnId,
         params: &[CoreBinder],
         param_types: &[Option<CoreType>],
         span: Span,
     ) {
         for (index, param) in params.iter().enumerate() {
             let ty = param_types.get(index).cloned().flatten();
-            self.add_var(ctx, param, ty.as_ref(), span, VarKind::Param);
+            self.add_var(function, param, ty.as_ref(), span, VarKind::Param);
         }
     }
 
     fn add_var(
         &mut self,
-        ctx: &DefCtx<'_>,
+        function: DebugFnId,
         binder: &CoreBinder,
         ty: Option<&CoreType>,
         decl_span: Span,
         kind: VarKind,
     ) {
         let name = self.name(binder.name);
-        let ty = ty.or_else(|| ctx.def.binder_types.get(&binder.id));
-        let ty = match ty {
+        let ty = match binder.ty.map(|id| self.types.get(id)).or(ty) {
             Some(ty) => self.type_id(ty),
             None => self.intern(DebugType::Dynamic),
         };
@@ -183,7 +185,7 @@ impl<'a> Builder<'a> {
         } else {
             (kind, is_generated(&name))
         };
-        self.info.functions[ctx.function.0 as usize].vars.push(DebugVar {
+        self.info.functions[function.0 as usize].vars.push(DebugVar {
             name,
             binder: binder.id.0,
             decl_span,
@@ -193,11 +195,11 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn walk(&mut self, ctx: &DefCtx<'_>, expr: &CoreExpr) {
+    fn walk(&mut self, function: DebugFnId, expr: &CoreExpr) {
         match expr {
             CoreExpr::Var { .. } | CoreExpr::Lit(..) => {}
             CoreExpr::Lam { params, param_types, body, span, .. } => {
-                let parent = &self.info.functions[ctx.function.0 as usize];
+                let parent = &self.info.functions[function.0 as usize];
                 // A lambda with no source position was made by the compiler,
                 // so it is named after the function it belongs to.
                 let (source_name, artificial) = if is_unplaced(*span) {
@@ -219,67 +221,72 @@ impl<'a> Builder<'a> {
                     source_name,
                     file: self.file,
                     decl_span: *span,
-                    kind: FnKind::Lambda { parent: ctx.function },
+                    kind: FnKind::Lambda { parent: function },
                     artificial,
                     vars: Vec::new(),
                 });
-                let inner = DefCtx { def: ctx.def, function: lambda };
-                self.add_params(&inner, params, param_types, *span);
-                self.walk(&inner, body);
+                self.add_params(lambda, params, param_types, *span);
+                self.walk(lambda, body);
             }
             CoreExpr::App { func, args, .. } => {
-                self.walk(ctx, func);
+                self.walk(function, func);
                 for arg in args {
-                    self.walk(ctx, arg);
+                    self.walk(function, arg);
                 }
             }
             CoreExpr::Let { var, rhs, body, span } | CoreExpr::LetRec { var, rhs, body, span } => {
-                self.add_var(ctx, var, None, *span, VarKind::Let);
-                self.walk(ctx, rhs);
-                self.walk(ctx, body);
+                self.add_var(function, var, None, *span, VarKind::Let);
+                self.walk(function, rhs);
+                self.walk(function, body);
             }
             CoreExpr::LetRecGroup { bindings, body, span } => {
                 for (var, _) in bindings {
-                    self.add_var(ctx, var, None, *span, VarKind::Let);
+                    self.add_var(function, var, None, *span, VarKind::Let);
                 }
                 for (_, rhs) in bindings {
-                    self.walk(ctx, rhs);
+                    self.walk(function, rhs);
                 }
-                self.walk(ctx, body);
+                self.walk(function, body);
             }
             CoreExpr::Case { scrutinee, alts, .. } => {
-                self.walk(ctx, scrutinee);
+                self.walk(function, scrutinee);
                 for alt in alts {
-                    self.walk_alt(ctx, alt);
+                    self.walk_alt(function, alt);
                 }
             }
             CoreExpr::Con { fields, .. } => {
                 for field in fields {
-                    self.walk(ctx, field);
+                    self.walk(function, field);
                 }
             }
             CoreExpr::PrimOp { args, .. } | CoreExpr::Perform { args, .. } => {
                 for arg in args {
-                    self.walk(ctx, arg);
+                    self.walk(function, arg);
                 }
             }
             CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-                self.walk(ctx, object);
+                self.walk(function, object);
             }
-            CoreExpr::Return { value, .. } => self.walk(ctx, value),
+            CoreExpr::Return { value, .. } => self.walk(function, value),
             CoreExpr::Handle { body, parameter, handlers, .. } => {
-                self.walk(ctx, body);
+                self.walk(function, body);
                 if let Some(parameter) = parameter {
-                    self.walk(ctx, parameter);
+                    self.walk(function, parameter);
                 }
                 for handler in handlers {
                     for (index, param) in handler.params.iter().enumerate() {
                         let ty = handler.param_types.get(index).cloned().flatten();
-                        self.add_var(ctx, param, ty.as_ref(), handler.span, VarKind::HandlerParam);
+                        self.add_var(
+                            function,
+                            param,
+                            ty.as_ref(),
+                            handler.span,
+                            VarKind::HandlerParam,
+                        );
                     }
                     if let Some(state) = &handler.state {
                         self.add_var(
-                            ctx,
+                            function,
                             state,
                             handler.state_ty.as_ref(),
                             handler.span,
@@ -287,32 +294,34 @@ impl<'a> Builder<'a> {
                         );
                     }
                     self.add_var(
-                        ctx,
+                        function,
                         &handler.resume,
                         handler.resume_ty.as_ref(),
                         handler.span,
                         VarKind::HandlerParam,
                     );
-                    self.walk(ctx, &handler.body);
+                    self.walk(function, &handler.body);
                 }
             }
         }
     }
 
-    fn walk_alt(&mut self, ctx: &DefCtx<'_>, alt: &CoreAlt) {
-        self.add_pattern_vars(ctx, &alt.pat, alt.span);
+    fn walk_alt(&mut self, function: DebugFnId, alt: &CoreAlt) {
+        self.add_pattern_vars(function, &alt.pat, alt.span);
         if let Some(guard) = &alt.guard {
-            self.walk(ctx, guard);
+            self.walk(function, guard);
         }
-        self.walk(ctx, &alt.rhs);
+        self.walk(function, &alt.rhs);
     }
 
-    fn add_pattern_vars(&mut self, ctx: &DefCtx<'_>, pat: &CorePat, span: Span) {
+    fn add_pattern_vars(&mut self, function: DebugFnId, pat: &CorePat, span: Span) {
         match pat {
-            CorePat::Var(binder) => self.add_var(ctx, binder, None, span, VarKind::PatternBound),
+            CorePat::Var(binder) => {
+                self.add_var(function, binder, None, span, VarKind::PatternBound)
+            }
             CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
                 for field in fields {
-                    self.add_pattern_vars(ctx, field, span);
+                    self.add_pattern_vars(function, field, span);
                 }
             }
             CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
@@ -347,16 +356,17 @@ impl<'a> Builder<'a> {
             CoreType::Tuple(elems) => {
                 DebugType::Tuple(elems.iter().map(|elem| self.type_id(elem)).collect())
             }
-            CoreType::Function(params, result) => DebugType::Function(
+            CoreType::Function(params, _, result) => DebugType::Function(
                 params.iter().map(|param| self.type_id(param)).collect(),
                 self.type_id(result),
             ),
             CoreType::Adt(name, args) => self.adt(*name, args),
-            CoreType::Abstract(crate::core::CoreAbstractType::Named(name, args)) => {
-                self.adt(*name, args)
-            }
             CoreType::Forall(_, body) => return self.type_id(body),
-            CoreType::Var(_) | CoreType::Abstract(_) => DebugType::Dynamic,
+            CoreType::Var(_)
+            | CoreType::Con(_)
+            | CoreType::App(..)
+            | CoreType::Dict(..)
+            | CoreType::Assoc(..) => DebugType::Dynamic,
         };
         self.intern(debug_ty)
     }
@@ -375,12 +385,6 @@ impl<'a> Builder<'a> {
             .unwrap_or_default();
         DebugType::Adt { name, args, ctors }
     }
-}
-
-/// The definition being walked and the function its variables belong to.
-struct DefCtx<'d> {
-    def: &'d CoreDef,
-    function: DebugFnId,
 }
 
 fn is_dictionary(name: &str) -> bool {

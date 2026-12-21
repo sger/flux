@@ -35,16 +35,6 @@ fn core_type_to_ir_type(ct: &crate::core::CoreType) -> IrType {
 
 use fn_ctx::FnCtx;
 
-fn peel_function_type(
-    ty: &crate::core::CoreType,
-) -> Option<(&[crate::core::CoreType], &crate::core::CoreType)> {
-    match ty {
-        crate::core::CoreType::Function(params, ret) => Some((params.as_slice(), ret.as_ref())),
-        crate::core::CoreType::Forall(_, body) => peel_function_type(body),
-        _ => None,
-    }
-}
-
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /// Lower a `CoreProgram` into an `IrProgram` ready for backend code generation.
@@ -164,7 +154,7 @@ impl ToIrCtx {
                     if !param_types.is_empty() {
                         fn_ctx.inferred_param_types = param_types.clone();
                     } else if let Some((inferred_params, _)) =
-                        def.result_ty.as_ref().and_then(peel_function_type)
+                        def.result_ty.as_ref().and_then(crate::core::CoreType::peel_function)
                     {
                         // `CoreDef::result_ty` for named functions is normally the
                         // full function signature when available. Only
@@ -186,7 +176,7 @@ impl ToIrCtx {
                     if let Some(ret_ty) = result_ty.clone() {
                         fn_ctx.inferred_return_type = Some(ret_ty);
                     } else if let Some((_, ret_ty)) =
-                        def.result_ty.as_ref().and_then(peel_function_type)
+                        def.result_ty.as_ref().and_then(crate::core::CoreType::peel_function)
                     {
                         fn_ctx.inferred_return_type = Some(ret_ty.clone());
                     } else {
@@ -313,16 +303,16 @@ impl ToIrCtx {
                         effects.clone(),
                     );
                     fn_ctx.name = Some(def.name);
-                    if let Some(crate::core::CoreType::Function(ref param_tys, ref ret_ty)) =
-                        def.result_ty
+                    if let Some((param_tys, ret_ty)) =
+                        def.result_ty.as_ref().and_then(crate::core::CoreType::peel_function)
                     {
                         if param_tys.len() == params.len() {
                             fn_ctx.inferred_param_types =
-                                param_tys.iter().map(|t| Some(t.clone())).collect();
+                                param_tys.iter().cloned().map(Some).collect();
                         }
-                        fn_ctx.inferred_return_type = Some((**ret_ty).clone());
-                    } else if let Some(ref ty) = def.result_ty {
-                        fn_ctx.inferred_return_type = Some(ty.clone());
+                        fn_ctx.inferred_return_type = Some(ret_ty.clone());
+                    } else {
+                        fn_ctx.inferred_return_type = def.result_ty.clone();
                     }
                     if fn_ctx.inferred_param_types.len() != params.len() {
                         fn_ctx.inferred_param_types.clear();
@@ -564,7 +554,7 @@ mod tests {
 
     #[test]
     fn lower_empty_program() {
-        let prog = CoreProgram { defs: Vec::new(), top_level_items: Vec::new() };
+        let prog = CoreProgram::new(Vec::new(), Vec::new());
         let ir = lower_core_to_ir(&prog);
         // Entry function is always emitted.
         assert!(!ir.functions.is_empty());
@@ -575,15 +565,15 @@ mod tests {
         let mut interner = make_interner();
         let name = interner.intern("answer");
         let binder = binder(0, name);
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 binder,
                 CoreExpr::Lit(CoreLit::Int(42), Span::default()),
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let ir = lower_core_to_ir(&prog);
         assert!(!ir.functions.is_empty());
         assert!(ir.globals.contains(&name));
@@ -596,8 +586,8 @@ mod tests {
         let x_name = interner.intern("x");
         let f_binder = binder(0, f_name);
         let x_binder = binder(1, x_name);
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 f_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder],
@@ -609,8 +599,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let ir = lower_core_to_ir(&prog);
         // Should produce: entry function + the id function body.
         assert!(ir.functions.len() >= 2);
@@ -635,7 +625,7 @@ mod tests {
                 )
             })
             .collect();
-        let prog = CoreProgram { defs, top_level_items: Vec::new() };
+        let prog = CoreProgram::new(defs, Vec::new());
         let first = lower_core_to_ir(&prog).dump_text();
         for _ in 0..8 {
             assert_eq!(lower_core_to_ir(&prog).dump_text(), first);
@@ -723,8 +713,8 @@ mod tests {
         let add_binder = binder(0, add_name);
         let a_binder = binder(1, a);
         let b_binder = binder(2, b);
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 add_binder,
                 CoreExpr::Lam {
                     params: vec![a_binder, b_binder],
@@ -740,8 +730,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let ir = lower_core_to_ir(&prog);
         // add(a, b) = a + b: entry + the add function.
         assert!(ir.functions.len() >= 2);
@@ -777,6 +767,7 @@ mod tests {
         );
         hash_def.result_ty = Some(crate::core::CoreType::Function(
             Vec::new(),
+            crate::core::CoreEffectRow::pure(),
             Box::new(crate::core::CoreType::Map(
                 Box::new(crate::core::CoreType::String),
                 Box::new(crate::core::CoreType::Int),
@@ -801,13 +792,11 @@ mod tests {
         );
         abort_def.result_ty = Some(crate::core::CoreType::Function(
             Vec::new(),
+            crate::core::CoreEffectRow::pure(),
             Box::new(crate::core::CoreType::Never),
         ));
 
-        let ir = lower_core_to_ir(&CoreProgram {
-            defs: vec![hash_def, abort_def],
-            top_level_items: Vec::new(),
-        });
+        let ir = lower_core_to_ir(&CoreProgram::new(vec![hash_def, abort_def], Vec::new()));
 
         let hash_fn = ir
             .functions
@@ -824,21 +813,73 @@ mod tests {
         assert_eq!(abort_fn.ret_type, IrType::Never);
     }
 
+    /// A function polymorphic only in the effects of a function it takes keeps
+    /// its parameter and result types, which its run-time contract is made
+    /// from: `apply: forall e. ((Int) -> <e> Int, Int) -> Int`.
+    #[test]
+    fn a_function_quantified_over_an_effect_row_keeps_its_inferred_types() {
+        use crate::core::{CoreEffectRow, CoreType};
+        use crate::types::kind::Kind;
+
+        let mut interner = make_interner();
+        let name = interner.intern("apply");
+        let (f, x) = (binder(1, interner.intern("f")), binder(2, interner.intern("x")));
+        let callback = CoreType::Function(
+            vec![CoreType::Int],
+            CoreEffectRow::new([], Some(7)),
+            Box::new(CoreType::Int),
+        );
+        let params = vec![callback, CoreType::Int];
+        let ty = CoreType::Function(
+            params.clone(),
+            CoreEffectRow::new([], Some(7)),
+            Box::new(CoreType::Int),
+        );
+        let core = CoreProgram::new(Vec::new(), Vec::new());
+        let aether = AetherProgram::new(
+            core,
+            vec![AetherDef {
+                name,
+                binder: binder(0, name),
+                expr: AetherExpr::Lam {
+                    params: vec![f, x],
+                    param_types: vec![],
+                    result_ty: None,
+                    body: Box::new(AetherExpr::Lit(CoreLit::Int(1), Span::default())),
+                    span: Span::default(),
+                },
+                is_dict_def: false,
+                borrow_signature: None,
+                result_ty: Some(CoreType::Forall(vec![(7, Kind::Effect)], Box::new(ty))),
+                is_anonymous: false,
+                is_recursive: false,
+                fip: None,
+                span: Span::default(),
+                owned_clone_of: None,
+            }],
+            Vec::new(),
+        );
+        let ir = lower_aether_to_ir(&aether);
+        let function = ir.functions.iter().find(|f| f.name == Some(name)).expect("apply");
+        assert_eq!(function.inferred_param_types, params.into_iter().map(Some).collect::<Vec<_>>());
+        assert_eq!(function.inferred_return_type, Some(CoreType::Int));
+    }
+
     #[test]
     #[should_panic(expected = "Core binder resolution invariant failed during Core→IR lowering")]
     fn lower_panics_on_missing_bound_binder() {
         let mut interner = make_interner();
         let name = interner.intern("bad");
         let bogus = binder(99, interner.intern("x"));
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 binder(0, name),
                 CoreExpr::bound_var(&bogus, Span::default()),
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let _ = lower_core_to_ir(&prog);
     }
 
@@ -855,9 +896,9 @@ mod tests {
         let string_name = interner.intern("String");
         let unit_name = interner.intern("Unit");
 
-        let core = CoreProgram {
-            defs: Vec::new(),
-            top_level_items: vec![
+        let core = CoreProgram::new(
+            Vec::new(),
+            vec![
                 crate::core::CoreTopLevelItem::Module {
                     name: module_name,
                     body: vec![crate::core::CoreTopLevelItem::Function {
@@ -918,7 +959,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-        };
+        );
         let ir = lower_core_to_ir(&core);
 
         assert!(matches!(ir.top_level_items.first(), Some(IrTopLevelItem::Module { .. })));
@@ -934,8 +975,8 @@ mod tests {
         let f_binder = binder(0, f_name);
         let xs_binder = binder(1, xs_name);
 
-        let core = CoreProgram {
-            defs: vec![CoreDef::new(
+        let core = CoreProgram::new(
+            vec![CoreDef::new(
                 f_binder,
                 CoreExpr::Lam {
                     params: vec![xs_binder],
@@ -947,8 +988,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let aether = AetherProgram::new(
             core.clone(),
             vec![AetherDef {
@@ -1012,8 +1053,8 @@ mod tests {
         let f_binder = binder(3, f_name);
         let z_binder = binder(4, z_name);
 
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 main_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder, y_binder],
@@ -1040,8 +1081,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let ir = lower_core_to_ir(&prog);
         let closure_fn = ir
@@ -1087,8 +1128,8 @@ mod tests {
         let n_binder = binder(13, n_name);
         let tmp_binder = binder(14, tmp_name);
 
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 main_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder],
@@ -1120,8 +1161,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let ir = lower_core_to_ir(&prog);
         let closure_fn = ir
@@ -1152,8 +1193,8 @@ mod tests {
         let resume_binder = binder(23, resume_name);
         let arg_binder = binder(24, arg_name);
 
-        let prog = CoreProgram {
-            defs: vec![CoreDef::new(
+        let prog = CoreProgram::new(
+            vec![CoreDef::new(
                 main_binder,
                 CoreExpr::Lam {
                     params: vec![x_binder, y_binder],
@@ -1185,8 +1226,8 @@ mod tests {
                 false,
                 Span::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let ir = lower_core_to_ir(&prog);
         let handler_fn = ir

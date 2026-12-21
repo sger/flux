@@ -1,0 +1,30 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-302. Inference didn't look inside `#{…}`, so a class method called
+//      there got no instance, and the program panicked with "No instance of
+//      Describe.describe for the given type".
+// parity-expected-stdout-begin
+// "one: the int 3"
+// "both: the int 4 and a list of 2"
+// parity-expected-stdout-end
+
+class Describe<a> {
+    fn describe(x: a) -> String
+}
+
+instance Describe<Int> {
+    fn describe(x) { "the int " + to_string(x) }
+}
+
+instance Describe<List<Int>> {
+    fn describe(xs) { "a list of #{len(xs)}" }
+}
+
+fn both<a: Describe, b: Describe>(x: a, y: b) -> String {
+    "#{describe(x)} and #{describe(y)}"
+}
+
+fn main() with IO {
+    print("one: #{describe(3)}")
+    print("both: #{both(4, [1, 2])}")
+}

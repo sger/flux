@@ -19,6 +19,11 @@ pub mod display;
 pub mod lower_ast;
 pub mod passes;
 pub mod to_ir;
+pub mod types;
+
+pub use types::{
+    CoreEffectRow, CoreType, CtorTable, CtorType, DictTable, DictType, TypeId, TypeTable, rep_of,
+};
 
 // ── Binder identity ──────────────────────────────────────────────────────────
 
@@ -35,6 +40,10 @@ pub struct CoreBinder {
     /// Determined by HM type inference during AST→Core lowering.
     /// Defaults to `TaggedRep` (a tagged word) when type is unknown.
     pub rep: FluxRep,
+    /// The binder's type, in its program's [`TypeTable`] (proposal 0213).
+    /// Lowering gives every binder it makes one; a pass's new binders have
+    /// none until Phase 3.
+    pub ty: Option<TypeId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,12 +56,18 @@ pub struct CoreVarRef {
 
 impl CoreBinder {
     pub fn new(id: CoreBinderId, name: Identifier) -> Self {
-        Self { id, name, rep: FluxRep::TaggedRep }
+        Self { id, name, rep: FluxRep::TaggedRep, ty: None }
     }
 
     /// Create a binder with a known runtime representation.
     pub fn with_rep(id: CoreBinderId, name: Identifier, rep: FluxRep) -> Self {
-        Self { id, name, rep }
+        Self { id, name, rep, ty: None }
+    }
+
+    /// Create a binder of type `ty`, whose rep is the one its type gives
+    /// (proposal 0213, rule 8).
+    pub fn typed(id: CoreBinderId, name: Identifier, ty: TypeId, types: &TypeTable) -> Self {
+        Self { id, name, rep: rep_of(types.get(ty)), ty: Some(ty) }
     }
 }
 
@@ -63,183 +78,6 @@ impl CoreVarRef {
 
     pub fn unresolved(name: Identifier) -> Self {
         Self { name, binder: None }
-    }
-}
-
-// ── Core types ───────────────────────────────────────────────────────────────
-
-/// Core-level type representation.
-///
-/// Simplified from `InferType`, but capable of preserving semantic residue that
-/// reaches Core instead of erasing it to a fake dynamic type.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CoreAbstractType {
-    ConstructorHead(crate::types::type_constructor::TypeConstructor),
-    HigherKindedApp,
-    UnsupportedApp(crate::types::type_constructor::TypeConstructor),
-    Named(Identifier, Vec<CoreType>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum CoreType {
-    Int,
-    Float,
-    Bool,
-    String,
-    Unit,
-    Never,
-    List(Box<CoreType>),
-    Array(Box<CoreType>),
-    Tuple(Vec<CoreType>),
-    Function(Vec<CoreType>, Box<CoreType>),
-    Option(Box<CoreType>),
-    Either(Box<CoreType>, Box<CoreType>),
-    Map(Box<CoreType>, Box<CoreType>),
-    Adt(Identifier, Vec<CoreType>),
-    Var(crate::types::TypeVarId),
-    Forall(Vec<crate::types::TypeVarId>, Box<CoreType>),
-    Abstract(CoreAbstractType),
-}
-
-impl CoreType {
-    /// Convert an HM-inferred `InferType` into a `CoreType` without
-    /// manufacturing a semantic fallback.
-    pub fn try_from_infer(ty: &crate::types::infer_type::InferType) -> Option<Self> {
-        use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
-        Some(match ty {
-            // An unreduced associated type must never reach Core: by this
-            // point it has either reduced or been reported. Refusing it keeps
-            // a stuck type from being lowered as though it were a real one.
-            InferType::Assoc(_, _, _) => return None,
-            InferType::Var(var) => CoreType::Var(*var),
-            InferType::Con(tc) => match tc {
-                TypeConstructor::Int => CoreType::Int,
-                TypeConstructor::Float => CoreType::Float,
-                TypeConstructor::Bool => CoreType::Bool,
-                TypeConstructor::String => CoreType::String,
-                TypeConstructor::Unit => CoreType::Unit,
-                TypeConstructor::Never => CoreType::Never,
-                TypeConstructor::List
-                | TypeConstructor::Array
-                | TypeConstructor::Option
-                | TypeConstructor::Either
-                | TypeConstructor::Map => {
-                    CoreType::Abstract(CoreAbstractType::ConstructorHead(tc.clone()))
-                }
-                TypeConstructor::Adt(sym) => CoreType::Adt(*sym, Vec::new()),
-            },
-            InferType::App(tc, args) => {
-                let core_args: Vec<CoreType> =
-                    args.iter().map(CoreType::try_from_infer).collect::<Option<_>>()?;
-                match tc {
-                    TypeConstructor::List if core_args.len() == 1 => {
-                        CoreType::List(Box::new(core_args.into_iter().next().unwrap()))
-                    }
-                    TypeConstructor::Array if core_args.len() == 1 => {
-                        CoreType::Array(Box::new(core_args.into_iter().next().unwrap()))
-                    }
-                    TypeConstructor::Option if core_args.len() == 1 => {
-                        CoreType::Option(Box::new(core_args.into_iter().next().unwrap()))
-                    }
-                    TypeConstructor::Either if core_args.len() == 2 => {
-                        let mut it = core_args.into_iter();
-                        CoreType::Either(Box::new(it.next().unwrap()), Box::new(it.next().unwrap()))
-                    }
-                    TypeConstructor::Map if core_args.len() == 2 => {
-                        let mut it = core_args.into_iter();
-                        CoreType::Map(Box::new(it.next().unwrap()), Box::new(it.next().unwrap()))
-                    }
-                    TypeConstructor::Adt(sym) => CoreType::Adt(*sym, core_args),
-                    _ => CoreType::Abstract(CoreAbstractType::UnsupportedApp(tc.clone())),
-                }
-            }
-            InferType::Fun(params, ret, _effects) => {
-                let param_tys: Vec<CoreType> =
-                    params.iter().map(CoreType::try_from_infer).collect::<Option<_>>()?;
-                let ret_ty = CoreType::try_from_infer(ret)?;
-                let free_vars: std::collections::BTreeSet<_> = param_tys
-                    .iter()
-                    .chain(std::iter::once(&ret_ty))
-                    .flat_map(CoreType::free_type_vars)
-                    .collect();
-                let body = CoreType::Function(param_tys, Box::new(ret_ty));
-                if free_vars.is_empty() {
-                    body
-                } else {
-                    CoreType::Forall(free_vars.into_iter().collect(), Box::new(body))
-                }
-            }
-            InferType::Tuple(elems) => {
-                CoreType::Tuple(elems.iter().map(CoreType::try_from_infer).collect::<Option<_>>()?)
-            }
-            InferType::HktApp(_, _) => CoreType::Abstract(CoreAbstractType::HigherKindedApp),
-        })
-    }
-
-    /// Convert an HM-inferred `InferType` into a `CoreType`.
-    pub fn from_infer(ty: &crate::types::infer_type::InferType) -> Self {
-        Self::try_from_infer(ty).expect("CoreType::try_from_infer is total")
-    }
-
-    pub fn free_type_vars(&self) -> Vec<crate::types::TypeVarId> {
-        let mut vars = std::collections::BTreeSet::new();
-        self.collect_free_type_vars(&mut vars);
-        vars.into_iter().collect()
-    }
-
-    fn collect_free_type_vars(
-        &self,
-        out: &mut std::collections::BTreeSet<crate::types::TypeVarId>,
-    ) {
-        match self {
-            CoreType::Var(var) => {
-                out.insert(*var);
-            }
-            CoreType::Forall(bound, body) => {
-                let mut nested = std::collections::BTreeSet::new();
-                body.collect_free_type_vars(&mut nested);
-                for var in nested {
-                    if !bound.contains(&var) {
-                        out.insert(var);
-                    }
-                }
-            }
-            CoreType::List(elem) | CoreType::Array(elem) | CoreType::Option(elem) => {
-                elem.collect_free_type_vars(out)
-            }
-            CoreType::Either(left, right) | CoreType::Map(left, right) => {
-                left.collect_free_type_vars(out);
-                right.collect_free_type_vars(out);
-            }
-            CoreType::Tuple(elems) => {
-                for elem in elems {
-                    elem.collect_free_type_vars(out);
-                }
-            }
-            CoreType::Function(params, ret) => {
-                for param in params {
-                    param.collect_free_type_vars(out);
-                }
-                ret.collect_free_type_vars(out);
-            }
-            CoreType::Adt(_, args) => {
-                for arg in args {
-                    arg.collect_free_type_vars(out);
-                }
-            }
-            CoreType::Int
-            | CoreType::Float
-            | CoreType::Bool
-            | CoreType::String
-            | CoreType::Unit
-            | CoreType::Never => {}
-            CoreType::Abstract(CoreAbstractType::Named(_, args)) => {
-                for arg in args {
-                    arg.collect_free_type_vars(out);
-                }
-            }
-            CoreType::Abstract(_) => {}
-        }
     }
 }
 
@@ -313,31 +151,6 @@ impl RawKind {
             (RawKind::Float, false) => CorePrimOp::UnboxFloat,
             (RawKind::Float, true) => CorePrimOp::UnboxFloatMove,
         }
-    }
-}
-
-/// The runtime representation of a value of type `ty`: the one map from a
-/// Core type to a representation (proposal 0213), as GHC's `typePrimRep` is.
-///
-/// Before explicit boxing a binder's `rep` must equal `rep_of` of its type,
-/// which Core lint checks. Explicit boxing then changes reps by position (raw
-/// workers, uniform slots), so after it Aether keeps its own.
-pub fn rep_of(ty: &CoreType) -> FluxRep {
-    match ty {
-        CoreType::Int => FluxRep::IntRep,
-        CoreType::Float => FluxRep::FloatRep,
-        CoreType::Bool => FluxRep::BoolRep,
-        CoreType::Unit | CoreType::Never => FluxRep::UnitRep,
-        CoreType::String
-        | CoreType::List(_)
-        | CoreType::Array(_)
-        | CoreType::Tuple(_)
-        | CoreType::Function(_, _)
-        | CoreType::Option(_)
-        | CoreType::Either(_, _)
-        | CoreType::Map(_, _)
-        | CoreType::Adt(_, _) => FluxRep::BoxedRep,
-        CoreType::Var(_) | CoreType::Forall(_, _) | CoreType::Abstract(_) => FluxRep::TaggedRep,
     }
 }
 
@@ -2413,14 +2226,6 @@ pub struct CoreDef {
     pub borrow_signature: Option<crate::aether::borrow_infer::BorrowSignature>,
     /// HM-inferred result type for this definition, if available.
     pub result_ty: Option<CoreType>,
-    /// HM-inferred types of the `let` binders inside this definition's body.
-    ///
-    /// Core has no type annotation node and `CoreBinder` carries only a
-    /// representation, so a `let`'s type would otherwise be lost at lowering.
-    /// Dictionary elaboration needs it: the type a binding is required to have
-    /// is what says which of two dictionaries for one class a call on its
-    /// right-hand side means (Proposal 0179 Stage 4).
-    pub binder_types: std::collections::HashMap<CoreBinderId, CoreType>,
     pub is_anonymous: bool,
     pub is_recursive: bool,
     /// FBIP annotation from source: `@fip` or `@fbip` (Perceus Section 2.6).
@@ -2499,6 +2304,25 @@ pub struct InlineSite {
 pub struct CoreProgram {
     pub defs: Vec<CoreDef>,
     pub top_level_items: Vec<CoreTopLevelItem>,
+    /// The types its binders carry (proposal 0213).
+    pub types: TypeTable,
+    /// The type of each constructor it declares.
+    pub ctors: CtorTable,
+    /// The dictionary type of each class it can see.
+    pub dicts: DictTable,
+}
+
+impl CoreProgram {
+    /// A program with no types yet.
+    pub fn new(defs: Vec<CoreDef>, top_level_items: Vec<CoreTopLevelItem>) -> Self {
+        Self {
+            defs,
+            top_level_items,
+            types: TypeTable::default(),
+            ctors: CtorTable::default(),
+            dicts: DictTable::default(),
+        }
+    }
 }
 
 // ── CoreExpr helpers ──────────────────────────────────────────────────────────
@@ -2617,7 +2441,6 @@ impl CoreDef {
             is_dict_def: false,
             borrow_signature: None,
             result_ty: None,
-            binder_types: std::collections::HashMap::new(),
             is_anonymous,
             is_recursive,
             fip: None,
@@ -2635,39 +2458,6 @@ mod tests {
     use std::collections::HashMap;
 
     use crate::syntax::{lexer::Lexer, parser::Parser};
-    use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
-
-    /// `rep_of` is the one map from a type to its representation: scalars
-    /// are their own reps, every heap type is boxed, and a type that doesn't
-    /// fix one (a variable, a scheme, a residue) is the uniform word.
-    #[test]
-    fn rep_of_maps_each_type_to_its_representation() {
-        use super::{CoreAbstractType, CoreType as T, FluxRep as R, rep_of};
-        let adt = crate::syntax::interner::Interner::new().intern("Tree");
-        let int = || Box::new(T::Int);
-        let cases = [
-            (T::Int, R::IntRep),
-            (T::Float, R::FloatRep),
-            (T::Bool, R::BoolRep),
-            (T::Unit, R::UnitRep),
-            (T::Never, R::UnitRep),
-            (T::String, R::BoxedRep),
-            (T::List(int()), R::BoxedRep),
-            (T::Array(int()), R::BoxedRep),
-            (T::Tuple(vec![T::Int, T::Bool]), R::BoxedRep),
-            (T::Function(vec![T::Int], int()), R::BoxedRep),
-            (T::Option(int()), R::BoxedRep),
-            (T::Either(int(), int()), R::BoxedRep),
-            (T::Map(int(), int()), R::BoxedRep),
-            (T::Adt(adt, vec![T::Int]), R::BoxedRep),
-            (T::Var(0), R::TaggedRep),
-            (T::Forall(vec![0], Box::new(T::Var(0))), R::TaggedRep),
-            (T::Abstract(CoreAbstractType::HigherKindedApp), R::TaggedRep),
-        ];
-        for (ty, rep) in cases {
-            assert_eq!(rep_of(&ty), rep, "{ty:?}");
-        }
-    }
 
     /// The boxing primops come only from the native boxing pass: each takes
     /// one Int, survives a round trip through its id, and has no source name.
@@ -2795,63 +2585,6 @@ fn main() { inc(41) }
         let ir = super::to_ir::lower_core_to_ir(&core);
 
         assert!(!ir.functions.is_empty(), "expected backend IR functions");
-    }
-
-    #[test]
-    fn try_from_infer_preserves_unresolved_vars() {
-        assert_eq!(
-            super::CoreType::try_from_infer(&InferType::Var(0)),
-            Some(super::CoreType::Var(0))
-        );
-    }
-
-    #[test]
-    fn try_from_infer_preserves_concrete_map_shape() {
-        let inferred = InferType::App(
-            TypeConstructor::Map,
-            vec![InferType::Con(TypeConstructor::String), InferType::Con(TypeConstructor::Int)],
-        );
-        assert_eq!(
-            super::CoreType::try_from_infer(&inferred),
-            Some(super::CoreType::Map(
-                Box::new(super::CoreType::String),
-                Box::new(super::CoreType::Int),
-            ))
-        );
-    }
-
-    #[test]
-    fn try_from_infer_preserves_parameterized_adt_shape() {
-        let inferred = InferType::App(
-            TypeConstructor::Adt(crate::syntax::symbol::Symbol::new(7)),
-            vec![InferType::Con(TypeConstructor::Int), InferType::Var(3)],
-        );
-        assert_eq!(
-            super::CoreType::try_from_infer(&inferred),
-            Some(super::CoreType::Adt(
-                crate::syntax::symbol::Symbol::new(7),
-                vec![super::CoreType::Int, super::CoreType::Var(3)]
-            ))
-        );
-    }
-
-    #[test]
-    fn try_from_infer_wraps_polymorphic_function_in_forall() {
-        let inferred = InferType::Fun(
-            vec![InferType::Var(1)],
-            Box::new(InferType::Var(1)),
-            crate::types::infer_effect_row::InferEffectRow::closed_empty(),
-        );
-        assert_eq!(
-            super::CoreType::try_from_infer(&inferred),
-            Some(super::CoreType::Forall(
-                vec![1],
-                Box::new(super::CoreType::Function(
-                    vec![super::CoreType::Var(1)],
-                    Box::new(super::CoreType::Var(1))
-                ))
-            ))
-        );
     }
 
     #[test]

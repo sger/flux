@@ -19,7 +19,11 @@ use std::collections::HashMap;
 use crate::{
     diagnostics::position::Span,
     syntax::{
-        Identifier, block::Block, expression::ExprId, program::Program, statement::Statement,
+        Identifier,
+        block::Block,
+        expression::{ExprId, Expression},
+        program::Program,
+        statement::Statement,
     },
     types::{infer_type::InferType, type_subst::TypeSubst},
 };
@@ -35,10 +39,6 @@ mod expression;
 mod pattern;
 
 use binder_resolution::{resolve_program_binders, validate_program_binders};
-
-/// Pre-resolved effect operation signatures: `(effect, operation) → (param_types, return_type)`.
-/// Used by the lowerer to assign `FluxRep` to handler arm binders.
-pub type EffectOpSigs = HashMap<(Identifier, Identifier), (Vec<InferType>, InferType)>;
 
 // ── Public entry point ────────────────────────────────────────────────────────
 
@@ -77,23 +77,16 @@ pub fn lower_program_ast_full(
     lower_program_ast_complete(program, hm_expr_types, interner, type_env, None)
 }
 
-/// Lower with interner, TypeEnv, and effect op signatures for fully typed binders.
+/// Lower with interner, TypeEnv, and inference's records for typed binders.
 /// This is the most complete entry point — all optional context is available.
 pub fn lower_program_ast_complete(
     program: &Program,
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&crate::syntax::interner::Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
-    effect_op_sigs: Option<&EffectOpSigs>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
 ) -> CoreProgram {
-    lower_program_ast_with_class_env(
-        program,
-        hm_expr_types,
-        interner,
-        type_env,
-        effect_op_sigs,
-        None,
-    )
+    lower_program_ast_with_class_env(program, hm_expr_types, interner, type_env, records, None)
 }
 
 /// Lower with all context including ClassEnv for compile-time class method dispatch.
@@ -104,7 +97,7 @@ pub fn lower_program_ast_with_class_env(
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&crate::syntax::interner::Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
-    effect_op_sigs: Option<&EffectOpSigs>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
 ) -> CoreProgram {
     lower_program_ast_with_evidence(
@@ -112,7 +105,7 @@ pub fn lower_program_ast_with_class_env(
         hm_expr_types,
         interner,
         type_env,
-        effect_op_sigs,
+        records,
         class_env,
         None,
         None,
@@ -133,13 +126,13 @@ pub fn lower_program_ast_with_evidence(
     hm_expr_types: &HashMap<ExprId, InferType>,
     interner: Option<&crate::syntax::interner::Interner>,
     type_env: Option<&crate::types::type_env::TypeEnv>,
-    effect_op_sigs: Option<&EffectOpSigs>,
+    records: Option<&crate::ast::type_infer::TypeRecords>,
     class_env: Option<&crate::types::class_env::ClassEnv>,
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<ModuleMemberSchemes<'_>>,
 ) -> (CoreProgram, Vec<crate::diagnostics::Diagnostic>) {
     let mut lowerer =
-        AstLowerer::new(hm_expr_types, interner, type_env, effect_op_sigs, class_env, evidence);
+        AstLowerer::new(hm_expr_types, interner, type_env, records, class_env, evidence);
     lowerer.member_schemes = member_schemes;
     lowerer.collect_ctor_field_names(program);
     lowerer.collect_local_function_names(program);
@@ -147,27 +140,14 @@ pub fn lower_program_ast_with_evidence(
     let mut defs = Vec::new();
     let mut top_level_items = Vec::new();
     for stmt in &program.statements {
-        // Binder ids are handed out from one counter, so everything lowered
-        // from this statement occupies a contiguous range. That is what lets
-        // each definition carry its own binder types rather than a copy of
-        // the whole program's.
-        let first_def = defs.len();
-        let binders = lowerer.next_binder_id;
         lowerer.lower_top_level(stmt, &mut defs, &mut top_level_items);
-        let range = binders..lowerer.next_binder_id;
-        if !range.is_empty() {
-            let owned: HashMap<super::CoreBinderId, super::CoreType> = lowerer
-                .binder_types
-                .iter()
-                .filter(|(id, _)| range.contains(&id.0))
-                .map(|(id, ty)| (*id, ty.clone()))
-                .collect();
-            for def in &mut defs[first_def..] {
-                def.binder_types.clone_from(&owned);
-            }
-        }
     }
-    let mut core = CoreProgram { defs, top_level_items };
+    let mut core = CoreProgram::new(defs, top_level_items);
+    core.types = lowerer.types;
+    core.ctors = lowerer.ctors;
+    if let (Some(class_env), Some(interner)) = (class_env, interner) {
+        core.dicts = super::DictTable::from_class_env(class_env, interner);
+    }
     let is_dict = |name: Identifier| {
         interner
             .and_then(|interner| interner.try_resolve(name))
@@ -308,19 +288,17 @@ pub(super) struct AstLowerer<'a> {
     /// Counter for synthesizing fresh binding names.
     pub(super) fresh: u32,
     pub(super) next_binder_id: u32,
-    /// HM-inferred type of each binder created with a known expression type.
-    ///
-    /// Core keeps only a `FluxRep` on a binder, which cannot tell one rigid
-    /// parameter from another. Dictionary elaboration needs the real type to
-    /// pick between two dictionaries for one class, so it is recorded here and
-    /// handed to each `CoreDef` (Proposal 0179 Stage 4).
-    pub(super) binder_types: HashMap<super::CoreBinderId, super::CoreType>,
+    /// The next type variable [`Self::fresh_type_var`] gives.
+    next_type_var: crate::types::TypeVarId,
+    /// The types of the binders made so far, which become the program's
+    /// (proposal 0213).
+    pub(super) types: super::TypeTable,
     /// Optional interner for resolving source-level type annotations.
     pub(super) interner: Option<&'a crate::syntax::interner::Interner>,
     /// Optional TypeEnv for looking up function parameter types (Phase 7).
     type_env: Option<&'a crate::types::type_env::TypeEnv>,
-    /// Optional effect op signatures for typed handler binders (Phase 7f).
-    pub(super) effect_op_sigs: Option<&'a EffectOpSigs>,
+    /// What inference recorded beside expression types (proposal 0213).
+    pub(super) records: Option<&'a crate::ast::type_infer::TypeRecords>,
     /// Optional ClassEnv for compile-time class method dispatch (Phase 4 Step 5).
     pub(super) class_env: Option<&'a crate::types::class_env::ClassEnv>,
     pub(super) local_function_names: std::collections::HashSet<Identifier>,
@@ -355,12 +333,8 @@ pub(super) struct AstLowerer<'a> {
     /// desugaring dot access on multi-variant ADTs.
     pub(super) adt_variants:
         std::collections::HashMap<crate::syntax::Identifier, Vec<crate::syntax::Identifier>>,
-    /// Variant name → the data type declaring it and its declared field types,
-    /// or `None` when two declarations share the name.
-    pub(super) ctor_field_types: std::collections::HashMap<
-        crate::syntax::Identifier,
-        Option<(crate::syntax::Identifier, Vec<crate::syntax::type_expr::TypeExpr>)>,
-    >,
+    /// The type of each constructor the program declares (proposal 0213).
+    pub(super) ctors: super::CtorTable,
     /// 0187 B1: for each generalized function whose call sites all agree on one
     /// concrete instantiation, the substitution that reaches it.
     ///
@@ -387,19 +361,13 @@ pub(super) struct AstLowerer<'a> {
     errors: Vec<crate::diagnostics::Diagnostic>,
 }
 
-/// [`super::rep_of`] for an inferred type. A type Core cannot hold yet is
-/// `TaggedRep`, the uniform word.
-fn rep_of_infer(ty: &InferType) -> super::FluxRep {
-    super::CoreType::try_from_infer(ty).map_or(super::FluxRep::TaggedRep, |ty| super::rep_of(&ty))
-}
-
 impl<'a> AstLowerer<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
         hm_expr_types: &'a HashMap<ExprId, InferType>,
         interner: Option<&'a crate::syntax::interner::Interner>,
         type_env: Option<&'a crate::types::type_env::TypeEnv>,
-        effect_op_sigs: Option<&'a EffectOpSigs>,
+        records: Option<&'a crate::ast::type_infer::TypeRecords>,
         class_env: Option<&'a crate::types::class_env::ClassEnv>,
         evidence: Option<&'a crate::types::evidence::EvidenceMap>,
     ) -> Self {
@@ -407,10 +375,11 @@ impl<'a> AstLowerer<'a> {
             hm_expr_types,
             fresh: 0,
             next_binder_id: 0,
-            binder_types: HashMap::new(),
+            next_type_var: type_env.map_or(0, |env| env.counter),
+            types: super::TypeTable::default(),
             interner,
             type_env,
-            effect_op_sigs,
+            records,
             class_env,
             local_function_names: std::collections::HashSet::new(),
             user_function_names: std::collections::HashSet::new(),
@@ -421,7 +390,7 @@ impl<'a> AstLowerer<'a> {
             member_schemes: None,
             ctor_field_names: std::collections::HashMap::new(),
             adt_variants: std::collections::HashMap::new(),
-            ctor_field_types: std::collections::HashMap::new(),
+            ctors: super::CtorTable::default(),
             specializations: HashMap::new(),
             active_subst: None,
             evidence,
@@ -596,34 +565,31 @@ impl<'a> AstLowerer<'a> {
     }
 
     /// Proposal 0152: populate `ctor_field_names` from a program's `data`
-    /// declarations. Walks both top-level and module-nested statements.
+    /// declarations, and `ctors` with each constructor's type (proposal
+    /// 0213). Walks both top-level and module-nested statements.
     pub(super) fn collect_ctor_field_names(&mut self, program: &Program) {
-        type FieldTypes = std::collections::HashMap<
-            Identifier,
-            Option<(Identifier, Vec<crate::syntax::type_expr::TypeExpr>)>,
-        >;
         fn walk(
             stmts: &[Statement],
             field_names: &mut std::collections::HashMap<Identifier, Vec<Identifier>>,
             adt_variants: &mut std::collections::HashMap<Identifier, Vec<Identifier>>,
-            field_types: &mut FieldTypes,
+            ctors: &mut super::CtorTable,
+            interner: Option<&crate::syntax::interner::Interner>,
         ) {
             for stmt in stmts {
                 match stmt {
-                    Statement::Data { name, variants, .. } => {
+                    Statement::Data { name, type_params, variants, .. } => {
+                        if let Some(interner) = interner {
+                            ctors.add_data(*name, type_params, variants, interner);
+                        }
                         adt_variants.insert(*name, variants.iter().map(|v| v.name).collect());
                         for variant in variants {
                             if let Some(names) = variant.field_names.as_ref() {
                                 field_names.insert(variant.name, names.clone());
                             }
-                            field_types
-                                .entry(variant.name)
-                                .and_modify(|seen| *seen = None)
-                                .or_insert_with(|| Some((*name, variant.fields.clone())));
                         }
                     }
                     Statement::Module { body, .. } => {
-                        walk(&body.statements, field_names, adt_variants, field_types);
+                        walk(&body.statements, field_names, adt_variants, ctors, interner);
                     }
                     _ => {}
                 }
@@ -633,19 +599,55 @@ impl<'a> AstLowerer<'a> {
             &program.statements,
             &mut self.ctor_field_names,
             &mut self.adt_variants,
-            &mut self.ctor_field_types,
+            &mut self.ctors,
+            self.interner,
         );
+        if let (Some(records), Some(interner)) = (self.records, self.interner) {
+            let mut imported = super::CtorTable::default();
+            for stmt in &records.imported_data {
+                if let Statement::Data { name, type_params, variants, .. } = stmt {
+                    imported.add_data(*name, type_params, variants, interner);
+                }
+            }
+            self.ctors.add_missing(imported);
+        }
     }
 
     pub(super) fn bind_name(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
-        let id = super::CoreBinderId(self.next_binder_id);
-        self.next_binder_id += 1;
-        CoreBinder::new(id, name)
+        CoreBinder::new(self.next_binder_id(), name)
     }
 
-    /// A nested function's parameter. Its annotation, when it says `Int` or
-    /// `Bool`, gives the representation: the function's own HM type is looked
-    /// up by name, which two nested functions of one module may share.
+    /// A new type variable, for a part of a value no type is known for.
+    /// Numbered on from inference's last, so it is none of those.
+    pub(super) fn fresh_type_var(&mut self) -> super::CoreType {
+        let var = self.next_type_var;
+        self.next_type_var += 1;
+        super::CoreType::Var(var)
+    }
+
+    fn next_binder_id(&mut self) -> super::CoreBinderId {
+        let id = super::CoreBinderId(self.next_binder_id);
+        self.next_binder_id += 1;
+        id
+    }
+
+    /// A binder of type `ty`, whose rep is the one `ty` gives. Without a type
+    /// it is untyped and `TaggedRep`.
+    pub(super) fn bind_name_of_type(
+        &mut self,
+        name: crate::syntax::Identifier,
+        ty: Option<super::CoreType>,
+    ) -> CoreBinder {
+        let id = self.next_binder_id();
+        match ty {
+            Some(ty) => CoreBinder::typed(id, name, self.types.intern(ty), &self.types),
+            None => CoreBinder::new(id, name),
+        }
+    }
+
+    /// A nested function's parameter when inference recorded no scheme for
+    /// the function. Its annotation, when it says `Int` or `Bool`, gives the
+    /// representation.
     fn bind_annotated_param(
         &mut self,
         name: crate::syntax::Identifier,
@@ -663,21 +665,14 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
-    /// Create a binder with a known runtime representation from HM type info.
+    /// A binder of the type inference gave the expression `expr_id`.
     pub(super) fn bind_name_with_expr_type(
         &mut self,
         name: crate::syntax::Identifier,
         expr_id: ExprId,
     ) -> CoreBinder {
-        let id = super::CoreBinderId(self.next_binder_id);
-        self.next_binder_id += 1;
-        let rep = self.rep_for_expr(expr_id);
-        // Keep the full type too: `rep` collapses every boxed type to
-        // `TaggedRep`, which cannot tell one rigid parameter from another.
-        if let Some(ty) = self.hm_type(expr_id).as_ref().and_then(super::CoreType::try_from_infer) {
-            self.binder_types.insert(id, ty);
-        }
-        CoreBinder::with_rep(id, name, rep)
+        let ty = self.expr_core_type(expr_id);
+        self.bind_name_of_type(name, ty)
     }
 
     /// The HM type recorded for an expression, under any specialisation in
@@ -691,6 +686,12 @@ impl<'a> AstLowerer<'a> {
         self.hm_expr_types.get(&id).map(|ty| self.under_active_subst(ty).into_owned())
     }
 
+    /// The Core type of the expression `id`, under any specialisation in
+    /// force.
+    pub(super) fn expr_core_type(&self, id: ExprId) -> Option<super::CoreType> {
+        self.hm_type(id).as_ref().map(super::CoreType::from_infer)
+    }
+
     /// `ty` under the specialisation in force, if any. Binders' reps and the
     /// types Core records for them both read through here, so they agree
     /// (proposal 0213, rule 8).
@@ -701,25 +702,13 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
-    /// Get the `FluxRep` for an expression from HM type info.
-    pub(super) fn rep_for_expr(&self, id: ExprId) -> super::FluxRep {
-        self.hm_type(id).map(|ty| rep_of_infer(&ty)).unwrap_or(super::FluxRep::TaggedRep)
-    }
-
-    pub(super) fn fresh_binder(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
-        self.bind_name(name)
-    }
-
-    /// Create a binder with a rep derived from a known `InferType`.
+    /// A binder of the inferred type `ty`.
     pub(super) fn bind_name_with_type(
         &mut self,
         name: crate::syntax::Identifier,
         ty: &InferType,
     ) -> CoreBinder {
-        let id = super::CoreBinderId(self.next_binder_id);
-        self.next_binder_id += 1;
-        let rep = rep_of_infer(ty);
-        CoreBinder::with_rep(id, name, rep)
+        self.bind_name_of_type(name, Some(super::CoreType::from_infer(ty)))
     }
 
     /// Create binders whose runtime representation is derived from HM param types.
@@ -770,20 +759,54 @@ impl<'a> AstLowerer<'a> {
         fn_name: crate::syntax::Identifier,
         parameters: &[crate::syntax::Identifier],
     ) -> Vec<CoreBinder> {
-        // Try to get parameter types from the function's HM scheme.
-        if let Some(scheme) = self.function_scheme(fn_name) {
-            let fn_ty = self.under_active_subst(&scheme.infer_type).into_owned();
-            let param_types = fn_ty.param_types();
-            if param_types.len() == parameters.len() && !param_types.is_empty() {
-                return parameters
-                    .iter()
-                    .zip(param_types.iter())
-                    .map(|(&p, ty)| self.bind_name_with_type(p, ty))
-                    .collect();
-            }
-        }
-        // Fallback: untyped binders
-        parameters.iter().map(|&p| self.bind_name(p)).collect()
+        let scheme = self.function_scheme(fn_name);
+        self.bind_params_from_scheme(scheme, parameters)
+            .unwrap_or_else(|| parameters.iter().map(|&p| self.bind_name(p)).collect())
+    }
+
+    /// Binders for `parameters` typed from `scheme`'s function type under the
+    /// active substitution, or `None` when there is no scheme or its function
+    /// type takes another number of parameters.
+    fn bind_params_from_scheme(
+        &mut self,
+        scheme: Option<&crate::types::scheme::Scheme>,
+        parameters: &[crate::syntax::Identifier],
+    ) -> Option<Vec<CoreBinder>> {
+        let fn_ty = self.under_active_subst(&scheme?.infer_type).into_owned();
+        let param_types = fn_ty.param_types();
+        (param_types.len() == parameters.len()).then(|| {
+            parameters
+                .iter()
+                .zip(param_types)
+                .map(|(&p, ty)| self.bind_name_with_type(p, ty))
+                .collect()
+        })
+    }
+
+    /// A nested function's own scheme, which inference records by the
+    /// function's id (proposal 0213).
+    ///
+    /// @KI-295: not looked up by name, which finds whatever function of that
+    /// name the final type environment bound last.
+    fn nested_function_scheme(&self, id: ExprId) -> Option<&'a crate::types::scheme::Scheme> {
+        self.records?.binding_schemes.get(&id)
+    }
+
+    /// The binder of the top-level or module function `fn_name`, of its
+    /// whole type.
+    fn bind_function_name(&mut self, fn_name: crate::syntax::Identifier) -> CoreBinder {
+        let ty = self.full_function_core_type_from_name(fn_name);
+        self.bind_name_of_type(fn_name, ty)
+    }
+
+    /// The binder of the nested function `id`, of its own scheme's type.
+    fn bind_nested_function_name(
+        &mut self,
+        name: crate::syntax::Identifier,
+        id: ExprId,
+    ) -> CoreBinder {
+        let ty = self.nested_function_scheme(id).map(|scheme| self.scheme_core_type(scheme));
+        self.bind_name_of_type(name, ty)
     }
 
     /// Allocate a fresh synthetic `Identifier` for compiler-generated bindings.
@@ -807,7 +830,7 @@ impl<'a> AstLowerer<'a> {
 
     /// Convert an HM-inferred expression type to a `CoreType`, if available.
     fn infer_core_type(&self, id: ExprId) -> Option<super::CoreType> {
-        self.hm_expr_types.get(&id).and_then(super::CoreType::try_from_infer)
+        self.hm_expr_types.get(&id).map(super::CoreType::from_infer)
     }
 
     fn lambda_signature_from_infer_type(
@@ -816,8 +839,8 @@ impl<'a> AstLowerer<'a> {
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
         match ty.map(|ty| self.under_active_subst(ty)).as_deref() {
             Some(InferType::Fun(params, ret, _)) => (
-                params.iter().map(super::CoreType::try_from_infer).collect(),
-                super::CoreType::try_from_infer(ret),
+                params.iter().map(|param| Some(super::CoreType::from_infer(param))).collect(),
+                Some(super::CoreType::from_infer(ret)),
             ),
             _ => (Vec::new(), None),
         }
@@ -839,29 +862,51 @@ impl<'a> AstLowerer<'a> {
         )
     }
 
-    /// A nested function's signature. Its scheme is looked up by its bare
-    /// name, which may find another function of that name (see
-    /// `bind_annotated_param`), so no parameter types are recorded: its
-    /// binders take no rep from that scheme either, and a recorded type that
-    /// disagrees with a binder's rep fails Core lint (proposal 0213, rule 8).
-    /// Task 2.2 gives lowering each function's own scheme.
-    ///
-    /// @KI-295: the result type still comes from that lookup.
+    /// A nested function's signature, from its own scheme. No parameter
+    /// types are recorded when they don't match the `arity` it is lowered
+    /// with, as for a top-level function.
     fn nested_function_signature(
         &self,
-        fn_name: crate::syntax::Identifier,
+        id: ExprId,
+        arity: usize,
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
-        let (_, result_ty) = self.lambda_signature_from_function_name(fn_name);
-        (Vec::new(), result_ty)
+        let (mut param_types, result_ty) = self.lambda_signature_from_infer_type(
+            self.nested_function_scheme(id).map(|scheme| &scheme.infer_type),
+        );
+        if param_types.len() != arity {
+            param_types = Vec::new();
+        }
+        (param_types, result_ty)
     }
 
+    /// A top-level function's type. Nothing outside the function binds a
+    /// variable its type mentions, so each one is quantified, whether or not
+    /// its scheme lists it: a generated instance method's scheme leaves its
+    /// dictionary parameter's out.
     fn full_function_core_type_from_name(
         &self,
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
-        self.function_scheme(fn_name).and_then(|scheme| {
-            super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))
-        })
+        let scheme = self.function_scheme(fn_name)?;
+        let body = super::CoreType::from_infer(&self.under_active_subst(&scheme.infer_type));
+        let vars: Vec<_> = scheme.forall.iter().copied().chain(body.free_type_vars()).collect();
+        Some(super::CoreType::quantified(&vars, body))
+    }
+
+    /// `scheme`'s Core type under the specialisation in force, which leaves
+    /// unquantified each variable it replaces.
+    fn scheme_core_type(&self, scheme: &crate::types::scheme::Scheme) -> super::CoreType {
+        let body = super::CoreType::from_infer(&self.under_active_subst(&scheme.infer_type));
+        super::CoreType::quantified(&scheme.forall, body)
+    }
+
+    /// A `let`'s type: the scheme inference recorded for it by its value's
+    /// id, or else its value's type.
+    fn let_core_type(&self, value: ExprId) -> Option<super::CoreType> {
+        match self.records.and_then(|records| records.binding_schemes.get(&value)) {
+            Some(scheme) => Some(self.scheme_core_type(scheme)),
+            None => self.infer_core_type(value),
+        }
     }
 
     /// Convert a source-level type annotation to a `CoreType`, if the interner
@@ -898,8 +943,10 @@ impl<'a> AstLowerer<'a> {
                     "Map" if args.len() == 2 => {
                         super::CoreType::Map(Box::new(args[0].clone()), Box::new(args[1].clone()))
                     }
+                    // A type variable written in an annotation has no
+                    // inference variable to stand for it here.
                     _ if resolved.chars().next().is_some_and(|ch| ch.is_lowercase()) => {
-                        super::CoreType::Abstract(super::CoreAbstractType::Named(*name, args))
+                        return None;
                     }
                     _ => super::CoreType::Adt(*name, args),
                 })
@@ -912,15 +959,20 @@ impl<'a> AstLowerer<'a> {
                         .collect::<Option<Vec<_>>>()?,
                 ))
             }
-            crate::syntax::type_expr::TypeExpr::Function { params, ret, .. } => {
+            // Effects written in an annotation are not resolved to a row here.
+            crate::syntax::type_expr::TypeExpr::Function { params, ret, effects, .. }
+                if effects.is_empty() =>
+            {
                 Some(super::CoreType::Function(
                     params
                         .iter()
                         .map(|param| self.core_type_from_type_expr(param))
                         .collect::<Option<Vec<_>>>()?,
+                    super::CoreEffectRow::pure(),
                     Box::new(self.core_type_from_type_expr(ret)?),
                 ))
             }
+            crate::syntax::type_expr::TypeExpr::Function { .. } => None,
         }
     }
 
@@ -971,7 +1023,7 @@ impl<'a> AstLowerer<'a> {
                 // are the whole point.
                 let restore_subst = self.active_subst.take();
                 self.active_subst = self.specializations.get(name).cloned();
-                let binder = self.bind_name(*name);
+                let binder = self.bind_function_name(*name);
                 let params = self.bind_fn_params(*name, parameters);
                 let (mut param_types, inferred_result_ty) =
                     self.lambda_signature_from_function_name(*name);
@@ -1024,7 +1076,7 @@ impl<'a> AstLowerer<'a> {
 
             // Value binding → CoreDef for the RHS expression.
             Statement::Let { name, value, span, .. } => {
-                let result_ty = self.infer_core_type(value.expr_id());
+                let result_ty = self.let_core_type(value.expr_id());
                 let binder = self.bind_name_with_expr_type(*name, value.expr_id());
                 let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
                 def.result_ty = result_ty;
@@ -1044,7 +1096,10 @@ impl<'a> AstLowerer<'a> {
             Statement::Expression { expression, span, .. } => {
                 let result_ty = self.infer_core_type(expression.expr_id());
                 let mut def = CoreDef::new_anonymous(
-                    self.bind_name(crate::syntax::symbol::Symbol::new(0)),
+                    self.bind_name_with_expr_type(
+                        crate::syntax::symbol::Symbol::new(0),
+                        expression.expr_id(),
+                    ),
                     self.lower_expr(expression),
                     false,
                     *span,
@@ -1056,18 +1111,22 @@ impl<'a> AstLowerer<'a> {
             // Destructuring let → synthetic tmp var + Case alt for the pattern.
             Statement::LetDestructure { pattern, value, span, .. } => {
                 let rhs = self.lower_expr(value);
-                let core_pat = self.lower_pattern(pattern);
+                let value_ty = self.expr_core_type(value.expr_id());
+                let core_pat = self.lower_pattern_typed(pattern, value_ty.as_ref());
                 // Wrap: let $destructure = value in case $destructure of { pat -> () }
                 // At the top level we emit this as one def per bound variable by
                 // expanding the pattern into field accesses where possible.
-                self.expand_destructure_top_level(core_pat, rhs, *span, out);
+                self.expand_destructure_top_level(core_pat, rhs, value.expr_id(), *span, out);
             }
 
             // Return at top level is unusual but syntactically valid in some contexts.
             Statement::Return { value, span } => {
                 if let Some(val) = value {
                     out.push(CoreDef::new_anonymous(
-                        self.bind_name(crate::syntax::symbol::Symbol::new(0)),
+                        self.bind_name_with_expr_type(
+                            crate::syntax::symbol::Symbol::new(0),
+                            val.expr_id(),
+                        ),
                         self.lower_expr(val),
                         false,
                         *span,
@@ -1096,14 +1155,14 @@ impl<'a> AstLowerer<'a> {
         for stmt in stmts {
             match stmt {
                 Statement::Let { name, value, span, .. } => {
-                    let result_ty = self.infer_core_type(value.expr_id());
+                    let result_ty = self.let_core_type(value.expr_id());
                     let binder = self.bind_name_with_expr_type(*name, value.expr_id());
                     let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
                     def.result_ty = result_ty;
                     out.push(def);
                 }
                 Statement::Function { name, parameters, body, intrinsic, span, id, .. } => {
-                    let binder = self.bind_name(*name);
+                    let binder = self.bind_function_name(*name);
                     let params = self.bind_fn_params(*name, parameters);
                     let (mut param_types, result_ty) =
                         self.lambda_signature_from_function_name(*name);
@@ -1122,7 +1181,8 @@ impl<'a> AstLowerer<'a> {
                         body: Box::new(body_expr),
                         span: *span,
                     };
-                    let def = CoreDef::new(binder, expr, true, *span);
+                    let mut def = CoreDef::new(binder, expr, true, *span);
+                    def.result_ty = self.full_function_core_type_from_name(*name);
                     out.push(def);
                 }
                 Statement::Module { name, body, .. } => {
@@ -1323,10 +1383,10 @@ impl<'a> AstLowerer<'a> {
         let binders: Vec<_> = stmts
             .iter()
             .map(|stmt| {
-                let Statement::Function { name, .. } = stmt else {
+                let Statement::Function { name, id, .. } = stmt else {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
-                self.bind_name(*name)
+                self.bind_nested_function_name(*name, *id)
             })
             .collect();
 
@@ -1339,8 +1399,11 @@ impl<'a> AstLowerer<'a> {
                 else {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
-                let params: Vec<_> = parameters.iter().map(|&p| self.bind_name(p)).collect();
-                let (param_types, result_ty) = self.nested_function_signature(*name);
+                let scheme = self.nested_function_scheme(*id);
+                let params = self
+                    .bind_params_from_scheme(scheme, parameters)
+                    .unwrap_or_else(|| parameters.iter().map(|&p| self.bind_name(p)).collect());
+                let (param_types, result_ty) = self.nested_function_signature(*id, params.len());
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1395,18 +1458,22 @@ impl<'a> AstLowerer<'a> {
                 else {
                     unreachable!();
                 };
-                let binder = self.bind_name(*name);
-                let params: Vec<_> = parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &p)| {
-                        self.bind_annotated_param(
-                            p,
-                            parameter_types.get(i).and_then(Option::as_ref),
-                        )
-                    })
-                    .collect();
-                let (param_types, result_ty) = self.nested_function_signature(*name);
+                let binder = self.bind_nested_function_name(*name, *id);
+                let scheme = self.nested_function_scheme(*id);
+                let params =
+                    self.bind_params_from_scheme(scheme, parameters).unwrap_or_else(|| {
+                        parameters
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &p)| {
+                                self.bind_annotated_param(
+                                    p,
+                                    parameter_types.get(i).and_then(Option::as_ref),
+                                )
+                            })
+                            .collect()
+                    });
+                let (param_types, result_ty) = self.nested_function_signature(*id, params.len());
                 let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
                 let body_expr =
                     self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
@@ -1435,12 +1502,13 @@ impl<'a> AstLowerer<'a> {
             Statement::LetDestructure { pattern, value, span: s, .. } => {
                 // Bind the scrutinee to a tmp var and use Case to extract fields.
                 let rhs = self.lower_expr(value);
-                let core_pat = self.lower_pattern(pattern);
+                let value_ty = self.expr_core_type(value.expr_id());
+                let core_pat = self.lower_pattern_typed(pattern, value_ty.as_ref());
                 // Build: Let($tmp, rhs, Case($tmp, [core_pat → tail]))
                 // We use a special sentinel name for the tmp var.
                 let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 1_000_000);
                 self.fresh += 1;
-                let tmp_binder = self.fresh_binder(tmp_name);
+                let tmp_binder = self.bind_name_with_expr_type(tmp_name, value.expr_id());
                 let tmp_var = CoreExpr::bound_var(&tmp_binder, *s);
                 let alt = CoreAlt { pat: core_pat, guard: None, rhs: tail, span: *s };
                 CoreExpr::Let {
@@ -1456,29 +1524,10 @@ impl<'a> AstLowerer<'a> {
                 }
             }
 
-            // Expression statement: evaluate for its effect, discard result.
-            Statement::Expression { expression, has_semicolon: true, span: s } => {
-                let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
-                self.fresh += 1;
-                CoreExpr::Let {
-                    var: self.fresh_binder(tmp_name),
-                    rhs: Box::new(self.lower_expr(expression)),
-                    body: Box::new(tail),
-                    span: *s,
-                }
-            }
-
-            // Expression without semicolon in a non-last position is unusual.
-            // Treat as sequencing (result discarded).
-            Statement::Expression { expression, has_semicolon: false, span: s } => {
-                let tmp_name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
-                self.fresh += 1;
-                CoreExpr::Let {
-                    var: self.fresh_binder(tmp_name),
-                    rhs: Box::new(self.lower_expr(expression)),
-                    body: Box::new(tail),
-                    span: *s,
-                }
+            // An expression that isn't the last is evaluated for its effect,
+            // with or without a semicolon.
+            Statement::Expression { expression, span: s, .. } => {
+                self.discard_value(expression, tail, *s)
             }
 
             Statement::Return { value, span: s } => {
@@ -1501,6 +1550,27 @@ impl<'a> AstLowerer<'a> {
         }
     }
 
+    /// `rest` after evaluating `expression` for its effect.
+    fn discard_value(&mut self, expression: &Expression, rest: CoreExpr, span: Span) -> CoreExpr {
+        let name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
+        self.fresh += 1;
+        // @KI-305: inference types an `if` with no `else` by its branch, and
+        // the value is `()` when the condition is false. An Int temporary
+        // would be given that `()` as a raw word, so it takes neither type.
+        let ty = match self.expr_core_type(expression.expr_id()) {
+            Some(ty) if ty != super::CoreType::Unit && may_be_a_missing_else(expression) => {
+                Some(self.fresh_type_var())
+            }
+            ty => ty,
+        };
+        CoreExpr::Let {
+            var: self.bind_name_of_type(name, ty),
+            rhs: Box::new(self.lower_expr(expression)),
+            body: Box::new(rest),
+            span,
+        }
+    }
+
     /// Lower the last (or only) statement in a block as an expression.
     fn lower_stmt_as_expr(&mut self, stmt: &Statement, span: Span) -> CoreExpr {
         match stmt {
@@ -1510,14 +1580,7 @@ impl<'a> AstLowerer<'a> {
             // Semicolon-terminated expression discards its value — evaluate
             // for effect, then return unit.
             Statement::Expression { expression, has_semicolon: true, span: s } => {
-                let tmp = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
-                self.fresh += 1;
-                CoreExpr::Let {
-                    var: self.fresh_binder(tmp),
-                    rhs: Box::new(self.lower_expr(expression)),
-                    body: Box::new(CoreExpr::Lit(CoreLit::Unit, *s)),
-                    span: *s,
-                }
+                self.discard_value(expression, CoreExpr::Lit(CoreLit::Unit, *s), *s)
             }
             Statement::Return { value, span: s } => match value {
                 Some(v) => CoreExpr::Return { value: Box::new(self.lower_expr(v)), span: *s },
@@ -1531,6 +1594,32 @@ impl<'a> AstLowerer<'a> {
                 self.prepend_one_stmt(other, unit, span)
             }
         }
+    }
+}
+
+/// Whether `expression`'s value can be the `()` of an `if` that has no `else`.
+///
+/// @KI-305: needed only while inference gives such an `if` its branch's type.
+fn may_be_a_missing_else(expression: &Expression) -> bool {
+    let ends_in_one = |block: &Block| {
+        matches!(
+            block.statements.last(),
+            Some(Statement::Expression { expression, has_semicolon: false, .. })
+                if may_be_a_missing_else(expression)
+        )
+    };
+    match expression {
+        Expression::If { alternative: None, .. } => true,
+        Expression::If { consequence, alternative: Some(alternative), .. } => {
+            ends_in_one(consequence) || ends_in_one(alternative)
+        }
+        Expression::DoBlock { block, .. } => ends_in_one(block),
+        Expression::Match { arms, .. } => arms.iter().any(|arm| may_be_a_missing_else(&arm.body)),
+        Expression::Handle { expr, arms, .. } => {
+            may_be_a_missing_else(expr) || arms.iter().any(|arm| may_be_a_missing_else(&arm.body))
+        }
+        Expression::Sealing { expr, .. } => may_be_a_missing_else(expr),
+        _ => false,
     }
 }
 
@@ -1923,6 +2012,138 @@ fn main() {
             }
             _ => None,
         }
+    }
+
+    /// Lowers `prog` with everything inference gave it, as the compiler does.
+    fn lower_inferred(
+        prog: &crate::syntax::program::Program,
+        hm: &crate::ast::type_infer::InferProgramResult,
+        interner: &Interner,
+    ) -> CoreProgram {
+        lower_program_ast_complete(
+            prog,
+            &hm.expr_types,
+            Some(interner),
+            Some(&hm.type_env),
+            Some(&hm.records),
+        )
+    }
+
+    /// The right-hand side of the first `letrec` binding `name` in `expr`.
+    fn find_letrec(expr: &CoreExpr, name: crate::syntax::Identifier) -> Option<&CoreExpr> {
+        match expr {
+            CoreExpr::LetRec { var, rhs, .. } if var.name == name => Some(rhs),
+            CoreExpr::Lam { body, .. } => find_letrec(body, name),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+                find_letrec(rhs, name).or_else(|| find_letrec(body, name))
+            }
+            _ => None,
+        }
+    }
+
+    /// KI-295: a nested function's scheme was looked up by its bare name in
+    /// the final type environment, which finds the top-level `helper(x: Int)`
+    /// bound last, so the nested `helper` recorded an Int result and no
+    /// parameter types. It takes Strings and returns one.
+    #[test]
+    fn a_nested_function_records_its_own_types_not_a_same_named_ones_ki295() {
+        let src = r#"
+fn helper(x: Int) -> Int { x }
+
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let (outer, helper) = (interner.intern("outer"), interner.intern("helper"));
+        let core = lower_inferred(&prog, &hm, &interner);
+        let def = core.defs.iter().find(|def| def.name == outer).expect("outer");
+        let Some(CoreExpr::Lam { params, param_types, result_ty, .. }) =
+            find_letrec(&def.expr, helper)
+        else {
+            panic!("the nested helper is not a letrec lambda: {:?}", def.expr);
+        };
+        assert_eq!(param_types, &[Some(crate::core::CoreType::String)]);
+        assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::String));
+        assert_eq!(params[0].rep, crate::core::FluxRep::BoxedRep, "{:?}", params[0]);
+    }
+
+    /// Inference types an `if` with no `else` by its branch, but its value is
+    /// `()` when the condition is false (KI-305). The temporary that discards
+    /// such a value must not promise an Int, whatever encloses the `if`.
+    #[test]
+    fn a_discarded_if_without_an_else_does_not_have_its_branch_s_type_ki305() {
+        let src = r#"
+fn returns(n: Int) -> Int {
+    if n < 2 { return n; }
+    n
+}
+
+fn nested(n: Int) -> Int {
+    if n < 2 { if n < 1 { n } } else { 3 };
+    n
+}
+
+fn matched(n: Int) -> Int {
+    match n { 0 -> if n < 1 { n }, _ -> 3 };
+    n
+}
+
+fn whole(n: Int) -> Int {
+    if n < 2 { n } else { 3 };
+    n
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let core = lower_inferred(&prog, &hm, &interner);
+        let mut discarded = |name: &str| {
+            let name = interner.intern(name);
+            let def = core.defs.iter().find(|def| def.name == name).expect("the function");
+            let CoreExpr::Lam { body, .. } = &def.expr else {
+                panic!("not a lambda: {:?}", def.expr);
+            };
+            let CoreExpr::Let { var, .. } = body.as_ref() else {
+                panic!("does not discard a value first: {body:?}");
+            };
+            core.types.get(var.ty.expect("a type")).clone()
+        };
+        for name in ["returns", "nested", "matched"] {
+            let ty = discarded(name);
+            assert!(matches!(ty, crate::core::CoreType::Var(_)), "{name}: {ty:?}");
+        }
+        assert_eq!(discarded("whole"), crate::core::CoreType::Int);
+    }
+
+    /// A list pattern's tail took the scrutinee's type whatever that was, so
+    /// matching `None` against `[h | t]`, which inference accepts, recorded
+    /// `t` as an Option. A tail is a list whatever the scrutinee is.
+    #[test]
+    fn a_list_patterns_tail_does_not_take_a_type_that_is_not_a_list() {
+        let src = r#"
+fn main() -> Int {
+    match None {
+        [h | t] -> 1,
+        _ -> 0,
+    }
+}
+"#;
+        let (prog, hm, interner) = parse_and_infer_full(src);
+        let core = lower_inferred(&prog, &hm, &interner);
+        let CoreExpr::Lam { body, .. } = &core.defs[0].expr else {
+            panic!("main is not a lambda: {:?}", core.defs[0].expr);
+        };
+        let CoreExpr::Case { alts, .. } = body.as_ref() else {
+            panic!("main's body is not a case: {body:?}");
+        };
+        let crate::core::CorePat::Con { fields, .. } = &alts[0].pat else {
+            panic!("not a constructor pattern: {:?}", alts[0].pat);
+        };
+        let crate::core::CorePat::Var(tail) = &fields[1] else {
+            panic!("the tail is not a variable: {:?}", fields[1]);
+        };
+        let ty = tail.ty.map(|ty| core.types.get(ty));
+        assert!(matches!(ty, Some(crate::core::CoreType::List(_))), "{ty:?}");
     }
 
     /// KI-217: a module function's parameters came from a bare-name lookup

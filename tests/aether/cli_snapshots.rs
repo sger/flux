@@ -135,9 +135,9 @@ fn snapshot_name(rel: &str, mode: &str) -> String {
 ///
 /// The full dump is ~2900 lines and nearly all of it is standard library, so
 /// pinning it whole would bury the signal and repaint the snapshot on every
-/// unrelated `lib/Flow` change. What this gate is watching is four characters —
-/// whether a binder still carries its representation — so it snapshots the one
-/// definition that shows them.
+/// unrelated `lib/Flow` change. What this gate is watching is whether a binder
+/// still has a concrete type, and so its representation, so it snapshots the
+/// one definition that shows them.
 fn extract_core_def(transcript: &str, def_name: &str) -> String {
     let head = format!("letrec {def_name} ");
     let mut out = Vec::new();
@@ -161,8 +161,8 @@ fn extract_core_def(transcript: &str, def_name: &str) -> String {
     // Binder ids (`#1302`) and temporaries (`%t523`) are counters over the
     // whole program, standard library included, so any unrelated change
     // renumbers them and this gate would cry wolf. Both are replaced with `N`.
-    // The representation annotations that follow them — `:Int`, `:Box` — are
-    // what this is watching, and they survive the normalization.
+    // The types that follow them, `: Int` or `: a`, are what this is watching,
+    // and they survive the normalization.
     let mut normalized = String::new();
     let joined = out.join("\n");
     let mut chars = joined.chars().peekable();
@@ -581,7 +581,7 @@ fn dump_aether_and_native_trace_aether_share_report_content() {
 // `copy_head` is unannotated, so G5 generalizes it and its parameter type
 // becomes a variable, which carries no `FluxRep`. B1 restores the
 // representation where every call site agrees on one concrete instantiation.
-// One call: `::(h#N:Int, t#N:Box)`. Two calls: `::(h#N, t#N:Box)`.
+// One call: `::(h#N: Int, t#N: List<Int>)`. Two calls: `::(h#N: a, t#N: List<a>)`.
 //
 // When B2 lands and specialises per instantiation, the despecialised snapshot
 // should converge on the baseline's. That diff is what says the work paid off,

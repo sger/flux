@@ -230,25 +230,32 @@ fn simplify_round(
         opt_bisect::set_def(|| opt_bisect::def_name(def.name, interner));
         let e = std::mem::replace(&mut def.expr, sentinel.clone());
         let e = beta_reduce(e);
-        check_pass(def, &e, "beta_reduce", scope.as_ref(), interner)?;
+        check_pass(def, &e, "beta_reduce", scope.as_ref(), &program.types, interner)?;
         let e = case_of_case(e);
-        check_pass(def, &e, "case_of_case", scope.as_ref(), interner)?;
+        check_pass(def, &e, "case_of_case", scope.as_ref(), &program.types, interner)?;
         let e = case_of_known_constructor(e);
-        check_pass(def, &e, "case_of_known_constructor", scope.as_ref(), interner)?;
+        check_pass(def, &e, "case_of_known_constructor", scope.as_ref(), &program.types, interner)?;
         let e = call_and_case_canonicalize(e);
-        check_pass(def, &e, "call_and_case_canonicalize", scope.as_ref(), interner)?;
+        check_pass(
+            def,
+            &e,
+            "call_and_case_canonicalize",
+            scope.as_ref(),
+            &program.types,
+            interner,
+        )?;
         let e = specialize_known_shapes(e);
-        check_pass(def, &e, "specialize_known_shapes", scope.as_ref(), interner)?;
+        check_pass(def, &e, "specialize_known_shapes", scope.as_ref(), &program.types, interner)?;
         let e = algebraic_simplify(e);
-        check_pass(def, &e, "algebraic_simplify", scope.as_ref(), interner)?;
+        check_pass(def, &e, "algebraic_simplify", scope.as_ref(), &program.types, interner)?;
         let e = constant_fold(e);
-        check_pass(def, &e, "constant_fold", scope.as_ref(), interner)?;
+        check_pass(def, &e, "constant_fold", scope.as_ref(), &program.types, interner)?;
         let e = disciplined_inline(e);
-        check_pass(def, &e, "disciplined_inline", scope.as_ref(), interner)?;
+        check_pass(def, &e, "disciplined_inline", scope.as_ref(), &program.types, interner)?;
         let e = inline_lets(e);
-        check_pass(def, &e, "inline_lets", scope.as_ref(), interner)?;
+        check_pass(def, &e, "inline_lets", scope.as_ref(), &program.types, interner)?;
         let e = elim_dead_let(e);
-        check_pass(def, &e, "elim_dead_let", scope.as_ref(), interner)?;
+        check_pass(def, &e, "elim_dead_let", scope.as_ref(), &program.types, interner)?;
         def.expr = e;
     }
 
@@ -324,11 +331,11 @@ fn normalize(
         let def = &mut program.defs[index];
         let e = std::mem::replace(&mut def.expr, sentinel.clone());
         let e = evidence_pass(e, next_id, &pure_calls);
-        check_pass(def, &e, "evidence_pass", scope.as_ref(), interner)?;
+        check_pass(def, &e, "evidence_pass", scope.as_ref(), &program.types, interner)?;
         let e = handle_body_frames(e);
-        check_pass(def, &e, "handle_body_frames", scope.as_ref(), interner)?;
+        check_pass(def, &e, "handle_body_frames", scope.as_ref(), &program.types, interner)?;
         let e = anf_normalize(e, next_id);
-        check_pass(def, &e, "anf_normalize", scope.as_ref(), interner)?;
+        check_pass(def, &e, "anf_normalize", scope.as_ref(), &program.types, interner)?;
         def.expr = e;
     }
     // After the evidence pass, so an arity counts the dictionaries it adds.
@@ -628,12 +635,12 @@ fn check_pass(
     expr: &CoreExpr,
     pass: &'static str,
     scope: Option<&HashSet<crate::core::CoreBinderId>>,
+    types: &crate::core::TypeTable,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
     verify_aether_contract_stage(def, expr, pass)?;
     if let Some(scope) = scope
-        && let Err(errors) =
-            lint::lint_core_expr(expr, scope, &def.binder_types, lint::LintFlags::default())
+        && let Err(errors) = lint::lint_core_expr(expr, scope, types, lint::LintFlags::default())
     {
         let name = interner.and_then(|i| i.try_resolve(def.name)).unwrap_or("?");
         return Err(core_lint_failure(&errors, &format!("`{pass}` in `{name}`"), interner));

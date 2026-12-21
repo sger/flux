@@ -69,14 +69,6 @@ const OBJ_TAG_TUPLE: u8 = 4;
 #[allow(dead_code)]
 const OBJ_TAG_CLOSURE: u8 = 5;
 
-fn peel_function_type(ty: &CoreType) -> Option<(&[CoreType], &CoreType)> {
-    match ty {
-        CoreType::Function(params, ret) => Some((params.as_slice(), ret.as_ref())),
-        CoreType::Forall(_, body) => peel_function_type(body),
-        _ => None,
-    }
-}
-
 fn rep_from_semantic_type(ty: Option<&CoreType>) -> FluxRep {
     ty.map(rep_of).unwrap_or(FluxRep::TaggedRep)
 }
@@ -99,7 +91,8 @@ fn result_rep_for_def_expr(expr: &CoreExpr, def_result_ty: Option<&CoreType>) ->
     match expr {
         CoreExpr::Lam { result_ty: Some(result_ty), .. } => rep_of(result_ty),
         _ => match def_result_ty {
-            Some(def_result_ty) => peel_function_type(def_result_ty)
+            Some(def_result_ty) => def_result_ty
+                .peel_function()
                 .map(|(_, ret_ty)| rep_of(ret_ty))
                 .unwrap_or_else(|| rep_of(def_result_ty)),
             None => FluxRep::TaggedRep,
@@ -111,7 +104,8 @@ fn result_rep_for_aether_def_expr(expr: &AetherExpr, def_result_ty: Option<&Core
     match expr {
         AetherExpr::Lam { result_ty: Some(result_ty), .. } => rep_of(result_ty),
         _ => match def_result_ty {
-            Some(def_result_ty) => peel_function_type(def_result_ty)
+            Some(def_result_ty) => def_result_ty
+                .peel_function()
                 .map(|(_, ret_ty)| rep_of(ret_ty))
                 .unwrap_or_else(|| rep_of(def_result_ty)),
             None => FluxRep::TaggedRep,
@@ -125,7 +119,7 @@ fn lambda_result_rep(result_ty: Option<&CoreType>) -> FluxRep {
 
 fn handler_resume_result_rep(handler: &CoreHandler) -> FluxRep {
     match handler.resume_ty.as_ref() {
-        Some(CoreType::Function(_, ret_ty)) => rep_of(ret_ty),
+        Some(CoreType::Function(_, _, ret_ty)) => rep_of(ret_ty),
         Some(other) => rep_of(other),
         None => FluxRep::TaggedRep,
     }
@@ -133,7 +127,7 @@ fn handler_resume_result_rep(handler: &CoreHandler) -> FluxRep {
 
 fn aether_handler_resume_result_rep(handler: &AetherHandler) -> FluxRep {
     match handler.resume_ty.as_ref() {
-        Some(CoreType::Function(_, ret_ty)) => rep_of(ret_ty),
+        Some(CoreType::Function(_, _, ret_ty)) => rep_of(ret_ty),
         Some(other) => rep_of(other),
         None => FluxRep::TaggedRep,
     }
@@ -6939,7 +6933,7 @@ mod tests {
     use crate::syntax::Identifier;
 
     fn mk_binder(id: u32, name: Identifier) -> CoreBinder {
-        CoreBinder { id: CoreBinderId(id), name, rep: FluxRep::TaggedRep }
+        CoreBinder::new(CoreBinderId(id), name)
     }
 
     fn resume_call(resume: CoreBinder, arg: CoreBinder) -> AetherExpr {
@@ -6986,7 +6980,7 @@ mod tests {
                 span,
             ));
             let program = AetherProgram::new(
-                CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
+                CoreProgram::new(Vec::new(), Vec::new()),
                 vec![AetherDef { expr, ..def }],
                 Vec::new(),
             );
@@ -7035,11 +7029,8 @@ mod tests {
             span,
         ));
         let def = AetherDef { expr, ..def };
-        let program = AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            vec![def],
-            Vec::new(),
-        );
+        let program =
+            AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), vec![def], Vec::new());
         let lowered = super::lower_aether_program(&program);
         let consts: Vec<_> = lowered
             .functions
@@ -7079,11 +7070,8 @@ mod tests {
             span,
         ));
         let def = AetherDef { expr, ..def };
-        let program = AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            vec![def],
-            Vec::new(),
-        );
+        let program =
+            AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), vec![def], Vec::new());
         let lowered = super::lower_aether_program(&program);
         let consts: Vec<_> = lowered
             .functions
@@ -7162,11 +7150,8 @@ mod tests {
             span,
         ));
         let def = AetherDef { expr, ..def };
-        let program = AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            vec![def],
-            Vec::new(),
-        );
+        let program =
+            AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), vec![def], Vec::new());
         let lowered = super::lower_aether_program(&program);
         let func = lowered
             .functions
@@ -7292,8 +7277,8 @@ mod tests {
             args: vec![CoreExpr::bound_var(&inc, span), CoreExpr::bound_var(&inc, span)],
             span,
         };
-        let program = CoreProgram {
-            defs: vec![
+        let program = CoreProgram::new(
+            vec![
                 CoreDef::new(
                     inc,
                     CoreExpr::lambda(vec![x], CoreExpr::bound_var(&x, span), span),
@@ -7302,8 +7287,8 @@ mod tests {
                 ),
                 CoreDef::new(main, CoreExpr::lambda(vec![], both, span), false, span),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         // `main` is lowered twice (its def and the entry point), so check every
         // function that builds the closure.
@@ -7344,10 +7329,10 @@ mod tests {
         let y = mk_binder(50, Identifier::new(50));
         let inner = CoreExpr::lambda(vec![y], tuple, span);
         let f = mk_binder(100, Identifier::new(100));
-        let program = CoreProgram {
-            defs: vec![CoreDef::new(f, CoreExpr::lambda(params, inner, span), false, span)],
-            top_level_items: Vec::new(),
-        };
+        let program = CoreProgram::new(
+            vec![CoreDef::new(f, CoreExpr::lambda(params, inner, span), false, span)],
+            Vec::new(),
+        );
         let first = super::display_program(&super::lower_program(&program));
         for _ in 0..8 {
             assert_eq!(super::display_program(&super::lower_program(&program)), first);
@@ -7358,10 +7343,9 @@ mod tests {
     fn anonymous_top_level_defs_get_unique_lir_symbols() {
         let span = Span::new(Position::new(1, 1), Position::new(1, 1));
         let add = Identifier::new(1);
-        let program = CoreProgram {
-            defs: vec![
+        let program = CoreProgram::new(
+            vec![
                 CoreDef {
-                    binder_types: Default::default(),
                     name: add,
                     binder: mk_binder(1, add),
                     expr: CoreExpr::lambda(vec![], CoreExpr::Lit(CoreLit::Int(0), span), span),
@@ -7374,7 +7358,6 @@ mod tests {
                     span,
                 },
                 CoreDef {
-                    binder_types: Default::default(),
                     name: add,
                     binder: mk_binder(2, add),
                     expr: CoreExpr::Lit(CoreLit::Int(42), span),
@@ -7387,7 +7370,7 @@ mod tests {
                     span,
                 },
             ],
-            top_level_items: vec![CoreTopLevelItem::Function {
+            vec![CoreTopLevelItem::Function {
                 is_public: false,
                 name: add,
                 type_params: vec![],
@@ -7397,7 +7380,7 @@ mod tests {
                 effects: vec![],
                 span,
             }],
-        };
+        );
 
         let qualified = build_qualified_names(&program, None, Some("fn_keyword_error"));
         assert_eq!(
@@ -7422,7 +7405,11 @@ mod tests {
         assert_eq!(
             result_rep_for_def_expr(
                 &expr,
-                Some(&CoreType::Function(vec![CoreType::Int], Box::new(CoreType::Int)))
+                Some(&CoreType::Function(
+                    vec![CoreType::Int],
+                    crate::core::CoreEffectRow::pure(),
+                    Box::new(CoreType::Int)
+                ))
             ),
             FluxRep::IntRep
         );
@@ -7447,8 +7434,12 @@ mod tests {
             result_rep_for_aether_def_expr(
                 &expr,
                 Some(&CoreType::Forall(
-                    vec![7],
-                    Box::new(CoreType::Function(vec![CoreType::Var(7)], Box::new(CoreType::Bool)))
+                    vec![(7, crate::types::kind::Kind::Type)],
+                    Box::new(CoreType::Function(
+                        vec![CoreType::Var(7)],
+                        crate::core::CoreEffectRow::pure(),
+                        Box::new(CoreType::Bool)
+                    ))
                 ))
             ),
             FluxRep::BoolRep

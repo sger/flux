@@ -314,7 +314,7 @@ impl Compiler {
                     .map(|element| self.core_type_to_runtime_type(element, bindings))
                     .collect::<Option<Vec<_>>>()?,
             )),
-            CoreType::Function(params, ret) => Some(RuntimeType::Function {
+            CoreType::Function(params, _, ret) => Some(RuntimeType::Function {
                 params: params
                     .iter()
                     .map(|param| self.core_type_to_runtime_type(param, bindings))
@@ -326,8 +326,11 @@ impl Compiler {
                 self.core_adt_type_to_runtime_type(*name, args, bindings, &mut HashSet::new())
             }
             CoreType::Forall(_, body) => self.core_type_to_runtime_type(body, bindings),
-            CoreType::Var(_) => None,
-            CoreType::Abstract(_) => None,
+            CoreType::Var(_)
+            | CoreType::Con(_)
+            | CoreType::App(..)
+            | CoreType::Dict(..)
+            | CoreType::Assoc(..) => None,
         }
     }
 
@@ -519,7 +522,7 @@ impl Compiler {
     ) -> Option<CoreType> {
         self.type_expr_to_runtime_type_with_bindings(ty, bindings, &mut HashSet::new())
             .and_then(|runtime| TypeEnv::try_infer_type_from_runtime(&runtime).ok())
-            .and_then(|infer| CoreType::try_from_infer(&infer))
+            .map(|infer| CoreType::from_infer(&infer))
     }
 
     fn adt_contract_used_type_params(

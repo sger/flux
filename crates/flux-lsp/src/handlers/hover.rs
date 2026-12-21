@@ -328,7 +328,7 @@ fn builtin_effect_doc(snapshot: &Snapshot, node: &NodeRef<'_>) -> Option<&'stati
 /// declaration span, so a nested or module-scoped `fn main` (which is not an
 /// entry point) is not annotated.
 fn is_entry_point_decl(snapshot: &Snapshot, node: &NodeRef<'_>) -> bool {
-    let NodeRef::DeclName { name, binding_span } = node else {
+    let NodeRef::DeclName { name, binding_span, .. } = node else {
         return false;
     };
     if snapshot.interner.try_resolve(*name) != Some("main") {
@@ -468,15 +468,9 @@ fn render(snapshot: &Snapshot, node: &NodeRef<'_>) -> Option<String> {
             }
             Some(format!("op: {op_name}"))
         }
-        NodeRef::DeclName { name, binding_span } => {
-            let key = (
-                binding_span.start.line,
-                binding_span.start.column,
-                binding_span.end.line,
-                binding_span.end.column,
-            );
+        NodeRef::DeclName { name, binding, .. } => {
             if let Some(infer) = snapshot.infer.as_ref()
-                && let Some(scheme) = infer.resolved_binding_schemes_by_span.get(&key)
+                && let Some(scheme) = infer.records.binding_schemes.get(binding)
             {
                 return Some(render_scheme_canonical(&snapshot.interner, scheme));
             }
@@ -487,7 +481,7 @@ fn render(snapshot: &Snapshot, node: &NodeRef<'_>) -> Option<String> {
             let resolved = snapshot.interner.try_resolve(*name)?;
 
             for stmt in &snapshot.program.statements {
-                if let Statement::Function { span, parameters, parameter_types, .. } = stmt
+                if let Statement::Function { id, span, parameters, parameter_types, .. } = stmt
                     && *span == *function_span
                 {
                     if let Some(idx) = parameters.iter().position(|p| *p == *name) {
@@ -500,10 +494,8 @@ fn render(snapshot: &Snapshot, node: &NodeRef<'_>) -> Option<String> {
                         }
                         // Fall back to the inferred parameter type from the
                         // function's scheme (Fun(param_types, _, _)).
-                        let key =
-                            (span.start.line, span.start.column, span.end.line, span.end.column);
                         if let Some(infer) = snapshot.infer.as_ref()
-                            && let Some(scheme) = infer.resolved_binding_schemes_by_span.get(&key)
+                            && let Some(scheme) = infer.records.binding_schemes.get(id)
                             && let flux::types::infer_type::InferType::Fun(param_infer_types, _, _) =
                                 &scheme.infer_type
                             && let Some(param_ty) = param_infer_types.get(idx)

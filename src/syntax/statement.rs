@@ -242,6 +242,17 @@ impl Statement {
         format!("<{}>", rendered.join(", "))
     }
 
+    /// The id inference keys a generalised binding's scheme by: a function's
+    /// own id, or a `let`'s value's. `None` for a statement that binds no
+    /// scheme.
+    pub fn binding_id(&self) -> Option<ExprId> {
+        match self {
+            Statement::Function { id, .. } => Some(*id),
+            Statement::Let { value, .. } => Some(value.expr_id()),
+            _ => None,
+        }
+    }
+
     pub fn position(&self) -> Position {
         match self {
             Statement::Let { span, .. } => span.start,

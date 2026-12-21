@@ -304,7 +304,7 @@ mod tests {
             false,
             span,
         );
-        (CoreProgram { defs: vec![def], top_level_items: Vec::new() }, outer.id)
+        (CoreProgram::new(vec![def], Vec::new()), outer.id)
     }
 
     fn referenced_binder(program: &CoreProgram) -> Option<CoreBinderId> {

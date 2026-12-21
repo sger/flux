@@ -56,7 +56,6 @@ mod statement;
 pub mod static_type_validation;
 mod unification;
 
-pub(crate) type BindingSpanKey = (usize, usize, usize, usize);
 pub use display::{display_infer_type, render_scheme_canonical};
 /// Shared with the VM codegen so it can recognise typed holes (`_` / `_name`) and
 /// defer to HM inference's `E469` instead of also reporting `E004`.
@@ -172,7 +171,7 @@ struct InferCtx<'a> {
     module_member_schemes: HashMap<(Identifier, Identifier), Scheme>,
     task_module_bindings: HashSet<Identifier>,
     task_spawn_exposed: bool,
-    binding_schemes_by_span: HashMap<BindingSpanKey, Scheme>,
+    records: TypeRecords,
     known_flow_names: HashSet<Identifier>,
     flow_module_symbol: Identifier,
     adt_constructor_types: HashMap<Identifier, AdtConstructorTypeInfo>,
@@ -333,7 +332,7 @@ impl<'a> InferCtx<'a> {
             module_member_schemes: preloaded_module_member_schemes,
             task_module_bindings,
             task_spawn_exposed,
-            binding_schemes_by_span: HashMap::new(),
+            records: TypeRecords::default(),
             known_flow_names,
             flow_module_symbol,
             adt_constructor_types: HashMap::new(),
@@ -811,7 +810,9 @@ pub fn infer_program(
     ctx.predeclare_data_constructors_in_statements(&config.preloaded_adt_data);
     ctx.infer_program(program);
     ctx.solve_deferred_constraints();
-    build_infer_result(ctx)
+    let mut result = build_infer_result(ctx);
+    result.records.imported_data = config.preloaded_adt_data;
+    result
 }
 
 /// Map each import binding to the module it names, `alias` or not.
@@ -1065,11 +1066,7 @@ fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
     let resolved_instantiated_expr_vars =
         resolve_instantiated_expr_vars(&ctx.instantiated_expr_vars, &ctx.subst);
     let resolved_schemes = resolve_module_member_schemes(ctx.module_member_schemes, &ctx.subst);
-    let resolved_binding_schemes_by_span = resolve_binding_schemes_by_span(
-        ctx.binding_schemes_by_span,
-        &ctx.subst,
-        &expanded_fallback,
-    );
+    let records = resolve_type_records(ctx.records, &ctx.subst, &expanded_fallback);
     let resolved_expr_types = resolve_expr_types(ctx.expr_types, &ctx.subst);
     let resolved_class_constraints = resolve_class_constraints(ctx.class_constraints, &ctx.subst);
 
@@ -1083,7 +1080,7 @@ fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
         fallback_vars: expanded_fallback,
         instantiated_expr_vars: resolved_instantiated_expr_vars,
         resolved_binding_schemes,
-        resolved_binding_schemes_by_span,
+        records,
         class_method_dispatch: ctx.class_method_dispatch,
         class_method_calls: ctx.class_method_calls,
         private_member_schemes: resolve_module_member_schemes(
@@ -1153,27 +1150,59 @@ fn resolve_module_member_schemes(
         .collect()
 }
 
-/// Apply the final substitution to per-binding schemes while preserving the
-/// strict-types rule that fallback-tainted vars are never generalized.
-fn resolve_binding_schemes_by_span(
-    binding_schemes_by_span: HashMap<BindingSpanKey, Scheme>,
+/// The variables `scheme` leaves free, seen through `subst`. Each one may
+/// stand for a type or for an effect row.
+fn free_vars_through(scheme: &Scheme, subst: &TypeSubst) -> HashSet<TypeVarId> {
+    scheme
+        .free_vars()
+        .into_iter()
+        .flat_map(|var| match subst.get_row(var) {
+            Some(row) => row.apply_row_subst(subst).free_row_vars(),
+            None => InferType::Var(var).apply_type_subst(subst).free_vars(),
+        })
+        .collect()
+}
+
+/// Apply the final substitution to the records lowering reads, preserving
+/// the strict-types rule that fallback-tainted vars are never generalized.
+///
+/// A scheme stays quantified over its own variables only. One it left free
+/// belongs to an enclosing function, whose parameter a nested function
+/// captures.
+fn resolve_type_records(
+    records: TypeRecords,
     subst: &TypeSubst,
     fallback_vars: &HashSet<TypeVarId>,
-) -> HashMap<BindingSpanKey, Scheme> {
-    binding_schemes_by_span
+) -> TypeRecords {
+    let binding_schemes = records
+        .binding_schemes
         .into_iter()
-        .map(|(span, scheme)| {
+        .map(|(id, scheme)| {
+            let captured = free_vars_through(&scheme, subst);
             let resolved_type = scheme.infer_type.apply_type_subst(subst);
             let mut forall = resolved_type
                 .free_vars()
                 .into_iter()
-                .filter(|v| !fallback_vars.contains(v))
+                .filter(|v| !captured.contains(v) && !fallback_vars.contains(v))
                 .collect::<Vec<_>>();
             forall.sort_unstable();
-            forall.dedup();
-            (span, Scheme { forall, constraints: scheme.constraints, infer_type: resolved_type })
+            (id, Scheme { forall, constraints: scheme.constraints, infer_type: resolved_type })
         })
-        .collect()
+        .collect();
+    let handle_arms = records
+        .handle_arms
+        .into_iter()
+        .map(|(id, arm)| {
+            let resolve = |ty: &InferType| ty.apply_type_subst(subst);
+            let arm = HandleArmTypes {
+                params: arm.params.iter().map(resolve).collect(),
+                state: arm.state.as_ref().map(resolve),
+                resume: resolve(&arm.resume),
+            };
+            (id, arm)
+        })
+        .collect();
+    TypeRecords { binding_schemes, handle_arms, imported_data: Vec::new() }
 }
 
 /// Apply the final substitution to all recorded expression types.
@@ -1212,11 +1241,6 @@ fn apply_subst_to_wanted(wanted: &mut constraint::WantedConstraints, subst: &Typ
     }
 }
 
-/// Convert a statement span into a stable hashable key for binding-scheme lookup.
-pub(crate) fn binding_span_key(span: Span) -> BindingSpanKey {
-    (span.start.line, span.start.column, span.end.line, span.end.column)
-}
-
 /// Initialize the class environment and pre-resolve well-known class name
 /// symbols for constraint emission in operators.
 fn init_class_env(
@@ -1239,6 +1263,34 @@ fn init_class_env(
             }
         }
     }
+}
+
+/// What inference records for lowering beside each expression's type
+/// (proposal 0213): each generalised binding's scheme, the types a handler
+/// arm binds, and the data types declared elsewhere.
+#[derive(Debug, Clone, Default)]
+pub struct TypeRecords {
+    /// Each statement-level generalization site's scheme, keyed by
+    /// [`Statement::binding_id`](crate::syntax::statement::Statement::binding_id):
+    /// a nested function's own scheme, which a lookup by name may not find.
+    pub binding_schemes: HashMap<ExprId, Scheme>,
+    /// The types each handler arm binds, keyed by the arm body's id.
+    pub handle_arms: HashMap<ExprId, HandleArmTypes>,
+    /// The `data` declarations in scope from outside the program: its
+    /// imports' and, in the REPL, earlier lines'.
+    pub imported_data: Vec<Statement>,
+}
+
+/// The types one handler arm binds, at the instance of the operation's
+/// signature inference gave the arm.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandleArmTypes {
+    /// The operation's parameters.
+    pub params: Vec<InferType>,
+    /// The handler's state, for a handler with a parameter.
+    pub state: Option<InferType>,
+    /// `resume`'s type.
+    pub resume: InferType,
 }
 
 #[derive(Debug)]
@@ -1276,9 +1328,9 @@ pub struct InferProgramResult {
     /// for the static type validation pass — `has_unresolved_vars()` on these
     /// schemes correctly identifies bindings with unresolved inference.
     pub resolved_binding_schemes: HashMap<Identifier, Scheme>,
-    /// Resolved binding schemes for each statement-level generalization site,
-    /// keyed by the `Statement::Function`/`Statement::Let` span.
-    pub resolved_binding_schemes_by_span: HashMap<BindingSpanKey, Scheme>,
+    /// The types inference gives binders that AST-to-Core lowering needs and
+    /// has no expression to read from, resolved (proposal 0213).
+    pub records: TypeRecords,
     /// Per-call-site class-method dispatch resolution, keyed by the
     /// **function-position** `ExprId` (the identifier the user clicks
     /// on at `show(42)` is the function expression `show`). Populated

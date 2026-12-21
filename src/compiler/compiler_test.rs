@@ -3256,3 +3256,191 @@ module M {{
         .expect("the private member's scheme is recorded");
     assert_eq!(scheme.constraints.len(), 1, "`total` keeps its `Sized` bound");
 }
+
+/// Lowers `program` as the compiler does and lints the result, before any
+/// pass, as lowering's own output: each binder must have a type (proposal
+/// 0213).
+fn assert_lowering_types_every_binder(
+    compiler: &mut Compiler,
+    program: &crate::syntax::program::Program,
+) {
+    use crate::core::passes::lint::{LintFlags, lint_core_program};
+
+    let program = program_to_lower(compiler, program);
+    let (core, errors) = crate::core::lower_ast::lower_program_ast_with_evidence(
+        &program,
+        &compiler.hm_expr_types,
+        Some(&compiler.interner),
+        Some(&compiler.type_env),
+        Some(&compiler.type_records),
+        Some(&compiler.class_env),
+        Some(&compiler.evidence_map),
+        Some(compiler.module_member_schemes()),
+    );
+    assert!(errors.is_empty(), "lowering reports {errors:?}");
+    if let Err(errors) = lint_core_program(&core, LintFlags::LOWERED) {
+        let dump = crate::core::display::display_program_readable(&core, &compiler.interner);
+        panic!("{errors:#?}\n{dump}");
+    }
+}
+
+fn assert_source_lowers_typed(source: &str) {
+    let (program, interner) = parse_program(source);
+    let mut compiler = Compiler::new_with_interner("<test>", interner);
+    compiler.compile(&program).expect("the program compiles");
+    assert_lowering_types_every_binder(&mut compiler, &program);
+}
+
+/// An argument is checked against its parameter's type rather than inferred,
+/// and checking recorded no type for a lambda.
+#[test]
+fn a_lambda_passed_as_an_argument_types_its_parameters() {
+    assert_source_lowers_typed(
+        r#"
+fn apply(f: (Int) -> Int) -> Int {
+    f(1)
+}
+
+fn run() -> Int {
+    apply(\n -> n + 1)
+}
+"#,
+    );
+}
+
+/// Lowering knew the constructors of the program's own types only.
+#[test]
+fn a_pattern_on_an_imported_type_types_its_variables() {
+    let (dependency, interner) = parse_program(
+        r#"
+module Shapes {
+    public data Shape { Circle(Float), Square(Float) }
+    public data Label { Label { text: String, size: Int } }
+}
+"#,
+    );
+    let (program, interner) = parse_program_with_interner(
+        r#"
+import Shapes exposing (Shape, Circle, Square, Label)
+
+fn area(shape: Shape) -> Float {
+    match shape {
+        Circle(radius) -> 3.0 * radius * radius,
+        Square(side) -> side * side,
+    }
+}
+
+fn describe(label: Label) -> String {
+    match label {
+        Label { text, size } -> text + to_string(size),
+    }
+}
+"#,
+        interner,
+    );
+    let mut compiler = Compiler::new_with_interner("<test>", interner);
+    compiler.preload_dependency_program(&dependency);
+    assert_lowering_types_every_binder(&mut compiler, &program);
+}
+
+/// Two types may each have a constructor of one name, and a pattern's type
+/// says which one it means.
+#[test]
+fn a_constructor_name_two_types_share_types_its_fields_by_the_value() {
+    assert_source_lowers_typed(
+        r#"
+module Client {
+    public data Reply { Ok(Int), Lost }
+    public fn read(reply: Reply) -> Int {
+        match reply { Ok(n) -> n, Lost -> 0 }
+    }
+}
+
+module Server {
+    public data Answer { Ok(String), Gone }
+    public fn read(answer: Answer) -> String {
+        match answer { Ok(s) -> s, Gone -> "" }
+    }
+}
+"#,
+    );
+}
+
+/// Rewriting `p.name` and `{ ...p, name: x }` to a match dropped the
+/// expression's id, and the type inference recorded under it.
+#[test]
+fn a_value_read_or_updated_by_field_name_is_typed() {
+    assert_source_lowers_typed(
+        r#"
+data Person { Person { name: String, age: Int } }
+
+fn rename(person: Person, name: String) -> Int {
+    let old = person.name
+    let renamed = { ...person, name: name + old }
+    len(renamed.name)
+}
+"#,
+    );
+}
+
+/// Inference accepts some patterns the value can never match. Their
+/// variables still have the types the pattern gives them.
+#[test]
+fn a_pattern_the_value_cannot_match_types_its_variables() {
+    assert_source_lowers_typed(
+        r#"
+fn first(xs: Array<Int>) -> Int {
+    match xs {
+        [h | t] -> 1,
+        _ -> 0,
+    }
+}
+
+fn pair(p: (Int, Int)) -> Int {
+    match p {
+        Some(x) -> 1,
+        _ -> 0,
+    }
+}
+"#,
+    );
+}
+
+/// `Element<c>` can't reduce inside `head_of`, whose callers choose `c`.
+#[test]
+fn a_function_returning_an_unreduced_associated_type_is_typed() {
+    assert_source_lowers_typed(
+        r#"
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+
+instance Collection<List<Int>> {
+    type Element<List<Int>> = Int
+    fn first_of(xs) { 7 }
+}
+
+fn head_of<c: Collection>(xs: c) -> Element<c> {
+    first_of(xs)
+}
+"#,
+    );
+}
+
+/// KI-302: inference didn't look inside `#{…}`, so a lambda there had no
+/// type.
+#[test]
+fn a_lambda_inside_an_interpolation_types_its_parameters_ki302() {
+    assert_source_lowers_typed(
+        r#"
+fn apply(f: (Int) -> Int) -> Int {
+    f(1)
+}
+
+fn run() -> String {
+    "one more: #{apply(\n -> n + 1)}"
+}
+"#,
+    );
+}
