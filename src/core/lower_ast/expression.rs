@@ -8,8 +8,8 @@ use crate::{
 };
 
 use crate::core::{
-    CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp,
-    CoreTag, FluxRep,
+    CoreAlt, CoreBinder, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag, CoreType,
+    FluxRep,
 };
 
 impl<'a> super::AstLowerer<'a> {
@@ -421,7 +421,11 @@ impl<'a> super::AstLowerer<'a> {
 
         // Bind the base to a tmp so it's evaluated exactly once.
         let tmp_name = Identifier::new(0xFFFF_FFF0);
-        let tmp_binder = CoreBinder::with_rep(self.alloc_binder_id(), tmp_name, FluxRep::BoxedRep);
+        let base_ty = self.expr_core_type(base.expr_id());
+        let tmp_binder = match &base_ty {
+            Some(ty) => self.bind_name_of_type(tmp_name, Some(ty.clone())),
+            None => CoreBinder { rep: FluxRep::BoxedRep, ..self.bind_name(tmp_name) },
+        };
         let base_expr = self.lower_expr(base);
 
         // For each declared field, use the override if present; otherwise
@@ -439,7 +443,14 @@ impl<'a> super::AstLowerer<'a> {
                         None => CoreExpr::external_var(*field_name, init.span),
                     }
                 } else {
-                    self.project_field_from_binder(variant, declared.len(), i, &tmp_binder, span)
+                    self.project_field_from_binder(
+                        variant,
+                        declared.len(),
+                        i,
+                        &tmp_binder,
+                        base_ty.as_ref(),
+                        span,
+                    )
                 }
             })
             .collect();
@@ -476,13 +487,10 @@ impl<'a> super::AstLowerer<'a> {
         arity: usize,
         target_index: usize,
         tmp: &CoreBinder,
+        tmp_ty: Option<&CoreType>,
         span: Span,
     ) -> CoreExpr {
-        let mut field_binders: Vec<CoreBinder> = Vec::with_capacity(arity);
-        for _ in 0..arity {
-            let id = self.alloc_binder_id();
-            field_binders.push(CoreBinder::with_rep(id, Identifier::new(0), FluxRep::BoxedRep));
-        }
+        let field_binders = self.field_binders(variant, arity, tmp_ty);
         let target = &field_binders[target_index];
         let rhs = CoreExpr::bound_var(target, span);
         let pat = CorePat::Con {
@@ -498,10 +506,22 @@ impl<'a> super::AstLowerer<'a> {
         }
     }
 
-    fn alloc_binder_id(&mut self) -> CoreBinderId {
-        let id = CoreBinderId(self.next_binder_id);
-        self.next_binder_id += 1;
-        id
+    /// A binder for each of `variant`'s `arity` fields, of the field's type
+    /// in a value of type `ty`. Where that isn't known it is untyped, and
+    /// boxed.
+    fn field_binders(
+        &mut self,
+        variant: Identifier,
+        arity: usize,
+        ty: Option<&CoreType>,
+    ) -> Vec<CoreBinder> {
+        self.ctor_field_types_at(variant, ty, arity)
+            .into_iter()
+            .map(|field_ty| match field_ty {
+                Some(field_ty) => self.bind_name_of_type(Identifier::new(0), Some(field_ty)),
+                None => CoreBinder { rep: FluxRep::BoxedRep, ..self.bind_name(Identifier::new(0)) },
+            })
+            .collect()
     }
 
     /// Proposal 0152: if `object`'s inferred type is a named-field ADT and
@@ -536,14 +556,11 @@ impl<'a> super::AstLowerer<'a> {
         }
 
         let scrutinee = self.lower_expr(object);
+        let scrutinee_ty = self.expr_core_type(object.expr_id());
         let alts: Vec<CoreAlt> = per_variant
             .into_iter()
             .map(|(variant, field_names, target_index)| {
-                let mut binders: Vec<CoreBinder> = Vec::with_capacity(field_names.len());
-                for _ in 0..field_names.len() {
-                    let id = self.alloc_binder_id();
-                    binders.push(CoreBinder::with_rep(id, Identifier::new(0), FluxRep::BoxedRep));
-                }
+                let binders = self.field_binders(variant, field_names.len(), scrutinee_ty.as_ref());
                 let target = binders[target_index];
                 let pat = CorePat::Con {
                     tag: CoreTag::Named(variant),

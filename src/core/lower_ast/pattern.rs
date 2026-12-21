@@ -135,7 +135,7 @@ impl<'a> super::AstLowerer<'a> {
 
     /// The types of constructor `ctor`'s fields in a value of type `ty`, or
     /// nothing for each of its `arity` fields when they aren't known.
-    fn ctor_field_types_at(
+    pub(super) fn ctor_field_types_at(
         &self,
         ctor: crate::syntax::Identifier,
         ty: Option<&CoreType>,
