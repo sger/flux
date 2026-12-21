@@ -3427,3 +3427,20 @@ fn head_of<c: Collection>(xs: c) -> Element<c> {
 "#,
     );
 }
+
+/// KI-302: inference didn't look inside `#{…}`, so a lambda there had no
+/// type.
+#[test]
+fn a_lambda_inside_an_interpolation_types_its_parameters_ki302() {
+    assert_source_lowers_typed(
+        r#"
+fn apply(f: (Int) -> Int) -> Int {
+    f(1)
+}
+
+fn run() -> String {
+    "one more: #{apply(\n -> n + 1)}"
+}
+"#,
+    );
+}
