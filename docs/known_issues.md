@@ -4943,6 +4943,37 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-302 — Inference doesn't look inside `#{…}`: a type error there compiles, and a class method called there finds no instance — FIXED 2026-12-21
+
+**Severity:** High (natively, a silent wrong answer) · **Area:** type inference of interpolated strings (`infer_expression`, `src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-21 (`feat/typed-core-p1`, VM and native; the code is the same on `main`); **verified fixed** 2026-12-21 (`feat/typed-core-p1`) · **From:** proposal 0213's Phase 1, where the parameter of a lambda inside an interpolation had no type
+
+```flux
+fn inc(n: Int) -> Int { n + 1 }
+
+fn main() with IO {
+    print("v=#{inc("a")}")
+}
+```
+
+This compiled. The VM stopped at the call with `error[E1004]`, expected Int,
+and native printed a number made from the string's address, such as
+`"v=2189218149"`, and exited 0.
+
+A valid program failed too. With a class `Describe` that has an instance for
+Int, `print("v=#{describe(3)}")` stopped on both backends with `No instance
+of Describe.describe for the given type`.
+
+Inference gave an interpolated string the type String without visiting its
+parts. So nothing in them was checked, and a class method called there raised
+no predicate, which left its call without an instance. Undefined names and
+missing effects were still reported, by other passes.
+
+**Fixed** in `infer_expression`, which infers each part. A part may have any
+type. A program with a type error inside `#{…}` no longer compiles. Tests:
+`a_lambda_inside_an_interpolation_types_its_parameters_ki302` and the parity
+fixtures `interpolation_type_error_ki302.flx` and
+`interpolation_resolves_a_class_method_ki302.flx`.
+
 ### KI-295 — A nested function that shadows another records that function's result type in Core — FIXED 2026-12-20
 
 **Severity:** Low (a wrong type in Core; no wrong output found) · **Area:** AST to Core lowering of nested functions (`nested_function_signature`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-20 (`feat/typed-core`); **verified fixed** 2026-12-20 (`feat/typed-core-p1`) · **From:** proposal 0213's Phase 0, where Core lint's rep check (rule 8) found nested functions recording the wrong parameter types
