@@ -2044,6 +2044,52 @@ fn outer() -> String {
         assert_eq!(params[0].rep, crate::core::FluxRep::BoxedRep, "{:?}", params[0]);
     }
 
+    /// Inference types an `if` with no `else` by its branch, but its value is
+    /// `()` when the condition is false (KI-305). The temporary that discards
+    /// such a value must not promise an Int, whatever encloses the `if`.
+    #[test]
+    fn a_discarded_if_without_an_else_does_not_have_its_branch_s_type_ki305() {
+        let src = r#"
+fn returns(n: Int) -> Int {
+    if n < 2 { return n; }
+    n
+}
+
+fn nested(n: Int) -> Int {
+    if n < 2 { if n < 1 { n } } else { 3 };
+    n
+}
+
+fn matched(n: Int) -> Int {
+    match n { 0 -> if n < 1 { n }, _ -> 3 };
+    n
+}
+
+fn whole(n: Int) -> Int {
+    if n < 2 { n } else { 3 };
+    n
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let core = lower_inferred(&prog, &hm, &interner);
+        let mut discarded = |name: &str| {
+            let name = interner.intern(name);
+            let def = core.defs.iter().find(|def| def.name == name).expect("the function");
+            let CoreExpr::Lam { body, .. } = &def.expr else {
+                panic!("not a lambda: {:?}", def.expr);
+            };
+            let CoreExpr::Let { var, .. } = body.as_ref() else {
+                panic!("does not discard a value first: {body:?}");
+            };
+            core.types.get(var.ty.expect("a type")).clone()
+        };
+        for name in ["returns", "nested", "matched"] {
+            let ty = discarded(name);
+            assert!(matches!(ty, crate::core::CoreType::Var(_)), "{name}: {ty:?}");
+        }
+        assert_eq!(discarded("whole"), crate::core::CoreType::Int);
+    }
+
     /// A list pattern's tail took the scrutinee's type whatever that was, so
     /// matching `None` against `[h | t]`, which inference accepts, recorded
     /// `t` as an Option. A tail is a list whatever the scrutinee is.
