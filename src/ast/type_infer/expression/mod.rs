@@ -1,4 +1,5 @@
 use super::*;
+use crate::syntax::expression::StringPart;
 
 mod access;
 mod calls;
@@ -72,7 +73,15 @@ impl<'a> InferCtx<'a> {
             Expression::Integer { .. } => InferType::Con(TypeConstructor::Int),
             Expression::Float { .. } => InferType::Con(TypeConstructor::Float),
             Expression::Boolean { .. } => InferType::Con(TypeConstructor::Bool),
-            Expression::String { .. } | Expression::InterpolatedString { .. } => {
+            Expression::String { .. } => InferType::Con(TypeConstructor::String),
+            // @KI-302: a part may have any type, but it is an expression like
+            // any other: its own type errors, and its calls' predicates.
+            Expression::InterpolatedString { parts, .. } => {
+                for part in parts {
+                    if let StringPart::Interpolation(value) = part {
+                        self.infer_expression(value);
+                    }
+                }
                 InferType::Con(TypeConstructor::String)
             }
             Expression::None { .. } => {
