@@ -476,27 +476,26 @@ impl<'a> InferCtx<'a> {
         ret_ty.apply_type_subst(&self.subst)
     }
 
-    /// Whether `ty` is settled enough to compare in a return-annotation
-    /// mismatch.
+    /// Whether `error`, from a body checked against its return annotation, is
+    /// a mismatch no later inference can undo.
     ///
-    /// Unresolved bodies — forward references inside library modules, for
-    /// instance — are left to downstream boundary checks, because reporting
-    /// them here is a false positive.
+    /// An unresolved body is not one: a forward reference inside a library
+    /// module, for instance, is left to the downstream boundary checks, since
+    /// reporting it here is a false positive.
     ///
-    /// Proposal 0179 Stage 6: an unreduced associated type over this
-    /// signature's own rigid variables also counts. `Element<c>` for a
-    /// quantified `c` cannot reduce any further inside this body, so comparing
-    /// it is not premature — and without this the guard hides a real mismatch:
-    /// a function declared `-> String` whose body has type `Element<c>` would
-    /// compile and then return whatever instance was selected.
-    ///
-    /// Deliberately narrower than "every free variable is rigid", which also
-    /// admits ordinary types whose annotation side is still unresolved and
-    /// reintroduces the false positives this guard exists for.
-    fn is_settled(&self, ty: &InferType) -> bool {
-        ty.is_concrete()
-            || (crate::types::assoc_type::contains_unreduced(ty)
-                && ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var)))
+    /// @KI-304: a type parameter counts as known on both sides, because the
+    /// body can't choose it. Leaving those out accepted
+    /// `fn cast<a>(x: a) -> String { x }`, and native then read an `a` as a
+    /// `String`.
+    fn is_certain_mismatch(&self, error: &UnifyError, body: &InferType, ann: &InferType) -> bool {
+        let settled =
+            |ty: &InferType| ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var));
+        // An associated type over a variable still to be solved may reduce to
+        // the type parameter it was compared with.
+        let may_reduce =
+            |ty: &InferType| !settled(ty) && crate::types::assoc_type::contains_unreduced(ty);
+        let is_rigid_bind = matches!(error.kind, UnifyErrorKind::RigidBind(_));
+        (settled(body) && settled(ann)) || (is_rigid_bind && !may_reduce(body) && !may_reduce(ann))
     }
 
     /// Unify the body type against the declared return annotation, emitting
@@ -522,15 +521,15 @@ impl<'a> InferCtx<'a> {
                 self.subst = std::mem::take(&mut self.subst).compose(&s);
                 body_ty.apply_type_subst(&self.subst)
             }
-            Err(_) => {
+            Err(error) => {
                 let body_resolved = body_ty.apply_type_subst(&self.subst);
                 let ann_resolved = ann_ty.apply_type_subst(&self.subst);
-                if self.is_settled(&body_resolved) && self.is_settled(&ann_resolved) {
+                if self.is_certain_mismatch(&error, &body_resolved, &ann_resolved) {
                     let fn_name_str = fn_name
                         .map(|n| self.interner.resolve(n).to_string())
                         .unwrap_or_else(|| "lambda".to_string());
-                    let ann_str = display_infer_type(&ann_resolved, self.interner);
-                    let body_str = display_infer_type(&body_resolved, self.interner);
+                    let ann_str = self.display_type(&ann_resolved);
+                    let body_str = self.display_type(&body_resolved);
                     let diag = crate::diagnostics::compiler_errors::fun_return_annotation_mismatch(
                         self.file_path.clone(),
                         ret_ann.span(),
