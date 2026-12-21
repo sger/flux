@@ -1,12 +1,16 @@
 // parity: vm, llvm
 // expect: compile_error
 // bug: KI-302. Inference didn't look inside `#{…}`, so a type error there was
-//      found only at run time, and natively not at all: `inc("a")` printed
-//      the string's address.
+//      found only at run time, and natively not at all: such a call used
+//      the string's address as the number.
 
-fn inc(n: Int) -> Int { n + 1 }
+// Recursive, so that `-O` doesn't inline it: the message for an inlined call
+// doesn't name the function.
+fn count_down(n: Int) -> Int {
+    if n == 0 { 0 } else { count_down(n - 1) }
+}
 
 fn main() with IO {
-    print("argument: #{inc("a")}") //~ E300
+    print("argument: #{count_down("a")}") //~ E300
     print("operands: #{1 + "a"}") //~ E300
 }
