@@ -1720,6 +1720,35 @@ fn outer() -> String {
     assert_eq!(signature(&schemes[&ids[1]]), (&[string.clone()][..], &string));
 }
 
+/// A nested function is quantified over its own type variables only. One it
+/// captures belongs to the enclosing function: `get` returns the `a` that
+/// `outer` was called at, so a type of `forall a. (Int) -> a` would be wrong.
+#[test]
+fn a_nested_function_s_recorded_scheme_leaves_a_captured_type_variable_free() {
+    let (result, program, mut interner) = infer(
+        r#"
+fn outer<a>(x: a) -> a {
+    fn get(n: Int) { x }
+    fn same(y) { y }
+    same(get(0))
+}
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let mut scheme = |name: &str| {
+        let ids = function_ids(&program.statements, interner.intern(name));
+        &result.records.binding_schemes[&ids[0]]
+    };
+    let (outer, get, same) = (scheme("outer"), scheme("get"), scheme("same"));
+
+    let (_, captured) = signature(get);
+    assert_eq!(signature(outer).0, std::slice::from_ref(captured));
+    assert!(get.forall.is_empty(), "get is quantified over {:?}", get.forall);
+
+    let (_, own) = signature(same);
+    assert_eq!(own, &InferType::Var(same.forall[0]));
+}
+
 /// A handler arm's parameter and `resume` are recorded under the arm body's
 /// id: the parameter at the operation's signature, and `resume` from the
 /// operation's result to the handled expression's type.
