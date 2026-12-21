@@ -334,8 +334,10 @@ exit. Shows the actual `Dup`, `Drop`, `Reuse`, `AetherCall`, and
 cargo run -- --dump-core examples/aether/borrow_calls.flx
 ```
 
-**`--dump-core=debug`** — same but raw Rust `Debug` format. More verbose,
-shows every struct field.
+**`--dump-core=debug`** — Core before Aether, with each binder's id and type:
+`x#12: Int`, `f#3: (Int) -> <IO | e> a`. A binder a pass made without a type
+is `x#12: ?`. ` @Box` and the like follow a type that doesn't give the
+binder's representation.
 
 ```bash
 cargo run -- --dump-core=debug examples/aether/borrow_calls.flx
