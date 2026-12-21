@@ -261,14 +261,8 @@ fn node_type_adt_symbol(snapshot: &Snapshot, node: &NodeRef<'_>) -> Option<Ident
         NodeRef::Pattern(Pattern::Identifier { name, .. }) => {
             &infer.resolved_binding_schemes.get(name)?.infer_type
         }
-        NodeRef::DeclName { binding_span, .. } => {
-            let key = (
-                binding_span.start.line,
-                binding_span.start.column,
-                binding_span.end.line,
-                binding_span.end.column,
-            );
-            &infer.resolved_binding_schemes_by_span.get(&key)?.infer_type
+        NodeRef::DeclName { binding, .. } => {
+            &infer.records.binding_schemes.get(binding)?.infer_type
         }
         _ => return None,
     };
