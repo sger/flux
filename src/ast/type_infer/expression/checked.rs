@@ -14,6 +14,9 @@ impl<'a> InferCtx<'a> {
     /// authoritative inferred type for it. Overwriting with `expected` would
     /// mask the actual inferred shape from downstream consumers. Those drivers
     /// also drop the predicates this pass raises, so each is raised once.
+    ///
+    /// A nested argument or branch may never be inferred, so an expression
+    /// with no type yet takes the one it is checked at (proposal 0213).
     pub(in crate::ast::type_infer) fn check_expression(
         &mut self,
         expr: &Expression,
@@ -30,7 +33,9 @@ impl<'a> InferCtx<'a> {
             self.unify_reporting(expected, &actual, expr.span())
         });
         self.current_expr = enclosing_expr;
-        resolved.apply_type_subst(&self.subst)
+        let resolved = resolved.apply_type_subst(&self.subst);
+        self.expr_types.entry(expr.expr_id()).or_insert_with(|| resolved.clone());
+        resolved
     }
 
     /// Dispatch to a specialised check rule when one applies, otherwise return
