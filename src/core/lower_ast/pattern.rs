@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::{
     diagnostics::position::Span,
     syntax::expression::{ExprId, Expression, HandleArm, MatchArm, Pattern},
@@ -147,9 +149,40 @@ impl<'a> super::AstLowerer<'a> {
         }
     }
 
+    /// The type to give the parts of `pat` when it matches a value of type
+    /// `ty`.
+    ///
+    /// Inference accepts some patterns no value of `ty` can match, such as
+    /// `[h | t]` on an array. Such a pattern takes the type it would match,
+    /// over new type variables, as nothing else is known of its parts.
+    fn pattern_type<'t>(&mut self, pat: &Pattern, ty: &'t CoreType) -> Cow<'t, CoreType> {
+        let matched = match (pat, ty) {
+            (Pattern::Some { .. }, CoreType::Option(_))
+            | (Pattern::Left { .. } | Pattern::Right { .. }, CoreType::Either(..))
+            | (Pattern::Cons { .. }, CoreType::List(_)) => return Cow::Borrowed(ty),
+            (Pattern::Tuple { elements, .. }, CoreType::Tuple(types))
+                if elements.len() == types.len() =>
+            {
+                return Cow::Borrowed(ty);
+            }
+            (Pattern::Some { .. }, _) => CoreType::Option(Box::new(self.fresh_type_var())),
+            (Pattern::Left { .. } | Pattern::Right { .. }, _) => {
+                CoreType::Either(Box::new(self.fresh_type_var()), Box::new(self.fresh_type_var()))
+            }
+            (Pattern::Cons { .. }, _) => CoreType::List(Box::new(self.fresh_type_var())),
+            (Pattern::Tuple { elements, .. }, _) => {
+                CoreType::Tuple(elements.iter().map(|_| self.fresh_type_var()).collect())
+            }
+            _ => return Cow::Borrowed(ty),
+        };
+        Cow::Owned(matched)
+    }
+
     /// Lower a pattern that matches a value of type `ty`, when it is known.
     /// Each variable takes the type of the part of the value it binds.
     pub(super) fn lower_pattern_typed(&mut self, pat: &Pattern, ty: Option<&CoreType>) -> CorePat {
+        let ty = ty.map(|ty| self.pattern_type(pat, ty));
+        let ty = ty.as_deref();
         match pat {
             Pattern::Wildcard { .. } => CorePat::Wildcard,
             Pattern::Identifier { name, .. } => {
@@ -194,8 +227,6 @@ impl<'a> super::AstLowerer<'a> {
                 }
             }
             Pattern::Cons { head, tail, .. } => {
-                // Inference accepts a list pattern on a value that isn't a
-                // list, such as None, whose type isn't the tail's.
                 let (elem_ty, tail_ty) = match ty {
                     Some(CoreType::List(elem)) => (Some(elem.as_ref()), ty),
                     _ => (None, None),
