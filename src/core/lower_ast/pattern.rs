@@ -136,15 +136,19 @@ impl<'a> super::AstLowerer<'a> {
     // ── Pure pattern lowering (no side effects) ─────────────────────────────
 
     /// The types of constructor `ctor`'s fields in a value of type `ty`, or
-    /// nothing for each of its `arity` fields when they aren't known.
+    /// nothing for each of its `arity` fields when they aren't known. Where
+    /// two declarations disagree on them, each is a new type variable.
     pub(super) fn ctor_field_types_at(
-        &self,
+        &mut self,
         ctor: crate::syntax::Identifier,
         ty: Option<&CoreType>,
         arity: usize,
     ) -> Vec<Option<CoreType>> {
-        match ty.and_then(|ty| self.ctors.get(ctor)?.fields_at(ty)) {
+        match ty.and_then(|ty| self.ctors.fields_at(ctor, ty)) {
             Some(fields) if fields.len() == arity => fields.into_iter().map(Some).collect(),
+            _ if ty.is_some_and(|ty| self.ctors.is_ambiguous(ctor, ty)) => {
+                (0..arity).map(|_| Some(self.fresh_type_var())).collect()
+            }
             _ => vec![None; arity],
         }
     }
