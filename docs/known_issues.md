@@ -68,6 +68,28 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-303 — With `-O`, the message for a wrong argument doesn't name the function when the call is inlined
+
+**Severity:** Low (the error is right and in the right place; its message says less) · **Area:** source-level inlining (`type_informed_fold`, `src/ast/type_informed_fold.rs`), which runs before the inference that reports type errors · **Verified:** 2026-12-21 (`feat/typed-core-p1` on the VM and natively, and on the VM a build from before its first commit) · **From:** proposal 0213's Phase 1, where KI-302's fixture printed two messages in `parity-check --ways vm,vm_opt`
+
+```flux
+fn inc(n: Int) -> Int { n + 1 }
+
+fn main() with IO {
+    print(inc("a"))
+}
+```
+
+Without `-O` the E300 says `I found the wrong type in the 1st argument to
+inc` and shows the declaration of `inc`. With `-O` it says `to this
+function` and shows only the call.
+
+The inliner replaces `inc` at the call with a lambda of its body, and the
+type errors come from inferring the rewritten program, where the call's
+function has no name. A function that isn't inlined, such as a recursive one,
+keeps its name. Likely fix: report the errors of the inference that runs
+before the inliner.
+
 ### KI-301 — `async_replay_opens_no_sockets` fails now and then: the recording can't listen on its port
 
 **Severity:** Low (one test fails now and then, and passes rerun) · **Area:** tests, `assert_tcp_replays_without_sockets` in `tests/replay/replay_cli_tests.rs`; the cause isn't found · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** `cargo xtask verify typed-core-p0b`
