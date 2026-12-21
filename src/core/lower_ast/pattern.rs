@@ -41,12 +41,12 @@ impl<'a> super::AstLowerer<'a> {
             Some(types) if types.params.len() == source_op_param_count => types
                 .params
                 .iter()
-                .map(|ty| CoreType::try_from_infer(&self.under_active_subst(ty)))
+                .map(|ty| Some(CoreType::from_infer(&self.under_active_subst(ty))))
                 .collect(),
             _ => vec![None; source_op_param_count],
         };
-        let resume_ty = arm_types
-            .and_then(|types| CoreType::try_from_infer(&self.under_active_subst(&types.resume)));
+        let resume_ty =
+            arm_types.map(|types| CoreType::from_infer(&self.under_active_subst(&types.resume)));
         let state = has_state.then(|| {
             self.bind_name_of_type(arm.params[source_op_param_count], parameter_ty.clone())
         });

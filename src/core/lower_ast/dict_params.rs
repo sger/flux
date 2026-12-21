@@ -12,7 +12,7 @@
 
 use crate::{
     ast::type_infer::constraint::SchemeConstraint,
-    core::{CoreBinder, CoreExpr, CoreType, FluxRep},
+    core::{CoreBinder, CoreExpr, CoreType},
     source::position::Span,
     syntax::{Identifier, expression::ExprId, interner::Interner},
     types::{class_id::ClassId, translate::DictArg},
@@ -79,8 +79,7 @@ impl AstLowerer<'_> {
     }
 
     /// A binder for each dictionary parameter, of the type of the dictionary
-    /// its constraint asks for. One whose type arguments Core cannot hold is
-    /// untyped, and still boxed.
+    /// its constraint asks for.
     fn fresh_dict_binders(
         &mut self,
         params: &[SchemeConstraint],
@@ -90,17 +89,12 @@ impl AstLowerer<'_> {
             .iter()
             .zip(names)
             .map(|(param, name)| {
-                let args: Option<Vec<_>> = param
+                let args = param
                     .type_args
                     .iter()
-                    .map(|arg| CoreType::try_from_infer(&self.under_active_subst(arg)))
+                    .map(|arg| CoreType::from_infer(&self.under_active_subst(arg)))
                     .collect();
-                match args {
-                    Some(args) => {
-                        self.bind_name_of_type(name, Some(CoreType::Dict(param.class_id, args)))
-                    }
-                    None => CoreBinder { rep: FluxRep::BoxedRep, ..self.bind_name(name) },
-                }
+                self.bind_name_of_type(name, Some(CoreType::Dict(param.class_id, args)))
             })
             .collect()
     }
