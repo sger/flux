@@ -61,8 +61,9 @@ Proposal 0157 removed `CoreType::Dynamic`, but it left Core types optional:
   representation from its shape and patches it afterwards
   (`src/core/passes/anf.rs:87`); the evidence pass builds untyped lambdas and
   reuses a handler's `resume` binder at a different type
-  (`src/core/passes/evidence.rs:111-124`); `canonicalize` merges
-  `App(App(f, a), b)` into `App(f, [a, b])` whatever `f`'s arity.
+  (`src/core/passes/evidence.rs:111-124`); `canonicalize` merged
+  `App(App(f, a), b)` into `App(f, [a, b])` whatever `f`'s arity (KI-183,
+  fixed on 2026-12-21).
 
 Known issues show what this costs. Each of these was, or is, a wrong value
 type, arity or dictionary in Core, which a typed lint would likely have
@@ -71,7 +72,7 @@ reported before either backend ran:
 | KI | Status | What was wrong in Core |
 | --- | --- | --- |
 | KI-097 | open | a top-level `Float` recorded as `List<Int>` |
-| KI-183 | open | a one-parameter function applied to two arguments |
+| KI-183 | fixed | a one-parameter function applied to two arguments |
 | KI-090 | open | a constrained function passed as a value loses its dictionary |
 | KI-216 | fixed | a generic function lowered with an `Int` parameter, also used at `String` |
 | KI-217 | fixed | a module function took another function's scheme |
@@ -274,8 +275,9 @@ A missing type in lowering is an internal compiler error, never a
   tys)` extends it, and substituting into a binder rewrites the binder's type.
 - Rows need no upkeep for correctness: a pass may leave a row larger than
   necessary.
-- `canonicalize` merges nested applications only when the function's type
-  takes all the arguments (KI-183).
+- `canonicalize` never merges nested applications: Flux has no partial
+  application, so `f(a)` in `f(a)(b)` is a whole call (KI-183, fixed before
+  Phase 2).
 - `spec_args` computes each copy's type from its new parameters instead of
   copying the original's.
 - The evidence pass types each evidence lambda from the operation's
@@ -585,8 +587,7 @@ Gate: the value rules are clean after every pass, for the corpus and fuzz.
 - 3.1 `type_of(expr)`, typed substitution, and a required binder type.
 - 3.2 The simplify passes: beta (including `TyApp` of `TyLam`),
   case-of-case, case-of-known-constructor, the inliners, specialisation, dead
-  `let`, constant folding, `primop_promote`; `canonicalize` merges only when
-  the arity allows (KI-183).
+  `let`, constant folding, `primop_promote`.
 - 3.3 `spec_args` computes each copy's type.
 - 3.4 `dict_elaborate` produces typed dictionaries.
 - 3.5 `evidence` and `handle_frame` type their lambdas, and the evidence pass
@@ -638,7 +639,7 @@ compiling), and `cargo xtask verify`.
   percent at the stage points alone. Interned types keep the memory small.
 - Effect polymorphism adds type arguments at every call of a higher-order
   function such as `map`.
-- The lint fails on open bugs first (KI-097, KI-183, KI-090), so the gates
+- The lint fails on open bugs first (KI-097, KI-090), so the gates
   start with a list of exemptions.
 - Every new Core pass must keep value types, which makes passes harder to
   write. Rows need no upkeep.

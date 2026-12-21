@@ -1879,39 +1879,6 @@ The fuzz generator never prints a value that holds a function. `reduce` did:
 it replaced `map(v50, \g -> g("", ""))` with `v50`, and the two ways still
 differed on stdout, so a reduction of S17b's exit plant drifted onto this.
 
-### KI-183 — Natively, `f(a)(b)` gives back the closure `f(a)` returns, without calling it
-
-**Severity:** High (silent wrong output natively; a closure in an `Int`) · **Area:** Core, native calls · **Verified:** 2026-11-10 (ab7801a3) · **From:** 0190 S17b (`cargo xtask fuzz reduce` drifted onto it from the exit plant, 3 of 3 reductions)
-
-```flux
-fn adder(n: Int) -> (Int) -> Int { \(x: Int) -> (x + n) }
-
-fn main() with IO {
-    print(adder(10)(1));
-    let h: Int = adder(30)(1);
-    print(h);
-    let g: (Int) -> Int = adder(20);
-    print(g(1));
-}
-```
-
-The VM prints `11`, `31` and `21`, with and without `--optimize`. Natively
-the first two print `<unknown obj=0xf5>` (the closure, printed as in
-[KI-182](#ki-182)), so `h`, declared `Int`, holds a closure; the third prints
-`21`. `(adder(40))(1)` does the same, and so does a helper with no
-parameters (`zero()(1)`), except under `llvm_opt`, which inlines that one.
-
-Core already holds the chained call as one call with both arguments:
-`--dump-core` shows `adder(10, 1)` for a one-parameter `adder`. The VM applies
-the extra argument to what `adder(10)` returns. Native code makes a direct call
-with the extra argument, which is dropped, as it drops the extra arguments of
-[KI-146](#ki-146); here the program is valid.
-
-The fuzz generator binds a returned closure before calling it, so its
-programs don't show this. `reduce` inlined such a `let` (`let v = f14();
-print(v(0, 86))` became `print(f14()(0, 86))`), and the ways still differed on
-stdout.
-
 ### KI-184 — Natively, an effect operation of two or more parameters gives its handle a closure
 
 **Severity:** High (silent wrong output natively) · **Area:** Native effects, `perform` lowering · **Verified:** 2026-11-10 (1661346e) · **From:** 0190 S17c (a probe of the forms the generator would write)
@@ -2010,7 +1977,8 @@ is that a lambda with unannotated parameters is compiled without a contract,
 although inference knows its type, and the return check then sees no contract.
 Not confirmed in the code.
 
-Calling the result straight away, `curried(1)(2)`, is KI-183 natively.
+Calling the result straight away, `curried(1)(2)`, stops the same way on the
+VM. Natively it printed a closure until KI-183 was fixed.
 
 2026-12-04 (d45ad0b6): the example stops with E1004 only with `--no-cache`.
 A default run prints `3`, even the first one, which writes the cache. Koka's
@@ -5065,6 +5033,50 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-183 — Natively, `f(a)(b)` gives back the closure `f(a)` returns, without calling it — FIXED 2026-12-21
+
+**Severity:** High (silent wrong output natively; a closure in an `Int`) · **Area:** Core, native calls · **Verified:** 2026-11-10 (ab7801a3); **verified fixed** 2026-12-21 (`fix/ki183`) · **From:** 0190 S17b (`cargo xtask fuzz reduce` drifted onto it from the exit plant, 3 of 3 reductions)
+
+```flux
+fn adder(n: Int) -> (Int) -> Int { \(x: Int) -> (x + n) }
+
+fn main() with IO {
+    print(adder(10)(1));
+    let h: Int = adder(30)(1);
+    print(h);
+    let g: (Int) -> Int = adder(20);
+    print(g(1));
+}
+```
+
+The VM prints `11`, `31` and `21`, with and without `--optimize`. Natively
+the first two print `<unknown obj=0xf5>` (the closure, printed as in
+[KI-182](#ki-182)), so `h`, declared `Int`, holds a closure; the third prints
+`21`. `(adder(40))(1)` does the same, and so does a helper with no
+parameters (`zero()(1)`), except under `llvm_opt`, which inlines that one.
+
+Core already holds the chained call as one call with both arguments:
+`--dump-core` shows `adder(10, 1)` for a one-parameter `adder`. The VM applies
+the extra argument to what `adder(10)` returns. Native code makes a direct call
+with the extra argument, which is dropped, as it drops the extra arguments of
+[KI-146](#ki-146); here the program is valid.
+
+The fuzz generator binds a returned closure before calling it, so its
+programs don't show this. `reduce` inlined such a `let` (`let v = f14();
+print(v(0, 86))` became `print(f14()(0, 86))`), and the ways still differed on
+stdout.
+
+The merge also evaluated the second call's argument before the first call ran:
+in `noisy(3)(argument(4))`, native ran `argument` first.
+
+**Fixed** in `src/core/passes/canonicalize.rs`, which merged `f(a)(b)` into
+`f(a, b)` whatever `f`'s arity. Flux has no partial application, so `f(a)` is
+always a whole call and there is nothing to merge: the rule is gone. ANF binds
+the first call's result, as a `let` in the source did. The workaround in
+`benchmarks/flux/mstate.flx` and its fixture went with it. Tests:
+`call_and_case_canonicalize_keeps_a_call_of_a_calls_result_ki183` and the
+parity fixture `closure_returned_and_called_at_once_ki183.flx`.
 
 ### KI-302 — Inference doesn't look inside `#{…}`: a type error there compiles, and a class method called there finds no instance — FIXED 2026-12-21
 
