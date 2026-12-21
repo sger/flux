@@ -303,16 +303,16 @@ impl ToIrCtx {
                         effects.clone(),
                     );
                     fn_ctx.name = Some(def.name);
-                    if let Some(crate::core::CoreType::Function(ref param_tys, _, ref ret_ty)) =
-                        def.result_ty
+                    if let Some((param_tys, ret_ty)) =
+                        def.result_ty.as_ref().and_then(crate::core::CoreType::peel_function)
                     {
                         if param_tys.len() == params.len() {
                             fn_ctx.inferred_param_types =
-                                param_tys.iter().map(|t| Some(t.clone())).collect();
+                                param_tys.iter().cloned().map(Some).collect();
                         }
-                        fn_ctx.inferred_return_type = Some((**ret_ty).clone());
-                    } else if let Some(ref ty) = def.result_ty {
-                        fn_ctx.inferred_return_type = Some(ty.clone());
+                        fn_ctx.inferred_return_type = Some(ret_ty.clone());
+                    } else {
+                        fn_ctx.inferred_return_type = def.result_ty.clone();
                     }
                     if fn_ctx.inferred_param_types.len() != params.len() {
                         fn_ctx.inferred_param_types.clear();
