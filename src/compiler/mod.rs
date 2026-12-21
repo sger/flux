@@ -2088,6 +2088,12 @@ impl Compiler {
             error.set_file(self.file_path.clone());
             return Err(error);
         }
+        crate::core::passes::core_lint_stage(
+            &core,
+            "lowering",
+            crate::core::passes::lint::LintFlags::LOWERED,
+            Some(&self.interner),
+        )?;
 
         if define_dictionaries {
             let mut next_id = crate::core::passes::next_fresh_binder_id(&core);
