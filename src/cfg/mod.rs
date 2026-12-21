@@ -189,6 +189,13 @@ pub fn lower_program_to_core_typed(
         return Err(error);
     }
 
+    // Only a caller with inference's records can have every binder typed.
+    let flags = match records {
+        Some(_) => crate::core::passes::lint::LintFlags::LOWERED,
+        None => crate::core::passes::lint::LintFlags::default(),
+    };
+    crate::core::passes::core_lint_stage(&core, "lowering", flags, interner)?;
+
     // Define the `__dict_*` globals the program refers to (Proposal 0145,
     // Step 5b); lowering has already placed every parameter and argument.
     if let (Some(ce), Some(int)) = (class_env, interner)
