@@ -68,6 +68,36 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-306 — The inliner copies a `let` that builds a string into each of its uses
+
+**Severity:** Medium (the program does the work again at each use; its result is right) · **Area:** Core, `inline_lets` (`src/core/passes/inliner.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` and `feat/typed-core-p1`, `--dump-core`) · **From:** the metrics step of `cargo xtask verify typed-core-p1`
+
+```flux
+fn size(s: String) -> Int { string_length(s) }
+
+fn main() with IO {
+    let i = 4
+    let label = "item-#{i}"
+    print(size(label) + size(label))
+}
+```
+
+`--dump-core` has two `Interpolate`s, so the string is built twice, with and
+without `-O`.
+
+**Cause.** `inline_lets` copies a pure right-hand side of at most
+`INLINE_THRESHOLD` (10) nodes into every use, however many there are. Size
+stands for cost there, but `Interpolate` allocates and takes time that grows
+with its parts. `is_pure` says only that repeating it is safe.
+
+Proposal 0213's Phase 1 exposes one more case. In
+`tests/parity/collection_alloc_recycle.flx`, `"item-#{i}-#{i * 31}"` was kept
+while its `*` was the generic `Mul`, which isn't pure. Interpolated parts have
+types since KI-302's fix, so it is `IMul`, and the string is now built twice.
+
+**Likely fix:** copy a right-hand side with several uses only when it is cheap
+as well as small, so an operation that allocates or loops is never copied.
+
 ### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false
 
 **Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
