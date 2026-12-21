@@ -284,6 +284,8 @@ pub(super) struct AstLowerer<'a> {
     /// Counter for synthesizing fresh binding names.
     pub(super) fresh: u32,
     pub(super) next_binder_id: u32,
+    /// The next type variable [`Self::fresh_type_var`] gives.
+    next_type_var: crate::types::TypeVarId,
     /// The types of the binders made so far, which become the program's
     /// (proposal 0213).
     pub(super) types: super::TypeTable,
@@ -369,6 +371,7 @@ impl<'a> AstLowerer<'a> {
             hm_expr_types,
             fresh: 0,
             next_binder_id: 0,
+            next_type_var: type_env.map_or(0, |env| env.counter),
             types: super::TypeTable::default(),
             interner,
             type_env,
@@ -599,6 +602,14 @@ impl<'a> AstLowerer<'a> {
 
     pub(super) fn bind_name(&mut self, name: crate::syntax::Identifier) -> CoreBinder {
         CoreBinder::new(self.next_binder_id(), name)
+    }
+
+    /// A new type variable, for a part of a value no type is known for.
+    /// Numbered on from inference's last, so it is none of those.
+    pub(super) fn fresh_type_var(&mut self) -> super::CoreType {
+        let var = self.next_type_var;
+        self.next_type_var += 1;
+        super::CoreType::Var(var)
     }
 
     fn next_binder_id(&mut self) -> super::CoreBinderId {
@@ -2026,8 +2037,7 @@ fn outer() -> String {
 
     /// A list pattern's tail took the scrutinee's type whatever that was, so
     /// matching `None` against `[h | t]`, which inference accepts, recorded
-    /// `t` as an Option. A tail is a list or, where the scrutinee isn't one,
-    /// untyped.
+    /// `t` as an Option. A tail is a list whatever the scrutinee is.
     #[test]
     fn a_list_patterns_tail_does_not_take_a_type_that_is_not_a_list() {
         let src = r#"
@@ -2053,7 +2063,7 @@ fn main() -> Int {
             panic!("the tail is not a variable: {:?}", fields[1]);
         };
         let ty = tail.ty.map(|ty| core.types.get(ty));
-        assert!(matches!(ty, None | Some(crate::core::CoreType::List(_))), "{ty:?}");
+        assert!(matches!(ty, Some(crate::core::CoreType::List(_))), "{ty:?}");
     }
 
     /// KI-217: a module function's parameters came from a bare-name lookup
