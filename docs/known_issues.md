@@ -68,6 +68,41 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false
+
+**Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
+
+```flux
+fn f(n: Int) -> Int {
+    let y = if n < 2 { n }
+    y + 1
+}
+
+fn main() with IO {
+    print(f(1))
+    print(f(5))
+}
+```
+
+This compiles. `f(5)` stops with E1009 on the VM (`Cannot add None and Int
+values`), and native prints `1`. With Float in place of Int, native crashes
+with SIGSEGV. `fn f(n: Int) -> Int { if n < 2 { n } }` compiles too, and
+natively `f(5)` is `0`. With `--verify-each` the first program is an E997: a
+literal gives a Uniform word where a Raw(Int) one is wanted.
+
+**Cause.** With no `else`, inference returns the type of the `then` block and
+says nothing about the missing branch, which lowering fills with `()`.
+
+**Worked around in lowering**, for an `if` whose value is discarded, such as
+`if n < 2 { return n; }`: `discard_value` (`src/core/lower_ast/mod.rs`) gives
+that temporary a new type variable instead of the branch's type. The
+workaround goes when inference is right.
+
+**Likely fix:** an `if` with no `else` has type `Unit`. What a branch of
+another type means then has to be decided: an error, as in Rust and OCaml, or
+a value that is discarded. Either way, `print(if c { 5 })` no longer prints 5.
+A branch that returns, as in `if n < 2 { return n; }`, has to stay valid.
+
 ### KI-304 — A function may return a value that isn't of its declared type when a declared type parameter is involved
 
 **Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
