@@ -13,9 +13,9 @@ __tc_MyEq_List<a>_my_eq [instance method, artificial] @?
   param xs: List<?> @?
   param ys: List<?> @?
   pattern h1: ? @24:13
-  pattern t1: ? @24:13
+  pattern t1: List<?> @24:13
   pattern h2: ? @25:17
-  pattern t2: ? @25:17
+  pattern t2: List<?> @25:17
 my_eq [fn, artificial] @?
   param __x0: ? @? (artificial)
   param __x1: ? @? (artificial)
@@ -27,25 +27,25 @@ main [fn] @37:1
   let __tmp_2000001: Unit @38:5 (artificial)
   let __tmp_2000000: Unit @39:5 (artificial)
   handler __arg0: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
+  handler __resume_default: (()) -> Unit @37:1 (artificial)
   let __tmp_2000002: Unit @37:1 (artificial)
   handler __arg0: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
+  handler __resume_default: (()) -> Unit @37:1 (artificial)
   let __tmp_2000003: Unit @37:1 (artificial)
-  handler __arg0: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __arg0: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __arg0: ? @37:1 (artificial)
-  handler __arg1: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
+  handler __arg0: String @37:1 (artificial)
+  handler __resume_default: (String) -> Unit @37:1 (artificial)
+  handler __arg0: String @37:1 (artificial)
+  handler __resume_default: (Array<String>) -> Unit @37:1 (artificial)
+  handler __arg0: String @37:1 (artificial)
+  handler __arg1: String @37:1 (artificial)
+  handler __resume_default: (()) -> Unit @37:1 (artificial)
   let __tmp_2000004: Unit @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __arg0: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
-  handler __arg0: ? @37:1 (artificial)
-  handler __arg1: ? @37:1 (artificial)
-  handler __resume_default: ? @37:1 (artificial)
+  handler __resume_default: (String) -> Unit @37:1 (artificial)
+  handler __arg0: String @37:1 (artificial)
+  handler __resume_default: (String) -> Unit @37:1 (artificial)
+  handler __resume_default: (Array<String>) -> Unit @37:1 (artificial)
+  handler __resume_default: (String) -> Unit @37:1 (artificial)
+  handler __resume_default: (String) -> Unit @37:1 (artificial)
+  handler __arg0: String @37:1 (artificial)
+  handler __arg1: Array<String> @37:1 (artificial)
+  handler __resume_default: (String) -> Unit @37:1 (artificial)

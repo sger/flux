@@ -8,13 +8,12 @@
 //! - LetRecGroup has at least one binding
 //! - A binder whose type Core records has the rep `rep_of` gives that type
 //!   (proposal 0213, rule 8), while `LintFlags::check_reps` is on. The type
-//!   is the binder's own, or else the one its binding form or its
-//!   definition's `binder_types` records
+//!   is the binder's own, or else the one its binding form records
 //!
 //! Modeled after GHC's Core Lint (`GHC.Core.Lint`) and Flux's Aether
 //! verifier (`src/aether/verify.rs`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::core::{
     CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CorePat, CoreProgram, CoreType,
@@ -83,7 +82,7 @@ pub fn lint_core_program(
     let top_level: HashSet<CoreBinderId> = program.defs.iter().map(|d| d.binder.id).collect();
     let mut errors = Vec::new();
     for def in &program.defs {
-        let mut linter = Linter::new(top_level.clone(), &def.binder_types, &program.types, flags);
+        let mut linter = Linter::new(top_level.clone(), &program.types, flags);
         linter.expr(&def.expr);
         errors.extend(
             linter.errors.into_iter().map(|e| CoreLintError { def_name: Some(def.name), ..e }),
@@ -95,30 +94,26 @@ pub fn lint_core_program(
 /// Verify one definition's body as `lint_core_program` does: every top-level
 /// binder in `top_level` is in scope. The body is passed on its own because
 /// `--verify-each` checks it between passes, while it is out of its
-/// definition (0190 §14), so the definition's recorded binder types come with
-/// it, with its program's types.
+/// definition (0190 §14), so its program's types come with it.
 pub fn lint_core_expr(
     expr: &CoreExpr,
     top_level: &HashSet<CoreBinderId>,
-    binder_types: &HashMap<CoreBinderId, CoreType>,
     types: &TypeTable,
     flags: LintFlags,
 ) -> Result<(), Vec<CoreLintError>> {
-    let mut linter = Linter::new(top_level.clone(), binder_types, types, flags);
+    let mut linter = Linter::new(top_level.clone(), types, flags);
     linter.expr(expr);
     linter.finish()
 }
 
 /// The binders in `def`'s body with no type Core records: the binder has
-/// none, and neither its binding form nor the definition's `binder_types`
-/// gives one, so rule 8 has nothing to check them against. `--metrics`
+/// none, and its binding form gives none, so rule 8 has nothing to check them against. `--metrics`
 /// reports the sum as `core_untyped_binders` (proposal 0213, task 0.4), and
 /// Phases 1–3 bring it to zero.
 pub fn untyped_binders(def: &CoreDef, types: &TypeTable) -> usize {
     // Only the count is wanted: the walk starts with nothing in scope, and
     // what it reports is dropped.
-    let mut linter =
-        Linter::new(HashSet::new(), &def.binder_types, types, LintFlags { check_reps: false });
+    let mut linter = Linter::new(HashSet::new(), types, LintFlags { check_reps: false });
     linter.expr(&def.expr);
     linter.untyped
 }
@@ -128,7 +123,6 @@ pub fn untyped_binders(def: &CoreDef, types: &TypeTable) -> usize {
 /// far.
 struct Linter<'a> {
     in_scope: HashSet<CoreBinderId>,
-    binder_types: &'a HashMap<CoreBinderId, CoreType>,
     types: &'a TypeTable,
     flags: LintFlags,
     errors: Vec<CoreLintError>,
@@ -137,13 +131,8 @@ struct Linter<'a> {
 }
 
 impl<'a> Linter<'a> {
-    fn new(
-        in_scope: HashSet<CoreBinderId>,
-        binder_types: &'a HashMap<CoreBinderId, CoreType>,
-        types: &'a TypeTable,
-        flags: LintFlags,
-    ) -> Self {
-        Self { in_scope, binder_types, types, flags, errors: Vec::new(), untyped: 0 }
+    fn new(in_scope: HashSet<CoreBinderId>, types: &'a TypeTable, flags: LintFlags) -> Self {
+        Self { in_scope, types, flags, errors: Vec::new(), untyped: 0 }
     }
 
     fn finish(self) -> Result<(), Vec<CoreLintError>> {
@@ -162,16 +151,12 @@ impl<'a> Linter<'a> {
     }
 
     /// Brings `binder` into scope. Its type is its own, if it has one, or
-    /// else `ty`, the type its binding form records, or else the one the
-    /// definition's `binder_types` records. A binder with none is untyped
-    /// until proposal 0213's task 1.5 types it, and rule 8 has nothing to
-    /// check it against.
+    /// else `ty`, the type its binding form records. Rule 8 has nothing to
+    /// check a binder with neither against.
     fn bind(&mut self, binder: &CoreBinder, ty: Option<&CoreType>) {
         self.in_scope.insert(binder.id);
         let types = self.types;
-        let Some(ty) =
-            binder.ty.map(|id| types.get(id)).or(ty).or_else(|| self.binder_types.get(&binder.id))
-        else {
+        let Some(ty) = binder.ty.map(|id| types.get(id)).or(ty) else {
             self.untyped += 1;
             return;
         };
@@ -395,7 +380,6 @@ mod tests {
 
     fn make_def(id: u32, expr: CoreExpr) -> CoreDef {
         CoreDef {
-            binder_types: Default::default(),
             name: Symbol::new(id),
             binder: binder(id),
             expr,
@@ -562,19 +546,20 @@ mod tests {
         }
     }
 
-    /// `let x = 1 in x`, with `x` recorded as an `Int` in the definition.
-    fn typed_let_def(var: CoreBinder) -> CoreDef {
-        let mut def = make_def(
+    /// A program of `let x = 1 in x`, where `x` is an `Int` with rep `rep`.
+    fn typed_let_program(rep: FluxRep) -> CoreProgram {
+        let mut program = make_program(Vec::new());
+        let ty = Some(program.types.intern(CoreType::Int));
+        program.defs.push(make_def(
             0,
             CoreExpr::Let {
-                var,
+                var: CoreBinder { rep, ty, ..binder(1) },
                 rhs: Box::new(CoreExpr::Lit(CoreLit::Int(1), s())),
                 body: Box::new(CoreExpr::Var { var: var_ref(1), span: s() }),
                 span: s(),
             },
-        );
-        def.binder_types.insert(CoreBinderId(1), CoreType::Int);
-        def
+        ));
+        program
     }
 
     fn rep_mismatches(result: Result<(), Vec<CoreLintError>>) -> usize {
@@ -597,20 +582,17 @@ mod tests {
     }
 
     #[test]
-    fn a_let_binder_the_definition_types_must_match_its_rep() {
-        let program = make_program(vec![typed_let_def(binder(1))]);
+    fn a_typed_let_binder_must_match_its_rep() {
+        let matching = typed_let_program(FluxRep::IntRep);
+        assert!(lint_core_program(&matching, LintFlags::default()).is_ok());
+
+        let program = typed_let_program(FluxRep::TaggedRep);
         assert_eq!(rep_mismatches(lint_core_program(&program, LintFlags::default())), 1);
 
         // `--verify-each` lints a body between passes, out of its definition.
         let def = &program.defs[0];
         let top_level = HashSet::from([def.binder.id]);
-        let per_pass = lint_core_expr(
-            &def.expr,
-            &top_level,
-            &def.binder_types,
-            &program.types,
-            LintFlags::default(),
-        );
+        let per_pass = lint_core_expr(&def.expr, &top_level, &program.types, LintFlags::default());
         assert_eq!(rep_mismatches(per_pass), 1);
     }
 
@@ -643,32 +625,36 @@ mod tests {
     }
 
     /// `\(x: Int) -> let y = 1 in y`: the lambda types `x`, nothing types `y`
-    /// until the definition records it.
+    /// until it has a type of its own.
     #[test]
     fn untyped_binders_counts_the_binders_rule_8_has_no_type_for() {
-        let body = CoreExpr::Let {
-            var: binder(2),
-            rhs: Box::new(CoreExpr::Lit(CoreLit::Int(1), s())),
-            body: Box::new(CoreExpr::Var { var: var_ref(2), span: s() }),
-            span: s(),
+        let def = |y: CoreBinder| {
+            let body = CoreExpr::Let {
+                var: y,
+                rhs: Box::new(CoreExpr::Lit(CoreLit::Int(1), s())),
+                body: Box::new(CoreExpr::Var { var: var_ref(2), span: s() }),
+                span: s(),
+            };
+            let lam = CoreExpr::Lam {
+                params: vec![binder(1)],
+                param_types: vec![Some(CoreType::Int)],
+                result_ty: None,
+                body: Box::new(body),
+                span: s(),
+            };
+            make_def(0, lam)
         };
-        let lam = CoreExpr::Lam {
-            params: vec![binder(1)],
-            param_types: vec![Some(CoreType::Int)],
-            result_ty: None,
-            body: Box::new(body),
-            span: s(),
-        };
-        let mut def = make_def(0, lam);
-        let types = TypeTable::default();
-        assert_eq!(untyped_binders(&def, &types), 1);
-        def.binder_types.insert(CoreBinderId(2), CoreType::Int);
-        assert_eq!(untyped_binders(&def, &types), 0);
+        let mut types = TypeTable::default();
+        assert_eq!(untyped_binders(&def(binder(2)), &types), 1);
+        let int = types.intern(CoreType::Int);
+        let typed = CoreBinder::typed(CoreBinderId(2), Symbol::new(2), int, &types);
+        assert_eq!(untyped_binders(&def(typed), &types), 0);
     }
 
     #[test]
     fn reps_are_not_checked_after_explicit_boxing() {
-        let program = make_program(vec![make_def(0, int_lam(binder(1))), typed_let_def(binder(1))]);
+        let mut program = typed_let_program(FluxRep::TaggedRep);
+        program.defs.push(make_def(2, int_lam(binder(1))));
         assert!(lint_core_program(&program, LintFlags::AFTER_BOXING).is_ok());
     }
 

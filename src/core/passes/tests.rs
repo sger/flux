@@ -397,7 +397,6 @@ fn run_core_passes_reports_aether_contract_stage() {
     let x_binder = binder(0, x);
     let mut program = CoreProgram::new(
         vec![CoreDef {
-            binder_types: Default::default(),
             name: x,
             binder: x_binder,
             expr: var_ref(x_binder),
@@ -432,7 +431,6 @@ fn primop_promote_keeps_bare_delete_bound_to_flow_list_delete() {
     let main_binder = binder(3, main);
 
     let delete_def = CoreDef {
-        binder_types: Default::default(),
         name: delete,
         binder: delete_binder,
         expr: CoreExpr::Lam {
@@ -452,7 +450,6 @@ fn primop_promote_keeps_bare_delete_bound_to_flow_list_delete() {
     };
 
     let main_def = CoreDef {
-        binder_types: Default::default(),
         name: main,
         binder: main_binder,
         expr: CoreExpr::App {
@@ -522,7 +519,6 @@ fn primop_promote_promotes_explicit_map_delete_name() {
     let main_binder = binder(0, main);
 
     let main_def = CoreDef {
-        binder_types: Default::default(),
         name: main,
         binder: main_binder,
         expr: CoreExpr::App {
@@ -1240,7 +1236,6 @@ fn core_lint_is_fatal_with_e998() {
     let x_binder = binder(0, x);
     let mut program = CoreProgram::new(
         vec![CoreDef {
-            binder_types: Default::default(),
             name: f,
             binder: binder(1, f),
             expr: CoreExpr::Lam {
@@ -1707,7 +1702,6 @@ fn verify_each_names_the_core_pass_after_which_lint_fails() {
     let ghost = interner.intern("ghost");
     let f_binder = binder(1, f);
     let def = CoreDef {
-        binder_types: Default::default(),
         name: f,
         binder: f_binder,
         expr: CoreExpr::Lit(CoreLit::Unit, s()),
