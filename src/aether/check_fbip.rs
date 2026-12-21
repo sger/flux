@@ -325,7 +325,6 @@ mod tests {
     ) -> CoreDef {
         let binder = self::binder(interner, raw, name);
         CoreDef {
-            binder_types: Default::default(),
             name: binder.name,
             binder,
             expr,
@@ -343,16 +342,16 @@ mod tests {
     fn semantic_checker_warns_for_fip_fresh_allocations() {
         let mut interner = Interner::new();
         let x = binder(&mut interner, 2, "x");
-        let program = CoreProgram {
-            defs: vec![mk_def(
+        let program = CoreProgram::new(
+            vec![mk_def(
                 &mut interner,
                 1,
                 "allocates",
                 CoreExpr::Con { tag: CoreTag::Some, fields: vec![var(x)], span: Span::default() },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let result = check_fbip(&program, &interner);
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].message().unwrap().contains("fresh heap allocation"));
@@ -363,16 +362,16 @@ mod tests {
         let mut interner = Interner::new();
         let f = binder(&mut interner, 2, "f");
         let x = binder(&mut interner, 3, "x");
-        let program = CoreProgram {
-            defs: vec![mk_def(
+        let program = CoreProgram::new(
+            vec![mk_def(
                 &mut interner,
                 1,
                 "bounded",
                 CoreExpr::App { func: Box::new(var(f)), args: vec![var(x)], span: Span::default() },
                 Some(FipAnnotation::Fbip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let result = check_fbip(&program, &interner);
         assert!(result.error.is_some());
         assert!(result.error.unwrap().message().unwrap().contains("indirect or opaque"));
@@ -390,11 +389,10 @@ mod tests {
             CoreExpr::App { func: Box::new(var(x)), args: vec![var(x)], span: Span::default() },
             Some(FipAnnotation::Fip),
         );
-        let program = CoreProgram {
-            defs: vec![
+        let program = CoreProgram::new(
+            vec![
                 callee.clone(),
                 CoreDef {
-                    binder_types: Default::default(),
                     name: caller.name,
                     binder: caller,
                     expr: CoreExpr::App {
@@ -414,8 +412,8 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let result = check_fbip(&program, &interner);
         let error = result.error.expect("expected hard error");
         let message = error.message().unwrap();
@@ -428,8 +426,8 @@ mod tests {
         let mut interner = Interner::new();
         let x = binder(&mut interner, 2, "x");
         let print = interner.intern("print");
-        let program = CoreProgram {
-            defs: vec![mk_def(
+        let program = CoreProgram::new(
+            vec![mk_def(
                 &mut interner,
                 1,
                 "log_only",
@@ -443,8 +441,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let result = check_fbip(&program, &interner);
         assert!(
             result.error.is_none(),
@@ -457,8 +455,8 @@ mod tests {
         let mut interner = Interner::new();
         let foreign = interner.intern("foreign_fn");
         let x = binder(&mut interner, 2, "x");
-        let program = CoreProgram {
-            defs: vec![mk_def(
+        let program = CoreProgram::new(
+            vec![mk_def(
                 &mut interner,
                 1,
                 "caller",
@@ -472,8 +470,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let result = check_fbip(&program, &interner);
         assert_eq!(result.warnings.len(), 1);
         let message = result.warnings[0].message().unwrap();

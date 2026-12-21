@@ -6,11 +6,14 @@
 /// surface syntax.
 use std::{collections::HashMap, fmt::Write as FmtWrite};
 
-use crate::syntax::{Identifier, interner::Interner};
+use crate::{
+    syntax::{Identifier, interner::Interner},
+    types::TypeVarId,
+};
 
 use super::{
     CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp,
-    CoreProgram, CoreTag, CoreVarRef,
+    CoreProgram, CoreTag, CoreType, CoreVarRef, FluxRep, TypeTable, rep_of,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +31,13 @@ pub fn display_program_readable(program: &CoreProgram, interner: &Interner) -> S
     Formatter::new(interner, CoreDisplayMode::Readable).display_program(program)
 }
 
+/// Pretty-print a program with each binder's id and type, as `x#12: Int`.
+///
+/// A binder without a type is `x#12: ?`. Its representation follows only
+/// where the type doesn't give it: `x#12: ? @Int`.
 pub fn display_program_debug(program: &CoreProgram, interner: &Interner) -> String {
-    Formatter::new(interner, CoreDisplayMode::Debug).display_program(program)
+    Formatter { types: Some(&program.types), ..Formatter::new(interner, CoreDisplayMode::Debug) }
+        .display_program(program)
 }
 
 /// Pretty-print a single `CoreExpr` to a `String` (for tests / one-off use).
@@ -41,20 +49,34 @@ pub fn display_expr_readable(expr: &CoreExpr, interner: &Interner) -> String {
     Formatter::new(interner, CoreDisplayMode::Readable).display_expr(expr)
 }
 
-pub fn display_expr_debug(expr: &CoreExpr, interner: &Interner) -> String {
-    Formatter::new(interner, CoreDisplayMode::Debug).display_expr(expr)
+/// Pretty-print a `CoreExpr` whose binders' types are in `types`, as
+/// [`display_program_debug`] prints a program.
+pub fn display_expr_debug(expr: &CoreExpr, types: &TypeTable, interner: &Interner) -> String {
+    Formatter { types: Some(types), ..Formatter::new(interner, CoreDisplayMode::Debug) }
+        .display_expr(expr)
 }
 
 struct Formatter<'a> {
     interner: &'a Interner,
     mode: CoreDisplayMode,
+    /// The program's types, which debug mode prints.
+    types: Option<&'a TypeTable>,
     temp_names: HashMap<CoreBinderId, usize>,
     next_temp: usize,
+    /// The type variables named so far in the definition being printed.
+    type_vars: TypeVarNames,
 }
 
 impl<'a> Formatter<'a> {
     fn new(interner: &'a Interner, mode: CoreDisplayMode) -> Self {
-        Self { interner, mode, temp_names: HashMap::new(), next_temp: 0 }
+        Self {
+            interner,
+            mode,
+            types: None,
+            temp_names: HashMap::new(),
+            next_temp: 0,
+            type_vars: TypeVarNames::default(),
+        }
     }
 
     fn display_program(mut self, program: &CoreProgram) -> String {
@@ -77,8 +99,9 @@ impl<'a> Formatter<'a> {
             let name = self.resolve_name(def.name);
             let keyword = if def.is_recursive { "letrec" } else { "def" };
             if matches!(self.mode, CoreDisplayMode::Debug) {
+                self.type_vars = TypeVarNames::default();
                 if let Some(ty) = &def.result_ty {
-                    let ty_str = format_core_type(ty, self.interner);
+                    let ty_str = self.format_bound_type(ty);
                     writeln!(out, "{keyword} {name} : {ty_str} =").unwrap();
                 } else {
                     writeln!(out, "{keyword} {name} =").unwrap();
@@ -351,13 +374,34 @@ impl<'a> Formatter<'a> {
                 }
             }
             CoreDisplayMode::Debug => {
-                let rep = format_rep(binder.rep);
-                match name {
-                    Some(name) => format!("{name}#{}{rep}", binder.id.0),
-                    None => format!("%t{}{rep}", self.temp_name(binder.id)),
-                }
+                let name = match name {
+                    Some(name) => format!("{name}#{}", binder.id.0),
+                    None => format!("%t{}", self.temp_name(binder.id)),
+                };
+                format!("{name}: {}", self.binder_type(binder))
             }
         }
+    }
+
+    /// The type of something bound here. The variables the type quantifies are
+    /// in scope in the bound function, so there they keep the names given here.
+    fn format_bound_type(&mut self, ty: &CoreType) -> String {
+        if let CoreType::Forall(vars, body) = ty {
+            self.type_vars.name_bound(vars.iter().map(|(var, _)| *var), body);
+        }
+        format_core_type(ty, self.interner, &mut self.type_vars)
+    }
+
+    /// A binder's type, and its representation where the type doesn't give
+    /// it. Nothing is known of a binder with no type, as of a type variable's
+    /// value, so that one's expected representation is `Tagged` too.
+    fn binder_type(&mut self, binder: &CoreBinder) -> String {
+        let ty = binder.ty.zip(self.types).map(|(id, types)| types.get(id));
+        let (ty, rep) = match ty {
+            Some(ty) => (self.format_bound_type(ty), rep_of(ty)),
+            None => ("?".to_string(), FluxRep::TaggedRep),
+        };
+        if binder.rep == rep { ty } else { format!("{ty} @{}", rep_name(binder.rep)) }
     }
 
     fn resolve_var(&mut self, var: &CoreVarRef) -> String {
@@ -666,15 +710,58 @@ fn push_indent(out: &mut String, n: usize) {
     }
 }
 
-fn format_rep(rep: super::FluxRep) -> &'static str {
-    use super::FluxRep;
+fn rep_name(rep: FluxRep) -> &'static str {
     match rep {
-        FluxRep::IntRep => ":Int",
-        FluxRep::FloatRep => ":Float",
-        FluxRep::BoolRep => ":Bool",
-        FluxRep::BoxedRep => ":Box",
-        FluxRep::TaggedRep => "", // default — don't clutter output
-        FluxRep::UnitRep => ":Unit",
+        FluxRep::IntRep => "Int",
+        FluxRep::FloatRep => "Float",
+        FluxRep::BoolRep => "Bool",
+        FluxRep::BoxedRep => "Box",
+        FluxRep::TaggedRep => "Tagged",
+        FluxRep::UnitRep => "Unit",
+    }
+}
+
+/// The names type variables are printed under, `a`, `b` and so on, in the
+/// order they are first printed.
+#[derive(Default)]
+struct TypeVarNames {
+    names: HashMap<TypeVarId, String>,
+    next: usize,
+}
+
+impl TypeVarNames {
+    fn name(&mut self, var: TypeVarId) -> &str {
+        self.names.entry(var).or_insert_with(|| {
+            let name = alpha_name(self.next);
+            self.next += 1;
+            name
+        })
+    }
+
+    /// Names each of `vars`, which a `Forall` over `body` binds, in the order
+    /// `body` mentions them. Returns them in that order, each with whether it
+    /// was named here.
+    fn name_bound(
+        &mut self,
+        vars: impl IntoIterator<Item = TypeVarId>,
+        body: &CoreType,
+    ) -> Vec<(TypeVarId, bool)> {
+        let vars: Vec<_> = vars.into_iter().collect();
+        let mut ordered = Vec::new();
+        collect_core_bound_var_order(body, &vars, &mut ordered);
+        for var in vars {
+            if !ordered.contains(&var) {
+                ordered.push(var);
+            }
+        }
+        ordered
+            .into_iter()
+            .map(|var| {
+                let new = !self.names.contains_key(&var);
+                self.name(var);
+                (var, new)
+            })
+            .collect()
     }
 }
 
@@ -709,18 +796,22 @@ fn collect_core_bound_var_order(
                 collect_core_bound_var_order(elem, bound, order);
             }
         }
-        CoreType::Function(params, ret) => {
+        CoreType::Function(params, row, ret) => {
             for param in params {
                 collect_core_bound_var_order(param, bound, order);
             }
             collect_core_bound_var_order(ret, bound, order);
+            if let Some(tail) = row.tail() {
+                collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
+            }
         }
-        CoreType::Adt(_, args) => {
+        CoreType::Adt(_, args) | CoreType::Dict(_, args) | CoreType::Assoc(_, _, args) => {
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
             }
         }
-        CoreType::Abstract(super::CoreAbstractType::Named(_, args)) => {
+        CoreType::App(head, args) => {
+            collect_core_bound_var_order(head, bound, order);
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
             }
@@ -731,144 +822,246 @@ fn collect_core_bound_var_order(
         | CoreType::String
         | CoreType::Unit
         | CoreType::Never
-        | CoreType::Abstract(_) => {}
+        | CoreType::Con(_) => {}
     }
 }
 
-fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
-    use super::{CoreAbstractType, CoreType};
-    use std::collections::HashMap;
-    fn go(
-        ty: &CoreType,
-        interner: &Interner,
-        names: &mut HashMap<crate::types::TypeVarId, String>,
-        next: &mut usize,
-    ) -> String {
-        match ty {
-            CoreType::Int => "Int".to_string(),
-            CoreType::Float => "Float".to_string(),
-            CoreType::Bool => "Bool".to_string(),
-            CoreType::String => "String".to_string(),
-            CoreType::Unit => "Unit".to_string(),
-            CoreType::Never => "Never".to_string(),
-            CoreType::Var(var) => names
-                .entry(*var)
-                .or_insert_with(|| {
-                    let name = alpha_name(*next);
-                    *next += 1;
-                    name
-                })
-                .clone(),
-            CoreType::Forall(vars, body) => {
-                let mut ordered = Vec::new();
-                collect_core_bound_var_order(body, vars, &mut ordered);
-                for var in vars {
-                    if !ordered.contains(var) {
-                        ordered.push(*var);
-                    }
-                }
-                let mut inserted = Vec::new();
-                for var in &ordered {
-                    if !names.contains_key(var) {
-                        let name = alpha_name(*next);
-                        *next += 1;
-                        names.insert(*var, name);
-                        inserted.push(*var);
-                    }
-                }
-                let vars =
-                    ordered.iter().map(|var| names.get(var).cloned().unwrap()).collect::<Vec<_>>();
-                let rendered =
-                    format!("forall {}. {}", vars.join(", "), go(body, interner, names, next));
-                for var in inserted {
-                    names.remove(&var);
-                }
-                rendered
-            }
-            CoreType::Abstract(CoreAbstractType::ConstructorHead(tc)) => format!("{tc:?}"),
-            CoreType::Abstract(CoreAbstractType::HigherKindedApp) => "Abstract<HKT>".to_string(),
-            CoreType::Abstract(CoreAbstractType::UnsupportedApp(tc)) => {
-                format!("Abstract<{tc:?}>")
-            }
-            CoreType::Abstract(CoreAbstractType::Named(name, args)) => {
-                let name = interner
-                    .try_resolve(*name)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Abstract#{}", name.as_u32()));
-                if args.is_empty() {
-                    name
-                } else {
-                    let rendered =
-                        args.iter().map(|arg| go(arg, interner, names, next)).collect::<Vec<_>>();
-                    format!("{name}<{}>", rendered.join(", "))
+fn format_core_type(ty: &CoreType, interner: &Interner, vars: &mut TypeVarNames) -> String {
+    match ty {
+        CoreType::Int => "Int".to_string(),
+        CoreType::Float => "Float".to_string(),
+        CoreType::Bool => "Bool".to_string(),
+        CoreType::String => "String".to_string(),
+        CoreType::Unit => "Unit".to_string(),
+        CoreType::Never => "Never".to_string(),
+        CoreType::Var(var) => vars.name(*var).to_string(),
+        CoreType::Forall(bound, body) => {
+            let bound = vars.name_bound(bound.iter().map(|(var, _)| *var), body);
+            let names: Vec<_> = bound.iter().map(|(var, _)| vars.name(*var).to_string()).collect();
+            let rendered =
+                format!("forall {}. {}", names.join(", "), format_core_type(body, interner, vars));
+            // A variable bound here is out of scope after it.
+            for (var, new) in bound {
+                if new {
+                    vars.names.remove(&var);
                 }
             }
-            CoreType::List(elem) => format!("List<{}>", go(elem, interner, names, next)),
-            CoreType::Array(elem) => format!("Array<{}>", go(elem, interner, names, next)),
-            CoreType::Option(elem) => format!("Option<{}>", go(elem, interner, names, next)),
-            CoreType::Either(l, r) => format!(
-                "Either<{}, {}>",
-                go(l, interner, names, next),
-                go(r, interner, names, next)
-            ),
-            CoreType::Map(k, v) => {
-                format!("Map<{}, {}>", go(k, interner, names, next), go(v, interner, names, next))
-            }
-            CoreType::Tuple(elems) => {
-                let parts: Vec<_> = elems.iter().map(|e| go(e, interner, names, next)).collect();
-                format!("({})", parts.join(", "))
-            }
-            CoreType::Function(params, ret) => {
-                let parts: Vec<_> = params.iter().map(|p| go(p, interner, names, next)).collect();
-                format!("({}) -> {}", parts.join(", "), go(ret, interner, names, next))
-            }
-            CoreType::Adt(name, args) => {
-                let name = interner
-                    .try_resolve(*name)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Adt#{}", name.as_u32()));
-                if args.is_empty() {
-                    name
-                } else {
-                    let rendered =
-                        args.iter().map(|arg| go(arg, interner, names, next)).collect::<Vec<_>>();
-                    format!("{name}<{}>", rendered.join(", "))
-                }
+            rendered
+        }
+        CoreType::Con(tc) => format!("{tc:?}"),
+        CoreType::App(head, args) => {
+            let head = format_core_type(head, interner, vars);
+            format!("{head}<{}>", format_core_types(args, interner, vars))
+        }
+        CoreType::List(elem) => format!("List<{}>", format_core_type(elem, interner, vars)),
+        CoreType::Array(elem) => format!("Array<{}>", format_core_type(elem, interner, vars)),
+        CoreType::Option(elem) => format!("Option<{}>", format_core_type(elem, interner, vars)),
+        CoreType::Either(left, right) => {
+            let left = format_core_type(left, interner, vars);
+            format!("Either<{left}, {}>", format_core_type(right, interner, vars))
+        }
+        CoreType::Map(key, value) => {
+            let key = format_core_type(key, interner, vars);
+            format!("Map<{key}, {}>", format_core_type(value, interner, vars))
+        }
+        CoreType::Tuple(elems) => format!("({})", format_core_types(elems, interner, vars)),
+        CoreType::Function(params, row, ret) => {
+            let params = format_core_types(params, interner, vars);
+            let row = format_row(row, interner, vars);
+            format!("({params}) -> {row}{}", format_core_type(ret, interner, vars))
+        }
+        CoreType::Adt(name, args) => {
+            let name = resolve_or(interner, *name, "Adt");
+            if args.is_empty() {
+                name
+            } else {
+                format!("{name}<{}>", format_core_types(args, interner, vars))
             }
         }
+        CoreType::Dict(class, args) => {
+            let name = resolve_or(interner, class.name, "Class");
+            format!("Dict<{name}<{}>>", format_core_types(args, interner, vars))
+        }
+        CoreType::Assoc(_, name, args) => {
+            let name = resolve_or(interner, *name, "Assoc");
+            format!("{name}<{}>", format_core_types(args, interner, vars))
+        }
     }
+}
 
-    let mut names = HashMap::new();
-    let mut next = 0;
-    go(ty, interner, &mut names, &mut next)
+fn format_core_types(tys: &[CoreType], interner: &Interner, vars: &mut TypeVarNames) -> String {
+    tys.iter().map(|ty| format_core_type(ty, interner, vars)).collect::<Vec<_>>().join(", ")
+}
+
+/// A row before a function's result, `<IO, State | e> `, and nothing for the
+/// closed empty row.
+fn format_row(row: &super::CoreEffectRow, interner: &Interner, vars: &mut TypeVarNames) -> String {
+    let labels: Vec<_> =
+        row.labels().iter().map(|label| resolve_or(interner, *label, "Effect")).collect();
+    let labels = labels.join(", ");
+    match (labels.is_empty(), row.tail().map(|tail| vars.name(tail))) {
+        (true, None) => String::new(),
+        (true, Some(tail)) => format!("<{tail}> "),
+        (false, None) => format!("<{labels}> "),
+        (false, Some(tail)) => format!("<{labels} | {tail}> "),
+    }
+}
+
+/// `name`'s text, or `kind#n` for a symbol with none.
+fn resolve_or(interner: &Interner, name: Identifier, kind: &str) -> String {
+    interner
+        .try_resolve(name)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{kind}#{}", name.as_u32()))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        core::{CoreAbstractType, CoreType},
+        core::{
+            CoreBinder, CoreBinderId, CoreDef, CoreEffectRow, CoreExpr, CoreProgram, CoreType,
+            CoreVarRef, FluxRep,
+        },
+        diagnostics::position::Span,
         syntax::interner::Interner,
+        types::{kind::Kind, type_constructor::TypeConstructor},
     };
 
-    use super::format_core_type;
+    use super::{TypeVarNames, display_program_debug, display_program_readable, format_core_type};
 
     #[test]
     fn format_core_type_renders_explicit_semantic_forms() {
         let mut interner = Interner::new();
         let result = interner.intern("Result");
-        let elem = interner.intern("a");
+        let io = interner.intern("IO");
 
         let ty = CoreType::Forall(
-            vec![3],
+            vec![(3, Kind::Type), (4, Kind::type1())],
             Box::new(CoreType::Function(
                 vec![
                     CoreType::Adt(result, vec![CoreType::Var(3), CoreType::Int]),
-                    CoreType::Abstract(CoreAbstractType::Named(elem, vec![])),
+                    CoreType::App(Box::new(CoreType::Var(4)), vec![CoreType::Var(3)]),
+                    CoreType::Con(TypeConstructor::List),
                 ],
+                CoreEffectRow::new([io], Some(5)),
                 Box::new(CoreType::Var(3)),
             )),
         );
 
-        assert_eq!(format_core_type(&ty, &interner), "forall a. (Result<a, Int>, a) -> a");
+        assert_eq!(
+            format_core_type(&ty, &interner, &mut TypeVarNames::default()),
+            "forall a, b. (Result<a, Int>, b<a>, List) -> <IO | c> a"
+        );
+    }
+
+    /// `id : forall a. (a) -> a` with a parameter of its type variable, a
+    /// parameter with another, one with no type, and one whose representation
+    /// a pass changed.
+    #[test]
+    fn a_debug_dump_prints_each_binder_s_type() {
+        let mut interner = Interner::new();
+        let names = ["id", "x", "f", "raw", "n"].map(|name| interner.intern(name));
+        let binder = |i: u32| CoreBinder::new(CoreBinderId(i), names[i as usize]);
+        let mut program = CoreProgram::new(Vec::new(), Vec::new());
+        let types = &mut program.types;
+        let x = types.intern(CoreType::Var(7));
+        let f = types.intern(CoreType::Function(
+            vec![CoreType::Var(9)],
+            CoreEffectRow::new([], Some(12)),
+            Box::new(CoreType::Var(7)),
+        ));
+        let int = types.intern(CoreType::Int);
+        let typed = |i: u32, ty| CoreBinder::typed(binder(i).id, binder(i).name, ty, types);
+        let params = vec![
+            typed(1, x),
+            typed(2, f),
+            CoreBinder { rep: FluxRep::IntRep, ..binder(3) },
+            CoreBinder { rep: FluxRep::TaggedRep, ..typed(4, int) },
+        ];
+        let body = Box::new(CoreExpr::Var {
+            var: CoreVarRef::resolved(&params[0]),
+            span: Span::default(),
+        });
+        let lam = CoreExpr::Lam {
+            params,
+            param_types: Vec::new(),
+            result_ty: None,
+            body,
+            span: Span::default(),
+        };
+        let mut def = CoreDef::new(binder(0), lam, false, Span::default());
+        let function = CoreType::Function(
+            vec![CoreType::Var(7)],
+            CoreEffectRow::pure(),
+            Box::new(CoreType::Var(7)),
+        );
+        def.result_ty = Some(CoreType::Forall(vec![(7, Kind::Type)], Box::new(function)));
+        program.defs.push(def);
+
+        assert_eq!(
+            display_program_debug(&program, &interner),
+            "def id : forall a. (a) -> a =\n\
+             λx#1: a, f#2: (b) -> <c> a, raw#3: ? @Int, n#4: Int @Tagged.\n    x#1\n"
+        );
+        assert_eq!(
+            display_program_readable(&program, &interner),
+            "def id =\nλx, f, raw, n.\n    x\n"
+        );
+    }
+
+    /// A nested function's own variables keep their names in its lambda, as a
+    /// definition's do: `same`'s parameter is the `b` its type is quantified
+    /// over, and not a third variable.
+    #[test]
+    fn a_debug_dump_names_a_nested_function_s_variables_once() {
+        let mut interner = Interner::new();
+        let names = ["outer", "x", "same", "y"].map(|name| interner.intern(name));
+        let mut program = CoreProgram::new(Vec::new(), Vec::new());
+        let identity = |var, bound: bool| {
+            let function = CoreType::Function(
+                vec![CoreType::Var(var)],
+                CoreEffectRow::pure(),
+                Box::new(CoreType::Var(var)),
+            );
+            if bound {
+                CoreType::Forall(vec![(var, Kind::Type)], Box::new(function))
+            } else {
+                function
+            }
+        };
+        let mut binder = |i: u32, ty| {
+            let ty = program.types.intern(ty);
+            CoreBinder::typed(CoreBinderId(i), names[i as usize], ty, &program.types)
+        };
+        let (x, same, y) = (
+            binder(1, CoreType::Var(7)),
+            binder(2, identity(9, true)),
+            binder(3, CoreType::Var(9)),
+        );
+        let lam = |param: CoreBinder, body| CoreExpr::Lam {
+            params: vec![param],
+            param_types: Vec::new(),
+            result_ty: None,
+            body: Box::new(body),
+            span: Span::default(),
+        };
+        let var = |of: &CoreBinder| CoreExpr::Var {
+            var: CoreVarRef::resolved(of),
+            span: Span::default(),
+        };
+        let body = CoreExpr::LetRec {
+            var: same,
+            rhs: Box::new(lam(y, var(&y))),
+            body: Box::new(var(&x)),
+            span: Span::default(),
+        };
+        let outer = CoreBinder::new(CoreBinderId(0), names[0]);
+        let mut def = CoreDef::new(outer, lam(x, body), false, Span::default());
+        def.result_ty = Some(identity(7, true));
+        program.defs.push(def);
+
+        let dump = display_program_debug(&program, &interner);
+        assert!(dump.contains("def outer : forall a. (a) -> a ="), "{dump}");
+        assert!(dump.contains("letrec same#2: forall b. (b) -> b = (λy#3: b."), "{dump}");
     }
 }

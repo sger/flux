@@ -92,8 +92,8 @@ fn desugar_expr(expr: &mut Expression, ctx: &mut NamedFieldDesugarCtx<'_>) {
             let rewritten = rewrite_named_constructor(*name, fields, *span, *id, ctx);
             *expr = rewritten;
         }
-        Expression::Spread { base, overrides, span, .. } => {
-            let rewritten = rewrite_spread(base, overrides, *span, ctx);
+        Expression::Spread { base, overrides, span, id } => {
+            let rewritten = rewrite_spread(base, overrides, *span, *id, ctx);
             *expr = rewritten;
         }
         Expression::MemberAccess { object, member, span, id } => {
@@ -288,6 +288,7 @@ fn rewrite_spread(
     base: &mut Expression,
     overrides: &[NamedFieldInit],
     span: crate::diagnostics::position::Span,
+    id: ExprId,
     ctx: &mut NamedFieldDesugarCtx<'_>,
 ) -> Expression {
     let variant = match resolve_spread_variant(base, ctx) {
@@ -343,19 +344,14 @@ fn rewrite_spread(
         span,
     };
 
-    Expression::Match {
-        scrutinee: Box::new(base.clone()),
-        arms: vec![arm],
-        span,
-        id: crate::syntax::expression::ExprId::UNSET,
-    }
+    Expression::Match { scrutinee: Box::new(base.clone()), arms: vec![arm], span, id }
 }
 
 fn try_rewrite_adt_field_access(
     object: &mut Expression,
     member: Identifier,
     span: crate::diagnostics::position::Span,
-    _id: ExprId,
+    id: ExprId,
     ctx: &mut NamedFieldDesugarCtx<'_>,
 ) -> Option<Expression> {
     let object_ty = ctx.hm_expr_types.get(&object.expr_id())?;
@@ -405,12 +401,7 @@ fn try_rewrite_adt_field_access(
         })
         .collect();
 
-    Some(Expression::Match {
-        scrutinee: Box::new(object.clone()),
-        arms,
-        span,
-        id: crate::syntax::expression::ExprId::UNSET,
-    })
+    Some(Expression::Match { scrutinee: Box::new(object.clone()), arms, span, id })
 }
 
 fn resolve_spread_variant(base: &Expression, ctx: &NamedFieldDesugarCtx<'_>) -> Option<Identifier> {

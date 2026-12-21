@@ -98,24 +98,30 @@ fn find_unbound_var(
         CoreType::Either(l, r) | CoreType::Map(l, r) => {
             find_unbound_var(l, bound, def, span).or_else(|| find_unbound_var(r, bound, def, span))
         }
-        CoreType::Tuple(items) | CoreType::Adt(_, items) => {
+        CoreType::Tuple(items)
+        | CoreType::Adt(_, items)
+        | CoreType::Dict(_, items)
+        | CoreType::Assoc(_, _, items) => {
             items.iter().find_map(|t| find_unbound_var(t, bound, def, span))
         }
-        CoreType::Function(params, ret) => params
+        CoreType::Function(params, _, ret) => params
             .iter()
             .find_map(|t| find_unbound_var(t, bound, def, span))
             .or_else(|| find_unbound_var(ret, bound, def, span)),
+        CoreType::App(head, args) => std::iter::once(head.as_ref())
+            .chain(args)
+            .find_map(|t| find_unbound_var(t, bound, def, span)),
         CoreType::Forall(vars, inner) => {
             // Bring quantified vars into scope for the inner traversal.
-            let added: Vec<TypeVarId> = vars.iter().copied().filter(|v| bound.insert(*v)).collect();
+            let added: Vec<TypeVarId> =
+                vars.iter().map(|(v, _)| *v).filter(|v| bound.insert(*v)).collect();
             let result = find_unbound_var(inner, bound, def, span);
             for v in added {
                 bound.remove(&v);
             }
             result
         }
-        // Abstract constructor heads carry no inner vars we need to walk.
-        CoreType::Abstract(_) => None,
+        CoreType::Con(_) => None,
     }
 }
 
@@ -165,7 +171,6 @@ mod tests {
 
     fn make_def(name: Identifier, ty: Option<CoreType>) -> CoreDef {
         CoreDef {
-            binder_types: Default::default(),
             name,
             binder: CoreBinder::new(CoreBinderId(0), name),
             expr: CoreExpr::Lit(CoreLit::Unit, Default::default()),
@@ -180,7 +185,7 @@ mod tests {
     }
 
     fn make_program(defs: Vec<CoreDef>) -> CoreProgram {
-        CoreProgram { defs, top_level_items: Vec::new() }
+        CoreProgram::new(defs, Vec::new())
     }
 
     #[test]
@@ -198,8 +203,12 @@ mod tests {
         let name = Identifier::new(1);
         let v: TypeVarId = 42;
         let ty = CoreType::Forall(
-            vec![v],
-            Box::new(CoreType::Function(vec![CoreType::Var(v)], Box::new(CoreType::Var(v)))),
+            vec![(v, crate::types::kind::Kind::Type)],
+            Box::new(CoreType::Function(
+                vec![CoreType::Var(v)],
+                crate::core::CoreEffectRow::pure(),
+                Box::new(CoreType::Var(v)),
+            )),
         );
         let prog = make_program(vec![make_def(name, Some(ty))]);
         let report = validate_core_static_contract(&prog, &interner);
@@ -212,7 +221,11 @@ mod tests {
         let name = Identifier::new(1);
         let v: TypeVarId = 7;
         // No enclosing Forall — var is illegal residue.
-        let ty = CoreType::Function(vec![CoreType::Int], Box::new(CoreType::Var(v)));
+        let ty = CoreType::Function(
+            vec![CoreType::Int],
+            crate::core::CoreEffectRow::pure(),
+            Box::new(CoreType::Var(v)),
+        );
         let prog = make_program(vec![make_def(name, Some(ty))]);
         let report = validate_core_static_contract(&prog, &interner);
         assert_eq!(report.violations.len(), 1);

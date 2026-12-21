@@ -981,7 +981,6 @@ mod tests {
     ) -> CoreDef {
         let binder = self::binder(interner, raw, name);
         CoreDef {
-            binder_types: Default::default(),
             name: binder.name,
             binder,
             expr,
@@ -1019,19 +1018,15 @@ mod tests {
     }
 
     fn aprogram(defs: Vec<AetherDef>) -> AetherProgram {
-        AetherProgram::new(
-            CoreProgram { defs: Vec::new(), top_level_items: Vec::new() },
-            defs,
-            Vec::new(),
-        )
+        AetherProgram::new(CoreProgram::new(Vec::new(), Vec::new()), defs, Vec::new())
     }
 
     #[test]
     fn constructor_without_reuse_fails_fip_semantically() {
         let mut interner = Interner::new();
         let xs = binder(&mut interner, 2, "xs");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "f",
@@ -1042,8 +1037,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::Fbip { bound: 1 });
@@ -1081,8 +1076,8 @@ mod tests {
     fn fbip_bound_joins_branch_max() {
         let mut interner = Interner::new();
         let cond = binder(&mut interner, 2, "cond");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "f",
@@ -1115,8 +1110,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fbip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::Fbip { bound: 1 });
@@ -1127,8 +1122,8 @@ mod tests {
         let mut interner = Interner::new();
         let f = binder(&mut interner, 1, "f");
         let arg = binder(&mut interner, 2, "arg");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 3,
                 "caller",
@@ -1139,8 +1134,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::NotProvable);
@@ -1167,7 +1162,6 @@ mod tests {
         );
         let caller_binder = binder(&mut interner, 4, "caller");
         let caller = CoreDef {
-            binder_types: Default::default(),
             name: caller_binder.name,
             binder: caller_binder,
             expr: CoreExpr::App {
@@ -1220,7 +1214,6 @@ mod tests {
         );
         let caller_binder = binder(&mut interner, 3, "caller");
         let caller = CoreDef {
-            binder_types: Default::default(),
             name: caller_binder.name,
             binder: caller_binder,
             expr: CoreExpr::App {
@@ -1239,7 +1232,7 @@ mod tests {
             fip: Some(FipAnnotation::Fbip),
             span: Span::default(),
         };
-        let program = CoreProgram { defs: vec![callee, caller], top_level_items: Vec::new() };
+        let program = CoreProgram::new(vec![callee, caller], Vec::new());
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.get(&caller_binder.id).unwrap();
         assert_eq!(summary.outcome, FbipOutcome::Fbip { bound: 1 });
@@ -1265,7 +1258,6 @@ mod tests {
         );
         let caller_binder = binder(&mut interner, 4, "caller");
         let caller = CoreDef {
-            binder_types: Default::default(),
             name: caller_binder.name,
             binder: caller_binder,
             expr: CoreExpr::App {
@@ -1317,8 +1309,8 @@ mod tests {
         let x = binder(&mut interner, 2, "x");
         let io = crate::syntax::builtin_effects::io_effect_symbol(&mut interner);
         let print = interner.intern("print");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "effectful",
@@ -1330,8 +1322,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fbip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::NotProvable);
@@ -1343,8 +1335,8 @@ mod tests {
         let mut interner = Interner::new();
         let x = binder(&mut interner, 2, "x");
         let print = interner.intern("print");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "log_only",
@@ -1358,8 +1350,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::Fip);
@@ -1376,8 +1368,8 @@ mod tests {
     fn builtin_time_call_is_not_unknown() {
         let mut interner = Interner::new();
         let now_ms = interner.intern("now_ms");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "clock",
@@ -1391,8 +1383,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::Fip);
@@ -1410,8 +1402,8 @@ mod tests {
         let mut interner = Interner::new();
         let panic_name = interner.intern("panic");
         let msg = binder(&mut interner, 2, "msg");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "explode",
@@ -1425,8 +1417,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::Fip);
@@ -1514,8 +1506,8 @@ mod tests {
         let mut interner = Interner::new();
         let foreign = interner.intern("foreign_fn");
         let x = binder(&mut interner, 2, "x");
-        let program = CoreProgram {
-            defs: vec![def(
+        let program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "caller",
@@ -1529,8 +1521,8 @@ mod tests {
                 },
                 Some(FipAnnotation::Fip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.values().next().unwrap();
         assert_eq!(summary.outcome, FbipOutcome::NotProvable);
@@ -1624,9 +1616,8 @@ mod tests {
         let mut interner = Interner::new();
         let f = binder(&mut interner, 1, "f");
         let x = binder(&mut interner, 2, "x");
-        let program = CoreProgram {
-            defs: vec![CoreDef {
-                binder_types: Default::default(),
+        let program = CoreProgram::new(
+            vec![CoreDef {
                 name: f.name,
                 binder: f,
                 expr: CoreExpr::App {
@@ -1642,8 +1633,8 @@ mod tests {
                 fip: Some(FipAnnotation::Fip),
                 span: Span::default(),
             }],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&program, &interner);
         let summary = summaries.get(&f.id).unwrap();
         assert_eq!(summary.outcome, FbipOutcome::NotProvable);
@@ -1654,16 +1645,16 @@ mod tests {
     fn token_unavailable_only_for_dropped_rebuilds() {
         let mut interner = Interner::new();
         let x = binder(&mut interner, 2, "x");
-        let alloc_program = CoreProgram {
-            defs: vec![def(
+        let alloc_program = CoreProgram::new(
+            vec![def(
                 &mut interner,
                 1,
                 "plain_alloc",
                 CoreExpr::Con { tag: CoreTag::Some, fields: vec![var(x)], span: Span::default() },
                 Some(FipAnnotation::Fbip),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let summaries = analyze_program(&alloc_program, &interner);
         let summary = summaries.values().next().unwrap();
         assert!(summary.reasons.contains(&FbipFailureReason::FreshAllocation));

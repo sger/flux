@@ -68,6 +68,129 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-306 — The inliner copies a `let` that builds a string into each of its uses
+
+**Severity:** Medium (the program does the work again at each use; its result is right) · **Area:** Core, `inline_lets` (`src/core/passes/inliner.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` and `feat/typed-core-p1`, `--dump-core`) · **From:** the metrics step of `cargo xtask verify typed-core-p1`
+
+```flux
+fn size(s: String) -> Int { string_length(s) }
+
+fn main() with IO {
+    let i = 4
+    let label = "item-#{i}"
+    print(size(label) + size(label))
+}
+```
+
+`--dump-core` has two `Interpolate`s, so the string is built twice, with and
+without `-O`.
+
+**Cause.** `inline_lets` copies a pure right-hand side of at most
+`INLINE_THRESHOLD` (10) nodes into every use, however many there are. Size
+stands for cost there, but `Interpolate` allocates and takes time that grows
+with its parts. `is_pure` says only that repeating it is safe.
+
+Proposal 0213's Phase 1 exposes one more case. In
+`tests/parity/collection_alloc_recycle.flx`, `"item-#{i}-#{i * 31}"` was kept
+while its `*` was the generic `Mul`, which isn't pure. Interpolated parts have
+types since KI-302's fix, so it is `IMul`, and the string is now built twice.
+
+**Likely fix:** copy a right-hand side with several uses only when it is cheap
+as well as small, so an operation that allocates or loops is never copied.
+
+### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false
+
+**Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
+
+```flux
+fn f(n: Int) -> Int {
+    let y = if n < 2 { n }
+    y + 1
+}
+
+fn main() with IO {
+    print(f(1))
+    print(f(5))
+}
+```
+
+This compiles. `f(5)` stops with E1009 on the VM (`Cannot add None and Int
+values`), and native prints `1`. With Float in place of Int, native crashes
+with SIGSEGV. `fn f(n: Int) -> Int { if n < 2 { n } }` compiles too, and
+natively `f(5)` is `0`. With `--verify-each` the first program is an E997: a
+literal gives a Uniform word where a Raw(Int) one is wanted.
+
+**Cause.** With no `else`, inference returns the type of the `then` block and
+says nothing about the missing branch, which lowering fills with `()`.
+
+**Worked around in lowering**, for an `if` whose value is discarded, such as
+`if n < 2 { return n; }`: `discard_value` (`src/core/lower_ast/mod.rs`) gives
+that temporary a new type variable instead of the branch's type. The
+workaround goes when inference is right.
+
+**Likely fix:** an `if` with no `else` has type `Unit`. What a branch of
+another type means then has to be decided: an error, as in Rust and OCaml, or
+a value that is discarded. Either way, `print(if c { 5 })` no longer prints 5.
+A branch that returns, as in `if n < 2 { return n; }`, has to stay valid.
+
+### KI-304 — A function may return a value that isn't of its declared type when a declared type parameter is involved
+
+**Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
+
+```flux
+fn swap<a, b>(x: a, y: b) -> (a, b) { (y, x) }
+
+fn main() with IO {
+    let p = swap(1, "s")
+    print(p.0 + 1)
+}
+```
+
+This compiles. The VM stops with E1004, a value with the wrong runtime type,
+and native prints `2182492389`. The smallest case is
+`fn cast<a>(x: a) -> String { x }`: `cast(5) + "!"` compiles, and both
+backends stop at run time with E1009. `fn cast<a, b>(x: a) -> b { x }`
+compiles too.
+
+**Cause.** The type of the body doesn't unify with the annotation, since `a`
+is rigid. `check_return_annotation` reports that only when both types pass
+`is_settled`, which means concrete, or an associated type that can't reduce
+over the signature's own rigid variables. A type that mentions `a` in any
+other way passes neither test, so the mismatch is dropped, and inference goes
+on with the declared type.
+
+The other checks of a rigid variable work: `x + 1` with `x: a`, a call such
+as `get(0) + 1` whose result is `a`, and an early `return x` are all E305.
+
+**Likely fix:** a rigid variable of the signature counts as settled, wherever
+it appears. The comment on `is_settled` warns that this reports ordinary types
+whose annotation isn't resolved yet, so the fix has to look at the unification
+error (`UnifyErrorKind::RigidBind`) or find those cases first. The programs in
+`lib/`, `examples/` and `tests/` that it newly rejects have to be read one by
+one.
+
+### KI-303 — With `-O`, the message for a wrong argument doesn't name the function when the call is inlined
+
+**Severity:** Low (the error is right and in the right place; its message says less) · **Area:** source-level inlining (`type_informed_fold`, `src/ast/type_informed_fold.rs`), which runs before the inference that reports type errors · **Verified:** 2026-12-21 (`feat/typed-core-p1` on the VM and natively, and on the VM a build from before its first commit) · **From:** proposal 0213's Phase 1, where KI-302's fixture printed two messages in `parity-check --ways vm,vm_opt`
+
+```flux
+fn inc(n: Int) -> Int { n + 1 }
+
+fn main() with IO {
+    print(inc("a"))
+}
+```
+
+Without `-O` the E300 says `I found the wrong type in the 1st argument to
+inc` and shows the declaration of `inc`. With `-O` it says `to this
+function` and shows only the call.
+
+The inliner replaces `inc` at the call with a lambda of its body, and the
+type errors come from inferring the rewritten program, where the call's
+function has no name. A function that isn't inlined, such as a recursive one,
+keeps its name. Likely fix: report the errors of the inference that runs
+before the inliner.
+
 ### KI-301 — `async_replay_opens_no_sockets` fails now and then: the recording can't listen on its port
 
 **Severity:** Low (one test fails now and then, and passes rerun) · **Area:** tests, `assert_tcp_replays_without_sockets` in `tests/replay/replay_cli_tests.rs`; the cause isn't found · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** `cargo xtask verify typed-core-p0b`
@@ -177,42 +300,6 @@ Uncached runs also load the stdlib under bare module names (`Add`, not
 `Flow.Add`, as in KI-037), which may be the common cause. The VM debugger's
 snapshot tests record the cached run, so their runner keeps the cache on
 (`NO_VERIFY_EACH`).
-
-### KI-295 — A nested function that shadows another records that function's result type in Core
-
-**Severity:** Low (a wrong type in Core; no wrong output found) · **Area:** AST to Core lowering of nested functions (`nested_function_signature`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** proposal 0213's Phase 0, where Core lint's rep check (rule 8) found nested functions recording the wrong parameter types
-
-```flux
-fn helper(x: Int) -> Int { x }
-
-fn outer() -> String {
-    fn helper(s: String) -> String { s + "!" }
-    helper("hi")
-}
-
-fn main() {
-    print(outer())
-    print(helper(1))
-}
-```
-
-Lowering looks up a nested function's scheme by its bare name in the final
-type environment, which finds whatever was bound last under that name: here
-the top-level `helper(x: Int) -> Int`. So the nested `helper`'s `Lam` records
-`result_ty: Int` for a function that returns a String. Both backends print
-`"hi!"` and `1`.
-
-Its parameter types came from the same lookup and recorded `s` as an Int,
-which the rep check reports. Phase 0 stopped recording a nested function's
-parameter types, since its binders already take no rep from that scheme
-(`bind_annotated_param`). The result type is still recorded, because LIR
-reads a closure's result rep from it, and dropping it would change how every
-nested Int function returns natively.
-
-The fix is proposal 0213's task 2.2: inference keeps each binding's scheme by
-its id, and lowering reads the nested function's own scheme
-(`resolved_binding_schemes_by_span` has it today, keyed by span, and doesn't
-reach lowering).
 
 ### KI-294 — On the VM, a program with nested closures runs a different number of instructions from run to run
 
@@ -4978,6 +5065,85 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-302 — Inference doesn't look inside `#{…}`: a type error there compiles, and a class method called there finds no instance — FIXED 2026-12-21
+
+**Severity:** High (natively, a silent wrong answer) · **Area:** type inference of interpolated strings (`infer_expression`, `src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-21 (`feat/typed-core-p1`, VM and native; the code is the same on `main`); **verified fixed** 2026-12-21 (`feat/typed-core-p1`) · **From:** proposal 0213's Phase 1, where the parameter of a lambda inside an interpolation had no type
+
+```flux
+fn inc(n: Int) -> Int { n + 1 }
+
+fn main() with IO {
+    print("v=#{inc("a")}")
+}
+```
+
+This compiled. The VM stopped at the call with `error[E1004]`, expected Int,
+and native printed a number made from the string's address, such as
+`"v=2189218149"`, and exited 0.
+
+A valid program failed too. With a class `Describe` that has an instance for
+Int, `print("v=#{describe(3)}")` stopped on both backends with `No instance
+of Describe.describe for the given type`.
+
+Inference gave an interpolated string the type String without visiting its
+parts. So nothing in them was checked, and a class method called there raised
+no predicate, which left its call without an instance. Undefined names and
+missing effects were still reported, by other passes.
+
+**Fixed** in `infer_expression`, which infers each part. A part may have any
+type. A program with a type error inside `#{…}` no longer compiles. Tests:
+`a_lambda_inside_an_interpolation_types_its_parameters_ki302` and the parity
+fixtures `interpolation_type_error_ki302.flx` and
+`interpolation_resolves_a_class_method_ki302.flx`.
+
+### KI-295 — A nested function that shadows another records that function's result type in Core — FIXED 2026-12-20
+
+**Severity:** Low (a wrong type in Core; no wrong output found) · **Area:** AST to Core lowering of nested functions (`nested_function_signature`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-20 (`feat/typed-core`); **verified fixed** 2026-12-20 (`feat/typed-core-p1`) · **From:** proposal 0213's Phase 0, where Core lint's rep check (rule 8) found nested functions recording the wrong parameter types
+
+```flux
+fn helper(x: Int) -> Int { x }
+
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+
+fn main() {
+    print(outer())
+    print(helper(1))
+}
+```
+
+Lowering looks up a nested function's scheme by its bare name in the final
+type environment, which finds whatever was bound last under that name: here
+the top-level `helper(x: Int) -> Int`. So the nested `helper`'s `Lam` records
+`result_ty: Int` for a function that returns a String. Both backends print
+`"hi!"` and `1`.
+
+Its parameter types came from the same lookup and recorded `s` as an Int,
+which the rep check reports. Phase 0 stopped recording a nested function's
+parameter types, since its binders already take no rep from that scheme
+(`bind_annotated_param`). The result type is still recorded, because LIR
+reads a closure's result rep from it, and dropping it would change how every
+nested Int function returns natively.
+
+The fix is proposal 0213's task 2.2: inference keeps each binding's scheme by
+its id, and lowering reads the nested function's own scheme
+(`resolved_binding_schemes_by_span` has it today, keyed by span, and doesn't
+reach lowering).
+
+**Fixed** by task 2.2 of proposal 0213, moved into Phase 1. Inference
+records each binding's scheme under its id (`TypeRecords.binding_schemes`,
+keyed by `Statement::binding_id()`), and lowering reads a nested function's
+own scheme (`nested_function_scheme`). The nested `helper` now records `s` as
+a String and `result_ty: String`, and its parameters take their reps from
+that scheme again. Nested functions without annotations, such as the
+prelude's `map_go` and `rev_acc`, now give their Int and list parameters
+`IntRep` and `BoxedRep` where they had `TaggedRep`, so the code both backends
+emit for them changes. Test:
+`a_nested_function_records_its_own_types_not_a_same_named_ones_ki295` in
+`src/core/lower_ast/mod.rs`.
 
 ### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it — FIXED 2026-12-20
 

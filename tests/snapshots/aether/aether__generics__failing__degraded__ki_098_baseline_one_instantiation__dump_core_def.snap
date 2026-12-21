@@ -2,10 +2,10 @@
 source: tests/aether/cli_snapshots.rs
 ---
 letrec copy_head : (List<Int>) -> List<Int> =
-λxs#N:Box.
+λxs#N: List<Int>.
     case xs#N of
-      ::(h#N:Int, t#N:Box) →
-        let %tN:Box = ::(h#N, t#N)
+      ::(h#N: Int, t#N: List<Int>) →
+        let %tN: ? @Box = ::(h#N, t#N)
         ::(h#N, #N[synthetic]#N)
       _ →
         []

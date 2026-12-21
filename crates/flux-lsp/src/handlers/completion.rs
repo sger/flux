@@ -297,11 +297,11 @@ fn top_level_items(snapshot: &Snapshot) -> Vec<CompletionItem> {
 
     for stmt in &snapshot.program.statements {
         match stmt {
-            Statement::Function { name, span, .. } => {
+            Statement::Function { name, id, .. } => {
                 let detail = infer.and_then(|r| {
-                    let key = span_key(*span);
-                    r.resolved_binding_schemes_by_span
-                        .get(&key)
+                    r.records
+                        .binding_schemes
+                        .get(id)
                         .map(|s| render_scheme_canonical(&snapshot.interner, s))
                 });
                 push_item(
@@ -880,10 +880,6 @@ fn span_contains_offset(span: FluxSpan, pos_map: &PositionMap, offset: usize) ->
     let start = pos_map.flux_to_offset(span.start).map(usize::from).unwrap_or(usize::MAX);
     let end = pos_map.flux_to_offset(span.end).map(usize::from).unwrap_or(0);
     offset >= start && offset <= end
-}
-
-fn span_key(span: FluxSpan) -> (usize, usize, usize, usize) {
-    (span.start.line, span.start.column, span.end.line, span.end.column)
 }
 
 fn push_item(

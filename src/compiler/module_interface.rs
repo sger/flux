@@ -995,8 +995,8 @@ mod tests {
         let public_name = interner.intern("map");
         let private_name = interner.intern("helper");
 
-        let mut program = CoreProgram {
-            defs: vec![
+        let mut program = CoreProgram::new(
+            vec![
                 CoreDef::new(
                     CoreBinder::new(CoreBinderId(0), public_name),
                     CoreExpr::Lit(CoreLit::Unit, Default::default()),
@@ -1010,8 +1010,8 @@ mod tests {
                     Default::default(),
                 ),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         program.defs[0].borrow_signature = Some(BorrowSignature::new(
             vec![BorrowMode::Borrowed, BorrowMode::Borrowed],
             BorrowProvenance::Inferred,
@@ -1100,8 +1100,8 @@ mod tests {
             args: vec![unit()],
             span: Default::default(),
         };
-        let mut program = CoreProgram {
-            defs: vec![
+        let mut program = CoreProgram::new(
+            vec![
                 CoreDef::new(
                     CoreBinder::new(CoreBinderId(0), method),
                     lam(unit()),
@@ -1115,8 +1115,8 @@ mod tests {
                     Default::default(),
                 ),
             ],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
         let borrowed = BorrowSignature::new(vec![BorrowMode::Borrowed], BorrowProvenance::Inferred);
         program.defs[0].borrow_signature = Some(borrowed.clone());
         program.defs[1].borrow_signature =
@@ -1152,15 +1152,15 @@ mod tests {
         let adt_sym = interner.intern("Color");
         let effect_sym = crate::syntax::builtin_effects::io_effect_symbol(&mut interner);
 
-        let program = CoreProgram {
-            defs: vec![CoreDef::new(
+        let program = CoreProgram::new(
+            vec![CoreDef::new(
                 CoreBinder::new(CoreBinderId(0), fn_name),
                 CoreExpr::Lit(CoreLit::Unit, Default::default()),
                 false,
                 Default::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let mut schemes = HashMap::new();
         schemes.insert(
@@ -1210,15 +1210,15 @@ mod tests {
         let module = interner.intern("Test.Simple");
         let fn_name = interner.intern("id");
 
-        let program = CoreProgram {
-            defs: vec![CoreDef::new(
+        let program = CoreProgram::new(
+            vec![CoreDef::new(
                 CoreBinder::new(CoreBinderId(0), fn_name),
                 CoreExpr::Lit(CoreLit::Unit, Default::default()),
                 false,
                 Default::default(),
             )],
-            top_level_items: Vec::new(),
-        };
+            Vec::new(),
+        );
 
         let mut schemes = HashMap::new();
         schemes.insert(
@@ -1523,7 +1523,7 @@ mod tests {
         let env_empty = ClassEnv::new();
         let hash = hash_bytes(b"src");
         let cfg = compute_semantic_config_hash(false, false);
-        let program = CoreProgram { defs: Vec::new(), top_level_items: Vec::new() };
+        let program = CoreProgram::new(Vec::new(), Vec::new());
         let schemes = HashMap::new();
         let visibility = HashMap::new();
 

@@ -12,7 +12,7 @@
 
 use crate::{
     ast::type_infer::constraint::SchemeConstraint,
-    core::{CoreBinder, CoreBinderId, CoreExpr, FluxRep},
+    core::{CoreBinder, CoreExpr, CoreType},
     source::position::Span,
     syntax::{Identifier, expression::ExprId, interner::Interner},
     types::{class_id::ClassId, translate::DictArg},
@@ -73,18 +73,28 @@ impl AstLowerer<'_> {
             }
             return Vec::new();
         }
-        let binders = self.fresh_dict_binders(names);
+        let binders = self.fresh_dict_binders(&definition.params, names);
         self.remember_dict_params(id, &binders);
         binders
     }
 
-    fn fresh_dict_binders(&mut self, names: Vec<Identifier>) -> Vec<CoreBinder> {
-        names
-            .into_iter()
-            .map(|name| {
-                let binder_id = CoreBinderId(self.next_binder_id);
-                self.next_binder_id += 1;
-                CoreBinder::with_rep(binder_id, name, FluxRep::BoxedRep)
+    /// A binder for each dictionary parameter, of the type of the dictionary
+    /// its constraint asks for.
+    fn fresh_dict_binders(
+        &mut self,
+        params: &[SchemeConstraint],
+        names: Vec<Identifier>,
+    ) -> Vec<CoreBinder> {
+        params
+            .iter()
+            .zip(names)
+            .map(|(param, name)| {
+                let args = param
+                    .type_args
+                    .iter()
+                    .map(|arg| CoreType::from_infer(&self.under_active_subst(arg)))
+                    .collect();
+                self.bind_name_of_type(name, Some(CoreType::Dict(param.class_id, args)))
             })
             .collect()
     }

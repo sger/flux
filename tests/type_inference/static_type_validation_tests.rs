@@ -258,7 +258,7 @@ fn static_type_validation_accepts_fully_typed_function() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -277,7 +277,7 @@ fn static_type_validation_accepts_polymorphic_identity() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -296,7 +296,7 @@ fn static_type_validation_accepts_polymorphic_arithmetic() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -317,7 +317,7 @@ fn static_type_validation_flags_mono_scheme_with_fallback_var() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -340,7 +340,7 @@ fn static_type_validation_accepts_concrete_annotated_function() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -359,7 +359,7 @@ fn static_type_validation_no_false_positive_for_recursive_function() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -381,7 +381,7 @@ fn static_type_validation_flags_unresolved_leaf_expression() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -412,7 +412,7 @@ fn static_type_validation_suppresses_expression_e430_when_primary_error_exists()
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -443,7 +443,7 @@ fn main() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -471,7 +471,7 @@ fn main() {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -500,7 +500,7 @@ fn outer(x) {
         &program,
         &flux::ast::type_infer::static_type_validation::StaticTypeValidationCtx {
             resolved_schemes: &result.resolved_binding_schemes,
-            resolved_binding_schemes_by_span: &result.resolved_binding_schemes_by_span,
+            binding_schemes: &result.records.binding_schemes,
             expr_types: &result.expr_types,
             module_member_schemes: &result.module_member_schemes,
             fallback_vars: &result.fallback_vars,
@@ -1666,4 +1666,125 @@ fn main() {
         "did not expect eager E430 from HM inference, got: {:#?}",
         result.diagnostics
     );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// What inference records for lowering (proposal 0213)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The ids of the function statements named `name`, outermost first.
+fn function_ids(
+    statements: &[Statement],
+    name: flux::syntax::Identifier,
+) -> Vec<flux::syntax::expression::ExprId> {
+    let mut ids = Vec::new();
+    for statement in statements {
+        if let Statement::Function { name: found, id, body, .. } = statement {
+            if *found == name {
+                ids.push(*id);
+            }
+            ids.extend(function_ids(&body.statements, name));
+        }
+    }
+    ids
+}
+
+/// The parameter and result types of a recorded function scheme.
+fn signature(scheme: &Scheme) -> (&[InferType], &InferType) {
+    let InferType::Fun(params, ret, _) = &scheme.infer_type else {
+        panic!("a function scheme, got {:?}", scheme.infer_type);
+    };
+    (params, ret)
+}
+
+/// Two functions share a name, and each scheme is found by the function's
+/// own id: a lookup by name finds only the one bound last (KI-295).
+#[test]
+fn a_nested_function_s_scheme_is_recorded_under_its_own_id() {
+    let (result, program, mut interner) = infer(
+        r#"
+fn helper(x: Int) -> Int { x }
+
+fn outer() -> String {
+    fn helper(s: String) -> String { s + "!" }
+    helper("hi")
+}
+"#,
+    );
+    let ids = function_ids(&program.statements, interner.intern("helper"));
+    assert_eq!(ids.len(), 2);
+    let int = InferType::Con(flux::types::type_constructor::TypeConstructor::Int);
+    let string = InferType::Con(flux::types::type_constructor::TypeConstructor::String);
+    let schemes = &result.records.binding_schemes;
+    assert_eq!(signature(&schemes[&ids[0]]), (&[int.clone()][..], &int));
+    assert_eq!(signature(&schemes[&ids[1]]), (&[string.clone()][..], &string));
+}
+
+/// A nested function is quantified over its own type variables only. One it
+/// captures belongs to the enclosing function: `get` returns the `a` that
+/// `outer` was called at, so a type of `forall a. (Int) -> a` would be wrong.
+#[test]
+fn a_nested_function_s_recorded_scheme_leaves_a_captured_type_variable_free() {
+    let (result, program, mut interner) = infer(
+        r#"
+fn outer<a>(x: a) -> a {
+    fn get(n: Int) { x }
+    fn same(y) { y }
+    same(get(0))
+}
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let mut scheme = |name: &str| {
+        let ids = function_ids(&program.statements, interner.intern(name));
+        &result.records.binding_schemes[&ids[0]]
+    };
+    let (outer, get, same) = (scheme("outer"), scheme("get"), scheme("same"));
+
+    let (_, captured) = signature(get);
+    assert_eq!(signature(outer).0, std::slice::from_ref(captured));
+    assert!(get.forall.is_empty(), "get is quantified over {:?}", get.forall);
+
+    let (_, own) = signature(same);
+    assert_eq!(own, &InferType::Var(same.forall[0]));
+}
+
+/// A handler arm's parameter and `resume` are recorded under the arm body's
+/// id: the parameter at the operation's signature, and `resume` from the
+/// operation's result to the handled expression's type.
+#[test]
+fn a_handler_arm_s_types_are_recorded_under_its_body_id() {
+    let (result, program, _) = infer(
+        r#"
+effect Ask { ask : (Int) -> String }
+
+fn main() -> String {
+    perform Ask.ask(1) handle Ask { ask(resume, x) -> resume("n") }
+}
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    struct Arms(Vec<flux::syntax::expression::ExprId>);
+    impl<'ast> Visitor<'ast> for Arms {
+        fn visit_expr(&mut self, expr: &'ast Expression) {
+            if let Expression::Handle { arms, .. } = expr {
+                self.0.extend(arms.iter().map(|arm| arm.body.expr_id()));
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut arms = Arms(Vec::new());
+    arms.visit_program(&program);
+    let [body] = arms.0[..] else { panic!("one handler arm, got {:?}", arms.0) };
+
+    let int = InferType::Con(flux::types::type_constructor::TypeConstructor::Int);
+    let string = InferType::Con(flux::types::type_constructor::TypeConstructor::String);
+    let arm = &result.records.handle_arms[&body];
+    assert_eq!(arm.params, vec![int.clone()]);
+    assert_eq!(arm.state, None);
+    let InferType::Fun(resume_params, resume_result, _) = &arm.resume else {
+        panic!("resume is a function, got {:?}", arm.resume);
+    };
+    assert_eq!(resume_params, &vec![string.clone()]);
+    assert_eq!(resume_result.as_ref(), &string);
 }

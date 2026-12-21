@@ -14,7 +14,7 @@ use super::free_vars::{collect_free_vars_core, free_vars_rec};
 
 fn handler_resume_result_type(handler: &CoreHandler) -> Option<crate::core::CoreType> {
     match handler.resume_ty.as_ref() {
-        Some(crate::core::CoreType::Function(_, ret_ty)) => Some((**ret_ty).clone()),
+        Some(crate::core::CoreType::Function(_, _, ret_ty)) => Some((**ret_ty).clone()),
         Some(other) => Some(other.clone()),
         None => None,
     }
@@ -22,7 +22,7 @@ fn handler_resume_result_type(handler: &CoreHandler) -> Option<crate::core::Core
 
 fn aether_handler_resume_result_type(handler: &AetherHandler) -> Option<crate::core::CoreType> {
     match handler.resume_ty.as_ref() {
-        Some(crate::core::CoreType::Function(_, ret_ty)) => Some((**ret_ty).clone()),
+        Some(crate::core::CoreType::Function(_, _, ret_ty)) => Some((**ret_ty).clone()),
         Some(other) => Some(other.clone()),
         None => None,
     }

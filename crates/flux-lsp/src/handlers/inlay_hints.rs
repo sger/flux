@@ -106,11 +106,10 @@ fn collect_from_stmts(
                     out.push(type_hint(position, ty_text, true));
                 }
             }
-            Statement::Function { span, parameters, parameter_types, body, .. } => {
+            Statement::Function { id, span, parameters, parameter_types, body, .. } => {
                 collect_from_block(body, snapshot, infer, out);
 
-                let key = (span.start.line, span.start.column, span.end.line, span.end.column);
-                if let Some(scheme) = infer.resolved_binding_schemes_by_span.get(&key)
+                if let Some(scheme) = infer.records.binding_schemes.get(id)
                     && let InferType::Fun(param_infer_types, _, _) = &scheme.infer_type
                 {
                     for (idx, (param, annotated)) in

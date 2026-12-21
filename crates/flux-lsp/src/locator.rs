@@ -87,10 +87,9 @@ pub enum NodeRef<'a> {
     EffectDeclName { name: Identifier, span: FluxSpan },
     /// Operation declared inside an `effect` block.
     EffectOpName { name: Identifier, parent_effect: Identifier, span: FluxSpan },
-    /// `let`/`fn` declaration name at the definition site. Renderer keys
-    /// `resolved_binding_schemes_by_span` by `binding_span` to fetch the
-    /// scheme.
-    DeclName { name: Identifier, binding_span: FluxSpan },
+    /// `let`/`fn` declaration name at the definition site. `binding` is its
+    /// [`Statement::binding_id`], which inference records its scheme by.
+    DeclName { name: Identifier, binding: ExprId, binding_span: FluxSpan },
     /// Function parameter at its declaration site (in the `fn f(x, y)`
     /// signature).
     FunctionParameter { name: Identifier, function_span: FluxSpan, span: FluxSpan },
@@ -299,10 +298,16 @@ impl<'ast> Finder<'ast, '_> {
         }
     }
 
+    fn record_decl_name(&mut self, stmt: &Statement, name: Identifier, span: FluxSpan) {
+        if let Some(binding) = stmt.binding_id() {
+            self.record(span, NodeRef::DeclName { name, binding, binding_span: span });
+        }
+    }
+
     fn visit_stmt(&mut self, stmt: &'ast Statement) {
         match stmt {
             Statement::Let { name, type_annotation, value, span, .. } => {
-                self.record(*span, NodeRef::DeclName { name: *name, binding_span: *span });
+                self.record_decl_name(stmt, *name, *span);
                 if let Some(t) = type_annotation {
                     self.visit_type(t);
                 }
@@ -328,7 +333,7 @@ impl<'ast> Finder<'ast, '_> {
                 span,
                 ..
             } => {
-                self.record(*span, NodeRef::DeclName { name: *name, binding_span: *span });
+                self.record_decl_name(stmt, *name, *span);
                 // Parameter names live as bare `Identifier`s on the function
                 // statement. The parser doesn't store per-parameter name
                 // spans, so we approximate from the function span start —

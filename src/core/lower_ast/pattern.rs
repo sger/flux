@@ -1,10 +1,13 @@
+use std::borrow::Cow;
+
 use crate::{
     diagnostics::position::Span,
-    syntax::expression::{Expression, HandleArm, MatchArm, Pattern},
-    types::infer_type::InferType,
+    syntax::expression::{ExprId, Expression, HandleArm, MatchArm, Pattern},
 };
 
-use crate::core::{CoreAlt, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat, CoreTag, FluxRep};
+use crate::core::{
+    CoreAlt, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat, CoreTag, CoreType, FluxRep,
+};
 
 impl<'a> super::AstLowerer<'a> {
     // ── Pattern lowering ─────────────────────────────────────────────────────
@@ -13,7 +16,7 @@ impl<'a> super::AstLowerer<'a> {
     pub(super) fn lower_match_arm_typed(
         &mut self,
         arm: &MatchArm,
-        scrutinee_ty: Option<&InferType>,
+        scrutinee_ty: Option<&CoreType>,
     ) -> CoreAlt {
         CoreAlt {
             pat: self.lower_pattern_typed(&arm.pattern, scrutinee_ty),
@@ -23,89 +26,55 @@ impl<'a> super::AstLowerer<'a> {
         }
     }
 
-    /// Lower an effect handler arm with typed binders from effect op signatures.
-    pub(super) fn lower_handle_arm_typed(
+    /// Lower an effect handler arm. The state has the handler parameter's
+    /// type, `parameter_ty`.
+    pub(super) fn lower_handle_arm(
         &mut self,
         arm: &HandleArm,
-        effect: crate::syntax::Identifier,
-        handle_result_ty: Option<crate::core::CoreType>,
         parameter_ty: Option<crate::core::CoreType>,
     ) -> CoreHandler {
-        // Look up op signature: (effect, operation) → (param_types, return_type)
-        let op_sig = self.effect_op_sigs.and_then(|sigs| sigs.get(&(effect, arm.operation_name)));
-
         let has_state = parameter_ty.is_some() && !arm.params.is_empty();
         let source_op_param_count = arm.params.len().saturating_sub(usize::from(has_state));
-        // The state has the handler parameter's type, so its binder has that
-        // type's rep (proposal 0213, rule 8).
-        let state_rep = parameter_ty.as_ref().map_or(FluxRep::TaggedRep, crate::core::rep_of);
-        let state_source = has_state.then(|| arm.params[source_op_param_count]).map(|p| {
-            let binder = self.bind_name(p);
-            crate::core::CoreBinder { rep: state_rep, ..binder }
+        // The types inference gave this arm's operation parameters and
+        // `resume` (proposal 0213).
+        let arm_types =
+            self.records.and_then(|records| records.handle_arms.get(&arm.body.expr_id()));
+        let param_types: Vec<Option<CoreType>> = match arm_types {
+            Some(types) if types.params.len() == source_op_param_count => types
+                .params
+                .iter()
+                .map(|ty| Some(CoreType::from_infer(&self.under_active_subst(ty))))
+                .collect(),
+            _ => vec![None; source_op_param_count],
+        };
+        let resume_ty =
+            arm_types.map(|types| CoreType::from_infer(&self.under_active_subst(&types.resume)));
+        let state = has_state.then(|| {
+            self.bind_name_of_type(arm.params[source_op_param_count], parameter_ty.clone())
         });
-
-        let (params, param_types, state, state_ty) = if let Some((param_tys, _ret_ty)) = op_sig {
-            if param_tys.len() == source_op_param_count {
-                let params = arm
-                    .params
-                    .iter()
-                    .take(source_op_param_count)
-                    .zip(param_tys.iter())
-                    .map(|(&p, ty)| self.bind_name_with_type(p, ty))
-                    .collect();
-                let param_types =
-                    param_tys.iter().map(crate::core::CoreType::try_from_infer).collect();
-                (params, param_types, state_source, parameter_ty.clone())
-            } else {
-                (
-                    arm.params
-                        .iter()
-                        .take(source_op_param_count)
-                        .map(|&p| self.bind_name(p))
-                        .collect(),
-                    Vec::new(),
-                    state_source,
-                    parameter_ty.clone(),
-                )
+        let params = arm
+            .params
+            .iter()
+            .zip(param_types)
+            .map(|(&p, ty)| self.bind_name_of_type(p, ty))
+            .collect();
+        // `resume` is a closure: without a recorded type it is still boxed.
+        let resume = match resume_ty {
+            Some(ty) => self.bind_name_of_type(arm.resume_param, Some(ty)),
+            None => {
+                let binder = self.bind_name(arm.resume_param);
+                crate::core::CoreBinder { rep: FluxRep::BoxedRep, ..binder }
             }
-        } else {
-            (
-                arm.params.iter().take(source_op_param_count).map(|&p| self.bind_name(p)).collect(),
-                Vec::new(),
-                state_source,
-                parameter_ty.clone(),
-            )
         };
-
-        // Resume is always a closure (boxed).
-        let resume = {
-            let id = super::super::CoreBinderId(self.next_binder_id);
-            self.next_binder_id += 1;
-            super::super::CoreBinder::with_rep(id, arm.resume_param, FluxRep::BoxedRep)
-        };
-        let resume_ty = op_sig.and_then(|(_param_tys, ret_ty)| {
-            crate::core::CoreType::try_from_infer(ret_ty).map(|op_ret_ty| {
-                let mut params = vec![op_ret_ty];
-                if let Some(parameter_ty) = parameter_ty.clone() {
-                    params.push(parameter_ty);
-                }
-                crate::core::CoreType::Function(
-                    params,
-                    Box::new(handle_result_ty.clone().unwrap_or(crate::core::CoreType::Abstract(
-                        crate::core::CoreAbstractType::Named(arm.resume_param, Vec::new()),
-                    ))),
-                )
-            })
-        });
 
         CoreHandler {
             operation: arm.operation_name,
             params,
-            param_types,
+            param_types: Vec::new(),
             state,
-            state_ty,
+            state_ty: parameter_ty,
             resume,
-            resume_ty,
+            resume_ty: None,
             body: self.lower_expr(&arm.body),
             span: arm.span,
         }
@@ -124,6 +93,7 @@ impl<'a> super::AstLowerer<'a> {
         &mut self,
         pat: CorePat,
         rhs: CoreExpr,
+        value: ExprId,
         span: Span,
         out: &mut Vec<CoreDef>,
     ) {
@@ -132,7 +102,7 @@ impl<'a> super::AstLowerer<'a> {
                 // Bind to a tmp first so rhs is evaluated once.
                 let tmp = crate::syntax::symbol::Symbol::new(5_000_000 + self.fresh);
                 self.fresh += 1;
-                let tmp_binder = self.fresh_binder(tmp);
+                let tmp_binder = self.bind_name_with_expr_type(tmp, value);
                 out.push(CoreDef::new(tmp_binder, rhs, false, span));
                 for (i, field_pat) in fields.into_iter().enumerate() {
                     if let CorePat::Var(binder) = field_pat {
@@ -157,63 +127,70 @@ impl<'a> super::AstLowerer<'a> {
                 // General case: bind to a tmp.
                 let tmp = crate::syntax::symbol::Symbol::new(5_000_000 + self.fresh);
                 self.fresh += 1;
-                out.push(CoreDef::new(self.fresh_binder(tmp), rhs, false, span));
+                let tmp_binder = self.bind_name_with_expr_type(tmp, value);
+                out.push(CoreDef::new(tmp_binder, rhs, false, span));
             }
         }
     }
 
     // ── Pure pattern lowering (no side effects) ─────────────────────────────
 
-    pub(super) fn lower_pattern(&mut self, pat: &Pattern) -> CorePat {
-        self.lower_pattern_typed(pat, None)
-    }
-
-    /// The types a constructor pattern knows for its `arity` fields: `Int` or
-    /// `Bool` where the constructor declares one, when the matched value's
-    /// type is the data type declaring it, and nothing anywhere else.
-    fn scalar_field_types(
-        &self,
+    /// The types of constructor `ctor`'s fields in a value of type `ty`, or
+    /// nothing for each of its `arity` fields when they aren't known. Where
+    /// two declarations disagree on them, each is a new type variable.
+    pub(super) fn ctor_field_types_at(
+        &mut self,
         ctor: crate::syntax::Identifier,
-        ty: Option<&InferType>,
+        ty: Option<&CoreType>,
         arity: usize,
-    ) -> Vec<Option<InferType>> {
-        use crate::types::type_constructor::TypeConstructor;
-
-        let declared = match (ty, self.ctor_field_types.get(&ctor)) {
-            (
-                Some(
-                    InferType::Con(TypeConstructor::Adt(adt))
-                    | InferType::App(TypeConstructor::Adt(adt), _),
-                ),
-                Some(Some((data, fields))),
-            ) if adt == data && fields.len() == arity => Some(fields),
-            _ => None,
-        };
-        (0..arity)
-            .map(|i| match self.core_type_from_type_expr(declared?.get(i)?)? {
-                crate::core::CoreType::Int => Some(InferType::Con(TypeConstructor::Int)),
-                crate::core::CoreType::Bool => Some(InferType::Con(TypeConstructor::Bool)),
-                _ => None,
-            })
-            .collect()
+    ) -> Vec<Option<CoreType>> {
+        match ty.and_then(|ty| self.ctors.fields_at(ctor, ty)) {
+            Some(fields) if fields.len() == arity => fields.into_iter().map(Some).collect(),
+            _ if ty.is_some_and(|ty| self.ctors.is_ambiguous(ctor, ty)) => {
+                (0..arity).map(|_| Some(self.fresh_type_var())).collect()
+            }
+            _ => vec![None; arity],
+        }
     }
 
-    /// Lower a pattern with an optional known type for the value being matched.
+    /// The type to give the parts of `pat` when it matches a value of type
+    /// `ty`.
     ///
-    /// When `ty` is `Some`, pattern variable binders get their `FluxRep` from
-    /// the decomposed type (mirroring HM inference's `bind_pattern_variables`).
-    /// When `ty` is `None`, falls back to `TaggedRep` (the default).
-    pub(super) fn lower_pattern_typed(&mut self, pat: &Pattern, ty: Option<&InferType>) -> CorePat {
-        use crate::types::type_constructor::TypeConstructor;
+    /// Inference accepts some patterns no value of `ty` can match, such as
+    /// `[h | t]` on an array. Such a pattern takes the type it would match,
+    /// over new type variables, as nothing else is known of its parts.
+    fn pattern_type<'t>(&mut self, pat: &Pattern, ty: &'t CoreType) -> Cow<'t, CoreType> {
+        let matched = match (pat, ty) {
+            (Pattern::Some { .. }, CoreType::Option(_))
+            | (Pattern::Left { .. } | Pattern::Right { .. }, CoreType::Either(..))
+            | (Pattern::Cons { .. }, CoreType::List(_)) => return Cow::Borrowed(ty),
+            (Pattern::Tuple { elements, .. }, CoreType::Tuple(types))
+                if elements.len() == types.len() =>
+            {
+                return Cow::Borrowed(ty);
+            }
+            (Pattern::Some { .. }, _) => CoreType::Option(Box::new(self.fresh_type_var())),
+            (Pattern::Left { .. } | Pattern::Right { .. }, _) => {
+                CoreType::Either(Box::new(self.fresh_type_var()), Box::new(self.fresh_type_var()))
+            }
+            (Pattern::Cons { .. }, _) => CoreType::List(Box::new(self.fresh_type_var())),
+            (Pattern::Tuple { elements, .. }, _) => {
+                CoreType::Tuple(elements.iter().map(|_| self.fresh_type_var()).collect())
+            }
+            _ => return Cow::Borrowed(ty),
+        };
+        Cow::Owned(matched)
+    }
 
+    /// Lower a pattern that matches a value of type `ty`, when it is known.
+    /// Each variable takes the type of the part of the value it binds.
+    pub(super) fn lower_pattern_typed(&mut self, pat: &Pattern, ty: Option<&CoreType>) -> CorePat {
+        let ty = ty.map(|ty| self.pattern_type(pat, ty));
+        let ty = ty.as_deref();
         match pat {
             Pattern::Wildcard { .. } => CorePat::Wildcard,
             Pattern::Identifier { name, .. } => {
-                if let Some(t) = ty {
-                    CorePat::Var(self.bind_name_with_type(*name, t))
-                } else {
-                    CorePat::Var(self.bind_name(*name))
-                }
+                CorePat::Var(self.bind_name_of_type(*name, ty.cloned()))
             }
             Pattern::Literal { expression, .. } => match expression {
                 Expression::Integer { value, .. } => CorePat::Lit(CoreLit::Int(*value)),
@@ -224,78 +201,66 @@ impl<'a> super::AstLowerer<'a> {
             },
             Pattern::None { .. } => CorePat::Con { tag: CoreTag::None, fields: Vec::new() },
             Pattern::Some { pattern, .. } => {
-                // Extract inner type from Option<T>
-                let inner_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::Option, args) if args.len() == 1 => {
-                        Some(&args[0])
-                    }
+                let inner_ty = match ty {
+                    Some(CoreType::Option(inner)) => Some(inner.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Some,
                     fields: vec![self.lower_pattern_typed(pattern, inner_ty)],
                 }
             }
             Pattern::Left { pattern, .. } => {
-                let left_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::Either, args) if args.len() == 2 => {
-                        Some(&args[0])
-                    }
+                let left_ty = match ty {
+                    Some(CoreType::Either(left, _)) => Some(left.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Left,
                     fields: vec![self.lower_pattern_typed(pattern, left_ty)],
                 }
             }
             Pattern::Right { pattern, .. } => {
-                let right_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::Either, args) if args.len() == 2 => {
-                        Some(&args[1])
-                    }
+                let right_ty = match ty {
+                    Some(CoreType::Either(_, right)) => Some(right.as_ref()),
                     _ => None,
-                });
+                };
                 CorePat::Con {
                     tag: CoreTag::Right,
                     fields: vec![self.lower_pattern_typed(pattern, right_ty)],
                 }
             }
             Pattern::Cons { head, tail, .. } => {
-                let elem_ty = ty.and_then(|t| match t {
-                    InferType::App(TypeConstructor::List, args) if args.len() == 1 => {
-                        Some(&args[0])
-                    }
-                    _ => None,
-                });
+                let (elem_ty, tail_ty) = match ty {
+                    Some(CoreType::List(elem)) => (Some(elem.as_ref()), ty),
+                    _ => (None, None),
+                };
                 CorePat::Con {
                     tag: CoreTag::Cons,
                     fields: vec![
                         self.lower_pattern_typed(head, elem_ty),
-                        self.lower_pattern_typed(tail, ty),
+                        self.lower_pattern_typed(tail, tail_ty),
                     ],
                 }
             }
             Pattern::EmptyList { .. } => CorePat::EmptyList,
             Pattern::Tuple { elements, .. } => {
-                let elem_types: Option<&[InferType]> = ty.and_then(|t| match t {
-                    InferType::Tuple(elems) if elems.len() == elements.len() => {
-                        Some(elems.as_slice())
+                let elem_types: Vec<Option<&CoreType>> = match ty {
+                    Some(CoreType::Tuple(elems)) if elems.len() == elements.len() => {
+                        elems.iter().map(Some).collect()
                     }
-                    _ => None,
-                });
-                CorePat::Tuple(match elem_types {
-                    Some(types) => elements
+                    _ => vec![None; elements.len()],
+                };
+                CorePat::Tuple(
+                    elements
                         .iter()
-                        .zip(types.iter())
-                        .map(|(p, t)| self.lower_pattern_typed(p, Some(t)))
+                        .zip(elem_types)
+                        .map(|(p, t)| self.lower_pattern_typed(p, t))
                         .collect(),
-                    None => elements.iter().map(|p| self.lower_pattern_typed(p, None)).collect(),
-                })
+                )
             }
             Pattern::Constructor { name, fields, .. } => {
-                // Only an Int or Bool field is typed: any other field's type
-                // can depend on the data type's parameters.
-                let field_types = self.scalar_field_types(*name, ty, fields.len());
+                let field_types = self.ctor_field_types_at(*name, ty, fields.len());
                 CorePat::Con {
                     tag: CoreTag::Named(*name),
                     fields: fields
@@ -311,20 +276,18 @@ impl<'a> super::AstLowerer<'a> {
                 // duplicate fields have already been diagnosed in HM; we
                 // recover with wildcards for any missing slot.
                 let declared = self.ctor_field_names.get(name).cloned().unwrap_or_default();
-                let field_types = self.scalar_field_types(*name, ty, declared.len());
+                let field_types = self.ctor_field_types_at(*name, ty, declared.len());
                 let mut positional: Vec<CorePat> =
                     (0..declared.len()).map(|_| CorePat::Wildcard).collect();
                 for field in fields {
                     if let Some(index) = declared.iter().position(|n| *n == field.name) {
                         let field_ty = field_types[index].as_ref();
-                        let sub = match (&field.pattern, field_ty) {
-                            (Some(p), _) => self.lower_pattern_typed(p, field_ty),
-                            (None, Some(t)) => {
-                                CorePat::Var(self.bind_name_with_type(field.name, t))
+                        positional[index] = match &field.pattern {
+                            Some(p) => self.lower_pattern_typed(p, field_ty),
+                            None => {
+                                CorePat::Var(self.bind_name_of_type(field.name, field_ty.cloned()))
                             }
-                            (None, None) => CorePat::Var(self.bind_name(field.name)),
                         };
-                        positional[index] = sub;
                     }
                 }
                 CorePat::Con { tag: CoreTag::Named(*name), fields: positional }
