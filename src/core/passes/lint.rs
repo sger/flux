@@ -9,6 +9,8 @@
 //! - A binder whose type Core records has the rep `rep_of` gives that type
 //!   (proposal 0213, rule 8), while `LintFlags::check_reps` is on. The type
 //!   is the binder's own, or else the one its binding form records
+//! - Every binder has a type of its own, definitions' binders included, while
+//!   `LintFlags::require_types` is on
 //!
 //! Modeled after GHC's Core Lint (`GHC.Core.Lint`) and Flux's Aether
 //! verifier (`src/aether/verify.rs`).
@@ -46,6 +48,8 @@ pub enum CoreLintErrorKind {
     LetRecGroupEmpty,
     /// A binder's `rep` differs from `rep_of` of the type Core records for it.
     RepMismatch,
+    /// A binder has no type of its own.
+    UntypedBinder,
 }
 
 /// Which checks a lint runs, as GHC's `LintFlags` switch checks by pass.
@@ -55,16 +59,22 @@ pub struct LintFlags {
     /// boxing changes reps by position on purpose (proposal 0210), so it is
     /// off for that pass's output, like GHC's `lf_check_fixed_rep`.
     pub check_reps: bool,
+    /// Whether every binder must have a type of its own. On for lowering's
+    /// output only: a pass can still make an untyped binder until proposal
+    /// 0213's Phase 3.
+    pub require_types: bool,
 }
 
 impl LintFlags {
     /// For explicit boxing's output, where reps no longer follow types.
-    pub const AFTER_BOXING: Self = Self { check_reps: false };
+    pub const AFTER_BOXING: Self = Self { check_reps: false, require_types: false };
+    /// For lowering's output, before any pass.
+    pub const LOWERED: Self = Self { check_reps: true, require_types: true };
 }
 
 impl Default for LintFlags {
     fn default() -> Self {
-        Self { check_reps: true }
+        Self { check_reps: true, require_types: false }
     }
 }
 
@@ -83,6 +93,7 @@ pub fn lint_core_program(
     let mut errors = Vec::new();
     for def in &program.defs {
         let mut linter = Linter::new(top_level.clone(), &program.types, flags);
+        linter.require_type(&def.binder);
         linter.expr(&def.expr);
         errors.extend(
             linter.errors.into_iter().map(|e| CoreLintError { def_name: Some(def.name), ..e }),
@@ -113,7 +124,7 @@ pub fn lint_core_expr(
 pub fn untyped_binders(def: &CoreDef, types: &TypeTable) -> usize {
     // Only the count is wanted: the walk starts with nothing in scope, and
     // what it reports is dropped.
-    let mut linter = Linter::new(HashSet::new(), types, LintFlags { check_reps: false });
+    let mut linter = Linter::new(HashSet::new(), types, LintFlags::AFTER_BOXING);
     linter.expr(&def.expr);
     linter.untyped
 }
@@ -155,6 +166,7 @@ impl<'a> Linter<'a> {
     /// check a binder with neither against.
     fn bind(&mut self, binder: &CoreBinder, ty: Option<&CoreType>) {
         self.in_scope.insert(binder.id);
+        self.require_type(binder);
         let types = self.types;
         let Some(ty) = binder.ty.map(|id| types.get(id)).or(ty) else {
             self.untyped += 1;
@@ -170,6 +182,17 @@ impl<'a> Linter<'a> {
                     binder.name.as_u32(),
                     binder.rep
                 ),
+            );
+        }
+    }
+
+    /// Reports `binder` when it has no type and the flags require one. A type
+    /// its binding form records beside it does not count.
+    fn require_type(&mut self, binder: &CoreBinder) {
+        if self.flags.require_types && binder.ty.is_none() {
+            self.report(
+                CoreLintErrorKind::UntypedBinder,
+                format!("binder {:?} (`{}`) has no type", binder.id, binder.name.as_u32()),
             );
         }
     }
@@ -649,6 +672,34 @@ mod tests {
         let int = types.intern(CoreType::Int);
         let typed = CoreBinder::typed(CoreBinderId(2), Symbol::new(2), int, &types);
         assert_eq!(untyped_binders(&def(typed), &types), 0);
+    }
+
+    /// `\(x: Int) -> x` whose lambda types `x`: lowering must type the
+    /// binders themselves, the parameter's and the definition's.
+    #[test]
+    fn lowering_s_output_must_type_every_binder() {
+        let untyped = make_program(vec![make_def(
+            0,
+            int_lam(CoreBinder { rep: FluxRep::IntRep, ..binder(1) }),
+        )]);
+        assert!(lint_core_program(&untyped, LintFlags::default()).is_ok());
+        let errors = lint_core_program(&untyped, LintFlags::LOWERED).unwrap_err();
+        let kinds: Vec<_> = errors.iter().map(|e| &e.kind).collect();
+        assert_eq!(kinds, [&CoreLintErrorKind::UntypedBinder, &CoreLintErrorKind::UntypedBinder]);
+
+        let mut typed = make_program(Vec::new());
+        let int = typed.types.intern(CoreType::Int);
+        let param = CoreBinder::typed(CoreBinderId(1), Symbol::new(1), int, &typed.types);
+        let mut def = make_def(0, int_lam(param));
+        let function = CoreType::Function(
+            vec![CoreType::Int],
+            CoreEffectRow::new([], None),
+            Box::new(CoreType::Int),
+        );
+        let function = typed.types.intern(function);
+        def.binder = CoreBinder::typed(CoreBinderId(0), Symbol::new(0), function, &typed.types);
+        typed.defs.push(def);
+        assert!(lint_core_program(&typed, LintFlags::LOWERED).is_ok());
     }
 
     #[test]
