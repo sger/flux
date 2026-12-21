@@ -172,10 +172,15 @@ impl<'a> InferCtx<'a> {
     ) -> InferType {
         let cond_ty = self.infer_expression(condition);
         self.unify_reporting(&cond_ty, &InferType::Con(TypeConstructor::Bool), span);
+        let Some(alternative) = alternative else {
+            // @KI-305: the value isn't the branch's alone, so checking the
+            // branch against the expected type would accept a missing `else`.
+            let then_ty = self.infer_block(consequence);
+            let actual = self.if_without_else_type(consequence, then_ty);
+            return self.unify_reporting(expected, &actual, span);
+        };
         self.check_block_value(consequence, expected);
-        if let Some(alt) = alternative {
-            self.check_block_value(alt, expected);
-        }
+        self.check_block_value(alternative, expected);
         expected.apply_type_subst(&self.subst)
     }
 
