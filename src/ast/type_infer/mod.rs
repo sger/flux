@@ -1150,8 +1150,25 @@ fn resolve_module_member_schemes(
         .collect()
 }
 
+/// The variables `scheme` leaves free, seen through `subst`. Each one may
+/// stand for a type or for an effect row.
+fn free_vars_through(scheme: &Scheme, subst: &TypeSubst) -> HashSet<TypeVarId> {
+    scheme
+        .free_vars()
+        .into_iter()
+        .flat_map(|var| match subst.get_row(var) {
+            Some(row) => row.apply_row_subst(subst).free_row_vars(),
+            None => InferType::Var(var).apply_type_subst(subst).free_vars(),
+        })
+        .collect()
+}
+
 /// Apply the final substitution to the records lowering reads, preserving
 /// the strict-types rule that fallback-tainted vars are never generalized.
+///
+/// A scheme stays quantified over its own variables only. One it left free
+/// belongs to an enclosing function, whose parameter a nested function
+/// captures.
 fn resolve_type_records(
     records: TypeRecords,
     subst: &TypeSubst,
@@ -1161,14 +1178,14 @@ fn resolve_type_records(
         .binding_schemes
         .into_iter()
         .map(|(id, scheme)| {
+            let captured = free_vars_through(&scheme, subst);
             let resolved_type = scheme.infer_type.apply_type_subst(subst);
             let mut forall = resolved_type
                 .free_vars()
                 .into_iter()
-                .filter(|v| !fallback_vars.contains(v))
+                .filter(|v| !captured.contains(v) && !fallback_vars.contains(v))
                 .collect::<Vec<_>>();
             forall.sort_unstable();
-            forall.dedup();
             (id, Scheme { forall, constraints: scheme.constraints, infer_type: resolved_type })
         })
         .collect();
