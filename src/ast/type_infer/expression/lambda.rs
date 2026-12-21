@@ -5,7 +5,7 @@ impl<'a> InferCtx<'a> {
     pub(super) fn infer_lambda_expression(&mut self, input: LambdaInferInput<'_>) -> InferType {
         self.env.enter_scope();
         let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
-        let type_params: HashMap<Identifier, TypeVarId> = HashMap::new();
+        let type_params = self.type_params_in_scope();
 
         let param_tys = self.infer_and_bind_parameter_types(
             &type_params,

@@ -230,7 +230,7 @@ impl<'a> InferCtx<'a> {
         // `TypeEnv::free_vars_through` and `docs/known_issues.md#ki-096`.
         self.improve_from_sole_candidates(window);
         let final_ty = final_ty.apply_type_subst(&self.subst);
-        let env_free = self.env.free_vars_through(&self.subst);
+        let env_free = self.with_enclosing_skolems(self.env.free_vars_through(&self.subst));
         let scheme = self.finalize_binding_scheme(BindingSchemeSpec {
             infer_type: &final_ty,
             env_free_vars: &env_free,
@@ -257,7 +257,7 @@ impl<'a> InferCtx<'a> {
         // one of them resolves to that rigid variable rather than to a nominal
         // type of the same name (KI-058). Cloned because the conversion needs
         // `&mut self`; the map holds one entry per declared parameter.
-        let type_params = self.signature_type_params.last().cloned().unwrap_or_default();
+        let type_params = self.type_params_in_scope();
         let Some(ann_ty) = self.infer_type_from_annotation(ann, &type_params, &mut row_var_env)
         else {
             return self.infer_expression(value).apply_type_subst(&self.subst);
