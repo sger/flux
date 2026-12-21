@@ -219,7 +219,6 @@ fn core_contract_violation_includes_boundary_label() {
     let ty =
         CoreType::Function(vec![CoreType::Int], CoreEffectRow::pure(), Box::new(CoreType::Var(7)));
     let def = CoreDef {
-        binder_types: Default::default(),
         name,
         binder: CoreBinder::new(CoreBinderId(0), name),
         expr: CoreExpr::Lit(CoreLit::Unit, Default::default()),

@@ -264,7 +264,6 @@ fn build_instance_dictionaries(
         let binder = CoreBinder::with_rep(CoreBinderId(binder_id), dict_name, FluxRep::BoxedRep);
 
         defs.push(CoreDef {
-            binder_types: Default::default(),
             name: dict_name,
             binder,
             expr: dict_expr,

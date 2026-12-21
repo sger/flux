@@ -640,8 +640,7 @@ fn check_pass(
 ) -> Result<(), Diagnostic> {
     verify_aether_contract_stage(def, expr, pass)?;
     if let Some(scope) = scope
-        && let Err(errors) =
-            lint::lint_core_expr(expr, scope, &def.binder_types, types, lint::LintFlags::default())
+        && let Err(errors) = lint::lint_core_expr(expr, scope, types, lint::LintFlags::default())
     {
         let name = interner.and_then(|i| i.try_resolve(def.name)).unwrap_or("?");
         return Err(core_lint_failure(&errors, &format!("`{pass}` in `{name}`"), interner));
