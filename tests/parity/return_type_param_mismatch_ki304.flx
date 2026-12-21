@@ -15,6 +15,14 @@ fn outer<a>(x: a) -> String {
     inner(0)
 }
 
+class Mapper<f> {
+    fn map_with<a, b>(x: f<a>, func: (a) -> b) -> f<b>
+}
+
+instance Mapper<List> {
+    fn map_with(x, func) { x } //~ E300
+}
+
 fn main() with IO {
     fn nested<a>(x: a) -> String { x } //~ E300
     print(nested(5))

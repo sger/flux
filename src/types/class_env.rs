@@ -1026,6 +1026,12 @@ impl ClassEnv {
         }
     }
 
+    /// Whether any class declares an associated type, and so whether
+    /// normalizing a type can change it.
+    pub fn declares_associated_types(&self) -> bool {
+        self.classes.values().any(|class| !class.associated_types.is_empty())
+    }
+
     /// The class that declares an associated type named `name`, if exactly one
     /// does.
     ///

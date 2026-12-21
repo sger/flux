@@ -35,6 +35,7 @@ use crate::{
     types::{
         class_env::{ClassEnv, instantiate_instance_type_expr},
         infer_type::InferType,
+        scheme::Scheme,
         type_constructor::TypeConstructor,
     },
 };
@@ -58,6 +59,16 @@ pub fn normalize_associated_types(
     interner: &Interner,
 ) -> InferType {
     normalize(ty, class_env, interner, &mut REDUCTION_FUEL.clone())
+}
+
+/// [`normalize_associated_types`] for the type a scheme quantifies.
+///
+/// @KI-304: a scheme built from a class method's signature, or loaded from an
+/// interface, was converted where no class environment was at hand. Its
+/// `Element<c>` stays an ordinary type constructor until this runs, and never
+/// equals the `Element<c>` an annotation in the program names.
+pub fn normalize_scheme(scheme: &mut Scheme, class_env: &ClassEnv, interner: &Interner) {
+    scheme.infer_type = normalize_associated_types(&scheme.infer_type, class_env, interner);
 }
 
 fn normalize(

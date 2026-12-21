@@ -52,7 +52,7 @@ impl<'a> InferCtx<'a> {
         let class_env = self.class_env.as_ref()?;
         let class = class_env.lookup_class_by_id(self.lookup_class_method(name)?)?;
         let method = class.methods.iter().find(|method| method.name == name)?;
-        Some(class.method_scheme(method, self.interner))
+        Some(self.class_method_scheme(class_env, class, method))
     }
 
     /// Handle future or unsupported expression variants.

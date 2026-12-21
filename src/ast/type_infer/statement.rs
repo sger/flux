@@ -303,8 +303,8 @@ impl<'a> InferCtx<'a> {
                 let val_resolved = val_ty.apply_type_subst(&self.subst);
                 let ann_resolved = ann_ty.apply_type_subst(&self.subst);
                 let name_str = self.interner.resolve(name).to_string();
-                let ann_str = display_infer_type(&ann_resolved, self.interner);
-                let val_str = display_infer_type(&val_resolved, self.interner);
+                let ann_str = self.display_type(&ann_resolved);
+                let val_str = self.display_type(&val_resolved);
                 let diag = crate::diagnostics::compiler_errors::let_annotation_type_mismatch(
                     self.file_path.clone(),
                     ann.span(),
