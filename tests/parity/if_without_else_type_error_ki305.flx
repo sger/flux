@@ -1,0 +1,34 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: an `if` with no `else` had its branch's type, but its value is `()` when the condition is false, so native printed a wrong Int and crashed on a Float
+
+fn in_a_let(n: Int) -> Int {
+    let y = if n < 2 { n } //~ E300
+    y + 1
+}
+
+fn a_float(n: Int) -> Float {
+    let y = if n < 2 { 1.5 } //~ E300
+    y + 1.0
+}
+
+fn as_the_result(n: Int) -> Int { if n < 2 { n } } //~ E300
+
+fn of_a_type_parameter<a>(c: Bool, x: a) -> a { if c { x } } //~ E300
+
+fn discarded(n: Int) -> Int {
+    if n < 2 { n + 1 }; //~ E300
+    n
+}
+
+fn nested(n: Int) -> Int {
+    if n < 2 { if n < 1 { n } } else { 3 } //~ E300
+}
+
+// The branch returns an Int, but the function ends with no value when the
+// condition is false.
+fn returns_in_one_case(n: Int) -> Int { if n < 2 { return n; } } //~ E300
+
+fn main() with IO {
+    print(if in_a_let(1) == 2 { 5 }) //~ E300
+}
