@@ -21,8 +21,8 @@ impl<'a> InferCtx<'a> {
     /// - Preserves existing function inference ordering and refinement conditions.
     pub(super) fn infer_function_declaration(&mut self, input: FnInferInput<'_>) {
         let constraint_start = self.binding_constraint_start();
-        // Map explicit type parameters (e.g. `T`, `U`) to fresh type variables.
-        let tp_map = self.allocate_type_parameter_vars(input.type_params);
+        let own_params = self.allocate_type_parameter_vars(input.type_params);
+        let tp_map = self.type_params_in_scope_with(own_params);
         let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
         self.emit_declared_type_param_constraints(input.type_params, &tp_map);
         let skolem_ids = self.mark_signature_skolems(input.type_params, &tp_map);
@@ -128,7 +128,9 @@ impl<'a> InferCtx<'a> {
         if parameter_types.iter().any(|ann| ann.is_none()) || return_type.is_none() {
             return None;
         }
-        let tp_map = self.allocate_type_parameter_vars(type_params);
+        let own_params = self.allocate_type_parameter_vars(type_params);
+        let mut forall: Vec<TypeVarId> = own_params.values().copied().collect();
+        let tp_map = self.type_params_in_scope_with(own_params);
         let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
         let param_tys: Vec<InferType> = parameter_types
             .iter()
@@ -145,7 +147,6 @@ impl<'a> InferCtx<'a> {
             self.infer_effect_row(effects, &mut row_var_env)
         };
         let fn_ty = InferType::Fun(param_tys, Box::new(ret_ty), effect_row);
-        let mut forall: Vec<TypeVarId> = tp_map.values().copied().collect();
         forall.extend(row_var_env.values().copied());
         forall.sort_unstable();
         forall.dedup();
@@ -198,6 +199,27 @@ impl<'a> InferCtx<'a> {
             }
         }
         constraints
+    }
+
+    /// The type parameters an annotation here may name: those of the functions
+    /// around it.
+    ///
+    /// @KI-304: a nested function and a lambda read their annotations with this
+    /// too. Without it, the `a` of an enclosing `fn outer<a>` is a nominal type
+    /// that only shares the name.
+    pub(super) fn type_params_in_scope(&self) -> HashMap<Identifier, TypeVarId> {
+        self.signature_type_params.last().cloned().unwrap_or_default()
+    }
+
+    /// [`Self::type_params_in_scope`] for a function's own signature:
+    /// `own_params` shadow the enclosing ones of the same name.
+    fn type_params_in_scope_with(
+        &self,
+        own_params: HashMap<Identifier, TypeVarId>,
+    ) -> HashMap<Identifier, TypeVarId> {
+        let mut type_params = self.type_params_in_scope();
+        type_params.extend(own_params);
+        type_params
     }
 
     /// Allocate fresh HM type variables for explicit generic type parameters.
@@ -608,7 +630,7 @@ impl<'a> InferCtx<'a> {
             if self.should_generalize_function(type_params, param_tys, &fn_ty, constraint_start) {
                 self.finalize_binding_scheme(BindingSchemeSpec {
                     infer_type: &fn_ty,
-                    env_free_vars: &self.env.free_vars(),
+                    env_free_vars: &self.with_enclosing_skolems(self.env.free_vars()),
                     window: constraint_start,
                     mode: MonoRestriction::Generalize,
                     binder: name,

@@ -690,6 +690,16 @@ impl<'a> InferCtx<'a> {
         }
     }
 
+    /// `env_free` with the type parameters of the signatures being checked,
+    /// none of which a binding in their bodies may quantify over.
+    ///
+    /// @KI-304: such a binding's annotation can name one that no variable in
+    /// scope mentions, as the `Option<a>` of a helper inside `fn none<a>()`.
+    fn with_enclosing_skolems(&self, mut env_free: HashSet<TypeVarId>) -> HashSet<TypeVarId> {
+        env_free.extend(&self.skolem_vars);
+        env_free
+    }
+
     /// Check if a name is a known class method. Returns its canonical class
     /// identity; short names are used only while resolving the source name.
     fn lookup_class_method(&self, name: Identifier) -> Option<crate::types::class_id::ClassId> {

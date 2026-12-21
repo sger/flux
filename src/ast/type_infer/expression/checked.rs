@@ -130,6 +130,7 @@ impl<'a> InferCtx<'a> {
             let actual = self.infer_lambda_expression(input);
             return self.unify_reporting(expected, &actual, lambda_span);
         }
+        let type_params = self.type_params_in_scope();
         self.env.enter_scope();
         for ((name, expected_ty), annotation) in
             input.parameters.iter().zip(expected_params.iter()).zip(input.parameter_types.iter())
@@ -138,7 +139,7 @@ impl<'a> InferCtx<'a> {
                 Some(ann) => {
                     let mut row_env = HashMap::new();
                     let ann_ty = self
-                        .infer_type_from_annotation(ann, &HashMap::new(), &mut row_env)
+                        .infer_type_from_annotation(ann, &type_params, &mut row_env)
                         .unwrap_or_else(|| expected_ty.clone());
                     self.unify_reporting(expected_ty, &ann_ty, ann.span())
                 }
