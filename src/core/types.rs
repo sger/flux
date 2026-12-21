@@ -53,6 +53,10 @@ pub enum CoreType {
     /// The dictionary of a class at the given arguments, whose fields
     /// [`DictTable`] gives.
     Dict(ClassId, Vec<CoreType>),
+    /// A class's associated type at arguments that don't select an instance
+    /// yet, as `Element<c>` is where `c` is a function's own type parameter.
+    /// Its value may be of any type, as a type variable's may.
+    Assoc(ClassId, Identifier, Vec<CoreType>),
 }
 
 /// The effects a function may perform: a set of labels, and a tail variable
@@ -91,16 +95,14 @@ impl CoreEffectRow {
 }
 
 impl CoreType {
-    /// The Core type of an inferred type. `None` only for an associated type
-    /// that hasn't reduced, which must never reach Core.
+    /// The Core type of an inferred type.
     ///
     /// Its free variables stay free: only [`Self::from_scheme`] quantifies.
-    pub fn try_from_infer(ty: &InferType) -> Option<Self> {
-        Some(match ty {
-            // An unreduced associated type must never reach Core: by this
-            // point it has either reduced or been reported. Refusing it keeps
-            // a stuck type from being lowered as though it were a real one.
-            InferType::Assoc(_, _, _) => return None,
+    pub fn from_infer(ty: &InferType) -> Self {
+        match ty {
+            InferType::Assoc(class, name, args) => {
+                CoreType::Assoc(*class, *name, Self::all_from_infer(args))
+            }
             InferType::Var(var) => CoreType::Var(*var),
             InferType::Con(tc) => match tc {
                 TypeConstructor::Int => CoreType::Int,
@@ -117,28 +119,28 @@ impl CoreType {
                 TypeConstructor::Adt(sym) => CoreType::Adt(*sym, Vec::new()),
             },
             InferType::App(tc, args) => {
-                CoreType::apply(CoreType::Con(tc.clone()), Self::all_from_infer(args)?)
+                CoreType::apply(CoreType::Con(tc.clone()), Self::all_from_infer(args))
             }
             InferType::Fun(params, ret, effects) => CoreType::Function(
-                Self::all_from_infer(params)?,
+                Self::all_from_infer(params),
                 CoreEffectRow::from_infer(effects),
-                Box::new(Self::try_from_infer(ret)?),
+                Box::new(Self::from_infer(ret)),
             ),
-            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems)?),
+            InferType::Tuple(elems) => CoreType::Tuple(Self::all_from_infer(elems)),
             InferType::HktApp(head, args) => {
-                CoreType::App(Box::new(Self::try_from_infer(head)?), Self::all_from_infer(args)?)
+                CoreType::App(Box::new(Self::from_infer(head)), Self::all_from_infer(args))
             }
-        })
+        }
     }
 
-    fn all_from_infer(tys: &[InferType]) -> Option<Vec<Self>> {
-        tys.iter().map(Self::try_from_infer).collect()
+    fn all_from_infer(tys: &[InferType]) -> Vec<Self> {
+        tys.iter().map(Self::from_infer).collect()
     }
 
     /// The Core type of `scheme`: its body under a `Forall` of its
     /// variables, each with the kind its uses give it.
-    pub fn from_scheme(scheme: &Scheme) -> Option<Self> {
-        Some(Self::quantified(&scheme.forall, Self::try_from_infer(&scheme.infer_type)?))
+    pub fn from_scheme(scheme: &Scheme) -> Self {
+        Self::quantified(&scheme.forall, Self::from_infer(&scheme.infer_type))
     }
 
     /// `body` under a `Forall` of those of `vars` it mentions, each with the
@@ -242,6 +244,7 @@ impl CoreType {
             CoreType::Tuple(elems) => CoreType::Tuple(all(elems)),
             CoreType::Adt(adt, args) => CoreType::Adt(*adt, all(args)),
             CoreType::Dict(class, args) => CoreType::Dict(*class, all(args)),
+            CoreType::Assoc(class, name, args) => CoreType::Assoc(*class, *name, all(args)),
             CoreType::Int
             | CoreType::Float
             | CoreType::Bool
@@ -301,9 +304,10 @@ impl CoreType {
                 left.collect_kinds(out);
                 right.collect_kinds(out);
             }
-            CoreType::Tuple(elems) | CoreType::Adt(_, elems) | CoreType::Dict(_, elems) => {
-                elems.iter().for_each(|elem| elem.collect_kinds(out))
-            }
+            CoreType::Tuple(elems)
+            | CoreType::Adt(_, elems)
+            | CoreType::Dict(_, elems)
+            | CoreType::Assoc(_, _, elems) => elems.iter().for_each(|elem| elem.collect_kinds(out)),
             CoreType::Function(params, row, ret) => {
                 params.iter().for_each(|param| param.collect_kinds(out));
                 if let Some(tail) = row.tail {
@@ -414,7 +418,7 @@ impl CtorTable {
                 .iter()
                 .map(|field| {
                     TypeEnv::infer_type_from_type_expr(field, &vars, interner)
-                        .and_then(|ty| CoreType::try_from_infer(&ty))
+                        .map(|ty| CoreType::from_infer(&ty))
                 })
                 .collect::<Option<Vec<_>>>()
                 .map(|fields| CtorType { adt, params: params.clone(), fields });
@@ -486,7 +490,7 @@ impl DictTable {
                     .iter()
                     .map(|arg| {
                         TypeEnv::infer_type_from_type_expr(arg, &vars, interner)
-                            .and_then(|ty| CoreType::try_from_infer(&ty))
+                            .map(|ty| CoreType::from_infer(&ty))
                     })
                     .collect::<Option<_>>()?;
                 Some(CoreType::Dict(superclass, args))
@@ -504,7 +508,7 @@ impl DictTable {
                     interner,
                 )?,
             };
-            let signature = CoreType::try_from_infer(&signature)?;
+            let signature = CoreType::from_infer(&signature);
             let own: Vec<_> = signature
                 .free_type_vars()
                 .into_iter()
@@ -543,9 +547,11 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
         | CoreType::Map(_, _)
         | CoreType::Adt(_, _)
         | CoreType::Dict(_, _) => FluxRep::BoxedRep,
-        CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) | CoreType::Forall(..) => {
-            FluxRep::TaggedRep
-        }
+        CoreType::Var(_)
+        | CoreType::Con(_)
+        | CoreType::App(..)
+        | CoreType::Forall(..)
+        | CoreType::Assoc(..) => FluxRep::TaggedRep,
     }
 }
 
@@ -612,7 +618,7 @@ mod tests {
             ),
         ];
         for (inferred, core) in cases {
-            assert_eq!(T::try_from_infer(&inferred), Some(core));
+            assert_eq!(T::from_infer(&inferred), core);
         }
     }
 
@@ -633,7 +639,7 @@ mod tests {
             ),
         ];
         for (inferred, core) in cases {
-            assert_eq!(T::try_from_infer(&inferred), Some(core));
+            assert_eq!(T::from_infer(&inferred), core);
         }
     }
 
@@ -647,12 +653,8 @@ mod tests {
             InferEffectRow::closed_from_symbols([io, console, io]),
         );
         assert_eq!(
-            T::try_from_infer(&inferred),
-            Some(T::Function(
-                vec![T::Int],
-                CoreEffectRow::new([console, io], None),
-                Box::new(T::Int)
-            ))
+            T::from_infer(&inferred),
+            T::Function(vec![T::Int], CoreEffectRow::new([console, io], None), Box::new(T::Int))
         );
     }
 
@@ -661,7 +663,7 @@ mod tests {
     fn a_polymorphic_function_type_is_not_quantified() {
         let inferred =
             I::Fun(vec![I::Var(1)], Box::new(I::Var(1)), InferEffectRow::open_from_symbols([], 9));
-        let ty = T::try_from_infer(&inferred).expect("a function type");
+        let ty = T::from_infer(&inferred);
         assert_eq!(
             ty,
             T::Function(vec![T::Var(1)], CoreEffectRow::new([], Some(9)), Box::new(T::Var(1)))
@@ -687,22 +689,26 @@ mod tests {
         );
         assert_eq!(
             T::from_scheme(&scheme(vec![1, 5, 7, 9])),
-            Some(T::Forall(
+            T::Forall(
                 vec![(1, Kind::Type), (5, Kind::type1()), (9, Kind::Effect)],
                 Box::new(function.clone())
-            ))
+            )
         );
-        assert_eq!(T::from_scheme(&scheme(Vec::new())), Some(function));
+        assert_eq!(T::from_scheme(&scheme(Vec::new())), function);
     }
 
+    /// `Element<c>` stays as it is until something fixes `c`, so its value
+    /// has the representation a type variable's has.
     #[test]
-    fn an_unreduced_associated_type_has_no_core_type() {
-        let assoc = I::Assoc(
-            crate::types::class_id::ClassId::from_local_name(Symbol::new(1)),
-            Symbol::new(2),
-            vec![int()],
-        );
-        assert_eq!(T::try_from_infer(&assoc), None);
+    fn an_unreduced_associated_type_keeps_its_arguments() {
+        let class = crate::types::class_id::ClassId::from_local_name(Symbol::new(1));
+        let element = Symbol::new(2);
+        let ty = T::from_infer(&I::Assoc(class, element, vec![I::Var(3)]));
+        assert_eq!(ty, T::Assoc(class, element, vec![T::Var(3)]));
+        assert_eq!(rep_of(&ty), R::TaggedRep);
+        assert_eq!(ty.free_type_vars().into_iter().collect::<Vec<_>>(), [3]);
+        let at_int = [(3, T::Int)].into_iter().collect();
+        assert_eq!(ty.substitute(&at_int), T::Assoc(class, element, vec![T::Int]));
     }
 
     #[test]

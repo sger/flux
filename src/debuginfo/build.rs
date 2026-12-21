@@ -362,9 +362,11 @@ impl<'a> Builder<'a> {
             ),
             CoreType::Adt(name, args) => self.adt(*name, args),
             CoreType::Forall(_, body) => return self.type_id(body),
-            CoreType::Var(_) | CoreType::Con(_) | CoreType::App(..) | CoreType::Dict(..) => {
-                DebugType::Dynamic
-            }
+            CoreType::Var(_)
+            | CoreType::Con(_)
+            | CoreType::App(..)
+            | CoreType::Dict(..)
+            | CoreType::Assoc(..) => DebugType::Dynamic,
         };
         self.intern(debug_ty)
     }

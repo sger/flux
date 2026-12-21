@@ -718,7 +718,7 @@ fn collect_core_bound_var_order(
                 collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
             }
         }
-        CoreType::Adt(_, args) | CoreType::Dict(_, args) => {
+        CoreType::Adt(_, args) | CoreType::Dict(_, args) | CoreType::Assoc(_, _, args) => {
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
             }
@@ -838,6 +838,15 @@ fn format_core_type(ty: &super::CoreType, interner: &Interner) -> String {
                 let rendered =
                     args.iter().map(|arg| go(arg, interner, names, next)).collect::<Vec<_>>();
                 format!("Dict<{name}<{}>>", rendered.join(", "))
+            }
+            CoreType::Assoc(_, name, args) => {
+                let name = interner
+                    .try_resolve(*name)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Assoc#{}", name.as_u32()));
+                let rendered =
+                    args.iter().map(|arg| go(arg, interner, names, next)).collect::<Vec<_>>();
+                format!("{name}<{}>", rendered.join(", "))
             }
         }
     }

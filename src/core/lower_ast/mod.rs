@@ -665,7 +665,7 @@ impl<'a> AstLowerer<'a> {
     /// The Core type of the expression `id`, under any specialisation in
     /// force.
     pub(super) fn expr_core_type(&self, id: ExprId) -> Option<super::CoreType> {
-        self.hm_type(id).as_ref().and_then(super::CoreType::try_from_infer)
+        self.hm_type(id).as_ref().map(super::CoreType::from_infer)
     }
 
     /// `ty` under the specialisation in force, if any. Binders' reps and the
@@ -684,7 +684,7 @@ impl<'a> AstLowerer<'a> {
         name: crate::syntax::Identifier,
         ty: &InferType,
     ) -> CoreBinder {
-        self.bind_name_of_type(name, super::CoreType::try_from_infer(ty))
+        self.bind_name_of_type(name, Some(super::CoreType::from_infer(ty)))
     }
 
     /// Create binders whose runtime representation is derived from HM param types.
@@ -781,7 +781,7 @@ impl<'a> AstLowerer<'a> {
         name: crate::syntax::Identifier,
         id: ExprId,
     ) -> CoreBinder {
-        let ty = self.nested_function_scheme(id).and_then(|scheme| self.scheme_core_type(scheme));
+        let ty = self.nested_function_scheme(id).map(|scheme| self.scheme_core_type(scheme));
         self.bind_name_of_type(name, ty)
     }
 
@@ -806,7 +806,7 @@ impl<'a> AstLowerer<'a> {
 
     /// Convert an HM-inferred expression type to a `CoreType`, if available.
     fn infer_core_type(&self, id: ExprId) -> Option<super::CoreType> {
-        self.hm_expr_types.get(&id).and_then(super::CoreType::try_from_infer)
+        self.hm_expr_types.get(&id).map(super::CoreType::from_infer)
     }
 
     fn lambda_signature_from_infer_type(
@@ -815,8 +815,8 @@ impl<'a> AstLowerer<'a> {
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
         match ty.map(|ty| self.under_active_subst(ty)).as_deref() {
             Some(InferType::Fun(params, ret, _)) => (
-                params.iter().map(super::CoreType::try_from_infer).collect(),
-                super::CoreType::try_from_infer(ret),
+                params.iter().map(|param| Some(super::CoreType::from_infer(param))).collect(),
+                Some(super::CoreType::from_infer(ret)),
             ),
             _ => (Vec::new(), None),
         }
@@ -864,23 +864,23 @@ impl<'a> AstLowerer<'a> {
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
         let scheme = self.function_scheme(fn_name)?;
-        let body = super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))?;
+        let body = super::CoreType::from_infer(&self.under_active_subst(&scheme.infer_type));
         let vars: Vec<_> = scheme.forall.iter().copied().chain(body.free_type_vars()).collect();
         Some(super::CoreType::quantified(&vars, body))
     }
 
     /// `scheme`'s Core type under the specialisation in force, which leaves
     /// unquantified each variable it replaces.
-    fn scheme_core_type(&self, scheme: &crate::types::scheme::Scheme) -> Option<super::CoreType> {
-        let body = super::CoreType::try_from_infer(&self.under_active_subst(&scheme.infer_type))?;
-        Some(super::CoreType::quantified(&scheme.forall, body))
+    fn scheme_core_type(&self, scheme: &crate::types::scheme::Scheme) -> super::CoreType {
+        let body = super::CoreType::from_infer(&self.under_active_subst(&scheme.infer_type));
+        super::CoreType::quantified(&scheme.forall, body)
     }
 
     /// A `let`'s type: the scheme inference recorded for it by its value's
     /// id, or else its value's type.
     fn let_core_type(&self, value: ExprId) -> Option<super::CoreType> {
         match self.records.and_then(|records| records.binding_schemes.get(&value)) {
-            Some(scheme) => self.scheme_core_type(scheme),
+            Some(scheme) => Some(self.scheme_core_type(scheme)),
             None => self.infer_core_type(value),
         }
     }
