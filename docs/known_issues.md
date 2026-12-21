@@ -68,6 +68,42 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-304 — A function may return a value that isn't of its declared type when a declared type parameter is involved
+
+**Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
+
+```flux
+fn swap<a, b>(x: a, y: b) -> (a, b) { (y, x) }
+
+fn main() with IO {
+    let p = swap(1, "s")
+    print(p.0 + 1)
+}
+```
+
+This compiles. The VM stops with E1004, a value with the wrong runtime type,
+and native prints `2182492389`. The smallest case is
+`fn cast<a>(x: a) -> String { x }`: `cast(5) + "!"` compiles, and both
+backends stop at run time with E1009. `fn cast<a, b>(x: a) -> b { x }`
+compiles too.
+
+**Cause.** The type of the body doesn't unify with the annotation, since `a`
+is rigid. `check_return_annotation` reports that only when both types pass
+`is_settled`, which means concrete, or an associated type that can't reduce
+over the signature's own rigid variables. A type that mentions `a` in any
+other way passes neither test, so the mismatch is dropped, and inference goes
+on with the declared type.
+
+The other checks of a rigid variable work: `x + 1` with `x: a`, a call such
+as `get(0) + 1` whose result is `a`, and an early `return x` are all E305.
+
+**Likely fix:** a rigid variable of the signature counts as settled, wherever
+it appears. The comment on `is_settled` warns that this reports ordinary types
+whose annotation isn't resolved yet, so the fix has to look at the unification
+error (`UnifyErrorKind::RigidBind`) or find those cases first. The programs in
+`lib/`, `examples/` and `tests/` that it newly rejects have to be read one by
+one.
+
 ### KI-303 — With `-O`, the message for a wrong argument doesn't name the function when the call is inlined
 
 **Severity:** Low (the error is right and in the right place; its message says less) · **Area:** source-level inlining (`type_informed_fold`, `src/ast/type_informed_fold.rs`), which runs before the inference that reports type errors · **Verified:** 2026-12-21 (`feat/typed-core-p1` on the VM and natively, and on the VM a build from before its first commit) · **From:** proposal 0213's Phase 1, where KI-302's fixture printed two messages in `parity-check --ways vm,vm_opt`
