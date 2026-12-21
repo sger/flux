@@ -532,13 +532,13 @@ letrec update : forall a. (Array<a>, Int, a) -> Array<a> =
 
 letrec sum : (Array<Int>) -> Int =
 λarr#226:Box.
-    let %t125:Box = (λa#227, x#228.
+    let %t125:Box = (λa#227:Int, x#228:Int.
       IAdd(a#227, x#228))
     fold#364(arr#226, 0, #4001461[synthetic]#1461)
 
 letrec product : (Array<Int>) -> Int =
 λarr#230:Box.
-    let %t126:Box = (λa#231, x#232.
+    let %t126:Box = (λa#231:Int, x#232:Int.
       IMul(a#231, x#232))
     fold#364(arr#230, 1, #4001462[synthetic]#1462)
 
@@ -847,7 +847,7 @@ letrec update_many : forall a. (Array<a>, List<(Int, a)>) -> Array<a> =
 
 letrec accum : forall a, b. (Int, a, List<(Int, b)>, (a, b) -> a) -> Array<a> =
 λsize#331:Int, init#332, pairs#333:Box, f#334:Box.
-    let base#341:Box = (let %t215:Box = (λ_#342.
+    let base#341:Box = (let %t215:Box = (λ_#342:Int.
       init#332)
     tabulate#296(size#331, #4001550[synthetic]#1550))
     letrec accum_go#335 = (λa#336:Box, ps#337:Box.

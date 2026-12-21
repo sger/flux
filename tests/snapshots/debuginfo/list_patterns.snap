@@ -9,7 +9,7 @@ main [fn] @3:1
   pattern t: List<Int> @21:9
   let __tmp_2000004: Unit @26:5 (artificial)
   pattern h: ? @27:9
-  pattern t: ? @27:9
+  pattern t: List<?> @27:9
   let nums: List<Int> @35:5
   let __tmp_2000003: Unit @36:5 (artificial)
   let list_length: (List<Int>) -> Int @39:5
