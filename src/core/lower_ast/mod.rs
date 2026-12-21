@@ -2054,6 +2054,38 @@ fn outer() -> String {
         assert_eq!(params[0].rep, crate::core::FluxRep::BoxedRep, "{:?}", params[0]);
     }
 
+    /// A list pattern's tail took the scrutinee's type whatever that was, so
+    /// matching `None` against `[h | t]`, which inference accepts, recorded
+    /// `t` as an Option. A tail is a list or, where the scrutinee isn't one,
+    /// untyped.
+    #[test]
+    fn a_list_patterns_tail_does_not_take_a_type_that_is_not_a_list() {
+        let src = r#"
+fn main() -> Int {
+    match None {
+        [h | t] -> 1,
+        _ -> 0,
+    }
+}
+"#;
+        let (prog, hm, interner) = parse_and_infer_full(src);
+        let core = lower_inferred(&prog, &hm, &interner);
+        let CoreExpr::Lam { body, .. } = &core.defs[0].expr else {
+            panic!("main is not a lambda: {:?}", core.defs[0].expr);
+        };
+        let CoreExpr::Case { alts, .. } = body.as_ref() else {
+            panic!("main's body is not a case: {body:?}");
+        };
+        let crate::core::CorePat::Con { fields, .. } = &alts[0].pat else {
+            panic!("not a constructor pattern: {:?}", alts[0].pat);
+        };
+        let crate::core::CorePat::Var(tail) = &fields[1] else {
+            panic!("the tail is not a variable: {:?}", fields[1]);
+        };
+        let ty = tail.ty.map(|ty| core.types.get(ty));
+        assert!(matches!(ty, None | Some(crate::core::CoreType::List(_))), "{ty:?}");
+    }
+
     /// KI-217: a module function's parameters came from a bare-name lookup
     /// in the final type environment, which returns the last binding of that
     /// name, here the top-level `size(x: Int)`. `M.size` takes Strings.
