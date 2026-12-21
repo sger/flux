@@ -5012,7 +5012,8 @@ The workaround in `discard_value` (`src/core/lower_ast/mod.rs`) is gone. The
 tests are `if_without_else_type_error_ki305.flx` and
 `if_without_else_ok_ki305.flx` in `tests/parity/`, and
 `a_discarded_if_without_an_else_does_not_have_its_branch_s_type_ki305`. No
-program in `lib/`, `examples/`, `tests/` or `benchmarks/` had to change.
+`.flx` file had to change, and one test in `tests/vm_runtime/vm_tests.rs` got
+an `else`.
 
 A branch whose type isn't known has to be `Unit`, so
 [KI-229](#ki-229)'s two unit types show up in one more place.
