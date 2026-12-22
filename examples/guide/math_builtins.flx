@@ -12,9 +12,9 @@
 // 3.5
 // -5
 // "Clamp examples:"
-// None
-// None
-// None
+// ()
+// ()
+// ()
 // parity-expected-stdout-end
 
 fn main() with IO {
