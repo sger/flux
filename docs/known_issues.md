@@ -120,6 +120,11 @@ function has no name. A function that isn't inlined, such as a recursive one,
 keeps its name. Likely fix: report the errors of the inference that runs
 before the inliner.
 
+A return mismatch is reported twice with `-O`: once for the function, and
+once for its inlined copy at each call, as `The body of \`lambda\``. Found
+2026-12-22 by `return_type_head_mismatch_ki308.flx`, whose `main` no longer
+calls the functions it refuses.
+
 ### KI-301 — `async_replay_opens_no_sockets` fails now and then: the recording can't listen on its port
 
 **Severity:** Low (one test fails now and then, and passes rerun) · **Area:** tests, `assert_tcp_replays_without_sockets` in `tests/replay/replay_cli_tests.rs`; the cause isn't found · **Verified:** 2026-12-20 (`feat/typed-core`) · **From:** `cargo xtask verify typed-core-p0b`
