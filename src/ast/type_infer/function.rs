@@ -487,6 +487,9 @@ impl<'a> InferCtx<'a> {
     /// body can't choose it. Leaving those out accepted
     /// `fn cast<a>(x: a) -> String { x }`, and native then read an `a` as a
     /// `String`.
+    ///
+    /// @KI-308: so does a failed pair whose heads differ, whatever variables
+    /// are left. Leaving those out accepted `fn f() -> Int { None }`.
     fn is_certain_mismatch(&self, error: &UnifyError, body: &InferType, ann: &InferType) -> bool {
         let settled =
             |ty: &InferType| ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var));
@@ -495,7 +498,32 @@ impl<'a> InferCtx<'a> {
         let may_reduce =
             |ty: &InferType| !settled(ty) && crate::types::assoc_type::contains_unreduced(ty);
         let is_rigid_bind = matches!(error.kind, UnifyErrorKind::RigidBind(_));
-        (settled(body) && settled(ann)) || (is_rigid_bind && !may_reduce(body) && !may_reduce(ann))
+        (settled(body) && settled(ann))
+            || (is_rigid_bind && !may_reduce(body) && !may_reduce(ann))
+            || self.is_head_conflict(error)
+    }
+
+    /// Whether the pair of types that `error` failed on can never unify,
+    /// because their outermost constructors differ.
+    ///
+    /// The pair is the innermost one that failed, so `[None]` against
+    /// `List<Int>` conflicts on `Option` against `Int`. A function against
+    /// data counts too, though `InferType::heads_conflict` leaves functions
+    /// undecided for the call-argument check.
+    fn is_head_conflict(&self, error: &UnifyError) -> bool {
+        if error.kind != UnifyErrorKind::Mismatch || error.effect_row {
+            return false;
+        }
+        let expected = error.expected.apply_type_subst(&self.subst);
+        let actual = error.actual.apply_type_subst(&self.subst);
+        let is_data = |ty: &InferType| {
+            matches!(ty, InferType::Con(_) | InferType::App(..) | InferType::Tuple(_))
+        };
+        let function_against_data =
+            |a: &InferType, b: &InferType| matches!(a, InferType::Fun(..)) && is_data(b);
+        expected.heads_conflict(&actual)
+            || function_against_data(&expected, &actual)
+            || function_against_data(&actual, &expected)
     }
 
     /// Unify the body type against the declared return annotation, emitting
