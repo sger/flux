@@ -1,0 +1,28 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: a body whose type had another head than the declared return type was accepted while its type still held a variable to solve, so the VM stopped at run time and native read a value at the wrong type
+
+fn none_as_int() -> Int { None } //~ E300
+fn empty_list_as_int() -> Int { [] } //~ E300
+fn list_of_options(n: Int) -> List<Int> { [None] } //~ E300
+fn some_as_list() -> List<Int> { Some(None) } //~ E300
+fn both_branches(n: Int) -> Int { if n > 0 { None } else { None } } //~ E300
+fn lambda_as_int() -> Int { \x -> x } //~ E300
+fn some_as_function() -> (Int) -> Int { Some(None) } //~ E300
+
+fn outer(n: Int) -> String {
+    fn inner() -> String { None } //~ E300
+    inner()
+}
+
+class Sized<a> {
+    fn size(x: a) -> Int
+}
+
+instance Sized<String> {
+    fn size(x) { None } //~ E300
+}
+
+fn main() with IO {
+    print(none_as_int())
+}

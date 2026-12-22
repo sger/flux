@@ -1813,6 +1813,23 @@ fn checked<b>(x: b) -> (b) -> b { \(y: b) -> x }
     }
 }
 
+/// A body whose type has another head than the declared return type is
+/// refused, though its type still holds a variable: no solution for it makes
+/// an `Option` an `Int`, or a function a `List`.
+#[test]
+fn a_return_type_with_another_head_is_refused_while_the_body_has_a_variable_ki308() {
+    let (result, _, _) = infer(
+        r#"
+fn none_as_int() -> Int { None }
+fn options_as_ints() -> List<Int> { [None] }
+fn lambda_as_list() -> List<Int> { \x -> x }
+"#,
+    );
+    let refused: Vec<_> =
+        result.diagnostics.iter().filter(|diag| diag.code() == Some("E300")).collect();
+    assert_eq!(refused.len(), 3, "{:#?}", result.diagnostics);
+}
+
 /// A handler arm's parameter and `resume` are recorded under the arm body's
 /// id: the parameter at the operation's signature, and `resume` from the
 /// operation's result to the handled expression's type.

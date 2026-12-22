@@ -1,0 +1,30 @@
+// parity: vm, llvm
+// expect: success
+// bug: guards the KI-308 fix against refusing a body whose type holds a variable that the declared return type does solve
+// parity-expected-stdout-begin
+// None
+// []
+// 2
+// 1
+// None
+// 3
+// parity-expected-stdout-end
+
+fn no_value() -> Option<Int> { None }
+fn no_items() -> List<Int> { [] }
+fn later_first() -> Int { declared_later(1) }
+fn declared_later(n: Int) -> Int { n + 1 }
+fn id<a>(x: a) -> a { x }
+fn through_id() -> Int { id(1) }
+fn nothing_yet<a>(x: a) -> Option<a> { if false { Some(x) } else { None } }
+// @KI-190: the lambda's parameter is annotated, or the VM stops with E1004.
+fn an_adder() -> (Int) -> Int { \(x: Int) -> x + 1 }
+
+fn main() with IO {
+    print(no_value())
+    print(no_items())
+    print(later_first())
+    print(through_id())
+    print(nothing_yet("s"))
+    print(an_adder()(2))
+}
