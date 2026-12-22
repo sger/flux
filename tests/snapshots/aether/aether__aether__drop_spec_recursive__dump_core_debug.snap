@@ -84,10 +84,10 @@ letrec assert_failed : (String) -> <Console> Unit =
 
 letrec assert_eq : forall a. (a, a) -> <Console> Unit =
 λa#59: a, b#60: a.
-    let %t2: () = (let %t3: ? = CmpEq(a#59, b#60)
+    let %t2: Unit = (let %t3: ? = CmpEq(a#59, b#60)
     case #4001356[synthetic]#1356 of
       true →
-        MakeTuple()
+        ()
       _ →
         let %t4: Unit = assert_failed#56("assert_eq")
         let %t5: Unit = perform Console.println(a#59)
@@ -97,10 +97,10 @@ letrec assert_eq : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_neq : forall a. (a, a) -> <Console> Unit =
 λa#66: a, b#67: a.
-    let %t7: () = (let %t8: ? = CmpNe(a#66, b#67)
+    let %t7: Unit = (let %t8: ? = CmpNe(a#66, b#67)
     case #4001357[synthetic]#1357 of
       true →
-        MakeTuple()
+        ()
       _ →
         let %t9: Unit = assert_failed#56("assert_neq")
         panic#1214("assert_neq failed"))
@@ -108,63 +108,63 @@ letrec assert_neq : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_true : (Bool) -> <Console> Unit =
 λx#71: Bool.
-    let %t10: () = (case x#71 of
+    let %t10: Unit = (case x#71 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_true failed"))
     ()
 
 letrec assert_false : (Bool) -> <Console> Unit =
 λx#74: Bool.
-    let %t11: () = (let %t12: ? @Bool = Not(x#74)
+    let %t11: Unit = (let %t12: ? @Bool = Not(x#74)
     case #4001358[synthetic]#1358 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_false failed"))
     ()
 
 letrec assert_gt : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#79: Dict<Ord<a>>, a#77: a, b#78: a.
-    let %t13: () = (let %t14: ? = (let %t15: ? = __dict_m8_466C6F772E4F7264_Ord#79.4
+    let %t13: Unit = (let %t14: ? = (let %t15: ? = __dict_m8_466C6F772E4F7264_Ord#79.4
     #4001359[synthetic]#1359(a#77, b#78))
     case #4001360[synthetic]#1360 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_gt failed"))
     ()
 
 letrec assert_lt : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#84: Dict<Ord<a>>, a#82: a, b#83: a.
-    let %t16: () = (let %t17: ? = (let %t18: ? = __dict_m8_466C6F772E4F7264_Ord#84.2
+    let %t16: Unit = (let %t17: ? = (let %t18: ? = __dict_m8_466C6F772E4F7264_Ord#84.2
     #4001361[synthetic]#1361(a#82, b#83))
     case #4001362[synthetic]#1362 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_lt failed"))
     ()
 
 letrec assert_gte : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#89: Dict<Ord<a>>, a#87: a, b#88: a.
-    let %t19: () = (let %t20: ? = (let %t21: ? = __dict_m8_466C6F772E4F7264_Ord#89.5
+    let %t19: Unit = (let %t20: ? = (let %t21: ? = __dict_m8_466C6F772E4F7264_Ord#89.5
     #4001363[synthetic]#1363(a#87, b#88))
     case #4001364[synthetic]#1364 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_gte failed"))
     ()
 
 letrec assert_lte : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#94: Dict<Ord<a>>, a#92: a, b#93: a.
-    let %t22: () = (let %t23: ? = (let %t24: ? = __dict_m8_466C6F772E4F7264_Ord#94.3
+    let %t22: Unit = (let %t23: ? = (let %t24: ? = __dict_m8_466C6F772E4F7264_Ord#94.3
     #4001365[synthetic]#1365(a#92, b#93))
     case #4001366[synthetic]#1366 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_lte failed"))
     ()
@@ -172,19 +172,19 @@ letrec assert_lte : forall a. (a, a) -> <Console> Unit =
 letrec assert_len : forall a. (a, Int) -> <Console> Unit =
 λcollection#97: a, expected#98: Int.
     let actual#100: Int = Len(collection#97)
-    let %t25: () = (let %t26: ? @Bool = ICmpEq(actual#100, expected#98)
+    let %t25: Unit = (let %t26: ? @Bool = ICmpEq(actual#100, expected#98)
     case #4001367[synthetic]#1367 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214("assert_len failed"))
     ()
 
 letrec assert_msg : (Bool, String) -> <Console> Unit =
 λcondition#102: Bool, message#103: String.
-    let %t27: () = (case condition#102 of
+    let %t27: Unit = (case condition#102 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic#1214(message#103))
     ()
@@ -282,14 +282,14 @@ letrec fold : forall a, b. (Array<a>, b, (b, a) -> b) -> b =
               fold_go#136(#4001395[synthetic]#1395, a#138))
     fold_go#136(0, acc#134)
 
-letrec each : forall a. (Array<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> () =
+letrec each : forall a. (Array<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#141: Array<a>, f#142: (a) -> Unit.
-    letrec each_go#143: (Int) -> () = (λidx#144: Int.
+    letrec each_go#143: (Int) -> Unit = (λidx#144: Int.
       let %t59: ? @Bool = (let %t60: ? = Len(arr#141)
       ICmpGe(idx#144, #4001396[synthetic]#1396))
       case #4001397[synthetic]#1397 of
         true →
-          MakeTuple()
+          ()
         _ →
           let %t61: ? = Index(arr#141, idx#144)
           case #4001398[synthetic]#1398 of
@@ -812,14 +812,14 @@ letrec find_index : forall a. (Array<a>, (a) -> Bool) -> Option<Int> =
               find_index_go#312(#4001541[synthetic]#1541))
     find_index_go#312(0)
 
-letrec each_indexed : forall a. (Array<a>, (Int, a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> () =
+letrec each_indexed : forall a. (Array<a>, (Int, a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#316: Array<a>, f#317: (Int, a) -> Unit.
-    letrec each_indexed_go#318: (Int) -> () = (λidx#319: Int.
+    letrec each_indexed_go#318: (Int) -> Unit = (λidx#319: Int.
       let %t206: ? @Bool = (let %t207: ? = Len(arr#316)
       ICmpGe(idx#319, #4001542[synthetic]#1542))
       case #4001543[synthetic]#1543 of
         true →
-          MakeTuple()
+          ()
         _ →
           let %t208: ? = Index(arr#316, idx#319)
           case #4001544[synthetic]#1544 of
@@ -1032,14 +1032,14 @@ letrec count : forall a. (List<a>, (a) -> Bool) -> Int =
           n#421)
     count_go#419(xs#417, 0)
 
-letrec each : forall a. (List<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> () =
+letrec each : forall a. (List<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λxs#425: List<a>, f#426: (a) -> Unit.
     case xs#425 of
       ::(h#427: a, t#428: List<a>) →
         let %t248: Unit = f#426(h#427)
         Flow.List#?[external].each(t#428, f#426)
       _ →
-        MakeTuple()
+        ()
 
 letrec take : forall a. (List<a>, Int) -> List<a> =
 λxs#431: List<a>, n#432: Int.
@@ -1934,7 +1934,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Opt
 
 letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#913: Array<a>.
-    letrec pa_go#915: (Int) -> <Console, FileSystem, Stdin, Env, Process> () = (λi#916: Int.
+    letrec pa_go#915: (Int) -> <Console, FileSystem, Stdin, Env, Process> Unit = (λi#916: Int.
       let %t394: ? @Bool = (let %t395: ? = Len(arr#913)
       ICmpLt(i#916, #4001728[synthetic]#1728))
       case #4001729[synthetic]#1729 of
@@ -1948,13 +1948,13 @@ letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Pro
           let %t398: ? @Int = IAdd(i#916, 1)
           pa_go#915(#4001731[synthetic]#1731)
         _ →
-          MakeTuple())
-    let %t399: () = pa_go#915(0)
+          ())
+    let %t399: Unit = pa_go#915(0)
     ()
 
 letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#920: Array<a>.
-    letrec pla_go#922: (Int) -> <Console, FileSystem, Stdin, Env, Process> () = (λi#923: Int.
+    letrec pla_go#922: (Int) -> <Console, FileSystem, Stdin, Env, Process> Unit = (λi#923: Int.
       let %t400: ? @Bool = (let %t401: ? = Len(arr#920)
       ICmpLt(i#923, #4001732[synthetic]#1732))
       case #4001733[synthetic]#1733 of
@@ -1968,8 +1968,8 @@ letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, P
           let %t404: ? @Int = IAdd(i#923, 1)
           pla_go#922(#4001735[synthetic]#1735)
         _ →
-          MakeTuple())
-    let %t405: () = pla_go#922(0)
+          ())
+    let %t405: Unit = pla_go#922(0)
     ()
 
 letrec read_lines : (String) -> <Console, FileSystem, Stdin, Env, Process> Array<String> =
@@ -2739,7 +2739,7 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
     handle Process {
       proc_run(__arg0#1352: String, __arg1#1353: Array<String>; __resume_default#1354: (String) -> Unit) →
         let %t480: ? @Box = ProcRun(__arg0#1352, __arg1#1353)
-        __resume_default#1354(#4001844[synthetic]#1844)
+        __resume_default#1354(#4001838[synthetic]#1838)
     } with
       let %t481: ? @Box = (λ__resume_default#1348: (String) -> Unit, __arg0#1347: String.
         let %t482: ? @Box = EnvVar(__arg0#1347)
@@ -2756,16 +2756,16 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
       handle Env {
         env_var(__arg0#1347: String; __resume_default#1348: (String) -> Unit) →
           let %t489: ? @Box = EnvVar(__arg0#1347)
-          __resume_default#1348(#4001840[synthetic]#1840)
+          __resume_default#1348(#4001834[synthetic]#1834)
         env_args(; __resume_default#1349: (Array<String>) -> Unit) →
           let %t490: ? @Box = EnvArgs()
-          __resume_default#1349(#4001841[synthetic]#1841)
+          __resume_default#1349(#4001835[synthetic]#1835)
         env_cwd(; __resume_default#1350: (String) -> Unit) →
           let %t491: ? @Box = EnvCwd()
-          __resume_default#1350(#4001842[synthetic]#1842)
+          __resume_default#1350(#4001836[synthetic]#1836)
         env_home_dir(; __resume_default#1351: (String) -> Unit) →
           let %t492: ? @Box = EnvHomeDir()
-          __resume_default#1351(#4001843[synthetic]#1843)
+          __resume_default#1351(#4001837[synthetic]#1837)
       } with
         let %t493: ? @Box = (λ__resume_default#1346: (String) -> Unit.
           let %t494: ? = __primop_read_stdin#1227()
@@ -2773,7 +2773,7 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
         handle Stdin {
           read_stdin(; __resume_default#1346: (String) -> Unit) →
             let %t495: ? = __primop_read_stdin#1227()
-            __resume_default#1346(#4001839[synthetic]#1839)
+            __resume_default#1346(#4001833[synthetic]#1833)
         } with
           let %t496: ? @Box = (λ__resume_default#1339: (String) -> Unit, __arg0#1338: String.
             let %t497: ? = __primop_read_file#1220(__arg0#1338)
@@ -2781,45 +2781,39 @@ letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
           let %t498: ? @Box = (λ__resume_default#1341: (Array<String>) -> Unit, __arg0#1340: String.
             let %t499: ? = __primop_read_lines#1222(__arg0#1340)
             __resume_default#1341(#4001827[synthetic]#1827))
-          let %t500: ? @Box = (λ__resume_default#1344: (()) -> Unit, __arg0#1342: String, __arg1#1343: String.
+          let %t500: ? @Box = (λ__resume_default#1344: (Unit) -> Unit, __arg0#1342: String, __arg1#1343: String.
             let %t501: Unit = __primop_write_file#1224(__arg0#1342, __arg1#1343)
-            let %t502: ? @Box = MakeTuple()
-            __resume_default#1344(#4001828[synthetic]#1828))
+            __resume_default#1344(()))
           handle FileSystem {
             read_file(__arg0#1338: String; __resume_default#1339: (String) -> Unit) →
-              let %t503: ? = __primop_read_file#1220(__arg0#1338)
-              __resume_default#1339(#4001836[synthetic]#1836)
+              let %t502: ? = __primop_read_file#1220(__arg0#1338)
+              __resume_default#1339(#4001831[synthetic]#1831)
             read_lines(__arg0#1340: String; __resume_default#1341: (Array<String>) -> Unit) →
-              let %t504: ? = __primop_read_lines#1222(__arg0#1340)
-              __resume_default#1341(#4001837[synthetic]#1837)
-            write_file(__arg0#1342: String, __arg1#1343: String; __resume_default#1344: (()) -> Unit) →
+              let %t503: ? = __primop_read_lines#1222(__arg0#1340)
+              __resume_default#1341(#4001832[synthetic]#1832)
+            write_file(__arg0#1342: String, __arg1#1343: String; __resume_default#1344: (Unit) -> Unit) →
               let %t501: Unit = __primop_write_file#1224(__arg0#1342, __arg1#1343)
-              let %t505: ? @Box = MakeTuple()
-              __resume_default#1344(#4001838[synthetic]#1838)
+              __resume_default#1344(())
           } with
-            let %t506: ? @Box = (λ__resume_default#1333: (()) -> Unit, __arg0#1332: a.
-              let %t507: Unit = __primop_print#1216(__arg0#1332)
-              let %t508: ? @Box = MakeTuple()
-              __resume_default#1333(#4001829[synthetic]#1829))
-            let %t509: ? @Box = (λ__resume_default#1336: (()) -> Unit, __arg0#1335: b.
-              let %t510: Unit = __primop_println#1218(__arg0#1335)
-              let %t511: ? @Box = MakeTuple()
-              __resume_default#1336(#4001830[synthetic]#1830))
+            let %t504: ? @Box = (λ__resume_default#1333: (Unit) -> Unit, __arg0#1332: a.
+              let %t505: Unit = __primop_print#1216(__arg0#1332)
+              __resume_default#1333(()))
+            let %t506: ? @Box = (λ__resume_default#1336: (Unit) -> Unit, __arg0#1335: b.
+              let %t507: Unit = __primop_println#1218(__arg0#1335)
+              __resume_default#1336(()))
             handle Console {
-              print(__arg0#1332: a; __resume_default#1333: (()) -> Unit) →
-                let %t507: Unit = __primop_print#1216(__arg0#1332)
-                let %t512: ? @Box = MakeTuple()
-                __resume_default#1333(#4001834[synthetic]#1834)
-              println(__arg0#1335: b; __resume_default#1336: (()) -> Unit) →
-                let %t510: Unit = __primop_println#1218(__arg0#1335)
-                let %t513: ? @Box = MakeTuple()
-                __resume_default#1336(#4001835[synthetic]#1835)
+              print(__arg0#1332: a; __resume_default#1333: (Unit) -> Unit) →
+                let %t505: Unit = __primop_print#1216(__arg0#1332)
+                __resume_default#1333(())
+              println(__arg0#1335: b; __resume_default#1336: (Unit) -> Unit) →
+                let %t507: Unit = __primop_println#1218(__arg0#1335)
+                __resume_default#1336(())
             } with
-              let %t514: ? @Box = (λ%t515: ? @Box.
+              let %t508: ? @Box = (λ%t509: ? @Box.
                 #6001819[synthetic]#1819)
-              let %t516: ? = (let %t517: ? @Box = MakeList(1, 2, 3)
-              rec_copy_or_keep#1325(#4001832[synthetic]#1832, false))
-              #6001817[synthetic]#1817(#4001831[synthetic]#1831, #4001833[synthetic]#1833)
+              let %t510: ? = (let %t511: ? @Box = MakeList(1, 2, 3)
+              rec_copy_or_keep#1325(#4001829[synthetic]#1829, false))
+              #6001817[synthetic]#1817(#4001828[synthetic]#1828, #4001830[synthetic]#1830)
 
 [ 1 of 18] Compiling  Add
 [ 2 of 18] Compiling  Assert

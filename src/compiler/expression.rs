@@ -826,6 +826,10 @@ impl Compiler {
                 }
                 self.emit_array_count(elements.len());
             }
+            // @KI-229: `()` is the unit value.
+            Expression::TupleLiteral { elements, .. } if elements.is_empty() => {
+                self.emit(OpCode::OpUnit, &[]);
+            }
             Expression::TupleLiteral { elements, .. } => {
                 for element in elements {
                     self.compile_non_tail_expression(element)?;
@@ -3284,6 +3288,8 @@ impl Compiler {
 
                 Ok(jumps)
             }
+            // @KI-229: `()` is the unit pattern, which unit always matches.
+            Pattern::Tuple { elements, .. } if elements.is_empty() => Ok(Vec::new()),
             Pattern::Tuple { elements, .. } => {
                 self.load_symbol(scrutinee);
                 self.emit(OpCode::OpIsTuple, &[]);

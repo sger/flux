@@ -174,6 +174,7 @@ impl<'a> super::AstLowerer<'a> {
                 CoreType::Either(Box::new(self.fresh_type_var()), Box::new(self.fresh_type_var()))
             }
             (Pattern::Cons { .. }, _) => CoreType::List(Box::new(self.fresh_type_var())),
+            (Pattern::Tuple { elements, .. }, _) if elements.is_empty() => CoreType::Unit,
             (Pattern::Tuple { elements, .. }, _) => {
                 CoreType::Tuple(elements.iter().map(|_| self.fresh_type_var()).collect())
             }
@@ -244,6 +245,8 @@ impl<'a> super::AstLowerer<'a> {
                 }
             }
             Pattern::EmptyList { .. } => CorePat::EmptyList,
+            // @KI-229: `()` is the unit pattern, which unit always matches.
+            Pattern::Tuple { elements, .. } if elements.is_empty() => CorePat::Wildcard,
             Pattern::Tuple { elements, .. } => {
                 let elem_types: Vec<Option<&CoreType>> = match ty {
                     Some(CoreType::Tuple(elems)) if elems.len() == elements.len() => {
