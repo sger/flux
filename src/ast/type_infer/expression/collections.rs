@@ -5,7 +5,7 @@ impl<'a> InferCtx<'a> {
     /// Infer tuple literals by inferring each element in order.
     pub(super) fn infer_tuple_literal_expression(&mut self, elements: &[Expression]) -> InferType {
         let elem_tys: Vec<InferType> = elements.iter().map(|e| self.infer_expression(e)).collect();
-        InferType::Tuple(elem_tys)
+        InferType::tuple(elem_tys)
     }
 
     /// Infer list literals and unify all elements with the first element type.

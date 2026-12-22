@@ -99,7 +99,7 @@ letrec assert_eq =
     let %t2 = (let %t3 = CmpEq(a, b)
     case %t3 of
       true →
-        MakeTuple()
+        ()
       _ →
         let %t4 = assert_failed("assert_eq")
         let %t5 = perform Console.println(a)
@@ -112,7 +112,7 @@ letrec assert_neq =
     let %t7 = (let %t8 = CmpNe(a, b)
     case %t8 of
       true →
-        MakeTuple()
+        ()
       _ →
         let %t9 = assert_failed("assert_neq")
         panic("assert_neq failed"))
@@ -122,7 +122,7 @@ letrec assert_true =
 λx.
     let %t10 = (case x of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_true failed"))
     ()
@@ -132,7 +132,7 @@ letrec assert_false =
     let %t11 = (let %t12 = Not(x)
     case %t12 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_false failed"))
     ()
@@ -143,7 +143,7 @@ letrec assert_gt =
     %t15(a, b))
     case %t14 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_gt failed"))
     ()
@@ -154,7 +154,7 @@ letrec assert_lt =
     %t18(a, b))
     case %t17 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_lt failed"))
     ()
@@ -165,7 +165,7 @@ letrec assert_gte =
     %t21(a, b))
     case %t20 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_gte failed"))
     ()
@@ -176,7 +176,7 @@ letrec assert_lte =
     %t24(a, b))
     case %t23 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_lte failed"))
     ()
@@ -187,7 +187,7 @@ letrec assert_len =
     let %t25 = (let %t26 = ICmpEq(actual, expected)
     case %t26 of
       true →
-        MakeTuple()
+        ()
       _ →
         panic("assert_len failed"))
     ()
@@ -196,7 +196,7 @@ letrec assert_msg =
 λcondition, message.
     let %t27 = (case condition of
       true →
-        MakeTuple()
+        ()
       _ →
         panic(message))
     ()
@@ -301,7 +301,7 @@ letrec each =
       ICmpGe(idx, %t60))
       case %t59 of
         true →
-          MakeTuple()
+          ()
         _ →
           let %t61 = Index(arr, idx)
           case %t61 of
@@ -831,7 +831,7 @@ letrec each_indexed =
       ICmpGe(idx, %t207))
       case %t206 of
         true →
-          MakeTuple()
+          ()
         _ →
           let %t208 = Index(arr, idx)
           case %t208 of
@@ -1051,7 +1051,7 @@ letrec each =
         let %t248 = f(h)
         Flow.List.each(t, f)
       _ →
-        MakeTuple()
+        ()
 
 letrec take =
 λxs, n.
@@ -1960,7 +1960,7 @@ letrec print_all =
           let %t398 = IAdd(i, 1)
           pa_go(%t398)
         _ →
-          MakeTuple())
+          ())
     let %t399 = pa_go(0)
     ()
 
@@ -1980,7 +1980,7 @@ letrec println_all =
           let %t404 = IAdd(i, 1)
           pla_go(%t404)
         _ →
-          MakeTuple())
+          ())
     let %t405 = pla_go(0)
     ()
 
@@ -2791,46 +2791,40 @@ let %t479 = (λ__resume_default, __arg0, __arg1.
           __resume_default(%t500))
         let %t501 = (λ__resume_default, __arg0, __arg1.
           let %t502 = __primop_write_file(__arg0, __arg1)
-          let %t503 = MakeTuple()
-          __resume_default(%t503))
+          __resume_default(()))
         handle FileSystem {
           read_file(__arg0; __resume_default) →
-            let %t504 = __primop_read_file(__arg0)
-            __resume_default(%t504)
+            let %t503 = __primop_read_file(__arg0)
+            __resume_default(%t503)
           read_lines(__arg0; __resume_default) →
-            let %t505 = __primop_read_lines(__arg0)
-            __resume_default(%t505)
+            let %t504 = __primop_read_lines(__arg0)
+            __resume_default(%t504)
           write_file(__arg0, __arg1; __resume_default) →
             let %t502 = __primop_write_file(__arg0, __arg1)
-            let %t506 = MakeTuple()
-            __resume_default(%t506)
+            __resume_default(())
         } with
+          let %t505 = (λ__resume_default, __arg0.
+            let %t506 = __primop_print(__arg0)
+            __resume_default(()))
           let %t507 = (λ__resume_default, __arg0.
-            let %t508 = __primop_print(__arg0)
-            let %t509 = MakeTuple()
-            __resume_default(%t509))
-          let %t510 = (λ__resume_default, __arg0.
-            let %t511 = __primop_println(__arg0)
-            let %t512 = MakeTuple()
-            __resume_default(%t512))
+            let %t508 = __primop_println(__arg0)
+            __resume_default(()))
           handle Console {
             print(__arg0; __resume_default) →
-              let %t508 = __primop_print(__arg0)
-              let %t513 = MakeTuple()
-              __resume_default(%t513)
+              let %t506 = __primop_print(__arg0)
+              __resume_default(())
             println(__arg0; __resume_default) →
-              let %t511 = __primop_println(__arg0)
-              let %t514 = MakeTuple()
-              __resume_default(%t514)
+              let %t508 = __primop_println(__arg0)
+              __resume_default(())
           } with
-            let %t515 = (let %t516 = (λ%t517.
-              %t517)
-            let %t518 = total_size(42, "hello")
-            %t507(%t516, %t518))
-            let %t519 = (λ%t520.
-              %t520)
-            let %t521 = size_twice("world")
-            %t507(%t519, %t521)
+            let %t509 = (let %t510 = (λ%t511.
+              %t511)
+            let %t512 = total_size(42, "hello")
+            %t505(%t510, %t512))
+            let %t513 = (λ%t514.
+              %t514)
+            let %t515 = size_twice("world")
+            %t505(%t513, %t515)
 
 [ 1 of 18] Compiling  Add
 [ 2 of 18] Compiling  Assert

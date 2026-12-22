@@ -3225,7 +3225,7 @@ pub(crate) fn instantiate_instance_type_expr(
                 }
             })
         }
-        TypeExpr::Tuple { elements, .. } => Some(InferType::Tuple(
+        TypeExpr::Tuple { elements, .. } => Some(InferType::tuple(
             elements
                 .iter()
                 .map(|elem| instantiate_instance_type_expr(elem, subst, interner))
@@ -3293,6 +3293,7 @@ impl ClassEnv {
                 _ => false,
             },
             TypeExpr::Tuple { elements, .. } => match actual {
+                InferType::Con(TypeConstructor::Unit) => elements.is_empty(),
                 InferType::Tuple(actual_elems) => {
                     elements.len() == actual_elems.len()
                         && elements

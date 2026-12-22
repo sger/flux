@@ -951,6 +951,10 @@ impl<'a> AstLowerer<'a> {
                     _ => super::CoreType::Adt(*name, args),
                 })
             }
+            // @KI-229: the annotation `()` is the unit type.
+            crate::syntax::type_expr::TypeExpr::Tuple { elements, .. } if elements.is_empty() => {
+                Some(super::CoreType::Unit)
+            }
             crate::syntax::type_expr::TypeExpr::Tuple { elements, .. } => {
                 Some(super::CoreType::Tuple(
                     elements

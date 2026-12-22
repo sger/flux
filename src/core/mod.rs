@@ -210,6 +210,8 @@ impl FluxRep {
                     }
                 }
             }
+            // @KI-229: the annotation `()` is the unit type.
+            TypeExpr::Tuple { elements, .. } if elements.is_empty() => FluxRep::UnitRep,
             TypeExpr::Tuple { .. } => FluxRep::BoxedRep,
             TypeExpr::Function { .. } => FluxRep::BoxedRep,
         }

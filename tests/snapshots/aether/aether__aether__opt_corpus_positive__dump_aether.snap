@@ -15,7 +15,7 @@ lam(name) ->
     Add("ASSERTION FAILED: ", name#57)
   perform /*yield_to*/ Console.println(<sym:4001384>#1384)
 ── fn assert_eq [yield×2] ──
-  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1  Yields: 2  Handles: 0  HandlerArms: 0
+  Dups: 0  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1  Yields: 2  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(a, b) ->
@@ -26,7 +26,7 @@ lam(a, b) ->
       true ->
           drop b#60 in
         drop a#59 in
-            MakeTuple()
+            ()
       _ ->
         let <sym:2000003> =
           aether_call[borrowed] assert_failed#56("assert_eq")
@@ -35,10 +35,9 @@ lam(a, b) ->
         let <sym:2000001> =
           perform /*yield_to*/ Console.println(b#60)
         aether_call[owned] panic#1214("assert_eq failed")
-  drop <sym:2000000>#61 in
-    ()
+  ()
 ── fn assert_neq ──
-  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1
+  Dups: 0  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 1
   FreshAllocs: 0
   verifier: ok
 lam(a, b) ->
@@ -47,43 +46,14 @@ lam(a, b) ->
       CmpNe(a#66, b#67)
     case <sym:4001386>#1386 of
       true ->
-        MakeTuple()
+        ()
       _ ->
         let <sym:2000005> =
           aether_call[borrowed] assert_failed#56("assert_neq")
         aether_call[owned] panic#1214("assert_neq failed")
-  drop <sym:2000004>#68 in
-    ()
-── fn assert_true ──
-  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
-  FreshAllocs: 0
-  verifier: ok
-lam(x) ->
-  let <sym:2000006> =
-    case x#71 of
-      true ->
-        MakeTuple()
-      _ ->
-        aether_call[owned] panic#1214("assert_true failed")
-  drop <sym:2000006>#72 in
-    ()
-── fn assert_false ──
-  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
-  FreshAllocs: 0
-  verifier: ok
-lam(x) ->
-  let <sym:2000007> =
-    let <sym:4001387> =
-      Not(x#74)
-    case <sym:4001387>#1387 of
-      true ->
-        MakeTuple()
-      _ ->
-        aether_call[owned] panic#1214("assert_false failed")
-  drop <sym:2000007>#75 in
-    ()
+  ()
 ── fn assert_gt ──
-  Dups: 0  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
@@ -95,15 +65,14 @@ lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
     case <sym:4001389>#1389 of
       true ->
         drop <sym:4001389>#1389 in
-          MakeTuple()
+          ()
       _ ->
         drop <sym:4001389>#1389 in
           aether_call[owned] panic#1214("assert_gt failed")
-    drop __dict_m8_466C6F772E4F7264_Ord#79 in
-  drop <sym:2000008>#80 in
-      ()
+  drop __dict_m8_466C6F772E4F7264_Ord#79 in
+    ()
 ── fn assert_lt ──
-  Dups: 0  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
@@ -115,15 +84,14 @@ lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
     case <sym:4001391>#1391 of
       true ->
         drop <sym:4001391>#1391 in
-          MakeTuple()
+          ()
       _ ->
         drop <sym:4001391>#1391 in
           aether_call[owned] panic#1214("assert_lt failed")
-    drop __dict_m8_466C6F772E4F7264_Ord#84 in
-  drop <sym:2000009>#85 in
-      ()
+  drop __dict_m8_466C6F772E4F7264_Ord#84 in
+    ()
 ── fn assert_gte ──
-  Dups: 0  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
@@ -135,15 +103,14 @@ lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
     case <sym:4001393>#1393 of
       true ->
         drop <sym:4001393>#1393 in
-          MakeTuple()
+          ()
       _ ->
         drop <sym:4001393>#1393 in
           aether_call[owned] panic#1214("assert_gte failed")
-    drop __dict_m8_466C6F772E4F7264_Ord#89 in
-  drop <sym:2000010>#90 in
-      ()
+  drop __dict_m8_466C6F772E4F7264_Ord#89 in
+    ()
 ── fn assert_lte ──
-  Dups: 0  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 0  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
@@ -155,36 +122,14 @@ lam(__dict_m8_466C6F772E4F7264_Ord, a, b) ->
     case <sym:4001395>#1395 of
       true ->
         drop <sym:4001395>#1395 in
-          MakeTuple()
+          ()
       _ ->
         drop <sym:4001395>#1395 in
           aether_call[owned] panic#1214("assert_lte failed")
-    drop __dict_m8_466C6F772E4F7264_Ord#94 in
-  drop <sym:2000011>#95 in
-      ()
-── fn assert_len ──
-  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
-  FreshAllocs: 0
-  verifier: ok
-lam(collection, expected) ->
-  let expected =
-    UnboxIntMove(expected#98)
-  let actual =
-    Len(collection#97)
-  let <sym:8001895> =
-    UnboxInt(actual#100)
-  let <sym:2000012> =
-    let <sym:4001396> =
-      ICmpEq(<sym:8001895>#1895, expected#1896)
-    case <sym:4001396>#1396 of
-      true ->
-        MakeTuple()
-      _ ->
-        aether_call[owned] panic#1214("assert_len failed")
-  drop <sym:2000012>#99 in
+  drop __dict_m8_466C6F772E4F7264_Ord#94 in
     ()
 ── fn assert_msg ──
-  Dups: 0  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(condition, message) ->
@@ -192,11 +137,10 @@ lam(condition, message) ->
     case condition#102 of
       true ->
         drop message#103 in
-          MakeTuple()
+          ()
       _ ->
         aether_call[owned] panic#1214(message#103)
-  drop <sym:2000013>#104 in
-    ()
+  ()
 ── fn debug [yield×1] ──
   Dups: 0  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
@@ -247,19 +191,19 @@ lam(arr, f) ->
       let <sym:4001403> =
         let <sym:4001402> =
           Len(arr#119)
-        let <sym:8001898> =
+        let <sym:8001892> =
           UnboxInt(<sym:4001402>#1402)
-        ICmpGe(idx#1897, <sym:8001898>#1898)
+        ICmpGe(idx#1891, <sym:8001892>#1892)
       case <sym:4001403>#1403 of
         true ->
           acc#123
         _ ->
           let <sym:4001404> =
-            let <sym:8001899> =
-              BoxInt(idx#1897)
+            let <sym:8001893> =
+              BoxInt(idx#1891)
             let <sym:7000001> =
-              Index(arr#119, <sym:8001899>#1899)
-            drop <sym:8001899>#1899 in
+              Index(arr#119, <sym:8001893>#1893)
+            drop <sym:8001893>#1893 in
               <sym:7000001>#4026531841
           case <sym:4001404>#1404 of
             Some(v) ->
@@ -267,34 +211,34 @@ lam(arr, f) ->
                 unique ->
                   free_shell <sym:4001404>#1404 in
                     let <sym:4001405> =
-                      IAdd(idx#1897, 1)
+                      IAdd(idx#1891, 1)
                     let <sym:4001407> =
                       let <sym:4001406> =
                         aether_call[owned] f#120(v#124)
                       aether_call[owned, owned] push#211(acc#123, <sym:4001406>#1406)
-                    let <sym:8001900> =
+                    let <sym:8001894> =
                       BoxInt(<sym:4001405>#1405)
-                    aether_call[owned, owned] map_go#121(<sym:8001900>#1900, <sym:4001407>#1407)
+                    aether_call[owned, owned] map_go#121(<sym:8001894>#1894, <sym:4001407>#1407)
                 shared ->
                   dup v#124 in
                     drop <sym:4001404>#1404 in
                       let <sym:4001405> =
-                        IAdd(idx#1897, 1)
+                        IAdd(idx#1891, 1)
                       let <sym:4001407> =
                         let <sym:4001406> =
                           aether_call[owned] f#120(v#124)
                         aether_call[owned, owned] push#211(acc#123, <sym:4001406>#1406)
-                      let <sym:8001900> =
+                      let <sym:8001894> =
                         BoxInt(<sym:4001405>#1405)
-                      aether_call[owned, owned] map_go#121(<sym:8001900>#1900, <sym:4001407>#1407)
+                      aether_call[owned, owned] map_go#121(<sym:8001894>#1894, <sym:4001407>#1407)
               }
             _ ->
               drop <sym:4001404>#1404 in
                 let <sym:4001408> =
-                  IAdd(idx#1897, 1)
-                let <sym:8001901> =
+                  IAdd(idx#1891, 1)
+                let <sym:8001895> =
                   BoxInt(<sym:4001408>#1408)
-                aether_call[owned, owned] map_go#121(<sym:8001901>#1901, acc#123)
+                aether_call[owned, owned] map_go#121(<sym:8001895>#1895, acc#123)
   let <sym:4001409> =
     MakeArray()
   let <sym:7000000> =
@@ -313,19 +257,19 @@ lam(arr, pred) ->
       let <sym:4001411> =
         let <sym:4001410> =
           Len(arr#126)
-        let <sym:8001903> =
+        let <sym:8001897> =
           UnboxInt(<sym:4001410>#1410)
-        ICmpGe(idx#1902, <sym:8001903>#1903)
+        ICmpGe(idx#1896, <sym:8001897>#1897)
       case <sym:4001411>#1411 of
         true ->
           acc#130
         _ ->
           let <sym:4001412> =
-            let <sym:8001904> =
-              BoxInt(idx#1902)
+            let <sym:8001898> =
+              BoxInt(idx#1896)
             let <sym:7000001> =
-              Index(arr#126, <sym:8001904>#1904)
-            drop <sym:8001904>#1904 in
+              Index(arr#126, <sym:8001898>#1898)
+            drop <sym:8001898>#1898 in
               <sym:7000001>#4026531841
           case <sym:4001412>#1412 of
             Some(v) ->
@@ -335,28 +279,28 @@ lam(arr, pred) ->
                 true ->
                   drop <sym:4001413>#1413 in
                     let <sym:4001414> =
-                      IAdd(idx#1902, 1)
+                      IAdd(idx#1896, 1)
                     let <sym:4001415> =
                       aether_call[owned, owned] push#211(acc#130, dup v#131 in v#131)
                     drop <sym:4001412>#1412 in
-                      let <sym:8001905> =
+                      let <sym:8001899> =
                         BoxInt(<sym:4001414>#1414)
-                      aether_call[owned, owned] filter_go#128(<sym:8001905>#1905, <sym:4001415>#1415)
+                      aether_call[owned, owned] filter_go#128(<sym:8001899>#1899, <sym:4001415>#1415)
                 _ ->
                     drop <sym:4001413>#1413 in
                   drop <sym:4001412>#1412 in
                       let <sym:4001416> =
-                        IAdd(idx#1902, 1)
-                      let <sym:8001906> =
+                        IAdd(idx#1896, 1)
+                      let <sym:8001900> =
                         BoxInt(<sym:4001416>#1416)
-                      aether_call[owned, owned] filter_go#128(<sym:8001906>#1906, acc#130)
+                      aether_call[owned, owned] filter_go#128(<sym:8001900>#1900, acc#130)
             _ ->
               drop <sym:4001412>#1412 in
                 let <sym:4001417> =
-                  IAdd(idx#1902, 1)
-                let <sym:8001907> =
+                  IAdd(idx#1896, 1)
+                let <sym:8001901> =
                   BoxInt(<sym:4001417>#1417)
-                aether_call[owned, owned] filter_go#128(<sym:8001907>#1907, acc#130)
+                aether_call[owned, owned] filter_go#128(<sym:8001901>#1901, acc#130)
   let <sym:4001418> =
     MakeArray()
   let <sym:7000000> =
@@ -375,19 +319,19 @@ lam(arr, acc, f) ->
       let <sym:4001420> =
         let <sym:4001419> =
           Len(arr#133)
-        let <sym:8001909> =
+        let <sym:8001903> =
           UnboxInt(<sym:4001419>#1419)
-        ICmpGe(idx#1908, <sym:8001909>#1909)
+        ICmpGe(idx#1902, <sym:8001903>#1903)
       case <sym:4001420>#1420 of
         true ->
           a#138
         _ ->
           let <sym:4001421> =
-            let <sym:8001910> =
-              BoxInt(idx#1908)
+            let <sym:8001904> =
+              BoxInt(idx#1902)
             let <sym:7000001> =
-              Index(arr#133, <sym:8001910>#1910)
-            drop <sym:8001910>#1910 in
+              Index(arr#133, <sym:8001904>#1904)
+            drop <sym:8001904>#1904 in
               <sym:7000001>#4026531841
           case <sym:4001421>#1421 of
             Some(v) ->
@@ -395,30 +339,30 @@ lam(arr, acc, f) ->
                 unique ->
                   free_shell <sym:4001421>#1421 in
                     let <sym:4001422> =
-                      IAdd(idx#1908, 1)
+                      IAdd(idx#1902, 1)
                     let <sym:4001423> =
                       aether_call[owned, owned] f#135(a#138, v#139)
-                    let <sym:8001911> =
+                    let <sym:8001905> =
                       BoxInt(<sym:4001422>#1422)
-                    aether_call[owned, owned] fold_go#136(<sym:8001911>#1911, <sym:4001423>#1423)
+                    aether_call[owned, owned] fold_go#136(<sym:8001905>#1905, <sym:4001423>#1423)
                 shared ->
                   dup v#139 in
                     drop <sym:4001421>#1421 in
                       let <sym:4001422> =
-                        IAdd(idx#1908, 1)
+                        IAdd(idx#1902, 1)
                       let <sym:4001423> =
                         aether_call[owned, owned] f#135(a#138, v#139)
-                      let <sym:8001911> =
+                      let <sym:8001905> =
                         BoxInt(<sym:4001422>#1422)
-                      aether_call[owned, owned] fold_go#136(<sym:8001911>#1911, <sym:4001423>#1423)
+                      aether_call[owned, owned] fold_go#136(<sym:8001905>#1905, <sym:4001423>#1423)
               }
             _ ->
               drop <sym:4001421>#1421 in
                 let <sym:4001424> =
-                  IAdd(idx#1908, 1)
-                let <sym:8001912> =
+                  IAdd(idx#1902, 1)
+                let <sym:8001906> =
                   BoxInt(<sym:4001424>#1424)
-                aether_call[owned, owned] fold_go#136(<sym:8001912>#1912, a#138)
+                aether_call[owned, owned] fold_go#136(<sym:8001906>#1906, a#138)
   let <sym:7000000> =
     aether_call[owned, owned] fold_go#136(0, acc#134)
   drop fold_go#136 in
@@ -435,19 +379,19 @@ lam(arr, f) ->
       let <sym:4001426> =
         let <sym:4001425> =
           Len(arr#141)
-        let <sym:8001914> =
+        let <sym:8001908> =
           UnboxInt(<sym:4001425>#1425)
-        ICmpGe(idx#1913, <sym:8001914>#1914)
+        ICmpGe(idx#1907, <sym:8001908>#1908)
       case <sym:4001426>#1426 of
         true ->
-          MakeTuple()
+          ()
         _ ->
           let <sym:4001427> =
-            let <sym:8001915> =
-              BoxInt(idx#1913)
+            let <sym:8001909> =
+              BoxInt(idx#1907)
             let <sym:7000001> =
-              Index(arr#141, <sym:8001915>#1915)
-            drop <sym:8001915>#1915 in
+              Index(arr#141, <sym:8001909>#1909)
+            drop <sym:8001909>#1909 in
               <sym:7000001>#4026531841
           case <sym:4001427>#1427 of
             Some(v) ->
@@ -457,28 +401,28 @@ lam(arr, f) ->
                     let <sym:2000017> =
                       aether_call[owned] f#142(v#145)
                     let <sym:4001428> =
-                      IAdd(idx#1913, 1)
-                    let <sym:8001916> =
+                      IAdd(idx#1907, 1)
+                    let <sym:8001910> =
                       BoxInt(<sym:4001428>#1428)
-                    aether_call[owned] each_go#143(<sym:8001916>#1916)
+                    aether_call[owned] each_go#143(<sym:8001910>#1910)
                 shared ->
                   dup v#145 in
                     drop <sym:4001427>#1427 in
                       let <sym:2000017> =
                         aether_call[owned] f#142(v#145)
                       let <sym:4001428> =
-                        IAdd(idx#1913, 1)
-                      let <sym:8001916> =
+                        IAdd(idx#1907, 1)
+                      let <sym:8001910> =
                         BoxInt(<sym:4001428>#1428)
-                      aether_call[owned] each_go#143(<sym:8001916>#1916)
+                      aether_call[owned] each_go#143(<sym:8001910>#1910)
               }
             _ ->
               drop <sym:4001427>#1427 in
                 let <sym:4001429> =
-                  IAdd(idx#1913, 1)
-                let <sym:8001917> =
+                  IAdd(idx#1907, 1)
+                let <sym:8001911> =
                   BoxInt(<sym:4001429>#1429)
-                aether_call[owned] each_go#143(<sym:8001917>#1917)
+                aether_call[owned] each_go#143(<sym:8001911>#1911)
   let <sym:7000000> =
     aether_call[owned] each_go#143(0)
   drop each_go#143 in
@@ -495,19 +439,19 @@ lam(arr, pred) ->
       let <sym:4001431> =
         let <sym:4001430> =
           Len(arr#148)
-        let <sym:8001919> =
+        let <sym:8001913> =
           UnboxInt(<sym:4001430>#1430)
-        ICmpGe(idx#1918, <sym:8001919>#1919)
+        ICmpGe(idx#1912, <sym:8001913>#1913)
       case <sym:4001431>#1431 of
         true ->
           false
         _ ->
           let <sym:4001432> =
-            let <sym:8001920> =
-              BoxInt(idx#1918)
+            let <sym:8001914> =
+              BoxInt(idx#1912)
             let <sym:7000001> =
-              Index(arr#148, <sym:8001920>#1920)
-            drop <sym:8001920>#1920 in
+              Index(arr#148, <sym:8001914>#1914)
+            drop <sym:8001914>#1914 in
               <sym:7000001>#4026531841
           case <sym:4001432>#1432 of
             Some(v) ->
@@ -523,10 +467,10 @@ lam(arr, pred) ->
                       _ ->
                         drop <sym:4001433>#1433 in
                           let <sym:4001434> =
-                            IAdd(idx#1918, 1)
-                          let <sym:8001921> =
+                            IAdd(idx#1912, 1)
+                          let <sym:8001915> =
                             BoxInt(<sym:4001434>#1434)
-                          aether_call[owned] any_go#150(<sym:8001921>#1921)
+                          aether_call[owned] any_go#150(<sym:8001915>#1915)
                 shared ->
                   dup v#152 in
                     drop <sym:4001432>#1432 in
@@ -539,18 +483,18 @@ lam(arr, pred) ->
                         _ ->
                           drop <sym:4001433>#1433 in
                             let <sym:4001434> =
-                              IAdd(idx#1918, 1)
-                            let <sym:8001921> =
+                              IAdd(idx#1912, 1)
+                            let <sym:8001915> =
                               BoxInt(<sym:4001434>#1434)
-                            aether_call[owned] any_go#150(<sym:8001921>#1921)
+                            aether_call[owned] any_go#150(<sym:8001915>#1915)
               }
             _ ->
               drop <sym:4001432>#1432 in
                 let <sym:4001435> =
-                  IAdd(idx#1918, 1)
-                let <sym:8001922> =
+                  IAdd(idx#1912, 1)
+                let <sym:8001916> =
                   BoxInt(<sym:4001435>#1435)
-                aether_call[owned] any_go#150(<sym:8001922>#1922)
+                aether_call[owned] any_go#150(<sym:8001916>#1916)
   let <sym:7000000> =
     aether_call[owned] any_go#150(0)
   drop any_go#150 in
@@ -567,19 +511,19 @@ lam(arr, pred) ->
       let <sym:4001437> =
         let <sym:4001436> =
           Len(arr#154)
-        let <sym:8001924> =
+        let <sym:8001918> =
           UnboxInt(<sym:4001436>#1436)
-        ICmpGe(idx#1923, <sym:8001924>#1924)
+        ICmpGe(idx#1917, <sym:8001918>#1918)
       case <sym:4001437>#1437 of
         true ->
           true
         _ ->
           let <sym:4001438> =
-            let <sym:8001925> =
-              BoxInt(idx#1923)
+            let <sym:8001919> =
+              BoxInt(idx#1917)
             let <sym:7000001> =
-              Index(arr#154, <sym:8001925>#1925)
-            drop <sym:8001925>#1925 in
+              Index(arr#154, <sym:8001919>#1919)
+            drop <sym:8001919>#1919 in
               <sym:7000001>#4026531841
           case <sym:4001438>#1438 of
             Some(v) ->
@@ -592,10 +536,10 @@ lam(arr, pred) ->
                       true ->
                         drop <sym:4001439>#1439 in
                           let <sym:4001440> =
-                            IAdd(idx#1923, 1)
-                          let <sym:8001926> =
+                            IAdd(idx#1917, 1)
+                          let <sym:8001920> =
                             BoxInt(<sym:4001440>#1440)
-                          aether_call[owned] all_go#156(<sym:8001926>#1926)
+                          aether_call[owned] all_go#156(<sym:8001920>#1920)
                       _ ->
                         drop <sym:4001439>#1439 in
                           false
@@ -608,10 +552,10 @@ lam(arr, pred) ->
                         true ->
                           drop <sym:4001439>#1439 in
                             let <sym:4001440> =
-                              IAdd(idx#1923, 1)
-                            let <sym:8001926> =
+                              IAdd(idx#1917, 1)
+                            let <sym:8001920> =
                               BoxInt(<sym:4001440>#1440)
-                            aether_call[owned] all_go#156(<sym:8001926>#1926)
+                            aether_call[owned] all_go#156(<sym:8001920>#1920)
                         _ ->
                           drop <sym:4001439>#1439 in
                             false
@@ -619,10 +563,10 @@ lam(arr, pred) ->
             _ ->
               drop <sym:4001438>#1438 in
                 let <sym:4001441> =
-                  IAdd(idx#1923, 1)
-                let <sym:8001927> =
+                  IAdd(idx#1917, 1)
+                let <sym:8001921> =
                   BoxInt(<sym:4001441>#1441)
-                aether_call[owned] all_go#156(<sym:8001927>#1927)
+                aether_call[owned] all_go#156(<sym:8001921>#1921)
   let <sym:7000000> =
     aether_call[owned] all_go#156(0)
   drop all_go#156 in
@@ -639,19 +583,19 @@ lam(arr, pred) ->
       let <sym:4001443> =
         let <sym:4001442> =
           Len(arr#160)
-        let <sym:8001929> =
+        let <sym:8001923> =
           UnboxInt(<sym:4001442>#1442)
-        ICmpGe(idx#1928, <sym:8001929>#1929)
+        ICmpGe(idx#1922, <sym:8001923>#1923)
       case <sym:4001443>#1443 of
         true ->
           None
         _ ->
           let <sym:4001444> =
-            let <sym:8001930> =
-              BoxInt(idx#1928)
+            let <sym:8001924> =
+              BoxInt(idx#1922)
             let <sym:7000001> =
-              Index(arr#160, <sym:8001930>#1930)
-            drop <sym:8001930>#1930 in
+              Index(arr#160, <sym:8001924>#1924)
+            drop <sym:8001924>#1924 in
               <sym:7000001>#4026531841
           case <sym:4001444>#1444 of
             Some(v) ->
@@ -667,17 +611,17 @@ lam(arr, pred) ->
                       drop <sym:4001445>#1445 in
                     drop <sym:4001444>#1444 in
                           let <sym:4001446> =
-                            IAdd(idx#1928, 1)
-                          let <sym:8001931> =
+                            IAdd(idx#1922, 1)
+                          let <sym:8001925> =
                             BoxInt(<sym:4001446>#1446)
-                          aether_call[owned] find_go#162(<sym:8001931>#1931)
+                          aether_call[owned] find_go#162(<sym:8001925>#1925)
             _ ->
               drop <sym:4001444>#1444 in
                 let <sym:4001447> =
-                  IAdd(idx#1928, 1)
-                let <sym:8001932> =
+                  IAdd(idx#1922, 1)
+                let <sym:8001926> =
                   BoxInt(<sym:4001447>#1447)
-                aether_call[owned] find_go#162(<sym:8001932>#1932)
+                aether_call[owned] find_go#162(<sym:8001926>#1926)
   let <sym:7000000> =
     aether_call[owned] find_go#162(0)
   drop find_go#162 in
@@ -696,21 +640,21 @@ lam(arr, pred) ->
       let <sym:4001449> =
         let <sym:4001448> =
           Len(arr#166)
-        let <sym:8001934> =
+        let <sym:8001928> =
           UnboxInt(<sym:4001448>#1448)
-        ICmpGe(idx#1933, <sym:8001934>#1934)
+        ICmpGe(idx#1927, <sym:8001928>#1928)
       case <sym:4001449>#1449 of
         true ->
-          let <sym:8001936> =
-            BoxInt(n#1935)
-          <sym:8001936>#1936
+          let <sym:8001930> =
+            BoxInt(n#1929)
+          <sym:8001930>#1930
         _ ->
           let <sym:4001450> =
-            let <sym:8001937> =
-              BoxInt(idx#1933)
+            let <sym:8001931> =
+              BoxInt(idx#1927)
             let <sym:7000001> =
-              Index(arr#166, <sym:8001937>#1937)
-            drop <sym:8001937>#1937 in
+              Index(arr#166, <sym:8001931>#1931)
+            drop <sym:8001931>#1931 in
               <sym:7000001>#4026531841
           case <sym:4001450>#1450 of
             Some(v) ->
@@ -723,23 +667,23 @@ lam(arr, pred) ->
                       true ->
                         drop <sym:4001451>#1451 in
                           let <sym:4001452> =
-                            IAdd(idx#1933, 1)
+                            IAdd(idx#1927, 1)
                           let <sym:4001453> =
-                            IAdd(n#1935, 1)
-                          let <sym:8001938> =
+                            IAdd(n#1929, 1)
+                          let <sym:8001932> =
                             BoxInt(<sym:4001452>#1452)
-                          let <sym:8001939> =
+                          let <sym:8001933> =
                             BoxInt(<sym:4001453>#1453)
-                          aether_call[owned, owned] count_go#168(<sym:8001938>#1938, <sym:8001939>#1939)
+                          aether_call[owned, owned] count_go#168(<sym:8001932>#1932, <sym:8001933>#1933)
                       _ ->
                         drop <sym:4001451>#1451 in
                           let <sym:4001454> =
-                            IAdd(idx#1933, 1)
-                          let <sym:8001940> =
+                            IAdd(idx#1927, 1)
+                          let <sym:8001934> =
                             BoxInt(<sym:4001454>#1454)
-                          let <sym:8001941> =
-                            BoxInt(n#1935)
-                          aether_call[owned, owned] count_go#168(<sym:8001940>#1940, <sym:8001941>#1941)
+                          let <sym:8001935> =
+                            BoxInt(n#1929)
+                          aether_call[owned, owned] count_go#168(<sym:8001934>#1934, <sym:8001935>#1935)
                 shared ->
                   dup v#171 in
                     drop <sym:4001450>#1450 in
@@ -749,33 +693,33 @@ lam(arr, pred) ->
                         true ->
                           drop <sym:4001451>#1451 in
                             let <sym:4001452> =
-                              IAdd(idx#1933, 1)
+                              IAdd(idx#1927, 1)
                             let <sym:4001453> =
-                              IAdd(n#1935, 1)
-                            let <sym:8001938> =
+                              IAdd(n#1929, 1)
+                            let <sym:8001932> =
                               BoxInt(<sym:4001452>#1452)
-                            let <sym:8001939> =
+                            let <sym:8001933> =
                               BoxInt(<sym:4001453>#1453)
-                            aether_call[owned, owned] count_go#168(<sym:8001938>#1938, <sym:8001939>#1939)
+                            aether_call[owned, owned] count_go#168(<sym:8001932>#1932, <sym:8001933>#1933)
                         _ ->
                           drop <sym:4001451>#1451 in
                             let <sym:4001454> =
-                              IAdd(idx#1933, 1)
-                            let <sym:8001940> =
+                              IAdd(idx#1927, 1)
+                            let <sym:8001934> =
                               BoxInt(<sym:4001454>#1454)
-                            let <sym:8001941> =
-                              BoxInt(n#1935)
-                            aether_call[owned, owned] count_go#168(<sym:8001940>#1940, <sym:8001941>#1941)
+                            let <sym:8001935> =
+                              BoxInt(n#1929)
+                            aether_call[owned, owned] count_go#168(<sym:8001934>#1934, <sym:8001935>#1935)
               }
             _ ->
               drop <sym:4001450>#1450 in
                 let <sym:4001455> =
-                  IAdd(idx#1933, 1)
-                let <sym:8001942> =
+                  IAdd(idx#1927, 1)
+                let <sym:8001936> =
                   BoxInt(<sym:4001455>#1455)
-                let <sym:8001943> =
-                  BoxInt(n#1935)
-                aether_call[owned, owned] count_go#168(<sym:8001942>#1942, <sym:8001943>#1943)
+                let <sym:8001937> =
+                  BoxInt(n#1929)
+                aether_call[owned, owned] count_go#168(<sym:8001936>#1936, <sym:8001937>#1937)
   let <sym:7000000> =
     aether_call[owned, owned] count_go#168(0, 0)
   drop count_go#168 in
@@ -792,19 +736,19 @@ lam(arr, f) ->
       let <sym:4001457> =
         let <sym:4001456> =
           Len(arr#173)
-        let <sym:8001945> =
+        let <sym:8001939> =
           UnboxInt(<sym:4001456>#1456)
-        ICmpGe(idx#1944, <sym:8001945>#1945)
+        ICmpGe(idx#1938, <sym:8001939>#1939)
       case <sym:4001457>#1457 of
         true ->
           acc#177
         _ ->
           let <sym:4001458> =
-            let <sym:8001946> =
-              BoxInt(idx#1944)
+            let <sym:8001940> =
+              BoxInt(idx#1938)
             let <sym:7000001> =
-              Index(arr#173, <sym:8001946>#1946)
-            drop <sym:8001946>#1946 in
+              Index(arr#173, <sym:8001940>#1940)
+            drop <sym:8001940>#1940 in
               <sym:7000001>#4026531841
           case <sym:4001458>#1458 of
             Some(v) ->
@@ -812,34 +756,34 @@ lam(arr, f) ->
                 unique ->
                   free_shell <sym:4001458>#1458 in
                     let <sym:4001459> =
-                      IAdd(idx#1944, 1)
+                      IAdd(idx#1938, 1)
                     let <sym:4001461> =
                       let <sym:4001460> =
                         aether_call[owned] f#174(v#178)
                       aether_call[owned, owned] concat#399(acc#177, <sym:4001460>#1460)
-                    let <sym:8001947> =
+                    let <sym:8001941> =
                       BoxInt(<sym:4001459>#1459)
-                    aether_call[owned, owned] flat_map_go#175(<sym:8001947>#1947, <sym:4001461>#1461)
+                    aether_call[owned, owned] flat_map_go#175(<sym:8001941>#1941, <sym:4001461>#1461)
                 shared ->
                   dup v#178 in
                     drop <sym:4001458>#1458 in
                       let <sym:4001459> =
-                        IAdd(idx#1944, 1)
+                        IAdd(idx#1938, 1)
                       let <sym:4001461> =
                         let <sym:4001460> =
                           aether_call[owned] f#174(v#178)
                         aether_call[owned, owned] concat#399(acc#177, <sym:4001460>#1460)
-                      let <sym:8001947> =
+                      let <sym:8001941> =
                         BoxInt(<sym:4001459>#1459)
-                      aether_call[owned, owned] flat_map_go#175(<sym:8001947>#1947, <sym:4001461>#1461)
+                      aether_call[owned, owned] flat_map_go#175(<sym:8001941>#1941, <sym:4001461>#1461)
               }
             _ ->
               drop <sym:4001458>#1458 in
                 let <sym:4001462> =
-                  IAdd(idx#1944, 1)
-                let <sym:8001948> =
+                  IAdd(idx#1938, 1)
+                let <sym:8001942> =
                   BoxInt(<sym:4001462>#1462)
-                aether_call[owned, owned] flat_map_go#175(<sym:8001948>#1948, acc#177)
+                aether_call[owned, owned] flat_map_go#175(<sym:8001942>#1942, acc#177)
   let <sym:4001463> =
     MakeArray()
   let <sym:7000000> =
@@ -858,19 +802,19 @@ lam(arr) ->
       let <sym:4001465> =
         let <sym:4001464> =
           Len(arr#180)
-        let <sym:8001950> =
+        let <sym:8001944> =
           UnboxInt(<sym:4001464>#1464)
-        ICmpGe(idx#1949, <sym:8001950>#1950)
+        ICmpGe(idx#1943, <sym:8001944>#1944)
       case <sym:4001465>#1465 of
         true ->
           acc#183
         _ ->
           let <sym:4001466> =
-            let <sym:8001951> =
-              BoxInt(idx#1949)
+            let <sym:8001945> =
+              BoxInt(idx#1943)
             let <sym:7000001> =
-              Index(arr#180, <sym:8001951>#1951)
-            drop <sym:8001951>#1951 in
+              Index(arr#180, <sym:8001945>#1945)
+            drop <sym:8001945>#1945 in
               <sym:7000001>#4026531841
           case <sym:4001466>#1466 of
             Some(v) ->
@@ -878,30 +822,30 @@ lam(arr) ->
                 unique ->
                   free_shell <sym:4001466>#1466 in
                     let <sym:4001467> =
-                      IAdd(idx#1949, 1)
+                      IAdd(idx#1943, 1)
                     let <sym:4001468> =
                       aether_call[owned, owned] concat#399(acc#183, v#184)
-                    let <sym:8001952> =
+                    let <sym:8001946> =
                       BoxInt(<sym:4001467>#1467)
-                    aether_call[owned, owned] flatten_go#181(<sym:8001952>#1952, <sym:4001468>#1468)
+                    aether_call[owned, owned] flatten_go#181(<sym:8001946>#1946, <sym:4001468>#1468)
                 shared ->
                   dup v#184 in
                     drop <sym:4001466>#1466 in
                       let <sym:4001467> =
-                        IAdd(idx#1949, 1)
+                        IAdd(idx#1943, 1)
                       let <sym:4001468> =
                         aether_call[owned, owned] concat#399(acc#183, v#184)
-                      let <sym:8001952> =
+                      let <sym:8001946> =
                         BoxInt(<sym:4001467>#1467)
-                      aether_call[owned, owned] flatten_go#181(<sym:8001952>#1952, <sym:4001468>#1468)
+                      aether_call[owned, owned] flatten_go#181(<sym:8001946>#1946, <sym:4001468>#1468)
               }
             _ ->
               drop <sym:4001466>#1466 in
                 let <sym:4001469> =
-                  IAdd(idx#1949, 1)
-                let <sym:8001953> =
+                  IAdd(idx#1943, 1)
+                let <sym:8001947> =
                   BoxInt(<sym:4001469>#1469)
-                aether_call[owned, owned] flatten_go#181(<sym:8001953>#1953, acc#183)
+                aether_call[owned, owned] flatten_go#181(<sym:8001947>#1947, acc#183)
   let <sym:4001470> =
     MakeArray()
   let <sym:7000000> =
@@ -919,63 +863,63 @@ lam(a_arr, b_arr) ->
         Len(a_arr#186)
       let <sym:4001472> =
         Len(b_arr#187)
-      let <sym:8001954> =
+      let <sym:8001948> =
         UnboxInt(<sym:4001471>#1471)
-      let <sym:8001955> =
+      let <sym:8001949> =
         UnboxInt(<sym:4001472>#1472)
-      ICmpLt(<sym:8001954>#1954, <sym:8001955>#1955)
+      ICmpLt(<sym:8001948>#1948, <sym:8001949>#1949)
     case <sym:4001473>#1473 of
       true ->
-        let <sym:8001956> =
+        let <sym:8001950> =
           Len(a_arr#186)
-        UnboxInt(<sym:8001956>#1956)
+        UnboxInt(<sym:8001950>#1950)
       _ ->
-        let <sym:8001957> =
+        let <sym:8001951> =
           Len(b_arr#187)
-        UnboxInt(<sym:8001957>#1957)
+        UnboxInt(<sym:8001951>#1951)
   let min_len =
     BoxInt(min_len#193)
   letrec zip_go =
     lam(idx, acc) ->
-      let <sym:8001960> =
-        UnboxInt(min_len#1958)
+      let <sym:8001954> =
+        UnboxInt(min_len#1952)
       let idx =
         UnboxIntMove(idx#189)
       let <sym:4001474> =
-        ICmpGe(idx#1959, <sym:8001960>#1960)
+        ICmpGe(idx#1953, <sym:8001954>#1954)
       case <sym:4001474>#1474 of
         true ->
           acc#190
         _ ->
           let <sym:4001475> =
-            let <sym:8001961> =
-              BoxInt(idx#1959)
+            let <sym:8001955> =
+              BoxInt(idx#1953)
             let <sym:7000002> =
-              Index(a_arr#186, <sym:8001961>#1961)
-            drop <sym:8001961>#1961 in
+              Index(a_arr#186, <sym:8001955>#1955)
+            drop <sym:8001955>#1955 in
               <sym:7000002>#4026531842
           case <sym:4001475>#1475 of
             Some(va) ->
               let <sym:4001476> =
-                let <sym:8001962> =
-                  BoxInt(idx#1959)
+                let <sym:8001956> =
+                  BoxInt(idx#1953)
                 let <sym:7000001> =
-                  Index(b_arr#187, <sym:8001962>#1962)
-                drop <sym:8001962>#1962 in
+                  Index(b_arr#187, <sym:8001956>#1956)
+                drop <sym:8001956>#1956 in
                   <sym:7000001>#4026531841
               case <sym:4001476>#1476 of
                 Some(vb) ->
                   let <sym:4001477> =
-                    IAdd(idx#1959, 1)
+                    IAdd(idx#1953, 1)
                   let <sym:4001479> =
                     let <sym:4001478> =
                       MakeTuple(dup va#191 in va#191, dup vb#192 in vb#192)
                     aether_call[owned, owned] push#211(acc#190, <sym:4001478>#1478)
                     drop <sym:4001476>#1476 in
                   drop <sym:4001475>#1475 in
-                      let <sym:8001963> =
+                      let <sym:8001957> =
                         BoxInt(<sym:4001477>#1477)
-                      aether_call[owned, owned] zip_go#188(<sym:8001963>#1963, <sym:4001479>#1479)
+                      aether_call[owned, owned] zip_go#188(<sym:8001957>#1957, <sym:4001479>#1479)
                 _ ->
                     drop <sym:4001476>#1476 in
                   drop <sym:4001475>#1475 in
@@ -983,7 +927,7 @@ lam(a_arr, b_arr) ->
             _ ->
               drop <sym:4001475>#1475 in
                 acc#190
-  drop min_len#1958 in
+  drop min_len#1952 in
     let <sym:4001480> =
       MakeArray()
     let <sym:7000000> =
@@ -1014,9 +958,9 @@ lam(arr) ->
   let <sym:4001484> =
     let <sym:4001483> =
       Len(arr#215)
-    let <sym:8001964> =
+    let <sym:8001958> =
       UnboxInt(<sym:4001483>#1483)
-    ICmpEq(<sym:8001964>#1964, 0)
+    ICmpEq(<sym:8001958>#1958, 0)
   case <sym:4001484>#1484 of
     true ->
       MakeArray()
@@ -1049,9 +993,9 @@ lam(arr) ->
         UnboxIntMove(a#227)
       let x =
         UnboxIntMove(x#228)
-      let <sym:8001967> =
-        IAdd(a#1965, x#1966)
-      BoxInt(<sym:8001967>#1967)
+      let <sym:8001961> =
+        IAdd(a#1959, x#1960)
+      BoxInt(<sym:8001961>#1961)
   let <sym:7000000> =
     aether_call[owned, owned, borrowed] fold#364(arr#226, 0, <sym:4001490>#1490)
   drop <sym:4001490>#1490 in
@@ -1067,9 +1011,9 @@ lam(arr) ->
         UnboxIntMove(a#231)
       let x =
         UnboxIntMove(x#232)
-      let <sym:8001970> =
-        IMul(a#1968, x#1969)
-      BoxInt(<sym:8001970>#1970)
+      let <sym:8001964> =
+        IMul(a#1962, x#1963)
+      BoxInt(<sym:8001964>#1964)
   let <sym:7000000> =
     aether_call[owned, owned, borrowed] fold#364(arr#230, 1, <sym:4001491>#1491)
   drop <sym:4001491>#1491 in
@@ -1088,58 +1032,58 @@ lam(arr) ->
       let <sym:4001493> =
         let <sym:4001492> =
           Len(arr#234)
-        let <sym:8001972> =
+        let <sym:8001966> =
           UnboxInt(<sym:4001492>#1492)
-        ICmpGe(i#1971, <sym:8001972>#1972)
+        ICmpGe(i#1965, <sym:8001966>#1966)
       case <sym:4001493>#1493 of
         true ->
-          let <sym:8001974> =
-            BoxInt(best#1973)
-          <sym:8001974>#1974
+          let <sym:8001968> =
+            BoxInt(best#1967)
+          <sym:8001968>#1968
         _ ->
           let <sym:4001494> =
-            let <sym:8001975> =
-              BoxInt(i#1971)
+            let <sym:8001969> =
+              BoxInt(i#1965)
             let <sym:7000001> =
-              Index(arr#234, <sym:8001975>#1975)
-            drop <sym:8001975>#1975 in
+              Index(arr#234, <sym:8001969>#1969)
+            drop <sym:8001969>#1969 in
               <sym:7000001>#4026531841
           case <sym:4001494>#1494 of
             Some(v) ->
-              let <sym:8001976> =
+              let <sym:8001970> =
                 UnboxInt(v#239)
               let <sym:4001495> =
-                IAdd(i#1971, 1)
+                IAdd(i#1965, 1)
               let <sym:4001497> =
                 let <sym:4001496> =
-                  ICmpGt(<sym:8001976>#1976, best#1973)
+                  ICmpGt(<sym:8001970>#1970, best#1967)
                 case <sym:4001496>#1496 of
                   true ->
                     dup v#239 in
                       v#239
                   _ ->
-                    let <sym:8001977> =
-                      BoxInt(best#1973)
-                    <sym:8001977>#1977
+                    let <sym:8001971> =
+                      BoxInt(best#1967)
+                    <sym:8001971>#1971
               drop <sym:4001494>#1494 in
-                let <sym:8001978> =
+                let <sym:8001972> =
                   BoxInt(<sym:4001495>#1495)
-                aether_call[owned, owned] maximum_go#236(<sym:8001978>#1978, <sym:4001497>#1497)
+                aether_call[owned, owned] maximum_go#236(<sym:8001972>#1972, <sym:4001497>#1497)
             _ ->
               drop <sym:4001494>#1494 in
                 let <sym:4001498> =
-                  IAdd(i#1971, 1)
-                let <sym:8001979> =
+                  IAdd(i#1965, 1)
+                let <sym:8001973> =
                   BoxInt(<sym:4001498>#1498)
-                let <sym:8001980> =
-                  BoxInt(best#1973)
-                aether_call[owned, owned] maximum_go#236(<sym:8001979>#1979, <sym:8001980>#1980)
+                let <sym:8001974> =
+                  BoxInt(best#1967)
+                aether_call[owned, owned] maximum_go#236(<sym:8001973>#1973, <sym:8001974>#1974)
   let <sym:4001500> =
     let <sym:4001499> =
       Len(arr#234)
-    let <sym:8001981> =
+    let <sym:8001975> =
       UnboxInt(<sym:4001499>#1499)
-    ICmpEq(<sym:8001981>#1981, 0)
+    ICmpEq(<sym:8001975>#1975, 0)
   case <sym:4001500>#1500 of
     true ->
       drop maximum_go#236 in
@@ -1182,58 +1126,58 @@ lam(arr) ->
       let <sym:4001503> =
         let <sym:4001502> =
           Len(arr#241)
-        let <sym:8001983> =
+        let <sym:8001977> =
           UnboxInt(<sym:4001502>#1502)
-        ICmpGe(i#1982, <sym:8001983>#1983)
+        ICmpGe(i#1976, <sym:8001977>#1977)
       case <sym:4001503>#1503 of
         true ->
-          let <sym:8001985> =
-            BoxInt(best#1984)
-          <sym:8001985>#1985
+          let <sym:8001979> =
+            BoxInt(best#1978)
+          <sym:8001979>#1979
         _ ->
           let <sym:4001504> =
-            let <sym:8001986> =
-              BoxInt(i#1982)
+            let <sym:8001980> =
+              BoxInt(i#1976)
             let <sym:7000001> =
-              Index(arr#241, <sym:8001986>#1986)
-            drop <sym:8001986>#1986 in
+              Index(arr#241, <sym:8001980>#1980)
+            drop <sym:8001980>#1980 in
               <sym:7000001>#4026531841
           case <sym:4001504>#1504 of
             Some(v) ->
-              let <sym:8001987> =
+              let <sym:8001981> =
                 UnboxInt(v#246)
               let <sym:4001505> =
-                IAdd(i#1982, 1)
+                IAdd(i#1976, 1)
               let <sym:4001507> =
                 let <sym:4001506> =
-                  ICmpLt(<sym:8001987>#1987, best#1984)
+                  ICmpLt(<sym:8001981>#1981, best#1978)
                 case <sym:4001506>#1506 of
                   true ->
                     dup v#246 in
                       v#246
                   _ ->
-                    let <sym:8001988> =
-                      BoxInt(best#1984)
-                    <sym:8001988>#1988
+                    let <sym:8001982> =
+                      BoxInt(best#1978)
+                    <sym:8001982>#1982
               drop <sym:4001504>#1504 in
-                let <sym:8001989> =
+                let <sym:8001983> =
                   BoxInt(<sym:4001505>#1505)
-                aether_call[owned, owned] minimum_go#243(<sym:8001989>#1989, <sym:4001507>#1507)
+                aether_call[owned, owned] minimum_go#243(<sym:8001983>#1983, <sym:4001507>#1507)
             _ ->
               drop <sym:4001504>#1504 in
                 let <sym:4001508> =
-                  IAdd(i#1982, 1)
-                let <sym:8001990> =
+                  IAdd(i#1976, 1)
+                let <sym:8001984> =
                   BoxInt(<sym:4001508>#1508)
-                let <sym:8001991> =
-                  BoxInt(best#1984)
-                aether_call[owned, owned] minimum_go#243(<sym:8001990>#1990, <sym:8001991>#1991)
+                let <sym:8001985> =
+                  BoxInt(best#1978)
+                aether_call[owned, owned] minimum_go#243(<sym:8001984>#1984, <sym:8001985>#1985)
   let <sym:4001510> =
     let <sym:4001509> =
       Len(arr#241)
-    let <sym:8001992> =
+    let <sym:8001986> =
       UnboxInt(<sym:4001509>#1509)
-    ICmpEq(<sym:8001992>#1992, 0)
+    ICmpEq(<sym:8001986>#1986, 0)
   case <sym:4001510>#1510 of
     true ->
       drop minimum_go#243 in
@@ -1269,21 +1213,21 @@ lam(arr) ->
 lam(arr) ->
   let n =
     Len(arr#250)
-  let <sym:8001993> =
+  let <sym:8001987> =
     UnboxInt(n#251)
   let <sym:4001512> =
-    ICmpEq(<sym:8001993>#1993, 0)
+    ICmpEq(<sym:8001987>#1987, 0)
   case <sym:4001512>#1512 of
     true ->
       None
     _ ->
       let <sym:4001513> =
-        ISub(<sym:8001993>#1993, 1)
-      let <sym:8001994> =
+        ISub(<sym:8001987>#1987, 1)
+      let <sym:8001988> =
         BoxInt(<sym:4001513>#1513)
       let <sym:7000000> =
-        Index(arr#250, <sym:8001994>#1994)
-      drop <sym:8001994>#1994 in
+        Index(arr#250, <sym:8001988>#1988)
+      drop <sym:8001988>#1988 in
         <sym:7000000>#4026531840
 ── fn range ──
   Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
@@ -1292,25 +1236,25 @@ lam(arr) ->
 lam(start, stop) ->
   letrec range_go =
     lam(i, acc) ->
-      let <sym:8001996> =
+      let <sym:8001990> =
         UnboxInt(stop#254)
       let i =
         UnboxIntMove(i#256)
       let <sym:4001514> =
-        ICmpGe(i#1995, <sym:8001996>#1996)
+        ICmpGe(i#1989, <sym:8001990>#1990)
       case <sym:4001514>#1514 of
         true ->
           acc#257
         _ ->
           let <sym:4001515> =
-            IAdd(i#1995, 1)
+            IAdd(i#1989, 1)
           let <sym:4001516> =
-            let <sym:8001997> =
-              BoxInt(i#1995)
-            aether_call[owned, owned] push#211(acc#257, <sym:8001997>#1997)
-          let <sym:8001998> =
+            let <sym:8001991> =
+              BoxInt(i#1989)
+            aether_call[owned, owned] push#211(acc#257, <sym:8001991>#1991)
+          let <sym:8001992> =
             BoxInt(<sym:4001515>#1515)
-          aether_call[owned, owned] range_go#255(<sym:8001998>#1998, <sym:4001516>#1516)
+          aether_call[owned, owned] range_go#255(<sym:8001992>#1992, <sym:4001516>#1516)
   let <sym:4001517> =
     MakeArray()
   let <sym:7000000> =
@@ -1341,19 +1285,19 @@ lam(__dict_m8_466C6F772E4F7264_Ord, arr, f) ->
       let <sym:4001520> =
         let <sym:4001519> =
           Len(sorted#272)
-        let <sym:8002000> =
+        let <sym:8001994> =
           UnboxInt(<sym:4001519>#1519)
-        ICmpGe(idx#1999, <sym:8002000>#2000)
+        ICmpGe(idx#1993, <sym:8001994>#1994)
       case <sym:4001520>#1520 of
         true ->
           aether_call[owned, owned] push#211(sorted#272, pair#273)
         _ ->
           let <sym:4001521> =
-            let <sym:8002001> =
-              BoxInt(idx#1999)
+            let <sym:8001995> =
+              BoxInt(idx#1993)
             let <sym:7000006> =
-              Index(sorted#272, <sym:8002001>#2001)
-            drop <sym:8002001>#2001 in
+              Index(sorted#272, <sym:8001995>#1995)
+            drop <sym:8001995>#1995 in
               <sym:7000006>#4026531846
           case <sym:4001521>#1521 of
             Some(current) ->
@@ -1367,20 +1311,20 @@ lam(__dict_m8_466C6F772E4F7264_Ord, arr, f) ->
                 case <sym:4001524>#1524 of
                   true ->
                     let left =
-                      let <sym:8002002> =
-                        BoxInt(idx#1999)
+                      let <sym:8001996> =
+                        BoxInt(idx#1993)
                       let <sym:7000005> =
-                        aether_call[borrowed, borrowed, borrowed] slice#217(sorted#272, 0, <sym:8002002>#2002)
-                      drop <sym:8002002>#2002 in
+                        aether_call[borrowed, borrowed, borrowed] slice#217(sorted#272, 0, <sym:8001996>#1996)
+                      drop <sym:8001996>#1996 in
                         <sym:7000005>#4026531845
                     let right =
                       let <sym:4001525> =
                         Len(sorted#272)
-                      let <sym:8002003> =
-                        BoxInt(idx#1999)
+                      let <sym:8001997> =
+                        BoxInt(idx#1993)
                       let <sym:7000004> =
-                        aether_call[borrowed, borrowed, borrowed] slice#217(sorted#272, <sym:8002003>#2003, <sym:4001525>#1525)
-                      drop <sym:8002003>#2003 in
+                        aether_call[borrowed, borrowed, borrowed] slice#217(sorted#272, <sym:8001997>#1997, <sym:4001525>#1525)
+                      drop <sym:8001997>#1997 in
                         <sym:7000004>#4026531844
                     drop sorted#272 in
                       let <sym:4001527> =
@@ -1390,10 +1334,10 @@ lam(__dict_m8_466C6F772E4F7264_Ord, arr, f) ->
                       aether_call[owned, owned] concat#399(<sym:4001527>#1527, right#276)
                   _ ->
                     let <sym:4001528> =
-                      IAdd(idx#1999, 1)
-                    let <sym:8002004> =
+                      IAdd(idx#1993, 1)
+                    let <sym:8001998> =
                       BoxInt(<sym:4001528>#1528)
-                    aether_call[owned, owned, owned] insert_tagged#271(sorted#272, pair#273, <sym:8002004>#2004)
+                    aether_call[owned, owned, owned] insert_tagged#271(sorted#272, pair#273, <sym:8001998>#1998)
             _ ->
               drop <sym:4001521>#1521 in
                 aether_call[owned, owned] push#211(sorted#272, pair#273)
@@ -1404,24 +1348,24 @@ lam(__dict_m8_466C6F772E4F7264_Ord, arr, f) ->
       let <sym:4001530> =
         let <sym:4001529> =
           Len(arr#263)
-        let <sym:8002006> =
+        let <sym:8002000> =
           UnboxInt(<sym:4001529>#1529)
-        ICmpGe(idx#2005, <sym:8002006>#2006)
+        ICmpGe(idx#1999, <sym:8002000>#2000)
       case <sym:4001530>#1530 of
         true ->
           pairs#269
         _ ->
           let <sym:4001531> =
-            let <sym:8002007> =
-              BoxInt(idx#2005)
+            let <sym:8002001> =
+              BoxInt(idx#1999)
             let <sym:7000003> =
-              Index(arr#263, <sym:8002007>#2007)
-            drop <sym:8002007>#2007 in
+              Index(arr#263, <sym:8002001>#2001)
+            drop <sym:8002001>#2001 in
               <sym:7000003>#4026531843
           case <sym:4001531>#1531 of
             Some(v) ->
               let <sym:4001532> =
-                IAdd(idx#2005, 1)
+                IAdd(idx#1999, 1)
               let <sym:4001535> =
                 let <sym:4001534> =
                   let <sym:4001533> =
@@ -1429,16 +1373,16 @@ lam(__dict_m8_466C6F772E4F7264_Ord, arr, f) ->
                   MakeTuple(<sym:4001533>#1533, dup v#270 in v#270)
                 aether_call[owned, owned, owned] insert_tagged#271(pairs#269, <sym:4001534>#1534, 0)
               drop <sym:4001531>#1531 in
-                let <sym:8002008> =
+                let <sym:8002002> =
                   BoxInt(<sym:4001532>#1532)
-                aether_call[owned, owned] sort_by_go#267(<sym:8002008>#2008, <sym:4001535>#1535)
+                aether_call[owned, owned] sort_by_go#267(<sym:8002002>#2002, <sym:4001535>#1535)
             _ ->
               drop <sym:4001531>#1531 in
                 let <sym:4001536> =
-                  IAdd(idx#2005, 1)
-                let <sym:8002009> =
+                  IAdd(idx#1999, 1)
+                let <sym:8002003> =
                   BoxInt(<sym:4001536>#1536)
-                aether_call[owned, owned] sort_by_go#267(<sym:8002009>#2009, pairs#269)
+                aether_call[owned, owned] sort_by_go#267(<sym:8002003>#2003, pairs#269)
   drop insert_tagged#271 in
     let <sym:4001538> =
       let <sym:4001537> =
@@ -1469,16 +1413,16 @@ lam(arr, n) ->
     let <sym:4001541> =
       let <sym:4001540> =
         Len(arr#279)
-      let <sym:8002011> =
+      let <sym:8002005> =
         UnboxInt(<sym:4001540>#1540)
-      ICmpGt(n#2010, <sym:8002011>#2011)
+      ICmpGt(n#2004, <sym:8002005>#2005)
     case <sym:4001541>#1541 of
       true ->
         Len(arr#279)
       _ ->
-        let <sym:8002012> =
-          BoxInt(n#2010)
-        <sym:8002012>#2012
+        let <sym:8002006> =
+          BoxInt(n#2004)
+        <sym:8002006>#2006
   aether_call[borrowed, borrowed, borrowed] slice#217(arr#279, 0, <sym:4001542>#1542)
 ── fn swap ──
   Dups: 2  Drops: 5  Reuses: 0  DropSpecs: 1  BorrowedCallGuards: 0  FreeShells: 1
@@ -1527,41 +1471,41 @@ lam(arr) ->
       let <sym:4001551> =
         let <sym:4001550> =
           Len(arr#291)
-        let <sym:8002017> =
+        let <sym:8002011> =
           UnboxInt(<sym:4001550>#1550)
-        ICmpGe(idx#2016, <sym:8002017>#2017)
+        ICmpGe(idx#2010, <sym:8002011>#2011)
       case <sym:4001551>#1551 of
         true ->
           acc#294
         _ ->
           let <sym:4001552> =
-            let <sym:8002018> =
-              BoxInt(idx#2016)
+            let <sym:8002012> =
+              BoxInt(idx#2010)
             let <sym:7000001> =
-              Index(arr#291, <sym:8002018>#2018)
-            drop <sym:8002018>#2018 in
+              Index(arr#291, <sym:8002012>#2012)
+            drop <sym:8002012>#2012 in
               <sym:7000001>#4026531841
           case <sym:4001552>#1552 of
             Some(v) ->
               let <sym:4001553> =
-                IAdd(idx#2016, 1)
+                IAdd(idx#2010, 1)
               let <sym:4001555> =
                 let <sym:4001554> =
-                  let <sym:8002019> =
-                    BoxInt(idx#2016)
-                  MakeTuple(<sym:8002019>#2019, dup v#295 in v#295)
+                  let <sym:8002013> =
+                    BoxInt(idx#2010)
+                  MakeTuple(<sym:8002013>#2013, dup v#295 in v#295)
                 aether_call[owned, owned] push#211(acc#294, <sym:4001554>#1554)
               drop <sym:4001552>#1552 in
-                let <sym:8002020> =
+                let <sym:8002014> =
                   BoxInt(<sym:4001553>#1553)
-                aether_call[owned, owned] enumerate_go#292(<sym:8002020>#2020, <sym:4001555>#1555)
+                aether_call[owned, owned] enumerate_go#292(<sym:8002014>#2014, <sym:4001555>#1555)
             _ ->
               drop <sym:4001552>#1552 in
                 let <sym:4001556> =
-                  IAdd(idx#2016, 1)
-                let <sym:8002021> =
+                  IAdd(idx#2010, 1)
+                let <sym:8002015> =
                   BoxInt(<sym:4001556>#1556)
-                aether_call[owned, owned] enumerate_go#292(<sym:8002021>#2021, acc#294)
+                aether_call[owned, owned] enumerate_go#292(<sym:8002015>#2015, acc#294)
   let <sym:4001557> =
     MakeArray()
   let <sym:7000000> =
@@ -1575,27 +1519,27 @@ lam(arr) ->
 lam(n, f) ->
   letrec tabulate_go =
     lam(i, acc) ->
-      let <sym:8002023> =
+      let <sym:8002017> =
         UnboxInt(n#297)
       let i =
         UnboxIntMove(i#300)
       let <sym:4001558> =
-        ICmpGe(i#2022, <sym:8002023>#2023)
+        ICmpGe(i#2016, <sym:8002017>#2017)
       case <sym:4001558>#1558 of
         true ->
           acc#301
         _ ->
           let <sym:4001559> =
-            IAdd(i#2022, 1)
+            IAdd(i#2016, 1)
           let <sym:4001561> =
             let <sym:4001560> =
-              let <sym:8002024> =
-                BoxInt(i#2022)
-              aether_call[owned] f#298(<sym:8002024>#2024)
+              let <sym:8002018> =
+                BoxInt(i#2016)
+              aether_call[owned] f#298(<sym:8002018>#2018)
             aether_call[owned, owned] push#211(acc#301, <sym:4001560>#1560)
-          let <sym:8002025> =
+          let <sym:8002019> =
             BoxInt(<sym:4001559>#1559)
-          aether_call[owned, owned] tabulate_go#299(<sym:8002025>#2025, <sym:4001561>#1561)
+          aether_call[owned, owned] tabulate_go#299(<sym:8002019>#2019, <sym:4001561>#1561)
   let <sym:4001562> =
     MakeArray()
   let <sym:7000000> =
@@ -1646,19 +1590,19 @@ lam(arr, pred) ->
       let <sym:4001566> =
         let <sym:4001565> =
           Len(arr#310)
-        let <sym:8002027> =
+        let <sym:8002021> =
           UnboxInt(<sym:4001565>#1565)
-        ICmpGe(idx#2026, <sym:8002027>#2027)
+        ICmpGe(idx#2020, <sym:8002021>#2021)
       case <sym:4001566>#1566 of
         true ->
           None
         _ ->
           let <sym:4001567> =
-            let <sym:8002028> =
-              BoxInt(idx#2026)
+            let <sym:8002022> =
+              BoxInt(idx#2020)
             let <sym:7000001> =
-              Index(arr#310, <sym:8002028>#2028)
-            drop <sym:8002028>#2028 in
+              Index(arr#310, <sym:8002022>#2022)
+            drop <sym:8002022>#2022 in
               <sym:7000001>#4026531841
           case <sym:4001567>#1567 of
             Some(v) ->
@@ -1668,24 +1612,24 @@ lam(arr, pred) ->
                 case <sym:4001568>#1568 of
                   true ->
                     drop <sym:4001568>#1568 in
-                      let <sym:8002029> =
-                        BoxInt(idx#2026)
-                      reuse <sym:4001567>#1567 as Some(<sym:8002029>#2029)
+                      let <sym:8002023> =
+                        BoxInt(idx#2020)
+                      reuse <sym:4001567>#1567 as Some(<sym:8002023>#2023)
                   _ ->
                       drop <sym:4001568>#1568 in
                     drop <sym:4001567>#1567 in
                         let <sym:4001569> =
-                          IAdd(idx#2026, 1)
-                        let <sym:8002030> =
+                          IAdd(idx#2020, 1)
+                        let <sym:8002024> =
                           BoxInt(<sym:4001569>#1569)
-                        aether_call[owned] find_index_go#312(<sym:8002030>#2030)
+                        aether_call[owned] find_index_go#312(<sym:8002024>#2024)
             _ ->
               drop <sym:4001567>#1567 in
                 let <sym:4001570> =
-                  IAdd(idx#2026, 1)
-                let <sym:8002031> =
+                  IAdd(idx#2020, 1)
+                let <sym:8002025> =
                   BoxInt(<sym:4001570>#1570)
-                aether_call[owned] find_index_go#312(<sym:8002031>#2031)
+                aether_call[owned] find_index_go#312(<sym:8002025>#2025)
   let <sym:7000000> =
     aether_call[owned] find_index_go#312(0)
   drop find_index_go#312 in
@@ -1702,19 +1646,19 @@ lam(arr, f) ->
       let <sym:4001572> =
         let <sym:4001571> =
           Len(arr#316)
-        let <sym:8002033> =
+        let <sym:8002027> =
           UnboxInt(<sym:4001571>#1571)
-        ICmpGe(idx#2032, <sym:8002033>#2033)
+        ICmpGe(idx#2026, <sym:8002027>#2027)
       case <sym:4001572>#1572 of
         true ->
-          MakeTuple()
+          ()
         _ ->
           let <sym:4001573> =
-            let <sym:8002034> =
-              BoxInt(idx#2032)
+            let <sym:8002028> =
+              BoxInt(idx#2026)
             let <sym:7000001> =
-              Index(arr#316, <sym:8002034>#2034)
-            drop <sym:8002034>#2034 in
+              Index(arr#316, <sym:8002028>#2028)
+            drop <sym:8002028>#2028 in
               <sym:7000001>#4026531841
           case <sym:4001573>#1573 of
             Some(v) ->
@@ -1722,34 +1666,34 @@ lam(arr, f) ->
                 unique ->
                   free_shell <sym:4001573>#1573 in
                     let <sym:2000018> =
-                      let <sym:8002035> =
-                        BoxInt(idx#2032)
-                      aether_call[owned, owned] f#317(<sym:8002035>#2035, v#320)
+                      let <sym:8002029> =
+                        BoxInt(idx#2026)
+                      aether_call[owned, owned] f#317(<sym:8002029>#2029, v#320)
                     let <sym:4001574> =
-                      IAdd(idx#2032, 1)
-                    let <sym:8002036> =
+                      IAdd(idx#2026, 1)
+                    let <sym:8002030> =
                       BoxInt(<sym:4001574>#1574)
-                    aether_call[owned] each_indexed_go#318(<sym:8002036>#2036)
+                    aether_call[owned] each_indexed_go#318(<sym:8002030>#2030)
                 shared ->
                   dup v#320 in
                     drop <sym:4001573>#1573 in
                       let <sym:2000018> =
-                        let <sym:8002035> =
-                          BoxInt(idx#2032)
-                        aether_call[owned, owned] f#317(<sym:8002035>#2035, v#320)
+                        let <sym:8002029> =
+                          BoxInt(idx#2026)
+                        aether_call[owned, owned] f#317(<sym:8002029>#2029, v#320)
                       let <sym:4001574> =
-                        IAdd(idx#2032, 1)
-                      let <sym:8002036> =
+                        IAdd(idx#2026, 1)
+                      let <sym:8002030> =
                         BoxInt(<sym:4001574>#1574)
-                      aether_call[owned] each_indexed_go#318(<sym:8002036>#2036)
+                      aether_call[owned] each_indexed_go#318(<sym:8002030>#2030)
               }
             _ ->
               drop <sym:4001573>#1573 in
                 let <sym:4001575> =
-                  IAdd(idx#2032, 1)
-                let <sym:8002037> =
+                  IAdd(idx#2026, 1)
+                let <sym:8002031> =
                   BoxInt(<sym:4001575>#1575)
-                aether_call[owned] each_indexed_go#318(<sym:8002037>#2037)
+                aether_call[owned] each_indexed_go#318(<sym:8002031>#2031)
   let <sym:7000000> =
     aether_call[owned] each_indexed_go#318(0)
   drop each_indexed_go#318 in
@@ -1879,28 +1823,28 @@ lam(arr) ->
       let <sym:4001587> =
         let <sym:4001586> =
           Len(arr#344)
-        let <sym:8002039> =
+        let <sym:8002033> =
           UnboxInt(<sym:4001586>#1586)
-        ICmpGe(idx#2038, <sym:8002039>#2039)
+        ICmpGe(idx#2032, <sym:8002033>#2033)
       case <sym:4001587>#1587 of
         true ->
           Nil
         _ ->
           let <sym:4001588> =
-            let <sym:8002040> =
-              BoxInt(idx#2038)
+            let <sym:8002034> =
+              BoxInt(idx#2032)
             let <sym:7000002> =
-              Index(arr#344, <sym:8002040>#2040)
-            drop <sym:8002040>#2040 in
+              Index(arr#344, <sym:8002034>#2034)
+            drop <sym:8002034>#2034 in
               <sym:7000002>#4026531842
           case <sym:4001588>#1588 of
             Some(v) ->
               let <sym:4001590> =
                 let <sym:4001589> =
-                  IAdd(idx#2038, 1)
-                let <sym:8002041> =
+                  IAdd(idx#2032, 1)
+                let <sym:8002035> =
                   BoxInt(<sym:4001589>#1589)
-                aether_call[owned] to_list_go#345(<sym:8002041>#2041)
+                aether_call[owned] to_list_go#345(<sym:8002035>#2035)
               let <sym:7000001> =
                 Cons(dup v#347 in v#347, <sym:4001590>#1590)
               drop <sym:4001588>#1588 in
@@ -1908,10 +1852,10 @@ lam(arr) ->
             _ ->
               drop <sym:4001588>#1588 in
                 let <sym:4001591> =
-                  IAdd(idx#2038, 1)
-                let <sym:8002042> =
+                  IAdd(idx#2032, 1)
+                let <sym:8002036> =
                   BoxInt(<sym:4001591>#1591)
-                aether_call[owned] to_list_go#345(<sym:8002042>#2042)
+                aether_call[owned] to_list_go#345(<sym:8002036>#2036)
   let <sym:7000000> =
     aether_call[owned] to_list_go#345(0)
   drop to_list_go#345 in
@@ -2205,17 +2149,17 @@ lam(xs, pred) ->
                   true ->
                     drop <sym:4001610>#1610 in
                       let <sym:4001611> =
-                        IAdd(n#2043, 1)
-                      let <sym:8002044> =
+                        IAdd(n#2037, 1)
+                      let <sym:8002038> =
                         BoxInt(<sym:4001611>#1611)
                       drop h#422 in
-                        aether_call[owned, owned] count_go#419(t#423, <sym:8002044>#2044)
+                        aether_call[owned, owned] count_go#419(t#423, <sym:8002038>#2038)
                   _ ->
                     drop <sym:4001610>#1610 in
-                      let <sym:8002045> =
-                        BoxInt(n#2043)
+                      let <sym:8002039> =
+                        BoxInt(n#2037)
                       drop h#422 in
-                        aether_call[owned, owned] count_go#419(t#423, <sym:8002045>#2045)
+                        aether_call[owned, owned] count_go#419(t#423, <sym:8002039>#2039)
             shared ->
               let <sym:4001610> =
                 aether_call[owned] pred#418(dup h#422 in h#422)
@@ -2223,25 +2167,25 @@ lam(xs, pred) ->
                 true ->
                   drop <sym:4001610>#1610 in
                     let <sym:4001611> =
-                      IAdd(n#2043, 1)
-                    let <sym:8002044> =
+                      IAdd(n#2037, 1)
+                    let <sym:8002038> =
                       BoxInt(<sym:4001611>#1611)
                     dup t#423 in
                       drop ys#420 in
-                        aether_call[owned, owned] count_go#419(t#423, <sym:8002044>#2044)
+                        aether_call[owned, owned] count_go#419(t#423, <sym:8002038>#2038)
                 _ ->
                   drop <sym:4001610>#1610 in
-                    let <sym:8002045> =
-                      BoxInt(n#2043)
+                    let <sym:8002039> =
+                      BoxInt(n#2037)
                     dup t#423 in
                       drop ys#420 in
-                        aether_call[owned, owned] count_go#419(t#423, <sym:8002045>#2045)
+                        aether_call[owned, owned] count_go#419(t#423, <sym:8002039>#2039)
           }
         _ ->
           drop ys#420 in
-            let <sym:8002046> =
-              BoxInt(n#2043)
-            <sym:8002046>#2046
+            let <sym:8002040> =
+              BoxInt(n#2037)
+            <sym:8002040>#2040
   let <sym:7000000> =
     aether_call[owned, owned] count_go#419(xs#417, 0)
   drop count_go#419 in
@@ -2258,7 +2202,7 @@ lam(xs, f) ->
       aether_call[borrowed, owned] Flow.List.each(t#428, f#426)
     _ ->
       drop f#426 in
-        MakeTuple()
+        ()
 ── fn take ──
   Dups: 2  Drops: 4  Reuses: 1  DropSpecs: 1  BorrowedCallGuards: 0  FBIP: fbip(1)
   FreshAllocs: 1
@@ -2269,7 +2213,7 @@ lam(xs, n) ->
       let remaining =
         UnboxIntMove(remaining#435)
       let <sym:4001612> =
-        ICmpLe(remaining#2047, 0)
+        ICmpLe(remaining#2041, 0)
       case <sym:4001612>#1612 of
         true ->
           drop ys#434 in
@@ -2280,23 +2224,23 @@ lam(xs, n) ->
               drop_specialized ys#434 {
                 unique ->
                   let <sym:4001613> =
-                    ISub(remaining#2047, 1)
+                    ISub(remaining#2041, 1)
                   let <sym:4001614> =
                     reuse ys#434 as Cons mask=0x2(h#437, acc#436)
-                  let <sym:8002048> =
+                  let <sym:8002042> =
                     BoxInt(<sym:4001613>#1613)
-                  aether_call[owned, owned, owned] take_acc#433(t#438, <sym:8002048>#2048, <sym:4001614>#1614)
+                  aether_call[owned, owned, owned] take_acc#433(t#438, <sym:8002042>#2042, <sym:4001614>#1614)
                 shared ->
                   dup h#437 in
                     dup t#438 in
                       drop ys#434 in
                         let <sym:4001613> =
-                          ISub(remaining#2047, 1)
+                          ISub(remaining#2041, 1)
                         let <sym:4001614> =
                           Cons(h#437, acc#436)
-                        let <sym:8002048> =
+                        let <sym:8002042> =
                           BoxInt(<sym:4001613>#1613)
-                        aether_call[owned, owned, owned] take_acc#433(t#438, <sym:8002048>#2048, <sym:4001614>#1614)
+                        aether_call[owned, owned, owned] take_acc#433(t#438, <sym:8002042>#2042, <sym:4001614>#1614)
               }
             _ ->
               drop ys#434 in
@@ -2315,7 +2259,7 @@ lam(xs, n) ->
   let n =
     UnboxIntMove(n#441)
   let <sym:4001616> =
-    ICmpLe(n#2049, 0)
+    ICmpLe(n#2043, 0)
   case <sym:4001616>#1616 of
     true ->
       xs#440
@@ -2327,18 +2271,18 @@ lam(xs, n) ->
               free_shell xs#440 in
                 drop h#442 in
                   let <sym:4001617> =
-                    ISub(n#2049, 1)
-                  let <sym:8002050> =
+                    ISub(n#2043, 1)
+                  let <sym:8002044> =
                     BoxInt(<sym:4001617>#1617)
-                  aether_call[owned, owned] drop#439(t#443, <sym:8002050>#2050)
+                  aether_call[owned, owned] drop#439(t#443, <sym:8002044>#2044)
             shared ->
               dup t#443 in
                 drop xs#440 in
                   let <sym:4001617> =
-                    ISub(n#2049, 1)
-                  let <sym:8002050> =
+                    ISub(n#2043, 1)
+                  let <sym:8002044> =
                     BoxInt(<sym:4001617>#1617)
-                  aether_call[owned, owned] drop#439(t#443, <sym:8002050>#2050)
+                  aether_call[owned, owned] drop#439(t#443, <sym:8002044>#2044)
           }
         _ ->
           drop xs#440 in
@@ -2425,7 +2369,7 @@ lam(xs, n) ->
   let n =
     UnboxIntMove(n#459)
   let <sym:4001622> =
-    ICmpLe(n#2051, 0)
+    ICmpLe(n#2045, 0)
   case <sym:4001622>#1622 of
     true ->
       let <sym:4001623> =
@@ -2439,10 +2383,10 @@ lam(xs, n) ->
               free_shell xs#458 in
                 let <sym:4001625> =
                   let <sym:4001624> =
-                    ISub(n#2051, 1)
-                  let <sym:8002052> =
+                    ISub(n#2045, 1)
+                  let <sym:8002046> =
                     BoxInt(<sym:4001624>#1624)
-                  aether_call[owned, owned] split_at#457(t#461, <sym:8002052>#2052)
+                  aether_call[owned, owned] split_at#457(t#461, <sym:8002046>#2046)
                 case <sym:4001625>#1625 of
                   (left, right) ->
                     let <sym:4001626> =
@@ -2457,10 +2401,10 @@ lam(xs, n) ->
                   drop xs#458 in
                     let <sym:4001625> =
                       let <sym:4001624> =
-                        ISub(n#2051, 1)
-                      let <sym:8002052> =
+                        ISub(n#2045, 1)
+                      let <sym:8002046> =
                         BoxInt(<sym:4001624>#1624)
-                      aether_call[owned, owned] split_at#457(t#461, <sym:8002052>#2052)
+                      aether_call[owned, owned] split_at#457(t#461, <sym:8002046>#2046)
                     case <sym:4001625>#1625 of
                       (left, right) ->
                         let <sym:4001626> =
@@ -2601,24 +2545,24 @@ lam(xs) ->
               free_shell ys#506 in
                 drop h#508 in
                   let <sym:4001638> =
-                    IAdd(acc#2053, 1)
-                  let <sym:8002054> =
+                    IAdd(acc#2047, 1)
+                  let <sym:8002048> =
                     BoxInt(<sym:4001638>#1638)
-                  aether_call[owned, owned] length_go#505(t#509, <sym:8002054>#2054)
+                  aether_call[owned, owned] length_go#505(t#509, <sym:8002048>#2048)
             shared ->
               dup t#509 in
                 drop ys#506 in
                   let <sym:4001638> =
-                    IAdd(acc#2053, 1)
-                  let <sym:8002054> =
+                    IAdd(acc#2047, 1)
+                  let <sym:8002048> =
                     BoxInt(<sym:4001638>#1638)
-                  aether_call[owned, owned] length_go#505(t#509, <sym:8002054>#2054)
+                  aether_call[owned, owned] length_go#505(t#509, <sym:8002048>#2048)
           }
         _ ->
           drop ys#506 in
-            let <sym:8002055> =
-              BoxInt(acc#2053)
-            <sym:8002055>#2055
+            let <sym:8002049> =
+              BoxInt(acc#2047)
+            <sym:8002049>#2049
   let <sym:7000000> =
     aether_call[owned, owned] length_go#505(xs#504, 0)
   drop length_go#505 in
@@ -2666,25 +2610,25 @@ lam(xs) ->
 lam(start, stop) ->
   letrec range_go =
     lam(current, acc) ->
-      let <sym:8002057> =
+      let <sym:8002051> =
         UnboxInt(stop#522)
       let current =
         UnboxIntMove(current#524)
       let <sym:4001640> =
-        ICmpGe(current#2056, <sym:8002057>#2057)
+        ICmpGe(current#2050, <sym:8002051>#2051)
       case <sym:4001640>#1640 of
         true ->
           aether_call[owned] reverse#526(acc#525)
         _ ->
           let <sym:4001641> =
-            IAdd(current#2056, 1)
+            IAdd(current#2050, 1)
           let <sym:4001642> =
-            let <sym:8002058> =
-              BoxInt(current#2056)
-            Cons(<sym:8002058>#2058, acc#525)
-          let <sym:8002059> =
+            let <sym:8002052> =
+              BoxInt(current#2050)
+            Cons(<sym:8002052>#2052, acc#525)
+          let <sym:8002053> =
             BoxInt(<sym:4001641>#1641)
-          aether_call[owned, owned] range_go#523(<sym:8002059>#2059, <sym:4001642>#1642)
+          aether_call[owned, owned] range_go#523(<sym:8002053>#2053, <sym:4001642>#1642)
   let <sym:4001643> =
     Nil
   let <sym:7000000> =
@@ -2935,7 +2879,7 @@ lam(xs, n) ->
   let n =
     UnboxIntMove(n#605)
   let <sym:4001676> =
-    ICmpLt(n#2060, 0)
+    ICmpLt(n#2054, 0)
   case <sym:4001676>#1676 of
     true ->
       None
@@ -2943,16 +2887,16 @@ lam(xs, n) ->
       case xs#604 of
         Cons(h, t) ->
           let <sym:4001677> =
-            ICmpEq(n#2060, 0)
+            ICmpEq(n#2054, 0)
           case <sym:4001677>#1677 of
             true ->
               Some(dup h#606 in h#606)
             _ ->
               let <sym:4001678> =
-                ISub(n#2060, 1)
-              let <sym:8002061> =
+                ISub(n#2054, 1)
+              let <sym:8002055> =
                 BoxInt(<sym:4001678>#1678)
-              aether_call[borrowed, owned] nth#603(t#607, <sym:8002061>#2061)
+              aether_call[borrowed, owned] nth#603(t#607, <sym:8002055>#2055)
         _ ->
           None
 ── fn replicate ──
@@ -2963,7 +2907,7 @@ lam(n, x) ->
   let n =
     UnboxIntMove(n#609)
   let <sym:4001679> =
-    ICmpLe(n#2062, 0)
+    ICmpLe(n#2056, 0)
   case <sym:4001679>#1679 of
     true ->
       drop x#610 in
@@ -2971,10 +2915,10 @@ lam(n, x) ->
     _ ->
       let <sym:4001681> =
         let <sym:4001680> =
-          ISub(n#2062, 1)
-        let <sym:8002063> =
+          ISub(n#2056, 1)
+        let <sym:8002057> =
           BoxInt(<sym:4001680>#1680)
-        aether_call[owned, owned] replicate#608(<sym:8002063>#2063, dup x#610 in x#610)
+        aether_call[owned, owned] replicate#608(<sym:8002057>#2057, dup x#610 in x#610)
       Cons(x#610, <sym:4001681>#1681)
 ── fn iterate ──
   Dups: 1  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  FBIP: fbip(1)
@@ -2984,7 +2928,7 @@ lam(x, f, n) ->
   let n =
     UnboxIntMove(n#614)
   let <sym:4001682> =
-    ICmpLe(n#2064, 0)
+    ICmpLe(n#2058, 0)
   case <sym:4001682>#1682 of
     true ->
       drop x#612 in
@@ -2994,10 +2938,10 @@ lam(x, f, n) ->
         let <sym:4001683> =
           aether_call[owned] f#613(dup x#612 in x#612)
         let <sym:4001684> =
-          ISub(n#2064, 1)
-        let <sym:8002065> =
+          ISub(n#2058, 1)
+        let <sym:8002059> =
           BoxInt(<sym:4001684>#1684)
-        aether_call[owned, borrowed, owned] iterate#611(<sym:4001683>#1683, f#613, <sym:8002065>#2065)
+        aether_call[owned, borrowed, owned] iterate#611(<sym:4001683>#1683, f#613, <sym:8002059>#2059)
       Cons(x#612, <sym:4001685>#1685)
 ── fn unfold ──
   Dups: 2  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  FBIP: fbip(1)
@@ -3069,32 +3013,32 @@ lam(xs) ->
           drop_specialized ys#641 {
             unique ->
               free_shell ys#641 in
-                let <sym:8002067> =
+                let <sym:8002061> =
                   UnboxInt(h#643)
                 drop h#643 in
                   let <sym:4001695> =
-                    IAdd(acc#2066, <sym:8002067>#2067)
-                  let <sym:8002068> =
+                    IAdd(acc#2060, <sym:8002061>#2061)
+                  let <sym:8002062> =
                     BoxInt(<sym:4001695>#1695)
-                  aether_call[owned, owned] sum_go#640(t#644, <sym:8002068>#2068)
+                  aether_call[owned, owned] sum_go#640(t#644, <sym:8002062>#2062)
             shared ->
               dup h#643 in
                 dup t#644 in
                   drop ys#641 in
-                    let <sym:8002067> =
+                    let <sym:8002061> =
                       UnboxInt(h#643)
                     drop h#643 in
                       let <sym:4001695> =
-                        IAdd(acc#2066, <sym:8002067>#2067)
-                      let <sym:8002068> =
+                        IAdd(acc#2060, <sym:8002061>#2061)
+                      let <sym:8002062> =
                         BoxInt(<sym:4001695>#1695)
-                      aether_call[owned, owned] sum_go#640(t#644, <sym:8002068>#2068)
+                      aether_call[owned, owned] sum_go#640(t#644, <sym:8002062>#2062)
           }
         _ ->
           drop ys#641 in
-            let <sym:8002069> =
-              BoxInt(acc#2066)
-            <sym:8002069>#2069
+            let <sym:8002063> =
+              BoxInt(acc#2060)
+            <sym:8002063>#2063
   let <sym:7000000> =
     aether_call[owned, owned] sum_go#640(xs#639, 0)
   drop sum_go#640 in
@@ -3113,32 +3057,32 @@ lam(xs) ->
           drop_specialized ys#648 {
             unique ->
               free_shell ys#648 in
-                let <sym:8002071> =
+                let <sym:8002065> =
                   UnboxInt(h#650)
                 drop h#650 in
                   let <sym:4001696> =
-                    IMul(acc#2070, <sym:8002071>#2071)
-                  let <sym:8002072> =
+                    IMul(acc#2064, <sym:8002065>#2065)
+                  let <sym:8002066> =
                     BoxInt(<sym:4001696>#1696)
-                  aether_call[owned, owned] product_go#647(t#651, <sym:8002072>#2072)
+                  aether_call[owned, owned] product_go#647(t#651, <sym:8002066>#2066)
             shared ->
               dup h#650 in
                 dup t#651 in
                   drop ys#648 in
-                    let <sym:8002071> =
+                    let <sym:8002065> =
                       UnboxInt(h#650)
                     drop h#650 in
                       let <sym:4001696> =
-                        IMul(acc#2070, <sym:8002071>#2071)
-                      let <sym:8002072> =
+                        IMul(acc#2064, <sym:8002065>#2065)
+                      let <sym:8002066> =
                         BoxInt(<sym:4001696>#1696)
-                      aether_call[owned, owned] product_go#647(t#651, <sym:8002072>#2072)
+                      aether_call[owned, owned] product_go#647(t#651, <sym:8002066>#2066)
           }
         _ ->
           drop ys#648 in
-            let <sym:8002073> =
-              BoxInt(acc#2070)
-            <sym:8002073>#2073
+            let <sym:8002067> =
+              BoxInt(acc#2064)
+            <sym:8002067>#2067
   let <sym:7000000> =
     aether_call[owned, owned] product_go#647(xs#646, 1)
   drop product_go#647 in
@@ -3219,30 +3163,30 @@ lam(xs, i) ->
       drop_specialized xs#673 {
         unique ->
           let <sym:4001703> =
-            let <sym:8002075> =
-              BoxInt(i#2074)
-            MakeTuple(<sym:8002075>#2075, h#675)
+            let <sym:8002069> =
+              BoxInt(i#2068)
+            MakeTuple(<sym:8002069>#2069, h#675)
           let <sym:4001705> =
             let <sym:4001704> =
-              IAdd(i#2074, 1)
-            let <sym:8002076> =
+              IAdd(i#2068, 1)
+            let <sym:8002070> =
               BoxInt(<sym:4001704>#1704)
-            aether_call[owned, owned] enumerate_go#672(t#676, <sym:8002076>#2076)
+            aether_call[owned, owned] enumerate_go#672(t#676, <sym:8002070>#2070)
           reuse xs#673 as Cons(<sym:4001703>#1703, <sym:4001705>#1705)
         shared ->
           dup h#675 in
             dup t#676 in
               drop xs#673 in
                 let <sym:4001703> =
-                  let <sym:8002075> =
-                    BoxInt(i#2074)
-                  MakeTuple(<sym:8002075>#2075, h#675)
+                  let <sym:8002069> =
+                    BoxInt(i#2068)
+                  MakeTuple(<sym:8002069>#2069, h#675)
                 let <sym:4001705> =
                   let <sym:4001704> =
-                    IAdd(i#2074, 1)
-                  let <sym:8002076> =
+                    IAdd(i#2068, 1)
+                  let <sym:8002070> =
                     BoxInt(<sym:4001704>#1704)
-                  aether_call[owned, owned] enumerate_go#672(t#676, <sym:8002076>#2076)
+                  aether_call[owned, owned] enumerate_go#672(t#676, <sym:8002070>#2070)
                 Cons(<sym:4001703>#1703, <sym:4001705>#1705)
       }
     _ ->
@@ -3388,13 +3332,13 @@ lam(xs, key_fn) ->
   let mid =
     let <sym:4001719> =
       aether_call[owned] length#503(dup xs#737 in xs#737)
-    let <sym:8002077> =
+    let <sym:8002071> =
       UnboxIntMove(<sym:4001719>#1719)
-    IDiv(<sym:8002077>#2077, 2)
+    IDiv(<sym:8002071>#2071, 2)
   let <sym:4001720> =
-    let <sym:8002078> =
+    let <sym:8002072> =
       BoxInt(mid#741)
-    aether_call[owned, owned] split_at#457(xs#737, <sym:8002078>#2078)
+    aether_call[owned, owned] split_at#457(xs#737, <sym:8002072>#2072)
   case <sym:4001720>#1720 of
     (left, right) ->
       drop_specialized <sym:4001720>#1720 {
@@ -3758,7 +3702,7 @@ lam(__dict_m7_466C6F772E4571_Eq, x, y) ->
           _ ->
             true
 ── fn print_all [yield×2] ──
-  Dups: 1  Drops: 5  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
+  Dups: 1  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(arr) ->
@@ -3769,18 +3713,18 @@ lam(arr) ->
       let <sym:4001758> =
         let <sym:4001757> =
           Len(arr#913)
-        let <sym:8002088> =
+        let <sym:8002082> =
           UnboxInt(<sym:4001757>#1757)
-        ICmpLt(i#2087, <sym:8002088>#2088)
+        ICmpLt(i#2081, <sym:8002082>#2082)
       case <sym:4001758>#1758 of
         true ->
           let <sym:2000021> =
             let <sym:4001759> =
-              let <sym:8002089> =
-                BoxInt(i#2087)
+              let <sym:8002083> =
+                BoxInt(i#2081)
               let <sym:7000001> =
-                Index(arr#913, <sym:8002089>#2089)
-              drop <sym:8002089>#2089 in
+                Index(arr#913, <sym:8002083>#2083)
+              drop <sym:8002083>#2083 in
                 <sym:7000001>#4026531841
             case <sym:4001759>#1759 of
               Some(v) ->
@@ -3792,19 +3736,18 @@ lam(arr) ->
                 drop <sym:4001759>#1759 in
                   perform /*yield_to*/ Console.print("")
           let <sym:4001760> =
-            IAdd(i#2087, 1)
-          let <sym:8002090> =
+            IAdd(i#2081, 1)
+          let <sym:8002084> =
             BoxInt(<sym:4001760>#1760)
-          aether_call[owned] pa_go#915(<sym:8002090>#2090)
+          aether_call[owned] pa_go#915(<sym:8002084>#2084)
         _ ->
-          MakeTuple()
+          ()
   let <sym:2000020> =
     aether_call[owned] pa_go#915(0)
-    drop pa_go#915 in
-  drop <sym:2000020>#914 in
-      ()
+  drop pa_go#915 in
+    ()
 ── fn println_all [yield×2] ──
-  Dups: 1  Drops: 5  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
+  Dups: 1  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 2  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
   verifier: ok
 lam(arr) ->
@@ -3815,18 +3758,18 @@ lam(arr) ->
       let <sym:4001762> =
         let <sym:4001761> =
           Len(arr#920)
-        let <sym:8002092> =
+        let <sym:8002086> =
           UnboxInt(<sym:4001761>#1761)
-        ICmpLt(i#2091, <sym:8002092>#2092)
+        ICmpLt(i#2085, <sym:8002086>#2086)
       case <sym:4001762>#1762 of
         true ->
           let <sym:2000023> =
             let <sym:4001763> =
-              let <sym:8002093> =
-                BoxInt(i#2091)
+              let <sym:8002087> =
+                BoxInt(i#2085)
               let <sym:7000001> =
-                Index(arr#920, <sym:8002093>#2093)
-              drop <sym:8002093>#2093 in
+                Index(arr#920, <sym:8002087>#2087)
+              drop <sym:8002087>#2087 in
                 <sym:7000001>#4026531841
             case <sym:4001763>#1763 of
               Some(v) ->
@@ -3838,17 +3781,16 @@ lam(arr) ->
                 drop <sym:4001763>#1763 in
                   perform /*yield_to*/ Console.println("")
           let <sym:4001764> =
-            IAdd(i#2091, 1)
-          let <sym:8002094> =
+            IAdd(i#2085, 1)
+          let <sym:8002088> =
             BoxInt(<sym:4001764>#1764)
-          aether_call[owned] pla_go#922(<sym:8002094>#2094)
+          aether_call[owned] pla_go#922(<sym:8002088>#2088)
         _ ->
-          MakeTuple()
+          ()
   let <sym:2000022> =
     aether_call[owned] pla_go#922(0)
-    drop pla_go#922 in
-  drop <sym:2000022>#921 in
-      ()
+  drop pla_go#922 in
+    ()
 ── fn read_lines [yield×1] ──
   Dups: 0  Drops: 1  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  Yields: 1  Handles: 0  HandlerArms: 0
   FreshAllocs: 0
@@ -3872,37 +3814,37 @@ lam(arr) ->
       let <sym:4001766> =
         let <sym:4001765> =
           Len(arr#930)
-        let <sym:8002096> =
+        let <sym:8002090> =
           UnboxInt(<sym:4001765>#1765)
-        ICmpGe(i#2095, <sym:8002096>#2096)
+        ICmpGe(i#2089, <sym:8002090>#2090)
       case <sym:4001766>#1766 of
         true ->
           result#933
         _ ->
           let <sym:4001767> =
-            let <sym:8002097> =
-              BoxInt(i#2095)
+            let <sym:8002091> =
+              BoxInt(i#2089)
             let <sym:7000001> =
-              Index(arr#930, <sym:8002097>#2097)
-            drop <sym:8002097>#2097 in
+              Index(arr#930, <sym:8002091>#2091)
+            drop <sym:8002091>#2091 in
               <sym:7000001>#4026531841
           case <sym:4001767>#1767 of
             Some(s) ->
               let <sym:4001768> =
-                IAdd(i#2095, 1)
+                IAdd(i#2089, 1)
               let <sym:4001770> =
                 let <sym:4001769> =
                   ParseInt(s#934)
                 aether_call[owned, owned] Array.push(result#933, <sym:4001769>#1769)
-              let <sym:8002098> =
+              let <sym:8002092> =
                 BoxInt(<sym:4001768>#1768)
-              aether_call[owned, owned] pi_go#931(<sym:8002098>#2098, <sym:4001770>#1770)
+              aether_call[owned, owned] pi_go#931(<sym:8002092>#2092, <sym:4001770>#1770)
             _ ->
               let <sym:4001771> =
-                IAdd(i#2095, 1)
-              let <sym:8002099> =
+                IAdd(i#2089, 1)
+              let <sym:8002093> =
                 BoxInt(<sym:4001771>#1771)
-              aether_call[owned, owned] pi_go#931(<sym:8002099>#2099, result#933)
+              aether_call[owned, owned] pi_go#931(<sym:8002093>#2093, result#933)
   let <sym:4001772> =
     MakeArray()
   let <sym:7000000> =
@@ -3931,20 +3873,20 @@ lam(a, b) ->
     UnboxIntMove(b#1026)
   let aa =
     let <sym:4001775> =
-      ICmpLt(a#2152, 0)
+      ICmpLt(a#2146, 0)
     case <sym:4001775>#1775 of
       true ->
-        ISub(0, a#2152)
+        ISub(0, a#2146)
       _ ->
-        a#2152
+        a#2146
   let bb =
     let <sym:4001776> =
-      ICmpLt(b#2153, 0)
+      ICmpLt(b#2147, 0)
     case <sym:4001776>#1776 of
       true ->
-        ISub(0, b#2153)
+        ISub(0, b#2147)
       _ ->
-        b#2153
+        b#2147
   letrec gcd_go =
     lam(x, y) ->
       let x =
@@ -3952,26 +3894,26 @@ lam(a, b) ->
       let y =
         UnboxIntMove(y#1029)
       let <sym:4001777> =
-        ICmpEq(y#2154, 0)
+        ICmpEq(y#2148, 0)
       case <sym:4001777>#1777 of
         true ->
-          let <sym:8002156> =
-            BoxInt(x#2155)
-          <sym:8002156>#2156
+          let <sym:8002150> =
+            BoxInt(x#2149)
+          <sym:8002150>#2150
         _ ->
           let <sym:4001778> =
-            IMod(x#2155, y#2154)
-          let <sym:8002157> =
-            BoxInt(y#2154)
-          let <sym:8002158> =
+            IMod(x#2149, y#2148)
+          let <sym:8002151> =
+            BoxInt(y#2148)
+          let <sym:8002152> =
             BoxInt(<sym:4001778>#1778)
-          aether_call[owned, owned] gcd_go#1027(<sym:8002157>#2157, <sym:8002158>#2158)
-  let <sym:8002159> =
+          aether_call[owned, owned] gcd_go#1027(<sym:8002151>#2151, <sym:8002152>#2152)
+  let <sym:8002153> =
     BoxInt(aa#1031)
-  let <sym:8002160> =
+  let <sym:8002154> =
     BoxInt(bb#1030)
   let <sym:7000000> =
-    aether_call[owned, owned] gcd_go#1027(<sym:8002159>#2159, <sym:8002160>#2160)
+    aether_call[owned, owned] gcd_go#1027(<sym:8002153>#2153, <sym:8002154>#2154)
   drop gcd_go#1027 in
     <sym:7000000>#4026531840
 ── fn unwrap ──
@@ -4098,14 +4040,14 @@ lam(xs, ys) ->
 lam(s, prefix) ->
   let plen =
     Len(prefix#1289)
-  let <sym:8002201> =
+  let <sym:8002195> =
     UnboxInt(plen#1290)
   let <sym:4001805> =
     let <sym:4001804> =
       Len(s#1288)
-    let <sym:8002202> =
+    let <sym:8002196> =
       UnboxInt(<sym:4001804>#1804)
-    ICmpGt(<sym:8002201>#2201, <sym:8002202>#2202)
+    ICmpGt(<sym:8002195>#2195, <sym:8002196>#2196)
   case <sym:4001805>#1805 of
     true ->
       false
@@ -4123,26 +4065,26 @@ lam(s, prefix) ->
 lam(s, suffix) ->
   let slen =
     Len(s#1292)
-  let <sym:8002204> =
+  let <sym:8002198> =
     UnboxInt(slen#1295)
   let plen =
     Len(suffix#1293)
-  let <sym:8002203> =
+  let <sym:8002197> =
     UnboxInt(plen#1294)
   let <sym:4001807> =
-    ICmpGt(<sym:8002203>#2203, <sym:8002204>#2204)
+    ICmpGt(<sym:8002197>#2197, <sym:8002198>#2198)
   case <sym:4001807>#1807 of
     true ->
       false
     _ ->
       let <sym:4001809> =
         let <sym:4001808> =
-          ISub(<sym:8002204>#2204, <sym:8002203>#2203)
-        let <sym:8002205> =
+          ISub(<sym:8002198>#2198, <sym:8002197>#2197)
+        let <sym:8002199> =
           BoxInt(<sym:4001808>#1808)
         let <sym:7000001> =
-          Substring(s#1292, <sym:8002205>#2205, slen#1295)
-        drop <sym:8002205>#2205 in
+          Substring(s#1292, <sym:8002199>#2199, slen#1295)
+        drop <sym:8002199>#2199 in
           <sym:7000001>#4026531841
       let <sym:7000000> =
         Eq(<sym:4001809>#1809, suffix#1293)
@@ -4160,32 +4102,32 @@ lam(s) ->
       let <sym:4001811> =
         let <sym:4001810> =
           Len(s#1297)
-        let <sym:8002207> =
+        let <sym:8002201> =
           UnboxInt(<sym:4001810>#1810)
-        ICmpGe(i#2206, <sym:8002207>#2207)
+        ICmpGe(i#2200, <sym:8002201>#2201)
       case <sym:4001811>#1811 of
         true ->
           result#1300
         _ ->
           let <sym:4001812> =
-            IAdd(i#2206, 1)
+            IAdd(i#2200, 1)
           let <sym:4001815> =
             let <sym:4001814> =
               let <sym:4001813> =
-                IAdd(i#2206, 1)
-              let <sym:8002208> =
-                BoxInt(i#2206)
-              let <sym:8002209> =
+                IAdd(i#2200, 1)
+              let <sym:8002202> =
+                BoxInt(i#2200)
+              let <sym:8002203> =
                 BoxInt(<sym:4001813>#1813)
               let <sym:7000001> =
-                Substring(s#1297, <sym:8002208>#2208, <sym:8002209>#2209)
-                drop <sym:8002209>#2209 in
-              drop <sym:8002208>#2208 in
+                Substring(s#1297, <sym:8002202>#2202, <sym:8002203>#2203)
+                drop <sym:8002203>#2203 in
+              drop <sym:8002202>#2202 in
                   <sym:7000001>#4026531841
             aether_call[owned, owned] Array.push(result#1300, <sym:4001814>#1814)
-          let <sym:8002210> =
+          let <sym:8002204> =
             BoxInt(<sym:4001812>#1812)
-          aether_call[owned, owned] chars_go#1298(<sym:8002210>#2210, <sym:4001815>#1815)
+          aether_call[owned, owned] chars_go#1298(<sym:8002204>#2204, <sym:4001815>#1815)
   let <sym:4001816> =
     MakeArray()
   let <sym:7000000> =
@@ -4200,9 +4142,9 @@ lam(arr, sep) ->
   let <sym:4001818> =
     let <sym:4001817> =
       Len(arr#1302)
-    let <sym:8002211> =
+    let <sym:8002205> =
       UnboxInt(<sym:4001817>#1817)
-    ICmpEq(<sym:8002211>#2211, 0)
+    ICmpEq(<sym:8002205>#2205, 0)
   case <sym:4001818>#1818 of
     true ->
       ""
@@ -4214,24 +4156,24 @@ lam(arr, sep) ->
           let <sym:4001820> =
             let <sym:4001819> =
               Len(arr#1302)
-            let <sym:8002213> =
+            let <sym:8002207> =
               UnboxInt(<sym:4001819>#1819)
-            ICmpGe(i#2212, <sym:8002213>#2213)
+            ICmpGe(i#2206, <sym:8002207>#2207)
           case <sym:4001820>#1820 of
             true ->
               result#1307
             _ ->
               let <sym:4001821> =
-                let <sym:8002214> =
-                  BoxInt(i#2212)
+                let <sym:8002208> =
+                  BoxInt(i#2206)
                 let <sym:7000002> =
-                  Index(arr#1302, <sym:8002214>#2214)
-                drop <sym:8002214>#2214 in
+                  Index(arr#1302, <sym:8002208>#2208)
+                drop <sym:8002208>#2208 in
                   <sym:7000002>#4026531842
               case <sym:4001821>#1821 of
                 Some(v) ->
                   let <sym:4001822> =
-                    IAdd(i#2212, 1)
+                    IAdd(i#2206, 1)
                   let <sym:4001824> =
                     let <sym:4001823> =
                       Add(result#1307, sep#1303)
@@ -4241,16 +4183,16 @@ lam(arr, sep) ->
                       <sym:7000001>#4026531841
                     drop result#1307 in
                   drop <sym:4001821>#1821 in
-                      let <sym:8002215> =
+                      let <sym:8002209> =
                         BoxInt(<sym:4001822>#1822)
-                      aether_call[owned, owned] join_go#1305(<sym:8002215>#2215, <sym:4001824>#1824)
+                      aether_call[owned, owned] join_go#1305(<sym:8002209>#2209, <sym:4001824>#1824)
                 _ ->
                   drop <sym:4001821>#1821 in
                     let <sym:4001825> =
-                      IAdd(i#2212, 1)
-                    let <sym:8002216> =
+                      IAdd(i#2206, 1)
+                    let <sym:8002210> =
                       BoxInt(<sym:4001825>#1825)
-                    aether_call[owned, owned] join_go#1305(<sym:8002216>#2216, result#1307)
+                    aether_call[owned, owned] join_go#1305(<sym:8002210>#2210, result#1307)
       let <sym:4001826> =
         Index(arr#1302, 0)
       case <sym:4001826>#1826 of
@@ -4281,30 +4223,30 @@ lam(arr, sep) ->
 lam(s, needle) ->
   let slen =
     Len(s#1319)
-  let <sym:8002218> =
+  let <sym:8002212> =
     UnboxInt(slen#1324)
   let nlen =
     Len(needle#1320)
-  let <sym:8002217> =
+  let <sym:8002211> =
     UnboxInt(nlen#1323)
   let <sym:4001827> =
-    ICmpGt(<sym:8002217>#2217, <sym:8002218>#2218)
+    ICmpGt(<sym:8002211>#2211, <sym:8002212>#2212)
   case <sym:4001827>#1827 of
     true ->
       false
     _ ->
       letrec sc_go =
         lam(i) ->
-          let <sym:8002220> =
+          let <sym:8002214> =
             UnboxInt(nlen#1323)
-          let <sym:8002221> =
+          let <sym:8002215> =
             UnboxInt(slen#1324)
           let i =
             UnboxIntMove(i#1322)
           let <sym:4001829> =
             let <sym:4001828> =
-              IAdd(i#2219, <sym:8002220>#2220)
-            ICmpGt(<sym:4001828>#1828, <sym:8002221>#2221)
+              IAdd(i#2213, <sym:8002214>#2214)
+            ICmpGt(<sym:4001828>#1828, <sym:8002215>#2215)
           case <sym:4001829>#1829 of
             true ->
               false
@@ -4312,15 +4254,15 @@ lam(s, needle) ->
               let <sym:4001832> =
                 let <sym:4001831> =
                   let <sym:4001830> =
-                    IAdd(i#2219, <sym:8002220>#2220)
-                  let <sym:8002222> =
-                    BoxInt(i#2219)
-                  let <sym:8002223> =
+                    IAdd(i#2213, <sym:8002214>#2214)
+                  let <sym:8002216> =
+                    BoxInt(i#2213)
+                  let <sym:8002217> =
                     BoxInt(<sym:4001830>#1830)
                   let <sym:7000002> =
-                    Substring(s#1319, <sym:8002222>#2222, <sym:8002223>#2223)
-                    drop <sym:8002223>#2223 in
-                  drop <sym:8002222>#2222 in
+                    Substring(s#1319, <sym:8002216>#2216, <sym:8002217>#2217)
+                    drop <sym:8002217>#2217 in
+                  drop <sym:8002216>#2216 in
                       <sym:7000002>#4026531842
                 let <sym:7000001> =
                   Eq(<sym:4001831>#1831, needle#1320)
@@ -4331,10 +4273,10 @@ lam(s, needle) ->
                   true
                 _ ->
                   let <sym:4001833> =
-                    IAdd(i#2219, 1)
-                  let <sym:8002224> =
+                    IAdd(i#2213, 1)
+                  let <sym:8002218> =
                     BoxInt(<sym:4001833>#1833)
-                  aether_call[owned] sc_go#1321(<sym:8002224>#2224)
+                  aether_call[owned] sc_go#1321(<sym:8002218>#2218)
       let <sym:7000000> =
         aether_call[owned] sc_go#1321(0)
       drop sc_go#1321 in
@@ -4441,14 +4383,14 @@ lam(xs, f) ->
         aether_call[owned] f#1348(dup h#1349 in h#1349)
       let <sym:4001836> =
         aether_call[borrowed, borrowed] sum_by#1346(t#1350, f#1348)
-      let <sym:8002226> =
+      let <sym:8002220> =
         UnboxIntMove(<sym:4001836>#1836)
-      let <sym:8002225> =
+      let <sym:8002219> =
         UnboxInt(<sym:4001835>#1835)
       drop <sym:4001835>#1835 in
-        let <sym:8002227> =
-          IAdd(<sym:8002225>#2225, <sym:8002226>#2226)
-        BoxInt(<sym:8002227>#2227)
+        let <sym:8002221> =
+          IAdd(<sym:8002219>#2219, <sym:8002220>#2220)
+        BoxInt(<sym:8002221>#2221)
     _ ->
       0
 ── fn main [handle×5] ──
@@ -4465,14 +4407,14 @@ lam() ->
       drop __resume_default#1383 in
         <sym:7000012>#4026531852
   drop <sym:6001837>#1837 in
-    handle /*evv_insert+yield_prompt*/ let <sym:6001838> = lam(__resume_default, __arg0) -> let <sym:4001854> = EnvVar(__arg0#1376) let <sym:7000011> = aether_call[owned] __resume_default#1377(<sym:4001854>#1854) drop __resume_default#1377 in <sym:7000011>#4026531851 drop <sym:6001838>#1838 in let <sym:6001839> = lam(__resume_default) -> let <sym:4001855> = EnvArgs() let <sym:7000010> = aether_call[owned] __resume_default#1378(<sym:4001855>#1855) drop __resume_default#1378 in <sym:7000010>#4026531850 drop <sym:6001839>#1839 in let <sym:6001840> = lam(__resume_default) -> let <sym:4001856> = EnvCwd() let <sym:7000009> = aether_call[owned] __resume_default#1379(<sym:4001856>#1856) drop __resume_default#1379 in <sym:7000009>#4026531849 drop <sym:6001840>#1840 in let <sym:6001841> = lam(__resume_default) -> let <sym:4001857> = EnvHomeDir() let <sym:7000008> = aether_call[owned] __resume_default#1380(<sym:4001857>#1857) drop __resume_default#1380 in <sym:7000008>#4026531848 drop <sym:6001841>#1841 in handle /*evv_insert+yield_prompt*/ let <sym:6001842> = lam(__resume_default) -> let <sym:4001858> = aether_call[] __primop_read_stdin#1227() let <sym:7000007> = aether_call[owned] __resume_default#1375(<sym:4001858>#1858) drop __resume_default#1375 in <sym:7000007>#4026531847 drop <sym:6001842>#1842 in handle /*evv_insert+yield_prompt*/ let <sym:6001843> = lam(__resume_default, __arg0) -> let <sym:4001859> = aether_call[borrowed] __primop_read_file#1220(__arg0#1367) drop __arg0#1367 in let <sym:7000006> = aether_call[owned] __resume_default#1368(<sym:4001859>#1859) drop __resume_default#1368 in <sym:7000006>#4026531846 drop <sym:6001843>#1843 in let <sym:6001844> = lam(__resume_default, __arg0) -> let <sym:4001860> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1369) drop __arg0#1369 in let <sym:7000005> = aether_call[owned] __resume_default#1370(<sym:4001860>#1860) drop __resume_default#1370 in <sym:7000005>#4026531845 drop <sym:6001844>#1844 in let <sym:6001845> = lam(__resume_default, __arg0, __arg1) -> let <sym:2000030> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1371, __arg1#1372) drop __arg0#1371 in drop __arg1#1372 in let <sym:4001861> = MakeTuple() let <sym:7000004> = aether_call[owned] __resume_default#1373(<sym:4001861>#1861) drop __resume_default#1373 in <sym:7000004>#4026531844 drop <sym:6001845>#1845 in handle /*evv_insert+yield_prompt*/ let <sym:6001846> = lam(__resume_default, __arg0) -> let <sym:2000028> = aether_call[borrowed] __primop_print#1216(__arg0#1361) drop __arg0#1361 in let <sym:4001862> = MakeTuple() let <sym:7000003> = aether_call[owned] __resume_default#1362(<sym:4001862>#1862) drop __resume_default#1362 in <sym:7000003>#4026531843 let <sym:6001847> = lam(__resume_default, __arg0) -> let <sym:2000029> = aether_call[borrowed] __primop_println#1218(__arg0#1364) drop __arg0#1364 in let <sym:4001863> = MakeTuple() let <sym:7000001> = aether_call[owned] __resume_default#1365(<sym:4001863>#1863) drop __resume_default#1365 in <sym:7000001>#4026531841 drop <sym:6001847>#1847 in let <sym:7000002> = handle /*evv_insert+yield_prompt*/ let tree = aether_call[owned, owned, owned, owned] Node(Red, Leaf, 5, Leaf) let <sym:2000027> = let <sym:4001864> = lam(<sym:6001848>) -> <sym:6001848>#1848 let <sym:4001866> = let <sym:4001865> = MakeList(1, 2, 3) aether_call[owned] list_rebuild#1325(<sym:4001865>#1865) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001864>#1864, <sym:4001866>#1866) let <sym:2000026> = let <sym:4001867> = lam(<sym:6001849>) -> <sym:6001849>#1849 let <sym:4001868> = aether_call[owned] set_black#1329(dup tree#1359 in tree#1359) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001867>#1867, <sym:4001868>#1868) let <sym:2000025> = let <sym:4001869> = lam(<sym:6001850>) -> <sym:6001850>#1850 let <sym:4001870> = aether_call[owned, borrowed] keep_or_dup_left#1334(tree#1359, false) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001869>#1869, <sym:4001870>#1870) let <sym:2000024> = let <sym:4001871> = lam(<sym:6001851>) -> <sym:6001851>#1851 let <sym:4001874> = let <sym:4001872> = MakeList(1, 2, 3) let <sym:4001873> = MakeList(10, 20) aether_call[owned, owned] forwarded_child#1341(<sym:4001872>#1872, <sym:4001873>#1873) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001871>#1871, <sym:4001874>#1874) let <sym:4001875> = lam(<sym:6001852>) -> <sym:6001852>#1852 let <sym:4001877> = let <sym:4001876> = MakeList(1, 2, 3) let <sym:7000000> = aether_call[borrowed, borrowed] sum_by#1346(<sym:4001876>#1876, inc#1351) drop <sym:4001876>#1876 in <sym:7000000>#4026531840 aether_call[owned, owned] <sym:6001846>#1846(<sym:4001875>#1875, <sym:4001877>#1877) with Console print(__resume_default, __arg0) -> let <sym:2000028> = aether_call[borrowed] __primop_print#1216(__arg0#1361) let <sym:4001878> = MakeTuple() aether_call[owned] __resume_default#1362(<sym:4001878>#1878) println(__resume_default, __arg0) -> let <sym:2000029> = aether_call[borrowed] __primop_println#1218(__arg0#1364) let <sym:4001879> = MakeTuple() aether_call[owned] __resume_default#1365(<sym:4001879>#1879) drop <sym:6001846>#1846 in <sym:7000002>#4026531842 with FileSystem read_file(__resume_default, __arg0) -> let <sym:4001880> = aether_call[borrowed] __primop_read_file#1220(__arg0#1367) aether_call[owned] __resume_default#1368(<sym:4001880>#1880) read_lines(__resume_default, __arg0) -> let <sym:4001881> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1369) aether_call[owned] __resume_default#1370(<sym:4001881>#1881) write_file(__resume_default, __arg0, __arg1) -> let <sym:2000030> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1371, __arg1#1372) let <sym:4001882> = MakeTuple() aether_call[owned] __resume_default#1373(<sym:4001882>#1882) with Stdin read_stdin(__resume_default) -> let <sym:4001883> = aether_call[] __primop_read_stdin#1227() aether_call[owned] __resume_default#1375(<sym:4001883>#1883) with Env env_var(__resume_default, __arg0) -> let <sym:4001884> = EnvVar(__arg0#1376) aether_call[owned] __resume_default#1377(<sym:4001884>#1884) env_args(__resume_default) -> let <sym:4001885> = EnvArgs() aether_call[owned] __resume_default#1378(<sym:4001885>#1885) env_cwd(__resume_default) -> let <sym:4001886> = EnvCwd() aether_call[owned] __resume_default#1379(<sym:4001886>#1886) env_home_dir(__resume_default) -> let <sym:4001887> = EnvHomeDir() aether_call[owned] __resume_default#1380(<sym:4001887>#1887) with Process
+    handle /*evv_insert+yield_prompt*/ let <sym:6001838> = lam(__resume_default, __arg0) -> let <sym:4001854> = EnvVar(__arg0#1376) let <sym:7000011> = aether_call[owned] __resume_default#1377(<sym:4001854>#1854) drop __resume_default#1377 in <sym:7000011>#4026531851 drop <sym:6001838>#1838 in let <sym:6001839> = lam(__resume_default) -> let <sym:4001855> = EnvArgs() let <sym:7000010> = aether_call[owned] __resume_default#1378(<sym:4001855>#1855) drop __resume_default#1378 in <sym:7000010>#4026531850 drop <sym:6001839>#1839 in let <sym:6001840> = lam(__resume_default) -> let <sym:4001856> = EnvCwd() let <sym:7000009> = aether_call[owned] __resume_default#1379(<sym:4001856>#1856) drop __resume_default#1379 in <sym:7000009>#4026531849 drop <sym:6001840>#1840 in let <sym:6001841> = lam(__resume_default) -> let <sym:4001857> = EnvHomeDir() let <sym:7000008> = aether_call[owned] __resume_default#1380(<sym:4001857>#1857) drop __resume_default#1380 in <sym:7000008>#4026531848 drop <sym:6001841>#1841 in handle /*evv_insert+yield_prompt*/ let <sym:6001842> = lam(__resume_default) -> let <sym:4001858> = aether_call[] __primop_read_stdin#1227() let <sym:7000007> = aether_call[owned] __resume_default#1375(<sym:4001858>#1858) drop __resume_default#1375 in <sym:7000007>#4026531847 drop <sym:6001842>#1842 in handle /*evv_insert+yield_prompt*/ let <sym:6001843> = lam(__resume_default, __arg0) -> let <sym:4001859> = aether_call[borrowed] __primop_read_file#1220(__arg0#1367) drop __arg0#1367 in let <sym:7000006> = aether_call[owned] __resume_default#1368(<sym:4001859>#1859) drop __resume_default#1368 in <sym:7000006>#4026531846 drop <sym:6001843>#1843 in let <sym:6001844> = lam(__resume_default, __arg0) -> let <sym:4001860> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1369) drop __arg0#1369 in let <sym:7000005> = aether_call[owned] __resume_default#1370(<sym:4001860>#1860) drop __resume_default#1370 in <sym:7000005>#4026531845 drop <sym:6001844>#1844 in let <sym:6001845> = lam(__resume_default, __arg0, __arg1) -> let <sym:2000030> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1371, __arg1#1372) drop __arg0#1371 in drop __arg1#1372 in let <sym:7000004> = aether_call[owned] __resume_default#1373(()) drop __resume_default#1373 in <sym:7000004>#4026531844 drop <sym:6001845>#1845 in handle /*evv_insert+yield_prompt*/ let <sym:6001846> = lam(__resume_default, __arg0) -> let <sym:2000028> = aether_call[borrowed] __primop_print#1216(__arg0#1361) drop __arg0#1361 in let <sym:7000003> = aether_call[owned] __resume_default#1362(()) drop __resume_default#1362 in <sym:7000003>#4026531843 let <sym:6001847> = lam(__resume_default, __arg0) -> let <sym:2000029> = aether_call[borrowed] __primop_println#1218(__arg0#1364) drop __arg0#1364 in let <sym:7000001> = aether_call[owned] __resume_default#1365(()) drop __resume_default#1365 in <sym:7000001>#4026531841 drop <sym:6001847>#1847 in let <sym:7000002> = handle /*evv_insert+yield_prompt*/ let tree = aether_call[owned, owned, owned, owned] Node(Red, Leaf, 5, Leaf) let <sym:2000027> = let <sym:4001861> = lam(<sym:6001848>) -> <sym:6001848>#1848 let <sym:4001863> = let <sym:4001862> = MakeList(1, 2, 3) aether_call[owned] list_rebuild#1325(<sym:4001862>#1862) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001861>#1861, <sym:4001863>#1863) let <sym:2000026> = let <sym:4001864> = lam(<sym:6001849>) -> <sym:6001849>#1849 let <sym:4001865> = aether_call[owned] set_black#1329(dup tree#1359 in tree#1359) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001864>#1864, <sym:4001865>#1865) let <sym:2000025> = let <sym:4001866> = lam(<sym:6001850>) -> <sym:6001850>#1850 let <sym:4001867> = aether_call[owned, borrowed] keep_or_dup_left#1334(tree#1359, false) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001866>#1866, <sym:4001867>#1867) let <sym:2000024> = let <sym:4001868> = lam(<sym:6001851>) -> <sym:6001851>#1851 let <sym:4001871> = let <sym:4001869> = MakeList(1, 2, 3) let <sym:4001870> = MakeList(10, 20) aether_call[owned, owned] forwarded_child#1341(<sym:4001869>#1869, <sym:4001870>#1870) aether_call[owned, owned] <sym:6001846>#1846(<sym:4001868>#1868, <sym:4001871>#1871) let <sym:4001872> = lam(<sym:6001852>) -> <sym:6001852>#1852 let <sym:4001874> = let <sym:4001873> = MakeList(1, 2, 3) let <sym:7000000> = aether_call[borrowed, borrowed] sum_by#1346(<sym:4001873>#1873, inc#1351) drop <sym:4001873>#1873 in <sym:7000000>#4026531840 aether_call[owned, owned] <sym:6001846>#1846(<sym:4001872>#1872, <sym:4001874>#1874) with Console print(__resume_default, __arg0) -> let <sym:2000028> = aether_call[borrowed] __primop_print#1216(__arg0#1361) aether_call[owned] __resume_default#1362(()) println(__resume_default, __arg0) -> let <sym:2000029> = aether_call[borrowed] __primop_println#1218(__arg0#1364) aether_call[owned] __resume_default#1365(()) drop <sym:6001846>#1846 in <sym:7000002>#4026531842 with FileSystem read_file(__resume_default, __arg0) -> let <sym:4001875> = aether_call[borrowed] __primop_read_file#1220(__arg0#1367) aether_call[owned] __resume_default#1368(<sym:4001875>#1875) read_lines(__resume_default, __arg0) -> let <sym:4001876> = aether_call[borrowed] __primop_read_lines#1222(__arg0#1369) aether_call[owned] __resume_default#1370(<sym:4001876>#1876) write_file(__resume_default, __arg0, __arg1) -> let <sym:2000030> = aether_call[borrowed, borrowed] __primop_write_file#1224(__arg0#1371, __arg1#1372) aether_call[owned] __resume_default#1373(()) with Stdin read_stdin(__resume_default) -> let <sym:4001877> = aether_call[] __primop_read_stdin#1227() aether_call[owned] __resume_default#1375(<sym:4001877>#1877) with Env env_var(__resume_default, __arg0) -> let <sym:4001878> = EnvVar(__arg0#1376) aether_call[owned] __resume_default#1377(<sym:4001878>#1878) env_args(__resume_default) -> let <sym:4001879> = EnvArgs() aether_call[owned] __resume_default#1378(<sym:4001879>#1879) env_cwd(__resume_default) -> let <sym:4001880> = EnvCwd() aether_call[owned] __resume_default#1379(<sym:4001880>#1880) env_home_dir(__resume_default) -> let <sym:4001881> = EnvHomeDir() aether_call[owned] __resume_default#1380(<sym:4001881>#1881) with Process
       proc_run(__resume_default, __arg0, __arg1) ->
-        let <sym:4001888> =
+        let <sym:4001882> =
           ProcRun(__arg0#1381, __arg1#1382)
-        aether_call[owned] __resume_default#1383(<sym:4001888>#1888)
+        aether_call[owned] __resume_default#1383(<sym:4001882>#1882)
 
 ── Total ──
-  Dups: 222  Drops: 446  Reuses: 20  DropSpecs: 48  BorrowedCallGuards: 15  FBIP: fbip(54)  FreeShells: 32  Yields: 11  Handles: 5  HandlerArms: 11
+  Dups: 222  Drops: 434  Reuses: 20  DropSpecs: 48  BorrowedCallGuards: 15  FBIP: fbip(54)  FreeShells: 32  Yields: 11  Handles: 5  HandlerArms: 11
   FreshAllocs: 54
 
 [ 1 of 18] Compiling  Add

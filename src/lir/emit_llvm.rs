@@ -2970,8 +2970,6 @@ impl<'a> FnEmitter<'a> {
         // tuple of operation tags and clauses; when no clause captures
         // anything it is static, so the default handlers around `main` don't
         // allocate one each.
-        // @KI-119: the `()` a default handler answers `print` with is a tuple
-        // of no fields, so it is static too and nothing is left live at exit.
         let words: Option<Vec<StaticWord>> = if elements.len() <= MAX_SCANNED_FIELDS {
             elements.iter().map(|element| self.static_word(*element)).collect()
         } else {

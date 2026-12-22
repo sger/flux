@@ -34,19 +34,6 @@ impl InferCtx<'_> {
         );
     }
 
-    /// Map operation return types to the source value shape expected by `resume`.
-    ///
-    /// Flux source writes the unit value as `()`, which HM currently infers as
-    /// an empty tuple. Effect operation signatures normally spell that return
-    /// as `Unit`, so resume parameter checking accepts the source value shape.
-    fn resume_argument_type_for_operation_return(ret_ty: &InferType) -> InferType {
-        if matches!(ret_ty, InferType::Con(crate::types::type_constructor::TypeConstructor::Unit)) {
-            InferType::Tuple(Vec::new())
-        } else {
-            ret_ty.clone()
-        }
-    }
-
     /// Bind handler operation parameters and optional trailing state parameter.
     fn bind_handle_arm_params(
         &mut self,
@@ -87,7 +74,7 @@ impl InferCtx<'_> {
         parameter_ty: Option<&InferType>,
         handled_ty: &InferType,
     ) -> InferType {
-        let mut resume_params = vec![Self::resume_argument_type_for_operation_return(op_ret_ty)];
+        let mut resume_params = vec![op_ret_ty.clone()];
         if let Some(parameter_ty) = parameter_ty {
             resume_params.push(parameter_ty.clone());
         }

@@ -52,6 +52,19 @@ pub enum InferType {
 }
 
 impl InferType {
+    /// The type of a tuple of `elements`. A tuple of none is `()`, which is
+    /// the one unit type, `Unit`.
+    ///
+    /// @KI-229: the value `()` and the type `Unit` used to be two types,
+    /// `Tuple([])` and `Con(Unit)`, that didn't unify.
+    pub fn tuple(elements: Vec<InferType>) -> InferType {
+        if elements.is_empty() {
+            InferType::Con(TypeConstructor::Unit)
+        } else {
+            InferType::Tuple(elements)
+        }
+    }
+
     /// Collect all `Symbol`s (from `Adt` constructors and effect names).
     pub fn collect_symbols(&self, out: &mut HashSet<Symbol>) {
         match self {
