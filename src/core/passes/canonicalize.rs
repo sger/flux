@@ -1,16 +1,16 @@
 use crate::core::CoreExpr;
 
 /// Normalize Core call and case administrative shapes before later passes.
+///
+/// @KI-183: `f(a)(b)` stays two calls. Flux has no partial application, so
+/// `f(a)` is a whole call, and merging the two into `f(a, b)` gives `f` more
+/// arguments than it takes.
 pub fn call_and_case_canonicalize(expr: CoreExpr) -> CoreExpr {
     match expr {
         CoreExpr::App { func, args, span } => {
             let func = call_and_case_canonicalize(*func);
             let args: Vec<CoreExpr> = args.into_iter().map(call_and_case_canonicalize).collect();
             match func {
-                CoreExpr::App { func: inner_func, args: mut inner_args, .. } => {
-                    inner_args.extend(args);
-                    CoreExpr::App { func: inner_func, args: inner_args, span }
-                }
                 CoreExpr::Let { var, rhs, body, span: let_span } => CoreExpr::Let {
                     var,
                     rhs,

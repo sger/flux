@@ -29,6 +29,8 @@ use crate::{
     },
     types::{
         TypeVarId,
+        assoc_type::normalize_scheme,
+        class_env::{ClassDef, ClassEnv, MethodSig},
         infer_effect_row::InferEffectRow,
         infer_type::InferType,
         quantify::{MonoRestriction, QuantifySpec, decide_quantification},
@@ -37,7 +39,7 @@ use crate::{
         type_env::TypeEnv,
         type_subst::TypeSubst,
         unify::unify_core,
-        unify_error::{UnifyErrorDetail, UnifyErrorKind},
+        unify_error::{UnifyError, UnifyErrorDetail, UnifyErrorKind},
     },
 };
 
@@ -278,9 +280,16 @@ struct InferCtx<'a> {
 
 impl<'a> InferCtx<'a> {
     /// Format an `InferType` for user-facing diagnostics, resolving ADT
-    /// symbols to their human-readable names via the interner.
+    /// symbols to their human-readable names via the interner, and naming a
+    /// declared type parameter as its signature does.
     fn display_type(&self, ty: &InferType) -> String {
-        display_infer_type(ty, self.interner)
+        // @KI-304: every other variable prints as `_`, so without the names a
+        // swapped `(a, b)` reads "expected `(_, _)`, found `(_, _)`".
+        let mut names = TypeSubst::empty();
+        for (var, name) in &self.skolem_names {
+            names.insert(*var, InferType::Con(TypeConstructor::Adt(*name)));
+        }
+        display_infer_type(&ty.apply_type_subst(&names), self.interner)
     }
 
     /// Construct a fresh inference context for one compilation unit.
@@ -690,6 +699,29 @@ impl<'a> InferCtx<'a> {
         }
     }
 
+    /// `env_free` with the type parameters of the signatures being checked,
+    /// none of which a binding in their bodies may quantify over.
+    ///
+    /// @KI-304: such a binding's annotation can name one that no variable in
+    /// scope mentions, as the `Option<a>` of a helper inside `fn none<a>()`.
+    fn with_enclosing_skolems(&self, mut env_free: HashSet<TypeVarId>) -> HashSet<TypeVarId> {
+        env_free.extend(&self.skolem_vars);
+        env_free
+    }
+
+    /// The scheme of `class`'s `method`, with the associated types in it
+    /// recognized.
+    fn class_method_scheme(
+        &self,
+        class_env: &ClassEnv,
+        class: &ClassDef,
+        method: &MethodSig,
+    ) -> Scheme {
+        let mut scheme = class.method_scheme(method, self.interner);
+        normalize_scheme(&mut scheme, class_env, self.interner);
+        scheme
+    }
+
     /// Check if a name is a known class method. Returns its canonical class
     /// identity; short names are used only while resolving the source name.
     fn lookup_class_method(&self, name: Identifier) -> Option<crate::types::class_id::ClassId> {
@@ -785,8 +817,9 @@ pub struct InferProgramConfig {
 pub fn infer_program(
     program: &Program,
     interner: &Interner,
-    config: InferProgramConfig,
+    mut config: InferProgramConfig,
 ) -> InferProgramResult {
+    normalize_preloaded_schemes(&mut config, interner);
     let file: Arc<str> = config.file_path.unwrap_or_else(|| "".into());
     let mut ctx = InferCtx::new(
         interner,
@@ -836,6 +869,20 @@ fn collect_module_aliases(statements: &[Statement], aliases: &mut HashMap<Identi
             }
             _ => {}
         }
+    }
+}
+
+/// Recognize the associated types in the schemes a program is inferred with.
+fn normalize_preloaded_schemes(config: &mut InferProgramConfig, interner: &Interner) {
+    let Some(class_env) = config.class_env.as_ref() else {
+        return;
+    };
+    if !class_env.declares_associated_types() {
+        return;
+    }
+    let base = config.preloaded_base_schemes.values_mut();
+    for scheme in base.chain(config.preloaded_module_member_schemes.values_mut()) {
+        normalize_scheme(scheme, class_env, interner);
     }
 }
 

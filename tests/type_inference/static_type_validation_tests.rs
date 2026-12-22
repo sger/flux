@@ -23,6 +23,7 @@ use flux::{
         infer_effect_row::InferEffectRow,
         infer_type::InferType,
         scheme::{Scheme, generalize},
+        type_constructor::TypeConstructor,
         type_env::TypeEnv,
     },
 };
@@ -1747,6 +1748,69 @@ fn outer<a>(x: a) -> a {
 
     let (_, own) = signature(same);
     assert_eq!(own, &InferType::Var(same.forall[0]));
+}
+
+/// A type parameter is in scope in the whole body of its function, so a
+/// nested function's signature may name it. It is the enclosing function's
+/// variable there, and the nested function isn't quantified over it, even
+/// where no value of the type is in scope, as in `none`.
+#[test]
+fn a_nested_function_s_signature_sees_the_enclosing_type_parameters_ki304() {
+    let (result, program, mut interner) = infer(
+        r#"
+fn outer<a>(x: a) -> a {
+    fn get(n: Int) -> a { x }
+    fn own<a>(y: a) -> a { y }
+    own(get(0))
+}
+
+fn none<b>(n: Int) -> Option<b> {
+    fn empty(m: Int) -> Option<b> { None }
+    empty(n)
+}
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let mut scheme = |name: &str| {
+        let ids = function_ids(&program.statements, interner.intern(name));
+        &result.records.binding_schemes[&ids[0]]
+    };
+    let (outer, get, own) = (scheme("outer"), scheme("get"), scheme("own"));
+    let (none, empty) = (scheme("none"), scheme("empty"));
+
+    assert_eq!(signature(get).1, signature(outer).1);
+    assert!(get.forall.is_empty(), "get is quantified over {:?}", get.forall);
+
+    assert_eq!(signature(own).1, &InferType::Var(own.forall[0]));
+    assert_ne!(signature(own).1, signature(outer).1);
+
+    assert_eq!(signature(empty).1, signature(none).1);
+    assert!(empty.forall.is_empty(), "empty is quantified over {:?}", empty.forall);
+}
+
+/// The same for a lambda's annotations: `a` was read as a nominal type of that
+/// name.
+#[test]
+fn a_lambda_s_annotations_see_the_enclosing_type_parameters_ki304() {
+    let (result, _, mut interner) = infer(
+        r#"
+fn outer<a>(x: a) -> a {
+    let same = \(y: a) -> y
+    same(x)
+}
+
+fn apply(f: (Int) -> Int) -> Int { f(1) }
+
+fn checked<b>(x: b) -> (b) -> b { \(y: b) -> x }
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    for name in ["a", "b"] {
+        let nominal = InferType::Con(TypeConstructor::Adt(interner.intern(name)));
+        let named = |ty: &InferType| format!("{ty:?}").contains(&format!("{nominal:?}"));
+        let wrong: Vec<_> = result.expr_types.values().filter(|ty| named(ty)).collect();
+        assert!(wrong.is_empty(), "{name} is a nominal type in {wrong:?}");
+    }
 }
 
 /// A handler arm's parameter and `resume` are recorded under the arm body's

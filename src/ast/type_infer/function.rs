@@ -21,8 +21,8 @@ impl<'a> InferCtx<'a> {
     /// - Preserves existing function inference ordering and refinement conditions.
     pub(super) fn infer_function_declaration(&mut self, input: FnInferInput<'_>) {
         let constraint_start = self.binding_constraint_start();
-        // Map explicit type parameters (e.g. `T`, `U`) to fresh type variables.
-        let tp_map = self.allocate_type_parameter_vars(input.type_params);
+        let own_params = self.allocate_type_parameter_vars(input.type_params);
+        let tp_map = self.type_params_in_scope_with(own_params);
         let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
         self.emit_declared_type_param_constraints(input.type_params, &tp_map);
         let skolem_ids = self.mark_signature_skolems(input.type_params, &tp_map);
@@ -128,7 +128,9 @@ impl<'a> InferCtx<'a> {
         if parameter_types.iter().any(|ann| ann.is_none()) || return_type.is_none() {
             return None;
         }
-        let tp_map = self.allocate_type_parameter_vars(type_params);
+        let own_params = self.allocate_type_parameter_vars(type_params);
+        let mut forall: Vec<TypeVarId> = own_params.values().copied().collect();
+        let tp_map = self.type_params_in_scope_with(own_params);
         let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
         let param_tys: Vec<InferType> = parameter_types
             .iter()
@@ -145,7 +147,6 @@ impl<'a> InferCtx<'a> {
             self.infer_effect_row(effects, &mut row_var_env)
         };
         let fn_ty = InferType::Fun(param_tys, Box::new(ret_ty), effect_row);
-        let mut forall: Vec<TypeVarId> = tp_map.values().copied().collect();
         forall.extend(row_var_env.values().copied());
         forall.sort_unstable();
         forall.dedup();
@@ -198,6 +199,27 @@ impl<'a> InferCtx<'a> {
             }
         }
         constraints
+    }
+
+    /// The type parameters an annotation here may name: those of the functions
+    /// around it.
+    ///
+    /// @KI-304: a nested function and a lambda read their annotations with this
+    /// too. Without it, the `a` of an enclosing `fn outer<a>` is a nominal type
+    /// that only shares the name.
+    pub(super) fn type_params_in_scope(&self) -> HashMap<Identifier, TypeVarId> {
+        self.signature_type_params.last().cloned().unwrap_or_default()
+    }
+
+    /// [`Self::type_params_in_scope`] for a function's own signature:
+    /// `own_params` shadow the enclosing ones of the same name.
+    fn type_params_in_scope_with(
+        &self,
+        own_params: HashMap<Identifier, TypeVarId>,
+    ) -> HashMap<Identifier, TypeVarId> {
+        let mut type_params = self.type_params_in_scope();
+        type_params.extend(own_params);
+        type_params
     }
 
     /// Allocate fresh HM type variables for explicit generic type parameters.
@@ -454,27 +476,26 @@ impl<'a> InferCtx<'a> {
         ret_ty.apply_type_subst(&self.subst)
     }
 
-    /// Whether `ty` is settled enough to compare in a return-annotation
-    /// mismatch.
+    /// Whether `error`, from a body checked against its return annotation, is
+    /// a mismatch no later inference can undo.
     ///
-    /// Unresolved bodies — forward references inside library modules, for
-    /// instance — are left to downstream boundary checks, because reporting
-    /// them here is a false positive.
+    /// An unresolved body is not one: a forward reference inside a library
+    /// module, for instance, is left to the downstream boundary checks, since
+    /// reporting it here is a false positive.
     ///
-    /// Proposal 0179 Stage 6: an unreduced associated type over this
-    /// signature's own rigid variables also counts. `Element<c>` for a
-    /// quantified `c` cannot reduce any further inside this body, so comparing
-    /// it is not premature — and without this the guard hides a real mismatch:
-    /// a function declared `-> String` whose body has type `Element<c>` would
-    /// compile and then return whatever instance was selected.
-    ///
-    /// Deliberately narrower than "every free variable is rigid", which also
-    /// admits ordinary types whose annotation side is still unresolved and
-    /// reintroduces the false positives this guard exists for.
-    fn is_settled(&self, ty: &InferType) -> bool {
-        ty.is_concrete()
-            || (crate::types::assoc_type::contains_unreduced(ty)
-                && ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var)))
+    /// @KI-304: a type parameter counts as known on both sides, because the
+    /// body can't choose it. Leaving those out accepted
+    /// `fn cast<a>(x: a) -> String { x }`, and native then read an `a` as a
+    /// `String`.
+    fn is_certain_mismatch(&self, error: &UnifyError, body: &InferType, ann: &InferType) -> bool {
+        let settled =
+            |ty: &InferType| ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var));
+        // An associated type over a variable still to be solved may reduce to
+        // the type parameter it was compared with.
+        let may_reduce =
+            |ty: &InferType| !settled(ty) && crate::types::assoc_type::contains_unreduced(ty);
+        let is_rigid_bind = matches!(error.kind, UnifyErrorKind::RigidBind(_));
+        (settled(body) && settled(ann)) || (is_rigid_bind && !may_reduce(body) && !may_reduce(ann))
     }
 
     /// Unify the body type against the declared return annotation, emitting
@@ -500,15 +521,15 @@ impl<'a> InferCtx<'a> {
                 self.subst = std::mem::take(&mut self.subst).compose(&s);
                 body_ty.apply_type_subst(&self.subst)
             }
-            Err(_) => {
+            Err(error) => {
                 let body_resolved = body_ty.apply_type_subst(&self.subst);
                 let ann_resolved = ann_ty.apply_type_subst(&self.subst);
-                if self.is_settled(&body_resolved) && self.is_settled(&ann_resolved) {
+                if self.is_certain_mismatch(&error, &body_resolved, &ann_resolved) {
                     let fn_name_str = fn_name
                         .map(|n| self.interner.resolve(n).to_string())
                         .unwrap_or_else(|| "lambda".to_string());
-                    let ann_str = display_infer_type(&ann_resolved, self.interner);
-                    let body_str = display_infer_type(&body_resolved, self.interner);
+                    let ann_str = self.display_type(&ann_resolved);
+                    let body_str = self.display_type(&body_resolved);
                     let diag = crate::diagnostics::compiler_errors::fun_return_annotation_mismatch(
                         self.file_path.clone(),
                         ret_ann.span(),
@@ -608,7 +629,7 @@ impl<'a> InferCtx<'a> {
             if self.should_generalize_function(type_params, param_tys, &fn_ty, constraint_start) {
                 self.finalize_binding_scheme(BindingSchemeSpec {
                     infer_type: &fn_ty,
-                    env_free_vars: &self.env.free_vars(),
+                    env_free_vars: &self.with_enclosing_skolems(self.env.free_vars()),
                     window: constraint_start,
                     mode: MonoRestriction::Generalize,
                     binder: name,

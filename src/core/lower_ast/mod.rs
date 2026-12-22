@@ -1554,15 +1554,7 @@ impl<'a> AstLowerer<'a> {
     fn discard_value(&mut self, expression: &Expression, rest: CoreExpr, span: Span) -> CoreExpr {
         let name = crate::syntax::symbol::Symbol::new(self.fresh + 2_000_000);
         self.fresh += 1;
-        // @KI-305: inference types an `if` with no `else` by its branch, and
-        // the value is `()` when the condition is false. An Int temporary
-        // would be given that `()` as a raw word, so it takes neither type.
-        let ty = match self.expr_core_type(expression.expr_id()) {
-            Some(ty) if ty != super::CoreType::Unit && may_be_a_missing_else(expression) => {
-                Some(self.fresh_type_var())
-            }
-            ty => ty,
-        };
+        let ty = self.expr_core_type(expression.expr_id());
         CoreExpr::Let {
             var: self.bind_name_of_type(name, ty),
             rhs: Box::new(self.lower_expr(expression)),
@@ -1594,32 +1586,6 @@ impl<'a> AstLowerer<'a> {
                 self.prepend_one_stmt(other, unit, span)
             }
         }
-    }
-}
-
-/// Whether `expression`'s value can be the `()` of an `if` that has no `else`.
-///
-/// @KI-305: needed only while inference gives such an `if` its branch's type.
-fn may_be_a_missing_else(expression: &Expression) -> bool {
-    let ends_in_one = |block: &Block| {
-        matches!(
-            block.statements.last(),
-            Some(Statement::Expression { expression, has_semicolon: false, .. })
-                if may_be_a_missing_else(expression)
-        )
-    };
-    match expression {
-        Expression::If { alternative: None, .. } => true,
-        Expression::If { consequence, alternative: Some(alternative), .. } => {
-            ends_in_one(consequence) || ends_in_one(alternative)
-        }
-        Expression::DoBlock { block, .. } => ends_in_one(block),
-        Expression::Match { arms, .. } => arms.iter().any(|arm| may_be_a_missing_else(&arm.body)),
-        Expression::Handle { expr, arms, .. } => {
-            may_be_a_missing_else(expr) || arms.iter().any(|arm| may_be_a_missing_else(&arm.body))
-        }
-        Expression::Sealing { expr, .. } => may_be_a_missing_else(expr),
-        _ => false,
     }
 }
 
@@ -2069,8 +2035,8 @@ fn outer() -> String {
         assert_eq!(params[0].rep, crate::core::FluxRep::BoxedRep, "{:?}", params[0]);
     }
 
-    /// Inference types an `if` with no `else` by its branch, but its value is
-    /// `()` when the condition is false (KI-305). The temporary that discards
+    /// The value of an `if` with no `else` is `()` when the condition is false,
+    /// even if its branch returns an Int (KI-305). The temporary that discards
     /// such a value must not promise an Int, whatever encloses the `if`.
     #[test]
     fn a_discarded_if_without_an_else_does_not_have_its_branch_s_type_ki305() {
@@ -2081,12 +2047,12 @@ fn returns(n: Int) -> Int {
 }
 
 fn nested(n: Int) -> Int {
-    if n < 2 { if n < 1 { n } } else { 3 };
+    if n < 2 { if n < 1 { return n; } } else { n; };
     n
 }
 
 fn matched(n: Int) -> Int {
-    match n { 0 -> if n < 1 { n }, _ -> 3 };
+    match n { 0 -> if n < 1 { n; }, _ -> if n < 2 { return n; } };
     n
 }
 
@@ -2109,8 +2075,7 @@ fn whole(n: Int) -> Int {
             core.types.get(var.ty.expect("a type")).clone()
         };
         for name in ["returns", "nested", "matched"] {
-            let ty = discarded(name);
-            assert!(matches!(ty, crate::core::CoreType::Var(_)), "{name}: {ty:?}");
+            assert_eq!(discarded(name), crate::core::CoreType::Unit, "{name}");
         }
         assert_eq!(discarded("whole"), crate::core::CoreType::Int);
     }

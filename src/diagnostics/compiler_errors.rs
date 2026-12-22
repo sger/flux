@@ -5,7 +5,7 @@ use super::quality::{
     TypeMismatchNotes, missing_construct_opener_diagnostic, missing_syntax_token_diagnostic,
     occurs_check_diagnostic, type_mismatch_diagnostic,
 };
-use super::types::{DiagnosticCategory, ErrorCode, ErrorType};
+use super::types::{DiagnosticCategory, DiagnosticPhase, ErrorCode, ErrorType};
 
 pub const DUPLICATE_NAME: ErrorCode = ErrorCode {
     code: "E001",
@@ -2150,6 +2150,24 @@ pub fn if_branch_type_mismatch(
     .with_display_title("Branch Type Mismatch")
     .with_category(DiagnosticCategory::TypeInference)
     .with_secondary_label(then_span, format!("`then` branch returns `{then_ty}`"))
+}
+
+/// Create the diagnostic (E300) for an `if` with no `else` whose branch gives
+/// a value that isn't `()`.
+pub fn if_without_else_type_mismatch(
+    file: impl Into<Arc<str>>,
+    then_span: Span,
+    then_ty: &str,
+) -> Diagnostic {
+    diagnostic_for(&TYPE_UNIFICATION_ERROR)
+        .with_display_title("Missing Else Branch")
+        .with_category(DiagnosticCategory::TypeInference)
+        .with_phase(DiagnosticPhase::TypeInference)
+        .with_file(file)
+        .with_span(then_span)
+        .with_message("This `if` has no `else`, so its value is `()` when the condition is false.")
+        .with_primary_label(then_span, format!("this value has type `{then_ty}`"))
+        .with_help("Add an `else` branch, or end the value with `;` to discard it.")
 }
 
 /// Create a match-arm mismatch diagnostic (E300).

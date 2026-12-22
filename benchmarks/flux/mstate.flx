@@ -25,18 +25,10 @@ fn action() -> ((Int) -> Int) with St {
     \(s: Int) -> c
 }
 
-// @KI-183: natively `resume(s)(s)` doesn't call what the resume gives
-// back, so it is bound first.
 fn run(n: Int) -> Int {
     let f = action() handle St {
-        get(resume) -> \(s) -> {
-            let k = resume(s)
-            k(s)
-        },
-        set(resume, x) -> \(s) -> {
-            let k = resume(())
-            k(x)
-        }
+        get(resume) -> \(s) -> resume(s)(s),
+        set(resume, x) -> \(s) -> resume(())(x)
     }
     f(n)
 }
