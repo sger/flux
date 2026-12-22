@@ -68,37 +68,29 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-307 — A unit value prints `None`, because at run time it is Option's `None`
+### KI-308 — A declared return type isn't checked while the body's type has an unsolved variable: `fn f() -> Int { None }` compiles
 
-**Severity:** High (a wrong answer, silently: natively a map loses a unit value) · **Area:** the unit value on both backends: `Value::None` on the VM (`src/runtime/value.rs`, `src/vm/`), `FLUX_NONE` natively (`runtime/c/`, `src/lir/`) · **Verified:** 2026-12-22 (`main` at `f97003f6`) · **From:** planning the fix of [KI-229](#ki-229) and [KI-242](#ki-242)
+**Severity:** High (a wrong answer, silently, natively) · **Area:** `check_return_annotation` and `is_certain_mismatch` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-22 (`fix/ki229-ki242-ki307`, and `main` at `f97003f6`) · **From:** the corpus check of [KI-307](#ki-307)'s fix
 
 ```flux
-import Flow.Map as Map
-
-fn nothing() {
-    let x = 1;
-}
+fn f() -> Int { None }
 
 fn main() with IO {
-    print(nothing())
-    print([nothing(), print("y")])
-    print(Map.get(Map.set({}, 1, nothing()), 1))
+    print(f() + 1)
 }
 ```
 
-Both backends print `None` for `nothing()` and `[None, ()]` for the list. The
-map lookup prints `Some(None)` on the VM, and `None` natively.
+It compiles. The VM stops at run time with E1004, "expected type: Int";
+natively it prints `1`. A body of `[]` is let through the same way.
 
-**Cause.** Unit has two values at run time. A block with no value, and every
-unit result of the runtime, is the word that also stands for Option's `None`:
-`Value::None` on the VM, `FLUX_NONE` (0) natively. Only the literal `()` is
-different, a tuple with no fields, which prints `()`; `print`'s default
-handler answers with one, so `print("y")` gives `()`. Natively,
-`flux_hamt_get` answers `FLUX_NONE` for a missing key, so a stored unit
-reads as absent.
+**Cause.** Since [KI-304](#ki-304)'s fix, a return mismatch is reported only
+when it is certain: the unifier tried to bind a type parameter, or neither
+side has a variable left to solve. `Option<?a>` against `Int` has one, so
+the mismatch is dropped, though no solution for `?a` can make an `Option` an
+`Int`.
 
-**Likely fix:** give unit its own value on both backends, distinct from
-`None`, and make `()` that value too.
+**Likely fix:** count a conflict between the two types' heads as certain
+too. `InferType::heads_conflict` already tells one.
 
 ### KI-306 — The inliner copies a `let` that builds a string into each of its uses
 
@@ -1323,46 +1315,6 @@ program prints what it did. countdown's samples are now 56%
 open: a perform costs more than OCaml 5's 136 and Koka's 85. The
 trampoline's frame that every other closure call pays is KI-262.
 
-### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()"
-
-**Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
-
-```flux
-effect Stop {
-    stop : () -> ()
-}
-
-fn s() with Stop {
-    perform Stop.stop()
-}
-
-fn main() with IO {
-    s() handle Stop { stop(resume) -> () }
-    print(1)
-}
-```
-
-The clause aborts: it gives back unit, the handled expression's type, and
-the program should print `1`. Both backends reject it with `error[E300]:
-Type Mismatch` at `s()`: "expected type: Unit, found type: ()".
-
-| Clause (`.verify/ki242/`) | Result |
-|---|---|
-| `stop(resume) -> ()` | E300 |
-| `stop(resume) -> unit()`, where `fn unit() { () }` | E300 |
-| `stop(resume) -> resume(())` | 1 |
-| `stop : () -> Int`, `s() -> Int`, `stop(resume) -> 0` | 0 |
-
-Writing the operation's result as `Unit` or annotating `s` makes no
-difference. The note under [KI-093](#ki-093) records that `Unit` and `()`
-don't unify, and that one site, `resume_argument_type_for_operation_return`,
-reconciles them for `resume`'s argument. A clause's own result has no
-such reconciling, so an abort to a unit-typed handle can't be written.
-
-Workaround: give the operation and the handled code a non-unit type. Flux
-operations aren't polymorphic, so triples' `fail` already returns `Int`,
-and so does parsing_dollars' `stop`.
-
 ### KI-240 — A `handle` whose expression builds a tuple, list or constructor around an effectful call crashes natively, or fails on the VM
 
 **Severity:** High (a crash) · **Area:** handles whose body is not a call, both backends' effects lowering · **Verified:** 2026-11-26 (a2720ba3, and `main` at 64005292) · **From:** filing KI-239
@@ -1545,33 +1497,6 @@ A fix would keep a fold from being walked again by each perform inside it.
 A loop under another handler stayed quadratic for another reason: its
 clause's `resume` kept a continuation that only returned the result
 ([KI-241](#ki-241), fixed).
-
-### KI-229 — A function annotated `-> ()` is rejected, even when its body is `()`
-
-**Severity:** Low (loud; leaving the return type out works) · **Area:** type annotations, the unit type · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks
-
-```flux
-fn nothing() -> () { () }
-
-fn main() with IO {
-    nothing()
-    print(1)
-}
-```
-
-Both backends reject it with `error[E300]: Return Type Mismatch`, "this
-expression has type `()`" and "`nothing` was declared to return `Unit`". The
-help suggests changing the return type to `()`, which is what it already is.
-Without the annotation the program prints `1`. An effect operation declared
-`-> ()` works, and so does one declared `-> Unit`. A function annotated
-`-> Unit` with a `()` body is rejected the same way, so the annotation and
-the value have two different unit types.
-
-2026-12-21: since [KI-305](#ki-305)'s fix, an `if` with no `else` requires its
-branch to be `Unit` when it can't tell the type. With
-`fn run_if(c: Bool, f) with IO { if c { f() } }`, the call
-`run_if(true, \() -> ())` is refused, "expected type: Unit", because the
-lambda gives the other unit. `\() -> print("x")` works.
 
 ### KI-228 — On the VM, `resume` passed to a parameter annotated with a function type fails the runtime type check
 
@@ -5004,6 +4929,140 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-307 — A unit value prints `None`, because at run time it is Option's `None` — FIXED 2026-12-22
+
+**Severity:** High (a wrong answer, silently: natively a map loses a unit value) · **Area:** the unit value on both backends: `Value::None` on the VM (`src/runtime/value.rs`, `src/vm/`), `FLUX_NONE` natively (`runtime/c/`, `src/lir/`) · **Verified:** 2026-12-22 (`main` at `f97003f6`) · **From:** planning the fix of [KI-229](#ki-229) and [KI-242](#ki-242)
+
+```flux
+import Flow.Map as Map
+
+fn nothing() {
+    let x = 1;
+}
+
+fn main() with IO {
+    print(nothing())
+    print([nothing(), print("y")])
+    print(Map.get(Map.set({}, 1, nothing()), 1))
+}
+```
+
+Both backends print `None` for `nothing()` and `[None, ()]` for the list. The
+map lookup prints `Some(None)` on the VM, and `None` natively.
+
+**Cause.** Unit has two values at run time. A block with no value, and every
+unit result of the runtime, is the word that also stands for Option's `None`:
+`Value::None` on the VM, `FLUX_NONE` (0) natively. Only the literal `()` is
+different, a tuple with no fields, which prints `()`; `print`'s default
+handler answers with one, so `print("y")` gives `()`. Natively,
+`flux_hamt_get` answers `FLUX_NONE` for a missing key, so a stored unit
+reads as absent.
+
+**Likely fix:** give unit its own value on both backends, distinct from
+`None`, and make `()` that value too.
+
+**Fixed 2026-12-22.** Unit has its own value on both backends: `Value::Unit`
+on the VM, stored inline and pushed by a new `OpUnit`, and the word
+`FLUX_UNIT` (12) natively, for which `FLUX_MIN_PTR` moved from 12 to 16.
+Every unit result of either runtime gives it: `print`, writes, sleeping,
+yielding, cancelling, channel sends and closes, and the rest. The results
+that mean Option's `None`, such as a receive on a closed channel or a
+timeout, keep `None`. Natively `write_file` answered `true` on success, and
+it answers unit now. A unit value prints `()`, and a map keeps it. With
+[KI-229](#ki-229)'s fix, the literal `()` is that value too, so unit has one
+value.
+
+The VM checks a function's declared `Unit` result against that value, so
+`fn main() -> Unit { None }` now stops with E1004; it compiled because of
+[KI-308](#ki-308). Two examples did this, and return `()` now. Fixture:
+`unit_value_prints_unit_ki307.flx`.
+
+### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()" — FIXED 2026-12-22
+
+**Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
+
+```flux
+effect Stop {
+    stop : () -> ()
+}
+
+fn s() with Stop {
+    perform Stop.stop()
+}
+
+fn main() with IO {
+    s() handle Stop { stop(resume) -> () }
+    print(1)
+}
+```
+
+The clause aborts: it gives back unit, the handled expression's type, and
+the program should print `1`. Both backends reject it with `error[E300]:
+Type Mismatch` at `s()`: "expected type: Unit, found type: ()".
+
+| Clause (`.verify/ki242/`) | Result |
+|---|---|
+| `stop(resume) -> ()` | E300 |
+| `stop(resume) -> unit()`, where `fn unit() { () }` | E300 |
+| `stop(resume) -> resume(())` | 1 |
+| `stop : () -> Int`, `s() -> Int`, `stop(resume) -> 0` | 0 |
+
+Writing the operation's result as `Unit` or annotating `s` makes no
+difference. The note under [KI-093](#ki-093) records that `Unit` and `()`
+don't unify, and that one site, `resume_argument_type_for_operation_return`,
+reconciles them for `resume`'s argument. A clause's own result has no
+such reconciling, so an abort to a unit-typed handle can't be written.
+
+Workaround: give the operation and the handled code a non-unit type. Flux
+operations aren't polymorphic, so triples' `fail` already returns `Int`,
+and so does parsing_dollars' `stop`.
+
+**Fixed 2026-12-22,** with [KI-229](#ki-229): `()` has the type `Unit`, so a
+clause can give back `()` to a handle of type `Unit`, and
+`resume_argument_type_for_operation_return` is gone. Fixture:
+`handler_abort_unit_ki242.flx`.
+
+### KI-229 — A function annotated `-> ()` is rejected, even when its body is `()` — FIXED 2026-12-22
+
+**Severity:** Low (loud; leaving the return type out works) · **Area:** type annotations, the unit type · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks
+
+```flux
+fn nothing() -> () { () }
+
+fn main() with IO {
+    nothing()
+    print(1)
+}
+```
+
+Both backends reject it with `error[E300]: Return Type Mismatch`, "this
+expression has type `()`" and "`nothing` was declared to return `Unit`". The
+help suggests changing the return type to `()`, which is what it already is.
+Without the annotation the program prints `1`. An effect operation declared
+`-> ()` works, and so does one declared `-> Unit`. A function annotated
+`-> Unit` with a `()` body is rejected the same way, so the annotation and
+the value have two different unit types.
+
+2026-12-21: since [KI-305](#ki-305)'s fix, an `if` with no `else` requires its
+branch to be `Unit` when it can't tell the type. With
+`fn run_if(c: Bool, f) with IO { if c { f() } }`, the call
+`run_if(true, \() -> ())` is refused, "expected type: Unit", because the
+lambda gives the other unit. `\() -> print("x")` works.
+
+**Fixed 2026-12-22.** The value `()` has the type `Unit`, the type of the
+annotation `()` and of a block with no value. `InferType::tuple`
+(`src/types/infer_type.rs`) gives `Unit` for a tuple of no elements, and
+literals, patterns and type expressions build tuple types through it. Core
+lowers `()` to the unit literal and the pattern `()` to a wildcard, and both
+backends' fallback paths do the same. `Eq` and `Ord` hold for `Unit` by the
+structural rule that covered the empty tuple (`structural_builtin_evidence`,
+`src/types/class_solver.rs`), so `() == ()` still compiles. The empty-tuple
+case in `if_without_else_type` is gone, and `run_if(true, \() -> ())`
+compiles. A message that named the type of a value `()` now says `Unit`.
+Tests: `unit_type_ki229.flx` in `tests/parity/`, and
+`the_value_unit_has_the_type_unit_ki229` in
+`tests/type_inference/static_typing_closure.rs`.
 
 ### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false — FIXED 2026-12-21
 
@@ -12572,6 +12631,9 @@ workaround for exactly this at one site
 the unit value as `()`, which HM *currently* infers as an empty tuple". Two
 spellings of one type, reconciled in one place. Worth a decision, but it is a
 design question rather than a defect, so it is recorded here rather than filed.
+
+2026-12-22: filed as [KI-229](#ki-229) and [KI-242](#ki-242), and fixed:
+`()` has the type `Unit`.
 
 ### KI-088 — A `fn` name cannot be shadowed, in two different broken ways — FIXED 2026-09-11
 

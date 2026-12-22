@@ -33,7 +33,7 @@ Flux is a statically typed language:
 | `Float` | 64-bit float | `3.14`, `-0.5` |
 | `Bool` | Boolean | `true`, `false` |
 | `String` | Immutable string | `"hello"` |
-| `Unit` | No meaningful value (used for effectful functions) | — |
+| `Unit` | No meaningful value (used for effectful functions) | `()` |
 | `Option<T>` | Optional value | `Some(x)`, `None` |
 | `Either<L, R>` | Two-variant sum | `Left(x)`, `Right(y)` |
 | `List<T>` | Persistent cons list | `[1, 2, 3]` |
