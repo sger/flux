@@ -257,8 +257,13 @@ pub enum Value {
     Boolean(bool),
     /// UTF-8 string value.
     String(Rc<String>),
-    /// Absence of value.
+    /// Option's `None`.
     None,
+    /// The unit value `()`.
+    ///
+    /// @KI-307: distinct from `None`, which unit used to share, so a unit
+    /// value prints `()` and a unit stored in an `Option` or a map is kept.
+    Unit,
     /// Empty persistent list literal `[]`.
     EmptyList,
     /// Optional value wrapper.
@@ -308,6 +313,7 @@ impl fmt::Display for Value {
             Value::Boolean(v) => write!(f, "{}", v),
             Value::String(v) => write!(f, "\"{}\"", v),
             Value::None => write!(f, "None"),
+            Value::Unit => write!(f, "()"),
             Value::EmptyList => write!(f, "[]"),
             Value::Some(v) => write!(f, "Some({})", v),
             Value::Left(v) => write!(f, "Left({})", v),
@@ -376,6 +382,7 @@ impl Value {
             Value::Boolean(_) => "Bool",
             Value::String(_) => "String",
             Value::None => "None",
+            Value::Unit => "Unit",
             Value::EmptyList => "List",
             Value::Some(_) => "Some",
             Value::Left(_) => "Left",
@@ -434,6 +441,7 @@ impl Value {
             Value::Boolean(v) => v.to_string(),
             Value::String(v) => v.to_string(),
             Value::None => "None".to_string(),
+            Value::Unit => "()".to_string(),
             Value::EmptyList => "[]".to_string(),
             Value::Some(v) => format!("Some({})", v.to_string_value()),
             Value::Left(_) => "Left({})".to_string(),
@@ -658,6 +666,7 @@ mod tests {
         assert_eq!(Value::Boolean(true).type_name(), "Bool");
         assert_eq!(Value::String("x".to_string().into()).type_name(), "String");
         assert_eq!(Value::None.type_name(), "None");
+        assert_eq!(Value::Unit.type_name(), "Unit");
         assert_eq!(Value::EmptyList.type_name(), "List");
         assert_eq!(Value::Some(std::rc::Rc::new(Value::Integer(1))).type_name(), "Some");
         assert_eq!(Value::Left(std::rc::Rc::new(Value::Integer(1))).type_name(), "Left");
@@ -840,6 +849,7 @@ pub enum ArcValue {
     Float(f64),
     Boolean(bool),
     None,
+    Unit,
     EmptyList,
     String(Arc<String>),
     Some(Arc<ArcValue>),
@@ -954,6 +964,7 @@ pub fn promote_value(value: &Value) -> Result<ArcValue, String> {
         Value::Float(v) => ArcValue::Float(*v),
         Value::Boolean(v) => ArcValue::Boolean(*v),
         Value::None => ArcValue::None,
+        Value::Unit => ArcValue::Unit,
         Value::EmptyList => ArcValue::EmptyList,
         Value::String(s) => ArcValue::String(Arc::new((**s).clone())),
         Value::Some(v) => ArcValue::Some(Arc::new(promote_value(v)?)),
@@ -1104,6 +1115,7 @@ pub fn demote_value(value: ArcValue) -> Value {
         ArcValue::Float(v) => Value::Float(v),
         ArcValue::Boolean(v) => Value::Boolean(v),
         ArcValue::None => Value::None,
+        ArcValue::Unit => Value::Unit,
         ArcValue::EmptyList => Value::EmptyList,
         ArcValue::String(s) => Value::String(Rc::new((*s).clone())),
         ArcValue::Some(v) => Value::Some(Rc::new(demote_value((*v).clone()))),

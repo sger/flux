@@ -788,7 +788,7 @@ impl Compiler {
                     compiler.compile_block_with_tail_mode(block, in_tail, !in_tail)
                 })?;
                 if !self.block_has_value_tail(block) {
-                    self.emit(OpCode::OpNone, &[]);
+                    self.emit(OpCode::OpUnit, &[]);
                 }
             }
             Expression::Function {
@@ -2820,7 +2820,7 @@ impl Compiler {
                 self.remove_last_pop();
             }
         } else {
-            self.emit(OpCode::OpNone, &[]);
+            self.emit(OpCode::OpUnit, &[]);
         }
 
         let jump_pos = self.emit(OpCode::OpJump, &[9999]);
@@ -2842,10 +2842,10 @@ impl Compiler {
                     self.remove_last_pop();
                 }
             } else {
-                self.emit(OpCode::OpNone, &[]);
+                self.emit(OpCode::OpUnit, &[]);
             }
         } else {
-            self.emit(OpCode::OpNone, &[]);
+            self.emit(OpCode::OpUnit, &[]);
         }
 
         self.change_operand(jump_pos, self.current_instructions().len());

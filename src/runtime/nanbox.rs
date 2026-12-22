@@ -108,6 +108,8 @@ mod inner {
         /// Trampoline thunk for mutual tail-call optimization (llvm only).
         /// Payload holds a heap pointer (>> 3) to `{i8 fn_index, i8[3] _pad, i32 nargs, i64 args[]}`.
         Thunk = 0x6,
+        /// `Value::Unit`.
+        Unit = 0x7,
         /// Heap-allocated `Rc<Value>` for any Value variant not encoded inline.
         /// Payload holds the `Rc<Value>` raw pointer shifted right 3 bits.
         BoxedValue = 0x8,
@@ -125,7 +127,8 @@ mod inner {
                 0x4 => NanTag::EmptyList,
                 0x5 => NanTag::BoxedValue, // was BaseFunction (removed)
                 0x6 => NanTag::Thunk,
-                0x7 | 0x8 => NanTag::BoxedValue,
+                0x7 => NanTag::Unit,
+                0x8 => NanTag::BoxedValue,
                 _ => NanTag::BoxedValue, // reserved tags fall back to boxed
             }
         }
@@ -270,6 +273,12 @@ mod inner {
             NanBox::from_tag_payload(NanTag::None, 0)
         }
 
+        /// Encode `Value::Unit`.
+        #[inline(always)]
+        pub fn from_unit() -> Self {
+            NanBox::from_tag_payload(NanTag::Unit, 0)
+        }
+
         /// Encode `Value::Uninit`.
         #[inline(always)]
         pub fn from_uninit() -> Self {
@@ -330,7 +339,7 @@ mod inner {
         /// Encode a [`Value`] as a [`NanBox`].
         ///
         /// All Value variants are handled. Immediate types (Int, Float, Bool,
-        /// None, Uninit, EmptyList, GcHandle) are encoded inline. All other
+        /// None, Unit, Uninit, EmptyList) are encoded inline. All other
         /// variants are heap-boxed via [`NanBox::box_value`].
         pub fn from_value(v: Value) -> Self {
             match v {
@@ -338,6 +347,7 @@ mod inner {
                 Value::Integer(n) => NanBox::from_int(n),
                 Value::Boolean(b) => NanBox::from_bool(b),
                 Value::None => NanBox::from_none(),
+                Value::Unit => NanBox::from_unit(),
                 Value::Uninit => NanBox::from_uninit(),
                 Value::EmptyList => NanBox::from_empty_list(),
                 // Everything else goes through the boxed path.
@@ -372,6 +382,7 @@ mod inner {
                 NanTag::Integer => Value::Integer(self.as_int()),
                 NanTag::Boolean => Value::Boolean(self.as_bool()),
                 NanTag::None => Value::None,
+                NanTag::Unit => Value::Unit,
                 NanTag::Uninit => Value::Uninit,
                 NanTag::EmptyList => Value::EmptyList,
                 NanTag::Thunk => {
@@ -523,6 +534,7 @@ mod inner {
         #[test]
         fn immediate_variants_roundtrip() {
             assert_eq!(roundtrip(Value::None), Value::None);
+            assert_eq!(roundtrip(Value::Unit), Value::Unit);
             assert_eq!(roundtrip(Value::Uninit), Value::Uninit);
             assert_eq!(roundtrip(Value::EmptyList), Value::EmptyList);
         }

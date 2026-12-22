@@ -166,7 +166,7 @@ pub(super) fn wait(id: i64, request_id: u64) -> Result<(), String> {
 
 pub(super) fn complete_wait(request_id: u64) {
     if active_waits().lock().expect("VM event active wait set poisoned").remove(&request_id)
-        && !super::core_dispatch::wake_here(request_id, || Ok(Value::None))
+        && !super::core_dispatch::wake_here(request_id, || Ok(Value::Unit))
     {
         let _ = wait_queue().tx.send(request_id);
     }
@@ -270,21 +270,21 @@ fn poll(ctx: &mut dyn RuntimeContext, id: i64) -> Result<Option<Value>, String> 
         }
         VmEvent::Send(ch, value) => {
             if super::channel::try_send(ch, &value)? || super::channel::is_closed(ch)? {
-                Ok(Some(Value::None))
+                Ok(Some(Value::Unit))
             } else {
                 Ok(None)
             }
         }
         VmEvent::SendMove(ch, value) => {
             if super::channel::try_send_value(ch, value)? || super::channel::is_closed(ch)? {
-                Ok(Some(Value::None))
+                Ok(Some(Value::Unit))
             } else {
                 Ok(None)
             }
         }
         VmEvent::After(deadline) => {
             if now() >= deadline {
-                Ok(Some(Value::None))
+                Ok(Some(Value::Unit))
             } else {
                 Ok(None)
             }

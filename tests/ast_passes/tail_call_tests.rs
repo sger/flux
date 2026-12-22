@@ -304,7 +304,7 @@ fn test_non_value_tail_statement_does_not_emit_tail_call() {
     "#;
 
     let result = run(input);
-    assert_eq!(result, Value::None);
+    assert_eq!(result, Value::Unit);
 }
 
 /// `stack` is read in both arms, but the `do` block is in tail position, so
