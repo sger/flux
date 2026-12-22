@@ -68,6 +68,38 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-307 — A unit value prints `None`, because at run time it is Option's `None`
+
+**Severity:** High (a wrong answer, silently: natively a map loses a unit value) · **Area:** the unit value on both backends: `Value::None` on the VM (`src/runtime/value.rs`, `src/vm/`), `FLUX_NONE` natively (`runtime/c/`, `src/lir/`) · **Verified:** 2026-12-22 (`main` at `f97003f6`) · **From:** planning the fix of [KI-229](#ki-229) and [KI-242](#ki-242)
+
+```flux
+import Flow.Map as Map
+
+fn nothing() {
+    let x = 1;
+}
+
+fn main() with IO {
+    print(nothing())
+    print([nothing(), print("y")])
+    print(Map.get(Map.set({}, 1, nothing()), 1))
+}
+```
+
+Both backends print `None` for `nothing()` and `[None, ()]` for the list. The
+map lookup prints `Some(None)` on the VM, and `None` natively.
+
+**Cause.** Unit has two values at run time. A block with no value, and every
+unit result of the runtime, is the word that also stands for Option's `None`:
+`Value::None` on the VM, `FLUX_NONE` (0) natively. Only the literal `()` is
+different, a tuple with no fields, which prints `()`; `print`'s default
+handler answers with one, so `print("y")` gives `()`. Natively,
+`flux_hamt_get` answers `FLUX_NONE` for a missing key, so a stored unit
+reads as absent.
+
+**Likely fix:** give unit its own value on both backends, distinct from
+`None`, and make `()` that value too.
+
 ### KI-306 — The inliner copies a `let` that builds a string into each of its uses
 
 **Severity:** Medium (the program does the work again at each use; its result is right) · **Area:** Core, `inline_lets` (`src/core/passes/inliner.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` and `feat/typed-core-p1`, `--dump-core`) · **From:** the metrics step of `cargo xtask verify typed-core-p1`
