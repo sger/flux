@@ -175,9 +175,9 @@ static void describe(int64_t v, int shape, const FluxIoTags *t, FluxTapeOutcome 
         push_strings(o, v);
         return;
     case FLUX_TAPE_SH_WRITE:
-        /* The legacy write_file answers a Bool; the VM's answers unit or an
+        /* A failed legacy write_file answers `false`; the VM's stops with an
          * error. The tape keeps the VM's form so either backend replays it. */
-        if (v == FLUX_TRUE) {
+        if (v == FLUX_UNIT) {
             o->tag = FLUX_TAPE_OUT_UNIT;
         } else {
             static const char msg[] = "write_file failed";
@@ -263,7 +263,7 @@ static int64_t rebuild_ok(const FluxTapeOutcome *o, int32_t extra_tag) {
         return flux_io_make_adt(extra_tag, fields, 3);
     }
     default:
-        return FLUX_NONE; /* unit */
+        return FLUX_UNIT;
     }
 }
 
@@ -289,7 +289,7 @@ int64_t flux_tape_replay_value(int shape, const FluxIoTags *t, int32_t extra_tag
     case FLUX_TAPE_SH_LIST_TEXT:
         return replayed_strings(&o);
     case FLUX_TAPE_SH_WRITE:
-        return FLUX_TRUE;
+        return FLUX_UNIT;
     default:
         break;
     }

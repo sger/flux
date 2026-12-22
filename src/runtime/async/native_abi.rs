@@ -55,6 +55,12 @@ struct PoolInner {
 }
 
 const FLUX_NONE: i64 = 0;
+/// The unit value (`FLUX_UNIT` in `runtime/c/flux_rt.h`).
+///
+/// @KI-307: not `FLUX_NONE`, which is Option's `None`.
+const FLUX_UNIT: i64 = 12;
+/// The smallest heap pointer (`FLUX_MIN_PTR` in `runtime/c/flux_rt.h`).
+const FLUX_MIN_PTR: u64 = 16;
 const DEFAULT_LOGICAL_WORKERS: usize = 2;
 
 /// Resolve the worker count when the caller passes the "use default"
@@ -574,7 +580,7 @@ impl NativeRun {
         if self.is_cancelled(fiber.id) {
             self.blocked.remove(&req);
             let fiber_id = fiber.id;
-            release_cancelled_work(Work::Resume { continuation, value: FLUX_NONE });
+            release_cancelled_work(Work::Resume { continuation, value: FLUX_UNIT });
             release_cancelled_fiber(fiber);
             if let Some(value) = self.pending_wakes.remove(&req) {
                 release_outcome(value);
@@ -584,7 +590,7 @@ impl NativeRun {
         }
         promote_value(continuation);
         fiber.stealable = true;
-        fiber.work = Work::Resume { continuation, value: FLUX_NONE };
+        fiber.work = Work::Resume { continuation, value: FLUX_UNIT };
         if let Some(outcome) = self.pending_wakes.remove(&req) {
             self.blocked.remove(&req);
             match outcome {
@@ -883,7 +889,7 @@ impl NativeRun {
                 .unwrap_or(FLUX_NONE),
             FsCompletion::Unit(result) => match result {
                 Ok(()) => callbacks()
-                    .map(|cb| unsafe { (cb.make_adt1)(request.tags.ok_tag, FLUX_NONE) })
+                    .map(|cb| unsafe { (cb.make_adt1)(request.tags.ok_tag, FLUX_UNIT) })
                     .unwrap_or(FLUX_NONE),
                 Err(error) => native_fs_error(request.tags, &error),
             },
@@ -974,7 +980,8 @@ fn native_fs_error(tags: FluxFsTags, error: &super::backend::FsError) -> i64 {
 
 fn completion_payload_value(payload: CompletionPayload) -> i64 {
     match payload {
-        CompletionPayload::Unit | CompletionPayload::Error(_) => FLUX_NONE,
+        CompletionPayload::Unit => FLUX_UNIT,
+        CompletionPayload::Error(_) => FLUX_NONE,
         CompletionPayload::TcpHandle(handle) => tag_int(handle.0),
         CompletionPayload::Bytes(bytes) => callbacks()
             .map(|cb| unsafe { (cb.make_string)(bytes.as_ptr(), bytes.len()) })
@@ -1181,7 +1188,7 @@ fn untag_request_id(value: i64) -> u64 {
 /// Whether `value` is a heap ADT (header tag 0xF2), as a fiber's error value
 /// is. A BIGINT box (0xF6) is an Int, so it is not one.
 fn is_adt_value(value: i64) -> bool {
-    if (value & 1) != 0 || (value as u64) < 12 {
+    if (value & 1) != 0 || (value as u64) < FLUX_MIN_PTR {
         return false;
     }
     unsafe {
@@ -1264,7 +1271,7 @@ fn execute_fiber(handle: &RunHandle, worker: usize, mut fiber: Fiber, cb: FluxAs
             // `has_live_work()` true forever). The cancelled / pending-wake
             // races are already absorbed by `park`, hence the `contains_key`
             // guard before `wake`.
-            state.wake(request, FiberOutcome::Value(FLUX_NONE));
+            state.wake(request, FiberOutcome::Value(FLUX_UNIT));
             debug_assert!(!state.suspended.contains_key(&request));
         }
         state.worker_finished();
@@ -1997,6 +2004,7 @@ mod tests {
         assert!(!is_adt_value(tagged_block(&mut bigint, 0xF6)));
         assert!(!is_adt_value(tag_int(7)));
         assert!(!is_adt_value(FLUX_NONE));
+        assert!(!is_adt_value(FLUX_UNIT));
     }
 
     #[test]

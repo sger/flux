@@ -6,7 +6,7 @@
  *
  * Strings are immutable.  All operations return new string values.
  * The pointer-tagged i64 representation uses the heap pointer directly
- * (LSB=0, value >= 12) to the FluxString struct payload.
+ * (LSB=0, value >= 16) to the FluxString struct payload.
  */
 
 #include "flux_rt.h"
