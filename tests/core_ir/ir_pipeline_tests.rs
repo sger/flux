@@ -224,7 +224,7 @@ fn main() with Console {
 }
 "#);
 
-    assert_eq!(value, Value::None);
+    assert_eq!(value, Value::Unit);
 }
 
 #[test]

@@ -523,7 +523,7 @@ mod vm_fibers {
             return Some((request_id, outcome));
         }
         super::super::event::try_recv_completion()
-            .map(|request_id| (request_id, FiberOutcome::Value(Value::None)))
+            .map(|request_id| (request_id, FiberOutcome::Value(Value::Unit)))
     }
 
     thread_local! {
@@ -1683,12 +1683,12 @@ mod vm_fibers {
                 // Resume value: if the wakeup was caused by a synthetic await
                 // (FiberBoth / FiberRace), the dispatch loop stored a value
                 // keyed by the request id when the children finished.
-                // Default for backend-timer wakeups is Value::None.
+                // Default for backend-timer wakeups is unit.
                 let resume_outcome = fiber
                     .last_completion_req
                     .take()
                     .and_then(take_resume_outcome)
-                    .unwrap_or(FiberOutcome::Value(Value::None));
+                    .unwrap_or(FiberOutcome::Value(Value::Unit));
                 let resume_val = match resume_outcome {
                     FiberOutcome::Value(v) => v,
                     FiberOutcome::Error(err) => {
@@ -1782,7 +1782,7 @@ mod vm_fibers {
                 // Err with no backend request.  Re-enqueue at the tail of the
                 // run-queue so any other ready fibers run first, then resume
                 // this one with Unit (last_completion_req stays None →
-                // resume_outcome defaults to Value::None).
+                // resume_outcome defaults to unit).
                 if let Some(cont_val) = take_yield() {
                     let cont_rc = match cont_val {
                         Value::Continuation(rc) => rc,
@@ -1962,7 +1962,7 @@ mod vm_fibers {
             }
         }
 
-        Ok(root_result.unwrap_or(Value::None))
+        Ok(root_result.unwrap_or(Value::Unit))
     }
 
     // ── Phase 4: Multi-OS-thread worker dispatch ──────────────────────────────
@@ -2170,7 +2170,7 @@ mod vm_fibers {
             }
             CURRENT_WORKER.with(|w| w.set(prev_worker));
             CURRENT.with(|c| c.set(prev_current));
-            return WorkerFiberResult::Done { fiber_id, value: Value::None };
+            return WorkerFiberResult::Done { fiber_id, value: Value::Unit };
         };
 
         // Restore the previous current fiber and boundary.
@@ -2466,7 +2466,7 @@ mod vm_fibers {
                     .last_completion_req
                     .take()
                     .and_then(|req| take_resume_outcome_shared(&shared, req))
-                    .unwrap_or(FiberOutcome::Value(Value::None));
+                    .unwrap_or(FiberOutcome::Value(Value::Unit));
 
                 let resume_val = match resume_outcome {
                     FiberOutcome::Value(v) => v,
@@ -2565,7 +2565,7 @@ mod vm_fibers {
                     .last_completion_req
                     .take()
                     .and_then(|req| take_resume_outcome_shared(&shared, req))
-                    .unwrap_or(FiberOutcome::Value(Value::None));
+                    .unwrap_or(FiberOutcome::Value(Value::Unit));
 
                 let resume_val = match resume_outcome {
                     FiberOutcome::Value(v) => v,
@@ -2655,7 +2655,7 @@ mod vm_fibers {
         if let Some(err) = shared.root_error.lock().unwrap_or_else(|e| e.into_inner()).take() {
             return Err(err);
         }
-        Ok(Value::None)
+        Ok(Value::Unit)
     }
 
     /// Pump one round of backend completions, routing each to the correct worker.
@@ -2685,7 +2685,7 @@ mod vm_fibers {
         }
         // Check event completions.
         if let Some(request_id) = super::super::event::try_recv_completion() {
-            shared.deliver_completion(request_id, FiberOutcome::Value(Value::None));
+            shared.deliver_completion(request_id, FiberOutcome::Value(Value::Unit));
             return true;
         }
         // Check mio backend.
@@ -2708,7 +2708,7 @@ mod vm_fibers {
                     let s = String::from_utf8_lossy(buf).into_owned();
                     FiberOutcome::Value(Value::String(Rc::new(s)))
                 }
-                CompletionPayload::Unit => FiberOutcome::Value(Value::None),
+                CompletionPayload::Unit => FiberOutcome::Value(Value::Unit),
                 CompletionPayload::Error(e) => FiberOutcome::Error(async_panicked(e.clone())),
                 CompletionPayload::AddressList(_) => unreachable!("handled above"),
                 CompletionPayload::Filesystem(payload) => {
@@ -2918,7 +2918,7 @@ fn park_tcp_op(
                     CompletionPayload::Bytes(buf) => {
                         Ok(Value::String(Rc::new(String::from_utf8_lossy(&buf).into_owned())))
                     }
-                    CompletionPayload::Unit => Ok(Value::None),
+                    CompletionPayload::Unit => Ok(Value::Unit),
                     CompletionPayload::Error(e) => Err(e),
                     CompletionPayload::AddressList(addrs) => {
                         let Some(addr) = addrs.first() else {
@@ -3325,7 +3325,7 @@ pub fn execute_core_primop(
         // ── I/O ───────────────────────────────────────────────────────
         Print | Println => {
             print!("{}", render_console(op, &args));
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
         DebugTrace => {
             // Debug output goes to stderr so program stdout stays clean for
@@ -3334,7 +3334,7 @@ pub fn execute_core_primop(
             // be a pre-formatted string (the Flow.Debug wrappers call
             // `show()` on values before perform-ing the effect operation).
             eprint!("{}", render_console(op, &args));
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
         ReadFile => {
             let path = estr(&args[0], "read_file")?;
@@ -3441,7 +3441,7 @@ pub fn execute_core_primop(
             let content = estr(&args[1], "write_file")?;
             fs::write(path, content)
                 .map_err(|e| format!("write_file failed for '{}': {}", path, e))?;
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
         ReadStdin => {
             let mut input = String::new();
@@ -3509,12 +3509,12 @@ pub fn execute_core_primop(
             match ctx.invoke_value(args[0].clone(), vec![]) {
                 Ok(_) => Err("assert_throws failed: function completed without error".into()),
                 Err(msg) => match expected_msg {
-                    Some(expected) if msg.contains(expected) => Ok(Value::None),
+                    Some(expected) if msg.contains(expected) => Ok(Value::Unit),
                     Some(expected) => Err(format!(
                         "assert_throws failed\n  expected error containing: {}\n  actual error: {}",
                         expected, msg
                     )),
-                    None => Ok(Value::None),
+                    None => Ok(Value::Unit),
                 },
             }
         }
@@ -3615,7 +3615,7 @@ pub fn execute_core_primop(
                 vm_fibers::deregister_root_task(*id);
                 ctx.vm_task_cancel(*id)?;
                 fiber_trace::emit(FiberEvent::TaskCancel { tid: *id });
-                Ok(Value::None)
+                Ok(Value::Unit)
             }
             other => Err(terr("task_cancel", "Int", other)),
         },
@@ -3740,7 +3740,7 @@ pub fn execute_core_primop(
                 vm_fibers::signal_yield(cont);
                 Err("__fiber_park__".to_string())
             } else {
-                Ok(Value::None)
+                Ok(Value::Unit)
             }
         }
 
@@ -3799,7 +3799,7 @@ pub fn execute_core_primop(
                         }
                         std::thread::park_timeout(std::time::Duration::from_millis(1));
                     }
-                    Ok(Value::None)
+                    Ok(Value::Unit)
                 }
             }
             Value::Integer(_) => Err("fiber_sleep: ms must be non-negative".to_string()),
@@ -3810,7 +3810,7 @@ pub fn execute_core_primop(
         // there is no suspension, so we just return immediately. The closure is
         // discarded (Aether RC drops it). The caller (yield_now / sleep) has
         // already done the real work above via dedicated primops.
-        FiberSuspend => Ok(Value::None),
+        FiberSuspend => Ok(Value::Unit),
 
         // fiber_fork: allocate a child fiber via the scheduler, then run its
         // body inline (preserving sequential semantics — child runs to
@@ -3819,7 +3819,7 @@ pub fn execute_core_primop(
         FiberFork => {
             let child = vm_fibers::spawn_child();
             vm_fibers::with_current(child, || ctx.invoke_value(args[0].clone(), vec![]))?;
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
 
         // fiber_both / fiber_race (proposal 0174 Phase 1b-vi-b₂.2): spawn
@@ -3993,7 +3993,7 @@ pub fn execute_core_primop(
             let child_id = vm_fibers::spawn_child_with_body(args[1].clone());
             vm_fibers::register_fiber_in_scope(scope_id, child_id);
             fiber_trace::emit(FiberEvent::ScopeCreate { scope_id, fid: child_id.0 });
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
 
         // fiber_cancel_scope: cancel all fibers and scoped tasks registered
@@ -4018,7 +4018,7 @@ pub fn execute_core_primop(
             for task_id in task_ids {
                 let _ = ctx.vm_task_cancel(task_id);
             }
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
 
         // task_await: inside Async.run_async, park the current fiber and let a
@@ -4109,7 +4109,7 @@ pub fn execute_core_primop(
                         fid: vm_fibers::current_fiber_id(),
                         backpressure: false,
                     });
-                    Ok(Value::None)
+                    Ok(Value::Unit)
                 }
             }
             other => Err(terr("chan_send", "Int", other)),
@@ -4187,7 +4187,7 @@ pub fn execute_core_primop(
                     |_| crate::runtime::replay::Outcome::Bool(true),
                 )?;
                 fiber_trace::emit(FiberEvent::ChanClose { ch: *id });
-                Ok(Value::None)
+                Ok(Value::Unit)
             }
             other => Err(terr("chan_close", "Int", other)),
         },
@@ -4329,7 +4329,7 @@ pub fn execute_core_primop(
                 if let Ok(backend) = vm_async::backend() {
                     backend.tcp_close(h);
                 }
-                Ok(Value::None)
+                Ok(Value::Unit)
             }
             other => Err(terr("tcp_close", "Int", other)),
         },
@@ -4384,13 +4384,13 @@ pub fn execute_core_primop(
             let server = eint(&args[0], "http_register_connection")?;
             let conn = eint(&args[1], "http_register_connection")?;
             vm_http::register_connection(server, conn);
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
         HttpUnregisterConnection => {
             let server = eint(&args[0], "http_unregister_connection")?;
             let conn = eint(&args[1], "http_unregister_connection")?;
             vm_http::unregister_connection(server, conn);
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
         HttpActiveConnectionCount => {
             let server = eint(&args[0], "http_active_connection_count")?;
@@ -4403,7 +4403,7 @@ pub fn execute_core_primop(
         HttpServerStopped => {
             let server = eint(&args[0], "http_server_stopped")?;
             vm_http::mark_stopped(server);
-            Ok(Value::None)
+            Ok(Value::Unit)
         }
         HttpIsServerStopped => {
             let server = eint(&args[0], "http_is_server_stopped")?;
@@ -4684,7 +4684,7 @@ fn vm_http_shutdown(args: &[Value], force: bool) -> Result<Value, String> {
             }
         }
     }
-    Ok(Value::None)
+    Ok(Value::Unit)
 }
 
 fn vm_http_parse_request(args: &[Value]) -> Result<Value, String> {
@@ -4912,7 +4912,7 @@ fn vm_fs_completion(completion: FsCompletion) -> Value {
         },
         FsCompletion::Predicate(value) => Value::Boolean(value),
         FsCompletion::Unit(result) => match result {
-            Ok(()) => vm_io_ok(Value::None),
+            Ok(()) => vm_io_ok(Value::Unit),
             Err(err) => vm_fs_error(&err),
         },
         FsCompletion::ListDir(result) => match result {
@@ -4969,10 +4969,10 @@ pub(super) fn vm_fs_error(error: &FsError) -> Value {
 /// Turn a `std::io::Result<()>` into `Result<Unit, IoError>`.
 ///
 /// `Ok` is a one-field constructor, so the unit case still carries a payload:
-/// `Value::None`, the VM's unit representation.
+/// `Value::Unit`.
 fn vm_io_unit_result(result: std::io::Result<()>, path: &str) -> Value {
     match result {
-        Ok(()) => vm_io_ok(Value::None),
+        Ok(()) => vm_io_ok(Value::Unit),
         Err(err) => vm_io_err(&err, path),
     }
 }

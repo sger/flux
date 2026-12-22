@@ -173,6 +173,12 @@ impl VM {
                 OpCode::OpNotEqual => Ok(l != r),
                 _ => Err(format!("cannot compare Array with {:?}", opcode)),
             },
+            // @KI-307: unit has one value, equal to itself and ordered
+            // equal, as natively, where it is a word compared as an integer.
+            (Value::Unit, Value::Unit) => Ok(matches!(
+                opcode,
+                OpCode::OpEqual | OpCode::OpLessThanOrEqual | OpCode::OpGreaterThanOrEqual
+            )),
             (Value::None, Value::None) => match opcode {
                 OpCode::OpEqual => Ok(true),
                 OpCode::OpNotEqual => Ok(false),

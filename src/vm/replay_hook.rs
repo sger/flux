@@ -53,7 +53,7 @@ impl VM {
                 if let Err(err) = printed {
                     self.tape_fail(err);
                 }
-                Ok(Value::None)
+                Ok(Value::Unit)
             }
             TapeClass::Input | TapeClass::Output => {
                 let request = replay_codec::request(op, &args)?;

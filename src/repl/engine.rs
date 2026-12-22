@@ -819,8 +819,9 @@ fn value_as_literal_within(value: &Value, budget: &mut usize) -> Option<String> 
         Value::Some(v) => Some(format!("Some({})", value_as_literal_within(v, budget)?)),
         Value::Left(v) => Some(format!("Left({})", value_as_literal_within(v, budget)?)),
         Value::Right(v) => Some(format!("Right({})", value_as_literal_within(v, budget)?)),
-        // The empty tuple is Flux's `Unit` — the result of a statement-effect like
-        // `print(..)`. Leave it uncaptured (like `None`) so those don't pollute `it`.
+        // Unit is the result of a statement-effect like `print(..)`. Leave it
+        // uncaptured (like `None`) so those don't pollute `it`.
+        Value::Unit => None,
         Value::Tuple(elements) if elements.is_empty() => None,
         Value::Tuple(elements) => {
             let items = render_elements(elements, budget)?;
