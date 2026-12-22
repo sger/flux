@@ -52,8 +52,8 @@ import lldb
 UNBOUND_MARKER = 0x0DEB0DEB00000004
 DROPPED_MARKER = 0x0DEB0DEB00000002
 
-NONE, FALSE, TRUE, EMPTY_LIST, UNINIT, YIELD = 0, 2, 4, 6, 8, 10
-MIN_PTR = 12
+NONE, FALSE, TRUE, EMPTY_LIST, UNINIT, YIELD, UNIT = 0, 2, 4, 6, 8, 10, 12
+MIN_PTR = 16
 # A count this far from zero never changes (`FLUX_RC_STICKY` in
 # `runtime/c/rc.c`): a static object the compiler emitted, such as a string
 # literal or a constructor of constants.
@@ -344,6 +344,7 @@ class Value:
             EMPTY_LIST: "[]",
             UNINIT: "<uninit>",
             YIELD: "<yield>",
+            UNIT: "()",
         }
         if word in sentinels:
             put(sentinels[word])
@@ -1740,7 +1741,7 @@ def _uncounted(value):
     word = value.word
     if word & 1:
         return "Int"
-    names = {NONE: "None", FALSE: "Bool", TRUE: "Bool", EMPTY_LIST: "List"}
+    names = {NONE: "None", FALSE: "Bool", TRUE: "Bool", EMPTY_LIST: "List", UNIT: "Unit"}
     if word in names:
         return names[word]
     if value.object_kind() is None:

@@ -68,8 +68,12 @@ pub enum LirConst {
     Bool(bool),
     /// Interned string reference (index into string table).
     String(String),
-    /// The None / unit sentinel value.
+    /// Option's `None` (0), also used as a filler word.
     None,
+    /// The unit value `()` (12).
+    ///
+    /// @KI-307: not `None`, which unit used to share.
+    Unit,
     /// The empty list sentinel (6).
     EmptyList,
     /// A pre-tagged i64 literal (already in runtime representation).

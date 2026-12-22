@@ -674,7 +674,7 @@ int64_t flux_tcp_write_all(int64_t handle_val, int64_t data_val) {
 int64_t flux_tcp_close(int64_t handle_val) {
     uint64_t handle = (uint64_t)flux_untag_int(handle_val);
     (void)flux_async_tcp_close(handle);
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_tcp_listen(int64_t host_val, int64_t port_val) {
@@ -732,7 +732,7 @@ int64_t flux_http_shutdown(int64_t handle_val) {
         http_close_listener(state);
     }
     http_unlock();
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_http_shutdown_now(int64_t handle_val) {
@@ -748,7 +748,7 @@ int64_t flux_http_shutdown_now(int64_t handle_val) {
         (void)flux_async_cancel_scope(state->scope);
     }
     http_unlock();
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_http_parse_request(
@@ -1086,7 +1086,7 @@ int64_t flux_http_register_connection(int64_t server_val, int64_t conn_val) {
     HttpServerState *state = http_find_server(flux_untag_int(server_val));
     http_active_add(state, (uint64_t)flux_untag_int(conn_val));
     http_unlock();
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_http_unregister_connection(int64_t server_val, int64_t conn_val) {
@@ -1094,7 +1094,7 @@ int64_t flux_http_unregister_connection(int64_t server_val, int64_t conn_val) {
     HttpServerState *state = http_find_server(flux_untag_int(server_val));
     http_active_remove(state, (uint64_t)flux_untag_int(conn_val));
     http_unlock();
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_http_active_connection_count(int64_t server_val) {
@@ -1118,7 +1118,7 @@ int64_t flux_http_server_stopped(int64_t server_val) {
     HttpServerState *state = http_find_server(flux_untag_int(server_val));
     if (state) state->stopped = 1;
     http_unlock();
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_http_is_server_stopped(int64_t server_val) {
