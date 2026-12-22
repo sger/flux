@@ -23,6 +23,8 @@ instance Sized<String> {
     fn size(x) { None } //~ E300
 }
 
+// `main` calls none of them: with `-O` an inlined call reports its body's
+// mismatch again, as `lambda` (KI-303).
 fn main() with IO {
-    print(none_as_int())
+    print(0)
 }
