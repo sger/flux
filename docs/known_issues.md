@@ -68,30 +68,6 @@ Severity is about consequence, not effort:
 
 ## Open
 
-### KI-308 — A declared return type isn't checked while the body's type has an unsolved variable: `fn f() -> Int { None }` compiles
-
-**Severity:** High (a wrong answer, silently, natively) · **Area:** `check_return_annotation` and `is_certain_mismatch` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-22 (`fix/ki229-ki242-ki307`, and `main` at `f97003f6`) · **From:** the corpus check of [KI-307](#ki-307)'s fix
-
-```flux
-fn f() -> Int { None }
-
-fn main() with IO {
-    print(f() + 1)
-}
-```
-
-It compiles. The VM stops at run time with E1004, "expected type: Int";
-natively it prints `1`. A body of `[]` is let through the same way.
-
-**Cause.** Since [KI-304](#ki-304)'s fix, a return mismatch is reported only
-when it is certain: the unifier tried to bind a type parameter, or neither
-side has a variable left to solve. `Option<?a>` against `Int` has one, so
-the mismatch is dropped, though no solution for `?a` can make an `Option` an
-`Int`.
-
-**Likely fix:** count a conflict between the two types' heads as certain
-too. `InferType::heads_conflict` already tells one.
-
 ### KI-306 — The inliner copies a `let` that builds a string into each of its uses
 
 **Severity:** Medium (the program does the work again at each use; its result is right) · **Area:** Core, `inline_lets` (`src/core/passes/inliner.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` and `feat/typed-core-p1`, `--dump-core`) · **From:** the metrics step of `cargo xtask verify typed-core-p1`
@@ -4930,6 +4906,46 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-308 — A declared return type isn't checked while the body's type has an unsolved variable: `fn f() -> Int { None }` compiles — FIXED 2026-12-22
+
+**Severity:** High (a wrong answer, silently, natively) · **Area:** `check_return_annotation` and `is_certain_mismatch` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-22 (`fix/ki229-ki242-ki307`, and `main` at `f97003f6`); **verified fixed** 2026-12-22 (`fix/ki229-ki242-ki307`) · **From:** the corpus check of [KI-307](#ki-307)'s fix
+
+```flux
+fn f() -> Int { None }
+
+fn main() with IO {
+    print(f() + 1)
+}
+```
+
+It compiles. The VM stops at run time with E1004, "expected type: Int";
+natively it prints `1`. A body of `[]` is let through the same way.
+
+**Cause.** Since [KI-304](#ki-304)'s fix, a return mismatch is reported only
+when it is certain: the unifier tried to bind a type parameter, or neither
+side has a variable left to solve. `Option<?a>` against `Int` has one, so
+the mismatch is dropped, though no solution for `?a` can make an `Option` an
+`Int`.
+
+**Fixed.** `is_certain_mismatch` also counts the pair of types the unifier
+failed on when their heads differ (`is_head_conflict`, same file). The pair
+is the innermost one, so `[None]` against `List<Int>` is refused on `Option`
+against `Int`. A function against data counts as well, so
+`fn f() -> Int { \x -> x }` is refused too, though
+`InferType::heads_conflict` leaves functions out for the call-argument
+check. A variable, an `HktApp` and an associated type still leave the
+mismatch undecided.
+
+One example existed only because of this:
+`examples/type_system/failing/192_perform_arg_unresolved_strict_e425.flx`.
+Its one E425 came from `main`'s `None` against `Unit`, and the unresolved
+perform argument it was named for is now inferred, so it was removed. In
+strict mode, `examples/type_system/failing/74_hm_index_non_indexable_compile_mismatch.flx`
+gets an E300 beside its E425, since `x[0]` is an `Option` and `bad` returns
+`Int`. The tests are `return_type_head_mismatch_ki308.flx` and
+`return_type_head_ok_ki308.flx` in `tests/parity/`, and one in
+`tests/type_inference/static_type_validation_tests.rs`.
+
 ### KI-307 — A unit value prints `None`, because at run time it is Option's `None` — FIXED 2026-12-22
 
 **Severity:** High (a wrong answer, silently: natively a map loses a unit value) · **Area:** the unit value on both backends: `Value::None` on the VM (`src/runtime/value.rs`, `src/vm/`), `FLUX_NONE` natively (`runtime/c/`, `src/lir/`) · **Verified:** 2026-12-22 (`main` at `f97003f6`) · **From:** planning the fix of [KI-229](#ki-229) and [KI-242](#ki-242)
@@ -4974,8 +4990,9 @@ it answers unit now. A unit value prints `()`, and a map keeps it. With
 value.
 
 The VM checks a function's declared `Unit` result against that value, so
-`fn main() -> Unit { None }` now stops with E1004; it compiled because of
-[KI-308](#ki-308). Two examples did this, and return `()` now. Fixture:
+`fn main() -> Unit { None }` stopped with E1004; it compiled because of
+[KI-308](#ki-308), whose fix now refuses it. Two examples did this, and
+return `()` now. Fixture:
 `unit_value_prints_unit_ki307.flx`.
 
 ### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()" — FIXED 2026-12-22
