@@ -1,0 +1,27 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-242: a handler clause that doesn't resume couldn't give back unit when the handled expression's type is `Unit`: "expected type: Unit, found type: ()"
+// parity-expected-stdout-begin
+// "before"
+// ()
+// "before"
+// 1
+// parity-expected-stdout-end
+
+effect Stop {
+    stop : () -> ()
+}
+
+fn unit() { () }
+
+fn s() with Stop, IO {
+    print("before");
+    perform Stop.stop()
+}
+
+fn main() with IO {
+    let a = s() handle Stop { stop(resume) -> () }
+    print(a)
+    s() handle Stop { stop(resume) -> unit() }
+    print(1)
+}
