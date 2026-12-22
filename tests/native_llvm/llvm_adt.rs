@@ -142,7 +142,7 @@ fn main() {
     );
 
     assert!(
-        rendered.contains("icmp ule i64 12"),
+        rendered.contains("icmp ule i64 16"),
         "tuple dispatch must guard pointer-tagged sentinels before dereference"
     );
     assert!(rendered.contains("match.ptrck"), "expected a dedicated tuple pointer-check block");
