@@ -10,7 +10,7 @@ class Functor<f> {
 }
 
 instance Functor<Int> { //~ E473
-    fn fmap(x, func) { x }
+    fn fmap(x, func) { panic("unused") }
 }
 
 fn main() with IO {

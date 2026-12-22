@@ -1,0 +1,55 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-183. `f(a)(b)` became one call, `f(a, b)`. Natively `b` was
+//      evaluated before `f` ran, then dropped, and the result was the closure
+//      `f(a)` returns.
+// parity-expected-stdout-begin
+// 12
+// 31
+// 1
+// 123
+// 3.5
+// "ab"
+// "making"
+// "argument"
+// 7
+// 42
+// parity-expected-stdout-end
+
+fn adder(k: Int) -> (Int) -> Int { \(x: Int) -> x + k }
+
+fn no_parameters() -> (Int) -> Int { \(x: Int) -> x }
+
+fn three(a: Int) -> (Int) -> (Int) -> Int {
+    \(b: Int) -> \(c: Int) -> a * 100 + b * 10 + c
+}
+
+fn scale(k: Float) -> (Float) -> Float { \(x: Float) -> x * k }
+
+fn joined(a: String) -> (String) -> String { \(b: String) -> a + b }
+
+fn noisy(k: Int) -> ((Int) -> Int) with IO {
+    println("making")
+    \(x: Int) -> x + k
+}
+
+fn argument(n: Int) -> Int with IO {
+    println("argument")
+    n
+}
+
+fn countdown(n: Int) -> (Int) -> Int {
+    if n == 0 { \(x: Int) -> x } else { \(x: Int) -> countdown(n - 1)(x + 1) }
+}
+
+fn main() with IO {
+    print(adder(1)(5) * 2)
+    let h: Int = adder(30)(1)
+    print(h)
+    print(no_parameters()(1))
+    print(three(1)(2)(3))
+    print(scale(0.5)(7.0))
+    print(joined("a")("b"))
+    print(noisy(3)(argument(4)))
+    print(countdown(40)(2))
+}

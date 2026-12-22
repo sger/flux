@@ -88,7 +88,7 @@ impl<'a> InferCtx<'a> {
             class_env.resolve_qualified_method_class_id(target, member, self.interner)?;
         let class = class_env.lookup_class_by_id(class_id)?;
         let method = class.methods.iter().find(|method| method.name == member)?;
-        Some(class.method_scheme(method, self.interner))
+        Some(self.class_method_scheme(class_env, class, method))
     }
 
     /// Whether `module.member` resolves to a known member under either spelling.

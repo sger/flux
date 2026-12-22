@@ -1393,8 +1393,10 @@ fn constant_fold_reduces_literal_arithmetic_and_branch() {
     assert!(matches!(result, CoreExpr::Lit(CoreLit::Int(1), _)));
 }
 
+/// Flux has no partial application, so `f(1)` in `f(1)(2)` is a whole call:
+/// its result is the function that takes `2`.
 #[test]
-fn call_and_case_canonicalize_flattens_nested_apps() {
+fn call_and_case_canonicalize_keeps_a_call_of_a_calls_result_ki183() {
     let mut interner = Interner::new();
     let f = binder(0, interner.intern("f"));
     let expr = CoreExpr::App {
@@ -1408,10 +1410,11 @@ fn call_and_case_canonicalize_flattens_nested_apps() {
     };
 
     let result = call_and_case_canonicalize(expr);
-    match result {
-        CoreExpr::App { args, .. } => assert_eq!(args.len(), 2),
-        other => panic!("expected flattened App, got {other:?}"),
-    }
+    let CoreExpr::App { func, args, .. } = result else {
+        panic!("expected the outer call, got {result:?}");
+    };
+    assert_eq!(args.len(), 1);
+    assert!(matches!(*func, CoreExpr::App { ref args, .. } if args.len() == 1), "{func:?}");
 }
 
 #[test]

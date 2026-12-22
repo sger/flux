@@ -139,6 +139,9 @@ let label = if x % 2 == 0 { "even" } else { "odd" }
 print(label)
 ```
 
+Without an `else`, its value is `()`, so the branch can't give any other
+value.
+
 > See [`examples/guide/if_else.flx`](../../examples/guide/if_else.flx).
 
 ## Next

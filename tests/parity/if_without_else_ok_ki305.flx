@@ -1,0 +1,91 @@
+// parity: vm, llvm
+// expect: success
+// bug: guards the KI-305 fix against refusing an `if` with no `else` whose branch gives `()` or never gives a value
+// parity-expected-stdout-begin
+// "small"
+// "semicolon"
+// "no semicolon"
+// 1
+// 5
+// 105
+// 6
+// 7
+// 2
+// "early"
+// "late"
+// 2
+// 1
+// "always"
+// 7
+// parity-expected-stdout-end
+
+fn unit_result(n: Int) -> Unit with IO { if n < 2 { print("small") } }
+
+fn discards(n: Int) -> Int with IO {
+    if n < 2 { print("semicolon"); }
+    if n < 2 { n + 1; }
+    if n < 2 { () }
+    if n < 2 { print("no semicolon") }
+    n
+}
+
+fn early(n: Int) -> Int {
+    if n < 2 { return 100; }
+    n
+}
+
+fn early_in_every_case(n: Int) -> Int {
+    if n < 10 {
+        if n < 5 { return 1; } else { return 2; }
+    }
+    3
+}
+
+fn early_in_one_case(n: Int) -> Int {
+    if n < 10 {
+        if n < 5 { return 1; }
+    }
+    3
+}
+
+fn early_after_work(n: Int) -> String with IO {
+    if n < 2 {
+        let doubled = n * 2
+        print(doubled)
+        return "early";
+    }
+    "late"
+}
+
+// Not called: `main` may not have the Panic effect.
+fn checked(n: Int) -> Int with Panic {
+    if n < 0 { panic("negative") }
+    n
+}
+
+fn countdown(n: Int) with IO {
+    if n > 0 {
+        print(n)
+        countdown(n - 1)
+    }
+}
+
+fn constant_conditions() -> Int with IO {
+    if false { print("never") }
+    if true { print("always") }
+    7
+}
+
+fn main() with IO {
+    unit_result(1)
+    unit_result(5)
+    print(discards(1))
+    print(discards(5))
+    print(early(1) + early(5))
+    print(early_in_every_case(1) + early_in_every_case(7) + early_in_every_case(20))
+    print(early_in_one_case(1) + early_in_one_case(7) + early_in_one_case(20))
+    print(early_after_work(1))
+    print(early_after_work(5))
+    countdown(2)
+    print(constant_conditions())
+}

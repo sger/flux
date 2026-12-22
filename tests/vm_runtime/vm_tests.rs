@@ -308,7 +308,7 @@ fn test_boolean_expressions() {
 
 #[test]
 fn test_conditionals() {
-    assert_eq!(run("if true { 10 };"), Value::Integer(10));
+    assert_eq!(run("if true { 10 } else { 20 };"), Value::Integer(10));
     assert_eq!(run("if false { 10 } else { 20 };"), Value::Integer(20));
 }
 

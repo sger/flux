@@ -127,7 +127,7 @@ impl<'a> InferCtx<'a> {
     ///   under the updated substitution.
     /// - `Err(UnifyError)` when unification fails.
     #[allow(clippy::result_large_err)]
-    fn try_unify_and_compose_subst(
+    pub(super) fn try_unify_and_compose_subst(
         &mut self,
         t1: &InferType,
         t2: &InferType,
