@@ -15,8 +15,7 @@
 //! - only `Int` and `String` are ordered, and only scalars compared, since
 //!   ordering anything else fails at run time (KI-157) and `Eq` on tuples
 //!   doesn't resolve (KI-162);
-//! - functions come before their callers (KI-117), and a recursive call's
-//!   arguments are variables (KI-155);
+//! - a recursive call's arguments are variables (KI-155);
 //! - no Floats, whose printed form differs between the backends.
 //!
 //! Layout is one statement per line and one `match` arm per line, so the
@@ -80,6 +79,12 @@
 //! methods (KI-086), and an operator on a constrained type there fails on the
 //! VM (KI-076). One module per case (KI-056), named apart from `Main`,
 //! `Flow` and `Flume`, whose files are roots already.
+//!
+//! `order` changes no function, only where each is written. Without it a
+//! function always comes before its callers; with it `main.flx` and the module
+//! each have their functions shuffled, so a caller may come first, which used
+//! to change what the callee's type was (KI-117). The shuffle has its own
+//! draw, so a case is the same program with and without the part.
 
 use crate::rng::Rng;
 use crate::sweep::fnv64;
@@ -97,11 +102,19 @@ pub struct Parts {
     pub async_: bool,
     /// A module beside `main`, holding its data types and some helpers (S17d).
     pub modules: bool,
+    /// Functions in any order, instead of each before its callers.
+    pub order: bool,
 }
 
 impl Parts {
-    pub const NONE: Parts =
-        Parts { classes: false, values: false, effects: false, async_: false, modules: false };
+    pub const NONE: Parts = Parts {
+        classes: false,
+        values: false,
+        effects: false,
+        async_: false,
+        modules: false,
+        order: false,
+    };
 
     /// `--with`'s names for the parts that are on, comma-separated.
     pub fn names(&self) -> String {
@@ -111,6 +124,7 @@ impl Parts {
             (self.effects, "effects"),
             (self.async_, "async"),
             (self.modules, "modules"),
+            (self.order, "order"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -128,9 +142,10 @@ impl Parts {
                 "effects" => parts.effects = true,
                 "async" => parts.async_ = true,
                 "modules" => parts.modules = true,
+                "order" => parts.order = true,
                 other => {
                     return Err(format!(
-                        "unknown part `{other}`; the parts are: classes, values, effects, async, modules"
+                        "unknown part `{other}`; the parts are: classes, values, effects, async, modules, order"
                     ));
                 }
             }
@@ -326,6 +341,12 @@ fn build(seed: u64, case: usize, parts: &Parts) -> (String, Option<(String, Stri
     }
     let module = g.module.as_ref().map(|m| (m.name.clone(), m.end));
     let start = module.as_ref().map_or(0, |(_, end)| *end);
+    if parts.order {
+        let mut rng = Rng::new(seed ^ fnv64(format!("fuzz order:{case}").as_bytes()));
+        let (in_module, in_main) = g.lines.split_at_mut(start);
+        shuffle_functions(in_module, &mut rng);
+        shuffle_functions(in_main, &mut rng);
+    }
     if module.is_some() {
         out.push_str(&g.module_imports());
     }
@@ -340,6 +361,20 @@ fn build(seed: u64, case: usize, parts: &Parts) -> (String, Option<(String, Stri
         (name, g.module_file(values, &header))
     });
     (out, module)
+}
+
+/// Shuffles the functions among `lines`, whose top-level items have an empty
+/// line between them. The other items stay where they are.
+fn shuffle_functions(lines: &mut [String], rng: &mut Rng) {
+    let mut items: Vec<&[String]> = lines.split(String::is_empty).collect();
+    let is_function = |item: &&[String]| item.first().is_some_and(|line| line.starts_with("fn "));
+    let mut functions: Vec<&[String]> = items.iter().copied().filter(is_function).collect();
+    rng.shuffle(&mut functions);
+    for (slot, function) in items.iter_mut().filter(|item| is_function(item)).zip(functions) {
+        *slot = function;
+    }
+    let shuffled = items.join(&String::new());
+    lines.clone_from_slice(&shuffled);
 }
 
 struct Gen<'r> {
@@ -2747,9 +2782,43 @@ mod tests {
     const EFFECTS: Parts = Parts { effects: true, ..Parts::NONE };
     const ASYNC: Parts = Parts { async_: true, ..Parts::NONE };
     const ALL: Parts =
-        Parts { classes: true, values: true, effects: true, async_: true, modules: false };
+        Parts { classes: true, values: true, effects: true, async_: true, ..Parts::NONE };
     const MODULES: Parts = Parts { modules: true, ..Parts::NONE };
     const FIVE: Parts = Parts { modules: true, ..ALL };
+
+    /// The functions of a generated file, in the order they are written.
+    fn functions(text: &str) -> Vec<&str> {
+        text.split("\n\n").map(str::trim).filter(|item| item.contains("fn ")).collect()
+    }
+
+    #[test]
+    fn order_moves_functions_and_changes_nothing_else() {
+        const SIX: Parts = Parts { order: true, ..FIVE };
+        assert_eq!(Parts::parse("order"), Ok(Parts { order: true, ..Parts::NONE }));
+        assert_eq!(SIX.names(), "classes,values,effects,async,modules,order");
+
+        let mut moved = 0;
+        for case in 0..50 {
+            for (ordered, shuffled) in
+                case_files(1, case, &FIVE).iter().zip(&case_files(1, case, &SIX))
+            {
+                assert_eq!(ordered.0, shuffled.0);
+                moved += usize::from(functions(&ordered.1) != functions(&shuffled.1));
+
+                let sorted = |text: &str| {
+                    let mut lines: Vec<String> = text
+                        .lines()
+                        .filter(|line| !line.starts_with("// Generated"))
+                        .map(str::to_string)
+                        .collect();
+                    lines.sort();
+                    lines
+                };
+                assert_eq!(sorted(&ordered.1), sorted(&shuffled.1), "case {case}");
+            }
+        }
+        assert!(moved > 50, "only {moved} of 100 files have their functions moved");
+    }
 
     fn balanced(text: &str) -> bool {
         let mut depth = [0i32; 3];

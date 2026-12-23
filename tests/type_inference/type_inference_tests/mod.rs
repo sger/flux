@@ -208,6 +208,7 @@ fn has_diagnostic_message_fragment(
 
 mod annotations;
 mod class_env_and_patterns;
+mod definition_order;
 mod effects;
 mod hm_diagnostics;
 mod type_machinery;

@@ -530,7 +530,6 @@ fn staticlib_candidates(exe: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
 
 fn discover_rust_staticlib() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let (profile_dir, candidates) = staticlib_candidates(&exe)?;
 
     // The archive must export the sentinels proving it was built with
     // --features llvm (a feature-less build lacks flux_async_* symbols) and
@@ -555,52 +554,45 @@ fn discover_rust_staticlib() -> Option<PathBuf> {
             ],
         )
     };
+    choose_staticlib(&exe, has_sentinel)
+}
 
-    // Fast path: sidecar written by a previous successful check, naming the
-    // archive with its size and modification time. An archive that still
-    // matches them is the one checked then, so `nm` need not read its
-    // hundreds of MB again on every native build. The archive filename
-    // embeds a cargo content hash — if native_abi.rs changed, cargo produces
-    // a new hash and the old sidecar path no longer exists on disk, causing
-    // an automatic fallthrough to the slow scan.
+/// The archive `exe` links: the newest of its candidates that `has_sentinel`
+/// accepts, remembered in a sidecar file because that check is slow.
+fn choose_staticlib(exe: &Path, has_sentinel: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let (profile_dir, candidates) = staticlib_candidates(exe)?;
+
+    // Fast path: the choice made after this same build, so `nm` need not read
+    // hundreds of MB again on every native build.
+    //
+    // @KI-309: Cargo keeps the archives of earlier builds, so the remembered
+    // one can't tell that a newer one exists. The sidecar also names the
+    // newest archive there was, which need not be the one chosen: it may have
+    // been built without the native backend.
+    let newest = archive_record(candidates.first()?)?;
     let sidecar = profile_dir.join("flux-staticlib.path");
-    if let Ok(raw) = fs::read_to_string(&sidecar) {
-        let mut lines = raw.lines();
-        let path = PathBuf::from(lines.next().unwrap_or_default().trim());
-        let stamp = lines.next().map(str::trim);
-        if stamp.is_some() && stamp == archive_stamp(&path).as_deref() {
-            return Some(path);
-        }
-        if path.exists() && has_sentinel(&path) {
-            write_staticlib_sidecar(&sidecar, &path);
-            return Some(path);
-        }
+    if let Ok(remembered) = fs::read_to_string(&sidecar)
+        && let Some(path) = remembered.lines().next().map(PathBuf::from)
+        && let Some(chosen) = archive_record(&path)
+        && remembered == format!("{chosen}{newest}")
+    {
+        return Some(path);
     }
 
-    // Slow fallback: check each candidate, newest first.
+    // Slow path: check each candidate, newest first.
     let found = candidates.into_iter().find(|p| has_sentinel(p))?;
-
-    // Cache result. Next run uses the fast path unless the file disappears
-    // (which happens automatically when cargo rebuilds with a new content hash).
-    write_staticlib_sidecar(&sidecar, &found);
+    if let Some(chosen) = archive_record(&found) {
+        let _ = fs::write(&sidecar, format!("{chosen}{newest}"));
+    }
     Some(found)
 }
 
-/// The size and modification time of `path`, as the staticlib sidecar
-/// records them.
-fn archive_stamp(path: &Path) -> Option<String> {
+/// Two lines that identify the archive at `path` as it is now, for the
+/// staticlib sidecar: its path, then its size and modification time.
+fn archive_record(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some(format!("{} {}", metadata.len(), modified.as_nanos()))
-}
-
-fn write_staticlib_sidecar(sidecar: &Path, archive: &Path) {
-    let mut contents = format!("{}\n", archive.to_string_lossy());
-    if let Some(stamp) = archive_stamp(archive) {
-        contents.push_str(&stamp);
-        contents.push('\n');
-    }
-    let _ = fs::write(sidecar, contents);
+    Some(format!("{}\n{} {}\n", path.to_string_lossy(), metadata.len(), modified.as_nanos()))
 }
 
 /// Whether the archive at `path` exports every one of `symbols`, read from
@@ -1323,8 +1315,8 @@ fn check_output(tool: &'static str, output: &std::process::Output) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::{
-        CToolchain, RuntimeVariant, archive_is_up_to_date, create_archive, detect_c_toolchain,
-        native_build_base_dir, staticlib_candidates,
+        CToolchain, RuntimeVariant, archive_is_up_to_date, choose_staticlib, create_archive,
+        detect_c_toolchain, native_build_base_dir, staticlib_candidates,
     };
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -1364,6 +1356,53 @@ mod tests {
                 exe.display()
             );
         }
+    }
+
+    /// Each build leaves its archive beside the earlier ones, so the choice
+    /// remembered from one build must not outlive it. The check runs once per
+    /// build, because it reads hundreds of MB.
+    #[test]
+    fn a_newer_staticlib_replaces_the_remembered_one_ki309() {
+        let profile = native_build_base_dir()
+            .join(format!("staticlib_choice_{}", std::process::id()))
+            .join("debug");
+        let start = std::time::SystemTime::now();
+        let build = |hash: &str, seconds: u64, contents: &str| {
+            let out = profile.join("build").join("flux").join(hash).join("out");
+            std::fs::create_dir_all(&out).expect("out dir");
+            let name = if cfg!(windows) { "flux-h.lib" } else { "libflux-h.a" };
+            let archive = out.join(name);
+            std::fs::write(&archive, contents).expect("archive");
+            let file = std::fs::File::options().write(true).open(&archive).expect("archive");
+            file.set_modified(start + std::time::Duration::from_secs(seconds)).expect("time");
+            archive
+        };
+        let checks = std::cell::Cell::new(0);
+        let choose = || {
+            choose_staticlib(&profile.join("flux"), |archive| {
+                checks.set(checks.get() + 1);
+                std::fs::read_to_string(archive).is_ok_and(|contents| contents == "native")
+            })
+        };
+
+        let first = build("h1", 1, "native");
+        let chosen_first = [choose(), choose()];
+        let checks_first = checks.replace(0);
+
+        let second = build("h2", 2, "native");
+        let chosen_second = [choose(), choose()];
+        let checks_second = checks.replace(0);
+
+        // Built without the native backend: newest, but can't be linked.
+        build("h3", 3, "vm only");
+        let chosen_third = [choose(), choose()];
+        let checks_third = checks.get();
+        let _ = std::fs::remove_dir_all(profile.parent().unwrap());
+
+        assert_eq!(chosen_first, [Some(first.clone()), Some(first)]);
+        assert_eq!(chosen_second, [Some(second.clone()), Some(second.clone())]);
+        assert_eq!(chosen_third, [Some(second.clone()), Some(second)]);
+        assert_eq!([checks_first, checks_second, checks_third], [1, 1, 2]);
     }
 
     /// Compiles a one-function C file to `<dir>/<stem>.o` (`.obj` for `cl`).
