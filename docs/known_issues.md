@@ -4820,6 +4820,37 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-324 — Natively, a type alias or an effect alias stays in the types of the program's second inference — FIXED 2026-12-23
+
+**Severity:** Medium (the unknown type matched anything, so nothing was refused, but its representation was lost) · **Area:** `prepare_program_for_lowering_internal` (`src/compiler/mod.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** proposal 0213's Phase 2
+
+```flux
+alias Op = (Int) -> Int
+
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn run(x: Int, f: Op) -> Int { f(x) }
+
+fn main() with IO { print(run(5, dbl)) }
+```
+
+The compiler infers a program once to check it and, for native code, once more
+before lowering it. Only the first time were aliases replaced by what they
+stand for. The second time `Op` was a data type nobody had declared, and `with
+IO` in a parameter's function type an effect called `IO`. Both disagreed with
+what was passed, and inference let them.
+
+Nothing showed until [KI-090](#ki-090)'s fix, which reads a constrained
+function's dictionary from its type where it is used. In the program above that
+type was never found, so native compilation stopped with an internal compiler
+error, "a predicate it raised (Num) has no answer that can be built".
+
+**Fixed 2026-12-23:** both inferences expand aliases with one function,
+`Compiler::expand_aliases` (`src/compiler/pipeline.rs`).
+`infer_expr_types_for_program_expands_aliases_ki324`
+(`src/compiler/compiler_test.rs`) and
+`tests/parity/alias_in_a_parameter_ki324.flx` cover it.
+
 ### KI-076 — An operator on a class-constrained type parameter does not dispatch inside a `module` block — FIXED 2026-12-23
 
 **Severity:** High · **Area:** Type classes / dictionary passing · **Verified:** 2026-09-11; **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** Flume typeclass conversion
