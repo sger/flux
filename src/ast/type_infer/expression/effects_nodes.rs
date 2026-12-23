@@ -97,7 +97,7 @@ impl InferCtx<'_> {
     ) -> InferType {
         self.env.enter_scope();
         if let Some((param_tys, op_ret_ty)) =
-            self.effect_op_signature_types(effect, arm.operation_name, arm.span)
+            self.effect_op_signature_types(effect, arm.operation_name, None, arm.span)
         {
             self.bind_handle_arm_params(arm, &param_tys, parameter_ty);
             let resume = self.bind_handle_arm_resume(arm, &op_ret_ty, parameter_ty, handled_ty);
@@ -151,7 +151,10 @@ impl InferCtx<'_> {
         span: Span,
     ) -> InferType {
         let arg_tys: Vec<InferType> = args.iter().map(|a| self.infer_expression(a)).collect();
-        if let Some((param_tys, ret_ty)) = self.effect_op_signature_types(effect, operation, span) {
+        let use_id = self.current_expr;
+        if let Some((param_tys, ret_ty)) =
+            self.effect_op_signature_types(effect, operation, use_id, span)
+        {
             if arg_tys.len() == param_tys.len() {
                 for (actual, expected) in arg_tys.iter().zip(param_tys.iter()) {
                     self.unify_reporting(actual, expected, span);
