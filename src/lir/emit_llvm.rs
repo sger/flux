@@ -25,7 +25,9 @@ const FLUX_NONE: i64 = 0;
 const FLUX_FALSE: i64 = 2;
 const FLUX_TRUE: i64 = 4;
 const FLUX_EMPTY_LIST: i64 = 6;
-const FLUX_MIN_PTR: i64 = 12;
+/// @KI-307: unit's own word, so it isn't Option's `None`.
+const FLUX_UNIT: i64 = 12;
+const FLUX_MIN_PTR: i64 = 16;
 #[allow(dead_code)]
 const FLUX_UNINIT: i64 = 8;
 #[allow(dead_code)]
@@ -2201,6 +2203,7 @@ impl<'a> FnEmitter<'a> {
             LirConst::BigInt(n) => Some((*n << 1) | 1),
             LirConst::Bool(b) => Some(if *b { FLUX_TRUE } else { FLUX_FALSE }),
             LirConst::None => Some(FLUX_NONE),
+            LirConst::Unit => Some(FLUX_UNIT),
             LirConst::EmptyList => Some(FLUX_EMPTY_LIST),
             LirConst::Tagged(n) => Some(*n),
             LirConst::Float(_) | LirConst::String(_) => None,
@@ -2266,6 +2269,15 @@ impl<'a> FnEmitter<'a> {
                     op: LlvmValueKind::Add,
                     ty: LlvmType::i64(),
                     lhs: self.i64_const(FLUX_NONE),
+                    rhs: self.i64_const(0),
+                });
+            }
+            LirConst::Unit => {
+                self.emit(LlvmInstr::Binary {
+                    dst: self.var_local(dst),
+                    op: LlvmValueKind::Add,
+                    ty: LlvmType::i64(),
+                    lhs: self.i64_const(FLUX_UNIT),
                     rhs: self.i64_const(0),
                 });
             }
@@ -2958,8 +2970,6 @@ impl<'a> FnEmitter<'a> {
         // tuple of operation tags and clauses; when no clause captures
         // anything it is static, so the default handlers around `main` don't
         // allocate one each.
-        // @KI-119: the `()` a default handler answers `print` with is a tuple
-        // of no fields, so it is static too and nothing is left live at exit.
         let words: Option<Vec<StaticWord>> = if elements.len() <= MAX_SCANNED_FIELDS {
             elements.iter().map(|element| self.static_word(*element)).collect()
         } else {
@@ -3805,8 +3815,8 @@ impl<'a> FnEmitter<'a> {
         }
 
         // With pointer tagging, sentinels are small even integers:
-        //   None=0, false=2, true=4, EmptyList=6, Uninit=8, Yield=10
-        // Pointers are even values >= 12.
+        //   None=0, false=2, true=4, EmptyList=6, Uninit=8, Yield=10, Unit=12
+        // Pointers are even values >= 16.
         // We switch directly on the i64 value for sentinel arms,
         // then fall through to boxed dispatch for heap pointers.
 
@@ -4154,7 +4164,7 @@ impl<'a> FnEmitter<'a> {
         } else {
             // No explicit sentinel arms, but with pointer tagging the
             // scrutinee could be a sentinel (None=0, EmptyList=6, etc.)
-            // handled by the default arm.  Guard: if scrutinee < 12
+            // handled by the default arm.  Guard: if scrutinee < 16
             // (i.e. it's a sentinel, not a heap pointer), jump to default.
             let guard_ok = LlvmLocal(format!("match.ptrck.{}", self.next_tmp));
             self.next_tmp += 1;

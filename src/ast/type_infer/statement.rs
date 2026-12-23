@@ -68,8 +68,10 @@ impl<'a> InferCtx<'a> {
                 .env
                 .lookup(*name)
                 .map(|scheme| scheme.infer_type.clone())
-                .unwrap_or_else(|| InferType::Tuple(Vec::new())),
-            Statement::Expression { .. } | Statement::Assign { .. } => InferType::Tuple(Vec::new()),
+                .unwrap_or(InferType::Con(TypeConstructor::Unit)),
+            Statement::Expression { .. } | Statement::Assign { .. } => {
+                InferType::Con(TypeConstructor::Unit)
+            }
             _ => return,
         };
         self.report_ambiguous_uses(&binding_type, window);

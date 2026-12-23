@@ -291,7 +291,7 @@ static void flush_waiters(FluxChannel *ch) {
         }
         WaitingSend send;
         if (send_pop(ch, &send)) {
-            publish_value(send.req, FLUX_NONE);
+            publish_value(send.req, FLUX_UNIT);
             publish_value(recv_req, flux_wrap_some(send.value));
             continue;
         }
@@ -311,11 +311,11 @@ static void flush_waiters(FluxChannel *ch) {
             break;
         }
         if (recv_pop(ch, &recv_req)) {
-            publish_value(send.req, FLUX_NONE);
+            publish_value(send.req, FLUX_UNIT);
             publish_value(recv_req, flux_wrap_some(send.value));
         } else {
             buf_push(ch, send.value);
-            publish_value(send.req, FLUX_NONE);
+            publish_value(send.req, FLUX_UNIT);
         }
     }
 
@@ -323,7 +323,7 @@ static void flush_waiters(FluxChannel *ch) {
         WaitingSend send;
         while (send_pop(ch, &send)) {
             flux_drop(send.value);
-            publish_value(send.req, FLUX_NONE);
+            publish_value(send.req, FLUX_UNIT);
         }
     }
     notify_event_watchers(ch);
@@ -421,7 +421,7 @@ static int64_t chan_try_recv_untaped(int64_t id_val) {
     }
     WaitingSend send;
     if (send_pop(ch, &send)) {
-        publish_value(send.req, FLUX_NONE);
+        publish_value(send.req, FLUX_UNIT);
         notify_event_watchers(ch);
         FLUX_COND_BROADCAST(&ch->ready);
         FLUX_MUTEX_UNLOCK(&ch->mutex);
@@ -453,10 +453,10 @@ static int64_t flux_chan_send_owned(int64_t id_val, int64_t value, const char *w
         FLUX_MUTEX_UNLOCK(&ch->mutex);
         flux_drop(value);
         if (request_id != 0) {
-            publish_value(request_id, FLUX_NONE);
+            publish_value(request_id, FLUX_UNIT);
             return flux_async_suspend_request(request_id);
         }
-        return FLUX_NONE;
+        return FLUX_UNIT;
     }
     uint64_t recv_req = 0;
     if (recv_pop(ch, &recv_req)) {
@@ -465,10 +465,10 @@ static int64_t flux_chan_send_owned(int64_t id_val, int64_t value, const char *w
         FLUX_COND_BROADCAST(&ch->ready);
         FLUX_MUTEX_UNLOCK(&ch->mutex);
         if (request_id != 0) {
-            publish_value(request_id, FLUX_NONE);
+            publish_value(request_id, FLUX_UNIT);
             return flux_async_suspend_request(request_id);
         }
-        return FLUX_NONE;
+        return FLUX_UNIT;
     }
     if (ch->capacity > 0 && ch->len < ch->capacity) {
         buf_push(ch, value);
@@ -476,10 +476,10 @@ static int64_t flux_chan_send_owned(int64_t id_val, int64_t value, const char *w
         FLUX_COND_BROADCAST(&ch->ready);
         FLUX_MUTEX_UNLOCK(&ch->mutex);
         if (request_id != 0) {
-            publish_value(request_id, FLUX_NONE);
+            publish_value(request_id, FLUX_UNIT);
             return flux_async_suspend_request(request_id);
         }
-        return FLUX_NONE;
+        return FLUX_UNIT;
     }
     if (request_id == 0) {
         while (!ch->closed) {
@@ -488,18 +488,18 @@ static int64_t flux_chan_send_owned(int64_t id_val, int64_t value, const char *w
                 publish_value(recv_req, flux_wrap_some(value));
                 notify_event_watchers(ch);
                 FLUX_MUTEX_UNLOCK(&ch->mutex);
-                return FLUX_NONE;
+                return FLUX_UNIT;
             }
             if (ch->capacity > 0 && ch->len < ch->capacity) {
                 buf_push(ch, value);
                 notify_event_watchers(ch);
                 FLUX_MUTEX_UNLOCK(&ch->mutex);
-                return FLUX_NONE;
+                return FLUX_UNIT;
             }
         }
         FLUX_MUTEX_UNLOCK(&ch->mutex);
         flux_drop(value);
-        return FLUX_NONE;
+        return FLUX_UNIT;
     }
     if (!send_push(ch, request_id, value)) {
         FLUX_MUTEX_UNLOCK(&ch->mutex);
@@ -536,7 +536,7 @@ static int64_t chan_recv_untaped(int64_t id_val) {
     }
     WaitingSend send;
     if (send_pop(ch, &send)) {
-        publish_value(send.req, FLUX_NONE);
+        publish_value(send.req, FLUX_UNIT);
         notify_event_watchers(ch);
         FLUX_COND_BROADCAST(&ch->ready);
         FLUX_MUTEX_UNLOCK(&ch->mutex);
@@ -590,13 +590,13 @@ static int64_t chan_close_untaped(int64_t id_val) {
         WaitingSend send;
         while (send_pop(ch, &send)) {
             flux_drop(send.value);
-            publish_value(send.req, FLUX_NONE);
+            publish_value(send.req, FLUX_UNIT);
         }
         notify_event_watchers(ch);
     }
     FLUX_COND_BROADCAST(&ch->ready);
     FLUX_MUTEX_UNLOCK(&ch->mutex);
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 static int64_t chan_len_untaped(int64_t id_val) {

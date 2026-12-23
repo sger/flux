@@ -336,7 +336,11 @@ impl Compiler {
             IrExpr::Const(IrConst::String(value)) => {
                 self.emit_constant_value(Value::String(value.clone().into()));
             }
-            IrExpr::Const(IrConst::Unit) | IrExpr::None => {
+            // @KI-307: unit is its own value, not Option's `None`.
+            IrExpr::Const(IrConst::Unit) => {
+                self.emit(OpCode::OpUnit, &[]);
+            }
+            IrExpr::None => {
                 self.emit(OpCode::OpNone, &[]);
             }
             IrExpr::EmptyList => self.emit_constant_value(Value::EmptyList),

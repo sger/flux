@@ -69,7 +69,7 @@ define internal fastcc i1 @flux_is_ptr(i64 %val) alwaysinline uwtable {
 entry:
   %bit0 = and i64 %val, 1
   %not_int = icmp eq i64 %bit0, 0
-  %above_sentinel = icmp sge i64 %val, 12
+  %above_sentinel = icmp sge i64 %val, 16
   %result = and i1 %not_int, %above_sentinel
   ret i1 %result
 }

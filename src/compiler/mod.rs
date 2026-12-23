@@ -7067,6 +7067,9 @@ impl Compiler {
             Value::None => {
                 self.emit(OpCode::OpNone, &[]);
             }
+            Value::Unit => {
+                self.emit(OpCode::OpUnit, &[]);
+            }
             _ => {
                 let idx = self.add_constant(obj);
                 self.emit_constant_index(idx);

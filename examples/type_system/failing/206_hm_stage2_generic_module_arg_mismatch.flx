@@ -14,5 +14,5 @@ import TypeSystem.HmGenericModule as M
 
 fn main() -> Unit {
     let _xs = M.prepend("hello", [|1, 2, 3|]) //~ E300 E300
-    None
+    ()
 }

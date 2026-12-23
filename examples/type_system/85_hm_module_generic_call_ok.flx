@@ -10,5 +10,5 @@ fn probe() -> Int {
 }
 
 fn main() -> Unit {
-    None
+    ()
 }

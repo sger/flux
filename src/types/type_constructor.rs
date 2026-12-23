@@ -17,7 +17,7 @@ pub enum TypeConstructor {
     Bool,
     /// Primitive UTF-8 string.
     String,
-    /// Unit type (spelled `None` in source-level type annotations).
+    /// The unit type, written `Unit` or `()`, whose one value is `()`.
     Unit,
     /// Bottom type (non-returning computations).
     Never,

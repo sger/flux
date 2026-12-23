@@ -118,11 +118,6 @@ impl<'a> InferCtx<'a> {
             return unit;
         }
         let then_ty = then_ty.apply_type_subst(&self.subst);
-        // `()` infers as an empty tuple, which doesn't unify with `Unit`
-        // (KI-229, KI-242).
-        if matches!(&then_ty, InferType::Tuple(elements) if elements.is_empty()) {
-            return then_ty;
-        }
         let value_span = self.block_value_span(consequence);
         if self.try_unify_and_compose_subst(&then_ty, &unit, value_span).is_ok() {
             return unit;
@@ -435,6 +430,7 @@ impl<'a> InferCtx<'a> {
             }
             (InferType::App(TypeConstructor::List, args), PatternFamily::List) => args.len() == 1,
             (InferType::Tuple(elements), PatternFamily::Tuple(arity)) => elements.len() == *arity,
+            (InferType::Con(TypeConstructor::Unit), PatternFamily::Tuple(0)) => true,
             (InferType::Con(TypeConstructor::Adt(name)), PatternFamily::Adt(expected)) => {
                 name == expected
             }

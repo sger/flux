@@ -229,10 +229,14 @@ pub enum OpCode {
     OpCallLong = 112,
     OpCallSelfLong = 113,
     OpTailCallLong = 114,
+    /// Push the unit value `()`.
+    ///
+    /// @KI-307: not `OpNone`, whose value is Option's `None`.
+    OpUnit = 115,
 }
 
 /// Maximum valid opcode value (inclusive). Must be updated when adding new opcodes.
-pub const MAX_OPCODE: u8 = OpCode::OpTailCallLong as u8;
+pub const MAX_OPCODE: u8 = OpCode::OpUnit as u8;
 
 /// The highest slot, capture or argument count a one-byte operand can hold.
 /// A function can need more slots than this, since each `let` and each
@@ -359,6 +363,7 @@ impl From<u8> for OpCode {
             112 => OpCode::OpCallLong,
             113 => OpCode::OpCallSelfLong,
             114 => OpCode::OpTailCallLong,
+            115 => OpCode::OpUnit,
             _ => panic!("Unknown opcode {}", byte),
         }
     }

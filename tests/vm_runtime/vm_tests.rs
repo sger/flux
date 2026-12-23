@@ -443,9 +443,9 @@ fn test_hash_index() {
 #[test]
 fn test_block_tail_semantics_and_do_block() {
     assert_eq!(run("fn f() { let x = 1; x + 2 } f();"), Value::Integer(3));
-    assert_eq!(run("fn f() { 1; } f();"), Value::None);
+    assert_eq!(run("fn f() { 1; } f();"), Value::Unit);
     assert_eq!(run("let y = do { let x = 1; x + 1 }; y;"), Value::Integer(2));
-    assert_eq!(run("let y = do { let x = 1; x + 1; }; y;"), Value::None);
+    assert_eq!(run("let y = do { let x = 1; x + 1; }; y;"), Value::Unit);
     assert_eq!(run("if true { let x = 1; x } else { 0 };"), Value::Integer(1));
     assert_eq!(run("match 1 { 1 -> do { let x = 2; x }, _ -> 0 };"), Value::Integer(2));
     assert_eq!(

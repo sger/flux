@@ -669,6 +669,10 @@ fn structural_builtin_evidence(
 
     match &type_args[0] {
         InferType::Tuple(elements) => components(elements, search),
+        // @KI-229: unit is a tuple of nothing, so it is equal to and ordered
+        // with itself, as `()` was when it had a tuple type. `Sendable<Unit>`
+        // is a registered instance.
+        InferType::Con(TypeConstructor::Unit) if class_name != "Sendable" => Some(Vec::new()),
         InferType::App(TypeConstructor::Option, args)
         | InferType::App(TypeConstructor::List, args)
         | InferType::App(TypeConstructor::Array, args) => {
@@ -741,7 +745,7 @@ fn instantiate_context_type_expr(
                 Some(InferType::App(tc, arg_tys))
             }
         }
-        TypeExpr::Tuple { elements, .. } => Some(InferType::Tuple(
+        TypeExpr::Tuple { elements, .. } => Some(InferType::tuple(
             elements
                 .iter()
                 .map(|elem| instantiate_context_type_expr(elem, subst, interner))

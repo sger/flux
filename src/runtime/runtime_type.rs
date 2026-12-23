@@ -195,10 +195,8 @@ impl RuntimeType {
             RuntimeType::Float => matches!(value, Value::Float(_)),
             RuntimeType::Bool => matches!(value, Value::Boolean(_)),
             RuntimeType::String => matches!(value, Value::String(_)),
-            RuntimeType::Unit => {
-                matches!(value, Value::None)
-                    || matches!(value, Value::Tuple(elements) if elements.is_empty())
-            }
+            // @KI-307: unit is `Value::Unit`, not Option's `None`.
+            RuntimeType::Unit => matches!(value, Value::Unit),
             RuntimeType::Option(inner) => match value {
                 Value::None => true,
                 Value::Some(v) => inner.matches_value(v, ctx),
@@ -394,11 +392,11 @@ mod tests {
     }
 
     #[test]
-    fn unit_runtime_type_matches_none_and_empty_tuple() {
+    fn unit_runtime_type_matches_unit_but_not_none() {
         let ctx = TestCtx::new();
 
-        assert!(RuntimeType::Unit.matches_value(&Value::None, &ctx));
-        assert!(RuntimeType::Unit.matches_value(&Value::Tuple(Rc::new(Vec::new())), &ctx));
+        assert!(RuntimeType::Unit.matches_value(&Value::Unit, &ctx));
+        assert!(!RuntimeType::Unit.matches_value(&Value::None, &ctx));
         assert!(!RuntimeType::Unit.matches_value(&Value::Tuple(Rc::new(vec![Value::None])), &ctx));
     }
 

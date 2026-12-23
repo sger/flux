@@ -129,6 +129,10 @@ impl<'a> super::AstLowerer<'a> {
                 CoreExpr::PrimOp { op: CorePrimOp::MakeArray, args, span: *span }
             }
 
+            // @KI-229: `()` is the unit value.
+            Expression::TupleLiteral { elements, span, .. } if elements.is_empty() => {
+                CoreExpr::Lit(CoreLit::Unit, *span)
+            }
             Expression::TupleLiteral { elements, span, .. } => {
                 let args: Vec<CoreExpr> = elements.iter().map(|e| self.lower_expr(e)).collect();
                 CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args, span: *span }
