@@ -1903,6 +1903,40 @@ fn main() {
         assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::Int));
     }
 
+    /// The types recorded inside a specialised body are the instantiation's
+    /// too: a `match`'s result and a handler's state, not only the parameters.
+    #[test]
+    fn a_specialised_body_records_its_instantiations_types() {
+        let src = r#"
+effect Counter {
+    next : () -> Int
+}
+fn pick(c, a, b) { if c { a } else { b } }
+fn keep(n) {
+    perform Counter.next() handle Counter(n) {
+        next(resume, state) -> resume(1, state)
+    }
+}
+fn main() {
+    pick(true, 1, 2) + keep(3)
+}
+"#;
+        let (prog, hm, mut interner) = parse_and_infer_full(src);
+        let [pick, keep] = ["pick", "keep"].map(|name| interner.intern(name));
+        let core =
+            lower_program_ast_full(&prog, &hm.expr_types, Some(&interner), Some(&hm.type_env));
+        let def = |name| core.defs.iter().find(|def| def.name == name).expect("defined");
+        let CoreExpr::Lam { body, .. } = &def(pick).expr else {
+            panic!("pick is not a lambda: {:?}", def(pick).expr);
+        };
+        let CoreExpr::Case { join_ty, .. } = body.as_ref() else {
+            panic!("pick's body is not a case: {body:?}");
+        };
+        assert_eq!(join_ty.as_ref(), Some(&crate::core::CoreType::Int));
+        let handler = find_handler(&def(keep).expr).expect("the Counter handler");
+        assert_eq!(handler.state_ty, Some(crate::core::CoreType::Int));
+    }
+
     /// A parameterised handler's state has the handler parameter's type, so
     /// its binder has that type's rep (proposal 0213, rule 8).
     #[test]
