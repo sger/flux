@@ -671,7 +671,10 @@ pub(super) fn appears_free(var: CoreBinderId, expr: &CoreExpr) -> bool {
         }
         CoreExpr::Con { fields, .. } => fields.iter().any(|f| appears_free(var, f)),
         CoreExpr::PrimOp { args, .. } => args.iter().any(|a| appears_free(var, a)),
-        CoreExpr::Return { value, .. } => appears_free(var, value),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => appears_free(var, value),
         CoreExpr::Perform { args, .. } => args.iter().any(|a| appears_free(var, a)),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             parameter.as_ref().is_some_and(|p| appears_free(var, p))
@@ -712,7 +715,10 @@ pub(crate) fn expr_size(expr: &CoreExpr) -> usize {
         }
         CoreExpr::Con { fields, .. } => 1 + fields.iter().map(expr_size).sum::<usize>(),
         CoreExpr::PrimOp { args, .. } => 1 + args.iter().map(expr_size).sum::<usize>(),
-        CoreExpr::Return { value, .. } => 1 + expr_size(value),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => 1 + expr_size(value),
         CoreExpr::Perform { args, .. } => 1 + args.iter().map(expr_size).sum::<usize>(),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             1 + expr_size(body)

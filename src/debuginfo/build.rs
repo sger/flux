@@ -267,7 +267,10 @@ impl<'a> Builder<'a> {
             CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
                 self.walk(function, object);
             }
-            CoreExpr::Return { value, .. } => self.walk(function, value),
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => self.walk(function, value),
             CoreExpr::Handle { body, parameter, handlers, .. } => {
                 self.walk(function, body);
                 if let Some(parameter) = parameter {

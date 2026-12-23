@@ -379,6 +379,9 @@ impl AetherExpr {
             CoreExpr::TupleField { object, index, span } => {
                 Self::TupleField { object: Box::new(Self::from_core(*object)), index, span }
             }
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => Self::from_core(*expr),
             CoreExpr::Return { value, span } => {
                 Self::Return { value: Box::new(Self::from_core(*value)), span }
             }

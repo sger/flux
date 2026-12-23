@@ -413,7 +413,10 @@ fn analyze_expr(expr: &CoreExpr, ctx: &FbipContext<'_>) -> FbipFact {
     match expr {
         CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => FbipFact::default(),
         CoreExpr::Lam { body, .. } => analyze_expr(body, ctx),
-        CoreExpr::Return { value, .. } => analyze_expr(value, ctx),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => analyze_expr(value, ctx),
         CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
             seq(analyze_expr(rhs, ctx), analyze_expr(body, ctx))
         }
@@ -927,7 +930,10 @@ fn collect_unresolved_callees(expr: &CoreExpr, unresolved: &mut HashMap<Identifi
                 collect_unresolved_callees(field, unresolved);
             }
         }
-        CoreExpr::Return { value, .. } => collect_unresolved_callees(value, unresolved),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => collect_unresolved_callees(value, unresolved),
         CoreExpr::Perform { args, .. } => {
             for arg in args {
                 collect_unresolved_callees(arg, unresolved);

@@ -407,7 +407,10 @@ fn collect_local_callees(
                 collect_local_callees(field, def_ids, out);
             }
         }
-        CoreExpr::Return { value, .. } => collect_local_callees(value, def_ids, out),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => collect_local_callees(value, def_ids, out),
         CoreExpr::Perform { args, .. } => {
             for arg in args {
                 collect_local_callees(arg, def_ids, out);
@@ -763,7 +766,10 @@ fn collect_param_constraints(
                 collect_param_constraints(target, field, registry, group_set, constraint);
             }
         }
-        CoreExpr::Return { value, .. } => {
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => {
             collect_param_constraints(target, value, registry, group_set, constraint);
         }
         CoreExpr::Lam { params, body, .. } => {
@@ -951,7 +957,10 @@ fn collect_unresolved_callees(expr: &CoreExpr, unresolved: &mut HashMap<Identifi
                 collect_unresolved_callees(field, unresolved);
             }
         }
-        CoreExpr::Return { value, .. } => collect_unresolved_callees(value, unresolved),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => collect_unresolved_callees(value, unresolved),
         CoreExpr::Perform { args, .. } => {
             for arg in args {
                 collect_unresolved_callees(arg, unresolved);

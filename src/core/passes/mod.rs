@@ -400,6 +400,9 @@ fn normalize_lam_param_type_lengths_expr(expr: &mut CoreExpr) {
             }
         }
         CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. }
         | CoreExpr::MemberAccess { object: value, .. }
         | CoreExpr::TupleField { object: value, .. } => {
             normalize_lam_param_type_lengths_expr(value);
@@ -537,7 +540,10 @@ fn collect_max_binder_id(expr: &CoreExpr, max: &mut u32) {
                 collect_max_binder_id(a, max);
             }
         }
-        Return { value, .. } => collect_max_binder_id(value, max),
+        Return { value, .. }
+        | TyLam { expr: value, .. }
+        | TyApp { expr: value, .. }
+        | Typed { expr: value, .. } => collect_max_binder_id(value, max),
         Perform { args, .. } => {
             for a in args {
                 collect_max_binder_id(a, max);

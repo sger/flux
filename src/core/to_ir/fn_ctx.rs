@@ -364,6 +364,9 @@ impl<'a> FnCtx<'a> {
                 dest
             }
 
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => self.lower_expr(expr),
             CoreExpr::Return { value, span } => {
                 let ret = self.lower_expr(value);
                 if self.current_block_is_open() {

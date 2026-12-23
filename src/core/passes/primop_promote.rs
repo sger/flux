@@ -441,6 +441,11 @@ fn promote_expr(
                 .collect(),
             span,
         },
+        CoreExpr::TyLam { expr, .. }
+        | CoreExpr::TyApp { expr, .. }
+        | CoreExpr::Typed { expr, .. } => {
+            promote_expr(*expr, table, interner, def_arities, binder_qualified_names)
+        }
         CoreExpr::Return { value, span } => CoreExpr::Return {
             value: Box::new(promote_expr(
                 *value,

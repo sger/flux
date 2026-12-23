@@ -1739,7 +1739,10 @@ mod tests {
                     collect_var_refs(field, out);
                 }
             }
-            CoreExpr::Return { value, .. } => collect_var_refs(value, out),
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => collect_var_refs(value, out),
             CoreExpr::PrimOp { args, .. } | CoreExpr::Perform { args, .. } => {
                 for arg in args {
                     collect_var_refs(arg, out);

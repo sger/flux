@@ -120,6 +120,9 @@ pub fn type_call_results(expr: &mut CoreExpr, reps: &HashMap<CoreBinderId, (usiz
             }
         }
         CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. }
         | CoreExpr::MemberAccess { object: value, .. }
         | CoreExpr::TupleField { object: value, .. } => type_call_results(value, reps),
         CoreExpr::Perform { args, .. } => {
@@ -458,6 +461,9 @@ fn anf_expr(expr: CoreExpr, next_id: &mut u32) -> CoreExpr {
             wrap_lets(bindings, primop, span)
         }
 
+        CoreExpr::TyLam { expr, .. }
+        | CoreExpr::TyApp { expr, .. }
+        | CoreExpr::Typed { expr, .. } => anf_expr(*expr, next_id),
         // Return — normalize value to atom.
         CoreExpr::Return { value, span } => {
             let mut bindings = Vec::new();

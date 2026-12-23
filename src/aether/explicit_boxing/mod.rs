@@ -550,6 +550,9 @@ impl Boxer<'_> {
                 let read = CoreExpr::TupleField { object, index, span };
                 wrap(lets, self.convert(read, Rep::Uniform, want, false))
             }
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => self.expr(*expr, want),
             // A `return` gives the function's result rep, whatever its
             // context wants, and control does not come back.
             CoreExpr::Return { value, span } => {
@@ -971,7 +974,10 @@ impl Boxer<'_> {
             CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
                 self.reads_raw(object, id, kind, locals)
             }
-            CoreExpr::Return { value, .. } => self.reads_raw(value, id, kind, locals),
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => self.reads_raw(value, id, kind, locals),
             CoreExpr::Let { var, rhs, body, .. } => {
                 let in_rhs = self.reads_raw(rhs, id, kind, locals);
                 if let Some(local) = var.rep.raw_kind() {
