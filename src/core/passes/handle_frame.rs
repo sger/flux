@@ -20,7 +20,7 @@
 /// the function.
 use crate::core::CoreExpr;
 
-use super::helpers::map_children;
+use super::helpers::{in_frame, map_children, returns_from_frame};
 use super::tail_resumptive::is_core_handler_tail_resumptive;
 
 pub fn handle_body_frames(expr: CoreExpr) -> CoreExpr {
@@ -34,7 +34,7 @@ pub fn handle_body_frames(expr: CoreExpr) -> CoreExpr {
                         CoreExpr::App { .. } | CoreExpr::Perform { .. } | CoreExpr::Handle { .. }
                     )
                 })
-                && !in_frame(&body, &|e| matches!(e, CoreExpr::Return { .. })) =>
+                && !returns_from_frame(&body) =>
         {
             // No source position: the debugger hides what the compiler made.
             let action = CoreExpr::Lam {
@@ -57,50 +57,6 @@ fn is_one_call(expr: &CoreExpr) -> bool {
     matches!(expr, CoreExpr::App { func, args, .. }
         if matches!(func.as_ref(), CoreExpr::Var { .. })
             && args.iter().all(|arg| matches!(arg, CoreExpr::Var { .. } | CoreExpr::Lit(..))))
-}
-
-/// Whether `found` holds for `expr` or a part of it that runs in the same
-/// frame: not inside a lambda, and not in a handler's clauses, which run as
-/// closures of their own.
-fn in_frame(expr: &CoreExpr, found: &dyn Fn(&CoreExpr) -> bool) -> bool {
-    if found(expr) {
-        return true;
-    }
-    match expr {
-        CoreExpr::Lam { .. } => false,
-        CoreExpr::App { func, args, .. } => in_frame(func, found) || any_in_frame(args, found),
-        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
-            in_frame(rhs, found) || in_frame(body, found)
-        }
-        CoreExpr::LetRecGroup { bindings, body, .. } => {
-            any_in_frame(bindings.iter().map(|(_, rhs)| rhs.as_ref()), found)
-                || in_frame(body, found)
-        }
-        CoreExpr::Case { scrutinee, alts, .. } => {
-            in_frame(scrutinee, found)
-                || alts.iter().any(|alt| {
-                    in_frame(&alt.rhs, found)
-                        || alt.guard.as_ref().is_some_and(|g| in_frame(g, found))
-                })
-        }
-        CoreExpr::Con { fields: args, .. }
-        | CoreExpr::PrimOp { args, .. }
-        | CoreExpr::Perform { args, .. } => any_in_frame(args, found),
-        CoreExpr::Return { value: inner, .. }
-        | CoreExpr::MemberAccess { object: inner, .. }
-        | CoreExpr::TupleField { object: inner, .. } => in_frame(inner, found),
-        CoreExpr::Handle { body, parameter, .. } => {
-            in_frame(body, found) || parameter.as_ref().is_some_and(|p| in_frame(p, found))
-        }
-        _ => false,
-    }
-}
-
-fn any_in_frame<'a>(
-    exprs: impl IntoIterator<Item = &'a CoreExpr>,
-    found: &dyn Fn(&CoreExpr) -> bool,
-) -> bool {
-    exprs.into_iter().any(|e| in_frame(e, found))
 }
 
 #[cfg(test)]
