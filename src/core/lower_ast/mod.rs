@@ -209,13 +209,15 @@ enum Seen {
 }
 
 /// Collects, for each user-written function, the instantiated type its call
-/// sites give it — ignoring self-calls, which are at the definition's own type
-/// by construction and so are never a second instantiation.
+/// sites give it. A self-call is kept apart: it is at the definition's own type
+/// unless the function is polymorphically recursive.
 struct CallSiteInstantiations<'a> {
     hm_expr_types: &'a HashMap<ExprId, InferType>,
     user_fns: &'a std::collections::HashSet<Identifier>,
     enclosing: Option<Identifier>,
     seen: HashMap<Identifier, Seen>,
+    /// The types a function calls itself at.
+    self_calls: HashMap<Identifier, Vec<InferType>>,
     /// Parameter names of each function, in declaration order.
     params: HashMap<Identifier, Vec<Identifier>>,
     /// Functions that declare a constrained type parameter, and so receive
@@ -252,9 +254,10 @@ impl<'ast> crate::ast::visit::Visitor<'ast> for CallSiteInstantiations<'_> {
             && let Expression::Identifier { name, .. } = function.as_ref()
             && self.user_fns.contains(name)
         {
-            if Some(*name) != self.enclosing
-                && let Some(callee_ty) = self.hm_expr_types.get(&function.expr_id())
-            {
+            let callee_ty = self.hm_expr_types.get(&function.expr_id());
+            if Some(*name) == self.enclosing {
+                self.self_calls.entry(*name).or_default().extend(callee_ty.cloned());
+            } else if let Some(callee_ty) = callee_ty {
                 match self.seen.get(name) {
                     None => {
                         self.seen.insert(*name, Seen::One(callee_ty.clone()));
@@ -482,16 +485,18 @@ impl<'a> AstLowerer<'a> {
     /// at two types is left generalized, because specialising it means cloning
     /// the definition and rewriting call sites, and nothing yet needs that.
     ///
-    /// **Self-calls do not count.** A recursive occurrence is at the definition's
-    /// own type by construction, so it is never a second instantiation — and
-    /// counting it would exclude every recursive function, which is most of
-    /// what this exists to fix.
+    /// **A self-call at the definition's own type does not count.** It is no
+    /// second instantiation, and counting it would exclude every recursive
+    /// function, which is most of what this exists to fix. A function whose
+    /// signature is written out may call itself at another type, and is left
+    /// generalized.
     pub(super) fn collect_specializations(&mut self, program: &Program) {
         let mut visitor = CallSiteInstantiations {
             hm_expr_types: self.hm_expr_types,
             user_fns: &self.user_function_names,
             enclosing: None,
             seen: HashMap::new(),
+            self_calls: HashMap::new(),
             params: HashMap::new(),
             constrained: std::collections::HashSet::new(),
             param_types: HashMap::new(),
@@ -500,6 +505,7 @@ impl<'a> AstLowerer<'a> {
 
         let visitor_constrained = std::mem::take(&mut visitor.constrained);
         let visitor_params = std::mem::take(&mut visitor.params);
+        let self_calls = std::mem::take(&mut visitor.self_calls);
         let visitor_param_types = std::mem::take(&mut visitor.param_types);
         for (name, entry) in visitor.seen {
             let Seen::One(call_ty) = entry else { continue };
@@ -539,8 +545,16 @@ impl<'a> AstLowerer<'a> {
                     &visitor_param_types,
                 ),
             };
+            // @KI-316: the body was lowered at `call_ty` though its self-call
+            // passes something else.
+            let recurses_at_its_own_type = |subst: &TypeSubst| {
+                self_calls.get(&name).into_iter().flatten().all(|ty| {
+                    crate::types::unify::unify(&ty.apply_type_subst(subst), &call_ty).is_ok()
+                })
+            };
             if let Some(subst) = subst
                 && !subst.is_empty()
+                && recurses_at_its_own_type(&subst)
             {
                 if std::env::var("FLUX_DBG_SPEC").is_ok() {
                     let shown = self
