@@ -530,7 +530,6 @@ fn staticlib_candidates(exe: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
 
 fn discover_rust_staticlib() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let (profile_dir, candidates) = staticlib_candidates(&exe)?;
 
     // The archive must export the sentinels proving it was built with
     // --features llvm (a feature-less build lacks flux_async_* symbols) and
@@ -555,6 +554,13 @@ fn discover_rust_staticlib() -> Option<PathBuf> {
             ],
         )
     };
+    choose_staticlib(&exe, has_sentinel)
+}
+
+/// The archive `exe` links: the newest of its candidates that `has_sentinel`
+/// accepts, remembered in a sidecar file because that check is slow.
+fn choose_staticlib(exe: &Path, has_sentinel: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let (profile_dir, candidates) = staticlib_candidates(exe)?;
 
     // Fast path: sidecar written by a previous successful check, naming the
     // archive with its size and modification time. An archive that still
