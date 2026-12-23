@@ -68,6 +68,52 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-322 — `.0` on a value that isn't a tuple compiles
+
+**Severity:** High (natively a wrong value or a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/aoc/2025/aoc_day12_haskell_style.flx`
+
+```flux
+fn main() with IO {
+    let xs = [|1, 2|]
+    print(xs.0)          // VM: E1004. Native: prints false
+    print(xs.0 + 0.5)    // Native: SIGSEGV
+}
+```
+
+When the object's type is known and isn't a tuple, inference gives the
+projection an unknown type and reports nothing.
+
+It can't simply be an error yet. In `aoc_day12_haskell_style.flx` the value is
+a tuple, and the program is right, but [KI-321](#ki-321) gives it the type of
+an array. Fix that one first. Until then Core's typed lint doesn't check such
+a projection.
+
+**Workaround:** none needed in a correct program.
+
+### KI-321 — Indexing a value whose type isn't known yet says nothing of the result
+
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_index_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
+
+```flux
+fn at(xs, i: Int) { xs[i] }
+
+fn half_more(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, _ -> 0.0 } }
+
+fn main() with IO {
+    print(half_more(at([|1, 2|], 0)))   // VM: E1004. Native: SIGSEGV
+}
+```
+
+`xs` could be an array, a list, a map or a tuple. Inference gives `xs[i]` the
+type `Option<a>` for a new `a`, and never comes back to it when a caller
+settles what `xs` is. So `at` returns an option of anything.
+
+**Likely fix:** a constraint that is solved once the collection's type is
+known, as `pair.0` has since proposal 0185. Core's typed lint doesn't check
+such an index until then.
+
+**Workaround:** annotate the collection (`xs: Array<Int>`).
+
 ### KI-318 — On the VM, a program with more than 65,535 constants can crash the compiler
 
 **Severity:** Low (loud, and it takes a very large program) · **Area:** `src/compiler/`, `src/compiler/module_linker.rs`, `src/bytecode/op_code.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, whose dictionary code used a short instruction in `map_filter_fold_across_u16_boundary`
@@ -4784,6 +4830,24 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-323 — A projection past the end of a tuple of a known type compiles — FIXED 2026-12-23
+
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** reading the code while tracing [KI-322](#ki-322)
+
+```flux
+fn main() with IO {
+    let xs = (1, 2)
+    print(xs.5)          // VM: E1009. Native: SIGSEGV
+}
+```
+
+E492 was reported only when the tuple's type became known after the
+projection, as for a parameter. When it was known already, the element got an
+unknown type and nothing was said.
+
+**Fixed 2026-12-23.** Both cases report E492, with the same message.
+`infer_projection_past_a_known_tuple_is_reported_ki323` covers it.
 
 ### KI-320 — An array literal forgets what its later elements say of its type — FIXED 2026-12-23
 
