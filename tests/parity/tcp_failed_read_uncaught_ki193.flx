@@ -1,0 +1,16 @@
+// parity: vm, llvm
+// expect: runtime_error
+// bug: natively a TCP read that failed outside any `try` resumed its task with Option's `None`, so the program went on and printed "after"
+
+import Flow.Async exposing (..)
+import Flow.Tcp exposing (..)
+
+// A connection nobody opened, so the read fails at once.
+fn body() -> String with Async {
+    let _lost = read(Connection(999999), 16)
+    "after"
+}
+
+fn main() with IO {
+    print(run_async(body))
+}
