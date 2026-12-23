@@ -1,0 +1,21 @@
+// parity: vm, llvm, vm_opt, llvm_opt, vm_cached, llvm_cached
+// bug: KI-189. On the VM, a record update outside the module that declares the
+//      record gave back the record unchanged.
+
+import RecordUpdate.Recs as Recs
+import RecordUpdate.Recs exposing (Rec, Box, make)
+
+fn bump(r: Rec) -> Rec { { ...r, a: r.a + 1 } }
+
+fn main() with IO {
+    let r = Rec { c: "s", a: 1, b: Some(2) }
+    print({ ...r, a: 9 })
+    print({ ...r, b: None })
+    print({ ...r, c: "t", a: 7 })
+    print(bump(bump(r)).a)
+    print({ ...Recs.make(1), c: "alias" })
+    print(Recs.here(r))
+    let box = Box { item: 1, size: 1 }
+    print({ ...box, size: 5 })
+    print(r)
+}
