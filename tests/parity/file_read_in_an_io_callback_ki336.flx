@@ -2,6 +2,9 @@
 // bug: KI-336. Natively, a function `with IO` didn't expect the callback it
 //      calls to suspend, though IO includes FileSystem: when the callback read
 //      a file on a fiber, `twice` gave 7 and not 707.
+// parity-expected-stdout-begin
+// 707
+// parity-expected-stdout-end
 
 import Flow.Async exposing (run_async_with, with_fs_pool_size)
 import Flow.Fs as Fs

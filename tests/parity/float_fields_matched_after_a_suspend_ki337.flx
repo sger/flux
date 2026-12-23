@@ -2,6 +2,11 @@
 // bug: KI-337. Natively, the code after a call that may suspend forgot that a
 //      constructor's Float fields are raw when it matched one. `--verify-each`
 //      refused such a program with E997.
+// parity-expected-stdout-begin
+// "start"
+// 2.5
+// (2.5, 8.5)
+// parity-expected-stdout-end
 
 import Flow.Async as Async
 
