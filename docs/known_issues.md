@@ -68,6 +68,64 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-311 — Natively, `-O` drops an inlined library function from a stack trace, so an error is placed at its caller
+
+**Severity:** Low (the message is right; the place shown differs) · **Area:** native stack traces, `-O` · **Verified:** 2026-12-23 (`fix/ki193`, macOS) · **From:** writing [KI-193](#ki-193)'s fixtures
+
+```flux
+import Flow.Async exposing (..)
+
+fn body() -> Int with Async {
+    let _w = sleep(1)
+    panic("boom")
+}
+
+fn main() with IO {
+    print(run_async_with(with_worker_count(1), body))
+}
+```
+
+Natively the error is at `lib/Flow/Async.flx:221:9`, inside `run_async_with`.
+With `-O` it is at the call in `main`, and the trace has no `run_async_with`
+line. So `parity-check --ways llvm,llvm_opt` reports a mismatch for a fixture
+that fails this way. The VM shows the same trace with and without `-O`. A
+fixture can call `run_async`, which gives the same output on both.
+
+### KI-310 — On the VM, an async failure that nothing catches prints the compiler's own form of the error
+
+**Severity:** Low (the message is there, inside Rust debug output) · **Area:** VM, async errors (`src/vm/core_dispatch.rs`, `"AsyncError: {:?}"`) · **Verified:** 2026-12-23 (`fix/ki193`) · **From:** fixing [KI-193](#ki-193)
+
+The program in [KI-311](#ki-311) stops natively with `error[E1009]: boom`. The
+VM prints:
+
+```
+error[E1009]: AsyncError: Adt(AdtValue { constructor: "Panicked", fields: One(String("boom")) })
+```
+
+`src/vm/debug/mod.rs` looks for the `AsyncError: ` prefix, so a fix has to
+change both.
+
+### KI-309 — A native build can link an old Rust runtime, because the remembered archive is never replaced
+
+**Severity:** High (local native tests can pass or fail against old code, with no sign of it) · **Area:** `discover_rust_staticlib` and `flux-staticlib.path` (`src/llvm/pipeline.rs`) · **Verified:** 2026-12-23 (`fix/ki193`, Cargo 1.100.1, macOS) · **From:** fixing [KI-193](#ki-193), whose fix had no effect in `target/debug`
+
+`flux` writes the path of the Rust archive it links to
+`target/<profile>/flux-staticlib.path`, and uses that archive as long as its
+size and time haven't changed. The code expects a rebuild to remove the old
+archive. Under Cargo 1.100's layout each build keeps its own
+`build/flux/<hash>/out/libflux-<hash>.a`, so once the file names one of those,
+later changes to the Rust runtime are never linked.
+
+On 2026-12-23 `target/debug` still linked an archive from 2026-12-20, with
+seven newer ones beside it. `cargo test-all` builds there, so its native tests
+ran against that runtime. `target/parity_native` and `target/release`, which
+parity, verify and the benchmarks use, linked the newest.
+
+**Workaround:** `rm target/debug/flux-staticlib.path`, and the next native
+build picks the newest archive.
+
+**Likely fix:** use the remembered archive only when no candidate is newer.
+
 ### KI-306 — The inliner copies a `let` that builds a string into each of its uses
 
 **Severity:** Medium (the program does the work again at each use; its result is right) · **Area:** Core, `inline_lets` (`src/core/passes/inliner.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` and `feat/typed-core-p1`, `--dump-core`) · **From:** the metrics step of `cargo xtask verify typed-core-p1`
@@ -1945,68 +2003,6 @@ which is why `)` on a line of its own works.
 
 The formatter also puts lines that start with `|>`, `+` or `&&` at the
 block's indentation. That is a style choice, not this bug.
-
-### KI-193 — Natively, a TCP operation that fails resumes its fiber with `None` instead of failing it
-
-**Severity:** High (a `String` is `None`, and the program prints it with no error) · **Area:** native runtime, async I/O (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-11 (5cd4870b), on Windows, with the program below · **From:** Windows CI, where `native_http_server_tests::native_http_shutdown_now_closes_active_connection` failed on both tries
-
-```flux
-import Flow.Async exposing (..)
-import Flow.Tcp as Tcp
-
-fn body() -> String with Async, AsyncFail {
-    let listener = Tcp.listen("127.0.0.1", 24681)
-
-    fn server() -> String with Async {
-        let conn = Tcp.accept(listener)
-        let _wait = sleep(200)
-        Tcp.close(conn)
-        "server"
-    }
-
-    fn client() -> String with Async {
-        let conn = Tcp.connect("127.0.0.1", 24681)
-        Tcp.close(conn)
-        fn read_once() with Async {
-            Tcp.read(conn, 16)
-        }
-        result_or(timeout_result(500, read_once), "closed")
-    }
-
-    let pair = both(server, client)
-    pair.1
-}
-
-fn main() with IO {
-    print(run_async_with(with_worker_count(1), body))
-}
-```
-
-The VM prints `"closed"`: the read on a closed connection fails, so
-`timeout_result` gives `Err`. Natively it prints `None` and exits 0. With
-`"Ok(" + bytes` in place of `result_or`, the native run stops with
-`error[E1009]: 0` at `run_async_with`, a message that doesn't say what failed.
-
-The backend reports a failed operation as `CompletionPayload::Error`. The VM
-fails the waiting fiber with an `AsyncError` (`src/vm/core_dispatch.rs`, where
-it turns a completion into a `FiberOutcome`). Natively,
-`completion_payload_value` maps `Error` to `FLUX_NONE` along with `Unit`, and
-the fiber resumes with that value. So `Tcp.read`, typed `-> String`, hands
-`None` to code that treats it as a string. The same mapping covers every
-error the backend sends this way: connect, read, write, listen, accept and
-DNS lookups.
-
-The CI failure is this bug, reached through timing. `shutdown_now` closes the
-server's end of the open connection. When the handler has already read the
-request, the close ends the connection normally, the client's read gets `""`
-and the test sees `"closed"`, which is what happens locally (50 passing runs,
-30 of them with every core busy). On the slower Windows runner the test's
-fixed sleeps (client connects at 50 ms, shutdown at 100 ms) can let the close
-come while the request is still unread. Windows then resets the connection,
-the client's read fails, and the program printed `None` on both tries. That
-reading of the timing is not confirmed. The VM twin of this test orders its
-steps with channels (4f110103); the native one still uses sleeps, and moving
-it to channels alone would hide this bug.
 
 ### KI-202 — Natively, a call through `import Flow.String` as `String.join(…)` hands over arguments the function only borrows
 
@@ -4910,6 +4906,84 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-193 — Natively, a TCP operation that fails resumes its fiber with `None` instead of failing it — FIXED 2026-12-23
+
+**Severity:** High (a `String` is `None`, and the program prints it with no error) · **Area:** native runtime, async I/O (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-11 (5cd4870b), on Windows, with the program below; **verified fixed** 2026-12-23 (`fix/ki193`), on macOS · **From:** Windows CI, where `native_http_server_tests::native_http_shutdown_now_closes_active_connection` failed on both tries
+
+```flux
+import Flow.Async exposing (..)
+import Flow.Tcp as Tcp
+
+fn body() -> String with Async, AsyncFail {
+    let listener = Tcp.listen("127.0.0.1", 24681)
+
+    fn server() -> String with Async {
+        let conn = Tcp.accept(listener)
+        let _wait = sleep(200)
+        Tcp.close(conn)
+        "server"
+    }
+
+    fn client() -> String with Async {
+        let conn = Tcp.connect("127.0.0.1", 24681)
+        Tcp.close(conn)
+        fn read_once() with Async {
+            Tcp.read(conn, 16)
+        }
+        result_or(timeout_result(500, read_once), "closed")
+    }
+
+    let pair = both(server, client)
+    pair.1
+}
+
+fn main() with IO {
+    print(run_async_with(with_worker_count(1), body))
+}
+```
+
+The VM prints `"closed"`: the read on a closed connection fails, so
+`timeout_result` gives `Err`. Natively it prints `None` and exits 0. With
+`"Ok(" + bytes` in place of `result_or`, the native run stops with
+`error[E1009]: 0` at `run_async_with`, a message that doesn't say what failed.
+
+The backend reports a failed operation as `CompletionPayload::Error`. The VM
+fails the waiting fiber with an `AsyncError` (`src/vm/core_dispatch.rs`, where
+it turns a completion into a `FiberOutcome`). Natively,
+`completion_payload_value` maps `Error` to `FLUX_NONE` along with `Unit`, and
+the fiber resumes with that value. So `Tcp.read`, typed `-> String`, hands
+`None` to code that treats it as a string. The same mapping covers every
+error the backend sends this way: connect, read, write, listen, accept and
+DNS lookups.
+
+The CI failure is this bug, reached through timing. `shutdown_now` closes the
+server's end of the open connection. When the handler has already read the
+request, the close ends the connection normally, the client's read gets `""`
+and the test sees `"closed"`, which is what happens locally (50 passing runs,
+30 of them with every core busy). On the slower Windows runner the test's
+fixed sleeps (client connects at 50 ms, shutdown at 100 ms) can let the close
+come while the request is still unread. Windows then resets the connection,
+the client's read fails, and the program printed `None` on both tries. That
+reading of the timing is not confirmed. The VM twin of this test orders its
+steps with channels (4f110103); the native one still uses sleeps, and moving
+it to channels alone would hide this bug.
+
+It failed CI again on 2026-12-23 (PR #96): `None` on the first try, and a
+pass on the second.
+
+**Fixed.** A failed operation now fails its fiber, as on the VM
+(`route_backend_completion` and `failed_operation`,
+`src/runtime/async/native_abi.rs`). `try` and `timeout_result` give
+`Err(Panicked(message))`, and with no `try` the run stops with the backend's
+message, such as `read on unknown handle`. A DNS lookup that finds no address
+fails the same way; no test covers that case.
+
+The tests are `tcp_failed_operation_is_an_error_ki193.flx` and
+`tcp_failed_read_uncaught_ki193.flx` in `tests/parity/`. They read and write
+a connection that was never opened, which takes the same path as a reset
+connection and needs no port. The CI test should now print `"closed"` when
+Windows resets the connection; that run hasn't been reproduced.
 
 ### KI-308 — A declared return type isn't checked while the body's type has an unsolved variable: `fn f() -> Int { None }` compiles — FIXED 2026-12-22
 
