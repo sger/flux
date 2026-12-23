@@ -515,13 +515,16 @@ fn bind_var_with_ctx(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use crate::{
         diagnostics::position::{Position, Span},
         types::{
             infer_effect_row::InferEffectRow,
             infer_type::InferType,
             type_constructor::TypeConstructor,
-            unify::{unify, unify_with_span},
+            type_subst::TypeSubst,
+            unify::{unify, unify_core, unify_with_span},
             unify_error::{UnifyErrorDetail, UnifyErrorKind},
         },
     };
@@ -555,6 +558,32 @@ mod tests {
 
         let subst = unify(&left, &right).expect("function unification should succeed");
         assert_eq!(subst.get(0), Some(&int()));
+    }
+
+    /// `(a) -> b` with `(c) -> d`, where the caller already knows `a = Int`
+    /// and `b = c`. The parameters give `c = Int`, so the results must give
+    /// `d = Int`: looking `b` up in what the caller knows leads back to `c`.
+    #[test]
+    fn a_variable_bound_by_a_parameter_is_bound_in_the_result_ki333() {
+        let (a, b, c, d) = (0, 1, 2, 3);
+        let function = |param, result| {
+            InferType::Fun(vec![param], Box::new(result), InferEffectRow::closed_empty())
+        };
+        let mut known = TypeSubst::empty();
+        known.insert(a, int());
+        known.insert(b, infer_var(c));
+
+        let new = unify_core(
+            &function(infer_var(a), infer_var(b)),
+            &function(infer_var(c), infer_var(d)),
+            &known,
+            Span::default(),
+            &mut 10,
+            &HashSet::new(),
+        )
+        .expect("the functions unify");
+
+        assert_eq!(infer_var(d).apply_type_subst(&known.compose(&new)), int());
     }
 
     #[test]
@@ -620,7 +649,6 @@ mod tests {
 
     use super::unify_effect_rows;
     use crate::syntax::symbol::Symbol;
-    use crate::types::type_subst::TypeSubst;
 
     fn sym(i: u32) -> Symbol {
         Symbol::new(i)

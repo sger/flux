@@ -1,0 +1,23 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-333. `f(apply(f, n))` gives what `f` gives, an Int. Unification lost
+//      that, so `a` was typed as any type at all: using it as a String too
+//      compiled, failed on the VM and crashed natively.
+
+fn apply(f, n) {
+    f(n)
+}
+
+fn step(f, n: Int) {
+    let a = f(apply(f, n))
+    let s = string_concat(a, "x") //~ E300
+    a + 1
+}
+
+fn add_two(x: Int) -> Int {
+    x + 2
+}
+
+fn main() with IO {
+    print(step(add_two, 1))
+}
