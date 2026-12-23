@@ -3495,6 +3495,29 @@ letrec uses : () -> (Int, String, Bool, Float) =
     );
 }
 
+/// `==` on `n` keeps `pick` from being generalised, so its one use says what
+/// `x` is. Its parameters were still typed with the variable.
+#[test]
+fn a_function_left_at_one_type_has_its_uses_types_ki314() {
+    let core = lowered_definitions(
+        r#"
+fn pick(n, f, x) { if n == 0 { x } else { f(x) } }
+fn uses() { pick(1, \y -> y + 1, 2) }
+"#,
+        &["pick"],
+    );
+    assert_eq!(
+        core,
+        "letrec pick : forall a. (Int, (Int) -> <a> Int, Int) -> Int =
+Λa. λn: Int, f: (Int) -> <a> Int, x: Int.
+    case ICmpEq((n : Int), 0) of
+      true →
+        (x : Int)
+      _ →
+        (f : (Int) -> <a> Int)((x : Int))"
+    );
+}
+
 /// Proposal 0213, Phase 2: a dictionary's type names its class and the types
 /// it is for, as a parameter, an argument and a definition. An instance with
 /// a context is a polymorphic function from its context's dictionaries.
