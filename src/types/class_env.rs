@@ -976,7 +976,7 @@ impl ClassEnv {
 
     /// Collect the type *variables* of `ty` — lowercase-initial names — in
     /// order of appearance, without duplicates.
-    fn collect_type_vars(ty: &TypeExpr, interner: &Interner, out: &mut Vec<Identifier>) {
+    pub(crate) fn collect_type_vars(ty: &TypeExpr, interner: &Interner, out: &mut Vec<Identifier>) {
         match ty {
             TypeExpr::Named { name, args, .. } => {
                 if args.is_empty()

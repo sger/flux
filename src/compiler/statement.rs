@@ -329,7 +329,8 @@ impl Compiler {
             | CoreType::Con(_)
             | CoreType::App(..)
             | CoreType::Dict(..)
-            | CoreType::Assoc(..) => None,
+            | CoreType::Assoc(..)
+            | CoreType::Row(_) => None,
         }
     }
 

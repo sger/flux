@@ -366,7 +366,8 @@ impl<'a> Builder<'a> {
             | CoreType::Con(_)
             | CoreType::App(..)
             | CoreType::Dict(..)
-            | CoreType::Assoc(..) => DebugType::Dynamic,
+            | CoreType::Assoc(..)
+            | CoreType::Row(_) => DebugType::Dynamic,
         };
         self.intern(debug_ty)
     }
