@@ -628,8 +628,9 @@ decided:
   KI-331), which `cargo xtask tidy` checks. No rule is off for any program.
 - **What is unknown is counted.** `flux --metrics` reports `core_unsolved_types`,
   the comparisons that held only because a type is unknown.
-- **Generated code changed only through the bugs fixed**, mostly KI-314, since
-  the passes see erased Core.
+- **Generated code changed only through the bugs fixed**, since the passes see
+  erased Core: mostly KI-314, and KI-324, which gives native functions `with IO`
+  the continuations they need (KI-336).
 
 Wrong types found while building the lint or by running it, in programs both
 backends compiled. Each was fixed here unless it says open:
