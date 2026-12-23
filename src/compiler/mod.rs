@@ -2377,6 +2377,8 @@ impl Compiler {
         let routed_program = routing.program;
         let program = if routing.changed { &routed_program } else { program };
 
+        self.collect_effect_aliases_for_contracts(program);
+        self.collect_transparent_type_aliases(program);
         self.collect_module_function_visibility(program);
         if matches!(mode, LoweringPreparationMode::WithPreloaded) {
             self.collect_module_adt_constructors(program);
@@ -2386,7 +2388,9 @@ impl Compiler {
         self.collect_effect_declarations(program);
         self.auto_expose_flow_modules();
 
-        if !self.class_env.classes.is_empty() {
+        let class_augmented = if self.class_env.classes.is_empty() {
+            Cow::Borrowed(program)
+        } else {
             let additional_reserved_names = self
                 .preloaded_imported_globals
                 .iter()
@@ -2419,25 +2423,18 @@ impl Compiler {
                 dispatch_options,
             );
             if extra.is_empty() {
-                let final_inference = self.infer_final_program(program);
-                FinalInferenceResult {
-                    effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
-                    hm_final: final_inference.hm_final,
-                }
+                Cow::Borrowed(program)
             } else {
-                let class_augmented = self.inject_generated_dispatch_functions(program, extra);
-                let final_inference = self.infer_final_program(&class_augmented);
-                FinalInferenceResult {
-                    effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
-                    hm_final: final_inference.hm_final,
-                }
+                Cow::Owned(self.inject_generated_dispatch_functions(program, extra))
             }
-        } else {
-            let final_inference = self.infer_final_program(program);
-            FinalInferenceResult {
-                effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
-                hm_final: final_inference.hm_final,
-            }
+        };
+
+        // @KI-324: this inference saw aliases that the first one had expanded.
+        let expanded = self.expand_aliases(&class_augmented);
+        let final_inference = self.infer_final_program(&expanded);
+        FinalInferenceResult {
+            effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
+            hm_final: final_inference.hm_final,
         }
     }
 
