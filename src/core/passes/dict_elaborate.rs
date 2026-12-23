@@ -368,10 +368,10 @@ impl DictionaryBuilder<'_> {
                             interner.resolve(method),
                             interner,
                         ))?;
-                    if context_binders.is_empty() {
-                        return Some(CoreExpr::external_var(mangled_sym, Span::default()));
-                    }
                     let field_ty = field_types.as_ref().and_then(|types| types.get(index));
+                    if context_binders.is_empty() {
+                        return Some(self.method_at(mangled_sym, field_ty));
+                    }
                     Some(self.method_closure(
                         mangled_sym,
                         method_sig.arity,
@@ -441,6 +441,21 @@ impl DictionaryBuilder<'_> {
     fn typed(&mut self, expr: CoreExpr, ty: CoreType) -> CoreExpr {
         let span = expr.span();
         CoreExpr::Typed { expr: Box::new(expr), ty: self.types.intern(ty), span }
+    }
+
+    /// The method `mangled` implements, used at its slot's type, `field_ty`. An
+    /// instance on a generic type (`S<List<a>>`) has generic methods.
+    fn method_at(&mut self, mangled: Identifier, field_ty: Option<&CoreType>) -> CoreExpr {
+        let span = Span::default();
+        let method = CoreExpr::external_var(mangled, span);
+        match field_ty {
+            Some(CoreType::Forall(vars, body)) => {
+                let expr = Box::new(self.typed(method, body.as_ref().clone()));
+                CoreExpr::TyLam { vars: vars.clone(), expr, span }
+            }
+            Some(ty) => self.typed(method, ty.clone()),
+            None => method,
+        }
     }
 
     /// The function in a contextual dictionary's slot for the method `mangled`
@@ -782,8 +797,11 @@ mod tests {
         let names: Vec<&str> = slots(&defs[0])
             .iter()
             .map(|slot| match slot {
-                CoreExpr::Var { var, .. } => interner.resolve(var.name),
-                other => panic!("expected Var, got {other:?}"),
+                CoreExpr::Typed { expr, .. } => match expr.as_ref() {
+                    CoreExpr::Var { var, .. } => interner.resolve(var.name),
+                    other => panic!("expected Var, got {other:?}"),
+                },
+                other => panic!("expected the method at its slot's type, got {other:?}"),
             })
             .collect();
         assert_eq!(names, vec!["__tc_Eq_Int_eq", "__tc_Eq_Int_neq"]);
