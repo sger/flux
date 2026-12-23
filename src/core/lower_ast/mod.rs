@@ -790,10 +790,7 @@ impl<'a> AstLowerer<'a> {
     /// The scheme inference recorded for the binding `id`. A generated one has
     /// no id of its own.
     fn recorded_scheme(&self, id: ExprId) -> Option<&'a crate::types::scheme::Scheme> {
-        if id == ExprId::UNSET {
-            return None;
-        }
-        self.records?.binding_schemes.get(&id)
+        self.records?.binding_schemes.get(&id).filter(|_| id.is_set())
     }
 
     fn bind_fn_params(
