@@ -484,6 +484,7 @@ impl<'a> InferCtx<'a> {
             && actual.is_concrete()
             && expected_param_ty.heads_conflict(&actual);
         if !((expected.is_concrete() && actual.is_concrete()) || heads_conflict) {
+            self.records.accepted_mismatches.insert(arg_span);
             return;
         }
 

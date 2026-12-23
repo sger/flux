@@ -168,6 +168,9 @@ pub fn lower_program_ast_with_evidence(
     core.ctors = lowerer.ctors;
     core.dicts = lowerer.dicts;
     core.operations = lowerer.operations;
+    if let Some(records) = records {
+        core.accepted_mismatches = records.accepted_mismatches.clone();
+    }
     (core, lowerer.errors)
 }
 

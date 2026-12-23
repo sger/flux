@@ -1262,7 +1262,13 @@ fn resolve_type_records(
         })
         .collect();
     let uses = records.uses.into_iter().map(|(id, use_)| (id, use_.resolve(subst))).collect();
-    TypeRecords { binding_schemes, handle_arms, uses, imported_data: Vec::new() }
+    TypeRecords {
+        binding_schemes,
+        handle_arms,
+        uses,
+        imported_data: Vec::new(),
+        accepted_mismatches: records.accepted_mismatches,
+    }
 }
 
 /// Apply the final substitution to all recorded expression types.
@@ -1346,6 +1352,9 @@ pub struct TypeRecords {
     /// The `data` declarations in scope from outside the program: its
     /// imports' and, in the REPL, earlier lines'.
     pub imported_data: Vec<Statement>,
+    /// Where two types disagree and inference reported nothing, because one
+    /// of them isn't fully known. Core's typed lint doesn't check these.
+    pub accepted_mismatches: HashSet<Span>,
 }
 
 /// The types one handler arm binds, at the instance of the operation's

@@ -567,6 +567,9 @@ impl<'a> InferCtx<'a> {
                         &body_str,
                     );
                     self.errors.push(diag);
+                } else {
+                    let value_span = self.block_value_span(body);
+                    self.records.accepted_mismatches.insert(value_span);
                 }
                 ann_resolved
             }

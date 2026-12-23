@@ -148,7 +148,9 @@ impl<'a> InferCtx<'a> {
                 self.infer_cons_expression(head, tail, *span)
             }
             // Access
-            Expression::Index { left, index, .. } => self.infer_index_expression(left, index),
+            Expression::Index { left, index, span, .. } => {
+                self.infer_index_expression(left, index, *span)
+            }
             Expression::MemberAccess { object, member, .. } => {
                 self.infer_member_access_expression(expr, object, *member)
             }

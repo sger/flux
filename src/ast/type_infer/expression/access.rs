@@ -6,6 +6,7 @@ impl<'a> InferCtx<'a> {
         &mut self,
         left: &Expression,
         index: &Expression,
+        span: Span,
     ) -> InferType {
         let left_ty = self.infer_expression(left);
         let _index_ty = self.infer_expression(index);
@@ -21,6 +22,9 @@ impl<'a> InferCtx<'a> {
             }
             InferType::Tuple(elements) => self.infer_tuple_index_expression(&elements, index),
             _other => {
+                // @KI-321: the element's type isn't connected to the
+                // collection's, which may only be known later.
+                self.records.accepted_mismatches.insert(span);
                 InferType::App(TypeConstructor::Option, vec![self.env.alloc_infer_type_var()])
             }
         }
@@ -238,7 +242,11 @@ impl<'a> InferCtx<'a> {
                 self.emit_tuple_predicate(&object_ty, index, span)
             }
             InferType::Var(_) => self.alloc_fallback_var(),
-            _other => self.alloc_fallback_var(),
+            _other => {
+                // @KI-322: not reported, because the type can be wrong.
+                self.records.accepted_mismatches.insert(span);
+                self.alloc_fallback_var()
+            }
         }
     }
 
