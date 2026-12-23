@@ -1,6 +1,16 @@
 // parity: vm, llvm, vm_opt, llvm_opt, vm_cached, llvm_cached
 // bug: KI-189. On the VM, a record update outside the module that declares the
 //      record gave back the record unchanged.
+// parity-expected-stdout-begin
+// Rec(9, Some(2), "s")
+// Rec(1, None, "s")
+// Rec(7, Some(2), "t")
+// 3
+// Rec(1, Some(1), "alias")
+// Rec(100, Some(2), "s")
+// Box(1, 5)
+// Rec(1, Some(2), "s")
+// parity-expected-stdout-end
 
 import RecordUpdate.Recs as Recs
 import RecordUpdate.Recs exposing (Rec, Box, make)
