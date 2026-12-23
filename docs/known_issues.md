@@ -4852,6 +4852,26 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-315 — An expression the compiler makes can have the type of an unrelated one — FIXED 2026-12-23
+
+**Severity:** Low (a wrong type in Core, with no wrong output known) · **Area:** `src/ast/desugar.rs`, `src/ast/type_infer/expression/mod.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `correct_beside_a_constrained_call_ki273.flx`
+
+```flux
+data Switch { Switch { on: Bool } }
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+fn is_on(s: Switch) -> Bool { s.on }
+```
+
+Inference records a type per expression id. Expressions made by the compiler
+often have none, which is written as id 0. `x == y` becomes a call of `eq` whose
+name had id 0, so `eq`'s type was recorded there. `s.on` becomes a `match`
+whose parts have id 0 too, so lowering read the field's type as
+`(a, a) -> Bool`.
+
+**Fixed 2026-12-23.** The name in the rewritten call has an id of its own, and
+inference records nothing under id 0.
+`a_field_beside_an_operator_has_its_own_type_ki315` checks the field's type.
+
 ### KI-314 — A function used at one type keeps a type variable for its parameters in Core — FIXED 2026-12-23
 
 **Severity:** Low (a missed optimisation) · **Area:** `src/core/lower_ast/mod.rs`, `function_scheme` · **Verified:** 2026-12-23 (`feat/typed-core-p2`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/` and `tests/`
