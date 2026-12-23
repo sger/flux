@@ -886,7 +886,10 @@ impl<'a> InferCtx<'a> {
         let second_pass = self.class_constraints.open_window();
         let (second_body_ty, second_returns) = self.infer_body(effect_row, body);
         let _raised_again = self.class_constraints.close_window(second_pass);
-        let refined_ret = self.unify_silent(&second_body_ty, &ret_slot);
+        // @KI-332: nothing else reports a body whose type isn't the one its
+        // recursive calls were used at.
+        let refined_ret =
+            self.unify_reporting(&ret_slot, &second_body_ty, self.block_value_span(body));
         // The first pass already reported any `return` that disagrees.
         for (returned, _) in &second_returns {
             self.unify_silent(&ret_slot, returned);
