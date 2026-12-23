@@ -1,0 +1,10 @@
+// The records of record_update_imported_ki189.flx.
+
+module RecordUpdate.Recs {
+    public data Rec { Rec { a: Int, b: Option<Int>, c: String } }
+    public data Box<t> { Box { item: t, size: Int } }
+
+    public fn make(n: Int) -> Rec { Rec { a: n, b: Some(n), c: "made" } }
+
+    public fn here(r: Rec) -> Rec { { ...r, a: 100 } }
+}
