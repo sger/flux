@@ -91,7 +91,7 @@ fn module_forward_reference() {
     // Function in module uses another function defined later in the same module
     compile_ok_in(
         "test.flx",
-        "module Math { fn quadruple(x) { double(double(x)); } fn double(x) { x * 2; } }",
+        "module Math { fn quadruple(x) { double(double(x)) } fn double(x) { x * 2 } }",
     );
 }
 

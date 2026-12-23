@@ -4,7 +4,6 @@
 //      rejects the closure passed to it (E1004, as in KI-111). Written
 //      before `main`, the program runs on every way. Found by
 //      `cargo xtask rewrite --kind reorder` (0190 S7).
-// skip-way: vm, vm_strict, vm_opt: KI-117 a function written after its caller is typed from the call
 // parity-expected-stdout-begin
 // 20
 // parity-expected-stdout-end

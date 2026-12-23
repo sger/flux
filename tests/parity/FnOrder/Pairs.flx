@@ -1,0 +1,12 @@
+// The module `fn_after_its_caller_ki117.flx` imports.
+module FnOrder.Pairs {
+    public fn describe(n: Int) -> ((String, Int), (Int, Bool)) {
+        (swap((n, "one")), swap((true, n)))
+    }
+
+    fn swap(pair) {
+        match pair {
+            (a, b) -> (b, a),
+        }
+    }
+}
