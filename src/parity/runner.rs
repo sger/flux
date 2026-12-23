@@ -904,6 +904,19 @@ mod tests {
         assert_eq!(metrics.len(), 2);
     }
 
+    /// This test binary's own list of tests stands in for a long dump.
+    #[test]
+    fn output_longer_than_a_pipe_holds_is_read_ki338() {
+        let binary = std::env::current_exe().expect("this test's binary");
+        let result = spawn_with_timeout(&binary, &["--list".to_string()], Duration::from_secs(20));
+        let SpawnResult::Completed { exit_code, stdout, .. } = result else {
+            panic!("the child didn't finish");
+        };
+        assert_eq!(exit_code, 0);
+        assert!(stdout.len() > 64 * 1024, "only {} bytes: too short to fill a pipe", stdout.len());
+        assert!(stdout.contains("output_longer_than_a_pipe_holds_is_read_ki338"));
+    }
+
     #[test]
     fn a_leak_report_is_split_off_stderr() {
         let stderr = format!("leak: 3 blocks still live at exit\n{SITE}\n{SITE}\n{SITE}\n");
