@@ -938,7 +938,8 @@ impl NativeRun {
             if let Some(addr) = addrs.first().copied() {
                 backend().tcp_connect(RequestId(req), addr);
             } else {
-                self.wake(req, FiberOutcome::Value(FLUX_NONE));
+                let outcome = self.failed_operation("dns resolve returned no addresses");
+                self.wake(req, outcome);
             }
             return;
         }
@@ -948,11 +949,39 @@ impl NativeRun {
             return;
         }
 
-        let value = match payload {
-            CompletionPayload::Filesystem(completion) => self.fs_completion_value(req, completion),
-            other => completion_payload_value(other),
+        let outcome = match payload {
+            CompletionPayload::Error(message) => self.failed_operation(&message),
+            CompletionPayload::Filesystem(completion) => {
+                FiberOutcome::Value(self.fs_completion_value(req, completion))
+            }
+            CompletionPayload::Unit => FiberOutcome::Value(FLUX_UNIT),
+            CompletionPayload::TcpHandle(handle) => FiberOutcome::Value(tag_int(handle.0)),
+            CompletionPayload::Bytes(bytes) => FiberOutcome::Value(make_string(&bytes)),
+            CompletionPayload::AddressList(_) => unreachable!("handled above"),
         };
-        self.wake(req, FiberOutcome::Value(value));
+        self.wake(req, outcome);
+    }
+
+    /// The outcome of a fiber whose I/O operation failed with `message`.
+    ///
+    /// @KI-193: the fiber fails, as on the VM. It used to resume with
+    /// `FLUX_NONE`, which code after a `Tcp.read` took for a `String`.
+    fn failed_operation(&self, message: &str) -> FiberOutcome {
+        self.panicked(make_string(message.as_bytes()))
+    }
+
+    /// The outcome of a fiber that failed with `message`, a Flux value:
+    /// `Panicked(message)`, or `message` itself while no `try` has told the
+    /// run the constructor's tag, since then nothing can match on it.
+    fn panicked(&self, message: i64) -> FiberOutcome {
+        let error = match callbacks() {
+            Some(cb) if self.panicked_ctor_tag != 0 => unsafe {
+                (cb.make_adt1)(self.panicked_ctor_tag, message)
+            },
+            _ => message,
+        };
+        promote_value(error);
+        FiberOutcome::Error(error)
     }
 }
 
@@ -978,17 +1007,11 @@ fn native_fs_error(tags: FluxFsTags, error: &super::backend::FsError) -> i64 {
     unsafe { (cb.make_adt1)(tags.err_tag, io_error) }
 }
 
-fn completion_payload_value(payload: CompletionPayload) -> i64 {
-    match payload {
-        CompletionPayload::Unit => FLUX_UNIT,
-        CompletionPayload::Error(_) => FLUX_NONE,
-        CompletionPayload::TcpHandle(handle) => tag_int(handle.0),
-        CompletionPayload::Bytes(bytes) => callbacks()
-            .map(|cb| unsafe { (cb.make_string)(bytes.as_ptr(), bytes.len()) })
-            .unwrap_or(FLUX_NONE),
-        CompletionPayload::AddressList(_) => FLUX_NONE,
-        CompletionPayload::Filesystem(_) => FLUX_NONE,
-    }
+/// A Flux string holding `bytes`.
+fn make_string(bytes: &[u8]) -> i64 {
+    callbacks()
+        .map(|cb| unsafe { (cb.make_string)(bytes.as_ptr(), bytes.len()) })
+        .unwrap_or(FLUX_NONE)
 }
 
 fn release_executed_work(work: Work) {
@@ -1286,12 +1309,8 @@ fn execute_fiber(handle: &RunHandle, worker: usize, mut fiber: Fiber, cb: FluxAs
         FiberOutcome::Value(result)
     } else if is_adt_value(result) {
         FiberOutcome::Error(result)
-    } else if state.panicked_ctor_tag != 0 {
-        let err = unsafe { (cb.make_adt1)(state.panicked_ctor_tag, result) };
-        promote_value(err);
-        FiberOutcome::Error(err)
     } else {
-        FiberOutcome::Error(result)
+        state.panicked(result)
     };
     if ok && fiber.id != state.root {
         promote_value(result);
