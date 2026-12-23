@@ -68,6 +68,31 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-312 — Mutually recursive functions without signatures can be used at one type only
+
+**Severity:** Medium (loud, and a signature works around it) · **Area:** Type inference, binding groups (`infer_binding_group` in `src/ast/type_infer/statement.rs`) · **Verified:** 2026-12-23 (`fix/ki193-ki309-ki117-ki097`), on the VM · **From:** writing [KI-117](#ki-117)'s fixture
+
+```flux
+fn ping(n, x) { if n == 0 { x } else { pong(n - 1, x) } }
+fn pong(n, x) { if n == 0 { x } else { ping(n - 1, x) } }
+
+fn main() with IO {
+    print(ping(3, "a"))
+    print(pong(3, 1))    // E300: wrong type in the 2nd argument to `pong`
+}
+```
+
+Each function alone, or a pair that isn't mutually recursive, can be used at
+several types. The order they are written in makes no difference.
+
+**Likely cause, not confirmed.** The members of a group are inferred and
+generalized one at a time. While the first is generalized, the others still
+have placeholder types that share its variables, so those variables aren't
+free to quantify. The usual rule is to infer every body and then generalize
+the group together, which is also what [KI-096](#ki-096) describes.
+
+**Workaround:** give each function a complete signature.
+
 ### KI-311 — Natively, `-O` drops an inlined library function from a stack trace, so an error is placed at its caller
 
 **Severity:** Low (the message is right; the place shown differs) · **Area:** native stack traces, `-O` · **Verified:** 2026-12-23 (`fix/ki193`, macOS) · **From:** writing [KI-193](#ki-193)'s fixtures
@@ -104,27 +129,6 @@ error[E1009]: AsyncError: Adt(AdtValue { constructor: "Panicked", fields: One(St
 
 `src/vm/debug/mod.rs` looks for the `AsyncError: ` prefix, so a fix has to
 change both.
-
-### KI-309 — A native build can link an old Rust runtime, because the remembered archive is never replaced
-
-**Severity:** High (local native tests can pass or fail against old code, with no sign of it) · **Area:** `discover_rust_staticlib` and `flux-staticlib.path` (`src/llvm/pipeline.rs`) · **Verified:** 2026-12-23 (`fix/ki193`, Cargo 1.100.1, macOS) · **From:** fixing [KI-193](#ki-193), whose fix had no effect in `target/debug`
-
-`flux` writes the path of the Rust archive it links to
-`target/<profile>/flux-staticlib.path`, and uses that archive as long as its
-size and time haven't changed. The code expects a rebuild to remove the old
-archive. Under Cargo 1.100's layout each build keeps its own
-`build/flux/<hash>/out/libflux-<hash>.a`, so once the file names one of those,
-later changes to the Rust runtime are never linked.
-
-On 2026-12-23 `target/debug` still linked an archive from 2026-12-20, with
-seven newer ones beside it. `cargo test-all` builds there, so its native tests
-ran against that runtime. `target/parity_native` and `target/release`, which
-parity, verify and the benchmarks use, linked the newest.
-
-**Workaround:** `rm target/debug/flux-staticlib.path`, and the next native
-build picks the newest archive.
-
-**Likely fix:** use the remembered archive only when no candidate is newer.
 
 ### KI-306 — The inliner copies a `let` that builds a string into each of its uses
 
@@ -3021,43 +3025,6 @@ vm,vm_opt` reported no mismatch). `tests/parity/core_inline_outside_main.flx`
 puts the same shape in a function so `vm_opt` sees it. Not yet known: where
 the VM compiles `main` from instead.
 
-### KI-117 — A top-level function written after its caller is typed from the call
-
-**Severity:** Medium · **Area:** Type and effect inference · **Verified:** 2026-10-18 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S7, `cargo xtask rewrite --kind reorder`
-
-Moving a function below `main`, which calls it, changes whether the program
-compiles or runs. Top-level functions are predeclared, so the order should not
-matter. Two symptoms:
-
-```
-$ flux --no-cache tests/parity/fn_after_its_caller_effect.flx
-error[E400]: Missing Effect
-requires effect `Console` but the enclosing context does not provide it
-   |         count(n - 1)
-```
-
-`count` declares `with Acc`; written above `main`, it compiles. The reordered
-copy of `tests/parity/effect_tr_loop.flx` fails the same way.
-
-```
-$ flux --no-cache tests/parity/fn_after_its_caller_higher_order.flx
-error[E1004]: Type Error
-  expected type: (Int) -> Int
-  found type:    Closure
-```
-
-The unannotated higher-order `apply_n` fails the VM's runtime check on the
-closure passed to it, which is the check [KI-111](#ki-111) hits. That happens
-on `vm`, `vm_strict` and `vm_opt`; `vm_cached` and native print `20`. Written
-above `main`, it runs on every way. The reordered copies of
-`examples/guide/using_modules.flx` and `using_list_module.flx` fail the same
-way.
-
-Not yet confirmed: the function appears to be inferred from its first use in
-`main`, not on its own and then generalized. That would give `count`
-the row of `main`'s context, and give `apply_n` a monomorphic function type
-whose runtime check the VM gets wrong.
-
 ### KI-115 — A cached module with type-class instances is written differently from one run to the next
 
 **Severity:** Low · **Area:** VM bytecode cache · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S6, `sweep --determinism --mode cache`
@@ -4039,28 +4006,6 @@ clone. That is owed to 0.0.8's B2 regardless — generalizing constrained
 definitions makes this the common case rather than a seven-site curiosity — so
 it is scoped there rather than retrofitted onto B1.
 
-### KI-097 — A top-level `Float` binding is recorded in Core as `List<Int>`
-
-**Severity:** Low · **Area:** Core lowering, `--dump-core` metadata · **Verified:** 2026-09-10
-
-`examples/aether/verify_aether.flx` lowers `pi` to:
-
-```
-def pi : List<Int> =
-    3.141592653589793
-```
-
-The value is a `Float`; the recorded `CoreDef::result_ty` says `List<Int>`. The
-type is metadata for Core dumps and type-directed passes, not something the VM
-reads back, which is presumably why nothing has failed on it.
-
-**Pre-existing and not from the 0.0.7 generics work** — it is in the baseline
-snapshot on `main`, committed by `10ffdaef`. Found while attributing snapshot
-drift, and filed rather than fixed because it is unrelated to that branch.
-`def pi` becomes `List<a>` once G5 generalizes, which is differently wrong; both
-spellings point at the same defect in how `result_ty` is chosen for a value
-binding.
-
 ### KI-095 — A field predicate whose receiver is bound by a match arm is never determined — FIXED 2026-09-09
 
 **Severity:** Medium · **Area:** Type inference / proposal 0184 · **Verified:** 2026-09-09 · **Fixed:** 2026-09-09 · **From:** Proposal 0185 stage 5 (E1)
@@ -4906,6 +4851,128 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-309 — A native build can link an old Rust runtime, because the remembered archive is never replaced — FIXED 2026-12-23
+
+**Severity:** High (local native tests can pass or fail against old code, with no sign of it) · **Area:** `discover_rust_staticlib` and `flux-staticlib.path` (`src/llvm/pipeline.rs`) · **Verified:** 2026-12-23 (`fix/ki193`, Cargo 1.100.1, macOS); **verified fixed** 2026-12-23 · **From:** fixing [KI-193](#ki-193), whose fix had no effect in `target/debug`
+
+`flux` writes the path of the Rust archive it links to
+`target/<profile>/flux-staticlib.path`, and uses that archive as long as its
+size and time haven't changed. The code expects a rebuild to remove the old
+archive. Under Cargo 1.100's layout each build keeps its own
+`build/flux/<hash>/out/libflux-<hash>.a`, so once the file names one of those,
+later changes to the Rust runtime are never linked.
+
+On 2026-12-23 `target/debug` still linked an archive from 2026-12-20, with
+seven newer ones beside it. `cargo test-all` builds there, so its native tests
+ran against that runtime. `target/parity_native` and `target/release`, which
+parity, verify and the benchmarks use, linked the newest.
+
+**Fixed 2026-12-23** in `src/llvm/pipeline.rs`. `flux-staticlib.path` now also
+records the newest archive there was when the choice was made. While that is
+still the newest, and neither archive has changed, the remembered choice
+stands; otherwise the archives are checked again, newest first. The newest
+isn't always the one to link: `cargo test-fast` builds one without the native
+backend. A file in the old format counts as out of date, so nothing has to be
+deleted by hand. `a_newer_staticlib_replaces_the_remembered_one_ki309` covers a
+newer archive that has the native backend and one that doesn't.
+
+### KI-117 — A top-level function written after its caller is typed from the call — FIXED 2026-12-23
+
+**Severity:** Medium · **Area:** Type and effect inference · **Verified:** 2026-10-18; **verified fixed** 2026-12-23 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S7, `cargo xtask rewrite --kind reorder`
+
+Moving a function below `main`, which calls it, changes whether the program
+compiles or runs. Top-level functions are predeclared, so the order should not
+matter. Two symptoms:
+
+```
+$ flux --no-cache tests/parity/fn_after_its_caller_effect.flx
+error[E400]: Missing Effect
+requires effect `Console` but the enclosing context does not provide it
+   |         count(n - 1)
+```
+
+`count` declares `with Acc`; written above `main`, it compiles. The reordered
+copy of `tests/parity/effect_tr_loop.flx` fails the same way.
+
+```
+$ flux --no-cache tests/parity/fn_after_its_caller_higher_order.flx
+error[E1004]: Type Error
+  expected type: (Int) -> Int
+  found type:    Closure
+```
+
+The unannotated higher-order `apply_n` fails the VM's runtime check on the
+closure passed to it, which is the check [KI-111](#ki-111) hits. That happens
+on `vm`, `vm_strict` and `vm_opt`; `vm_cached` and native print `20`. Written
+above `main`, it runs on every way. The reordered copies of
+`examples/guide/using_modules.flx` and `using_list_module.flx` fail the same
+way.
+
+A third symptom, found while fixing it: a call at a second type is refused.
+
+```flux
+fn main() with IO {
+    print(keep(1))
+    print(keep("one"))    // E300: `keep` expects `Int`
+}
+
+fn keep(x) { x }
+```
+
+**Cause.** Type inference visited statements in source order. A function
+without a complete signature has only a placeholder type until it is inferred,
+so a caller written first used the placeholder, and its call fixed the
+function's type and effects for every other use. Inference already asked
+`plan_block` for the binding groups, which come in dependency order, but read
+them back by source position and dropped the order.
+
+**Fixed 2026-12-23** in `src/ast/type_infer/statement.rs`. Programs, modules
+and blocks are now inferred in the plan's order, as Core lowering and the VM
+compiler already walk them, so a function is inferred and generalized before
+anything that calls it. A block's value still comes from the statement written
+last. The fixtures are `tests/parity/fn_after_its_caller_ki117.flx` and the two
+above, which had been skipped, and
+`a_functions_scheme_does_not_depend_on_where_it_is_written_ki117` compares the
+schemes. `cargo xtask fuzz --with order` writes functions in any order.
+
+**Some programs are now refused.** In a module, a call to a function written
+below it wasn't checked against that function's type, so a mistake went
+unreported. With `fn quadruple(x) { double(double(x)); }` above
+`fn double(x) { x * 2; }`, the semicolon makes `double` return `()`, and
+`quadruple` passes that to `double`. This was E300 only with `double` written
+first, and is now E300 in either order.
+
+Mutually recursive functions are still not generalized, wherever they are
+written: [KI-312](#ki-312).
+
+### KI-097 — A top-level `Float` binding is recorded in Core as `List<Int>` — FIXED 2026-10-07
+
+**Severity:** Low · **Area:** Core lowering, `--dump-core` metadata · **Verified:** 2026-09-10; **verified fixed** 2026-12-23
+
+`examples/aether/verify_aether.flx` lowers `pi` to:
+
+```
+def pi : List<Int> =
+    3.141592653589793
+```
+
+The value is a `Float`; the recorded `CoreDef::result_ty` says `List<Int>`. The
+type is metadata for Core dumps and type-directed passes, not something the VM
+reads back, which is presumably why nothing has failed on it.
+
+**Pre-existing and not from the 0.0.7 generics work** — it is in the baseline
+snapshot on `main`, committed by `10ffdaef`. Found while attributing snapshot
+drift, and filed rather than fixed because it is unrelated to that branch.
+`def pi` becomes `List<a>` once G5 generalizes, which is differently wrong; both
+spellings point at the same defect in how `result_ty` is chosen for a value
+binding.
+
+**Fixed 2026-10-07** by `8f8f1470`, which wasn't made for this entry. A dump
+merges the program with its modules, and their expression ids overlapped, so
+`pi`'s type was read from another module's expression. Each module's ids are now
+shifted past the last one's. Six snapshots in `tests/snapshots/aether/` have
+`def pi : Float`.
 
 ### KI-193 — Natively, a TCP operation that fails resumes its fiber with `None` instead of failing it — FIXED 2026-12-23
 
