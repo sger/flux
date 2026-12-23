@@ -545,8 +545,8 @@ fn terminator_successors(term: &LirTerminator) -> Vec<BlockId> {
 }
 
 /// The parent's raw words that the continuation's copied blocks define
-/// themselves: a block parameter, an instruction's result or a call's. The
-/// resume value and the captures reach the continuation through the closure,
+/// themselves: a block parameter, an instruction's result, a call's, or a
+/// field a `match` binds. The resume value and the captures reach the continuation through the closure,
 /// as uniform words, so they are left out.
 fn carried_raw_words(
     parent: &LirFunction,
@@ -561,8 +561,15 @@ fn carried_raw_words(
     for block in blocks {
         defined.extend(block.params.iter().copied());
         defined.extend(block.instrs.iter().filter_map(liveness::instr_def));
-        if let LirTerminator::Call { dst, .. } = &block.terminator {
-            defined.insert(*dst);
+        match &block.terminator {
+            LirTerminator::Call { dst, .. } => {
+                defined.insert(*dst);
+            }
+            // @KI-337: a constructor's Float fields are raw in its cell.
+            LirTerminator::MatchCtor { arms, .. } => {
+                defined.extend(arms.iter().flat_map(|arm| arm.field_binders.iter().copied()));
+            }
+            _ => {}
         }
     }
     parent
