@@ -580,6 +580,30 @@ corpus and fuzz seeds 1 and 2, with exemptions only for open KIs.
 - 2.6 Exemptions: an `@KI-nnn`-tagged list, and a `cargo xtask tidy` check
   that each cites an open KI.
 
+Changed on 2026-12-23, before the work began:
+
+- **Types are erased right after the lint.** `TyLam` and `TyApp` are in
+  lowering's output, the lint checks them there, and they are removed before
+  the first pass, so the passes and both backends see the Core they saw
+  before. Phase 3 moves the erasure later as each pass learns to keep types.
+- **2.1 records the scheme as well as the type arguments.** An imported name, a
+  module member and an effect operation have no binder in Core to read a type
+  from; the scheme inference instantiated is their type.
+- **The type rules run on every compile**, not only under `--verify-each`, as
+  Phase 1's check for untyped binders does. `FLUX_CORE_TYPES=0` turns them
+  off, for when a rule is itself wrong.
+- **The new type fields are optional until Phase 3**, `Case.result_ty`
+  included. The lint requires them on lowering's output, and the passes that
+  can't fill them yet run after the erasure.
+- **`Con` carries its data type**, not only the type arguments, since two data
+  types may share a constructor name.
+- **An `intrinsic fn`'s declaration is its primitive's signature.** The table
+  that rule 6 reads covers the primitives lowering emits itself. Phase 3 needs
+  the rest, once `primop_promote` runs on typed Core.
+- **A type variable no `TyLam` binds matches any type.** It is one inference
+  left unsolved. `flux --metrics` counts them.
+- **Effect rows are carried but not compared** until Phase 4.
+
 #### Phase 3: every pass keeps types (M to L)
 
 Gate: the value rules are clean after every pass, for the corpus and fuzz.
