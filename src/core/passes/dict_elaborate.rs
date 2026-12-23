@@ -8,7 +8,7 @@
 /// Dictionary parameters, the dictionaries each call passes, and method calls
 /// on a dictionary are all placed by lowering, from the solver's evidence
 /// (0.0.8 plan, step 1e); this pass only defines the dictionaries they name.
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     core::{
@@ -19,9 +19,12 @@ use crate::{
     syntax::{Identifier, interner::Interner},
     types::{
         TypeVarId,
-        assoc_type::normalize_associated_types,
+        class_disposition::InstanceKey,
         class_env::{ClassEnv, DictSlot, InstanceDef},
-        type_env::TypeEnv,
+        class_id::ClassId,
+        infer_type::InferType,
+        instance_dictionary::{InstanceTypes, superclass_dictionaries},
+        translate::DictArg,
     },
 };
 
@@ -231,14 +234,6 @@ struct DictionaryBuilder<'a> {
     dicts: &'a DictTable,
 }
 
-/// An instance's types, over the variables its head and context name.
-struct InstanceTypes {
-    vars: Vec<TypeVarId>,
-    /// The dictionary of each class in its context.
-    context: Vec<CoreType>,
-    dictionary: CoreType,
-}
-
 impl DictionaryBuilder<'_> {
     fn build(&mut self) -> Vec<CoreDef> {
         let Self { class_env, interner, .. } = *self;
@@ -266,39 +261,12 @@ impl DictionaryBuilder<'_> {
                 None => continue, // Not pre-interned — skip this instance.
             };
 
-            let types = self.instance_types(instance);
-            let dict_expr = if instance.context.is_empty() {
-                let Some(slot_names) = class_env.dictionary_slot_names(instance, interner) else {
-                    continue;
-                };
-                // All slots or none. Dropping the ones that happen to be
-                // un-interned would emit a short tuple, and every slot after the
-                // gap would then be read at the wrong index — a silent
-                // miscompile rather than a missing method.
-                let Some(tuple_fields) = slot_names
-                    .iter()
-                    .map(|name| Some(CoreExpr::external_var(interner.lookup(name)?, span)))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    continue;
-                };
-
-                self.dictionary_value(tuple_fields, &types)
-            } else {
-                match self.contextual_dictionary(instance, &types) {
-                    Some(expr) => expr,
-                    None => continue,
-                }
+            let types = InstanceTypes::of(instance, class_env, interner);
+            let Some((dict_expr, ty)) = self.dictionary(instance, &types) else {
+                continue;
             };
 
             // Create the CoreDef for this dictionary.
-            let ty = match instance.context.is_empty() {
-                true => types.dictionary,
-                false => {
-                    let row = CoreEffectRow::pure();
-                    CoreType::Function(types.context, row, Box::new(types.dictionary))
-                }
-            };
             let ty = CoreType::quantified(&types.vars, ty);
             let expr = match &ty {
                 CoreType::Forall(vars, _) => {
@@ -332,50 +300,11 @@ impl DictionaryBuilder<'_> {
         CoreBinder::typed(id, name, self.types.intern(ty), self.types)
     }
 
-    /// A dictionary holding `slots`.
-    fn dictionary_value(&mut self, slots: Vec<CoreExpr>, types: &InstanceTypes) -> CoreExpr {
-        let span = Span::default();
-        let tuple = CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args: slots, span };
-        let ty = self.types.intern(types.dictionary.clone());
-        CoreExpr::Typed { expr: Box::new(tuple), ty, span }
-    }
-
-    fn instance_types(&self, instance: &InstanceDef) -> InstanceTypes {
-        let context_args = instance.context.iter().map(|constraint| &constraint.type_args);
-        let mut names = Vec::new();
-        for ty in instance.type_args.iter().chain(context_args.clone().flatten()) {
-            ClassEnv::collect_type_vars(ty, self.interner, &mut names);
-        }
-        let vars: HashMap<_, _> = names.into_iter().zip(0..).collect();
-        // A type that doesn't convert is unknown: a variable nothing binds.
-        let convert = |ty| match TypeEnv::infer_type_from_type_expr(ty, &vars, self.interner) {
-            Some(ty) => {
-                let ty = normalize_associated_types(&ty, self.class_env, self.interner);
-                CoreType::from_infer(&ty)
-            }
-            None => CoreType::Var(TypeVarId::MAX),
-        };
-        let context = instance
-            .context
-            .iter()
-            .enumerate()
-            .zip(context_args)
-            .map(|((index, _), args)| {
-                CoreType::Dict(instance.context_class(index), args.iter().map(convert).collect())
-            })
-            .collect();
-        let head = instance.type_args.iter().map(convert).collect();
-        InstanceTypes {
-            context,
-            dictionary: CoreType::Dict(instance.class_id, head),
-            vars: vars.into_values().collect::<BTreeSet<_>>().into_iter().collect(),
-        }
-    }
-
-    /// Build the dictionary *constructor* for an instance with a context.
-    ///
-    /// The result is `\ctx_dicts. (superclass evidence..., method closures...)`,
-    /// with the slot order [`ClassEnv::dictionary_layout`] defines.
+    /// The dictionary of `instance`, `(superclass dictionaries..., methods...)`
+    /// in the slot order [`ClassEnv::dictionary_layout`] defines. For an
+    /// instance with a context, the function `\ctx_dicts. (...)` from its
+    /// context's dictionaries, with each method given them. Its type comes
+    /// with it.
     ///
     /// Returns `None` when a slot cannot be built — an un-interned method symbol,
     /// or superclass evidence this pass cannot construct. Emitting the dictionary
@@ -383,13 +312,17 @@ impl DictionaryBuilder<'_> {
     /// the wrong index.
     ///
     /// [`ClassEnv::dictionary_layout`]: crate::types::class_env::ClassEnv::dictionary_layout
-    fn contextual_dictionary(
+    fn dictionary(
         &mut self,
         instance: &InstanceDef,
         types: &InstanceTypes,
-    ) -> Option<CoreExpr> {
+    ) -> Option<(CoreExpr, CoreType)> {
         let Self { class_env, interner, .. } = *self;
         let type_name = instance.type_key.clone();
+
+        let context_types: Vec<_> =
+            types.context.iter().map(|given| dict_type(given.class_id, &given.type_args)).collect();
+        let dictionary_type = dict_type(instance.class_id, &types.head);
 
         let mut context_occurrences: HashMap<crate::types::class_id::ClassId, usize> =
             HashMap::new();
@@ -410,24 +343,22 @@ impl DictionaryBuilder<'_> {
                 };
                 *occurrence += 1;
                 let binder_name = interner.lookup(&label).unwrap_or(constraint.class_name);
-                self.binder(binder_name, types.context[idx].clone())
+                self.binder(binder_name, context_types[idx].clone())
             })
             .collect();
 
         let class_def = class_env.lookup_class_by_id(instance.class_id)?;
-        let field_types = self.dicts.fields_at(&types.dictionary);
+        let field_types = self.dicts.fields_at(&dictionary_type);
+        let superclasses = superclass_dictionaries(instance, types, class_env, interner)?;
         let tuple_fields = class_env
             .dictionary_layout(instance.class_id)?
             .into_iter()
             .enumerate()
             .map(|(index, slot)| match slot {
-                DictSlot::Superclass(superclass) => superclass_evidence_expr(
-                    class_env,
-                    instance,
-                    superclass,
-                    &context_binders,
-                    interner,
-                ),
+                // The superclasses' slots lead, in declaration order.
+                DictSlot::Superclass(_) => {
+                    Some(self.dictionary_arg(&superclasses[index], &context_binders)?.0)
+                }
                 DictSlot::Method(method) => {
                     let method_sig = class_def.methods.iter().find(|m| m.name == method)?;
                     let mangled_sym =
@@ -437,20 +368,79 @@ impl DictionaryBuilder<'_> {
                             interner.resolve(method),
                             interner,
                         ))?;
+                    if context_binders.is_empty() {
+                        return Some(CoreExpr::external_var(mangled_sym, Span::default()));
+                    }
                     let field_ty = field_types.as_ref().and_then(|types| types.get(index));
                     Some(self.method_closure(
                         mangled_sym,
                         method_sig.arity,
                         &context_binders,
-                        &types.context,
+                        &context_types,
                         field_ty,
                     ))
                 }
             })
             .collect::<Option<Vec<_>>>()?;
 
-        let dictionary = self.dictionary_value(tuple_fields, types);
-        Some(prepend_lam_params(dictionary, context_binders))
+        let tuple = CoreExpr::PrimOp {
+            op: CorePrimOp::MakeTuple,
+            args: tuple_fields,
+            span: Span::default(),
+        };
+        let dictionary = self.typed(tuple, dictionary_type.clone());
+        if context_binders.is_empty() {
+            return Some((dictionary, dictionary_type));
+        }
+        let ty =
+            CoreType::Function(context_types, CoreEffectRow::pure(), Box::new(dictionary_type));
+        Some((prepend_lam_params(dictionary, context_binders), ty))
+    }
+
+    /// The dictionary `arg` describes, with its type. A parameter is one of
+    /// `context`.
+    fn dictionary_arg(
+        &mut self,
+        arg: &DictArg,
+        context: &[CoreBinder],
+    ) -> Option<(CoreExpr, CoreType)> {
+        let span = Span::default();
+        let of = |instance: &InstanceKey| dict_type(instance.class_id, &instance.head_type_args);
+        match arg {
+            DictArg::Global { instance } => {
+                let dictionary = CoreExpr::external_var(instance.dict_name(self.interner)?, span);
+                Some((self.typed(dictionary, of(instance)), of(instance)))
+            }
+            DictArg::Applied { instance, context: given } => {
+                let function = CoreExpr::external_var(instance.dict_name(self.interner)?, span);
+                let given: Vec<_> = given
+                    .iter()
+                    .map(|arg| self.dictionary_arg(arg, context))
+                    .collect::<Option<_>>()?;
+                let (args, params) = given.into_iter().unzip();
+                let row = CoreEffectRow::pure();
+                let ty = CoreType::Function(params, row, Box::new(of(instance)));
+                let func = Box::new(self.typed(function, ty));
+                Some((CoreExpr::App { func, args, span }, of(instance)))
+            }
+            DictArg::Param { index, path, .. } => {
+                let binder = context.get(*index)?;
+                let mut dictionary = CoreExpr::bound_var(binder, span);
+                let mut ty = self.types.get(binder.ty?).clone();
+                for &index in path {
+                    ty = self.dicts.fields_at(&ty)?.into_iter().nth(index)?;
+                    let object = Box::new(dictionary);
+                    dictionary = CoreExpr::TupleField { object, index, span };
+                }
+                Some((dictionary, ty))
+            }
+            DictArg::None => None,
+        }
+    }
+
+    fn typed(&mut self, expr: CoreExpr, ty: CoreType) -> CoreExpr {
+        let span = expr.span();
+        CoreExpr::Typed { expr: Box::new(expr), ty: self.types.intern(ty), span }
     }
 
     /// The function in a contextual dictionary's slot for the method `mangled`
@@ -486,7 +476,7 @@ impl DictionaryBuilder<'_> {
         if let Some((params, row, ret)) = signature {
             let params = context_types.iter().chain(params).cloned().collect();
             let ty = CoreType::Function(params, row.clone(), ret.clone());
-            func = CoreExpr::Typed { expr: Box::new(func), ty: self.types.intern(ty), span };
+            func = self.typed(func, ty);
         }
         let args = context.iter().chain(&params);
         let args = args.map(|binder| CoreExpr::bound_var(binder, span)).collect();
@@ -504,45 +494,9 @@ impl DictionaryBuilder<'_> {
     }
 }
 
-/// The expression yielding a superclass dictionary for the head `type_name`.
-///
-/// `class Eq<a> => Ord<a>` means an `Ord<T>` dictionary carries the `Eq<T>`
-/// dictionary for the *same* `T`. There are two places that evidence can come
-/// from, and the order matters:
-///
-/// 1. **This instance's own context.** `instance Middle<Int> => Top<Int>`
-///    is handed a `Middle<Int>` dictionary, which is exactly the superclass
-///    evidence `Top` needs. Reaching for the global instead would apply a
-///    dictionary *constructor* to an already-built dictionary.
-/// 2. **A plain instance's global**, when the context does not supply it.
-///
-/// `None` when neither applies — the caller then skips the dictionary rather
-/// than emitting evidence it cannot justify.
-fn superclass_evidence_expr(
-    class_env: &ClassEnv,
-    instance: &crate::types::class_env::InstanceDef,
-    superclass: crate::types::class_id::ClassId,
-    context_binders: &[CoreBinder],
-    interner: &Interner,
-) -> Option<CoreExpr> {
-    let span = Span::default();
-
-    if let Some(binder) = instance
-        .context_class_ids
-        .iter()
-        .position(|&class_id| class_id == superclass)
-        .and_then(|idx| context_binders.get(idx))
-    {
-        return Some(CoreExpr::bound_var(binder, span));
-    }
-
-    let evidence = class_env.superclass_instance(superclass, instance)?;
-    let dict_sym = interner.lookup(&crate::types::class_env::dictionary_name(
-        superclass,
-        &evidence.type_key,
-        interner,
-    ))?;
-    evidence.context.is_empty().then(|| CoreExpr::external_var(dict_sym, span))
+/// The type of `class`'s dictionary for `args`.
+fn dict_type(class: ClassId, args: &[InferType]) -> CoreType {
+    CoreType::Dict(class, args.iter().map(CoreType::from_infer).collect())
 }
 
 /// Prepend extra parameters to the outermost `Lam` of an expression.

@@ -1,11 +1,19 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-use crate::bytecode::op_code::OpCode;
+use crate::bytecode::op_code::{OpCode, make};
 use crate::cfg::IrProgram;
-use crate::core::CoreBinderId;
+use crate::compiler::symbol_scope::SymbolScope;
+use crate::core::{CoreBinderId, CoreExpr, CorePrimOp};
 use crate::diagnostics::DiagnosticPhase;
+use crate::runtime::{compiled_function::CompiledFunction, value::Value};
 use crate::syntax::{
-    pattern_validate::validate_program_patterns, program::Program, statement::Statement,
+    Identifier, interner::Interner, pattern_validate::validate_program_patterns, program::Program,
+    statement::Statement,
+};
+use crate::types::{
+    class_env::{ClassEnv, InstanceDef},
+    instance_dictionary::{InstanceTypes, superclass_dictionaries},
+    translate::DictArg,
 };
 
 use super::super::{Compiler, tag_diagnostics};
@@ -170,135 +178,41 @@ impl Compiler {
             })
             .unwrap_or_default();
 
-        // Classify first: building the plan borrows `class_env`, emitting it
-        // borrows `self` mutably.
-        let plans = self.imported_dict_global_plans(&locally_defined);
-        for (dict_binding, context_arity, slots) in plans {
-            let emitted = if context_arity == 0 {
-                self.emit_plain_dict_tuple(&slots)
-            } else {
-                self.emit_contextual_dict_constructor(context_arity, &slots)
-            };
-            if emitted {
+        let plans = self.imported_dictionary_plans(&locally_defined);
+        for (_, dict_binding, plan) in in_dependency_order(plans) {
+            if self.emit_dictionary(&plan) {
                 self.emit(OpCode::OpSetGlobal, &[dict_binding]);
             }
         }
     }
 
     /// The dictionary globals this unit must store on behalf of its imports,
-    /// as `(global index, context arity, slots)`.
-    fn imported_dict_global_plans(
+    /// each with its name and global index.
+    fn imported_dictionary_plans(
         &mut self,
-        locally_defined: &std::collections::HashSet<crate::syntax::Identifier>,
-    ) -> Vec<(usize, usize, Vec<ContextualDictSlot>)> {
-        let instances = self.class_env.instances.clone();
-        let mut plans = Vec::new();
-        for instance in &instances {
-            let Some(class_def) = self.class_env.lookup_class_by_id(instance.class_id).cloned()
-            else {
-                continue;
-            };
-            let type_key = instance.type_key.clone();
+        locally_defined: &std::collections::HashSet<Identifier>,
+    ) -> Vec<(Identifier, usize, DictionaryPlan)> {
+        let imported = |instance: &InstanceDef| {
             let dict_str = crate::types::class_env::dictionary_name(
                 instance.class_id,
-                &type_key,
+                &instance.type_key,
                 &self.interner,
             );
-            let Some(dict_name) = self.interner.lookup(&dict_str) else {
-                continue;
-            };
+            let dict_name = self.interner.lookup(&dict_str)?;
             if locally_defined.contains(&dict_name) {
-                continue;
+                return None;
             }
-            let Some(dict_binding) = self.symbol_table.resolve(dict_name) else {
-                continue;
-            };
-            if dict_binding.symbol_scope != crate::compiler::symbol_scope::SymbolScope::Global {
-                continue;
+            let dict_binding = self.symbol_table.resolve(dict_name)?;
+            if dict_binding.symbol_scope != SymbolScope::Global {
+                return None;
             }
-
-            // Context dictionaries become this constructor's parameters, in
-            // declaration order — the same order `resolve_dictionary_ref_by_id`
-            // produces its `context_args` in.
-            let context_arity =
-                instance.context_class_ids.iter().take(instance.context.len()).count();
-
-            let mut slots = Vec::new();
-            let mut complete = true;
-            for &superclass in &class_def.superclass_class_ids {
-                let from_context = instance
-                    .context_class_ids
-                    .iter()
-                    .position(|&context_id| context_id == superclass);
-                match from_context {
-                    Some(index) => slots.push(ContextualDictSlot::ContextEvidence { index }),
-                    None => {
-                        let evidence = crate::types::class_env::dictionary_name(
-                            superclass,
-                            &self.class_env.superclass_type_key(superclass, instance),
-                            &self.interner,
-                        );
-                        match self.interner.lookup(&evidence) {
-                            Some(global) => slots.push(ContextualDictSlot::Evidence { global }),
-                            None => complete = false,
-                        }
-                    }
-                }
-            }
-            for method in &class_def.methods {
-                let mangled = crate::types::class_env::mangled_method_name(
-                    instance.class_id,
-                    &type_key,
-                    self.interner.resolve(method.name),
-                    &self.interner,
-                );
-                match self.interner.lookup(&mangled) {
-                    Some(mangled) => slots.push(ContextualDictSlot::Method {
-                        mangled,
-                        arity: method.arity + context_arity,
-                    }),
-                    None => complete = false,
-                }
-            }
+            let plan = DictionaryPlan::of_instance(instance, &self.class_env, &self.interner)?;
             // A marker class (`Sendable`) has no superclasses and no methods,
             // so its dictionary holds nothing and no call can project from it.
             // Storing one would be an `OpTuple 0` in every program.
-            if complete && !slots.is_empty() {
-                plans.push((dict_binding.index, context_arity, slots));
-            }
-        }
-        plans
-    }
-
-    /// Push a plain instance's dictionary: a tuple of its evidence and method
-    /// globals, with no context parameters to close over.
-    fn emit_plain_dict_tuple(&mut self, slots: &[ContextualDictSlot]) -> bool {
-        let Some(bindings): Option<Vec<_>> = slots
-            .iter()
-            .map(|slot| {
-                let symbol = match slot {
-                    ContextualDictSlot::ContextEvidence { .. } => return None,
-                    ContextualDictSlot::Evidence { global } => *global,
-                    ContextualDictSlot::Method { mangled, .. } => *mangled,
-                };
-                let binding = self.symbol_table.resolve(symbol)?;
-                matches!(binding.symbol_scope, crate::compiler::symbol_scope::SymbolScope::Global)
-                    .then_some(binding)
-            })
-            .collect()
-        else {
-            return false;
+            (!plan.slots.is_empty()).then_some((dict_name, dict_binding.index, plan))
         };
-        for binding in &bindings {
-            self.load_symbol(binding);
-        }
-        let count = bindings.len();
-        if count <= 255 {
-            self.emit(OpCode::OpTuple, &[count, 0]);
-        } else {
-            self.emit(OpCode::OpTupleLong, &[count]);
-        }
-        true
+        self.class_env.instances.iter().filter_map(imported).collect()
     }
 
     /// Emit bytecode to construct and store dictionary globals.
@@ -318,49 +232,22 @@ impl Compiler {
             return;
         };
 
-        // Classify first, so the emit loop below borrows `self` mutably
-        // without holding a borrow of `core`.
-        let dict_entries: Vec<(crate::syntax::Identifier, DictGlobal)> = core
+        // Read first, so the emit loop below borrows `self` mutably without
+        // holding a borrow of `core`.
+        let plans: Vec<(Identifier, DictionaryPlan)> = core
             .defs
             .iter()
             .filter(|def| def.is_dict_def)
-            .filter_map(|def| DictGlobal::classify(&def.expr).map(|kind| (def.name, kind)))
+            .filter_map(|def| Some((def.name, DictionaryPlan::of_core(&def.expr)?)))
             .collect();
 
-        for (dict_name, kind) in &dict_entries {
+        for (dict_name, plan) in &plans {
             let Some(dict_binding) = self.symbol_table.resolve(*dict_name) else {
                 continue;
             };
-
-            match kind {
-                DictGlobal::MethodTuple { methods } => {
-                    // Resolve every method before emitting anything: a partial
-                    // load would leave operands stranded on the stack.
-                    let bindings: Option<Vec<_>> =
-                        methods.iter().map(|&method| self.symbol_table.resolve(method)).collect();
-                    let Some(bindings) = bindings else {
-                        continue;
-                    };
-
-                    for binding in &bindings {
-                        self.load_symbol(binding);
-                    }
-
-                    let count = bindings.len();
-                    if count <= 255 {
-                        self.emit(OpCode::OpTuple, &[count, 0]);
-                    } else {
-                        self.emit(OpCode::OpTupleLong, &[count]);
-                    }
-                }
-                DictGlobal::ContextualConstructor { context_arity, slots } => {
-                    if !self.emit_contextual_dict_constructor(*context_arity, slots) {
-                        continue;
-                    }
-                }
+            if self.emit_dictionary(plan) {
+                self.emit(OpCode::OpSetGlobal, &[dict_binding.index]);
             }
-
-            self.emit(OpCode::OpSetGlobal, &[dict_binding.index]);
         }
     }
 
@@ -397,10 +284,11 @@ impl Compiler {
         }
     }
 
-    /// Push a closure implementing a contextual instance's dictionary
-    /// constructor, returning `false` if a method symbol was unresolvable.
+    /// Push the dictionary `plan` describes: a tuple, or for a contextual
+    /// instance the function that builds one. Returns `false`, having pushed
+    /// nothing, if a global it names doesn't resolve.
     ///
-    /// The Core shape being reproduced is
+    /// The Core shape being reproduced for the function is
     /// `λctx. MakeTuple(λargs. __tc_Class_Type_method(ctx, args))`: the outer
     /// function takes the context dictionaries, and each method slot is a
     /// closure capturing them and forwarding to the already-compiled mangled
@@ -409,69 +297,82 @@ impl Compiler {
     /// This is assembled directly rather than compiled from Core, because the
     /// definition is synthesised by a Core pass and so never exists as an AST
     /// function that `phase_codegen` could lower.
-    fn emit_contextual_dict_constructor(
-        &mut self,
-        context_arity: usize,
-        slots: &[ContextualDictSlot],
-    ) -> bool {
-        use crate::runtime::compiled_function::CompiledFunction;
-        use crate::runtime::value::Value;
-        use std::sync::Arc;
-
-        // Resolve every slot's global up front: emitting a partial constructor
-        // would leave a malformed closure in the dictionary, and a slot short
-        // of the layout would shift every slot after it.
-        let Some(resolved): Option<Vec<_>> = slots
-            .iter()
-            .map(|slot| {
-                let symbol = match slot {
-                    // Reads a parameter, so there is no global to resolve.
-                    ContextualDictSlot::ContextEvidence { .. } => return Some((0, slot)),
-                    ContextualDictSlot::Evidence { global } => *global,
-                    ContextualDictSlot::Method { mangled, .. } => *mangled,
-                };
-                let binding = self.symbol_table.resolve(symbol)?;
-                matches!(binding.symbol_scope, crate::compiler::symbol_scope::SymbolScope::Global)
-                    .then_some((binding.index, slot))
-            })
-            .collect()
-        else {
+    fn emit_dictionary(&mut self, plan: &DictionaryPlan) -> bool {
+        // Before emitting anything: a partial load would leave operands
+        // stranded on the stack, and a slot short of the layout would shift
+        // every slot after it.
+        let Some(code) = self.dictionary_code(plan) else {
             return false;
         };
-
-        let mut body = Vec::new();
-        for (global_index, slot) in resolved {
-            match slot {
-                // Superclass evidence already in hand: one of the context
-                // dictionaries this constructor was called with.
-                ContextualDictSlot::ContextEvidence { index } => {
-                    push_operand(&mut body, OpCode::OpGetLocal, *index);
-                }
-                // Superclass evidence from another instance's global.
-                ContextualDictSlot::Evidence { .. } => {
-                    push_operand(&mut body, OpCode::OpGetGlobal, global_index);
-                }
-                // Method: a closure over a forwarder that captures the context
-                // dictionaries as free variables.
-                ContextualDictSlot::Method { arity, .. } => {
-                    let forwarder =
-                        Self::contextual_dict_forwarder(global_index, context_arity, *arity);
-                    let forwarder_index = self.add_constant(Value::Function(Arc::new(forwarder)));
-
-                    for ctx in 0..context_arity {
-                        push_operand(&mut body, OpCode::OpGetLocal, ctx);
-                    }
-                    push_closure(&mut body, forwarder_index, context_arity);
-                }
+        if plan.context_arity == 0 {
+            for (op, operands) in &code {
+                self.emit(*op, operands);
             }
+            return true;
         }
-        push_tuple(&mut body, slots.len());
+        let mut body: Vec<u8> =
+            code.iter().flat_map(|(op, operands)| make(*op, operands)).collect();
         body.push(OpCode::OpReturnValue as u8);
-
-        let constructor = CompiledFunction::new(body, context_arity, context_arity, None);
+        let constructor = CompiledFunction::new(body, plan.context_arity, plan.context_arity, None);
         let constructor_index = self.add_constant(Value::Function(Arc::new(constructor)));
         self.emit_closure_index(constructor_index, 0);
         true
+    }
+
+    /// The instructions that build the tuple `plan` describes, with the
+    /// context dictionaries in the first locals.
+    fn dictionary_code(&mut self, plan: &DictionaryPlan) -> Option<Vec<(OpCode, Vec<usize>)>> {
+        let mut code = Vec::new();
+        for slot in &plan.slots {
+            match slot {
+                DictionarySlot::Value(value) => self.dictionary_value_code(value, &mut code)?,
+                // A closure over a forwarder that captures the context
+                // dictionaries as free variables.
+                DictionarySlot::Method { mangled, arity } => {
+                    let method = self.global_index(*mangled)?;
+                    let context_arity = plan.context_arity;
+                    let forwarder = Self::contextual_dict_forwarder(method, context_arity, *arity);
+                    let forwarder = self.add_constant(Value::Function(Arc::new(forwarder)));
+                    code.extend((0..context_arity).map(|ctx| (OpCode::OpGetLocal, vec![ctx])));
+                    code.push((OpCode::OpClosure, vec![forwarder, context_arity]));
+                }
+            }
+        }
+        code.push(match plan.slots.len() {
+            count @ ..=255 => (OpCode::OpTuple, vec![count]),
+            count => (OpCode::OpTupleLong, vec![count]),
+        });
+        Some(code)
+    }
+
+    fn dictionary_value_code(
+        &mut self,
+        value: &DictionaryValue,
+        code: &mut Vec<(OpCode, Vec<usize>)>,
+    ) -> Option<()> {
+        match value {
+            DictionaryValue::Global(name) => {
+                code.push((OpCode::OpGetGlobal, vec![self.global_index(*name)?]));
+            }
+            DictionaryValue::Context(index) => code.push((OpCode::OpGetLocal, vec![*index])),
+            DictionaryValue::Field(object, index) => {
+                self.dictionary_value_code(object, code)?;
+                code.push((OpCode::OpTupleIndex, vec![*index]));
+            }
+            DictionaryValue::Applied(function, args) => {
+                code.push((OpCode::OpGetGlobal, vec![self.global_index(*function)?]));
+                for arg in args {
+                    self.dictionary_value_code(arg, code)?;
+                }
+                code.push((OpCode::OpCall, vec![args.len()]));
+            }
+        }
+        Some(())
+    }
+
+    fn global_index(&mut self, name: Identifier) -> Option<usize> {
+        let binding = self.symbol_table.resolve(name)?;
+        (binding.symbol_scope == SymbolScope::Global).then_some(binding.index)
     }
 
     /// Build the per-method forwarder `λargs. method(ctx.., args..)`.
@@ -501,153 +402,224 @@ impl Compiler {
     }
 }
 
-/// One slot of a contextual instance's dictionary.
+/// How a `__dict_*` global is built when a module loads.
 ///
-/// The slot kinds and their order are [`ClassEnv::dictionary_layout`]'s;
-/// this enum only records what the Core definition was found to hold, so the
-/// bytecode can reproduce it.
-///
-/// [`ClassEnv::dictionary_layout`]: crate::types::class_env::ClassEnv::dictionary_layout
-enum ContextualDictSlot {
-    /// Superclass evidence taken straight from one of the context
-    /// dictionaries this constructor was handed.
-    ///
-    /// `instance Middle<Int> => Top<Int>` receives the `Middle<Int>`
-    /// dictionary that `Top`'s superclass slot needs, so the slot is that
-    /// parameter rather than a global.
-    ContextEvidence {
-        /// Which context parameter, by position.
-        index: usize,
-    },
-    /// Superclass evidence read from another instance's dictionary global.
-    Evidence {
-        /// The `__dict_{Class}_{Type}` symbol.
-        global: crate::syntax::Identifier,
-    },
-    /// A method closure capturing the context dictionaries.
+/// The slots and their order are [`ClassEnv::dictionary_layout`]'s.
+struct DictionaryPlan {
+    /// How many context dictionaries it takes. With none it is a tuple, and
+    /// otherwise a function from them to one.
+    context_arity: usize,
+    slots: Vec<DictionarySlot>,
+}
+
+enum DictionarySlot {
+    /// A superclass's dictionary, or the method of an instance with no
+    /// context, which is a function already.
+    Value(DictionaryValue),
+    /// A method of a contextual instance, given the context dictionaries.
     Method {
         /// The mangled `__tc_{Class}_{Type}_{method}` symbol.
-        mangled: crate::syntax::Identifier,
+        mangled: Identifier,
         /// How many arguments the caller supplies, excluding the leading
         /// context dictionaries.
         arity: usize,
     },
 }
 
-/// How a `__dict_*` global is materialised at module load time.
-enum DictGlobal {
-    /// A plain instance: a tuple of method references, in class-declaration
-    /// order.
-    MethodTuple { methods: Vec<crate::syntax::Identifier> },
-    /// A contextual instance: a function from context dictionaries to the
-    /// method tuple.
-    ContextualConstructor {
-        /// Number of context dictionaries the constructor takes.
-        context_arity: usize,
-        slots: Vec<ContextualDictSlot>,
-    },
+/// A value worked out where a dictionary is built.
+enum DictionaryValue {
+    Global(Identifier),
+    /// One of the context dictionaries, by position.
+    Context(usize),
+    /// What a dictionary holds at an index: a superclass's.
+    Field(Box<DictionaryValue>, usize),
+    /// A contextual instance's dictionary, given its context's.
+    Applied(Identifier, Vec<DictionaryValue>),
 }
 
-impl DictGlobal {
-    /// Classify a dictionary definition's body, or `None` when it has neither
-    /// recognised shape.
-    fn classify(expr: &crate::core::CoreExpr) -> Option<Self> {
-        use crate::core::{CoreExpr, CorePrimOp};
-
-        match expr {
-            CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args, .. } => {
-                let methods: Option<Vec<_>> = args
-                    .iter()
-                    .map(|arg| match arg {
-                        CoreExpr::Var { var, .. } => Some(var.name),
-                        _ => None,
-                    })
-                    .collect();
-                methods
-                    .filter(|methods| !methods.is_empty())
-                    .map(|methods| Self::MethodTuple { methods })
-            }
-            CoreExpr::Lam { params, body, .. } => Some(Self::ContextualConstructor {
-                context_arity: params.len(),
-                slots: Self::contextual_slots(
-                    body,
-                    &params.iter().map(|param| param.id).collect::<Vec<_>>(),
-                )?,
-            }),
-            _ => None,
-        }
+impl DictionaryPlan {
+    /// The dictionary of `instance`, which another module defines. `None`
+    /// when a name it needs was never interned.
+    fn of_instance(
+        instance: &InstanceDef,
+        class_env: &ClassEnv,
+        interner: &Interner,
+    ) -> Option<Self> {
+        let class_def = class_env.lookup_class_by_id(instance.class_id)?;
+        let context_arity = instance.context.len();
+        let types = InstanceTypes::of(instance, class_env, interner);
+        let superclasses = superclass_dictionaries(instance, &types, class_env, interner)?;
+        let superclasses = superclasses
+            .iter()
+            .map(|arg| Some(DictionarySlot::Value(DictionaryValue::of_arg(arg, interner)?)));
+        let methods = class_def.methods.iter().map(|method| {
+            let mangled = interner.lookup(&crate::types::class_env::mangled_method_name(
+                instance.class_id,
+                &instance.type_key,
+                interner.resolve(method.name),
+                interner,
+            ))?;
+            Some(match context_arity {
+                0 => DictionarySlot::Value(DictionaryValue::Global(mangled)),
+                _ => DictionarySlot::Method { mangled, arity: method.arity },
+            })
+        });
+        let slots = superclasses.chain(methods).collect::<Option<_>>()?;
+        Some(Self { context_arity, slots })
     }
 
-    /// Extract the method slots from a contextual dictionary body,
-    /// `MakeTuple(λargs. __tc_*(ctx.., args..))`.
-    ///
-    /// Core lowering hoists each method closure into a `let`, so the tuple
-    /// elements are usually variables referring to those bindings rather than
-    /// inline lambdas. Both forms are accepted.
-    fn contextual_slots(
-        body: &crate::core::CoreExpr,
-        context: &[CoreBinderId],
-    ) -> Option<Vec<ContextualDictSlot>> {
-        use crate::core::{CoreExpr, CorePrimOp};
-
-        let mut bound: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
-        let mut cursor = body;
-        while let CoreExpr::Let { var, rhs, body, .. } = cursor {
-            bound.insert(var.id, rhs.as_ref());
-            cursor = body;
-        }
-
-        let CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args, .. } = cursor else {
+    /// The dictionary a Core definition builds, or `None` when its body has
+    /// neither shape: a tuple, or a function that returns one.
+    fn of_core(expr: &CoreExpr) -> Option<Self> {
+        let (context, body): (Vec<_>, _) = match expr {
+            CoreExpr::Lam { params, body, .. } => {
+                (params.iter().map(|param| param.id).collect(), body.as_ref())
+            }
+            body => (Vec::new(), body),
+        };
+        // Core names each part of the tuple in a `let`.
+        let mut bound = HashMap::new();
+        let CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args, .. } = under_lets(body, &mut bound)
+        else {
             return None;
         };
-
-        args.iter().map(|slot| Self::contextual_slot(slot, &bound, context)).collect()
+        let slots: Vec<_> = args
+            .iter()
+            .map(|slot| DictionarySlot::of_core(slot, &mut bound, &context))
+            .collect::<Option<_>>()?;
+        (!slots.is_empty()).then_some(Self { context_arity: context.len(), slots })
     }
 
-    /// Read one dictionary slot.
-    ///
-    /// A method slot is a lambda forwarding to a mangled method, either inline
-    /// or reached through a `let` binding. A superclass evidence slot is a
-    /// reference to another dictionary global, applied to this instance's
-    /// context dictionaries when that superclass instance is contextual too.
-    fn contextual_slot(
-        slot: &crate::core::CoreExpr,
-        bound: &HashMap<CoreBinderId, &crate::core::CoreExpr>,
-        context: &[CoreBinderId],
-    ) -> Option<ContextualDictSlot> {
-        use crate::core::CoreExpr;
+    /// The globals that must hold their values before it is built.
+    fn globals(&self) -> Vec<Identifier> {
+        let mut globals = Vec::new();
+        for slot in &self.slots {
+            if let DictionarySlot::Value(value) = slot {
+                value.collect_globals(&mut globals);
+            }
+        }
+        globals
+    }
+}
 
+impl DictionarySlot {
+    fn of_core<'a>(
+        slot: &'a CoreExpr,
+        bound: &mut HashMap<CoreBinderId, &'a CoreExpr>,
+        context: &[CoreBinderId],
+    ) -> Option<Self> {
         let slot = match slot {
             CoreExpr::Var { var, .. } => {
                 var.binder.and_then(|binder| bound.get(&binder).copied()).unwrap_or(slot)
             }
             other => other,
         };
+        let CoreExpr::Lam { params, body, .. } = slot else {
+            return Some(Self::Value(DictionaryValue::of_core(slot, bound, context)?));
+        };
+        // A method slot is a lambda forwarding to a mangled method.
+        let CoreExpr::App { func, .. } = body.as_ref() else {
+            return None;
+        };
+        let CoreExpr::Var { var, .. } = func.as_ref() else {
+            return None;
+        };
+        Some(Self::Method { mangled: var.name, arity: params.len() })
+    }
+}
 
-        // The three shapes are distinguishable without reading any name: a
-        // method slot is a closure, and superclass evidence is a reference to
-        // a dictionary global — bare when that instance is plain, applied to
-        // this instance's context dictionaries when it is contextual.
-        match slot {
-            CoreExpr::Var { var, .. } => match var
-                .binder
-                .and_then(|binder| context.iter().position(|param| *param == binder))
-            {
-                Some(index) => Some(ContextualDictSlot::ContextEvidence { index }),
-                None => Some(ContextualDictSlot::Evidence { global: var.name }),
-            },
-            CoreExpr::Lam { params, body, .. } => {
-                let CoreExpr::App { func, .. } = body.as_ref() else {
-                    return None;
+impl DictionaryValue {
+    fn of_arg(arg: &DictArg, interner: &Interner) -> Option<Self> {
+        Some(match arg {
+            DictArg::Global { instance } => Self::Global(instance.dict_name(interner)?),
+            DictArg::Applied { instance, context } => {
+                let args = context.iter().map(|arg| Self::of_arg(arg, interner));
+                Self::Applied(instance.dict_name(interner)?, args.collect::<Option<_>>()?)
+            }
+            DictArg::Param { index, path, .. } => path
+                .iter()
+                .fold(Self::Context(*index), |object, &slot| Self::Field(Box::new(object), slot)),
+            DictArg::None => return None,
+        })
+    }
+
+    fn of_core<'a>(
+        value: &'a CoreExpr,
+        bound: &mut HashMap<CoreBinderId, &'a CoreExpr>,
+        context: &[CoreBinderId],
+    ) -> Option<Self> {
+        match under_lets(value, bound) {
+            CoreExpr::Var { var, .. } => {
+                let Some(binder) = var.binder else {
+                    return Some(Self::Global(var.name));
                 };
+                if let Some(index) = context.iter().position(|param| *param == binder) {
+                    return Some(Self::Context(index));
+                }
+                match bound.get(&binder).copied() {
+                    Some(value) => Self::of_core(value, bound, context),
+                    None => Some(Self::Global(var.name)),
+                }
+            }
+            CoreExpr::TupleField { object, index, .. } => {
+                Some(Self::Field(Box::new(Self::of_core(object, bound, context)?), *index))
+            }
+            CoreExpr::App { func, args, .. } => {
                 let CoreExpr::Var { var, .. } = func.as_ref() else {
                     return None;
                 };
-                Some(ContextualDictSlot::Method { mangled: var.name, arity: params.len() })
+                let args = args.iter().map(|arg| Self::of_core(arg, bound, context));
+                Some(Self::Applied(var.name, args.collect::<Option<_>>()?))
             }
             _ => None,
         }
     }
+
+    fn collect_globals(&self, out: &mut Vec<Identifier>) {
+        match self {
+            Self::Global(name) => out.push(*name),
+            Self::Context(_) => {}
+            Self::Field(object, _) => object.collect_globals(out),
+            Self::Applied(function, args) => {
+                out.push(*function);
+                args.iter().for_each(|arg| arg.collect_globals(out));
+            }
+        }
+    }
+}
+
+/// The body of `expr`'s leading `let`s, with what each binds in `bound`.
+fn under_lets<'a>(
+    mut expr: &'a CoreExpr,
+    bound: &mut HashMap<CoreBinderId, &'a CoreExpr>,
+) -> &'a CoreExpr {
+    while let CoreExpr::Let { var, rhs, body, .. } = expr {
+        bound.insert(var.id, rhs);
+        expr = body;
+    }
+    expr
+}
+
+/// `plans` with each dictionary after the ones it is built from, which may
+/// run code: a contextual superclass instance's function.
+fn in_dependency_order(
+    mut plans: Vec<(Identifier, usize, DictionaryPlan)>,
+) -> Vec<(Identifier, usize, DictionaryPlan)> {
+    let mut ordered = Vec::with_capacity(plans.len());
+    while !plans.is_empty() {
+        let waiting: Vec<_> = plans.iter().map(|(name, ..)| *name).collect();
+        let (ready, rest): (Vec<_>, Vec<_>) = plans.into_iter().partition(|(name, _, plan)| {
+            plan.globals().iter().all(|global| global == name || !waiting.contains(global))
+        });
+        if ready.is_empty() {
+            // A cycle: keep the order for the rest.
+            ordered.extend(rest);
+            break;
+        }
+        ordered.extend(ready);
+        plans = rest;
+    }
+    ordered
 }
 
 /// Append `op` with a single two-byte operand.
@@ -657,15 +629,4 @@ fn push_operand(code: &mut Vec<u8>, op: OpCode, operand: usize) {
         OpCode::OpGetLocal | OpCode::OpGetFree => code.push(operand as u8),
         _ => code.extend_from_slice(&(operand as u16).to_be_bytes()),
     }
-}
-
-fn push_closure(code: &mut Vec<u8>, const_index: usize, num_free: usize) {
-    code.push(OpCode::OpClosure as u8);
-    code.extend_from_slice(&(const_index as u16).to_be_bytes());
-    code.push(num_free as u8);
-}
-
-fn push_tuple(code: &mut Vec<u8>, count: usize) {
-    code.push(OpCode::OpTuple as u8);
-    code.extend_from_slice(&(count as u16).to_be_bytes());
 }
