@@ -932,9 +932,10 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
         CoreType::Var(_)
         | CoreType::Con(_)
         | CoreType::App(..)
-        | CoreType::Forall(..)
         | CoreType::Assoc(..)
         | CoreType::Row(_) => FluxRep::TaggedRep,
+        // Types are erased, so a polymorphic value is its body's value.
+        CoreType::Forall(_, body) => rep_of(body),
     }
 }
 
@@ -984,6 +985,7 @@ mod tests {
             (T::Con(Tc::List), R::TaggedRep),
             (T::App(Box::new(T::Var(0)), vec![T::Int]), R::TaggedRep),
             (T::Forall(vec![(0, Kind::Type)], Box::new(T::Var(0))), R::TaggedRep),
+            (T::Forall(vec![(0, Kind::Type)], Box::new(T::List(Box::new(T::Var(0))))), R::BoxedRep),
         ];
         for (ty, rep) in cases {
             assert_eq!(rep_of(&ty), rep, "{ty:?}");
