@@ -4852,6 +4852,25 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-316 — A function that calls itself at another type is lowered for one type only — FIXED 2026-12-23
+
+**Severity:** Low (a wrong type in Core, with no wrong output known) · **Area:** `collect_specializations` (`src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `annot_polymorphic_recursion.flx`
+
+```flux
+fn nest<a>(n: Int, x: a) -> Int { if n <= 0 { 0 } else { nest(n - 1, [x]) + 1 } }
+fn main() with IO { print(nest(3, 7)) }   // 3
+```
+
+A function that every caller uses at one type is lowered at that type
+(proposal 0187). A function's calls of itself were left out of the count, as
+always being at its own type. `nest` has its signature written out, so it may
+call itself at `List<a>`. It was lowered with `x: Int`, then passed `x` a list.
+A value of unknown type is boxed where it crosses a call, which kept the output
+right.
+
+**Fixed 2026-12-23.** Such a function stays polymorphic.
+`a_function_recursive_at_another_type_stays_polymorphic_ki316` checks it.
+
 ### KI-315 — An expression the compiler makes can have the type of an unrelated one — FIXED 2026-12-23
 
 **Severity:** Low (a wrong type in Core, with no wrong output known) · **Area:** `src/ast/desugar.rs`, `src/ast/type_infer/expression/mod.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `correct_beside_a_constrained_call_ki273.flx`
