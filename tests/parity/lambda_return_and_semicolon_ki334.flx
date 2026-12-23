@@ -2,6 +2,12 @@
 // bug: KI-334. A lambda's `return` was checked against the result of the
 //      function around it, and what follows a `return` against the lambda's.
 //      Both refused correct programs.
+// parity-expected-stdout-begin
+// "n is 5"
+// 2
+// 3
+// 3
+// parity-expected-stdout-end
 
 fn call(f: (Int) -> Int) -> Int { f(1) }
 

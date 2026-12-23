@@ -2,6 +2,12 @@
 // bug: KI-335. Applying a lambda in Core put its `return` in the function
 //      around the call, which then stopped there. `applied(1)` gave 5 on
 //      every way, and `passed()` gave 5 with --optimize.
+// parity-expected-stdout-begin
+// 105
+// (105, 100)
+// (105, 100)
+// (117, 110)
+// parity-expected-stdout-end
 
 fn call(f: (Int) -> Int, n: Int) -> Int { f(n) }
 
