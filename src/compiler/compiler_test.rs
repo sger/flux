@@ -3622,7 +3622,7 @@ fn uses() { total([3]) }
     assert_eq!(
         core,
         "def __dict_Sized_Int =
-(MakeTuple(__tc_Sized_Int_size) : Dict<Sized<Int>>)
+(MakeTuple((__tc_Sized_Int_size : (Int) -> Int)) : Dict<Sized<Int>>)
 def __dict_Sized_List<a> =
 Λa. λ__dict_Sized: Dict<Sized<a>>.
     (MakeTuple((λ__x0: List<a>.
