@@ -3518,6 +3518,32 @@ fn uses() { pick(1, \y -> y + 1, 2) }
     );
 }
 
+/// The function call `==` becomes had no id of its own, and neither has the
+/// `match` a field access becomes, so `on` was given the type of `eq`.
+#[test]
+fn a_field_beside_an_operator_has_its_own_type_ki315() {
+    let core = lowered_definitions(
+        r#"
+data Switch { Switch { on: Bool } }
+fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
+fn is_on(s: Switch) -> Bool {
+    let on = s.on
+    on
+}
+"#,
+        &["is_on"],
+    );
+    assert_eq!(
+        core,
+        "letrec is_on : (Switch) -> Bool =
+λs: Switch.
+    let on: Bool = (case (s : Switch) of
+      Switch(on: Bool) →
+        on)
+    (on : Bool)"
+    );
+}
+
 /// Proposal 0213, Phase 2: a dictionary's type names its class and the types
 /// it is for, as a parameter, an argument and a definition. An instance with
 /// a context is a polymorphic function from its context's dictionaries.
