@@ -1,0 +1,41 @@
+// parity: vm, vm_cached, vm_strict, vm_opt, llvm, llvm_opt
+// expect: success
+// bug: KI-190. The VM checks a value against a function's declared or inferred
+//      types where it is passed or returned. A lambda with an unannotated
+//      parameter says nothing about its types, and was refused with E1004.
+// parity-expected-stdout-begin
+// 3
+// 3
+// 15
+// "kept"
+// 100
+// [2, 3]
+// parity-expected-stdout-end
+
+fn curried(a: Int) -> (Int) -> Int { \b -> a + b }
+
+// The return type is inferred from the body and its one use.
+fn make_adder(base) { fn(x) { base + x } }
+
+fn constant<a, b>(x: a) -> ((b) -> a) { \(y: b) -> x }
+
+// `f` is inferred.
+fn rep(i, n, f) { if i > n { 0 } else { f(i) + rep(i + 1, n, f) } }
+fn nested(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> x + y))) }
+
+fn each(f: (Int) -> Int, xs: List<Int>) -> List<Int> {
+    match xs {
+        [h | t] -> [f(h) | each(f, t)],
+        _ -> []
+    }
+}
+
+fn main() with IO {
+    let g = curried(1)
+    print(g(2))
+    print(curried(1)(2))
+    print(make_adder(10)(5))
+    print(constant("kept")(1))
+    print(nested(4))
+    print(each(\x -> x + 1, [1, 2]))
+}
