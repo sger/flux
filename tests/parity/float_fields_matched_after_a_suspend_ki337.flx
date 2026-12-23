@@ -1,0 +1,41 @@
+// parity: vm, llvm, llvm_opt, llvm_verify, llvm_heap
+// bug: KI-337. Natively, the code after a call that may suspend forgot that a
+//      constructor's Float fields are raw when it matched one. `--verify-each`
+//      refused such a program with E997.
+
+import Flow.Async as Async
+
+data Item { Named(String, Float), Mixed(Int, Float, Float) }
+
+fn pick(n: Int) -> Item { if n > 1 { Mixed(n, 2.5, 3.5) } else { Named("a", 1.5) } }
+
+fn pause(n: Int) -> Int with Async {
+    Async.sleep(1)
+    n
+}
+
+fn weight(n: Int) -> Float with Async {
+    let k = pause(n)
+    match pick(k) {
+        Named(_, w) -> do {
+            let b = pause(2)
+            w + 1.0
+        },
+        Mixed(_, x, y) -> do {
+            let b = pause(2)
+            let c = pause(3)
+            x * 2.0 + y
+        },
+    }
+}
+
+fn both() -> (Float, Float) with Async { (weight(1), weight(2)) }
+
+fn main() with IO {
+    print("start")
+    match pick(1) {
+        Named(_, w) -> print(w + 1.0),
+        Mixed(_, x, y) -> print(x + y),
+    }
+    print(Async.run_async(both))
+}
