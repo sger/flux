@@ -1,0 +1,30 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-334. A lambda passed as an argument was checked without the `()` a
+//      body ending in `;` gives, and a `return` in a checked block wasn't
+//      compared with the function's result. Both programs compiled: the VM
+//      failed, and native printed the wrong value.
+
+fn call(f: (Int) -> Int) -> Int { f(1) }
+
+fn semicolon() -> Int {
+    call(fn(x) { x * 2; }) //~ E300
+}
+
+fn returned() -> Int {
+    call(fn(x) {
+        if x > 0 { return "text"; } //~ E300
+        x
+    })
+}
+
+fn return_in_do(n: Int) -> String {
+    let r: Int = do { return n; } //~ E300
+    "never"
+}
+
+fn main() with IO {
+    print(semicolon())
+    print(returned())
+    print(return_in_do(3))
+}
