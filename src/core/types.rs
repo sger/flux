@@ -1437,4 +1437,23 @@ mod tests {
         assert!(!same(element(T::Var(7)), T::Int));
         assert!(same(element(T::Var(8)), T::Int));
     }
+
+    /// A method's signature names its class's associated types as such.
+    #[test]
+    fn a_dictionarys_method_returns_an_associated_type() {
+        let src = "class Collection<c> { type Element<c>\n fn first(c: c) -> Element<c> }";
+        let (statements, interner) = parse(src);
+        let (env, _, diagnostics) = ClassEnv::from_statements(&statements, &interner);
+        assert!(diagnostics.is_empty(), "class errors: {diagnostics:?}");
+        let class = env.classes.values().find(|c| interner.resolve(c.name) == "Collection");
+        let class = class.expect("the class is declared").class_id();
+        let element = interner.lookup("Element").expect("interned");
+        let dictionary = T::Dict(class, vec![T::Int]);
+        let fields = DictTable::from_class_env(&env, &interner).fields_at(&dictionary);
+        let returned = T::Assoc(class, element, vec![T::Int]);
+        assert_eq!(
+            fields,
+            Some(vec![T::Function(vec![T::Int], CoreEffectRow::pure(), Box::new(returned))])
+        );
+    }
 }
