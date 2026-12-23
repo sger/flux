@@ -63,6 +63,7 @@ mod builder;
 mod cfg_bytecode;
 mod cfg_stack_code;
 pub mod compilation_scope;
+mod constrained_value;
 mod constructor_info;
 mod contracts;
 mod debug_sites;
@@ -1254,6 +1255,8 @@ pub struct Compiler {
     /// deciding which instance a call uses happens once rather than at six
     /// independent sites.
     pub(super) evidence_map: crate::types::evidence::EvidenceMap,
+    /// The function of the call being compiled, which isn't used as a value.
+    pub(super) compiling_callee: Option<ExprId>,
     pub(super) contextual_function_contracts: HashMap<ExprId, FunctionContract>,
     /// The current unit's private module members' schemes, by (module,
     /// member). Never exported: a private member is in no interface.
@@ -1889,6 +1892,7 @@ impl Compiler {
             hm_expr_types: HashMap::new(),
             type_records: Default::default(),
             evidence_map: crate::types::evidence::EvidenceMap::new(),
+            compiling_callee: None,
             contextual_function_contracts: HashMap::new(),
             private_member_schemes: HashMap::new(),
             cached_member_schemes: HashMap::new(),

@@ -1662,7 +1662,7 @@ impl Compiler {
         }
     }
 
-    fn runtime_dictionary_parameter_names(
+    pub(super) fn runtime_dictionary_parameter_names(
         &mut self,
         constraints: &[crate::ast::type_infer::constraint::SchemeConstraint],
     ) -> Vec<Symbol> {
