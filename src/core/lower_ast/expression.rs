@@ -39,10 +39,8 @@ impl<'a> super::AstLowerer<'a> {
 
     pub(super) fn lower_expr(&mut self, expr: &Expression) -> CoreExpr {
         match expr {
-            // Not called: a constrained function passed as a value gets no
-            // dictionaries (KI-090, Phase 3a).
             Expression::Identifier { .. } | Expression::MemberAccess { .. } => {
-                self.lower_callee(expr, 0)
+                self.lower_name_as_value(expr)
             }
 
             Expression::Integer { value, span, .. } => CoreExpr::Lit(CoreLit::Int(*value), *span),
