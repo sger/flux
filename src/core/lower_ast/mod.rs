@@ -759,18 +759,24 @@ impl<'a> AstLowerer<'a> {
 
     /// Look up a function's parameter types from the TypeEnv and create
     /// typed binders. Falls back to untyped binders if TypeEnv is unavailable.
-    /// The scheme of the function named `fn_name` that is being lowered.
+    /// The scheme of the top-level or module function being lowered: the one
+    /// inference recorded for `id`, its declaration.
     ///
-    /// @KI-217: a module function's scheme is the one inference recorded for
-    /// it as a member of its module. The final type environment's binding of
-    /// the bare name is whatever was bound last under that name, an exposed,
+    /// @KI-314: not the type environment's when there is a record. That one
+    /// keeps a variable the function was never generalised over, after a use
+    /// has solved it.
+    ///
+    /// @KI-217: without a record, a module function's scheme is the one it has
+    /// as a member of its module. The final type environment's binding of the
+    /// bare name is whatever was bound last under that name, an exposed,
     /// prelude or top-level function's, so it is never used inside a module;
     /// without member schemes the function's parameters stay untyped.
     fn function_scheme(
         &self,
+        id: ExprId,
         fn_name: crate::syntax::Identifier,
     ) -> Option<&'a crate::types::scheme::Scheme> {
-        match self.current_module_name {
+        self.recorded_scheme(id).or_else(|| match self.current_module_name {
             Some(module) => self.member_schemes.and_then(|members| {
                 members
                     .public
@@ -778,15 +784,25 @@ impl<'a> AstLowerer<'a> {
                     .or_else(|| members.private.get(&(module, fn_name)))
             }),
             None => self.type_env.and_then(|env| env.lookup(fn_name)),
+        })
+    }
+
+    /// The scheme inference recorded for the binding `id`. A generated one has
+    /// no id of its own.
+    fn recorded_scheme(&self, id: ExprId) -> Option<&'a crate::types::scheme::Scheme> {
+        if id == ExprId::UNSET {
+            return None;
         }
+        self.records?.binding_schemes.get(&id)
     }
 
     fn bind_fn_params(
         &mut self,
+        id: ExprId,
         fn_name: crate::syntax::Identifier,
         parameters: &[crate::syntax::Identifier],
     ) -> Vec<CoreBinder> {
-        let scheme = self.function_scheme(fn_name);
+        let scheme = self.function_scheme(id, fn_name);
         self.bind_params_from_scheme(scheme, parameters)
             .unwrap_or_else(|| parameters.iter().map(|&p| self.bind_name(p)).collect())
     }
@@ -816,13 +832,13 @@ impl<'a> AstLowerer<'a> {
     /// @KI-295: not looked up by name, which finds whatever function of that
     /// name the final type environment bound last.
     fn nested_function_scheme(&self, id: ExprId) -> Option<&'a crate::types::scheme::Scheme> {
-        self.records?.binding_schemes.get(&id)
+        self.recorded_scheme(id)
     }
 
     /// The binder of the top-level or module function `fn_name`, of its
     /// whole type.
-    fn bind_function_name(&mut self, fn_name: crate::syntax::Identifier) -> CoreBinder {
-        let ty = self.full_function_core_type_from_name(fn_name);
+    fn bind_function_name(&mut self, id: ExprId, fn_name: crate::syntax::Identifier) -> CoreBinder {
+        let ty = self.full_function_core_type(id, fn_name);
         self.bind_name_of_type(fn_name, ty)
     }
 
@@ -875,12 +891,13 @@ impl<'a> AstLowerer<'a> {
         self.lambda_signature_from_infer_type(self.hm_expr_types.get(&id))
     }
 
-    fn lambda_signature_from_function_name(
+    fn function_signature(
         &self,
+        id: ExprId,
         fn_name: crate::syntax::Identifier,
     ) -> (Vec<Option<super::CoreType>>, Option<super::CoreType>) {
         self.lambda_signature_from_infer_type(
-            self.function_scheme(fn_name).map(|scheme| &scheme.infer_type),
+            self.function_scheme(id, fn_name).map(|scheme| &scheme.infer_type),
         )
     }
 
@@ -905,11 +922,12 @@ impl<'a> AstLowerer<'a> {
     /// variable its type mentions, so each one is quantified, whether or not
     /// its scheme lists it: a generated instance method's scheme leaves its
     /// dictionary parameter's out.
-    fn full_function_core_type_from_name(
+    fn full_function_core_type(
         &self,
+        id: ExprId,
         fn_name: crate::syntax::Identifier,
     ) -> Option<super::CoreType> {
-        let scheme = self.function_scheme(fn_name)?;
+        let scheme = self.function_scheme(id, fn_name)?;
         let body = super::CoreType::from_infer(&self.under_active_subst(&scheme.infer_type));
         let vars: Vec<_> = scheme.forall.iter().copied().chain(body.free_type_vars()).collect();
         Some(super::CoreType::quantified(&vars, body))
@@ -925,7 +943,7 @@ impl<'a> AstLowerer<'a> {
     /// A `let`'s type: the scheme inference recorded for it by its value's
     /// id, or else its value's type.
     fn let_core_type(&self, value: ExprId) -> Option<super::CoreType> {
-        match self.records.and_then(|records| records.binding_schemes.get(&value)) {
+        match self.recorded_scheme(value) {
             Some(scheme) => Some(self.scheme_core_type(scheme)),
             None => self.expr_core_type(value),
         }
@@ -1048,10 +1066,9 @@ impl<'a> AstLowerer<'a> {
                 // are the whole point.
                 let restore_subst = self.active_subst.take();
                 self.active_subst = self.specializations.get(name).cloned();
-                let mut binder = self.bind_function_name(*name);
-                let mut params = self.bind_fn_params(*name, parameters);
-                let (mut param_types, inferred_result_ty) =
-                    self.lambda_signature_from_function_name(*name);
+                let mut binder = self.bind_function_name(*id, *name);
+                let mut params = self.bind_fn_params(*id, *name, parameters);
+                let (mut param_types, inferred_result_ty) = self.function_signature(*id, *name);
                 // Guard: param_types must match params length. If the scheme's
                 // Fun type has a different arity (e.g., from cross-function
                 // inlining or module-scoped name shadowing), discard param_types
@@ -1086,9 +1103,8 @@ impl<'a> AstLowerer<'a> {
                 // Preserve the full inferred function type for semantic/debug
                 // Core dumps. Downstream lowering can peel `forall` wrappers
                 // when it needs concrete parameter/return metadata.
-                def.result_ty = self
-                    .full_function_core_type_from_name(*name)
-                    .or_else(|| inferred_result_ty.clone());
+                def.result_ty =
+                    self.full_function_core_type(*id, *name).or_else(|| inferred_result_ty.clone());
                 // If HM didn't resolve the result type, fall back to the
                 // source return-type annotation.  This is critical for
                 // recursive functions where HM may leave the return type as
@@ -1195,10 +1211,9 @@ impl<'a> AstLowerer<'a> {
                     out.push(def);
                 }
                 Statement::Function { name, parameters, body, intrinsic, span, id, .. } => {
-                    let mut binder = self.bind_function_name(*name);
-                    let mut params = self.bind_fn_params(*name, parameters);
-                    let (mut param_types, result_ty) =
-                        self.lambda_signature_from_function_name(*name);
+                    let mut binder = self.bind_function_name(*id, *name);
+                    let mut params = self.bind_fn_params(*id, *name, parameters);
+                    let (mut param_types, result_ty) = self.function_signature(*id, *name);
                     if !param_types.is_empty() && param_types.len() != params.len() {
                         param_types = Vec::new();
                     }
@@ -1223,7 +1238,7 @@ impl<'a> AstLowerer<'a> {
                     };
                     let expr = self.generalised(&binder, expr);
                     let mut def = CoreDef::new(binder, expr, true, *span);
-                    def.result_ty = self.full_function_core_type_from_name(*name);
+                    def.result_ty = self.full_function_core_type(*id, *name);
                     out.push(def);
                 }
                 Statement::Module { name, body, .. } => {
