@@ -7,6 +7,7 @@ use crate::cfg::{FunctionId, IrFunction, IrInstr, IrProgram, IrTerminator};
 use crate::compiler::constructor_info::ConstructorInfo;
 use crate::compiler::effect_rows::EffectRow;
 use crate::compiler::hm_expr_typer::HmExprTypeResult;
+use crate::core::passes::lint::LintFlags;
 use crate::syntax::expression::ExprId;
 use crate::types::infer_effect_row::InferEffectRow;
 use crate::types::{TypeVarId, infer_type::InferType, scheme::Scheme};
@@ -1410,6 +1411,9 @@ pub struct ProgramMetrics {
     pub core_size: usize,
     /// Binders in that Core with no recorded type (proposal 0213, task 0.4).
     pub core_untyped_binders: usize,
+    /// Comparisons the typed lint let pass because it doesn't know a type
+    /// (proposal 0213, task 2.5).
+    pub core_unsolved_types: usize,
 }
 
 struct FinalInferenceResult<'a> {
@@ -2062,6 +2066,7 @@ impl Compiler {
             optimize,
             define_dictionaries,
             None,
+            LintFlags::LOWERED,
         )
         .map(|(core, _)| core)
     }
@@ -2081,13 +2086,14 @@ impl Compiler {
         crate::core::lower_ast::ModuleMemberSchemes { public, private }
     }
 
-    /// `program_to_lower` in typed Core, linted, with the dictionaries it
-    /// names when `define_dictionaries` is set.
+    /// `program_to_lower` in typed Core, linted as `flags` says, with the
+    /// dictionaries it names when `define_dictionaries` is set.
     #[allow(clippy::result_large_err)]
     fn lower_typed_core_from_program(
         &self,
         program_to_lower: &Program,
         define_dictionaries: bool,
+        flags: LintFlags,
     ) -> Result<crate::core::CoreProgram, Diagnostic> {
         let class_env_ref =
             if self.class_env.classes.is_empty() { None } else { Some(&self.class_env) };
@@ -2112,7 +2118,7 @@ impl Compiler {
             &mut core,
             define_dictionaries.then_some(&self.class_env),
             Some(&self.interner),
-            crate::core::passes::lint::LintFlags::LOWERED,
+            flags,
         )?;
         Ok(core)
     }
@@ -2124,9 +2130,11 @@ impl Compiler {
         optimize: bool,
         define_dictionaries: bool,
         pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+        flags: LintFlags,
     ) -> Result<(crate::core::CoreProgram, Vec<crate::core::InlineSite>), Diagnostic> {
         crate::shared::opt_bisect::set_module(&self.file_path);
-        let mut core = self.lower_typed_core_from_program(program_to_lower, define_dictionaries)?;
+        let mut core =
+            self.lower_typed_core_from_program(program_to_lower, define_dictionaries, flags)?;
         crate::core::erase_types(&mut core);
         if let Some(slot) = pre_pass_core {
             *slot = Some(core.clone());
@@ -2158,12 +2166,14 @@ impl Compiler {
         optimize: bool,
         define_dictionaries: bool,
         pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+        flags: LintFlags,
     ) -> Result<crate::aether::AetherProgram, Diagnostic> {
         let (core, inline_sites) = self.lower_core_from_program_capturing(
             program_to_lower,
             optimize,
             define_dictionaries,
             pre_pass_core,
+            flags,
         )?;
         let preloaded_registry = self.build_preloaded_borrow_registry(program_to_lower);
         let (mut aether, _) = crate::aether::lower_core_to_native_aether_program(
@@ -2274,12 +2284,18 @@ impl Compiler {
         program: &Program,
         optimize: bool,
     ) -> Result<crate::aether::AetherProgram, Diagnostic> {
+        let program_to_lower = self.program_to_lower_with_preloaded(program, optimize);
+        self.lower_aether_from_program(&program_to_lower, optimize, true, None, LintFlags::LOWERED)
+    }
+
+    /// [`Self::program_to_lower`] for a program that is one module of several.
+    fn program_to_lower_with_preloaded(&mut self, program: &Program, optimize: bool) -> Program {
         let optimized = self.optimize_for_lowering(program.clone(), optimize);
         let prepared = self.prepare_program_for_lowering_with_preloaded(&optimized);
         self.apply_hm_final(&prepared.hm_final);
         let mut program_to_lower = prepared.effective_program.into_owned();
         self.apply_named_field_desugar(&mut program_to_lower);
-        self.lower_aether_from_program(&program_to_lower, optimize, true, None)
+        program_to_lower
     }
 
     fn prepare_program_for_lowering_internal<'a>(
@@ -6550,7 +6566,7 @@ impl Compiler {
         optimize: bool,
     ) -> Result<String, Diagnostic> {
         let program = self.program_to_lower(program, optimize);
-        let core = self.lower_typed_core_from_program(&program, true)?;
+        let core = self.lower_typed_core_from_program(&program, true, LintFlags::LOWERED)?;
         Ok(crate::core::display::display_program_debug(&core, &self.interner))
     }
 
@@ -6637,17 +6653,19 @@ impl Compiler {
         emit_entry_main: bool,
     ) -> Result<crate::llvm::LlvmModule, Diagnostic> {
         let _ = self.phase_collection(program);
-        let optimized = self.optimize_for_lowering(program.clone(), optimize);
-        let prepared = self.prepare_program_for_lowering_with_preloaded(&optimized);
-        self.apply_hm_final(&prepared.hm_final);
-        let mut effective_program = prepared.effective_program.into_owned();
-        self.apply_named_field_desugar(&mut effective_program);
+        let effective_program = self.program_to_lower_with_preloaded(program, optimize);
         let mut pre_pass_core = None;
         let capture = self.debug_level.is_enabled().then_some(&mut pre_pass_core);
         self.intern_owned_clone_names(&effective_program.statements);
         // @KI-256: part b. A native module gives functions raw Int workers.
         self.raw_int_workers = true;
-        let aether = self.lower_aether_from_program(&effective_program, optimize, true, capture)?;
+        let aether = self.lower_aether_from_program(
+            &effective_program,
+            optimize,
+            true,
+            capture,
+            LintFlags::COMPILED,
+        )?;
         if let Some(core) = &pre_pass_core {
             self.record_debug_info(core);
         }
@@ -6807,8 +6825,16 @@ impl Compiler {
                 _ => None,
             })
             .collect();
-        let aether = self.lower_aether_report_program(program, optimize)?;
-        let mut metrics = ProgramMetrics::default();
+        let program = self.program_to_lower_with_preloaded(program, optimize);
+        let typed = self.lower_typed_core_from_program(&program, true, LintFlags::LOWERED)?;
+        let unsolved =
+            crate::core::passes::lint::types::check_types(&typed, Some(&self.interner)).unsolved;
+        let aether =
+            self.lower_aether_from_program(&program, optimize, true, None, LintFlags::LOWERED)?;
+        let mut metrics = ProgramMetrics {
+            core_unsolved_types: own.iter().filter_map(|name| unsolved.get(name)).sum(),
+            ..Default::default()
+        };
         for def in aether.defs().iter().filter(|def| own.contains(&def.name)) {
             metrics.aether.add(&crate::aether::collect_stats(&def.expr));
         }

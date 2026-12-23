@@ -2,6 +2,7 @@ use crate::cfg::{
     IrPassContext, IrProgram, lower_core_to_ir, lower_program_to_core_typed, run_ir_pass_pipeline,
 };
 use crate::core::CoreProgram;
+use crate::core::passes::lint::LintFlags;
 use crate::core::passes::{
     run_core_passes_making_copies, run_core_passes_with_interner_and_warnings,
 };
@@ -13,10 +14,12 @@ use super::super::Compiler;
 impl Compiler {
     /// Phase 4: Lower AST to backend IR and run IR pass pipeline.
     ///
-    /// Returns the lowered IR program, or drains accumulated errors on failure.
+    /// `flags` says how to lint Core as lowered. Returns the lowered IR
+    /// program, or drains accumulated errors on failure.
     pub(in crate::compiler) fn phase_ir_lowering(
         &mut self,
         program: &Program,
+        flags: LintFlags,
     ) -> Result<IrProgram, Vec<Diagnostic>> {
         self.deferred_lowering_error = None;
         let mut program = program.clone();
@@ -36,6 +39,7 @@ impl Compiler {
             Some(&self.evidence_map),
             Some(self.module_member_schemes()),
             capture,
+            flags,
         );
         let lowered = match core {
             Ok(core) => self.lower_core_after_passes(core, debug),

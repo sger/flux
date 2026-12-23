@@ -3,7 +3,8 @@ use std::borrow::Cow;
 use crate::ast::expand_effect_aliases::expand_effect_aliases_in_program;
 use crate::ast::expand_type_aliases::expand_type_aliases_in_program;
 use crate::ast::route_effectful_primops::route_effectful_primops_and_synthesize_handlers;
-use crate::diagnostics::Diagnostic;
+use crate::core::passes::lint::LintFlags;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::syntax::program::Program;
 use crate::syntax::statement::Statement;
 use crate::syntax::symbol::Symbol;
@@ -99,7 +100,16 @@ impl Compiler {
 
         // Phase 4: IR lowering (uses the possibly-optimized program)
         let effective_program = ti.final_program.as_ref();
-        let ir_program = self.phase_ir_lowering(effective_program)?;
+        // A program inference refuses has types that disagree: its own errors
+        // say so, not the lint.
+        let has_error =
+            |diags: &[Diagnostic]| diags.iter().any(|d| d.severity() == Severity::Error);
+        let flags = if has_error(&self.errors) || has_error(&ti.hm_diagnostics) {
+            LintFlags::LOWERED
+        } else {
+            LintFlags::COMPILED
+        };
+        let ir_program = self.phase_ir_lowering(effective_program, flags)?;
 
         // Phase 5: Code generation
         self.phase_codegen(effective_program, &ir_program);
