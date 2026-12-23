@@ -607,7 +607,7 @@ impl DictTable {
         let dicts = env
             .classes
             .iter()
-            .filter_map(|(&id, class)| Some((id, Self::dict_type(class, interner)?)))
+            .filter_map(|(&id, class)| Some((id, Self::dict_type(class, env, interner)?)))
             .collect();
         Self { dicts }
     }
@@ -628,7 +628,7 @@ impl DictTable {
     /// Class parameter `i` is variable `i`, the numbering
     /// [`MethodSig::infer_type`](crate::types::class_env::MethodSig::infer_type)
     /// uses, so the variables past the class's are a method's own.
-    fn dict_type(class: &ClassDef, interner: &Interner) -> Option<DictType> {
+    fn dict_type(class: &ClassDef, env: &ClassEnv, interner: &Interner) -> Option<DictType> {
         let params: Vec<TypeVarId> = (0..class.type_params.len())
             .map(|i| TypeVarId::try_from(i).ok())
             .collect::<Option<_>>()?;
@@ -658,6 +658,7 @@ impl DictTable {
                     interner,
                 )?,
             };
+            let signature = normalize_associated_types(&signature, env, interner);
             let signature = CoreType::from_infer(&signature);
             let own: Vec<_> = signature
                 .free_type_vars()
