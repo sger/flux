@@ -4852,6 +4852,26 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-314 — A function used at one type keeps a type variable for its parameters in Core — FIXED 2026-12-23
+
+**Severity:** Low (a missed optimisation) · **Area:** `src/core/lower_ast/mod.rs`, `function_scheme` · **Verified:** 2026-12-23 (`feat/typed-core-p2`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/` and `tests/`
+
+```flux
+fn pick(n, f, x) { if n == 0 { x } else { f(x) } }
+fn main() with IO { print(pick(1, \y -> y + 1, 2)) }   // 3
+```
+
+`==` keeps `pick` from being generalised, so its use says that `x` is an `Int`.
+Its body was typed that way, but Core gave its parameter the type `a`. The
+output was right, since a value of unknown type is boxed, which costs time.
+
+Lowering looked the function's type up by name in the final type environment,
+where the variables solved after the function was bound still stand.
+
+**Fixed 2026-12-23.** Lowering reads the scheme inference recorded for the
+declaration, which has them solved, as it did for a nested function already.
+`a_function_left_at_one_type_has_its_uses_types_ki314` checks the types.
+
 ### KI-313 — A dictionary's superclass slot can hold a dictionary for another type — FIXED 2026-12-23
 
 **Severity:** High (natively a wrong number, with no error) · **Area:** Type classes / `src/core/passes/dict_elaborate.rs`, `src/compiler/passes/codegen.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/type_classes`
