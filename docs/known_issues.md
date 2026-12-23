@@ -4852,6 +4852,47 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-313 — A dictionary's superclass slot can hold a dictionary for another type — FIXED 2026-12-23
+
+**Severity:** High (natively a wrong number, with no error) · **Area:** Type classes / `src/core/passes/dict_elaborate.rs`, `src/compiler/passes/codegen.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/type_classes`
+
+```flux
+class Base<a> { fn base(x: a) -> Int }
+class Base<a> => Mid<a> { fn mid(x: a) -> Int }
+
+data Box<a> { Box(a) }
+
+instance Base<Int> { fn base(x) { x } }
+instance Base<a> => Base<Box<a>> { fn base(b) { match b { Box(x) -> base(x) + 100 } } }
+instance Base<a> => Mid<Box<a>> { fn mid(b) { match b { Box(x) -> base(x) } } }
+
+fn both<a: Mid>(x: a) -> (Int, Int) { (base(x), mid(x)) }
+fn main() with IO { print(both(Box(1))) }   // (101, 1)
+```
+
+`Mid<Box<a>>`'s dictionary must hold `Base<Box<a>>`'s, which is that instance's
+function given a `Base<a>`. What it held depended on the instance:
+
+- **Its context has the superclass itself**, as here: the slot held
+  `Base<a>`'s dictionary. `base(x)` then ran `Int`'s method on a `Box`. The VM
+  stopped with E1004, and natively the program printed an address.
+- **It has no context** (`instance Mid<List<Int>>`): the slot held the
+  function, with no dictionary given to it. Natively that crashed.
+- **Its context has a subclass** (`instance Mid<a> => Mid<Pair<a>>`): the
+  dictionary wasn't built, and the use failed with E004.
+
+[KI-077](#ki-077) described the first of these, and its fix corrected the
+method's parameters but not the slot. Its example never reads the slot.
+
+**Fixed 2026-12-23.** `superclass_dictionaries`
+(`src/types/instance_dictionary.rs`) solves each superclass's predicate at the
+instance's own type, from the instance's context, with the solver a use goes
+through. The Core pass and both ways the VM builds a dictionary now ask it. The
+VM recognised a few fixed forms before; it can now store any dictionary the
+solver finds, and stores an imported one after those it is built from.
+`superclass_dictionary_at_its_own_type_ki313.flx` and
+`superclass_dictionary_imported_ki313.flx` in `tests/parity/` read each slot.
+
 ### KI-309 — A native build can link an old Rust runtime, because the remembered archive is never replaced — FIXED 2026-12-23
 
 **Severity:** High (local native tests can pass or fail against old code, with no sign of it) · **Area:** `discover_rust_staticlib` and `flux-staticlib.path` (`src/llvm/pipeline.rs`) · **Verified:** 2026-12-23 (`fix/ki193`, Cargo 1.100.1, macOS); **verified fixed** 2026-12-23 · **From:** fixing [KI-193](#ki-193), whose fix had no effect in `target/debug`
