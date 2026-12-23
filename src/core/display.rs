@@ -853,6 +853,15 @@ fn collect_core_bound_var_order(
     }
 }
 
+/// `tys` as Flux writes them, with one name for each variable they share.
+pub(crate) fn describe_types<const N: usize>(
+    tys: [&CoreType; N],
+    interner: &Interner,
+) -> [String; N] {
+    let mut vars = TypeVarNames::default();
+    tys.map(|ty| format_core_type(ty, interner, &mut vars))
+}
+
 fn format_core_type(ty: &CoreType, interner: &Interner, vars: &mut TypeVarNames) -> String {
     match ty {
         CoreType::Int => "Int".to_string(),

@@ -1,0 +1,789 @@
+//! The value rules of the typed lint (proposal 0213, rules 1 to 7).
+//!
+//! Works out the type of each expression in lowering's output from its parts,
+//! and compares it with the type its surroundings need. Core at this point
+//! says what each polymorphic name is used at, so nothing is inferred: a
+//! disagreement is a bug in lowering or in what it was given, which both
+//! backends would compile the same wrong way.
+//!
+//! Three holes are left on purpose, and counted in [`TypeCheck::unsolved`]: a
+//! type variable inference left unsolved stands for any type, so does the type
+//! of an expression Core doesn't record, and so does one inference let
+//! disagree with its surroundings
+//! ([`CoreProgram::accepted_mismatches`]).
+//!
+//! An `intrinsic fn` is its own primitive's signature, so a primitive with a
+//! recorded type is trusted. The rest are the operators and literals lowering
+//! writes itself, whose signatures are in [`super::signatures`].
+
+use std::{borrow::Cow, collections::HashMap};
+
+use super::{CoreLintError, CoreLintErrorKind as Rule, signatures::Signature};
+use crate::{
+    core::{
+        CoreBinder, CoreBinderId, CoreEffectRow, CoreExpr, CoreHandler, CoreLit, CorePat,
+        CorePrimOp, CoreProgram, CoreTag, CoreType, TypeComparison, TypeId,
+        display::describe_types,
+    },
+    syntax::{Identifier, interner::Interner},
+    types::{TypeVarId, kind::Kind},
+};
+
+/// What checking a program's types found.
+#[derive(Debug, Default)]
+pub struct TypeCheck {
+    pub errors: Vec<CoreLintError>,
+    /// For each definition that has any, how many of its comparisons held only
+    /// because one side has an unknown type.
+    pub unsolved: HashMap<Identifier, usize>,
+}
+
+/// An expression's type, or `None` when it has none to check: it doesn't
+/// return to its place, or it is a module's name.
+type Ty<'a> = Option<Cow<'a, CoreType>>;
+
+/// A type Core doesn't record: a variable nothing binds.
+static UNKNOWN: CoreType = CoreType::Var(TypeVarId::MAX);
+
+/// Whether this build runs the rules. Every build does, since both backends
+/// would compile what they find the same wrong way. `FLUX_CORE_TYPES=0` opts
+/// out, for when a rule itself is wrong and is blocking a build.
+pub fn gate() -> bool {
+    std::env::var("FLUX_CORE_TYPES").as_deref() != Ok("0")
+}
+
+/// Checks every definition of `program`, which is lowering's output with its
+/// types still in it. `interner` names what an error is about.
+pub fn check_types(program: &CoreProgram, interner: Option<&Interner>) -> TypeCheck {
+    let unnamed = Interner::new();
+    let mut checker = Checker {
+        program,
+        interner: interner.unwrap_or(&unnamed),
+        binders: Vec::new(),
+        globals: HashMap::new(),
+        rigid: Vec::new(),
+        results: Vec::new(),
+        accepted: false,
+        errors: Vec::new(),
+        unsolved: 0,
+    };
+    for def in &program.defs {
+        checker.bind(&def.binder);
+        if let Some(ty) = def.binder.ty.filter(|_| !def.is_anonymous) {
+            checker.globals.insert(def.name, ty);
+        }
+    }
+    let mut unsolved = HashMap::new();
+    for def in &program.defs {
+        let already = checker.errors.len();
+        checker.binding(&def.binder, &def.expr);
+        for error in &mut checker.errors[already..] {
+            error.def_name = Some(def.name);
+        }
+        let count = std::mem::take(&mut checker.unsolved);
+        if count > 0 {
+            *unsolved.entry(def.name).or_default() += count;
+        }
+    }
+    TypeCheck { errors: checker.errors, unsolved }
+}
+
+struct Checker<'a> {
+    program: &'a CoreProgram,
+    interner: &'a Interner,
+    /// Each binder's type by its id. A binder's id is its own in all of
+    /// lowering's output, so a type needn't leave with its scope, which the
+    /// structural lint checks.
+    binders: Vec<Option<TypeId>>,
+    /// The type of each definition by name, for a use that isn't resolved to
+    /// one: dictionaries are defined after names are resolved.
+    globals: HashMap<Identifier, TypeId>,
+    /// The type variables the enclosing `TyLam`s bind.
+    rigid: Vec<TypeVarId>,
+    /// The result type of each enclosing function, for `return`.
+    results: Vec<Option<&'a CoreType>>,
+    /// Whether inference let the expression being checked disagree with its
+    /// surroundings.
+    accepted: bool,
+    errors: Vec<CoreLintError>,
+    /// The current definition's count for [`TypeCheck::unsolved`].
+    unsolved: usize,
+}
+
+impl<'a> Checker<'a> {
+    fn bind(&mut self, binder: &CoreBinder) {
+        let index = binder.id.0 as usize;
+        if self.binders.len() <= index {
+            self.binders.resize(index + 1, None);
+        }
+        self.binders[index] = binder.ty;
+    }
+
+    fn bound(&self, id: CoreBinderId) -> Option<&'a CoreType> {
+        let ty = (*self.binders.get(id.0 as usize)?)?;
+        Some(self.program.types.get(ty))
+    }
+
+    /// `ty`, or what it reduces to when it is an associated type.
+    fn reduced<'t>(&self, ty: &'t CoreType) -> Cow<'t, CoreType> {
+        match ty {
+            CoreType::Assoc(class, name, args) => self
+                .program
+                .assocs
+                .reduce(*class, *name, args)
+                .map_or(Cow::Borrowed(ty), Cow::Owned),
+            _ => Cow::Borrowed(ty),
+        }
+    }
+
+    /// Whether `ty` could be any type.
+    fn is_unknown(&self, ty: &CoreType) -> bool {
+        match ty {
+            CoreType::Var(var) => !self.rigid.contains(var),
+            CoreType::App(head, _) => self.is_unknown(head),
+            CoreType::Assoc(_, _, args) => {
+                args.iter().flat_map(CoreType::free_type_vars).any(|var| !self.rigid.contains(&var))
+            }
+            _ => false,
+        }
+    }
+
+    // ── Reporting ────────────────────────────────────────────────────────────
+
+    /// Reports an error at the expression being checked.
+    fn report(&mut self, kind: Rule, message: String) {
+        if self.accepted {
+            self.unsolved += 1;
+            return;
+        }
+        self.errors.push(CoreLintError { kind, message, def_name: None });
+    }
+
+    fn name(&self, name: Identifier) -> &'a str {
+        self.interner.try_resolve(name).unwrap_or("?")
+    }
+
+    fn same(&mut self, a: &CoreType, b: &CoreType) -> bool {
+        let rigid = &self.rigid;
+        let is_rigid = |var| rigid.contains(&var);
+        let mut comparison = TypeComparison::new(&self.program.assocs, &is_rigid);
+        let same = comparison.same(a, b);
+        let used_unsolved = comparison.used_unsolved;
+        self.unsolved += usize::from(same && used_unsolved);
+        same
+    }
+
+    /// Reports `rule` unless `found` is `expected`. `what` says which value
+    /// has the type `found`.
+    fn expect(
+        &mut self,
+        rule: Rule,
+        found: &Ty<'_>,
+        expected: &CoreType,
+        what: impl FnOnce(&Self) -> String,
+    ) {
+        let Some(found) = found else {
+            return;
+        };
+        if !self.same(found, expected) {
+            let what = what(self);
+            let [found, expected] = describe_types([found, expected], self.interner);
+            self.report(rule, format!("{what} is `{found}`, but `{expected}` is needed"));
+        }
+    }
+
+    /// Checks `args` against `params`, one each.
+    fn arguments(
+        &mut self,
+        rule: Rule,
+        args: &'a [CoreExpr],
+        params: &[CoreType],
+        callee: impl Fn(&Self) -> String,
+    ) {
+        let found: Vec<_> = args.iter().map(|arg| self.expr(arg)).collect();
+        if found.len() != params.len() {
+            let message =
+                format!("{} takes {} values, not {}", callee(self), params.len(), found.len());
+            return self.report(rule, message);
+        }
+        for (index, (found, param)) in found.iter().zip(params).enumerate() {
+            self.expect(rule, found, param, |this| {
+                format!("value {} of {}", index + 1, callee(this))
+            });
+        }
+    }
+
+    // ── Expressions ──────────────────────────────────────────────────────────
+
+    fn expr(&mut self, expr: &'a CoreExpr) -> Ty<'a> {
+        let accepted = self.program.accepted_mismatches.contains(&expr.span());
+        let outer = std::mem::replace(&mut self.accepted, accepted);
+        let ty = self.type_of(expr);
+        self.accepted = outer;
+        if accepted { ty.map(|_| Cow::Borrowed(&UNKNOWN)) } else { ty }
+    }
+
+    fn type_of(&mut self, expr: &'a CoreExpr) -> Ty<'a> {
+        match expr {
+            CoreExpr::Var { var, .. } => {
+                let ty = match var.binder {
+                    Some(id) => self.bound(id),
+                    None => self.globals.get(&var.name).map(|ty| self.program.types.get(*ty)),
+                };
+                Some(Cow::Borrowed(ty.unwrap_or(&UNKNOWN)))
+            }
+            CoreExpr::Lit(lit, _) => Some(Cow::Owned(lit_type(lit))),
+            CoreExpr::Lam { params, result_ty, body, .. } => {
+                Some(Cow::Owned(self.lambda(params, result_ty.as_ref(), body)))
+            }
+            CoreExpr::App { func, args, .. } => self.call(func, args),
+            CoreExpr::Let { var, rhs, body, .. } => {
+                self.binding(var, rhs);
+                self.bind(var);
+                self.expr(body)
+            }
+            CoreExpr::LetRec { var, rhs, body, .. } => {
+                self.bind(var);
+                self.binding(var, rhs);
+                self.expr(body)
+            }
+            CoreExpr::LetRecGroup { bindings, body, .. } => {
+                bindings.iter().for_each(|(var, _)| self.bind(var));
+                bindings.iter().for_each(|(var, rhs)| self.binding(var, rhs));
+                self.expr(body)
+            }
+            CoreExpr::Case { scrutinee, alts, join_ty, .. } => {
+                let scrutinee = self.expr(scrutinee);
+                let mut result = join_ty.as_ref().map(Cow::Borrowed);
+                let mut yields = false;
+                for alt in alts {
+                    self.pattern(&alt.pat, scrutinee.as_deref());
+                    if let Some(guard) = &alt.guard {
+                        let guard = self.expr(guard);
+                        self.expect(Rule::AlternativeMismatch, &guard, &CoreType::Bool, |_| {
+                            "a guard".to_string()
+                        });
+                    }
+                    let found = self.expr(&alt.rhs);
+                    yields |= found.is_some();
+                    match &result {
+                        Some(expected) => {
+                            self.expect(Rule::AlternativeMismatch, &found, expected, |_| {
+                                "an alternative".to_string()
+                            });
+                        }
+                        None => result = found,
+                    }
+                }
+                // The type recorded for a `match` that always returns early
+                // is of a value nobody gets.
+                result.filter(|_| yields)
+            }
+            CoreExpr::Con { fields, .. } => {
+                fields.iter().for_each(|field| drop(self.expr(field)));
+                Some(Cow::Borrowed(&UNKNOWN))
+            }
+            CoreExpr::PrimOp { op, args, .. } => self.primitive(*op, args),
+            CoreExpr::MemberAccess { .. } => Some(Cow::Borrowed(&UNKNOWN)),
+            CoreExpr::TupleField { object, index, .. } => self.field(object, *index),
+            CoreExpr::Return { value, .. } => {
+                let found = self.expr(value);
+                if let Some(Some(expected)) = self.results.last().copied() {
+                    self.expect(Rule::BindingMismatch, &found, expected, |_| {
+                        "a returned value".to_string()
+                    });
+                }
+                None
+            }
+            CoreExpr::Perform { effect, operation, args, .. } => {
+                self.perform(*effect, *operation, &[], args)
+            }
+            CoreExpr::Handle { body, effect, parameter, handlers, .. } => {
+                self.handle(body, *effect, parameter.as_deref(), handlers, None)
+            }
+            CoreExpr::TyLam { vars, expr, .. } => {
+                let outer = self.rigid.len();
+                self.rigid.extend(vars.iter().map(|(var, _)| *var));
+                let body = self.expr(expr);
+                self.rigid.truncate(outer);
+                let body = body.map_or(UNKNOWN.clone(), Cow::into_owned);
+                Some(Cow::Owned(CoreType::Forall(vars.clone(), Box::new(body))))
+            }
+            CoreExpr::TyApp { expr, tys, .. } => {
+                if let CoreExpr::Perform { effect, operation, args, .. } = expr.as_ref() {
+                    return self.perform(*effect, *operation, tys, args);
+                }
+                let polymorphic = self.expr(expr)?;
+                Some(Cow::Owned(self.instantiate(&polymorphic, tys)))
+            }
+            CoreExpr::Typed { expr, ty, .. } => {
+                let ty = self.program.types.get(*ty);
+                self.recorded(expr, ty);
+                Some(Cow::Borrowed(ty))
+            }
+        }
+    }
+
+    /// Checks `expr`, which Core records as having the type `ty`.
+    fn recorded(&mut self, expr: &'a CoreExpr, ty: &'a CoreType) {
+        let found = match expr {
+            CoreExpr::Con { tag, fields, .. } => return self.constructor(tag, fields, ty),
+            CoreExpr::PrimOp { op, args, .. } => return self.recorded_primitive(*op, args, ty),
+            CoreExpr::MemberAccess { .. } => return,
+            CoreExpr::Var { var, .. } if var.binder.is_none() => {
+                return self.global(var.name, ty);
+            }
+            CoreExpr::Handle { body, effect, parameter, handlers, .. } => {
+                self.handle(body, *effect, parameter.as_deref(), handlers, Some(ty))
+            }
+            expr => self.expr(expr),
+        };
+        self.expect(Rule::RecordedTypeMismatch, &found, ty, |this| match name_of(expr) {
+            Some(name) => format!("`{}`", this.name(name)),
+            None => "an expression".to_string(),
+        });
+    }
+
+    /// Rule 1 for a name used at `ty` that isn't resolved to a binder. One
+    /// this program defines all the same is a dictionary or an instance's
+    /// method, and generated code passes it no type arguments.
+    fn global(&mut self, name: Identifier, ty: &CoreType) {
+        let Some(&defined) = self.globals.get(&name) else {
+            return;
+        };
+        let defined = self.program.types.get(defined);
+        let instance = match (defined, ty) {
+            (CoreType::Forall(vars, body), used) if !matches!(used, CoreType::Forall(..)) => {
+                let bound = vars.iter().map(|(var, _)| *var).collect();
+                let mut args = HashMap::new();
+                body.match_instance(used, &bound, &mut args);
+                for (var, _) in vars {
+                    args.entry(*var).or_insert_with(|| UNKNOWN.clone());
+                }
+                Cow::Owned(body.substitute(&args))
+            }
+            _ => Cow::Borrowed(defined),
+        };
+        self.expect(Rule::RecordedTypeMismatch, &Some(instance), ty, |this| {
+            format!("`{}`", this.name(name))
+        });
+    }
+
+    fn lambda(
+        &mut self,
+        params: &[CoreBinder],
+        result_ty: Option<&'a CoreType>,
+        body: &'a CoreExpr,
+    ) -> CoreType {
+        params.iter().for_each(|param| self.bind(param));
+        self.results.push(result_ty);
+        let found = self.expr(body);
+        self.results.pop();
+        let result = match result_ty {
+            Some(expected) => {
+                self.expect(Rule::BindingMismatch, &found, expected, |_| {
+                    "a function's body".to_string()
+                });
+                expected.clone()
+            }
+            None => found.map_or(UNKNOWN.clone(), Cow::into_owned),
+        };
+        let params =
+            params.iter().map(|param| self.bound(param.id).unwrap_or(&UNKNOWN).clone()).collect();
+        CoreType::Function(params, CoreEffectRow::pure(), Box::new(result))
+    }
+
+    /// Rule 2: a call gives each parameter an argument of its type.
+    fn call(&mut self, func: &'a CoreExpr, args: &'a [CoreExpr]) -> Ty<'a> {
+        let callee = |this: &Self| match name_of(func) {
+            Some(name) => format!("a call to `{}`", this.name(name)),
+            None => "a call".to_string(),
+        };
+        let found = self.expr(func)?;
+        let function = self.reduced(&found).into_owned();
+        match &function {
+            CoreType::Function(params, _, result) => {
+                self.arguments(Rule::CallMismatch, args, params, callee);
+                Some(Cow::Owned(result.as_ref().clone()))
+            }
+            other => {
+                args.iter().for_each(|arg| drop(self.expr(arg)));
+                if self.is_unknown(other) {
+                    self.unsolved += 1;
+                } else {
+                    let [other] = describe_types([other], self.interner);
+                    let message = format!("{} calls a `{other}`", callee(self));
+                    self.report(Rule::CallMismatch, message);
+                }
+                Some(Cow::Borrowed(&UNKNOWN))
+            }
+        }
+    }
+
+    /// Rule 3: `polymorphic` at the types `tys`, one of its kind for each
+    /// variable.
+    fn instantiate(&mut self, polymorphic: &CoreType, tys: &[CoreType]) -> CoreType {
+        let CoreType::Forall(vars, body) = polymorphic else {
+            if !self.is_unknown(polymorphic) {
+                let [ty] = describe_types([polymorphic], self.interner);
+                self.report(Rule::TypeArgMismatch, format!("a `{ty}` is given type arguments"));
+            }
+            return UNKNOWN.clone();
+        };
+        if vars.len() != tys.len() {
+            let [ty] = describe_types([polymorphic], self.interner);
+            let message = format!("a `{ty}` is given {} type arguments", tys.len());
+            self.report(Rule::TypeArgMismatch, message);
+            return UNKNOWN.clone();
+        }
+        for ((_, kind), ty) in vars.iter().zip(tys) {
+            if !has_kind(ty, kind) {
+                let [ty] = describe_types([ty], self.interner);
+                let message = format!("the type argument `{ty}` doesn't have the kind {kind:?}");
+                self.report(Rule::TypeArgMismatch, message);
+            }
+        }
+        let args = vars.iter().map(|(var, _)| *var).zip(tys.iter().cloned()).collect();
+        body.substitute(&args)
+    }
+
+    /// Rule 4: what `var` is bound to has its type.
+    fn binding(&mut self, var: &CoreBinder, value: &'a CoreExpr) {
+        let found = self.expr(value);
+        let expected = var.ty.map_or(&UNKNOWN, |ty| self.program.types.get(ty));
+        self.expect(Rule::BindingMismatch, &found, expected, |this| {
+            format!("what `{}` is bound to", this.name(var.name))
+        });
+    }
+
+    /// Rule 5: `pat` binds each part of a value of type `ty` to a variable of
+    /// the part's type. A pattern no value of `ty` can match is allowed, as
+    /// inference allows it (`[h | t]` on an array): its variables have no
+    /// value to disagree with.
+    fn pattern(&mut self, pat: &CorePat, ty: Option<&CoreType>) {
+        match pat {
+            CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
+            CorePat::Var(binder) => {
+                self.bind(binder);
+                if let (Some(ty), Some(expected)) = (ty, self.bound(binder.id)) {
+                    let found = Some(Cow::Borrowed(ty));
+                    self.expect(Rule::AlternativeMismatch, &found, expected, |this| {
+                        format!("what the pattern `{}` matches", this.name(binder.name))
+                    });
+                }
+            }
+            CorePat::Con { tag, fields } => {
+                let types = ty.and_then(|ty| self.constructor_fields(tag, &self.reduced(ty)));
+                self.patterns(fields, types);
+            }
+            CorePat::Tuple(fields) => {
+                let types = ty.and_then(|ty| match self.reduced(ty).as_ref() {
+                    CoreType::Tuple(types) => Some(types.clone()),
+                    _ => None,
+                });
+                self.patterns(fields, types);
+            }
+        }
+    }
+
+    fn patterns(&mut self, pats: &[CorePat], types: Option<Vec<CoreType>>) {
+        let types = types.filter(|types| types.len() == pats.len());
+        for (index, pat) in pats.iter().enumerate() {
+            self.pattern(pat, types.as_ref().map(|types| &types[index]));
+        }
+    }
+
+    // ── Constructors, primitives and dictionaries ────────────────────────────
+
+    /// The types of `tag`'s fields in a value of type `ty`, or `None` when
+    /// `ty` has no such constructor.
+    fn constructor_fields(&self, tag: &CoreTag, ty: &CoreType) -> Option<Vec<CoreType>> {
+        Some(match (tag, ty) {
+            (CoreTag::None, CoreType::Option(_)) | (CoreTag::Nil, CoreType::List(_)) => Vec::new(),
+            (CoreTag::Some, CoreType::Option(value)) => vec![value.as_ref().clone()],
+            (CoreTag::Left, CoreType::Either(value, _))
+            | (CoreTag::Right, CoreType::Either(_, value)) => vec![value.as_ref().clone()],
+            (CoreTag::Cons, CoreType::List(head)) => vec![head.as_ref().clone(), ty.clone()],
+            (CoreTag::Named(name), ty) => return self.program.ctors.fields_at(*name, ty),
+            _ => return None,
+        })
+    }
+
+    /// Rule 6 for a constructor: its fields have the types they have in `ty`.
+    fn constructor(&mut self, tag: &CoreTag, fields: &'a [CoreExpr], ty: &CoreType) {
+        let ty = self.reduced(ty);
+        let what = |this: &Self| match tag {
+            CoreTag::Named(name) => format!("the constructor `{}`", this.name(*name)),
+            tag => format!("the constructor `{tag:?}`"),
+        };
+        match self.constructor_fields(tag, &ty) {
+            Some(types) => self.arguments(Rule::ConstructorMismatch, fields, &types, what),
+            None => {
+                fields.iter().for_each(|field| drop(self.expr(field)));
+                // Without a declaration here, or with two that disagree,
+                // there is nothing to check it against.
+                let undeclared = matches!(tag, CoreTag::Named(_));
+                if undeclared || self.is_unknown(&ty) {
+                    self.unsolved += 1;
+                } else {
+                    let what = what(self);
+                    let [ty] = describe_types([ty.as_ref()], self.interner);
+                    let message = format!("{what} builds a `{ty}`, which has no such constructor");
+                    self.report(Rule::ConstructorMismatch, message);
+                }
+            }
+        }
+    }
+
+    /// Rule 6 for a primitive whose type Core records: a collection's literal
+    /// or a dictionary, whose parts it determines, or an intrinsic, whose
+    /// declaration it is.
+    fn recorded_primitive(&mut self, op: CorePrimOp, args: &'a [CoreExpr], ty: &CoreType) {
+        let ty = self.reduced(ty);
+        let parts = match (op, ty.as_ref()) {
+            (CorePrimOp::MakeList, CoreType::List(elem))
+            | (CorePrimOp::MakeArray, CoreType::Array(elem)) => {
+                Some(vec![elem.as_ref().clone(); args.len()])
+            }
+            (CorePrimOp::MakeHash, CoreType::Map(key, value)) => Some(
+                [key, value]
+                    .into_iter()
+                    .cycle()
+                    .take(args.len())
+                    .map(|ty| ty.as_ref().clone())
+                    .collect(),
+            ),
+            (CorePrimOp::MakeTuple, CoreType::Dict(..)) => self.program.dicts.fields_at(&ty),
+            _ => None,
+        };
+        match parts {
+            Some(parts) => {
+                self.arguments(Rule::PrimOpMismatch, args, &parts, |_| format!("`{op:?}`"));
+            }
+            None => args.iter().for_each(|arg| drop(self.expr(arg))),
+        }
+    }
+
+    /// Rule 6 for a primitive lowering writes itself.
+    fn primitive(&mut self, op: CorePrimOp, args: &'a [CoreExpr]) -> Ty<'a> {
+        let known = |ty: Ty<'a>| ty.unwrap_or(Cow::Borrowed(&UNKNOWN));
+        let what = |_: &Self| format!("`{op:?}`");
+        match Signature::of(op) {
+            Some(Signature::Fixed { param, result }) => {
+                let params = vec![param; args.len()];
+                self.arguments(Rule::PrimOpMismatch, args, &params, what);
+                Some(Cow::Owned(result))
+            }
+            Some(Signature::Same { result }) => {
+                let found: Vec<_> = args.iter().map(|arg| self.expr(arg)).collect();
+                // The first operand whose type is known says what the rest
+                // must be.
+                let operand = found
+                    .iter()
+                    .flatten()
+                    .find(|ty| !self.is_unknown(ty))
+                    .cloned()
+                    .unwrap_or(Cow::Borrowed(&UNKNOWN));
+                for found in &found {
+                    self.expect(Rule::PrimOpMismatch, found, &operand, |this| {
+                        format!("an operand of {}", what(this))
+                    });
+                }
+                Some(result.map_or(operand, Cow::Owned))
+            }
+            Some(Signature::Tuple) => {
+                let elems = args.iter().map(|arg| known(self.expr(arg)).into_owned()).collect();
+                Some(Cow::Owned(CoreType::Tuple(elems)))
+            }
+            Some(Signature::Index) => {
+                let found: Vec<_> = args.iter().map(|arg| known(self.expr(arg))).collect();
+                Some(Cow::Owned(self.index(&found)))
+            }
+            Some(Signature::Any { result }) => {
+                args.iter().for_each(|arg| drop(self.expr(arg)));
+                Some(Cow::Owned(result))
+            }
+            None => {
+                args.iter().for_each(|arg| drop(self.expr(arg)));
+                self.unsolved += 1;
+                Some(Cow::Borrowed(&UNKNOWN))
+            }
+        }
+    }
+
+    /// `collection[index]`, an option of what the collection holds. Inference
+    /// doesn't check the index (a wrong one is `None`), and gives a tuple's
+    /// element the type at a literal index, so only the result is known.
+    fn index(&mut self, args: &[Cow<'_, CoreType>]) -> CoreType {
+        let element = args.first().and_then(|collection| match self.reduced(collection).as_ref() {
+            CoreType::Array(elem) | CoreType::List(elem) => Some(elem.as_ref().clone()),
+            CoreType::Map(_, value) => Some(value.as_ref().clone()),
+            _ => None,
+        });
+        CoreType::Option(Box::new(element.unwrap_or_else(|| UNKNOWN.clone())))
+    }
+
+    /// Rule 6 for a field of a tuple or a dictionary.
+    fn field(&mut self, object: &'a CoreExpr, index: usize) -> Ty<'a> {
+        let object = self.expr(object)?;
+        let object = self.reduced(&object);
+        let field = match object.as_ref() {
+            CoreType::Tuple(elems) => elems.get(index).cloned(),
+            CoreType::Dict(..) => self
+                .program
+                .dicts
+                .fields_at(&object)
+                .and_then(|fields| fields.into_iter().nth(index)),
+            other if self.is_unknown(other) => {
+                self.unsolved += 1;
+                return Some(Cow::Borrowed(&UNKNOWN));
+            }
+            _ => None,
+        };
+        if field.is_none() {
+            let [object] = describe_types([object.as_ref()], self.interner);
+            self.report(Rule::PrimOpMismatch, format!("a `{object}` has no field {index}"));
+        }
+        Some(field.map_or(Cow::Borrowed(&UNKNOWN), Cow::Owned))
+    }
+
+    // ── Effects ──────────────────────────────────────────────────────────────
+
+    /// Rule 7: an operation's arguments, at the types `tys`, and its result.
+    fn perform(
+        &mut self,
+        effect: Identifier,
+        operation: Identifier,
+        tys: &[CoreType],
+        args: &'a [CoreExpr],
+    ) -> Ty<'a> {
+        let signature = self.program.operations.get(&(effect, operation));
+        let signature = match signature {
+            Some(polymorphic @ CoreType::Forall(..)) => self.instantiate(polymorphic, tys),
+            Some(signature) => signature.clone(),
+            None => UNKNOWN.clone(),
+        };
+        let CoreType::Function(params, _, result) = signature else {
+            args.iter().for_each(|arg| drop(self.expr(arg)));
+            self.unsolved += 1;
+            return Some(Cow::Borrowed(&UNKNOWN));
+        };
+        self.arguments(Rule::OperationMismatch, args, &params, |this| {
+            format!("the operation `{}.{}`", this.name(effect), this.name(operation))
+        });
+        Some(Cow::Owned(*result))
+    }
+
+    /// Rule 7 for a handler, whose value has the type `ty` if Core records
+    /// one: its body and each clause give that value, and each clause takes
+    /// what the operation passes and resumes with what it returns.
+    fn handle(
+        &mut self,
+        body: &'a CoreExpr,
+        effect: Identifier,
+        parameter: Option<&'a CoreExpr>,
+        handlers: &'a [CoreHandler],
+        ty: Option<&'a CoreType>,
+    ) -> Ty<'a> {
+        let state = parameter.map(|parameter| self.expr(parameter));
+        let body = self.expr(body);
+        let result = ty.map(Cow::Borrowed).or_else(|| body.clone());
+        let result = result.unwrap_or(Cow::Borrowed(&UNKNOWN));
+        self.expect(Rule::OperationMismatch, &body, &result, |this| {
+            format!("the body of a handler of `{}`", this.name(effect))
+        });
+        for handler in handlers {
+            self.clause(handler, effect, state.as_ref(), &result);
+        }
+        Some(result)
+    }
+
+    fn clause(
+        &mut self,
+        handler: &'a CoreHandler,
+        effect: Identifier,
+        state: Option<&Ty<'a>>,
+        result: &CoreType,
+    ) {
+        let name = |this: &Self| {
+            format!("the clause of `{}.{}`", this.name(effect), this.name(handler.operation))
+        };
+        handler.params.iter().for_each(|param| self.bind(param));
+        self.bind(&handler.resume);
+        if let (Some(binder), Some(found)) = (&handler.state, state) {
+            self.bind(binder);
+            let expected = self.bound(binder.id).unwrap_or(&UNKNOWN);
+            self.expect(Rule::OperationMismatch, found, expected, |this| {
+                format!("the state given to {}", name(this))
+            });
+        }
+        // The variables of a polymorphic operation stay as they are, and
+        // stand for any type: the clause runs at each `perform`'s own.
+        let signature = self.program.operations.get(&(effect, handler.operation));
+        if let Some(CoreType::Function(params, _, returned)) = signature.map(monomorphic) {
+            let taken: Vec<_> = handler
+                .params
+                .iter()
+                .map(|param| self.bound(param.id).unwrap_or(&UNKNOWN).clone())
+                .collect();
+            let resumed = std::iter::once(returned.as_ref().clone())
+                .chain(handler.state.and_then(|binder| self.bound(binder.id)).cloned())
+                .collect();
+            let pure = CoreEffectRow::pure;
+            let resume = CoreType::Function(resumed, pure(), Box::new(result.clone()));
+            let found = CoreType::Tuple(taken);
+            let expected = CoreType::Tuple(params.clone());
+            self.expect(Rule::OperationMismatch, &Some(Cow::Owned(found)), &expected, |this| {
+                format!("what {} takes", name(this))
+            });
+            let found = self.bound(handler.resume.id).map(Cow::Borrowed);
+            self.expect(Rule::OperationMismatch, &found, &resume, |this| {
+                format!("`resume` in {}", name(this))
+            });
+        }
+        let body = self.expr(&handler.body);
+        self.expect(Rule::OperationMismatch, &body, result, |this| {
+            format!("the result of {}", name(this))
+        });
+    }
+}
+
+/// `ty` without its quantifier, if it has one.
+fn monomorphic(ty: &CoreType) -> &CoreType {
+    match ty {
+        CoreType::Forall(_, body) => body,
+        ty => ty,
+    }
+}
+
+/// The name `expr` uses, for an error's text.
+fn name_of(expr: &CoreExpr) -> Option<Identifier> {
+    match expr {
+        CoreExpr::Var { var, .. } => Some(var.name),
+        CoreExpr::MemberAccess { member, .. } => Some(*member),
+        CoreExpr::TyApp { expr, .. } | CoreExpr::Typed { expr, .. } => name_of(expr),
+        _ => None,
+    }
+}
+
+fn lit_type(lit: &CoreLit) -> CoreType {
+    match lit {
+        CoreLit::Int(_) => CoreType::Int,
+        CoreLit::Float(_) => CoreType::Float,
+        CoreLit::Bool(_) => CoreType::Bool,
+        CoreLit::String(_) => CoreType::String,
+        CoreLit::Unit => CoreType::Unit,
+    }
+}
+
+/// Whether `ty` can be an argument of kind `kind`. A variable's kind isn't
+/// recorded where it is used, nor a data type's arity, so those are allowed.
+fn has_kind(ty: &CoreType, kind: &Kind) -> bool {
+    match ty {
+        CoreType::Var(_) => true,
+        CoreType::Row(_) => *kind == Kind::Effect,
+        CoreType::Con(_) => matches!(kind, Kind::Arrow(..)),
+        CoreType::Adt(..) | CoreType::App(..) => *kind != Kind::Effect,
+        _ => *kind == Kind::Type,
+    }
+}
