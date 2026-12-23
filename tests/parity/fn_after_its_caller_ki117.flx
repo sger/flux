@@ -1,0 +1,68 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-117. Every caller here is written before the function it calls. The
+//      first call used to fix that function's type, so `keep("one")` was an
+//      error after `keep(1)`.
+// parity-expected-stdout-begin
+// 1
+// "one"
+// 3
+// "four"
+// "ping"
+// "pong"
+// (("one", 5), (5, true))
+// (6, "inner")
+// 20
+// "hey!!"
+// ()
+// parity-expected-stdout-end
+
+import FnOrder.Pairs as Pairs
+
+fn main() with IO {
+    // One function at two types.
+    print(keep(1))
+    print(keep("one"))
+
+    // A chain of three.
+    print(first_of(3, "three"))
+    print(first_of("four", 4))
+
+    // A mutually recursive pair.
+    print(ping(3, "ping"))
+    print(ping(4, "pong"))
+
+    print(Pairs.describe(5))
+    print(nested(6))
+
+    // A closure, given to a function that calls it more than once.
+    let double = \x -> x * 2
+    print(twice(double, 5))
+    print(twice(\s -> "#{s}!", "hey"))
+
+    print(ends_in_function())
+}
+
+fn ends_in_function() {
+    let _ = 7
+    fn unused(x) { x }
+}
+
+fn nested(n) {
+    let pair = (inner(n), inner("inner"))
+    fn inner(x) { innermost(x) }
+    fn innermost(x) { x }
+    pair
+}
+
+fn twice(f, x) { f(f(x)) }
+
+fn ping(n, x) { if n == 0 { x } else { pong(n - 1, x) } }
+
+fn pong(n, x) { if n == 0 { x } else { ping(n - 1, x) } }
+
+fn first_of(a, b) { second_of(b, a) }
+
+fn second_of(a, b) { keep(b) }
+
+fn keep(x) { x }
