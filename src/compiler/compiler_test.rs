@@ -3544,6 +3544,31 @@ fn is_on(s: Switch) -> Bool {
     );
 }
 
+/// `nest` is used at `Int` alone from outside, but calls itself at `List<a>`,
+/// so it can't be lowered at `Int`.
+#[test]
+fn a_function_recursive_at_another_type_stays_polymorphic_ki316() {
+    let core = lowered_definitions(
+        r#"
+fn nest<a>(n: Int, x: a) -> Int {
+    if n <= 0 { 0 } else { nest(n - 1, [x]) }
+}
+fn main() { nest(3, 7) }
+"#,
+        &["nest"],
+    );
+    assert_eq!(
+        core,
+        "letrec nest : forall a. (Int, a) -> Int =
+Λa. λn: Int, x: a.
+    case ICmpLe((n : Int), 0) of
+      true →
+        0
+      _ →
+        (nest@[List<a>] : (Int, List<a>) -> Int)(ISub((n : Int), 1), (MakeList((x : a)) : List<a>))"
+    );
+}
+
 /// Proposal 0213, Phase 2: a dictionary's type names its class and the types
 /// it is for, as a parameter, an argument and a definition. An instance with
 /// a context is a polymorphic function from its context's dictionaries.
