@@ -1,9 +1,10 @@
 use super::*;
+use crate::binding_groups::{PlanItem, plan_block};
 
 impl<'a> InferCtx<'a> {
     // ── Program / statement inference ─────────────────────────────────────────
 
-    /// Infer all top-level statements in evaluation order.
+    /// Infer all top-level statements, each after the functions it uses.
     ///
     /// Phase A predeclares constructors and function names for recursive
     /// references; Phase B performs statement-by-statement inference.
@@ -40,13 +41,14 @@ impl<'a> InferCtx<'a> {
         }
 
         // Phase B: infer each top-level statement, a binding group at a time.
-        let plan = self.plan_statements(&program.statements);
-        let (group_at, covered) = crate::binding_groups::group_index(&plan);
-        for (index, stmt) in program.statements.iter().enumerate() {
-            if let Some(members) = group_at.get(&index) {
-                self.infer_binding_group(members);
-            } else if !covered.contains(&index) {
-                self.infer_top_level_statement(stmt);
+        //
+        // @KI-117: in the plan's order, not the source's. A caller inferred
+        // first would see only the callee's placeholder, and its call would
+        // fix the callee's type and effects for everyone else.
+        for item in plan_block(&program.statements) {
+            match item {
+                PlanItem::Group { members } => self.infer_binding_group(&members),
+                PlanItem::Other(_, stmt) => self.infer_top_level_statement(stmt),
             }
         }
     }
@@ -54,12 +56,12 @@ impl<'a> InferCtx<'a> {
     /// Infer a statement of a program or module body, and report the
     /// predicates it leaves over a variable nothing determines (E459).
     ///
-    /// A definition judges its own body. A `let` or an expression at this
-    /// level is not a definition, but `let n = largest([])` is ambiguous all
-    /// the same: nothing can fix the list's element type, so no instance can
-    /// be chosen. A `let`'s own type is determined, so a generalized binding
-    /// is not judged ambiguous. A destructuring `let` is left alone: its type
-    /// is spread over the names it binds.
+    /// A function judges its own body and doesn't come here. A `let` or an
+    /// expression at this level is not a definition, but `let n = largest([])`
+    /// is ambiguous all the same: nothing can fix the list's element type, so
+    /// no instance can be chosen. A `let`'s own type is determined, so a
+    /// generalized binding is not judged ambiguous. A destructuring `let` is
+    /// left alone: its type is spread over the names it binds.
     fn infer_top_level_statement(&mut self, stmt: &Statement) {
         let window = self.class_constraints.open_window();
         self.infer_statement(stmt);
@@ -77,17 +79,6 @@ impl<'a> InferCtx<'a> {
         self.report_ambiguous_uses(&binding_type, window);
     }
 
-    /// The statement list, planned into binding groups.
-    ///
-    /// The same plan Core lowering and VM compilation use, so all three agree
-    /// on what a binding group *is* — see [`crate::binding_groups`].
-    fn plan_statements<'s>(
-        &self,
-        stmts: &'s [Statement],
-    ) -> Vec<crate::binding_groups::PlanItem<'s>> {
-        crate::binding_groups::plan_block(stmts)
-    }
-
     /// Infer one binding group: every member is bound before any body is
     /// checked.
     ///
@@ -103,9 +94,9 @@ impl<'a> InferCtx<'a> {
     /// A member that already has a binding in this scope keeps it: the
     /// top-level and block passes predeclare ahead of this, and rebinding
     /// would shadow the scheme their forward references were typed against.
-    fn infer_binding_group(&mut self, members: &[&Statement]) {
+    fn infer_binding_group(&mut self, members: &[(usize, &Statement)]) {
         if members.len() > 1 {
-            for stmt in members {
+            for (_, stmt) in members {
                 let Statement::Function {
                     name,
                     span,
@@ -130,7 +121,7 @@ impl<'a> InferCtx<'a> {
                 self.env.bind_with_span(*name, scheme, Some(*span));
             }
         }
-        for stmt in members {
+        for (_, stmt) in members {
             self.infer_statement(stmt);
         }
     }
@@ -322,23 +313,26 @@ impl<'a> InferCtx<'a> {
     }
 
     /// Infer a module body in an inner scope and export public function schemes.
+    ///
+    /// The body is inferred in the plan's order, as in [`Self::infer_program`].
     pub(super) fn infer_module(&mut self, module_name: Identifier, body: &Block) {
         let previous_module = self.current_module;
         self.current_module = crate::types::class_id::ModulePath::from_identifier(module_name);
         self.env.enter_scope();
         self.predeclare_data_constructors_in_statements(&body.statements);
         self.predeclare_module_members(&body.statements);
-        let plan = self.plan_statements(&body.statements);
-        let (group_at, covered) = crate::binding_groups::group_index(&plan);
-        for (index, stmt) in body.statements.iter().enumerate() {
-            if let Some(members) = group_at.get(&index) {
-                self.infer_binding_group(members);
-                for member in members {
-                    self.capture_public_module_member_scheme(module_name, member);
+        for item in plan_block(&body.statements) {
+            match item {
+                PlanItem::Group { members } => {
+                    self.infer_binding_group(&members);
+                    for (_, member) in members {
+                        self.capture_public_module_member_scheme(module_name, member);
+                    }
                 }
-            } else if !covered.contains(&index) {
-                self.infer_top_level_statement(stmt);
-                self.capture_public_module_member_scheme(module_name, stmt);
+                PlanItem::Other(_, stmt) => {
+                    self.infer_top_level_statement(stmt);
+                    self.capture_public_module_member_scheme(module_name, stmt);
+                }
             }
         }
         self.env.leave_scope();
@@ -493,56 +487,62 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    /// Infer the type of a block from its last value-producing statement.
+    /// Infer the type of a block from the statement that gives its value.
     ///
     /// Returns `Unit` when the block has no value expression.
     pub(super) fn infer_block(&mut self, block: &Block) -> InferType {
         self.predeclare_nested_functions(block);
 
-        let plan = self.plan_statements(&block.statements);
-        let (group_at, covered) = crate::binding_groups::group_index(&plan);
-
-        let mut last_ty = InferType::Con(TypeConstructor::Unit);
-        // Once this block itself returns, what follows is dead: it is still
-        // inferred, for its own errors, but it is not the block's value.
-        let mut returned = false;
-        for (index, stmt) in block.statements.iter().enumerate() {
-            if returned {
-                self.infer_statement(stmt);
-                continue;
-            }
-            // A mutually recursive group is inferred once, at its first
-            // member. Members are function definitions, so a group can never
-            // hold the block's value expression.
-            if let Some(members) = group_at.get(&index) {
-                self.infer_binding_group(members);
-                last_ty = InferType::Con(TypeConstructor::Unit);
-                continue;
-            }
-            if covered.contains(&index) {
-                continue;
-            }
-            match stmt {
-                // The last no-semicolon expression is the block's value.
-                Statement::Expression { expression, has_semicolon: false, .. } => {
-                    last_ty = self.infer_expression(expression);
+        // @KI-117: the statements are inferred in the plan's order, as in
+        // `infer_program`, but which one gives the value is a matter of where
+        // they are written.
+        let value_index = block_value_index(block);
+        let mut value_ty = InferType::Con(TypeConstructor::Unit);
+        for item in plan_block(&block.statements) {
+            match item {
+                PlanItem::Group { members } => self.infer_binding_group(&members),
+                PlanItem::Other(index, stmt) if Some(index) == value_index => {
+                    value_ty = self.infer_block_value(stmt);
                 }
-                // An explicit `return expr` also gives the block's type.
-                Statement::Return { value: Some(expr), .. } => {
-                    last_ty = self.infer_expression(expr);
-                    if let Some(frame) = self.body_facts.return_frames.last_mut() {
-                        frame.push((last_ty.clone(), expr.span()));
-                    }
-                    returned = true;
-                }
-                _ => {
-                    self.infer_statement(stmt);
-                    last_ty = InferType::Con(TypeConstructor::Unit);
-                }
+                PlanItem::Other(_, stmt) => self.infer_statement(stmt),
             }
         }
-        last_ty
+        value_ty
     }
+
+    /// Infer the statement that gives a block its value, and return the
+    /// value's type.
+    fn infer_block_value(&mut self, stmt: &Statement) -> InferType {
+        match stmt {
+            Statement::Expression { expression, has_semicolon: false, .. } => {
+                self.infer_expression(expression)
+            }
+            Statement::Return { value: Some(value), .. } => {
+                let ty = self.infer_expression(value);
+                if let Some(frame) = self.body_facts.return_frames.last_mut() {
+                    frame.push((ty.clone(), value.span()));
+                }
+                ty
+            }
+            _ => {
+                self.infer_statement(stmt);
+                InferType::Con(TypeConstructor::Unit)
+            }
+        }
+    }
+}
+
+/// The position of the statement that gives `block` its value: its first
+/// `return` of one, or else its last statement.
+///
+/// What follows the `return` is dead. It is still inferred, for its own
+/// errors, but it is not the block's value.
+fn block_value_index(block: &Block) -> Option<usize> {
+    block
+        .statements
+        .iter()
+        .position(|stmt| matches!(stmt, Statement::Return { value: Some(_), .. }))
+        .or_else(|| block.statements.len().checked_sub(1))
 }
 
 /// Return true when a typed-`let` initializer benefits from expected-type

@@ -948,7 +948,7 @@ letrec fold1 : forall a. (List<a>, (a, a) -> a) -> a =
 
 letrec flat_map : forall a, b. (List<a>, (a) -> List<b>) -> List<b> =
 λxs#385: List<a>, f#386: (a) -> List<b>.
-    letrec flat_map_acc#387: forall c. (List<a>, List<c>) -> List<c> = (λys#388: List<a>, acc#389: List<c>.
+    letrec flat_map_acc#387: (List<a>, List<b>) -> List<b> = (λys#388: List<a>, acc#389: List<b>.
       case ys#388 of
         ::(h#390: a, t#391: List<a>) →
           let %t236: ? = (let %t237: ? = (let %t238: ? = f#386(h#390)
@@ -962,7 +962,7 @@ letrec flat_map : forall a, b. (List<a>, (a) -> List<b>) -> List<b> =
 
 letrec flatten : forall a. (List<List<a>>) -> List<a> =
 λxs#393: List<List<a>>.
-    letrec flatten_acc#394: forall b, c. (List<List<b>>, List<c>) -> List<c> = (λys#395: List<List<b>>, acc#396: List<c>.
+    letrec flatten_acc#394: forall b. (List<List<b>>, List<b>) -> List<b> = (λys#395: List<List<b>>, acc#396: List<b>.
       case ys#395 of
         ::(h#397: List<b>, t#398: List<List<b>>) →
           let %t240: ? = (let %t241: ? = reverse#526(h#397)
@@ -1153,7 +1153,7 @@ letrec scanr : forall a, b. (List<a>, b, (a, b) -> b) -> List<b> =
 λxs#476: List<a>, acc#477: b, f#478: (a, b) -> b.
     let %t273: ? = scanr_go#713(xs#476, acc#477, f#478)
     case #4001640[synthetic]#1640 of
-      (result#479: List<b>, last_acc#480: c) →
+      (result#479: List<b>, last_acc#480: b) →
         result#479
 
 letrec sort : forall a. (List<a>) -> List<a> =
@@ -1327,8 +1327,8 @@ letrec delete : forall a. (List<a>, a) -> List<a> =
 λ__dict_m7_466C6F772E4571_Eq#569: Dict<Eq<a>>, xs#567: List<a>, x#568: a.
     delete_go#570(xs#567, x#568)
 
-letrec delete_go : forall a, b, c. (a, b) -> c =
-λxs#571: a, x#572: b.
+letrec delete_go : forall a. (List<a>, a) -> List<a> =
+λxs#571: List<a>, x#572: a.
     let %t301: ? @Unit = []
     delete_go_acc#573(xs#571, x#572, #4001668[synthetic]#1668)
 
@@ -1604,8 +1604,8 @@ letrec unique_by_step : forall a, b. (List<a>, a, b, (a) -> b, List<b>, List<a>)
         let %t352: ? @Box = ::(value#707, acc#711)
         unique_by_go#697(__dict_m7_466C6F772E4571_Eq#712, xs#706, f#709, #4001718[synthetic]#1718, #4001719[synthetic]#1719)
 
-letrec scanr_go : forall a, b, c. (List<a>, b, c) -> (List<b>, b) =
-λxs#714: List<a>, acc#715: b, f#716: c.
+letrec scanr_go : forall a, b, c. (List<a>, b, (a, b) -> <c> b) -> (List<b>, b) =
+λxs#714: List<a>, acc#715: b, f#716: (a, b) -> <c> b.
     case xs#714 of
       ::(h#717: a, t#718: List<a>) →
         let %t353: ? = scanr_go#713(t#718, acc#715, f#716)
@@ -1614,10 +1614,10 @@ letrec scanr_go : forall a, b, c. (List<a>, b, c) -> (List<b>, b) =
         let %t354: ? @Box = MakeList(acc#715)
         MakeTuple(#4001721[synthetic]#1721, acc#715)
 
-letrec scanr_step : forall a, b, c, d, e, f. (a, (b, c), d, e) -> f =
-λh#720: a, state#721: (b, c), acc#722: d, f#723: e.
+letrec scanr_step : forall a, b, c, d, e. (a, (List<b>, c), d, (a, c) -> <e> b) -> (List<b>, b) =
+λh#720: a, state#721: (List<b>, c), acc#722: d, f#723: (a, c) -> <e> b.
     case state#721 of
-      (rest#724: b, next_acc#725: c) →
+      (rest#724: List<b>, next_acc#725: c) →
         scanr_finish#726(rest#724, next_acc#725, h#720, f#723)
 
 letrec scanr_finish : forall a, b, c, d. (List<a>, b, c, (c, b) -> <d> a) -> (List<a>, a) =
@@ -1626,8 +1626,8 @@ letrec scanr_finish : forall a, b, c, d. (List<a>, b, c, (c, b) -> <d> a) -> (Li
     let %t355: ? @Box = ::(current#731, rest#727)
     MakeTuple(#4001722[synthetic]#1722, current#731)
 
-letrec merge_sort_by : forall a, b. (List<a>, b) -> List<a> =
-λxs#733: List<a>, key_fn#734: b.
+letrec merge_sort_by : forall a, b, c. (List<a>, (a) -> <c> b) -> List<a> =
+λxs#733: List<a>, key_fn#734: (a) -> <c> b.
     case xs#733 of
       ::(_, t#735: List<a>) →
         case t#735 of
@@ -1638,8 +1638,8 @@ letrec merge_sort_by : forall a, b. (List<a>, b) -> List<a> =
       _ →
         xs#733
 
-letrec merge_sort_do : forall a, b. (List<a>, b) -> List<a> =
-λxs#737: List<a>, key_fn#738: b.
+letrec merge_sort_do : forall a, b, c. (List<a>, (a) -> <c> b) -> List<a> =
+λxs#737: List<a>, key_fn#738: (a) -> <c> b.
     let mid#741: Int = (let %t356: ? @Int = length#503(xs#737)
     IDiv(#4001723[synthetic]#1723, 2))
     let %t357: ? = split_at#457(xs#737, mid#741)

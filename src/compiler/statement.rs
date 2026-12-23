@@ -2880,7 +2880,7 @@ impl Compiler {
                 // A multi-member group is one recursive binding; a group of one
                 // is an ordinary statement compiled where the plan puts it.
                 let (i, statement) = match item {
-                    crate::binding_groups::PlanItem::Group { members, .. } if members.len() > 1 => {
+                    crate::binding_groups::PlanItem::Group { members } if members.len() > 1 => {
                         let members: Vec<&Statement> =
                             members.iter().map(|(_, stmt)| *stmt).collect();
                         if let Err(err) = compiler.compile_mutual_rec_group(&members) {
@@ -2888,7 +2888,7 @@ impl Compiler {
                         }
                         continue;
                     }
-                    crate::binding_groups::PlanItem::Group { members, .. } => members[0],
+                    crate::binding_groups::PlanItem::Group { members } => members[0],
                     crate::binding_groups::PlanItem::Other(index, stmt) => (*index, *stmt),
                 };
 
