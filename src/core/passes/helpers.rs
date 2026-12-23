@@ -84,6 +84,58 @@ fn known_lit_arm(pat: &CorePat, value: &CoreExpr, lit: &CoreLit) -> KnownArm {
     }
 }
 
+// ── Frames ────────────────────────────────────────────────────────────────────
+
+/// Whether `found` holds for `expr` or a part of it that runs in the same
+/// frame: not inside a lambda, and not in a handler's clauses, which run as
+/// closures of their own.
+pub(super) fn in_frame(expr: &CoreExpr, found: &dyn Fn(&CoreExpr) -> bool) -> bool {
+    if found(expr) {
+        return true;
+    }
+    match expr {
+        CoreExpr::Lam { .. } => false,
+        CoreExpr::App { func, args, .. } => in_frame(func, found) || any_in_frame(args, found),
+        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+            in_frame(rhs, found) || in_frame(body, found)
+        }
+        CoreExpr::LetRecGroup { bindings, body, .. } => {
+            any_in_frame(bindings.iter().map(|(_, rhs)| rhs.as_ref()), found)
+                || in_frame(body, found)
+        }
+        CoreExpr::Case { scrutinee, alts, .. } => {
+            in_frame(scrutinee, found)
+                || alts.iter().any(|alt| {
+                    in_frame(&alt.rhs, found)
+                        || alt.guard.as_ref().is_some_and(|g| in_frame(g, found))
+                })
+        }
+        CoreExpr::Con { fields: args, .. }
+        | CoreExpr::PrimOp { args, .. }
+        | CoreExpr::Perform { args, .. } => any_in_frame(args, found),
+        CoreExpr::Return { value: inner, .. }
+        | CoreExpr::MemberAccess { object: inner, .. }
+        | CoreExpr::TupleField { object: inner, .. } => in_frame(inner, found),
+        CoreExpr::Handle { body, parameter, .. } => {
+            in_frame(body, found) || parameter.as_ref().is_some_and(|p| in_frame(p, found))
+        }
+        _ => false,
+    }
+}
+
+fn any_in_frame<'a>(
+    exprs: impl IntoIterator<Item = &'a CoreExpr>,
+    found: &dyn Fn(&CoreExpr) -> bool,
+) -> bool {
+    exprs.into_iter().any(|e| in_frame(e, found))
+}
+
+/// Whether `body` has a `return` that leaves the function `body` is in.
+/// Moving such a body to another function changes what its `return` leaves.
+pub(super) fn returns_from_frame(body: &CoreExpr) -> bool {
+    in_frame(body, &|expr| matches!(expr, CoreExpr::Return { .. }))
+}
+
 // ── Substitution ──────────────────────────────────────────────────────────────
 
 /// `body` with a reduced `case`'s pattern variables given their values:

@@ -1,7 +1,8 @@
 /// Beta reduction pass.
 ///
 /// Reduces obvious `App(Lam(x, body), arg)` → `body[x := arg]` at the top level.
-/// An argument that may have an effect is bound by a `let` instead.
+/// An argument that may have an effect is bound by a `let` instead, and a lambda
+/// with a `return` in it stays a call.
 ///
 /// This eliminates the desugaring overhead introduced by lowering
 /// (e.g. `|>` pipe always produces `App(f, x)` which may be immediately applied).
@@ -10,7 +11,7 @@ use crate::diagnostics::position::Span;
 use crate::shared::opt_bisect;
 
 use super::{
-    helpers::{bind_pattern, map_children},
+    helpers::{bind_pattern, map_children, returns_from_frame},
     keep,
 };
 
@@ -20,7 +21,11 @@ pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
             let func = beta_reduce(*func);
             let args: Vec<_> = args.into_iter().map(beta_reduce).collect();
             if let CoreExpr::Lam { params, param_types, result_ty, body, span: lambda } = func {
-                if params.iter().any(|param| keep::keeps(param.id))
+                // @KI-335: once applied, the lambda's `return` would leave the
+                // function around the call.
+                let returns = args.len() >= params.len() && returns_from_frame(&body);
+                if returns
+                    || params.iter().any(|param| keep::keeps(param.id))
                     || !opt_bisect::allow("beta", || {
                         format!(
                             "apply a lambda of {} parameter(s) to {} argument(s)",
