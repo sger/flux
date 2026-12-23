@@ -412,6 +412,7 @@ impl<'a> InferCtx<'a> {
                     }
                     self.errors.push(diagnostic);
                 } else {
+                    // @KI-179: not reported, because a type isn't fully known.
                     self.records.accepted_mismatches.insert(span);
                 }
                 // R13: recover with the expected type (t1) when it is already
