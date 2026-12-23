@@ -1073,19 +1073,7 @@ fn discharge_tuple_predicate(
                 let element = element.clone();
                 ctx.unify_reporting(element_ty, &element, constraint.span);
             }
-            None => {
-                let arity = elements.len();
-                ctx.errors.push(
-                    diagnostic_for(&crate::diagnostics::compiler_errors::TUPLE_INDEX_OUT_OF_RANGE)
-                        .with_file(ctx.file_path.clone())
-                        .with_span(constraint.span)
-                        .with_message(format!(
-                            "This tuple has {arity} elements, so there is no `.{index}` to \
-                             project. Valid indices are 0 to {}.",
-                            arity.saturating_sub(1)
-                        )),
-                );
-            }
+            None => ctx.report_tuple_index_out_of_range(elements.len(), index, constraint.span),
         }
         return;
     }
