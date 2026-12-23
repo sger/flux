@@ -1,0 +1,48 @@
+// The classes and instances of `superclass_dictionary_imported_ki313.flx`.
+
+module SuperclassAtItsType.Levels {
+
+    public class Base<a> {
+        fn base(x: a) -> Int
+    }
+
+    public class Base<a> => Mid<a> {
+        fn mid(x: a) -> Int
+    }
+
+    // Before the instances its dictionary is built from.
+    public instance Mid<List<Int>> {
+        fn mid(xs) { 2 }
+    }
+
+    public instance Base<a> => Base<List<a>> {
+        fn base(xs) {
+            match xs {
+                [h | _] -> base(h) + 100,
+                _ -> 0
+            }
+        }
+    }
+
+    public instance Base<Int> {
+        fn base(x) { x }
+    }
+
+    public instance Mid<Int> {
+        fn mid(x) { x }
+    }
+
+    public data Pair<a> { Pair(a, a) }
+
+    public instance Base<a> => Base<Pair<a>> {
+        fn base(p) { match p { Pair(x, _) -> base(x) + 100 } }
+    }
+
+    public instance Mid<a> => Mid<Pair<a>> {
+        fn mid(p) { match p { Pair(x, _) -> mid(x) + 1000 } }
+    }
+
+    public fn both<a: Mid>(x: a) -> (Int, Int) {
+        (base(x), mid(x))
+    }
+}
