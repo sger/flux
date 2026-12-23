@@ -142,7 +142,11 @@ fn collect_referenced_dictionary_names_expr(
             }
         }
         CoreExpr::Lit(..) => {}
-        CoreExpr::Lam { body, .. } | CoreExpr::Return { value: body, .. } => {
+        CoreExpr::Lam { body, .. }
+        | CoreExpr::Return { value: body, .. }
+        | CoreExpr::TyLam { expr: body, .. }
+        | CoreExpr::TyApp { expr: body, .. }
+        | CoreExpr::Typed { expr: body, .. } => {
             collect_referenced_dictionary_names_expr(body, interner, refs);
         }
         CoreExpr::App { func, args, .. } => {

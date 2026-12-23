@@ -307,7 +307,10 @@ impl<'a> Linter<'a> {
                 self.expr(object);
             }
 
-            CoreExpr::Return { value, .. } => {
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => {
                 self.expr(value);
             }
 

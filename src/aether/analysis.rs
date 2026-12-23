@@ -191,7 +191,10 @@ fn count_uses(expr: &CoreExpr, counts: &mut HashMap<CoreBinderId, usize>) {
                 count_uses(a, counts);
             }
         }
-        CoreExpr::Return { value, .. } => count_uses(value, counts),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => count_uses(value, counts),
         CoreExpr::Perform { args, .. } => {
             for a in args {
                 count_uses(a, counts);
@@ -628,7 +631,10 @@ fn count_owned_inner(
         }
 
         // Return value is OWNED (escapes scope).
-        CoreExpr::Return { value, .. } => count_owned_inner(var, value, registry),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => count_owned_inner(var, value, registry),
 
         // Lam: captured values are owned only when the closure body consumes
         // them. Read-only captures can stay borrowed.

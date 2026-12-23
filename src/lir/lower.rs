@@ -2334,6 +2334,9 @@ impl<'a> FnLower<'a> {
             // ── ADT / collection construction (Phase 3) ──────────────
             CoreExpr::Con { tag, fields, .. } => self.lower_con(tag, fields),
 
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => self.lower_expr(expr),
             CoreExpr::Return { value, .. } => {
                 // Early return from function — emit Return terminator.
                 let val = self.lower_expr(value);
@@ -6642,7 +6645,11 @@ fn collect_parameterized_effects_aether(
 fn collect_parameterized_effects_rec(expr: &CoreExpr, effects: &mut HashSet<Identifier>) {
     match expr {
         CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => {}
-        CoreExpr::Lam { body, .. } | CoreExpr::Return { value: body, .. } => {
+        CoreExpr::Lam { body, .. }
+        | CoreExpr::Return { value: body, .. }
+        | CoreExpr::TyLam { expr: body, .. }
+        | CoreExpr::TyApp { expr: body, .. }
+        | CoreExpr::Typed { expr: body, .. } => {
             collect_parameterized_effects_rec(body, effects);
         }
         CoreExpr::App { func, args, .. } => {
@@ -6843,7 +6850,10 @@ fn free_vars_rec(
                 free_vars_rec(f, bound, free);
             }
         }
-        CoreExpr::Return { value, .. } => free_vars_rec(value, bound, free),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => free_vars_rec(value, bound, free),
         CoreExpr::Perform { args, .. } => {
             for a in args {
                 free_vars_rec(a, bound, free);

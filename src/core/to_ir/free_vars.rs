@@ -89,7 +89,10 @@ pub(super) fn free_vars_rec(
                 free_vars_rec(f, bound, free);
             }
         }
-        CoreExpr::Return { value, .. } => free_vars_rec(value, bound, free),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => free_vars_rec(value, bound, free),
         CoreExpr::PrimOp { args, .. } => {
             for a in args {
                 free_vars_rec(a, bound, free);

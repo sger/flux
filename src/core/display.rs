@@ -259,6 +259,28 @@ impl<'a> Formatter<'a> {
                 self.write_expr_inline(out, object, indent);
                 write!(out, ".{index}").unwrap();
             }
+            CoreExpr::TyLam { vars, expr, .. } => {
+                let vars: Vec<_> = vars
+                    .iter()
+                    .map(|(var, _)| self.format_bound_type(&CoreType::Var(*var)))
+                    .collect();
+                write!(out, "Λ{}. ", vars.join(", ")).unwrap();
+                self.write_expr(out, expr, indent);
+            }
+            CoreExpr::TyApp { expr, tys, .. } => {
+                self.write_expr_inline(out, expr, indent);
+                let tys: Vec<_> = tys.iter().map(|ty| self.format_bound_type(ty)).collect();
+                write!(out, "@[{}]", tys.join(", ")).unwrap();
+            }
+            CoreExpr::Typed { expr, ty, .. } => {
+                let ty = self.types.map(|types| types.get(*ty));
+                let Some(ty) = ty.map(|ty| self.format_bound_type(ty)) else {
+                    return self.write_expr(out, expr, indent);
+                };
+                out.push('(');
+                self.write_expr(out, expr, indent);
+                write!(out, " : {ty})").unwrap();
+            }
         }
     }
 
