@@ -12,6 +12,7 @@ use crate::{
     syntax::{Identifier, data_variant::DataVariant, interner::Interner},
     types::{
         TypeVarId,
+        assoc_type::normalize_associated_types,
         class_env::{ClassDef, ClassEnv, method_infer_type},
         class_id::ClassId,
         infer_effect_row::InferEffectRow,
@@ -57,6 +58,9 @@ pub enum CoreType {
     /// yet, as `Element<c>` is where `c` is a function's own type parameter.
     /// Its value may be of any type, as a type variable's may.
     Assoc(ClassId, Identifier, Vec<CoreType>),
+    /// An effect row, as the argument for a variable of kind `Effect`. No
+    /// value has it.
+    Row(CoreEffectRow),
 }
 
 /// The effects a function may perform: a set of labels, and a tail variable
@@ -91,6 +95,20 @@ impl CoreEffectRow {
 
     pub fn tail(&self) -> Option<TypeVarId> {
         self.tail
+    }
+
+    /// This row with its tail replaced by what `subst` maps it to: another
+    /// variable, or a row whose labels join this one's.
+    fn substitute(&self, subst: &HashMap<TypeVarId, CoreType>) -> Self {
+        match self.tail.and_then(|tail| subst.get(&tail)) {
+            Some(CoreType::Var(renamed)) => {
+                Self { labels: self.labels.clone(), tail: Some(*renamed) }
+            }
+            Some(CoreType::Row(rest)) => {
+                Self::new(self.labels.iter().chain(&rest.labels).copied(), rest.tail)
+            }
+            _ => self.clone(),
+        }
     }
 }
 
@@ -225,17 +243,9 @@ impl CoreType {
                 CoreType::Forall(bound, Box::new(body.substitute(&inner)))
             }
             CoreType::Function(params, row, ret) => {
-                // Only a renaming reaches a row's tail: no type is a row.
-                let tail = row.tail.map(|tail| match subst.get(&tail) {
-                    Some(CoreType::Var(renamed)) => *renamed,
-                    _ => tail,
-                });
-                CoreType::Function(
-                    all(params),
-                    CoreEffectRow { labels: row.labels.clone(), tail },
-                    one(ret),
-                )
+                CoreType::Function(all(params), row.substitute(subst), one(ret))
             }
+            CoreType::Row(row) => CoreType::Row(row.substitute(subst)),
             CoreType::List(elem) => CoreType::List(one(elem)),
             CoreType::Array(elem) => CoreType::Array(one(elem)),
             CoreType::Option(elem) => CoreType::Option(one(elem)),
@@ -252,6 +262,103 @@ impl CoreType {
             | CoreType::Unit
             | CoreType::Never
             | CoreType::Con(_) => self.clone(),
+        }
+    }
+
+    /// The head and arguments of an application, saturated or not: `Int` is
+    /// what `List` is applied to in `List<Int>`. `None` for any other type.
+    fn as_application(&self) -> Option<(CoreType, Vec<&CoreType>)> {
+        Some(match self {
+            CoreType::List(elem) => (CoreType::Con(TypeConstructor::List), vec![elem]),
+            CoreType::Array(elem) => (CoreType::Con(TypeConstructor::Array), vec![elem]),
+            CoreType::Option(elem) => (CoreType::Con(TypeConstructor::Option), vec![elem]),
+            CoreType::Either(left, right) => {
+                (CoreType::Con(TypeConstructor::Either), vec![left, right])
+            }
+            CoreType::Map(key, value) => (CoreType::Con(TypeConstructor::Map), vec![key, value]),
+            CoreType::Adt(adt, args) => (CoreType::Adt(*adt, Vec::new()), args.iter().collect()),
+            CoreType::App(head, args) => (head.as_ref().clone(), args.iter().collect()),
+            _ => return None,
+        })
+    }
+
+    /// Whether `instance` is this type with each variable in `vars` replaced
+    /// by some type or row, which `found` collects.
+    ///
+    /// It keeps going after a part that doesn't match, so a caller that only
+    /// wants the arguments gets those the other parts give.
+    pub fn match_instance(
+        &self,
+        instance: &CoreType,
+        vars: &BTreeSet<TypeVarId>,
+        found: &mut HashMap<TypeVarId, CoreType>,
+    ) -> bool {
+        let all = |patterns: &[CoreType], instances: &[CoreType], found: &mut HashMap<_, _>| {
+            patterns.len() == instances.len()
+                && patterns
+                    .iter()
+                    .zip(instances)
+                    .fold(true, |ok, (p, i)| p.match_instance(i, vars, found) && ok)
+        };
+        match (self, instance) {
+            (CoreType::Var(var), _) if vars.contains(var) => match found.entry(*var) {
+                Entry::Vacant(entry) => {
+                    entry.insert(instance.clone());
+                    true
+                }
+                Entry::Occupied(entry) => entry.get() == instance,
+            },
+            (CoreType::App(head, args), _) if matches!(head.as_ref(), CoreType::Var(var) if vars.contains(var)) =>
+            {
+                // `f<a>` matches `Either<String, Int>` at `f = Either<String>`.
+                let Some((instance_head, instance_args)) = instance.as_application() else {
+                    return false;
+                };
+                let Some(own) = instance_args.len().checked_sub(args.len()) else {
+                    return false;
+                };
+                let (applied, rest) = instance_args.split_at(own);
+                let applied = applied.iter().map(|&arg| arg.clone()).collect();
+                let head_ok =
+                    head.match_instance(&CoreType::apply(instance_head, applied), vars, found);
+                args.iter()
+                    .zip(rest)
+                    .fold(head_ok, |ok, (arg, rest)| arg.match_instance(rest, vars, found) && ok)
+            }
+            (CoreType::Function(params, row, ret), CoreType::Function(others, other, result)) => {
+                if let Some(tail) = row.tail.filter(|tail| vars.contains(tail)) {
+                    let rest = other.labels.iter().filter(|label| !row.labels.contains(label));
+                    let rest = CoreEffectRow::new(rest.copied(), other.tail);
+                    found.entry(tail).or_insert(CoreType::Row(rest));
+                }
+                let params_ok = all(params, others, found);
+                ret.match_instance(result, vars, found) && params_ok
+            }
+            (CoreType::List(a), CoreType::List(b))
+            | (CoreType::Array(a), CoreType::Array(b))
+            | (CoreType::Option(a), CoreType::Option(b)) => a.match_instance(b, vars, found),
+            (CoreType::Either(a, b), CoreType::Either(c, d))
+            | (CoreType::Map(a, b), CoreType::Map(c, d)) => {
+                let first = a.match_instance(c, vars, found);
+                b.match_instance(d, vars, found) && first
+            }
+            (CoreType::Tuple(a), CoreType::Tuple(b)) => all(a, b, found),
+            (CoreType::Adt(a, args), CoreType::Adt(b, others)) if a == b => {
+                all(args, others, found)
+            }
+            (CoreType::Dict(a, args), CoreType::Dict(b, others)) if a == b => {
+                all(args, others, found)
+            }
+            (CoreType::App(a, args), CoreType::App(b, others)) => {
+                let head = a.match_instance(b, vars, found);
+                all(args, others, found) && head
+            }
+            (CoreType::Assoc(a, name, args), CoreType::Assoc(b, other, others))
+                if a == b && name == other =>
+            {
+                all(args, others, found)
+            }
+            _ => self == instance,
         }
     }
 
@@ -314,6 +421,11 @@ impl CoreType {
                     out.insert(tail, Kind::Effect);
                 }
                 ret.collect_kinds(out);
+            }
+            CoreType::Row(row) => {
+                if let Some(tail) = row.tail {
+                    out.insert(tail, Kind::Effect);
+                }
             }
             CoreType::Int
             | CoreType::Float
@@ -554,6 +666,247 @@ impl DictTable {
     }
 }
 
+/// The associated types each instance defines: `Element<List<a>> = a`, which
+/// says what `Element<c>` is once `c` is a list.
+///
+/// Inference reduces these with the class environment
+/// ([`crate::types::assoc_type`]). Core has the equations themselves, since
+/// giving a function its type arguments can make one apply.
+#[derive(Debug, Clone, Default)]
+pub struct AssocTable {
+    equations: HashMap<(ClassId, Identifier), Vec<AssocEquation>>,
+}
+
+#[derive(Debug, Clone)]
+struct AssocEquation {
+    /// The variables of the instance's head, which its body may name.
+    vars: BTreeSet<TypeVarId>,
+    head: Vec<CoreType>,
+    body: CoreType,
+}
+
+/// How many equations reducing one type may use. Two instances could define
+/// types that reduce to each other, as in [`crate::types::assoc_type`].
+const REDUCTION_FUEL: usize = 64;
+
+impl AssocTable {
+    pub fn from_class_env(env: &ClassEnv, interner: &Interner) -> Self {
+        let mut equations: HashMap<_, Vec<_>> = HashMap::new();
+        for instance in &env.instances {
+            for equation in &instance.associated_types {
+                let mut names = Vec::new();
+                for head in &equation.head {
+                    ClassEnv::collect_type_vars(head, interner, &mut names);
+                }
+                let vars: HashMap<_, _> = names.into_iter().zip(0..).collect();
+                let convert = |ty| {
+                    let ty = TypeEnv::infer_type_from_type_expr(ty, &vars, interner)?;
+                    let ty = normalize_associated_types(&ty, env, interner);
+                    Some(CoreType::from_infer(&ty))
+                };
+                let head = equation.head.iter().map(convert).collect::<Option<_>>();
+                if let (Some(head), Some(body)) = (head, convert(&equation.body)) {
+                    let vars = vars.into_values().collect();
+                    equations
+                        .entry((instance.class_id, equation.name))
+                        .or_default()
+                        .push(AssocEquation { vars, head, body });
+                }
+            }
+        }
+        Self { equations }
+    }
+
+    /// What `class`'s associated type `name` is at `args`, or `None` when
+    /// they select no instance.
+    pub fn reduce(&self, class: ClassId, name: Identifier, args: &[CoreType]) -> Option<CoreType> {
+        self.reduce_within(class, name, args, REDUCTION_FUEL)
+    }
+
+    fn reduce_within(
+        &self,
+        class: ClassId,
+        name: Identifier,
+        args: &[CoreType],
+        fuel: usize,
+    ) -> Option<CoreType> {
+        let fuel = fuel.checked_sub(1)?;
+        // An argument may itself be an associated type: `Element<Key<c>>`.
+        let args: Vec<_> = args.iter().map(|arg| self.reduced(arg, fuel)).collect();
+        self.equations.get(&(class, name))?.iter().find_map(|equation| {
+            let mut found = HashMap::new();
+            let matches = equation.head.len() == args.len()
+                && equation
+                    .head
+                    .iter()
+                    .zip(&args)
+                    .all(|(head, arg)| head.match_instance(arg, &equation.vars, &mut found));
+            matches.then(|| self.reduced(&equation.body.substitute(&found), fuel))
+        })
+    }
+
+    /// `ty`, or what it reduces to when it is an associated type that an
+    /// instance defines.
+    fn reduced(&self, ty: &CoreType, fuel: usize) -> CoreType {
+        match ty {
+            CoreType::Assoc(class, name, args) => {
+                self.reduce_within(*class, *name, args, fuel).unwrap_or_else(|| ty.clone())
+            }
+            _ => ty.clone(),
+        }
+    }
+}
+
+/// Compares types as the typed lint does (proposal 0213): exactly, up to the
+/// names of `Forall`'s variables, since unification only ever makes two types
+/// equal. There are two exceptions:
+///
+/// - effect rows are not compared until Phase 4;
+/// - a variable that isn't rigid is one inference left unsolved, such as the
+///   element of an empty list nobody uses. It stands for any type.
+pub struct TypeComparison<'a> {
+    assocs: &'a AssocTable,
+    /// The variables that stand for a type of their own: those a `TyLam`
+    /// around the code binds.
+    is_rigid: &'a dyn Fn(TypeVarId) -> bool,
+    /// The variables of the `Forall`s being compared, paired as they are met,
+    /// since two `Forall`s may list the same variables in another order.
+    pairs: Vec<(TypeVarId, TypeVarId)>,
+    left: Vec<TypeVarId>,
+    right: Vec<TypeVarId>,
+    /// Whether an unsolved variable was matched against another type.
+    pub used_unsolved: bool,
+}
+
+impl<'a> TypeComparison<'a> {
+    pub fn new(assocs: &'a AssocTable, is_rigid: &'a dyn Fn(TypeVarId) -> bool) -> Self {
+        Self {
+            assocs,
+            is_rigid,
+            pairs: Vec::new(),
+            left: Vec::new(),
+            right: Vec::new(),
+            used_unsolved: false,
+        }
+    }
+
+    pub fn same(&mut self, a: &CoreType, b: &CoreType) -> bool {
+        match (a, b) {
+            (CoreType::Var(a), CoreType::Var(b)) if a == b && !self.is_bound(*a, *b) => true,
+            (CoreType::Var(a), CoreType::Var(b)) if self.is_bound(*a, *b) => {
+                self.same_bound(*a, *b)
+            }
+            (CoreType::Var(var), _) if self.is_unsolved(*var, &self.left) => self.unsolved(),
+            (_, CoreType::Var(var)) if self.is_unsolved(*var, &self.right) => self.unsolved(),
+            (CoreType::Assoc(class, name, args), other) => {
+                if let Some(reduced) = self.assocs.reduce(*class, *name, args) {
+                    return self.same(&reduced, other);
+                }
+                match other {
+                    CoreType::Assoc(class_b, name_b, args_b) => {
+                        if let Some(reduced) = self.assocs.reduce(*class_b, *name_b, args_b) {
+                            return self.same(a, &reduced);
+                        }
+                        (class == class_b && name == name_b && self.all_same(args, args_b))
+                            || self.is_stuck(args)
+                            || self.is_stuck(args_b)
+                    }
+                    _ => self.is_stuck(args),
+                }
+            }
+            (_, CoreType::Assoc(class, name, args)) => {
+                match self.assocs.reduce(*class, *name, args) {
+                    Some(reduced) => self.same(a, &reduced),
+                    None => self.is_stuck(args),
+                }
+            }
+            (CoreType::App(head_a, _), CoreType::App(head_b, _))
+                if !self.has_unsolved_head(head_a) && !self.has_unsolved_head(head_b) =>
+            {
+                let (CoreType::App(_, args_a), CoreType::App(_, args_b)) = (a, b) else {
+                    unreachable!("both are applications");
+                };
+                self.same(head_a, head_b) && self.all_same(args_a, args_b)
+            }
+            (CoreType::App(head, _), _) | (_, CoreType::App(head, _)) => {
+                self.has_unsolved_head(head) && self.unsolved()
+            }
+            (CoreType::Forall(vars_a, a), CoreType::Forall(vars_b, b)) => {
+                let depths = (self.pairs.len(), self.left.len(), self.right.len());
+                self.left.extend(vars_a.iter().map(|(var, _)| *var));
+                self.right.extend(vars_b.iter().map(|(var, _)| *var));
+                let same = vars_a.len() == vars_b.len() && self.same(a, b);
+                self.pairs.truncate(depths.0);
+                self.left.truncate(depths.1);
+                self.right.truncate(depths.2);
+                same
+            }
+            (CoreType::Function(params_a, _, ret_a), CoreType::Function(params_b, _, ret_b)) => {
+                self.all_same(params_a, params_b) && self.same(ret_a, ret_b)
+            }
+            (CoreType::List(a), CoreType::List(b))
+            | (CoreType::Array(a), CoreType::Array(b))
+            | (CoreType::Option(a), CoreType::Option(b)) => self.same(a, b),
+            (CoreType::Either(a, b), CoreType::Either(c, d))
+            | (CoreType::Map(a, b), CoreType::Map(c, d)) => self.same(a, c) && self.same(b, d),
+            (CoreType::Tuple(a), CoreType::Tuple(b)) => self.all_same(a, b),
+            (CoreType::Adt(a, args), CoreType::Adt(b, others)) => {
+                a == b && self.all_same(args, others)
+            }
+            (CoreType::Dict(a, args), CoreType::Dict(b, others)) => {
+                a == b && self.all_same(args, others)
+            }
+            (CoreType::Row(_), CoreType::Row(_)) => true,
+            _ => a == b,
+        }
+    }
+
+    fn all_same(&mut self, a: &[CoreType], b: &[CoreType]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.same(a, b))
+    }
+
+    fn is_bound(&self, a: TypeVarId, b: TypeVarId) -> bool {
+        self.left.contains(&a) && self.right.contains(&b)
+    }
+
+    /// Whether two `Forall`s' variables stand for each other, pairing them if
+    /// neither has been met before.
+    fn same_bound(&mut self, a: TypeVarId, b: TypeVarId) -> bool {
+        match self.pairs.iter().rev().find(|(left, right)| *left == a || *right == b) {
+            Some(pair) => *pair == (a, b),
+            None => {
+                self.pairs.push((a, b));
+                true
+            }
+        }
+    }
+
+    fn is_unsolved(&self, var: TypeVarId, bound: &[TypeVarId]) -> bool {
+        !bound.contains(&var) && !(self.is_rigid)(var)
+    }
+
+    fn unsolved(&mut self) -> bool {
+        self.used_unsolved = true;
+        true
+    }
+
+    fn has_unsolved_head(&self, head: &CoreType) -> bool {
+        matches!(head, CoreType::Var(var)
+            if self.is_unsolved(*var, &self.left) && self.is_unsolved(*var, &self.right))
+    }
+
+    /// Whether an associated type is waiting for an unsolved variable among
+    /// its arguments, so it could still be any type.
+    fn is_stuck(&mut self, args: &[CoreType]) -> bool {
+        let stuck = args
+            .iter()
+            .flat_map(CoreType::free_type_vars)
+            .any(|var| self.is_unsolved(var, &self.left) && self.is_unsolved(var, &self.right));
+        self.used_unsolved |= stuck;
+        stuck
+    }
+}
+
 /// The runtime representation of a value of type `ty`: the one map from a
 /// Core type to a representation (proposal 0213), as GHC's `typePrimRep` is.
 ///
@@ -580,13 +933,17 @@ pub fn rep_of(ty: &CoreType) -> FluxRep {
         | CoreType::Con(_)
         | CoreType::App(..)
         | CoreType::Forall(..)
-        | CoreType::Assoc(..) => FluxRep::TaggedRep,
+        | CoreType::Assoc(..)
+        | CoreType::Row(_) => FluxRep::TaggedRep,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CoreEffectRow, CoreType as T, CtorTable, DictTable, DictType, TypeTable, rep_of};
+    use super::{
+        AssocTable, CoreEffectRow, CoreType as T, CtorTable, DictTable, DictType, TypeComparison,
+        TypeTable, rep_of,
+    };
     use crate::{
         core::FluxRep as R,
         syntax::{interner::Interner, lexer::Lexer, parser::Parser, symbol::Symbol},
@@ -957,5 +1314,116 @@ mod tests {
         assert_eq!(table.len(), 2);
         assert_eq!(table.get(ints), &list(T::Int));
         assert_eq!(table.get(bools), &list(T::Bool));
+    }
+
+    fn var_set(vars: &[u32]) -> std::collections::BTreeSet<u32> {
+        vars.iter().copied().collect()
+    }
+
+    /// `((a) -> b with |e, f<a>) -> b with |e`, matched against an instance,
+    /// gives each variable its argument: a type, a row, and a constructor for
+    /// one applied to arguments.
+    #[test]
+    fn matching_a_type_against_an_instance_finds_its_arguments() {
+        let io = Symbol::new(1);
+        let function = |params, row, ret| T::Function(params, row, Box::new(ret));
+        let open = || CoreEffectRow::new([], Some(3));
+        let io_row = || CoreEffectRow::new([io], None);
+        let either = |left, right| T::Either(Box::new(left), Box::new(right));
+        let ty = function(
+            vec![
+                function(vec![T::Var(0)], open(), T::Var(1)),
+                T::App(Box::new(T::Var(2)), vec![T::Var(0)]),
+            ],
+            open(),
+            T::Var(1),
+        );
+        let instance = function(
+            vec![function(vec![T::Int], io_row(), T::Bool), either(T::String, T::Int)],
+            io_row(),
+            T::Bool,
+        );
+        let mut found = std::collections::HashMap::new();
+        assert!(ty.match_instance(&instance, &var_set(&[0, 1, 2, 3]), &mut found));
+        assert_eq!(found[&0], T::Int);
+        assert_eq!(found[&1], T::Bool);
+        assert_eq!(found[&2], T::App(Box::new(T::Con(Tc::Either)), vec![T::String]));
+        assert_eq!(found[&3], T::Row(io_row()));
+        assert_eq!(ty.substitute(&found), instance);
+        assert!(!ty.match_instance(&T::Int, &var_set(&[0]), &mut Default::default()));
+    }
+
+    /// A row's labels join those of the row its tail is replaced by.
+    #[test]
+    fn a_row_takes_the_place_of_a_tail() {
+        let [console, io] = [Symbol::new(1), Symbol::new(2)];
+        let subst = [(9, T::Row(CoreEffectRow::new([console], Some(4))))].into_iter().collect();
+        assert_eq!(
+            T::Function(vec![], CoreEffectRow::new([io], Some(9)), Box::new(T::Int))
+                .substitute(&subst),
+            T::Function(vec![], CoreEffectRow::new([console, io], Some(4)), Box::new(T::Int))
+        );
+    }
+
+    fn same(rigid: &[u32], a: &T, b: &T) -> (bool, bool) {
+        let assocs = AssocTable::default();
+        let is_rigid = |var| rigid.contains(&var);
+        let mut comparison = TypeComparison::new(&assocs, &is_rigid);
+        let same = comparison.same(a, b);
+        (same, comparison.used_unsolved)
+    }
+
+    /// Two `Forall`s are the same whatever their variables are called and
+    /// whichever order they come in, but one variable is not two.
+    #[test]
+    fn quantified_types_compare_up_to_their_variables_names() {
+        let forall = |vars: [u32; 2], params: [u32; 2]| {
+            T::Forall(
+                vars.map(|var| (var, Kind::Type)).to_vec(),
+                Box::new(T::Function(
+                    params.map(T::Var).to_vec(),
+                    CoreEffectRow::pure(),
+                    Box::new(T::Var(params[0])),
+                )),
+            )
+        };
+        assert_eq!(same(&[], &forall([0, 1], [0, 1]), &forall([5, 4], [4, 5])), (true, false));
+        assert_eq!(same(&[], &forall([0, 1], [0, 1]), &forall([4, 5], [4, 4])), (false, false));
+        assert_eq!(same(&[], &forall([0, 1], [0, 0]), &forall([4, 5], [4, 5])), (false, false));
+    }
+
+    /// A rigid variable is only itself. One left unsolved is any type, and
+    /// the comparison says it relied on that.
+    #[test]
+    fn an_unsolved_variable_stands_for_any_type() {
+        let list = |elem| T::List(Box::new(elem));
+        assert_eq!(same(&[1, 2], &list(T::Var(1)), &list(T::Var(1))), (true, false));
+        assert_eq!(same(&[1, 2], &list(T::Var(1)), &list(T::Var(2))), (false, false));
+        assert_eq!(same(&[1, 2], &list(T::Var(1)), &list(T::Int)), (false, false));
+        assert_eq!(same(&[], &list(T::Var(1)), &list(T::Int)), (true, true));
+        assert_eq!(same(&[], &list(T::Var(1)), &T::Int), (false, false));
+    }
+
+    /// `Element<List<Int>>` is `Int` and `Element<c>` is only itself, while
+    /// `c` is a function's own parameter.
+    #[test]
+    fn an_associated_type_reduces_once_its_argument_selects_an_instance() {
+        let src = "class Collection<c> { type Element<c>\n fn first(c: c) -> Element<c> }\n\
+                   instance Collection<List<a>> { type Element<List<a>> = a\n \
+                   fn first(c) { panic(\"\") } }";
+        let (statements, interner) = parse(src);
+        let (env, _, diagnostics) = ClassEnv::from_statements(&statements, &interner);
+        assert!(diagnostics.is_empty(), "class errors: {diagnostics:?}");
+        let assocs = AssocTable::from_class_env(&env, &interner);
+        let class = env.classes.values().find(|c| interner.resolve(c.name) == "Collection");
+        let class = class.expect("the class is declared").class_id();
+        let element = |ty| T::Assoc(class, interner.lookup("Element").expect("interned"), vec![ty]);
+        let is_rigid = |var| var == 7;
+        let same = |a, b| TypeComparison::new(&assocs, &is_rigid).same(&a, &b);
+        assert!(same(element(T::List(Box::new(T::Int))), T::Int));
+        assert!(!same(element(T::List(Box::new(T::Int))), T::Bool));
+        assert!(same(element(T::Var(7)), element(T::Var(7))));
+        assert!(!same(element(T::Var(7)), T::Int));
+        assert!(same(element(T::Var(8)), T::Int));
     }
 }

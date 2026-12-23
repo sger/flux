@@ -805,6 +805,11 @@ fn collect_core_bound_var_order(
                 collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
             }
         }
+        CoreType::Row(row) => {
+            if let Some(tail) = row.tail() {
+                collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
+            }
+        }
         CoreType::Adt(_, args) | CoreType::Dict(_, args) | CoreType::Assoc(_, _, args) => {
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
@@ -886,6 +891,10 @@ fn format_core_type(ty: &CoreType, interner: &Interner, vars: &mut TypeVarNames)
             let name = resolve_or(interner, *name, "Assoc");
             format!("{name}<{}>", format_core_types(args, interner, vars))
         }
+        CoreType::Row(row) => match format_row(row, interner, vars) {
+            row if row.is_empty() => "<>".to_string(),
+            row => row.trim_end().to_string(),
+        },
     }
 }
 

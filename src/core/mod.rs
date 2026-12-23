@@ -22,7 +22,8 @@ pub mod to_ir;
 pub mod types;
 
 pub use types::{
-    CoreEffectRow, CoreType, CtorTable, CtorType, DictTable, DictType, TypeId, TypeTable, rep_of,
+    AssocTable, CoreEffectRow, CoreType, CtorTable, CtorType, DictTable, DictType, TypeComparison,
+    TypeId, TypeTable, rep_of,
 };
 
 // ── Binder identity ──────────────────────────────────────────────────────────
