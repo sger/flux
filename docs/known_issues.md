@@ -68,6 +68,23 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-318 — On the VM, a program with more than 65,535 constants can crash the compiler
+
+**Severity:** Low (loud, and it takes a very large program) · **Area:** `src/compiler/`, `src/compiler/module_linker.rs`, `src/bytecode/op_code.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, whose dictionary code used a short instruction in `map_filter_fold_across_u16_boundary`
+
+Many instructions name a constant with two bytes. `OpConstant`, `OpClosure` and
+`OpTuple` have a long form, and the compiler picks it when it's needed. The
+rest have none, such as `OpHandleDirect`, `OpPerform` and `OpMakeAdt`. After a
+list or array literal of 66,000 different numbers, a `handle` panics:
+
+```
+OpHandleDirect operand 0 is 66234, which does not fit in 2 byte(s)
+```
+
+With the module cache on, the linker moves each module's constants after those
+of the modules before it, and can't lengthen an instruction. Such a program
+then stops earlier, with "constant index overflow for OpConstant: 65536".
+
 ### KI-312 — Mutually recursive functions without signatures can be used at one type only
 
 **Severity:** Medium (loud, and a signature works around it) · **Area:** Type inference, binding groups (`infer_binding_group` in `src/ast/type_infer/statement.rs`) · **Verified:** 2026-12-23 (`fix/ki193-ki309-ki117-ki097`), on the VM · **From:** writing [KI-117](#ki-117)'s fixture
@@ -1541,32 +1558,6 @@ A loop under another handler stayed quadratic for another reason: its
 clause's `resume` kept a continuation that only returned the result
 ([KI-241](#ki-241), fixed).
 
-### KI-228 — On the VM, `resume` passed to a parameter annotated with a function type fails the runtime type check
-
-**Severity:** Low (loud; leaving the parameter unannotated works) · **Area:** VM runtime boundary checks (`src/runtime/runtime_type.rs`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's nqueens)
-
-```flux
-effect Ask {
-    ask : () -> Int
-}
-
-fn twice(resume: (Int) -> Int) -> Int {
-    resume(1) + resume(1)
-}
-
-fn one() -> Int with Ask {
-    perform Ask.ask() + 1
-}
-
-fn main() with IO {
-    print(one() handle Ask { ask(resume) -> twice(resume) })
-}
-```
-
-Native code prints `4`. The VM stops with `error[E1004]: Type Error`, "this
-value has runtime type `Continuation`", expected `(Int) -> Int`, at the call
-to `twice`. With `fn twice(resume)`, the VM prints `4`.
-
 ### KI-221 — On the VM, a function whose body is a `handle` with a computed initial state returns the state
 
 **Severity:** High (a wrong answer, silently) · **Area:** VM lowering of `handle` · **Verified:** 2026-11-24 (d019178e) · **From:** the KI-039 plan's `explicit_boxing` step, while writing the KI-220 fixture
@@ -1880,64 +1871,6 @@ record declared in `main.flx`, in any field order. Core lowers the update
 (`lower_spread_expression`, `src/core/lower_ast/expression.rs`) for both
 backends, and parity finds the shared layers equal, so the fault is on the
 VM's side. Its cause isn't known yet.
-
-### KI-190 — On the VM, a function declared to return a function stops with E1004 when its body is an unannotated lambda
-
-**Severity:** Medium (loud failure; annotating the lambda's parameter works around it) · **Area:** VM, runtime boundary checks · **Verified:** 2026-11-11 (f3e8e651) · **From:** 0201 (writing its parity fixture)
-
-```flux
-fn curried(a: Int) -> (Int) -> Int { \b -> a + b }
-
-fn main() with IO {
-    let g = curried(1)
-    print(g(2))
-}
-```
-
-On the VM, with and without `--optimize`, this stops at run time with
-`error[E1004]: Type Error`, "this value has runtime type `Closure`", expected
-`(Int) -> Int`, pointing at `curried`'s signature. `--strict` doesn't reject it
-at compile time. Natively it prints `3`.
-
-It prints `3` on the VM too when any one thing changes:
-- the lambda's parameter is annotated: `\(b: Int) -> a + b`;
-- the return type is left out: `fn curried(a: Int) { \b -> a + b }`;
-- the lambda is bound first: `let f = \b -> a + b` and then `f`.
-
-`RuntimeType::matches_value` (`src/runtime/runtime_type.rs`) refuses a
-closure that has no `FunctionContract` when the expected function type has
-parameters, and a unit test pins that
-(`function_runtime_type_rejects_closure_missing_contract`). So the likely gap
-is that a lambda with unannotated parameters is compiled without a contract,
-although inference knows its type, and the return check then sees no contract.
-Not confirmed in the code.
-
-2026-12-21: a lambda whose parameter is annotated with a type variable stops
-too. `fn constant<a, b>(x: a) -> ((b) -> a) { \(y: b) -> x }`, called as
-`constant("kept")(1)`, is an E1004 on the VM, expected `(Int) -> String`.
-
-Calling the result straight away, `curried(1)(2)`, stops the same way on the
-VM. Natively it printed a closure until KI-183 was fixed.
-
-2026-12-04 (d45ad0b6): the example stops with E1004 only with `--no-cache`.
-A default run prints `3`, even the first one, which writes the cache. Koka's
-`mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
-annotates the parameter (`benchmarks/flux/mstate.flx`).
-
-2026-12-10 (bba60509): a lambda passed as an argument stops the same way, again
-only on the VM with `--no-cache`. `rep` here declares no types at all:
-
-```flux
-fn rep(i, n, f) { if i > n { 0 } else { f(i) + rep(i + 1, n, f) } }
-fn p(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> x + y))) }
-fn main() with IO { print(p(4)) }
-```
-
-2026-12-20 (`feat/typed-core`): `FLUX_VERIFY_EACH=1` turns the cache off, so
-it reaches this bug too. `a_value_with_255_fields_runs`
-(`tests/debug/native_debug_heap_tests/effects.rs`) returns a lambda over 255
-captures from an unannotated `make`, and its VM run stops with E1004 under the
-variable. That run keeps the cache on (`NO_VERIFY_EACH`) until this is fixed.
 
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
@@ -4851,6 +4784,121 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-317 — `!x` has the type of `x`, so arithmetic on a `Bool` compiles — FIXED 2026-12-23
+
+**Severity:** High (natively a wrong number or a crash, with no compile error) · **Area:** `src/ast/type_infer/expression/operators.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/optimizations/desugar_demo.flx`
+
+```flux
+fn main() with IO {
+    print(!5 + 1)       // VM: E1009. Native: 2
+    print(!7.5 + 1.0)   // VM: E1009. Native: SIGSEGV
+}
+```
+
+`!` takes any value, and gives `true` for a false one. Its type was the type of
+its operand, so `!5` was an `Int` to the rest of the program. Correct programs
+were refused for the same reason: `!5 == false`, and a function that returns
+`!x` as a `Bool`, were E300.
+
+**Fixed 2026-12-23.** `!x` is a `Bool`, and `x` may still be anything. A
+function declared to return `Int` whose body is `!x` is now E300.
+`not_is_a_bool_ki317.flx` and `not_is_no_number_ki317.flx` cover both sides.
+
+### KI-190 — On the VM, a function declared to return a function stops with E1004 when its body is an unannotated lambda — FIXED 2026-12-23
+
+**Severity:** Medium (loud failure; annotating the lambda's parameter works around it) · **Area:** VM, runtime boundary checks · **Verified:** 2026-11-11 (f3e8e651); **verified fixed** 2026-12-23 · **From:** 0201 (writing its parity fixture)
+
+```flux
+fn curried(a: Int) -> (Int) -> Int { \b -> a + b }
+
+fn main() with IO {
+    let g = curried(1)
+    print(g(2))
+}
+```
+
+On the VM, with and without `--optimize`, this stops at run time with
+`error[E1004]: Type Error`, "this value has runtime type `Closure`", expected
+`(Int) -> Int`, pointing at `curried`'s signature. `--strict` doesn't reject it
+at compile time. Natively it prints `3`.
+
+It prints `3` on the VM too when any one thing changes:
+- the lambda's parameter is annotated: `\(b: Int) -> a + b`;
+- the return type is left out: `fn curried(a: Int) { \b -> a + b }`;
+- the lambda is bound first: `let f = \b -> a + b` and then `f`.
+
+`RuntimeType::matches_value` (`src/runtime/runtime_type.rs`) refuses a
+closure that has no `FunctionContract` when the expected function type has
+parameters, and a unit test pins that
+(`function_runtime_type_rejects_closure_missing_contract`). So the likely gap
+is that a lambda with unannotated parameters is compiled without a contract,
+although inference knows its type, and the return check then sees no contract.
+Not confirmed in the code.
+
+2026-12-21: a lambda whose parameter is annotated with a type variable stops
+too. `fn constant<a, b>(x: a) -> ((b) -> a) { \(y: b) -> x }`, called as
+`constant("kept")(1)`, is an E1004 on the VM, expected `(Int) -> String`.
+
+Calling the result straight away, `curried(1)(2)`, stops the same way on the
+VM. Natively it printed a closure until KI-183 was fixed.
+
+2026-12-04 (d45ad0b6): the example stops with E1004 only with `--no-cache`.
+A default run prints `3`, even the first one, which writes the cache. Koka's
+`mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
+annotates the parameter (`benchmarks/flux/mstate.flx`).
+
+2026-12-10 (bba60509): a lambda passed as an argument stops the same way, again
+only on the VM with `--no-cache`. `rep` here declares no types at all:
+
+```flux
+fn rep(i, n, f) { if i > n { 0 } else { f(i) + rep(i + 1, n, f) } }
+fn p(n: Int) -> Int { rep(1, n, \(x) -> rep(1, n, \(y) -> rep(y + 1, n, \(z) -> x + y))) }
+fn main() with IO { print(p(4)) }
+```
+
+2026-12-20 (`feat/typed-core`): `FLUX_VERIFY_EACH=1` turns the cache off, so
+it reaches this bug too. `a_value_with_255_fields_runs`
+(`tests/debug/native_debug_heap_tests/effects.rs`) returns a lambda over 255
+captures from an unannotated `make`, and its VM run stops with E1004 under the
+variable. That run keeps the cache on (`NO_VERIFY_EACH`) until this is fixed.
+
+**Fixed 2026-12-23** in `RuntimeType::matches_value`. The likely gap above was
+the cause: a lambda records no types unless its source writes them. The check
+now compares how many parameters such a function takes, and nothing else, since
+inference has checked its types. It had to be fixed with [KI-314](#ki-314),
+which gives more functions a known type and so more of these checks.
+`function_value_without_a_contract_ki190.flx` has each program above.
+
+### KI-228 — On the VM, `resume` passed to a parameter annotated with a function type fails the runtime type check — FIXED 2026-12-23
+
+**Severity:** Low (loud; leaving the parameter unannotated works) · **Area:** VM runtime boundary checks (`src/runtime/runtime_type.rs`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292); **verified fixed** 2026-12-23 · **From:** writing the effects benchmarks (effect-handlers-bench's nqueens)
+
+```flux
+effect Ask {
+    ask : () -> Int
+}
+
+fn twice(resume: (Int) -> Int) -> Int {
+    resume(1) + resume(1)
+}
+
+fn one() -> Int with Ask {
+    perform Ask.ask() + 1
+}
+
+fn main() with IO {
+    print(one() handle Ask { ask(resume) -> twice(resume) })
+}
+```
+
+Native code prints `4`. The VM stops with `error[E1004]: Type Error`, "this
+value has runtime type `Continuation`", expected `(Int) -> Int`, at the call
+to `twice`. With `fn twice(resume)`, the VM prints `4`.
+
+**Fixed 2026-12-23** with [KI-190](#ki-190): the check accepts `resume` where a
+function is expected. `effect_resume_as_a_function_ki228.flx` covers a declared
+and an inferred parameter.
 
 ### KI-316 — A function that calls itself at another type is lowered for one type only — FIXED 2026-12-23
 
