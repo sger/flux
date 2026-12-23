@@ -627,6 +627,17 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_lowered_core_dump() {
+        let command = parse_args(cli(&["flux", "a.flx", "--dump-core=lowered"])).unwrap();
+        match command {
+            CliCommand::Run { flags, .. } => {
+                assert_eq!(flags.dumps.dump_core, CoreDumpMode::Lowered);
+            }
+            other => panic!("expected run mode, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn rejects_trace_aether_with_dump() {
         let err = parse_args(cli(&[
             "flux",

@@ -7,6 +7,8 @@
 //! - backends lower from Core, not directly from AST.
 //! - backend IR remains a distinct lower layer below Core.
 
+use std::collections::HashMap;
+
 use crate::{
     diagnostics::position::Span,
     syntax::{
@@ -2340,6 +2342,10 @@ pub struct CoreProgram {
     pub ctors: CtorTable,
     /// The dictionary type of each class it can see.
     pub dicts: DictTable,
+    /// The associated types of the instances it can see.
+    pub assocs: AssocTable,
+    /// The type of each effect operation it performs, by effect and name.
+    pub operations: HashMap<(Identifier, Identifier), CoreType>,
 }
 
 impl CoreProgram {
@@ -2351,6 +2357,8 @@ impl CoreProgram {
             types: TypeTable::default(),
             ctors: CtorTable::default(),
             dicts: DictTable::default(),
+            assocs: AssocTable::default(),
+            operations: HashMap::new(),
         }
     }
 }

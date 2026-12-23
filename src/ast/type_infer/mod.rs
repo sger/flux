@@ -1347,7 +1347,8 @@ pub struct TypeRecords {
     /// The types each handler arm binds, keyed by the arm body's id.
     pub handle_arms: HashMap<ExprId, HandleArmTypes>,
     /// Each use of a polymorphic name or effect operation, keyed by the
-    /// identifier's, the member access's or the `perform`'s id. A recursive
+    /// identifier's, the member access's or the `perform`'s id. A `perform`
+    /// has one even when its operation is monomorphic. A recursive
     /// call has no entry unless the function's signature is written in full:
     /// it is inferred at the function's own type.
     pub uses: HashMap<ExprId, SchemeUse>,

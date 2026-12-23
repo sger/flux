@@ -616,6 +616,15 @@ impl DictTable {
         self.dicts.get(&class)
     }
 
+    /// The types of the fields of a dictionary of type `ty`, or `None` when
+    /// `ty` isn't the type of one.
+    pub fn fields_at(&self, ty: &CoreType) -> Option<Vec<CoreType>> {
+        match ty {
+            CoreType::Dict(class, args) => self.get(*class)?.fields_at(args),
+            _ => None,
+        }
+    }
+
     /// Class parameter `i` is variable `i`, the numbering
     /// [`MethodSig::infer_type`](crate::types::class_env::MethodSig::infer_type)
     /// uses, so the variables past the class's are a method's own.

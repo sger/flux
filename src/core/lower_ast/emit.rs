@@ -31,7 +31,7 @@ use crate::{
     types::{evidence::EvidenceSite, translate::DictArg},
 };
 
-use super::AstLowerer;
+use super::{AstLowerer, typing::with_dictionaries};
 
 impl AstLowerer<'_> {
     /// Lower the call `call_id` at `span` with its dictionaries from
@@ -96,6 +96,10 @@ impl AstLowerer<'_> {
         span: Span,
     ) -> (CoreExpr, Vec<CoreExpr>) {
         let fallback = |this: &mut Self| (this.lower_expr(function), Vec::new());
+        // The callee's own type is the method's at this call, without the
+        // dictionaries the instance's method takes.
+        let method_ty =
+            self.writes_types.then(|| self.expr_core_type(function.expr_id())).flatten();
         let method = match function {
             Expression::Identifier { name, .. } => *name,
             Expression::MemberAccess { member, .. } => *member,
@@ -128,7 +132,7 @@ impl AstLowerer<'_> {
                     return fallback(self);
                 };
                 let func = CoreExpr::TupleField { object: Box::new(object), index: slot, span };
-                (func, Vec::new())
+                (self.typed(func, method_ty), Vec::new())
             }
             [DictArg::Global { instance }] | [DictArg::Applied { instance, .. }] => {
                 let mangled = crate::types::class_env::mangled_method_name(
@@ -145,6 +149,8 @@ impl AstLowerer<'_> {
                     DictArg::Applied { context, .. } => context.as_slice(),
                     _ => &[],
                 };
+                let context_types: Option<Vec<_>> =
+                    context.iter().map(|arg| self.dict_arg_type(arg)).collect();
                 let Some(context) = context
                     .iter()
                     .map(|arg| self.render_dict_arg(arg, span))
@@ -156,7 +162,10 @@ impl AstLowerer<'_> {
                     );
                     return fallback(self);
                 };
-                (CoreExpr::external_var(mangled, span), context)
+                let ty = method_ty
+                    .zip(context_types)
+                    .map(|(ty, context)| with_dictionaries(context, 0, ty));
+                (self.typed(CoreExpr::external_var(mangled, span), ty), context)
             }
             _ => {
                 self.site_error(span, "a method call answered with more than one dictionary");
@@ -179,7 +188,8 @@ impl AstLowerer<'_> {
         let callee = function.expr_id();
         let callee_span = function.span();
         let raised = self.evidence.map_or(0, |evidence| evidence.raised(callee));
-        let func = self.lower_expr(function);
+        let forwarded = self.forwarded_dictionaries(arguments);
+        let func = self.lower_callee(function, forwarded.len());
         if raised == 0 {
             // A call to an enclosing definition that takes dictionaries: its
             // own recursive call, with no declared signature to raise them.
@@ -213,7 +223,6 @@ impl AstLowerer<'_> {
             return (func, Vec::new());
         };
 
-        let forwarded = self.forwarded_dictionaries(arguments);
         if forwarded.is_empty() {
             return (func, rendered);
         }
@@ -221,6 +230,10 @@ impl AstLowerer<'_> {
             .iter()
             .map(|dictionary| match dictionary {
                 CoreExpr::Var { var, .. } => Some(var.name),
+                CoreExpr::Typed { expr, .. } => match expr.as_ref() {
+                    CoreExpr::Var { var, .. } => Some(var.name),
+                    _ => None,
+                },
                 _ => None,
             })
             .collect::<Vec<_>>();

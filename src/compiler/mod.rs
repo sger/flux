@@ -2060,15 +2060,14 @@ impl Compiler {
         crate::core::lower_ast::ModuleMemberSchemes { public, private }
     }
 
+    /// `program_to_lower` in typed Core, linted, with the dictionaries it
+    /// names when `define_dictionaries` is set.
     #[allow(clippy::result_large_err)]
-    fn lower_core_from_program_capturing(
-        &mut self,
+    fn lower_typed_core_from_program(
+        &self,
         program_to_lower: &Program,
-        optimize: bool,
         define_dictionaries: bool,
-        pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
-    ) -> Result<(crate::core::CoreProgram, Vec<crate::core::InlineSite>), Diagnostic> {
-        crate::shared::opt_bisect::set_module(&self.file_path);
+    ) -> Result<crate::core::CoreProgram, Diagnostic> {
         let class_env_ref =
             if self.class_env.classes.is_empty() { None } else { Some(&self.class_env) };
         // 0.0.8 plan step 1e: dictionary parameters, arguments and method
@@ -2088,22 +2087,26 @@ impl Compiler {
             error.set_file(self.file_path.clone());
             return Err(error);
         }
-        crate::core::passes::core_lint_stage(
-            &core,
-            "lowering",
-            crate::core::passes::lint::LintFlags::LOWERED,
+        crate::core::passes::finish_lowering(
+            &mut core,
+            define_dictionaries.then_some(&self.class_env),
             Some(&self.interner),
+            crate::core::passes::lint::LintFlags::LOWERED,
         )?;
+        Ok(core)
+    }
 
-        if define_dictionaries {
-            let mut next_id = crate::core::passes::next_fresh_binder_id(&core);
-            crate::core::passes::build_referenced_dictionaries(
-                &mut core,
-                &self.class_env,
-                &self.interner,
-                &mut next_id,
-            );
-        }
+    #[allow(clippy::result_large_err)]
+    fn lower_core_from_program_capturing(
+        &mut self,
+        program_to_lower: &Program,
+        optimize: bool,
+        define_dictionaries: bool,
+        pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+    ) -> Result<(crate::core::CoreProgram, Vec<crate::core::InlineSite>), Diagnostic> {
+        crate::shared::opt_bisect::set_module(&self.file_path);
+        let mut core = self.lower_typed_core_from_program(program_to_lower, define_dictionaries)?;
+        crate::core::erase_types(&mut core);
         if let Some(slot) = pre_pass_core {
             *slot = Some(core.clone());
         }
@@ -2164,12 +2167,18 @@ impl Compiler {
         optimize: bool,
         define_dictionaries: bool,
     ) -> Result<crate::core::CoreProgram, Diagnostic> {
+        let program_to_lower = self.program_to_lower(program, optimize);
+        self.lower_core_from_program(&program_to_lower, optimize, define_dictionaries)
+    }
+
+    /// `program` as lowering takes it, once the compiler holds its types.
+    fn program_to_lower(&mut self, program: &Program, optimize: bool) -> Program {
         let optimized = self.optimize_for_lowering(program.clone(), optimize);
         let prepared = self.prepare_program_for_lowering(&optimized);
         self.apply_hm_final(&prepared.hm_final);
         let mut program_to_lower = prepared.effective_program.into_owned();
         self.apply_named_field_desugar(&mut program_to_lower);
-        self.lower_core_from_program(&program_to_lower, optimize, define_dictionaries)
+        program_to_lower
     }
 
     /// With `optimize`, the syntactic optimizations a lowering path applies.
@@ -6512,6 +6521,19 @@ impl Compiler {
             }
         };
         Ok(ir_text)
+    }
+
+    /// Core as lowering leaves it, before any pass, with the types the lint
+    /// checks.
+    #[allow(clippy::result_large_err)]
+    pub fn dump_lowered_core(
+        &mut self,
+        program: &Program,
+        optimize: bool,
+    ) -> Result<String, Diagnostic> {
+        let program = self.program_to_lower(program, optimize);
+        let core = self.lower_typed_core_from_program(&program, true)?;
+        Ok(crate::core::display::display_program_debug(&core, &self.interner))
     }
 
     /// Lower to Core IR, then to LIR, and return a human-readable dump.

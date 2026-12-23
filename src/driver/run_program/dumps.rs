@@ -1,6 +1,7 @@
 use crate as flux;
 use crate::driver::mode::{AetherDumpMode, CoreDumpMode, DiagnosticOutputFormat};
 use crate::driver::support::shared::{DiagnosticRenderRequest, emit_diagnostics};
+use flux::core::display::CoreDisplayMode;
 use flux::syntax::program::Program;
 
 pub(crate) struct DumpRequest<'a> {
@@ -51,15 +52,18 @@ pub(crate) fn handle_dumps(request: DumpRequest<'_>) -> bool {
     }
 
     if !matches!(request.dump_core, CoreDumpMode::None) {
-        let dumped = request.compiler.dump_core_with_opts(
-            request.merged_program,
-            request.enable_optimize,
-            match request.dump_core {
-                CoreDumpMode::Readable => flux::core::display::CoreDisplayMode::Readable,
-                CoreDumpMode::Debug => flux::core::display::CoreDisplayMode::Debug,
-                CoreDumpMode::None => unreachable!("checked above"),
-            },
-        );
+        let compiler = request.compiler;
+        let (program, optimize) = (request.merged_program, request.enable_optimize);
+        let dumped = match request.dump_core {
+            CoreDumpMode::Readable => {
+                compiler.dump_core_with_opts(program, optimize, CoreDisplayMode::Readable)
+            }
+            CoreDumpMode::Debug => {
+                compiler.dump_core_with_opts(program, optimize, CoreDisplayMode::Debug)
+            }
+            CoreDumpMode::Lowered => compiler.dump_lowered_core(program, optimize),
+            CoreDumpMode::None => unreachable!("checked above"),
+        };
         match dumped {
             Ok(dumped) => println!("{dumped}"),
             Err(diag) => {

@@ -1836,7 +1836,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Bool_neq : (Bool, Bool) -> Bool =
     NEq(x#845, y#846)
 
 letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq : forall a, b. (a, List<b>, List<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#848: a, xs#849: List<b>, ys#850: List<b>.
+λ__dict_m7_466C6F772E4571_Eq#848: Dict<Eq<b>>, xs#849: List<b>, ys#850: List<b>.
     case xs#849 of
       ::(h1#851: b, t1#852: List<b>) →
         case ys#850 of
@@ -1858,12 +1858,12 @@ letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq : forall a, b. (a, List<b>, List<b>)
             true
 
 letrec __tc_m7_466C6F772E4571_Eq_List<a>_neq : forall a, b. (a, List<b>, List<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#858: a, xs#859: List<b>, ys#860: List<b>.
+λ__dict_m7_466C6F772E4571_Eq#858: Dict<Eq<b>>, xs#859: List<b>, ys#860: List<b>.
     let %t391: ? @Bool = __tc_m7_466C6F772E4571_Eq_List<a>_eq#896(__dict_m7_466C6F772E4571_Eq#858, xs#859, ys#860)
     Not(#4001737[synthetic]#1737)
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq : forall a, b. (a, Option<b>, Option<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#862: a, x#863: Option<b>, y#864: Option<b>.
+λ__dict_m7_466C6F772E4571_Eq#862: Dict<Eq<b>>, x#863: Option<b>, y#864: Option<b>.
     case x#863 of
       Some(u#865: b) →
         case y#864 of
@@ -1880,7 +1880,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq : forall a, b. (a, Option<b>, Opti
             true
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Option<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#869: a, x#870: Option<b>, y#871: Option<b>.
+λ__dict_m7_466C6F772E4571_Eq#869: Dict<Eq<b>>, x#870: Option<b>, y#871: Option<b>.
     let %t393: ? @Bool = __tc_m7_466C6F772E4571_Eq_Option<a>_eq#904(__dict_m7_466C6F772E4571_Eq#869, x#870, y#871)
     Not(#4001739[synthetic]#1739)
 
@@ -1917,19 +1917,19 @@ letrec __tc_m7_466C6F772E4571_Eq_Bool_neq : (Bool, Bool) -> Bool =
     Flow.Eq#?[external].__tc_m7_466C6F772E4571_Eq_Bool_neq(x#894, y#895)
 
 letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq : forall a, b. (a, List<b>, List<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#897: a, xs#898: List<b>, ys#899: List<b>.
+λ__dict_m7_466C6F772E4571_Eq#897: Dict<Eq<b>>, xs#898: List<b>, ys#899: List<b>.
     Flow.Eq#?[external].__tc_m7_466C6F772E4571_Eq_List<a>_eq(__dict_m7_466C6F772E4571_Eq#897, xs#898, ys#899)
 
 letrec __tc_m7_466C6F772E4571_Eq_List<a>_neq : forall a, b. (a, List<b>, List<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#901: a, xs#902: List<b>, ys#903: List<b>.
+λ__dict_m7_466C6F772E4571_Eq#901: Dict<Eq<b>>, xs#902: List<b>, ys#903: List<b>.
     Flow.Eq#?[external].__tc_m7_466C6F772E4571_Eq_List<a>_neq(__dict_m7_466C6F772E4571_Eq#901, xs#902, ys#903)
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq : forall a, b. (a, Option<b>, Option<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#905: a, x#906: Option<b>, y#907: Option<b>.
+λ__dict_m7_466C6F772E4571_Eq#905: Dict<Eq<b>>, x#906: Option<b>, y#907: Option<b>.
     Flow.Eq#?[external].__tc_m7_466C6F772E4571_Eq_Option<a>_eq(__dict_m7_466C6F772E4571_Eq#905, x#906, y#907)
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Option<b>) -> Bool =
-λ__dict_m7_466C6F772E4571_Eq#909: a, x#910: Option<b>, y#911: Option<b>.
+λ__dict_m7_466C6F772E4571_Eq#909: Dict<Eq<b>>, x#910: Option<b>, y#911: Option<b>.
     Flow.Eq#?[external].__tc_m7_466C6F772E4571_Eq_Option<a>_neq(__dict_m7_466C6F772E4571_Eq#909, x#910, y#911)
 
 letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
@@ -2525,7 +2525,7 @@ letrec __tc_m14_466C6F772E53656D6967726F7570_Semigroup_Array<a>_append : forall 
     concat_arrays#1250(xs#1239, ys#1240)
 
 letrec __tc_m14_466C6F772E53656D6967726F7570_Semigroup_Option<a>_append : forall a, b. (a, Option<b>, Option<b>) -> Option<b> =
-λ__dict_m14_466C6F772E53656D6967726F7570_Semigroup#1242: a, x#1243: Option<b>, y#1244: Option<b>.
+λ__dict_m14_466C6F772E53656D6967726F7570_Semigroup#1242: Dict<Semigroup<b>>, x#1243: Option<b>, y#1244: Option<b>.
     case x#1243 of
       Some(u#1245: b) →
         case y#1244 of
@@ -2568,7 +2568,7 @@ letrec __tc_m14_466C6F772E53656D6967726F7570_Semigroup_Array<a>_append : forall 
     Flow.Semigroup#?[external].__tc_m14_466C6F772E53656D6967726F7570_Semigroup_Array<a>_append(xs#1265, ys#1266)
 
 letrec __tc_m14_466C6F772E53656D6967726F7570_Semigroup_Option<a>_append : forall a, b. (a, Option<b>, Option<b>) -> Option<b> =
-λ__dict_m14_466C6F772E53656D6967726F7570_Semigroup#1268: a, x#1269: Option<b>, y#1270: Option<b>.
+λ__dict_m14_466C6F772E53656D6967726F7570_Semigroup#1268: Dict<Semigroup<b>>, x#1269: Option<b>, y#1270: Option<b>.
     Flow.Semigroup#?[external].__tc_m14_466C6F772E53656D6967726F7570_Semigroup_Option<a>_append(__dict_m14_466C6F772E53656D6967726F7570_Semigroup#1268, x#1269, y#1270)
 
 letrec __tc_m9_466C6F772E53686F77_Show_Int_show : (Int) -> String =

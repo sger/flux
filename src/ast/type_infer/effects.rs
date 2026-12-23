@@ -219,6 +219,12 @@ impl<'a> InferCtx<'a> {
         span: Span,
     ) -> Option<(Vec<InferType>, InferType)> {
         let scheme = self.effect_op_signatures.get(&(effect, operation))?.clone();
+        // Recorded even when it is monomorphic: Core has no other place to
+        // read an operation's type from.
+        if let Some(use_id) = use_id.filter(|_| scheme.forall.is_empty()) {
+            let used = super::SchemeUse { scheme: scheme.clone(), args: Vec::new() };
+            self.records.uses.insert(use_id, used);
+        }
         let InferType::Fun(params, ret, _effects) = self.instantiate_use(scheme, use_id, span)
         else {
             return None;
