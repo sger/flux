@@ -1,0 +1,37 @@
+// parity: vm, llvm
+// expect: success
+// bug: natively a TCP operation that failed resumed its task with Option's `None`, so a read typed `String` gave `None` and `try` never saw the failure
+// parity-expected-stdout-begin
+// ["closed", "failed: read on unknown handle", "failed: write on unknown handle"]
+// parity-expected-stdout-end
+
+import Flow.Async exposing (..)
+import Flow.Tcp exposing (..)
+
+fn described(r: Result<String, AsyncError>) -> String {
+    match r {
+        Ok(s) -> "ok: " + s,
+        Err(Panicked(message)) -> "failed: " + message,
+        Err(_) -> "failed"
+    }
+}
+
+// A connection nobody opened, so each operation on it fails at once, with the
+// same message on every platform and no port to share with another test.
+fn unopened() -> Connection { Connection(999999) }
+
+fn read_once() -> String with Async { read(unopened(), 16) }
+
+fn write_once() -> String with Async {
+    write_all(unopened(), "x")
+    "written"
+}
+
+fn body() -> List<String> with Async {
+    let timed = result_or(timeout_result(5000, read_once), "closed")
+    [timed, described(try(read_once)), described(try(write_once))]
+}
+
+fn main() with IO {
+    print(run_async(body))
+}
