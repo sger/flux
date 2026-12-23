@@ -98,7 +98,9 @@ impl<'a> InferCtx<'a> {
             // Identifiers
             Expression::Identifier { name, .. } => self.infer_identifier_expression(expr, *name),
             // Operators
-            Expression::Prefix { right, .. } => self.infer_expression(right),
+            Expression::Prefix { operator, right, .. } => {
+                self.infer_prefix_expression(operator, right)
+            }
             Expression::Infix { left, operator, right, span, .. } => {
                 self.infer_infix_expression(left, operator, right, *span)
             }
