@@ -4785,6 +4785,33 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-319 — A method of an instance whose context is on a compound type uses the wrong dictionary — FIXED 2026-12-23
+
+**Severity:** High (a wrong answer on both backends, with no error) · **Area:** `collect_scheme_constraints` (`src/types/quantify.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `aether_superclass_method_view_ki195.flx`
+
+```flux
+class S<a> { fn app(x: a, y: a) -> a }
+class S<a> => M<a> { fn twice(x: a) -> a }
+
+instance S<Int> { fn app(x, y) { x + y } }
+instance S<a> => S<Option<a>> { fn app(x, y) { ... } }   // adds what they hold
+instance S<Option<a>> => M<Option<a>> { fn twice(x) { app(x, x) } }
+
+fn main() with IO { print(twice(Some(5))) }   // Some(10), but printed Some(5)
+```
+
+The instance's dictionary gives `twice` what the context asks for, the
+dictionary of `S<Option<a>>`. Inference reduced the context through the
+instances to `S<a>`, and `twice` was compiled as if it had been given that. It
+built an `S<Option<a>>` dictionary from the one it had, so `5` was added as an
+`Option`. Both backends compile the same Core, so parity saw nothing.
+
+**Fixed 2026-12-23.** An instance's method keeps the context as it is written.
+A function's own `where S<Option<a>>` is still reduced, since its callers read
+the same reduced context. A method that needs `S<a>` when its instance offers
+`S<Option<a>>` is now an error; it used the wrong dictionary before.
+`instance_context_on_a_compound_type_ki319.flx` covers it.
+
 ### KI-317 — `!x` has the type of `x`, so arithmetic on a `Bool` compiles — FIXED 2026-12-23
 
 **Severity:** High (natively a wrong number or a crash, with no compile error) · **Area:** `src/ast/type_infer/expression/operators.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/optimizations/desugar_demo.flx`
