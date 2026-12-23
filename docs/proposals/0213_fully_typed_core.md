@@ -604,6 +604,49 @@ Changed on 2026-12-23, before the work began:
   left unsolved. `flux --metrics` counts them.
 - **Effect rows are carried but not compared** until Phase 4.
 
+Outcome, 2026-12-23 on `feat/typed-core-p2`: 2.1 to 2.6 are done. What Phase 2
+decided:
+
+- **One node holds a recorded type.** `Typed { expr, ty }` wraps an expression
+  whose type its parts don't say: the data type a constructor builds, or the
+  result of a primitive, a perform, a handle or a `match`. It replaces the new
+  fields planned on those nodes, and `erase_types` removes it with `TyLam` and
+  `TyApp`. An external name is wrapped too, so no table of their types is kept.
+- **`CoreProgram` carries what the rules look up:** the associated types'
+  equations (`assocs`), each operation's type (`operations`), and where
+  inference let two types disagree (`accepted_mismatches`).
+- **The rules** are in `src/core/passes/lint/types.rs`, and the signatures of
+  the primitives lowering writes itself in `lint/signatures.rs`. A test compares
+  the `intrinsic fn`s that share a primitive. Its one exception is `ArrayGet`
+  (KI-147).
+- **They run on every compile** of a program inference accepted
+  (`LintFlags::COMPILED`). A program with errors of its own shows only those.
+- **An exemption is a place in the program, not a rule switched off.** Where
+  inference finds a disagreement it can't report, because a type isn't fully
+  known, it records the place, and the lint takes that expression as having any
+  type. Each site that records one cites an open KI (KI-179, KI-321, KI-322 and
+  KI-331), which `cargo xtask tidy` checks. No rule is off for any program.
+- **What is unknown is counted.** `flux --metrics` reports `core_unsolved_types`,
+  the comparisons that held only because a type is unknown.
+- **Generated code changed only through the bugs fixed**, mostly KI-314, since
+  the passes see erased Core.
+
+Wrong types found while building the lint or by running it, in programs both
+backends compiled. Each was fixed here unless it says open:
+
+| KI | What was wrong |
+| --- | --- |
+| KI-076, KI-090 | an operator in a module, and a constrained function used as a value, lost their dictionaries |
+| KI-313, KI-319 | a dictionary's superclass, or an instance's context, was at another type |
+| KI-314, KI-316 | a specialised function kept a type variable, or was specialised for one of the two types it calls itself at |
+| KI-315, KI-324 | an expression had another one's type; an alias stayed in native's types |
+| KI-317, KI-320, KI-323 | inference accepted arithmetic on `!x`, an array whose elements disagree, and a projection past a tuple's end |
+| KI-332, KI-333, KI-334 | inference dropped a disagreement: a recursive result, a `let` of a nested call, a lambda's `;` and `return` |
+| KI-321, KI-322, KI-331 | open: indexing or projecting an unknown type, and a function value called with the wrong arguments |
+
+KI-335, a `return` that left the wrong function after `beta_reduce`, was found by
+KI-334's fixture. The lint can't see it: it is a pass's bug, for Phase 3.
+
 #### Phase 3: every pass keeps types (M to L)
 
 Gate: the value rules are clean after every pass, for the corpus and fuzz.
