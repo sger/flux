@@ -568,6 +568,7 @@ impl<'a> InferCtx<'a> {
                     );
                     self.errors.push(diag);
                 } else {
+                    // @KI-179: not reported, because a type isn't fully known.
                     let value_span = self.block_value_span(body);
                     self.records.accepted_mismatches.insert(value_span);
                 }
