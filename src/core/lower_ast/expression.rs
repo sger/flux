@@ -15,12 +15,34 @@ use crate::core::{
 impl<'a> super::AstLowerer<'a> {
     // ── Expression lowering ──────────────────────────────────────────────────
 
+    /// Lower the function of a call whose first `explicit` arguments are
+    /// dictionaries that generated code names itself.
+    pub(super) fn lower_callee(&mut self, function: &Expression, explicit: usize) -> CoreExpr {
+        match function {
+            Expression::Identifier { name, span, id } => {
+                self.typed_name(CoreExpr::external_var(*name, *span), *id, explicit)
+            }
+            Expression::MemberAccess { object, member, span, id } => {
+                // Proposal 0152: dot access on a named-field ADT value
+                // desugars into a Case expression that extracts the
+                // declared positional field.
+                if let Some(core) = self.try_lower_adt_field_access(object, *member, *span) {
+                    return core;
+                }
+                let object = Box::new(self.lower_expr(object));
+                let access = CoreExpr::MemberAccess { object, member: *member, span: *span };
+                self.typed_name(access, *id, explicit)
+            }
+            _ => self.lower_expr(function),
+        }
+    }
+
     pub(super) fn lower_expr(&mut self, expr: &Expression) -> CoreExpr {
         match expr {
-            Expression::Identifier { name, span, .. } => {
-                // Not called: a constrained function passed as a value gets no
-                // dictionaries (KI-090, Phase 3a).
-                CoreExpr::external_var(*name, *span)
+            // Not called: a constrained function passed as a value gets no
+            // dictionaries (KI-090, Phase 3a).
+            Expression::Identifier { .. } | Expression::MemberAccess { .. } => {
+                self.lower_callee(expr, 0)
             }
 
             Expression::Integer { value, span, .. } => CoreExpr::Lit(CoreLit::Int(*value), *span),
@@ -118,15 +140,17 @@ impl<'a> super::AstLowerer<'a> {
                 self.lower_call_from_evidence(function, arguments, *id, *span)
             }
 
-            Expression::ListLiteral { elements, span, .. } => {
+            Expression::ListLiteral { elements, span, id } => {
                 // [a, b, c] → PrimOp(MakeList, [a, b, c])
                 let args: Vec<CoreExpr> = elements.iter().map(|e| self.lower_expr(e)).collect();
-                CoreExpr::PrimOp { op: CorePrimOp::MakeList, args, span: *span }
+                let list = CoreExpr::PrimOp { op: CorePrimOp::MakeList, args, span: *span };
+                self.typed_as(list, *id)
             }
 
-            Expression::ArrayLiteral { elements, span, .. } => {
+            Expression::ArrayLiteral { elements, span, id } => {
                 let args: Vec<CoreExpr> = elements.iter().map(|e| self.lower_expr(e)).collect();
-                CoreExpr::PrimOp { op: CorePrimOp::MakeArray, args, span: *span }
+                let array = CoreExpr::PrimOp { op: CorePrimOp::MakeArray, args, span: *span };
+                self.typed_as(array, *id)
             }
 
             // @KI-229: `()` is the unit value.
@@ -138,34 +162,25 @@ impl<'a> super::AstLowerer<'a> {
                 CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args, span: *span }
             }
 
-            Expression::EmptyList { span, .. } => {
-                CoreExpr::Con { tag: CoreTag::Nil, fields: Vec::new(), span: *span }
+            Expression::EmptyList { span, id } => {
+                let nil = CoreExpr::Con { tag: CoreTag::Nil, fields: Vec::new(), span: *span };
+                self.typed_as(nil, *id)
             }
 
-            Expression::Hash { pairs, span, .. } => {
+            Expression::Hash { pairs, span, id } => {
                 // Flatten pairs: [k1, v1, k2, v2, ...] for MakeHash.
                 let args: Vec<CoreExpr> = pairs
                     .iter()
                     .flat_map(|(k, v)| [self.lower_expr(k), self.lower_expr(v)])
                     .collect();
-                CoreExpr::PrimOp { op: CorePrimOp::MakeHash, args, span: *span }
+                let hash = CoreExpr::PrimOp { op: CorePrimOp::MakeHash, args, span: *span };
+                self.typed_as(hash, *id)
             }
 
             Expression::Index { left, index, span, .. } => {
                 let l = self.lower_expr(left);
                 let i = self.lower_expr(index);
                 CoreExpr::PrimOp { op: CorePrimOp::Index, args: vec![l, i], span: *span }
-            }
-
-            Expression::MemberAccess { object, member, span, .. } => {
-                // Proposal 0152: dot access on a named-field ADT value
-                // desugars into a Case expression that extracts the
-                // declared positional field.
-                if let Some(core) = self.try_lower_adt_field_access(object, *member, *span) {
-                    return core;
-                }
-                let obj = self.lower_expr(object);
-                CoreExpr::MemberAccess { object: Box::new(obj), member: *member, span: *span }
             }
 
             Expression::TupleFieldAccess { object, index, span, .. } => {
@@ -189,42 +204,52 @@ impl<'a> super::AstLowerer<'a> {
                 }
             }
 
-            Expression::None { span, .. } => {
-                CoreExpr::Con { tag: CoreTag::None, fields: Vec::new(), span: *span }
+            Expression::None { span, id } => {
+                let none = CoreExpr::Con { tag: CoreTag::None, fields: Vec::new(), span: *span };
+                self.typed_as(none, *id)
             }
 
-            Expression::Some { value, span, .. } => {
+            Expression::Some { value, span, id } => {
                 let v = self.lower_expr(value);
-                CoreExpr::Con { tag: CoreTag::Some, fields: vec![v], span: *span }
+                let some = CoreExpr::Con { tag: CoreTag::Some, fields: vec![v], span: *span };
+                self.typed_as(some, *id)
             }
 
-            Expression::Left { value, span, .. } => {
+            Expression::Left { value, span, id } => {
                 let v = self.lower_expr(value);
-                CoreExpr::Con { tag: CoreTag::Left, fields: vec![v], span: *span }
+                let left = CoreExpr::Con { tag: CoreTag::Left, fields: vec![v], span: *span };
+                self.typed_as(left, *id)
             }
 
-            Expression::Right { value, span, .. } => {
+            Expression::Right { value, span, id } => {
                 let v = self.lower_expr(value);
-                CoreExpr::Con { tag: CoreTag::Right, fields: vec![v], span: *span }
+                let right = CoreExpr::Con { tag: CoreTag::Right, fields: vec![v], span: *span };
+                self.typed_as(right, *id)
             }
 
-            Expression::Cons { head, tail, span, .. } => {
+            Expression::Cons { head, tail, span, id } => {
                 let h = self.lower_expr(head);
                 let t = self.lower_expr(tail);
-                CoreExpr::Con { tag: CoreTag::Cons, fields: vec![h, t], span: *span }
+                let cons = CoreExpr::Con { tag: CoreTag::Cons, fields: vec![h, t], span: *span };
+                self.typed_as(cons, *id)
             }
 
-            Expression::Perform { effect, operation, args, span, .. } => {
+            Expression::Perform { effect, operation, args, span, id } => {
                 let arg_exprs: Vec<CoreExpr> = args.iter().map(|a| self.lower_expr(a)).collect();
-                CoreExpr::Perform {
+                let tys = self.record_operation(*effect, *operation, *id);
+                let mut perform = CoreExpr::Perform {
                     effect: *effect,
                     operation: *operation,
                     args: arg_exprs,
                     span: *span,
+                };
+                if !tys.is_empty() {
+                    perform = CoreExpr::TyApp { expr: Box::new(perform), tys, span: *span };
                 }
+                self.typed_as(perform, *id)
             }
 
-            Expression::Handle { expr, effect, parameter, arms, span, .. } => {
+            Expression::Handle { expr, effect, parameter, arms, span, id } => {
                 let body = self.lower_expr(expr);
                 let parameter_ty =
                     parameter.as_ref().and_then(|p| self.expr_core_type(p.expr_id()));
@@ -233,22 +258,24 @@ impl<'a> super::AstLowerer<'a> {
                     .iter()
                     .map(|arm| self.lower_handle_arm(arm, parameter_ty.clone()))
                     .collect();
-                CoreExpr::Handle {
+                let handle = CoreExpr::Handle {
                     body: Box::new(body),
                     effect: *effect,
                     parameter,
                     handlers,
                     span: *span,
-                }
+                };
+                self.typed_as(handle, *id)
             }
 
             Expression::Sealing { expr, .. } => self.lower_expr(expr),
 
-            Expression::NamedConstructor { name, fields, span, .. } => {
-                self.lower_named_constructor(*name, fields, *span)
+            Expression::NamedConstructor { name, fields, span, id } => {
+                let value = self.lower_named_constructor(*name, fields, *span);
+                self.typed_as(value, *id)
             }
-            Expression::Spread { base, overrides, span, .. } => {
-                self.lower_spread_expression(base, overrides, *span)
+            Expression::Spread { base, overrides, span, id } => {
+                self.lower_spread_expression(base, overrides, *id, *span)
             }
         }
     }
@@ -411,6 +438,7 @@ impl<'a> super::AstLowerer<'a> {
         &mut self,
         base: &Expression,
         overrides: &[NamedFieldInit],
+        id: ExprId,
         span: Span,
     ) -> CoreExpr {
         let variant = match self.resolve_spread_variant(base) {
@@ -460,6 +488,7 @@ impl<'a> super::AstLowerer<'a> {
             .collect();
 
         let body = CoreExpr::Con { tag: CoreTag::Named(variant), fields: positional, span };
+        let body = self.typed_as(body, id);
 
         CoreExpr::Let { var: tmp_binder, rhs: Box::new(base_expr), body: Box::new(body), span }
     }

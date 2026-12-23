@@ -373,6 +373,14 @@ pub struct InstanceDef {
 }
 
 impl InstanceDef {
+    /// The class its context's constraint at `index` names.
+    pub fn context_class(&self, index: usize) -> ClassId {
+        self.context_class_ids
+            .get(index)
+            .copied()
+            .unwrap_or_else(|| ClassId::from_local_name(self.context[index].class_name))
+    }
+
     /// The module defining head `idx`; `EMPTY` past the end of
     /// [`head_modules`](InstanceDef::head_modules).
     pub fn head_module(&self, idx: usize) -> ModulePath {

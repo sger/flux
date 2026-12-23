@@ -194,22 +194,8 @@ pub fn lower_program_to_core_typed(
         Some(_) => crate::core::passes::lint::LintFlags::LOWERED,
         None => crate::core::passes::lint::LintFlags::default(),
     };
-    crate::core::passes::core_lint_stage(&core, "lowering", flags, interner)?;
-
-    // Define the `__dict_*` globals the program refers to (Proposal 0145,
-    // Step 5b); lowering has already placed every parameter and argument.
-    if let (Some(ce), Some(int)) = (class_env, interner)
-        && !ce.classes.is_empty()
-    {
-        // Seeded from every binder in the program, bodies included. Scanning
-        // only the top-level def binders left the counter below ids already
-        // used by `Lam` parameters and `Let`s inside those bodies, so a fresh
-        // dictionary parameter could collide with one — `[DuplicateBinder] in
-        // `multiply` duplicate binder CoreBinderId(5) in Lam`. Latent while few
-        // functions carried dictionaries; reachable as soon as more do.
-        let mut next_id = crate::core::passes::next_fresh_binder_id(&core);
-        crate::core::passes::build_referenced_dictionaries(&mut core, ce, int, &mut next_id);
-    }
+    crate::core::passes::finish_lowering(&mut core, class_env, interner, flags)?;
+    crate::core::erase_types(&mut core);
     if let Some(slot) = pre_pass_core {
         *slot = Some(core.clone());
     }

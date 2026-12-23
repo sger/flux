@@ -3444,3 +3444,85 @@ fn run() -> String {
 "#,
     );
 }
+
+/// The definitions `names` of `source` in the typed Core lowering leaves,
+/// without the numbers its binders have.
+fn lowered_definitions(source: &str, names: &[&str]) -> String {
+    let (program, interner) = parse_program(source);
+    let mut compiler = Compiler::new_with_interner("<test>", interner);
+    compiler.compile(&program).expect("the program compiles");
+    let dump = compiler.dump_lowered_core(&program, false).expect("the program lowers");
+    let mut pieces = dump.split('#');
+    let mut text = pieces.next().unwrap_or_default().to_string();
+    for piece in pieces {
+        let piece = piece.trim_start_matches(|c: char| c.is_ascii_digit());
+        text.push_str(piece.strip_prefix("?[external]").unwrap_or(piece));
+    }
+    let mut wanted = false;
+    let lines = text.lines().filter(|line| {
+        if let Some(rest) = line.strip_prefix("def ").or_else(|| line.strip_prefix("letrec ")) {
+            wanted = names.contains(&rest.split_whitespace().next().unwrap_or_default());
+        }
+        wanted && !line.trim().is_empty()
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Proposal 0213, Phase 2: a polymorphic definition abstracts over its type
+/// variables, and each use names what they are there.
+#[test]
+fn lowering_writes_type_abstractions_and_arguments() {
+    let core = lowered_definitions(
+        r#"
+fn same(x) { x }
+fn uses() {
+    let keep = \y -> y
+    (same(1), same("s"), keep(true), keep(2.5))
+}
+"#,
+        &["same", "uses"],
+    );
+    assert_eq!(
+        core,
+        r#"letrec same : forall a. (a) -> a =
+Λa. λx: a.
+    (x : a)
+letrec uses : () -> (Int, String, Bool, Float) =
+λ.
+    let keep: forall a, b. (a) -> <b> a = Λa, b. λy: a.
+      (y : a)
+    MakeTuple((same@[Int] : (Int) -> Int)(1), (same@[String] : (String) -> String)("s"), (keep@[Bool, <c>] : (Bool) -> <c> Bool)(true), (keep@[Float, <c>] : (Float) -> <c> Float)(2.5))"#
+    );
+}
+
+/// Proposal 0213, Phase 2: a dictionary's type names its class and the types
+/// it is for, as a parameter, an argument and a definition. An instance with
+/// a context is a polymorphic function from its context's dictionaries.
+#[test]
+fn lowering_types_dictionaries() {
+    let core = lowered_definitions(
+        r#"
+class Sized<a> { fn size(x: a) -> Int }
+instance Sized<Int> { fn size(x) { x } }
+instance Sized<a> => Sized<List<a>> { fn size(xs) { 0 } }
+fn total<a: Sized>(x: a) -> Int { size(x) + size([x]) }
+fn uses() { total([3]) }
+"#,
+        &["__dict_Sized_Int", "__dict_Sized_List<a>", "total", "uses"],
+    );
+    assert_eq!(
+        core,
+        "def __dict_Sized_Int =
+(MakeTuple(__tc_Sized_Int_size) : Dict<Sized<Int>>)
+def __dict_Sized_List<a> =
+Λa. λ__dict_Sized: Dict<Sized<a>>.
+    (MakeTuple((λ__x0: List<a>.
+      (__tc_Sized_List<a>_size : (Dict<Sized<a>>, List<a>) -> Int)(__dict_Sized, __x0))) : Dict<Sized<List<a>>>)
+letrec total : forall a. (a) -> Int =
+Λa. λ__dict_Sized: Dict<Sized<a>>, x: a.
+    IAdd((__dict_Sized.0 : (a) -> <Panic> Int)((x : a)), (__tc_Sized_List<a>_size@[a] : (Dict<Sized<a>>, List<a>) -> <Panic> Int)(__dict_Sized, (MakeList((x : a)) : List<a>)))
+letrec uses : () -> Int =
+λ.
+    (total@[List<Int>] : (Dict<Sized<List<Int>>>, List<Int>) -> Int)((__dict_Sized_List<a> : (Dict<Sized<Int>>) -> Dict<Sized<List<Int>>>)((__dict_Sized_Int : Dict<Sized<Int>>)), (MakeList(3) : List<Int>))"
+    );
+}

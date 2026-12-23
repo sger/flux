@@ -8,13 +8,21 @@
 /// Dictionary parameters, the dictionaries each call passes, and method calls
 /// on a dictionary are all placed by lowering, from the solver's evidence
 /// (0.0.8 plan, step 1e); this pass only defines the dictionaries they name.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
-    core::{CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, CoreProgram, FluxRep},
+    core::{
+        CoreBinder, CoreBinderId, CoreDef, CoreEffectRow, CoreExpr, CorePrimOp, CoreProgram,
+        CoreType, DictTable, TypeTable,
+    },
     diagnostics::position::Span,
     syntax::{Identifier, interner::Interner},
-    types::class_env::{ClassEnv, DictSlot},
+    types::{
+        TypeVarId,
+        assoc_type::normalize_associated_types,
+        class_env::{ClassEnv, DictSlot, InstanceDef},
+        type_env::TypeEnv,
+    },
 };
 
 /// Define the dictionaries a program lowered from evidence refers to.
@@ -51,11 +59,14 @@ fn define_referenced_dictionaries(
     // Phase 2: Build only the concrete dictionary CoreDefs this module
     // actually references. Constrained definitions that only thread incoming
     // dictionary parameters do not need local copies of every instance dict.
-    let dict_defs = referenced_dictionary_defs(
-        build_instance_dictionaries(class_env, interner, next_id),
-        referenced_dicts,
+    let mut builder = DictionaryBuilder {
+        class_env,
         interner,
-    );
+        next_id,
+        types: &mut program.types,
+        dicts: &program.dicts,
+    };
+    let dict_defs = referenced_dictionary_defs(builder.build(), referenced_dicts, interner);
     if dict_defs.is_empty() {
         return;
     }
@@ -209,162 +220,288 @@ fn collect_referenced_dictionary_names_expr(
 /// ```text
 /// __dict_Eq_Int = MakeTuple(Var(__tc_Eq_Int_eq), Var(__tc_Eq_Int_neq))
 /// ```
-fn build_instance_dictionaries(
-    class_env: &ClassEnv,
-    interner: &Interner,
-    next_id: &mut u32,
-) -> Vec<CoreDef> {
-    let mut defs = Vec::new();
-    let span = Span::default();
-
-    for instance in &class_env.instances {
-        if class_env.lookup_class_by_id(instance.class_id).is_none() {
-            continue;
-        }
-
-        // Compute the type name string for this instance.
-        // Multi-param classes join all type args: "Int_String".
-        if instance.type_args.is_empty() {
-            continue;
-        }
-        let type_name = instance.type_key.clone();
-
-        // Build the dictionary name: __dict_{Class}_{Type}
-        // These names are pre-interned during dispatch generation (Phase 1b).
-        let dict_name_str =
-            crate::types::class_env::dictionary_name(instance.class_id, &type_name, interner);
-        let dict_name = match interner.lookup(&dict_name_str) {
-            Some(sym) => sym,
-            None => continue, // Not pre-interned — skip this instance.
-        };
-
-        let dict_expr = if instance.context.is_empty() {
-            let Some(slot_names) = class_env.dictionary_slot_names(instance, interner) else {
-                continue;
-            };
-            // All slots or none. Dropping the ones that happen to be
-            // un-interned would emit a short tuple, and every slot after the
-            // gap would then be read at the wrong index — a silent
-            // miscompile rather than a missing method.
-            let Some(tuple_fields) = slot_names
-                .iter()
-                .map(|name| Some(CoreExpr::external_var(interner.lookup(name)?, span)))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-
-            CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args: tuple_fields, span }
-        } else {
-            match build_contextual_dictionary_expr(class_env, instance, interner, next_id) {
-                Some(expr) => expr,
-                None => continue,
-            }
-        };
-
-        // Create the CoreDef for this dictionary.
-        let binder_id = *next_id;
-        *next_id += 1;
-        let binder = CoreBinder::with_rep(CoreBinderId(binder_id), dict_name, FluxRep::BoxedRep);
-
-        defs.push(CoreDef {
-            name: dict_name,
-            binder,
-            expr: dict_expr,
-            is_dict_def: true,
-            borrow_signature: None,
-            result_ty: None,
-            is_anonymous: false,
-            is_recursive: false,
-            fip: None,
-            span,
-        });
-    }
-
-    defs
+///
+/// Each has its type: an instance's dictionary, or for one with a context a
+/// function from the context's dictionaries (proposal 0213).
+struct DictionaryBuilder<'a> {
+    class_env: &'a ClassEnv,
+    interner: &'a Interner,
+    next_id: &'a mut u32,
+    types: &'a mut TypeTable,
+    dicts: &'a DictTable,
 }
 
-/// Build the dictionary *constructor* for an instance with a context.
-///
-/// The result is `\ctx_dicts. (superclass evidence..., method closures...)`,
-/// with the slot order [`ClassEnv::dictionary_layout`] defines.
-///
-/// Returns `None` when a slot cannot be built — an un-interned method symbol,
-/// or superclass evidence this pass cannot construct. Emitting the dictionary
-/// without that slot is not an option: every later slot would then be read at
-/// the wrong index.
-///
-/// [`ClassEnv::dictionary_layout`]: crate::types::class_env::ClassEnv::dictionary_layout
-fn build_contextual_dictionary_expr(
-    class_env: &ClassEnv,
-    instance: &crate::types::class_env::InstanceDef,
-    interner: &Interner,
-    next_id: &mut u32,
-) -> Option<CoreExpr> {
-    let span = Span::default();
-    let type_name = instance.type_key.clone();
+/// An instance's types, over the variables its head and context name.
+struct InstanceTypes {
+    vars: Vec<TypeVarId>,
+    /// The dictionary of each class in its context.
+    context: Vec<CoreType>,
+    dictionary: CoreType,
+}
 
-    let mut context_occurrences: HashMap<crate::types::class_id::ClassId, usize> = HashMap::new();
-    let context_binders: Vec<CoreBinder> = instance
-        .context
-        .iter()
-        .enumerate()
-        .map(|(idx, constraint)| {
-            let class_id = instance.context_class_ids.get(idx).copied().unwrap_or_else(|| {
-                crate::types::class_id::ClassId::from_local_name(constraint.class_name)
-            });
-            let occurrence = context_occurrences.entry(class_id).or_insert(0);
-            let label = if *occurrence == 0 {
-                crate::types::class_env::dictionary_prefix(class_id, interner)
-            } else {
-                format!(
-                    "{}_{occurrence}",
-                    crate::types::class_env::dictionary_prefix(class_id, interner)
-                )
+impl DictionaryBuilder<'_> {
+    fn build(&mut self) -> Vec<CoreDef> {
+        let Self { class_env, interner, .. } = *self;
+        let mut defs = Vec::new();
+        let span = Span::default();
+
+        for instance in &class_env.instances {
+            if class_env.lookup_class_by_id(instance.class_id).is_none() {
+                continue;
+            }
+
+            // Compute the type name string for this instance.
+            // Multi-param classes join all type args: "Int_String".
+            if instance.type_args.is_empty() {
+                continue;
+            }
+            let type_name = instance.type_key.clone();
+
+            // Build the dictionary name: __dict_{Class}_{Type}
+            // These names are pre-interned during dispatch generation (Phase 1b).
+            let dict_name_str =
+                crate::types::class_env::dictionary_name(instance.class_id, &type_name, interner);
+            let dict_name = match interner.lookup(&dict_name_str) {
+                Some(sym) => sym,
+                None => continue, // Not pre-interned — skip this instance.
             };
-            *occurrence += 1;
-            let binder_id = *next_id;
-            *next_id += 1;
-            let binder_name = interner.lookup(&label).unwrap_or(constraint.class_name);
-            CoreBinder::with_rep(CoreBinderId(binder_id), binder_name, FluxRep::BoxedRep)
-        })
-        .collect();
 
-    let class_def = class_env.lookup_class_by_id(instance.class_id)?;
-    let tuple_fields = class_env
-        .dictionary_layout(instance.class_id)?
-        .into_iter()
-        .map(|slot| match slot {
-            DictSlot::Superclass(superclass) => superclass_evidence_expr(
-                class_env,
-                instance,
-                superclass,
-                &context_binders,
-                interner,
-            ),
-            DictSlot::Method(method) => {
-                let method_sig = class_def.methods.iter().find(|m| m.name == method)?;
-                let mangled_sym =
-                    interner.lookup(&crate::types::class_env::mangled_method_name(
-                        instance.class_id,
-                        &type_name,
-                        interner.resolve(method),
-                        interner,
-                    ))?;
-                Some(build_contextual_dictionary_method_closure(
-                    mangled_sym,
-                    method_sig.arity,
+            let types = self.instance_types(instance);
+            let dict_expr = if instance.context.is_empty() {
+                let Some(slot_names) = class_env.dictionary_slot_names(instance, interner) else {
+                    continue;
+                };
+                // All slots or none. Dropping the ones that happen to be
+                // un-interned would emit a short tuple, and every slot after the
+                // gap would then be read at the wrong index — a silent
+                // miscompile rather than a missing method.
+                let Some(tuple_fields) = slot_names
+                    .iter()
+                    .map(|name| Some(CoreExpr::external_var(interner.lookup(name)?, span)))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+
+                self.dictionary_value(tuple_fields, &types)
+            } else {
+                match self.contextual_dictionary(instance, &types) {
+                    Some(expr) => expr,
+                    None => continue,
+                }
+            };
+
+            // Create the CoreDef for this dictionary.
+            let ty = match instance.context.is_empty() {
+                true => types.dictionary,
+                false => {
+                    let row = CoreEffectRow::pure();
+                    CoreType::Function(types.context, row, Box::new(types.dictionary))
+                }
+            };
+            let ty = CoreType::quantified(&types.vars, ty);
+            let expr = match &ty {
+                CoreType::Forall(vars, _) => {
+                    CoreExpr::TyLam { vars: vars.clone(), expr: Box::new(dict_expr), span }
+                }
+                _ => dict_expr,
+            };
+            let binder = self.binder(dict_name, ty);
+
+            defs.push(CoreDef {
+                name: dict_name,
+                binder,
+                expr,
+                is_dict_def: true,
+                borrow_signature: None,
+                result_ty: None,
+                is_anonymous: false,
+                is_recursive: false,
+                fip: None,
+                span,
+            });
+        }
+
+        defs
+    }
+
+    /// A new binder of type `ty`.
+    fn binder(&mut self, name: Identifier, ty: CoreType) -> CoreBinder {
+        let id = CoreBinderId(*self.next_id);
+        *self.next_id += 1;
+        CoreBinder::typed(id, name, self.types.intern(ty), self.types)
+    }
+
+    /// A dictionary holding `slots`.
+    fn dictionary_value(&mut self, slots: Vec<CoreExpr>, types: &InstanceTypes) -> CoreExpr {
+        let span = Span::default();
+        let tuple = CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args: slots, span };
+        let ty = self.types.intern(types.dictionary.clone());
+        CoreExpr::Typed { expr: Box::new(tuple), ty, span }
+    }
+
+    fn instance_types(&self, instance: &InstanceDef) -> InstanceTypes {
+        let context_args = instance.context.iter().map(|constraint| &constraint.type_args);
+        let mut names = Vec::new();
+        for ty in instance.type_args.iter().chain(context_args.clone().flatten()) {
+            ClassEnv::collect_type_vars(ty, self.interner, &mut names);
+        }
+        let vars: HashMap<_, _> = names.into_iter().zip(0..).collect();
+        // A type that doesn't convert is unknown: a variable nothing binds.
+        let convert = |ty| match TypeEnv::infer_type_from_type_expr(ty, &vars, self.interner) {
+            Some(ty) => {
+                let ty = normalize_associated_types(&ty, self.class_env, self.interner);
+                CoreType::from_infer(&ty)
+            }
+            None => CoreType::Var(TypeVarId::MAX),
+        };
+        let context = instance
+            .context
+            .iter()
+            .enumerate()
+            .zip(context_args)
+            .map(|((index, _), args)| {
+                CoreType::Dict(instance.context_class(index), args.iter().map(convert).collect())
+            })
+            .collect();
+        let head = instance.type_args.iter().map(convert).collect();
+        InstanceTypes {
+            context,
+            dictionary: CoreType::Dict(instance.class_id, head),
+            vars: vars.into_values().collect::<BTreeSet<_>>().into_iter().collect(),
+        }
+    }
+
+    /// Build the dictionary *constructor* for an instance with a context.
+    ///
+    /// The result is `\ctx_dicts. (superclass evidence..., method closures...)`,
+    /// with the slot order [`ClassEnv::dictionary_layout`] defines.
+    ///
+    /// Returns `None` when a slot cannot be built — an un-interned method symbol,
+    /// or superclass evidence this pass cannot construct. Emitting the dictionary
+    /// without that slot is not an option: every later slot would then be read at
+    /// the wrong index.
+    ///
+    /// [`ClassEnv::dictionary_layout`]: crate::types::class_env::ClassEnv::dictionary_layout
+    fn contextual_dictionary(
+        &mut self,
+        instance: &InstanceDef,
+        types: &InstanceTypes,
+    ) -> Option<CoreExpr> {
+        let Self { class_env, interner, .. } = *self;
+        let type_name = instance.type_key.clone();
+
+        let mut context_occurrences: HashMap<crate::types::class_id::ClassId, usize> =
+            HashMap::new();
+        let context_binders: Vec<CoreBinder> = instance
+            .context
+            .iter()
+            .enumerate()
+            .map(|(idx, constraint)| {
+                let class_id = instance.context_class(idx);
+                let occurrence = context_occurrences.entry(class_id).or_insert(0);
+                let label = if *occurrence == 0 {
+                    crate::types::class_env::dictionary_prefix(class_id, interner)
+                } else {
+                    format!(
+                        "{}_{occurrence}",
+                        crate::types::class_env::dictionary_prefix(class_id, interner)
+                    )
+                };
+                *occurrence += 1;
+                let binder_name = interner.lookup(&label).unwrap_or(constraint.class_name);
+                self.binder(binder_name, types.context[idx].clone())
+            })
+            .collect();
+
+        let class_def = class_env.lookup_class_by_id(instance.class_id)?;
+        let field_types = self.dicts.fields_at(&types.dictionary);
+        let tuple_fields = class_env
+            .dictionary_layout(instance.class_id)?
+            .into_iter()
+            .enumerate()
+            .map(|(index, slot)| match slot {
+                DictSlot::Superclass(superclass) => superclass_evidence_expr(
+                    class_env,
+                    instance,
+                    superclass,
                     &context_binders,
                     interner,
-                    next_id,
-                ))
+                ),
+                DictSlot::Method(method) => {
+                    let method_sig = class_def.methods.iter().find(|m| m.name == method)?;
+                    let mangled_sym =
+                        interner.lookup(&crate::types::class_env::mangled_method_name(
+                            instance.class_id,
+                            &type_name,
+                            interner.resolve(method),
+                            interner,
+                        ))?;
+                    let field_ty = field_types.as_ref().and_then(|types| types.get(index));
+                    Some(self.method_closure(
+                        mangled_sym,
+                        method_sig.arity,
+                        &context_binders,
+                        &types.context,
+                        field_ty,
+                    ))
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+
+        let dictionary = self.dictionary_value(tuple_fields, types);
+        Some(prepend_lam_params(dictionary, context_binders))
+    }
+
+    /// The function in a contextual dictionary's slot for the method `mangled`
+    /// implements: the method with the instance's own dictionaries, `context`,
+    /// already passed. `field_ty` is the slot's type.
+    fn method_closure(
+        &mut self,
+        mangled: Identifier,
+        arity: usize,
+        context: &[CoreBinder],
+        context_types: &[CoreType],
+        field_ty: Option<&CoreType>,
+    ) -> CoreExpr {
+        let span = Span::default();
+        let (vars, function) = match field_ty {
+            Some(CoreType::Forall(vars, body)) => (vars.as_slice(), Some(body.as_ref())),
+            ty => (&[][..], ty),
+        };
+        let signature = match function {
+            Some(CoreType::Function(params, row, ret)) if params.len() == arity => {
+                Some((params, row, ret))
             }
-        })
-        .collect::<Option<Vec<_>>>()?;
-
-    let tuple = CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args: tuple_fields, span };
-
-    Some(prepend_lam_params(tuple, context_binders))
+            _ => None,
+        };
+        let params: Vec<CoreBinder> = (0..arity)
+            .map(|index| {
+                let name = self.interner.lookup(&format!("__x{index}")).unwrap_or(mangled);
+                let ty = signature.map(|(params, ..)| params[index].clone());
+                self.binder(name, ty.unwrap_or(CoreType::Var(TypeVarId::MAX)))
+            })
+            .collect();
+        let mut func = CoreExpr::external_var(mangled, span);
+        if let Some((params, row, ret)) = signature {
+            let params = context_types.iter().chain(params).cloned().collect();
+            let ty = CoreType::Function(params, row.clone(), ret.clone());
+            func = CoreExpr::Typed { expr: Box::new(func), ty: self.types.intern(ty), span };
+        }
+        let args = context.iter().chain(&params);
+        let args = args.map(|binder| CoreExpr::bound_var(binder, span)).collect();
+        let closure = CoreExpr::Lam {
+            params,
+            param_types: Vec::new(),
+            result_ty: signature.map(|(_, _, ret)| ret.as_ref().clone()),
+            body: Box::new(CoreExpr::App { func: Box::new(func), args, span }),
+            span,
+        };
+        match vars {
+            [] => closure,
+            vars => CoreExpr::TyLam { vars: vars.to_vec(), expr: Box::new(closure), span },
+        }
+    }
 }
 
 /// The expression yielding a superclass dictionary for the head `type_name`.
@@ -406,41 +543,6 @@ fn superclass_evidence_expr(
         interner,
     ))?;
     evidence.context.is_empty().then(|| CoreExpr::external_var(dict_sym, span))
-}
-
-fn build_contextual_dictionary_method_closure(
-    mangled_sym: Identifier,
-    arity: usize,
-    context_binders: &[CoreBinder],
-    interner: &Interner,
-    next_id: &mut u32,
-) -> CoreExpr {
-    let span = Span::default();
-    let user_params: Vec<CoreBinder> = (0..arity)
-        .map(|idx| {
-            let binder_id = *next_id;
-            *next_id += 1;
-            CoreBinder::with_rep(
-                CoreBinderId(binder_id),
-                interner.lookup(&format!("__x{idx}")).unwrap_or(mangled_sym),
-                FluxRep::TaggedRep,
-            )
-        })
-        .collect();
-    let mut args: Vec<CoreExpr> =
-        context_binders.iter().map(|binder| CoreExpr::bound_var(binder, span)).collect();
-    args.extend(user_params.iter().map(|binder| CoreExpr::bound_var(binder, span)));
-    CoreExpr::Lam {
-        params: user_params,
-        param_types: Vec::new(),
-        result_ty: None,
-        body: Box::new(CoreExpr::App {
-            func: Box::new(CoreExpr::external_var(mangled_sym, span)),
-            args,
-            span,
-        }),
-        span,
-    }
 }
 
 /// Prepend extra parameters to the outermost `Lam` of an expression.
@@ -494,9 +596,18 @@ fn normalize_existing_dict_param_types(expr: CoreExpr, dict_param_count: usize) 
     }
 }
 
+/// The function a polymorphic definition is, inside its `TyLam`.
+fn under_type_lambda(expr: &mut CoreExpr) -> &mut CoreExpr {
+    match expr {
+        CoreExpr::TyLam { expr, .. } => under_type_lambda(expr),
+        expr => expr,
+    }
+}
+
 fn normalize_all_existing_dict_param_types(program: &mut CoreProgram, interner: &Interner) {
     for def in &mut program.defs {
-        let dict_param_count = match &def.expr {
+        let function = under_type_lambda(&mut def.expr);
+        let dict_param_count = match &*function {
             CoreExpr::Lam { params, param_types, .. }
                 if !param_types.is_empty() && param_types.len() < params.len() =>
             {
@@ -514,10 +625,10 @@ fn normalize_all_existing_dict_param_types(program: &mut CoreProgram, interner: 
         };
         if dict_param_count > 0 {
             let expr = std::mem::replace(
-                &mut def.expr,
+                function,
                 CoreExpr::Lit(crate::core::CoreLit::Unit, Span::default()),
             );
-            def.expr = normalize_existing_dict_param_types(expr, dict_param_count);
+            *function = normalize_existing_dict_param_types(expr, dict_param_count);
         }
     }
 }
@@ -585,6 +696,24 @@ mod tests {
 
     fn mk_binder(id: u32, name: Identifier) -> CoreBinder {
         CoreBinder::with_rep(CoreBinderId(id), name, FluxRep::BoxedRep)
+    }
+
+    /// The dictionary of each instance in `class_env`.
+    fn build(class_env: &ClassEnv, interner: &Interner, next_id: &mut u32) -> Vec<CoreDef> {
+        let mut types = TypeTable::default();
+        let dicts = DictTable::from_class_env(class_env, interner);
+        DictionaryBuilder { class_env, interner, next_id, types: &mut types, dicts: &dicts }.build()
+    }
+
+    /// The slots of the dictionary `def` builds.
+    fn slots(def: &CoreDef) -> &[CoreExpr] {
+        let CoreExpr::Typed { expr, .. } = &def.expr else {
+            panic!("expected a typed dictionary, got {:?}", def.expr)
+        };
+        match expr.as_ref() {
+            CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args, .. } => args,
+            other => panic!("expected PrimOp(MakeTuple), got {other:?}"),
+        }
     }
 
     /// Build a minimal ClassEnv with one class and one instance.
@@ -662,7 +791,7 @@ mod tests {
         env
     }
 
-    // ── build_instance_dictionaries ──────────────────────────────────────
+    // ── DictionaryBuilder ──────────────────────────────────────
 
     #[test]
     fn build_dict_emits_one_def_per_instance() {
@@ -670,7 +799,7 @@ mod tests {
         let class_env = build_eq_class_env(&mut interner);
         let mut next_id = 100;
 
-        let defs = build_instance_dictionaries(&class_env, &interner, &mut next_id);
+        let defs = build(&class_env, &interner, &mut next_id);
 
         assert_eq!(defs.len(), 1);
         let dict_name = interner.resolve(defs[0].name);
@@ -683,15 +812,9 @@ mod tests {
         let class_env = build_eq_class_env(&mut interner);
         let mut next_id = 100;
 
-        let defs = build_instance_dictionaries(&class_env, &interner, &mut next_id);
+        let defs = build(&class_env, &interner, &mut next_id);
 
-        match &defs[0].expr {
-            CoreExpr::PrimOp { op, args, .. } => {
-                assert!(matches!(op, CorePrimOp::MakeTuple));
-                assert_eq!(args.len(), 2, "Eq has 2 methods → 2 tuple fields");
-            }
-            other => panic!("expected PrimOp(MakeTuple), got {other:?}"),
-        }
+        assert_eq!(slots(&defs[0]).len(), 2, "Eq has 2 methods → 2 tuple fields");
     }
 
     #[test]
@@ -700,18 +823,16 @@ mod tests {
         let class_env = build_eq_class_env(&mut interner);
         let mut next_id = 100;
 
-        let defs = build_instance_dictionaries(&class_env, &interner, &mut next_id);
+        let defs = build(&class_env, &interner, &mut next_id);
 
-        if let CoreExpr::PrimOp { args, .. } = &defs[0].expr {
-            let names: Vec<String> = args
-                .iter()
-                .map(|a| match a {
-                    CoreExpr::Var { var, .. } => interner.resolve(var.name).to_string(),
-                    other => panic!("expected Var, got {other:?}"),
-                })
-                .collect();
-            assert_eq!(names, vec!["__tc_Eq_Int_eq", "__tc_Eq_Int_neq"]);
-        }
+        let names: Vec<&str> = slots(&defs[0])
+            .iter()
+            .map(|slot| match slot {
+                CoreExpr::Var { var, .. } => interner.resolve(var.name),
+                other => panic!("expected Var, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(names, vec!["__tc_Eq_Int_eq", "__tc_Eq_Int_neq"]);
     }
 
     #[test]
@@ -720,7 +841,7 @@ mod tests {
         let class_env = build_eq_class_env(&mut interner);
         let mut next_id = 42;
 
-        let defs = build_instance_dictionaries(&class_env, &interner, &mut next_id);
+        let defs = build(&class_env, &interner, &mut next_id);
 
         assert_eq!(defs[0].binder.id.0, 42);
         assert_eq!(next_id, 43);
@@ -782,7 +903,7 @@ mod tests {
         env.instances.push(instance_def);
 
         let mut next_id = 0;
-        let defs = build_instance_dictionaries(&env, &interner, &mut next_id);
+        let defs = build(&env, &interner, &mut next_id);
         assert!(defs.is_empty(), "should skip when __dict_ name not pre-interned");
     }
 

@@ -36,7 +36,7 @@ pub use case_of_case::case_of_case;
 pub use cokc::case_of_known_constructor;
 pub use const_fold::constant_fold;
 pub use dead_let::elim_dead_let;
-pub use dict_elaborate::build_referenced_dictionaries;
+use dict_elaborate::build_referenced_dictionaries;
 pub(crate) use dict_elaborate::reachable_methods;
 pub use disciplined_inline::disciplined_inline;
 pub use evidence::evidence_pass;
@@ -57,6 +57,7 @@ use crate::diagnostics::{
 };
 use crate::shared::opt_bisect;
 use crate::syntax::interner::Interner;
+use crate::types::class_env::ClassEnv;
 
 // ── Pass pipeline ─────────────────────────────────────────────────────────────
 
@@ -575,6 +576,27 @@ fn collect_max_pattern_binder_id(pat: &CorePat, max: &mut u32) {
         }
         CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
     }
+}
+
+/// Completes lowering's output: defines the dictionaries `program` names,
+/// when `class_env` is given, and lints the whole.
+///
+/// The program still has its types. The caller runs
+/// [`erase_types`](crate::core::erase_types) before any pass.
+#[allow(clippy::result_large_err)]
+pub(crate) fn finish_lowering(
+    program: &mut CoreProgram,
+    class_env: Option<&ClassEnv>,
+    interner: Option<&Interner>,
+    flags: lint::LintFlags,
+) -> Result<(), Diagnostic> {
+    if let (Some(class_env), Some(interner)) = (class_env, interner) {
+        // Seeded from every binder in the program, bodies included, so a
+        // dictionary's binder can't collide with one inside a definition.
+        let mut next_id = next_fresh_binder_id(program);
+        build_referenced_dictionaries(program, class_env, interner, &mut next_id);
+    }
+    core_lint_stage(program, "lowering", flags, interner)
 }
 
 /// Verify Core IR structural invariants for the entire program.

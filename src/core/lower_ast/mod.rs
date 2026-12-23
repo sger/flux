@@ -36,7 +36,9 @@ mod binder_resolution;
 mod dict_params;
 mod emit;
 mod expression;
+mod instantiate;
 mod pattern;
+mod typing;
 
 use binder_resolution::{resolve_program_binders, validate_program_binders};
 
@@ -134,6 +136,9 @@ pub fn lower_program_ast_with_evidence(
     let mut lowerer =
         AstLowerer::new(hm_expr_types, interner, type_env, records, class_env, evidence);
     lowerer.member_schemes = member_schemes;
+    if let (Some(class_env), Some(interner)) = (class_env, interner) {
+        lowerer.dicts = super::DictTable::from_class_env(class_env, interner);
+    }
     lowerer.collect_ctor_field_names(program);
     lowerer.collect_local_function_names(program);
     lowerer.collect_specializations(program);
@@ -143,11 +148,6 @@ pub fn lower_program_ast_with_evidence(
         lowerer.lower_top_level(stmt, &mut defs, &mut top_level_items);
     }
     let mut core = CoreProgram::new(defs, top_level_items);
-    core.types = lowerer.types;
-    core.ctors = lowerer.ctors;
-    if let (Some(class_env), Some(interner)) = (class_env, interner) {
-        core.dicts = super::DictTable::from_class_env(class_env, interner);
-    }
     let is_dict = |name: Identifier| {
         interner
             .and_then(|interner| interner.try_resolve(name))
@@ -158,6 +158,16 @@ pub fn lower_program_ast_with_evidence(
         validate_program_binders(&core, &is_dict),
         "Core binder resolution invariant failed after AST→Core lowering"
     );
+    if lowerer.writes_types {
+        lowerer.instantiate_uses(&mut core);
+        if let (Some(class_env), Some(interner)) = (class_env, interner) {
+            core.assocs = super::AssocTable::from_class_env(class_env, interner);
+        }
+    }
+    core.types = lowerer.types;
+    core.ctors = lowerer.ctors;
+    core.dicts = lowerer.dicts;
+    core.operations = lowerer.operations;
     (core, lowerer.errors)
 }
 
@@ -293,6 +303,14 @@ pub(super) struct AstLowerer<'a> {
     /// The types of the binders made so far, which become the program's
     /// (proposal 0213).
     pub(super) types: super::TypeTable,
+    /// The type of each binder made so far, by its id.
+    pub(super) binder_types: Vec<Option<super::TypeId>>,
+    /// Whether to write down the types of expressions, for the typed lint.
+    pub(super) writes_types: bool,
+    /// The dictionary type of each class in scope.
+    pub(super) dicts: super::DictTable,
+    /// The type of each effect operation performed so far.
+    pub(super) operations: HashMap<(Identifier, Identifier), super::CoreType>,
     /// Optional interner for resolving source-level type annotations.
     pub(super) interner: Option<&'a crate::syntax::interner::Interner>,
     /// Optional TypeEnv for looking up function parameter types (Phase 7).
@@ -377,6 +395,10 @@ impl<'a> AstLowerer<'a> {
             next_binder_id: 0,
             next_type_var: type_env.map_or(0, |env| env.counter),
             types: super::TypeTable::default(),
+            binder_types: Vec::new(),
+            writes_types: records.is_some() && evidence.is_some(),
+            dicts: super::DictTable::default(),
+            operations: HashMap::new(),
             interner,
             type_env,
             records,
@@ -403,6 +425,7 @@ impl<'a> AstLowerer<'a> {
         &mut self,
         name: Identifier,
         intrinsic: Option<CorePrimOp>,
+        result_ty: Option<&super::CoreType>,
         params: &[CoreBinder],
         body: &Block,
         span: Span,
@@ -412,7 +435,7 @@ impl<'a> AstLowerer<'a> {
         if constrained {
             self.constrained_bodies.push(name);
         }
-        let body_expr = self.lower_function_body(intrinsic, params, body, span);
+        let body_expr = self.lower_function_body(intrinsic, result_ty, params, body, span);
         if constrained {
             self.constrained_bodies.pop();
         }
@@ -640,7 +663,11 @@ impl<'a> AstLowerer<'a> {
     ) -> CoreBinder {
         let id = self.next_binder_id();
         match ty {
-            Some(ty) => CoreBinder::typed(id, name, self.types.intern(ty), &self.types),
+            Some(ty) => {
+                let binder = CoreBinder::typed(id, name, self.types.intern(ty), &self.types);
+                self.record_binder_type(&binder);
+                binder
+            }
             None => CoreBinder::new(id, name),
         }
     }
@@ -980,16 +1007,15 @@ impl<'a> AstLowerer<'a> {
     fn lower_function_body(
         &mut self,
         intrinsic: Option<CorePrimOp>,
+        result_ty: Option<&super::CoreType>,
         params: &[CoreBinder],
         body: &Block,
         span: Span,
     ) -> CoreExpr {
         if let Some(op) = intrinsic {
-            CoreExpr::PrimOp {
-                op,
-                args: params.iter().map(|param| CoreExpr::bound_var(param, span)).collect(),
-                span,
-            }
+            let args = params.iter().map(|param| CoreExpr::bound_var(param, span)).collect();
+            // The declaration is the primitive's signature.
+            self.typed(CoreExpr::PrimOp { op, args, span }, result_ty.cloned())
         } else {
             self.lower_block(body)
         }
@@ -1022,8 +1048,8 @@ impl<'a> AstLowerer<'a> {
                 // are the whole point.
                 let restore_subst = self.active_subst.take();
                 self.active_subst = self.specializations.get(name).cloned();
-                let binder = self.bind_function_name(*name);
-                let params = self.bind_fn_params(*name, parameters);
+                let mut binder = self.bind_function_name(*name);
+                let mut params = self.bind_fn_params(*name, parameters);
                 let (mut param_types, inferred_result_ty) =
                     self.lambda_signature_from_function_name(*name);
                 // Guard: param_types must match params length. If the scheme's
@@ -1034,10 +1060,13 @@ impl<'a> AstLowerer<'a> {
                     param_types = Vec::new();
                 }
                 // Before the body: its method calls read these binders.
-                let dict_params = self.evidence_dict_params(*id, *name, &params, *span);
-                let body_expr =
-                    self.lower_function_body_for_name(*name, *intrinsic, &params, body, *span);
+                let dict_params = self.evidence_dict_params(*id, *name, &mut params, *span);
+                let result_ty = inferred_result_ty.as_ref();
+                let body_expr = self.lower_function_body_for_name(
+                    *name, *intrinsic, result_ty, &params, body, *span,
+                );
                 let (params, param_types) = with_dict_params(dict_params, params, param_types);
+                self.retype_function(&mut binder, &params);
                 // Always wrap in Lam, even for parameterless functions — the
                 // Core→IR lowerer uses the Lam marker to distinguish function
                 // definitions from value bindings.  We construct Lam directly
@@ -1049,6 +1078,7 @@ impl<'a> AstLowerer<'a> {
                     body: Box::new(body_expr),
                     span: *span,
                 };
+                let expr = self.generalised(&binder, expr);
                 // For functions, build a Function CoreType from body's last expression type.
                 // The function itself doesn't have a single ExprId, but the body block does.
                 let mut def = CoreDef::new(binder, expr, true, *span);
@@ -1076,8 +1106,10 @@ impl<'a> AstLowerer<'a> {
             // Value binding → CoreDef for the RHS expression.
             Statement::Let { name, value, span, .. } => {
                 let result_ty = self.let_core_type(value.expr_id());
-                let binder = self.bind_name_with_expr_type(*name, value.expr_id());
-                let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
+                let binder = self.bind_name_of_type(*name, result_ty.clone());
+                let value = self.lower_expr(value);
+                let value = self.generalised(&binder, value);
+                let mut def = CoreDef::new(binder, value, false, *span);
                 def.result_ty = result_ty;
                 out.push(def);
             }
@@ -1155,24 +1187,33 @@ impl<'a> AstLowerer<'a> {
             match stmt {
                 Statement::Let { name, value, span, .. } => {
                     let result_ty = self.let_core_type(value.expr_id());
-                    let binder = self.bind_name_with_expr_type(*name, value.expr_id());
-                    let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
+                    let binder = self.bind_name_of_type(*name, result_ty.clone());
+                    let value = self.lower_expr(value);
+                    let value = self.generalised(&binder, value);
+                    let mut def = CoreDef::new(binder, value, false, *span);
                     def.result_ty = result_ty;
                     out.push(def);
                 }
                 Statement::Function { name, parameters, body, intrinsic, span, id, .. } => {
-                    let binder = self.bind_function_name(*name);
-                    let params = self.bind_fn_params(*name, parameters);
+                    let mut binder = self.bind_function_name(*name);
+                    let mut params = self.bind_fn_params(*name, parameters);
                     let (mut param_types, result_ty) =
                         self.lambda_signature_from_function_name(*name);
                     if !param_types.is_empty() && param_types.len() != params.len() {
                         param_types = Vec::new();
                     }
                     // Before the body: its method calls read these binders.
-                    let dict_params = self.evidence_dict_params(*id, *name, &params, *span);
-                    let body_expr =
-                        self.lower_function_body_for_name(*name, *intrinsic, &params, body, *span);
+                    let dict_params = self.evidence_dict_params(*id, *name, &mut params, *span);
+                    let body_expr = self.lower_function_body_for_name(
+                        *name,
+                        *intrinsic,
+                        result_ty.as_ref(),
+                        &params,
+                        body,
+                        *span,
+                    );
                     let (params, param_types) = with_dict_params(dict_params, params, param_types);
+                    self.retype_function(&mut binder, &params);
                     let expr = CoreExpr::Lam {
                         params,
                         param_types,
@@ -1180,6 +1221,7 @@ impl<'a> AstLowerer<'a> {
                         body: Box::new(body_expr),
                         span: *span,
                     };
+                    let expr = self.generalised(&binder, expr);
                     let mut def = CoreDef::new(binder, expr, true, *span);
                     def.result_ty = self.full_function_core_type_from_name(*name);
                     out.push(def);
@@ -1390,31 +1432,37 @@ impl<'a> AstLowerer<'a> {
         let bindings: Vec<_> = stmts
             .iter()
             .zip(binders)
-            .map(|(stmt, binder)| {
+            .map(|(stmt, mut binder)| {
                 let Statement::Function { name, parameters, body, intrinsic, span: s, id, .. } =
                     stmt
                 else {
                     unreachable!("lower_scc_group called with non-function statement");
                 };
                 let scheme = self.nested_function_scheme(*id);
-                let params = self
+                let mut params = self
                     .bind_params_from_scheme(scheme, parameters)
                     .unwrap_or_else(|| parameters.iter().map(|&p| self.bind_name(p)).collect());
                 let (param_types, result_ty) = self.nested_function_signature(*id, params.len());
-                let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
-                let body_expr =
-                    self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
+                let dict_params = self.evidence_dict_params(*id, *name, &mut params, *s);
+                let body_expr = self.lower_function_body_for_name(
+                    *name,
+                    *intrinsic,
+                    result_ty.as_ref(),
+                    &params,
+                    body,
+                    *s,
+                );
                 let (params, param_types) = with_dict_params(dict_params, params, param_types);
-                (
-                    binder,
-                    Box::new(CoreExpr::Lam {
-                        params,
-                        param_types,
-                        result_ty,
-                        body: Box::new(body_expr),
-                        span: *s,
-                    }),
-                )
+                self.retype_function(&mut binder, &params);
+                let function = CoreExpr::Lam {
+                    params,
+                    param_types,
+                    result_ty,
+                    body: Box::new(body_expr),
+                    span: *s,
+                };
+                let function = self.generalised(&binder, function);
+                (binder, Box::new(function))
             })
             .collect();
 
@@ -1434,12 +1482,17 @@ impl<'a> AstLowerer<'a> {
     /// Wrap `tail` with the binding/effect introduced by a single statement.
     fn prepend_one_stmt(&mut self, stmt: &Statement, tail: CoreExpr, _span: Span) -> CoreExpr {
         match stmt {
-            Statement::Let { name, value, span: s, .. } => CoreExpr::Let {
-                var: self.bind_name_with_expr_type(*name, value.expr_id()),
-                rhs: Box::new(self.lower_expr(value)),
-                body: Box::new(tail),
-                span: *s,
-            },
+            Statement::Let { name, value, span: s, .. } => {
+                let ty = self.let_core_type(value.expr_id());
+                let var = self.bind_name_of_type(*name, ty);
+                let rhs = self.lower_expr(value);
+                CoreExpr::Let {
+                    var,
+                    rhs: Box::new(self.generalised(&var, rhs)),
+                    body: Box::new(tail),
+                    span: *s,
+                }
+            }
 
             Statement::Function { .. } => {
                 let Statement::Function {
@@ -1455,9 +1508,9 @@ impl<'a> AstLowerer<'a> {
                 else {
                     unreachable!();
                 };
-                let binder = self.bind_nested_function_name(*name, *id);
+                let mut binder = self.bind_nested_function_name(*name, *id);
                 let scheme = self.nested_function_scheme(*id);
-                let params =
+                let mut params =
                     self.bind_params_from_scheme(scheme, parameters).unwrap_or_else(|| {
                         parameters
                             .iter()
@@ -1471,19 +1524,27 @@ impl<'a> AstLowerer<'a> {
                             .collect()
                     });
                 let (param_types, result_ty) = self.nested_function_signature(*id, params.len());
-                let dict_params = self.evidence_dict_params(*id, *name, &params, *s);
-                let body_expr =
-                    self.lower_function_body_for_name(*name, *intrinsic, &params, body, *s);
+                let dict_params = self.evidence_dict_params(*id, *name, &mut params, *s);
+                let body_expr = self.lower_function_body_for_name(
+                    *name,
+                    *intrinsic,
+                    result_ty.as_ref(),
+                    &params,
+                    body,
+                    *s,
+                );
                 let (params, param_types) = with_dict_params(dict_params, params, param_types);
+                self.retype_function(&mut binder, &params);
+                let function = CoreExpr::Lam {
+                    params,
+                    param_types,
+                    result_ty,
+                    body: Box::new(body_expr),
+                    span: *s,
+                };
                 CoreExpr::LetRec {
                     var: binder,
-                    rhs: Box::new(CoreExpr::Lam {
-                        params,
-                        param_types,
-                        result_ty,
-                        body: Box::new(body_expr),
-                        span: *s,
-                    }),
+                    rhs: Box::new(self.generalised(&binder, function)),
                     body: Box::new(tail),
                     span: *s,
                 }

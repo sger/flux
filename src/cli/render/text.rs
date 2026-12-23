@@ -76,6 +76,7 @@ Flags:
   --dump-cfg         Lower to Flux CFG IR, print a readable dump, and exit
   --dump-core        Lower to Flux Core IR, print a readable dump, and exit
   --dump-core=debug  Lower to Flux Core IR, print a raw debug dump, and exit
+  --dump-core=lowered  Print Core before any pass, with its types, and exit
   --dump-debug-info  Print each module's debug information and exit (implies -g)
   --dump-aether      Show Aether memory model report (per-function reuse/drop stats)
   --dump-aether=debug
