@@ -100,7 +100,7 @@ The lines a header can hold:
   expected outcome, it is skipped.
 
   ```
-  // skip-way: vm_strict: KI-090 strict rejects the boundary the VM fails at run time
+  // skip-way: vm, vm_opt: KI-104 the method's call to itself passes a dictionary
   ```
 
 Two flags keep skips honest, and `cargo xtask verify` passes both:
