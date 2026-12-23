@@ -4785,6 +4785,32 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-320 — An array literal forgets what its later elements say of its type — FIXED 2026-12-23
+
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_array_literal_expression` (`src/ast/type_infer/expression/collections.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/patterns/either_match.flx`
+
+```flux
+fn half_more(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, _ -> 0.0 } }
+
+fn main() with IO {
+    let xs = [|None, Some(1)|]
+    match xs[1] {
+        Some(o) -> print(half_more(o)),   // VM: E1004. Native: SIGSEGV
+        _ -> print("missing")
+    }
+}
+```
+
+Inference checked that the elements could have one type, and then kept the
+first element's. `None` says nothing of what the option holds, so the array was
+usable as an array of any option. The same program with a list was E300.
+
+**Fixed 2026-12-23.** What each element says is kept, as for a list. An array
+whose elements only agree with the first one, such as
+`[|None, Some(1), Some("a")|]`, is now E300 too.
+`infer_array_literal_takes_its_element_type_from_every_element_ki320` covers
+it.
+
 ### KI-319 — A method of an instance whose context is on a compound type uses the wrong dictionary — FIXED 2026-12-23
 
 **Severity:** High (a wrong answer on both backends, with no error) · **Area:** `collect_scheme_constraints` (`src/types/quantify.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `aether_superclass_method_view_ki195.flx`
