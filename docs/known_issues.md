@@ -2081,43 +2081,6 @@ which isn't compiled, is the only place one is written.
 
 The fuzz generator writes operations of at most one parameter.
 
-### KI-189 — On the VM, a record update on a record type from another module gives back the record unchanged
-
-**Severity:** High (silent wrong output) · **Area:** VM, records, modules · **Verified:** 2026-11-11 (f3e8e651) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, cases 40 and 166)
-
-`M1.flx`:
-
-```flux
-module M1 {
-    public data Rec { Rec { a: Int, b: Int } }
-}
-```
-
-`main.flx`, beside it:
-
-```flux
-import M1 exposing (Rec)
-
-fn main() with IO {
-    let v: Rec = Rec { a: 1, b: 2 };
-    let w: Rec = { ...v, b: 9 };
-    print(w.b);
-    print(w);
-}
-```
-
-Natively it prints `9` and `Rec(1, 9)`. On the VM it prints `2` and
-`Rec(1, 2)`, with no error: the update gives back `v` as it was.
-
-It happens wherever the update is written outside the module that declares
-the record: with `exposing` as here, through an alias (`import M1 as A`,
-`{ ...A.make(1), b: 5 }`), and for a generic record (`Box<a>`). A function
-inside `M1` that does the same update works on the VM, and so does the same
-record declared in `main.flx`, in any field order. Core lowers the update
-(`lower_spread_expression`, `src/core/lower_ast/expression.rs`) for both
-backends, and parity finds the shared layers equal, so the fault is on the
-VM's side. Its cause isn't known yet.
-
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
 **Severity:** High (formatting changes what a program prints, with no warning) · **Area:** Formatter (`src/syntax/formatter.rs`), LSP formatting · **Verified:** 2026-11-11 (f3e8e651) · **From:** 0201 (formatting `examples/guide/newline_calls.flx`)
@@ -4884,6 +4847,55 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-189 — On the VM, a record update on a record type from another module gives back the record unchanged — FIXED 2026-12-23
+
+**Severity:** High (silent wrong output) · **Area:** VM, records, modules · **Verified:** 2026-11-11 (f3e8e651); **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, cases 40 and 166)
+
+`M1.flx`:
+
+```flux
+module M1 {
+    public data Rec { Rec { a: Int, b: Int } }
+}
+```
+
+`main.flx`, beside it:
+
+```flux
+import M1 exposing (Rec)
+
+fn main() with IO {
+    let v: Rec = Rec { a: 1, b: 2 };
+    let w: Rec = { ...v, b: 9 };
+    print(w.b);
+    print(w);
+}
+```
+
+Natively it prints `9` and `Rec(1, 9)`. On the VM it prints `2` and
+`Rec(1, 2)`, with no error: the update gives back `v` as it was.
+
+It happens wherever the update is written outside the module that declares
+the record: with `exposing` as here, through an alias (`import M1 as A`,
+`{ ...A.make(1), b: 5 }`), and for a generic record (`Box<a>`). A function
+inside `M1` that does the same update works on the VM, and so does the same
+record declared in `main.flx`, in any field order. Core lowers the update
+(`lower_spread_expression`, `src/core/lower_ast/expression.rs`) for both
+backends, and parity finds the shared layers equal, so the fault is on the
+VM's side.
+
+The VM rewrites an update to a `match` before it compiles it
+(`rewrite_spread`, `src/ast/desugar_named_fields.rs`), which needs the variants
+of the record's type. It had an imported type's field names, but not its
+variants, so it took the update for one that already had an error, and gave its
+base back. The new values weren't compiled either, so an undefined name in one
+wasn't reported, natively too.
+
+**Fixed 2026-12-23:** the variants come from the imported declarations inference
+already receives (`phase_type_inference`,
+`src/compiler/passes/type_inference.rs`). Fuzz seed 1 found it again, once its
+generator changed. `tests/parity/record_update_imported_ki189.flx` covers it.
 
 ### KI-335 — Applying a lambda moves its `return` to the function around the call — FIXED 2026-12-23
 
