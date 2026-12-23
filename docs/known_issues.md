@@ -4848,6 +4848,59 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-338 — The parity runner waits for its timeout when a program prints more than 64 KB — FIXED 2026-12-23
+
+**Severity:** Medium (tooling: a mismatch took minutes to report, and a program with that much output was called a timeout) · **Area:** `spawn_with_timeout` (`src/parity/runner.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 · **From:** proposal 0213's Phase 2, `FLUX_VERIFY_EACH=1 cargo test-all`
+
+The runner read a child's output only once the child had exited. A pipe holds
+64 KB, so a child with more to print waited for a reader, and the runner for the
+child, until the timeout.
+
+It showed when a fixture's ways disagreed, because the runner then dumps each
+way's Core, and the standard library's alone is about 65 KB. One mismatch in
+`adt_float_fields.flx`, with seven ways, took more than seven minutes.
+
+**Fixed 2026-12-23:** two threads read the output while the child runs.
+`output_longer_than_a_pipe_holds_is_read_ki338` covers it.
+
+### KI-337 — Natively, the code after a call that may suspend forgets that a constructor's Float fields are raw — FIXED 2026-12-23
+
+**Severity:** Medium (`--verify-each` refuses the program with E997; no wrong output seen) · **Area:** `carried_raw_words` (`src/lir/cont_split.rs`) · **Verified:** 2026-12-23 (also `main` at 7c2d87ba); **verified fixed** 2026-12-23 (`llvm`, `llvm_opt`, `llvm_verify` and `llvm_heap`) · **From:** proposal 0213's Phase 2, `FLUX_VERIFY_EACH=1 cargo test-all`
+
+The code after a call that may suspend is copied into a function of its own, a
+continuation, with the list of the raw words it defines. The list had block
+parameters and the results of instructions and calls, but not the fields a
+`match` binds. A constructor's trailing Float fields are raw (proposal 0210), so
+a continuation that matched one held a raw word it took for a uniform one.
+
+**Fixed 2026-12-23:** the list includes a `match`'s field binders.
+`a_continuation_keeps_the_raw_fields_its_match_binds_ki337` and
+`tests/parity/float_fields_matched_after_a_suspend_ki337.flx` cover it.
+
+### KI-336 — Natively, a function `with IO` doesn't expect its callback to suspend on a file operation — FIXED 2026-12-23
+
+**Severity:** High (silent wrong output) · **Area:** `effect_expr_can_suspend` (`src/lir/lower.rs`), and the aliases it is given · **Verified:** 2026-12-23 (`main` at 7c2d87ba); **verified fixed** 2026-12-23 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 2, looking into [KI-337](#ki-337)
+
+```flux
+fn twice(path: String, f: (String) -> Int with IO) -> Int with IO {
+    let a = f(path)
+    let b = f(path)
+    a * 100 + b
+}
+```
+
+On a fiber, with an `f` that reads a file of 7 characters, `twice` gave 7
+natively and 707 on the VM. Reading a file suspends the fiber. Native code checks
+for that after a call only where the enclosing function's effects can suspend,
+and `IO` was listed as an effect that can't, though it stands for `Console`,
+`FileSystem` and `Stdin`. Written `with FileSystem, Console`, the same function
+was right.
+
+**Fixed 2026-12-23** by [KI-324](#ki-324)'s fix: native lowering now sees the
+effects `IO` stands for. Functions `with IO` have more continuations than before,
+and eleven benchmarks retire the same instructions to within 0.14%.
+`tests/parity/file_read_in_an_io_callback_ki336.flx` covers it.
+
 ### KI-189 — On the VM, a record update on a record type from another module gives back the record unchanged — FIXED 2026-12-23
 
 **Severity:** High (silent wrong output) · **Area:** VM, records, modules · **Verified:** 2026-11-11 (f3e8e651); **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, cases 40 and 166)
