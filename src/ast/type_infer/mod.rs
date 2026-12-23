@@ -427,7 +427,7 @@ impl<'a> InferCtx<'a> {
         }
         self.record_instantiated_expr_vars(mapping.values().copied());
         self.emit_scheme_constraints(&constraints, span);
-        if let Some(use_id) = use_id
+        if let Some(use_id) = use_id.filter(|id| id.is_set())
             && !scheme.forall.is_empty()
         {
             self.records.uses.insert(use_id, SchemeUse::new(scheme, &mapping));

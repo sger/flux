@@ -175,7 +175,11 @@ impl<'a> InferCtx<'a> {
 
         self.current_expr = enclosing_expr;
         let resolved = inferred.apply_type_subst(&self.subst);
-        self.expr_types.insert(expr_id, resolved.clone());
+        // @KI-315: a type recorded for no expression in particular was read
+        // back for every other expression without an id.
+        if expr_id.is_set() {
+            self.expr_types.insert(expr_id, resolved.clone());
+        }
         resolved
     }
 }
