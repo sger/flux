@@ -119,14 +119,7 @@ impl<'a> InferCtx<'a> {
                 .cloned()
                 .or_else(|| self.declared_class_method_scheme(*module_name, member))
         {
-            let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-            let fresh_vars = mapping.values().copied().collect::<Vec<_>>();
-            for &fresh in &fresh_vars {
-                self.env.record_var_level(fresh);
-            }
-            self.record_instantiated_expr_vars(fresh_vars);
-            self.emit_scheme_constraints(&constraints, expr.span());
-            return ty;
+            return self.instantiate_use(scheme, Some(expr.expr_id()), expr.span());
         }
 
         if let Expression::Identifier { name: module_name, .. } = object

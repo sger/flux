@@ -199,12 +199,14 @@ impl<'a> InferCtx<'a> {
     /// Parameters:
     /// - `effect`: effect symbol containing the operation.
     /// - `operation`: operation symbol to resolve within that effect.
+    /// - `use_id`: the `perform` to record the use under. A handler arm has
+    ///   none, as its types are in [`HandleArmTypes`](super::HandleArmTypes).
     ///
     /// # Examples
     ///
     /// ```text
     /// // For signature: effect IO { readLine : () -> String }
-    /// let sig = ctx.effect_op_signature_types(io_symbol, read_line_symbol);
+    /// let sig = ctx.effect_op_signature_types(io_symbol, read_line_symbol, None, span);
     /// let (params, ret) = sig.expect("operation exists");
     /// assert!(params.is_empty());
     /// assert_eq!(ctx.display_type(&ret), "String");
@@ -213,17 +215,12 @@ impl<'a> InferCtx<'a> {
         &mut self,
         effect: Identifier,
         operation: Identifier,
+        use_id: Option<ExprId>,
         span: Span,
     ) -> Option<(Vec<InferType>, InferType)> {
         let scheme = self.effect_op_signatures.get(&(effect, operation))?.clone();
-        let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-        let fresh_vars = mapping.values().copied().collect::<Vec<_>>();
-        for &fresh in &fresh_vars {
-            self.env.record_var_level(fresh);
-        }
-        self.record_instantiated_expr_vars(fresh_vars);
-        self.emit_scheme_constraints(&constraints, span);
-        let InferType::Fun(params, ret, _effects) = ty else {
+        let InferType::Fun(params, ret, _effects) = self.instantiate_use(scheme, use_id, span)
+        else {
             return None;
         };
         Some((params, *ret))

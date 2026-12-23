@@ -18,14 +18,7 @@ impl<'a> InferCtx<'a> {
         if let Some(scheme) =
             self.env.lookup(name).cloned().or_else(|| self.unbound_class_method_scheme(name))
         {
-            let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-            let fresh_vars = mapping.values().copied().collect::<Vec<_>>();
-            for &fresh in &fresh_vars {
-                self.env.record_var_level(fresh);
-            }
-            self.record_instantiated_expr_vars(fresh_vars);
-            self.emit_scheme_constraints(&constraints, expr.span());
-            return ty;
+            return self.instantiate_use(scheme, Some(expr.expr_id()), expr.span());
         }
 
         // A `_` / `_name` with no binding in scope is a typed hole: record it (it
