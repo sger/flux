@@ -153,9 +153,14 @@ impl<'a> InferCtx<'a> {
             let mut row_env = HashMap::new();
             self.infer_effect_row(input.effects, &mut row_env)
         };
+        // @KI-334: a `return` in here is the lambda's, not the function's
+        // around it.
+        self.body_facts.return_frames.push(Vec::new());
         self.with_ambient_effect_row(ambient, |ctx| {
             ctx.check_block_value(input.body, expected_ret);
         });
+        let returns = self.body_facts.return_frames.pop().unwrap_or_default();
+        self.unify_early_returns(expected_ret, &returns);
         self.env.leave_scope();
         expected.apply_type_subst(&self.subst)
     }
@@ -229,31 +234,29 @@ impl<'a> InferCtx<'a> {
         expected.apply_type_subst(&self.subst)
     }
 
-    /// Check the block's final value expression against `expected`.
-    /// Non-value statements are inferred for side-effects as usual.
+    /// Check the statement that gives `block` its value against `expected`.
+    /// The others are inferred, as in [`Self::infer_block`].
     fn check_block_value(&mut self, block: &Block, expected: &InferType) -> InferType {
-        let stmts = &block.statements;
-        let value_index = stmts.iter().rposition(|stmt| {
-            matches!(
-                stmt,
-                Statement::Expression { has_semicolon: false, .. }
-                    | Statement::Return { value: Some(_), .. }
-            )
-        });
-        for (i, stmt) in stmts.iter().enumerate() {
-            if Some(i) == value_index {
-                match stmt {
-                    Statement::Expression { expression, .. } => {
-                        self.check_expression(expression, expected);
-                    }
-                    Statement::Return { value: Some(expr), .. } => {
-                        self.check_expression(expr, expected);
-                    }
-                    _ => unreachable!(),
-                }
-            } else {
-                self.infer_statement(stmt);
+        let has_value = self.walk_block(block, |ctx, stmt| match stmt {
+            Statement::Expression { expression, has_semicolon: false, .. } => {
+                ctx.check_expression(expression, expected);
+                true
             }
+            Statement::Return { value: Some(value), .. } => {
+                let ty = ctx.check_expression(value, expected);
+                // @KI-334: the function's result has to be this type too.
+                ctx.record_return(&ty, value.span());
+                true
+            }
+            _ => {
+                ctx.infer_statement(stmt);
+                false
+            }
+        });
+        // @KI-334: a block that ends in `;` gives `()`.
+        if has_value != Some(true) {
+            let unit = InferType::Con(TypeConstructor::Unit);
+            self.unify_reporting(expected, &unit, self.block_value_span(block));
         }
         expected.apply_type_subst(&self.subst)
     }
