@@ -21,7 +21,9 @@ use crate::{
         class_id::{ClassId, ModulePath},
         class_surface::ClassSurface,
         infer_type::InferType,
+        instance_dictionary::{InstanceTypes, superclass_dictionaries},
         scheme::Scheme,
+        translate::DictArg,
         type_constructor::TypeConstructor,
     },
 };
@@ -730,39 +732,39 @@ impl ClassEnv {
         Some(class_def.superclass_class_ids.len() + position)
     }
 
-    /// The symbol name held by each slot of the dictionary for one instance head.
+    /// The symbol name held by each slot of `instance`'s dictionary.
     ///
-    /// `type_key` is the rendered instance head that [`dictionary_name`] and
-    /// [`mangled_method_name`] mangle into their symbols. Superclass slots name
-    /// the superclass's dictionary for the *same* head, because
-    /// `class Eq<a> => Ord<a>` constrains the very type the instance is for.
-    ///
-    /// Returns `None` for an unknown class, so a caller can tell "no layout"
-    /// from "a layout with no slots".
+    /// `None` for an unknown class, and when a superclass's dictionary has no
+    /// name of its own because its instance has a context, which its function
+    /// must be given. The dictionary's own global holds it either way.
+    // @KI-313: a superclass's dictionary was named after `instance`'s head,
+    // and no such dictionary exists when its instance is for a wider type.
     pub fn dictionary_slot_names(
         &self,
         instance: &InstanceDef,
         interner: &Interner,
     ) -> Option<Vec<String>> {
         let id = instance.class_id;
-        Some(
-            self.dictionary_layout(id)?
-                .into_iter()
-                .map(|slot| match slot {
-                    DictSlot::Superclass(superclass) => dictionary_name(
-                        superclass,
-                        &self.superclass_type_key(superclass, instance),
-                        interner,
-                    ),
-                    DictSlot::Method(method) => mangled_method_name(
-                        id,
-                        &instance.type_key,
-                        interner.resolve(method),
-                        interner,
-                    ),
-                })
-                .collect(),
-        )
+        let types = InstanceTypes::of(instance, self, interner);
+        let superclasses = superclass_dictionaries(instance, &types, self, interner)?;
+        self.dictionary_layout(id)?
+            .into_iter()
+            .enumerate()
+            .map(|(index, slot)| match slot {
+                DictSlot::Superclass(_) => match &superclasses[index] {
+                    DictArg::Global { instance } => {
+                        Some(interner.resolve(instance.dict_name(interner)?).to_string())
+                    }
+                    _ => None,
+                },
+                DictSlot::Method(method) => Some(mangled_method_name(
+                    id,
+                    &instance.type_key,
+                    interner.resolve(method),
+                    interner,
+                )),
+            })
+            .collect()
     }
 
     /// The instance of `superclass` for `instance`'s head.
@@ -793,13 +795,6 @@ impl ClassEnv {
                 let only = same_spelling.next()?;
                 same_spelling.next().is_none().then_some(only)
             })
-    }
-
-    /// The key `superclass`'s dictionary for `instance`'s head is named by:
-    /// that instance's own, or `instance`'s when there is none to ask.
-    pub fn superclass_type_key(&self, superclass: ClassId, instance: &InstanceDef) -> String {
-        self.superclass_instance(superclass, instance)
-            .map_or_else(|| instance.type_key.clone(), |found| found.type_key.clone())
     }
 
     /// The slot path from a dictionary for `from` to the evidence for `to`.

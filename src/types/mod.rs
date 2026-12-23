@@ -16,6 +16,7 @@ pub mod class_surface;
 pub mod evidence;
 pub mod infer_effect_row;
 pub mod infer_type;
+pub mod instance_dictionary;
 pub mod kind;
 pub mod kind_check;
 pub mod module_interface;
