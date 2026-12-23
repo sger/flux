@@ -1329,8 +1329,8 @@ fn check_output(tool: &'static str, output: &std::process::Output) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::{
-        CToolchain, RuntimeVariant, archive_is_up_to_date, create_archive, detect_c_toolchain,
-        native_build_base_dir, staticlib_candidates,
+        CToolchain, RuntimeVariant, archive_is_up_to_date, choose_staticlib, create_archive,
+        detect_c_toolchain, native_build_base_dir, staticlib_candidates,
     };
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -1370,6 +1370,53 @@ mod tests {
                 exe.display()
             );
         }
+    }
+
+    /// Each build leaves its archive beside the earlier ones, so the choice
+    /// remembered from one build must not outlive it. The check runs once per
+    /// build, because it reads hundreds of MB.
+    #[test]
+    fn a_newer_staticlib_replaces_the_remembered_one_ki309() {
+        let profile = native_build_base_dir()
+            .join(format!("staticlib_choice_{}", std::process::id()))
+            .join("debug");
+        let start = std::time::SystemTime::now();
+        let build = |hash: &str, seconds: u64, contents: &str| {
+            let out = profile.join("build").join("flux").join(hash).join("out");
+            std::fs::create_dir_all(&out).expect("out dir");
+            let name = if cfg!(windows) { "flux-h.lib" } else { "libflux-h.a" };
+            let archive = out.join(name);
+            std::fs::write(&archive, contents).expect("archive");
+            let file = std::fs::File::options().write(true).open(&archive).expect("archive");
+            file.set_modified(start + std::time::Duration::from_secs(seconds)).expect("time");
+            archive
+        };
+        let checks = std::cell::Cell::new(0);
+        let choose = || {
+            choose_staticlib(&profile.join("flux"), |archive| {
+                checks.set(checks.get() + 1);
+                std::fs::read_to_string(archive).is_ok_and(|contents| contents == "native")
+            })
+        };
+
+        let first = build("h1", 1, "native");
+        let chosen_first = [choose(), choose()];
+        let checks_first = checks.replace(0);
+
+        let second = build("h2", 2, "native");
+        let chosen_second = [choose(), choose()];
+        let checks_second = checks.replace(0);
+
+        // Built without the native backend: newest, but can't be linked.
+        build("h3", 3, "vm only");
+        let chosen_third = [choose(), choose()];
+        let checks_third = checks.get();
+        let _ = std::fs::remove_dir_all(profile.parent().unwrap());
+
+        assert_eq!(chosen_first, [Some(first.clone()), Some(first)]);
+        assert_eq!(chosen_second, [Some(second.clone()), Some(second.clone())]);
+        assert_eq!(chosen_third, [Some(second.clone()), Some(second)]);
+        assert_eq!([checks_first, checks_second, checks_third], [1, 1, 2]);
     }
 
     /// Compiles a one-function C file to `<dir>/<stem>.o` (`.obj` for `cl`).
