@@ -184,7 +184,7 @@ impl<'a> super::AstLowerer<'a> {
                 CoreExpr::Case {
                     scrutinee: Box::new(scrut),
                     alts,
-                    join_ty: self.infer_core_type(*id),
+                    join_ty: self.expr_core_type(*id),
                     span: *span,
                 }
             }
@@ -227,7 +227,7 @@ impl<'a> super::AstLowerer<'a> {
             Expression::Handle { expr, effect, parameter, arms, span, .. } => {
                 let body = self.lower_expr(expr);
                 let parameter_ty =
-                    parameter.as_ref().and_then(|p| self.infer_core_type(p.expr_id()));
+                    parameter.as_ref().and_then(|p| self.expr_core_type(p.expr_id()));
                 let parameter = parameter.as_ref().map(|p| Box::new(self.lower_expr(p)));
                 let handlers: Vec<CoreHandler> = arms
                     .iter()
@@ -267,7 +267,7 @@ impl<'a> super::AstLowerer<'a> {
                 CoreAlt { pat: CorePat::Lit(CoreLit::Bool(true)), guard: None, rhs: on_true, span },
                 CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: otherwise, span },
             ],
-            join_ty: self.infer_core_type(id),
+            join_ty: self.expr_core_type(id),
             span,
         }
     }
