@@ -1,0 +1,20 @@
+// A *constrained* function passed as a value.
+//
+// `dbl` takes its `Num` dictionary before `x`, and `twice` calls what it is
+// given with one argument. So the value is `\x -> dbl(dictionary, x)`, with
+// the dictionary chosen here, where `dbl` is named (KI-090).
+//
+// infer_higher_order_apply.flx is the unconstrained case, which needs none of
+// that.
+
+fn twice<a>(f: (a) -> a, x: a) -> a {
+    f(f(x))
+}
+
+fn dbl<a: Num>(x: a) -> a {
+    x + x
+}
+
+fn main() with IO {
+    print(twice(dbl, 2))
+}

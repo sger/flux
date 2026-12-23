@@ -1,12 +1,9 @@
-// The module half of ../runtime/ki_076_operator_in_module.flx. See that file
-// for the gap. This one compiles clean on its own — the failure only appears
-// when `bigger` is actually called, which is why the pair is needed.
+// The module half of ../operator_in_module_ki076.flx.
 //
-// The module *name* has to match the file stem, and a module file may not
-// contain `main` (E028), so a gap that requires a `module` block cannot be
-// shown in a single file.
+// `Ord<V>` has a context, `Eq<V>`, so its methods take that dictionary before
+// their own arguments. Building `Ord<V>` has to fill it in.
 
-module Ki076Ord {
+module OperatorInModule.Version {
     public data V { V(Int) }
 
     fn raw(x: V) -> Int {
@@ -26,8 +23,6 @@ module Ki076Ord {
         fn gte(x, y) { raw(x) >= raw(y) }
     }
 
-    // The same function at the top level of a script works and returns `V(9)`.
-    // Inside this `module` block the `<=` does not dispatch.
     public fn bigger<a: Ord>(x: a, y: a) -> a {
         if x <= y { y } else { x }
     }

@@ -1,0 +1,14 @@
+// expect: runtime_error
+// skip-way: vm_cached, llvm, llvm_opt: KI-327 these fail in the method's stub, with E1009 "No instance of Show.show for the given type"
+// GAP — owner: KI-327, High.
+// Measured 2026-12-23 on the VM, uncached: error[E1000] wrong number of arguments:
+// want=2, got=1.
+//
+// Calling a class method raises the predicate its dictionary comes from.
+// Naming it as a value raises none, so `f` is the method's stub, which only
+// panics. `\x -> show(x)` works.
+
+fn main() with IO {
+    let f = show
+    print(f(1)) //~ E1000
+}
