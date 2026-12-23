@@ -87,48 +87,9 @@ impl Compiler {
             program
         };
 
-        // Phase 1c (Proposal 0174 Phase 2): expand transparent type aliases
-        // before HM inference so later phases only see structural types.
-        //
-        // This runs *before* effect-row alias expansion, not after: an alias
-        // body may itself carry a row (`alias Stream<a> = () -> Option<a> with
-        // Async`), and that row only exists in the AST once the type alias has
-        // been substituted. Expanding effects first left it as a single atom
-        // `Async` while every other row was decomposed.
-        // See docs/known_issues.md#ki-094.
-        let type_alias_expanded;
-        let program: &Program = if !self.transparent_type_aliases.is_empty() {
-            type_alias_expanded = {
-                let mut owned: Program = program.clone();
-                let diagnostics = expand_type_aliases_in_program(
-                    &mut owned,
-                    &self.transparent_type_aliases,
-                    &self.file_path,
-                );
-                self.errors.extend(diagnostics);
-                owned
-            };
-            &type_alias_expanded
-        } else {
-            program
-        };
-
-        // Phase 1d (Proposal 0161 B1): expand effect-row aliases in place.
-        // After this pass, every EffectExpr in the AST has any
-        // `alias Name = <...>` reference replaced by its decomposed body, so
-        // downstream phases (predeclaration, inference, codegen) never see
-        // unexpanded aliases.
-        let alias_expanded;
-        let program: &Program = if !self.effect_row_aliases.is_empty() {
-            alias_expanded = {
-                let mut owned: Program = program.clone();
-                expand_effect_aliases_in_program(&mut owned, &self.effect_row_aliases);
-                owned
-            };
-            &alias_expanded
-        } else {
-            program
-        };
+        // Phase 1c: replace aliases, so later phases never see one.
+        let alias_expanded = self.expand_aliases(program);
+        let program = alias_expanded.as_ref();
 
         // Phase 2: Predeclare function names
         self.phase_predeclaration(program, &collection);
@@ -145,6 +106,31 @@ impl Compiler {
 
         // Phase 6: Finalization
         self.phase_finalization(program, &collection, ti.hm_diagnostics)
+    }
+
+    /// `program` with each type alias and effect alias replaced by what it
+    /// stands for. Both must be collected first.
+    ///
+    /// Type aliases (proposal 0174) go before effect aliases (proposal 0161):
+    /// a type alias's body may carry a row (`alias Stream<a> = () -> Option<a>
+    /// with Async`), which is only in the AST once the type alias has been
+    /// substituted. Expanding effects first left it as a single atom `Async`
+    /// while every other row was decomposed.
+    /// See docs/known_issues.md#ki-094.
+    pub(super) fn expand_aliases<'a>(&mut self, program: &'a Program) -> Cow<'a, Program> {
+        let mut program = Cow::Borrowed(program);
+        if !self.transparent_type_aliases.is_empty() {
+            let diagnostics = expand_type_aliases_in_program(
+                program.to_mut(),
+                &self.transparent_type_aliases,
+                &self.file_path,
+            );
+            self.errors.extend(diagnostics);
+        }
+        if !self.effect_row_aliases.is_empty() {
+            expand_effect_aliases_in_program(program.to_mut(), &self.effect_row_aliases);
+        }
+        program
     }
 }
 
