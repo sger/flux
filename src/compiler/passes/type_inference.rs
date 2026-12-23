@@ -87,15 +87,17 @@ impl Compiler {
         {
             let (mut ctor_field_names, mut adt_variants) =
                 collect_named_field_metadata(final_program.as_ref());
-            // Proposal 0176: fold in named-field metadata from earlier REPL
-            // lines' `data` declarations so a later line's `Point { x: .. }` /
-            // `{ ...p, .. }` / `p.x` desugars to its positional form. Empty
-            // outside the REPL.
-            if !self.repl_session_adt_data.is_empty() {
-                let (preloaded_field_names, preloaded_variants) =
-                    collect_named_field_metadata_in_statements(&self.repl_session_adt_data);
-                ctor_field_names.extend(preloaded_field_names);
-                adt_variants.extend(preloaded_variants);
+            // Records declared elsewhere: on an earlier REPL line (proposal
+            // 0176), or in an imported module. This program's own come first.
+            // @KI-189: without an imported type's variants, an update of it
+            // couldn't be resolved, and gave its base back unchanged.
+            let (declared_field_names, declared_variants) =
+                collect_named_field_metadata_in_statements(&self.preloaded_adt_data_statements());
+            for (ctor, fields) in declared_field_names {
+                ctor_field_names.entry(ctor).or_insert(fields);
+            }
+            for (adt, variants) in declared_variants {
+                adt_variants.entry(adt).or_insert(variants);
             }
             // fold in field order for constructors declared in
             // *imported* modules, which have no `data` statement in this
