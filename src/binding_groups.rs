@@ -31,6 +31,9 @@
 //! same `E1001 ... (got Uninit)` came back for a plainer program than the one
 //! the grouping had fixed.
 //!
+//! Type inference needs the same order: a function has to be inferred and
+//! generalized before a caller uses it, or the call fixes its type (KI-117).
+//!
 //! So the plan is ordered by a topological sort over its items, not by source
 //! position. It is not a free reordering: a `let` initializer *runs*, so
 //! statements that are not definitions keep their order relative to each other,
@@ -53,22 +56,9 @@ pub enum PlanItem<'a> {
     /// another, in source order, each with its index in the original slice.
     /// A group of one is an ordinary, possibly self-recursive, binding.
     ///
-    /// Indices are carried because the VM backend and inference both drive
-    /// their own statement loop by index and need to know which positions a
-    /// group covers, and which to skip.
-    Group {
-        /// The position an *index-driven* consumer emits the group at. Usually
-        /// its first member, but its last when the group reads a name bound in
-        /// between.
-        ///
-        /// This is not the same thing as the group's place in the plan. A
-        /// consumer that walks the plan in order (Core lowering) gets
-        /// dependency order and should ignore this; a consumer that walks the
-        /// statement slice by index (inference, the AST bytecode path) uses it
-        /// via [`group_index`].
-        anchor: usize,
-        members: Vec<(usize, &'a Statement)>,
-    },
+    /// Indices are carried because the VM backend keeps facts about a block's
+    /// statements by position.
+    Group { members: Vec<(usize, &'a Statement)> },
     /// Any other statement, with its index.
     Other(usize, &'a Statement),
 }
@@ -91,7 +81,7 @@ fn bound_names(stmt: &Statement) -> HashSet<Identifier> {
 
 /// A node of the ordering graph: either a binding group or a lone statement.
 enum Node {
-    Group { members: Vec<usize>, anchor: usize },
+    Group { members: Vec<usize> },
     Other(usize),
 }
 
@@ -101,7 +91,7 @@ impl Node {
     /// program keeps the order it was written in.
     fn key(&self) -> usize {
         match self {
-            Node::Group { members, .. } => members[0],
+            Node::Group { members } => members[0],
             Node::Other(index) => *index,
         }
     }
@@ -161,8 +151,7 @@ pub fn plan_block(stmts: &[Statement]) -> Vec<PlanItem<'_>> {
     for group in &groups {
         let mut members = group.clone();
         members.sort_unstable();
-        let anchor = group_anchor(stmts, &members, &references);
-        nodes.push(Node::Group { members, anchor });
+        nodes.push(Node::Group { members });
     }
     for (index, stmt) in stmts.iter().enumerate() {
         if !matches!(stmt, Statement::Function { .. }) {
@@ -176,34 +165,12 @@ pub fn plan_block(stmts: &[Statement]) -> Vec<PlanItem<'_>> {
     order
         .into_iter()
         .map(|node| match &nodes[node] {
-            Node::Group { members, anchor } => PlanItem::Group {
-                anchor: *anchor,
-                members: members.iter().map(|m| (*m, &stmts[*m])).collect(),
-            },
+            Node::Group { members } => {
+                PlanItem::Group { members: members.iter().map(|m| (*m, &stmts[*m])).collect() }
+            }
             Node::Other(index) => PlanItem::Other(*index, &stmts[*index]),
         })
         .collect()
-}
-
-/// Where an index-driven consumer emits a group.
-///
-/// Its first member, unless a statement in between binds a name a member reads
-/// — then its last, because the binding must exist before the closure that
-/// captures it is created.
-fn group_anchor(
-    stmts: &[Statement],
-    members: &[usize],
-    references: &HashMap<usize, HashSet<Identifier>>,
-) -> usize {
-    let first = members[0];
-    let last = members[members.len() - 1];
-    let reads_intervening_binding = (first + 1..last).any(|between| {
-        !matches!(stmts[between], Statement::Function { .. })
-            && bound_names(&stmts[between])
-                .iter()
-                .any(|name| members.iter().any(|m| references[m].contains(name)))
-    });
-    if reads_intervening_binding { last } else { first }
 }
 
 /// Order the nodes so that each comes after everything it depends on.
@@ -228,7 +195,7 @@ fn topological_order(
     let member_names: Vec<HashSet<Identifier>> = nodes
         .iter()
         .map(|node| match node {
-            Node::Group { members, .. } => members
+            Node::Group { members } => members
                 .iter()
                 .filter_map(|m| match &stmts[*m] {
                     Statement::Function { name, .. } => Some(*name),
@@ -265,7 +232,7 @@ fn topological_order(
                     }
                 }
             }
-            Node::Group { members, .. } => {
+            Node::Group { members } => {
                 let group_refs: HashSet<Identifier> =
                     members.iter().flat_map(|m| references[m].iter().copied()).collect();
 
@@ -315,34 +282,6 @@ fn topological_order(
     order
 }
 
-/// Index a plan for a caller that walks the statement slice by position.
-///
-/// Returns the members of each multi-member group keyed by the anchor index it
-/// is emitted at, and the set of positions whose group was emitted elsewhere
-/// and which the caller must therefore skip. A group of one is left out of
-/// both: it is emitted where it stands, so an index-driven loop needs to know
-/// nothing about it.
-///
-/// Note that this discards the plan's *order*. A caller that can honour
-/// dependency order — Core lowering — should walk the plan itself instead.
-pub fn group_index<'a>(
-    plan: &[PlanItem<'a>],
-) -> (HashMap<usize, Vec<&'a Statement>>, HashSet<usize>) {
-    let mut group_at: HashMap<usize, Vec<&'a Statement>> = HashMap::new();
-    let mut covered: HashSet<usize> = HashSet::new();
-    for item in plan {
-        let PlanItem::Group { anchor, members } = item else {
-            continue;
-        };
-        if members.len() < 2 {
-            continue;
-        }
-        group_at.insert(*anchor, members.iter().map(|(_, stmt)| *stmt).collect());
-        covered.extend(members.iter().map(|(index, _)| *index));
-    }
-    (group_at, covered)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{PlanItem, plan_block};
@@ -367,7 +306,7 @@ mod tests {
         plan_block(&program.statements)
             .iter()
             .map(|item| match item {
-                PlanItem::Group { members, .. } => members
+                PlanItem::Group { members } => members
                     .iter()
                     .map(|(_, stmt)| describe(stmt, &interner))
                     .collect::<Vec<_>>()
