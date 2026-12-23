@@ -1,5 +1,6 @@
 // parity: vm, vm_cached, llvm, llvm_cached, llvm_heap
 // expect: success
+// expect-leak: llvm_heap <= 8: KI-328 a Float passed to `+` through a dictionary
 // bug: KI-090. A constrained function takes its dictionaries as its first
 //      arguments. Passed as a value it was given none, so whatever called it
 //      passed too few arguments: E1000 on the VM and a crash natively.
@@ -24,6 +25,10 @@ fn nine_times<a: Num>(x: a) -> a { twice(triple, x) }
 
 fn pick() -> (Int) -> Int { triple }
 
+fn shout<a: Show>(x: a) -> Unit with Console { print("! " + show(x)) }
+
+fn each(x: Int, f: (Int) -> Unit with Console) -> Unit with Console { f(x) }
+
 fn main() with IO {
     print(twice(triple, 2))
     print(twice(triple, 1.5))
@@ -36,10 +41,8 @@ fn main() with IO {
     print(twice(Doubling.dbl, 2))
     print(twice(dbl, 0.5))
 
-    // A nested function, with a local it captures.
-    let extra = 100
-    fn shown<a: Show>(x: a) -> String { show(x) + "/" + show(extra) }
-    print(map([1, 2], shown))
+    // With an effect.
+    each(5, shout)
 
     // Returned, stored, and held by data.
     print(pick()(5))
