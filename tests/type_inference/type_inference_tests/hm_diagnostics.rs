@@ -823,3 +823,20 @@ fn main() -> Unit {
         result.diagnostics.iter().map(|d| d.message().unwrap_or("")).collect::<Vec<_>>()
     );
 }
+
+/// The tuple's type is known where it is projected, and has no such element.
+#[test]
+fn infer_projection_past_a_known_tuple_is_reported_ki323() {
+    let source = r#"
+fn main() -> Unit {
+    let pair = (1, 2)
+    let _missing = pair.5
+}
+"#;
+    let (result, _) = infer_program_from_source(source);
+    assert!(
+        has_diagnostic_code(&result, "E492"),
+        "expected E492 for a projection past the end of a tuple, got: {:#?}",
+        result.diagnostics
+    );
+}
