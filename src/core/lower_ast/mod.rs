@@ -828,11 +828,6 @@ impl<'a> AstLowerer<'a> {
         self.hm_expr_types.get(&id)
     }
 
-    /// Convert an HM-inferred expression type to a `CoreType`, if available.
-    fn infer_core_type(&self, id: ExprId) -> Option<super::CoreType> {
-        self.hm_expr_types.get(&id).map(super::CoreType::from_infer)
-    }
-
     fn lambda_signature_from_infer_type(
         &self,
         ty: Option<&InferType>,
@@ -905,7 +900,7 @@ impl<'a> AstLowerer<'a> {
     fn let_core_type(&self, value: ExprId) -> Option<super::CoreType> {
         match self.records.and_then(|records| records.binding_schemes.get(&value)) {
             Some(scheme) => Some(self.scheme_core_type(scheme)),
-            None => self.infer_core_type(value),
+            None => self.expr_core_type(value),
         }
     }
 
@@ -1089,7 +1084,7 @@ impl<'a> AstLowerer<'a> {
 
             // Assignment (mutable rebind) → treat as a new CoreDef.
             Statement::Assign { name, value, span } => {
-                let result_ty = self.infer_core_type(value.expr_id());
+                let result_ty = self.expr_core_type(value.expr_id());
                 let binder = self.bind_name_with_expr_type(*name, value.expr_id());
                 let mut def = CoreDef::new(binder, self.lower_expr(value), false, *span);
                 def.result_ty = result_ty;
@@ -1098,7 +1093,7 @@ impl<'a> AstLowerer<'a> {
 
             // Expression statement → anonymous CoreDef (evaluated for effects).
             Statement::Expression { expression, span, .. } => {
-                let result_ty = self.infer_core_type(expression.expr_id());
+                let result_ty = self.expr_core_type(expression.expr_id());
                 let mut def = CoreDef::new_anonymous(
                     self.bind_name_with_expr_type(
                         crate::syntax::symbol::Symbol::new(0),
