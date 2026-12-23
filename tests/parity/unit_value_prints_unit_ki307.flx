@@ -1,0 +1,45 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-307: a unit value that isn't written `()` is Option's `None` word at run time, so it prints `None` and a map holding it reads back as absent natively
+// parity-expected-stdout-begin
+// "x"
+// ()
+// ()
+// "y"
+// [(), ()]
+// ((), 1)
+// Some(())
+// "()"
+// "unit: ()"
+// "found"
+// Some(())
+// None
+// parity-expected-stdout-end
+
+import Flow.Map as Map
+
+fn nothing() {
+    let x = 1;
+}
+
+fn found(m: Map<Int, Unit>) -> String {
+    match Map.get(m, 1) {
+        Some(_) -> "found",
+        None -> "absent"
+    }
+}
+
+fn main() with IO {
+    let printed = print("x")
+    print(printed)
+    print(nothing())
+    print([nothing(), print("y")])
+    print((nothing(), 1))
+    print(Some(nothing()))
+    print(to_string(nothing()))
+    print("unit: #{nothing()}")
+    let m = Map.set({}, 1, nothing())
+    print(found(m))
+    print(Map.get(m, 1))
+    print(None)
+}

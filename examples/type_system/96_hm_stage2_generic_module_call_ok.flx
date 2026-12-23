@@ -25,5 +25,5 @@ fn test_prepend_string_array() -> Array<String> {
 }
 
 fn main() -> Unit {
-    None
+    ()
 }

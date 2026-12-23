@@ -3,7 +3,7 @@
 // "no"
 // "positive"
 // "equal"
-// None
+// ()
 // parity-expected-stdout-end
 
 fn main() with IO {

@@ -1,6 +1,6 @@
 // parity-expected-stdout-begin
 // 2
-// None
+// ()
 // 4
 // 3
 // Some(1)

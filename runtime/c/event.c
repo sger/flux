@@ -182,7 +182,7 @@ void flux_event_complete_wait(uint64_t request_id) {
             active_waits[i] = active_waits[active_wait_len - 1];
             active_wait_len--;
             FLUX_EVENT_MUTEX_UNLOCK(&wait_mutex);
-            flux_async_task_complete(request_id, FLUX_NONE);
+            flux_async_task_complete(request_id, FLUX_UNIT);
             return;
         }
     }
@@ -271,7 +271,7 @@ static int poll_event(int64_t id, int64_t *out) {
     case EV_SEND:
         if (flux_chan_try_send(flux_tag_int(ev->a), ev->b) == FLUX_TRUE ||
             flux_chan_is_closed(flux_tag_int(ev->a)) == FLUX_TRUE) {
-            *out = FLUX_NONE;
+            *out = FLUX_UNIT;
             return 1;
         }
         return 0;
@@ -279,7 +279,7 @@ static int poll_event(int64_t id, int64_t *out) {
         if (flux_chan_is_closed(flux_tag_int(ev->a)) == FLUX_TRUE) {
             flux_drop(ev->b);
             ev->b = FLUX_NONE;
-            *out = FLUX_NONE;
+            *out = FLUX_UNIT;
             return 1;
         }
         /* The send takes the reference it is given and releases it if it
@@ -290,14 +290,14 @@ static int poll_event(int64_t id, int64_t *out) {
             if (flux_chan_try_send_move(flux_tag_int(ev->a), ev->b) == FLUX_TRUE) {
                 flux_drop(ev->b);
                 ev->b = FLUX_NONE;
-                *out = FLUX_NONE;
+                *out = FLUX_UNIT;
                 return 1;
             }
         }
         return 0;
     case EV_AFTER:
         if (event_now_ms() >= (uint64_t)ev->a) {
-            *out = FLUX_NONE;
+            *out = FLUX_UNIT;
             return 1;
         }
         return 0;

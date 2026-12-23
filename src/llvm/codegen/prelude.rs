@@ -7,8 +7,8 @@ use crate::llvm::{
 /// Pointer-tag layout constants for the LLVM codegen layer.
 /// Encoding:
 ///   Integer: `(raw << 1) | 1`  (LSB=1, 63-bit signed)
-///   Pointer: raw heap address   (LSB=0, even, >= 12)
-///   Sentinels: None=0, false=2, true=4, EmptyList=6, Uninit=8, Yield=10
+///   Pointer: raw heap address   (LSB=0, even, >= 16)
+///   Sentinels: None=0, false=2, true=4, EmptyList=6, Uninit=8, Yield=10, Unit=12
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluxPtrTagLayout;
 
@@ -19,7 +19,9 @@ impl FluxPtrTagLayout {
     pub const FLUX_EMPTY_LIST: i64 = 6;
     pub const FLUX_UNINIT: i64 = 8;
     pub const FLUX_YIELD_SENTINEL: i64 = 10;
-    pub const FLUX_MIN_PTR: u64 = 12;
+    /// @KI-307: unit's own word, so it isn't Option's `None`.
+    pub const FLUX_UNIT: i64 = 12;
+    pub const FLUX_MIN_PTR: u64 = 16;
     pub const FLUX_OBJ_FLOAT: u8 = 0xF8;
     pub const FLUX_OBJ_THUNK: u8 = 0xF9;
 }
@@ -176,7 +178,7 @@ pub(super) fn emit_is_ptr(module: &mut LlvmModule) {
                     lhs: local("bit0"),
                     rhs: const_i64_operand(0),
                 },
-                // %above_sentinel = icmp sge i64 %val, 12
+                // %above_sentinel = icmp sge i64 %val, 16
                 // (signed comparison is fine — heap addresses are always positive)
                 LlvmInstr::Icmp {
                     dst: LlvmLocal("above_sentinel".into()),
@@ -1600,7 +1602,8 @@ mod tests {
         assert_eq!(FluxPtrTagLayout::FLUX_EMPTY_LIST, 6);
         assert_eq!(FluxPtrTagLayout::FLUX_UNINIT, 8);
         assert_eq!(FluxPtrTagLayout::FLUX_YIELD_SENTINEL, 10);
-        assert_eq!(FluxPtrTagLayout::FLUX_MIN_PTR, 12);
+        assert_eq!(FluxPtrTagLayout::FLUX_UNIT, 12);
+        assert_eq!(FluxPtrTagLayout::FLUX_MIN_PTR, 16);
     }
 
     #[test]
@@ -1625,10 +1628,10 @@ mod tests {
         emit_prelude(&mut module);
         let rendered = render_module(&module);
         assert!(rendered.contains("define internal fastcc i1 @flux_is_ptr(i64 %val) alwaysinline"));
-        // Pointer-tag is_ptr: bit0 == 0 && val >= 12
+        // Pointer-tag is_ptr: bit0 == 0 && val >= 16
         assert!(rendered.contains("%bit0 = and i64 %val, 1"));
         assert!(rendered.contains("%not_int = icmp eq i64 %bit0, 0"));
-        assert!(rendered.contains("%above_sentinel = icmp sge i64 %val, 12"));
+        assert!(rendered.contains("%above_sentinel = icmp sge i64 %val, 16"));
         // flux_dup: external C declaration (Aether RC in rc.c)
         assert!(rendered.contains("declare ccc void @flux_dup(i64) nounwind"));
         // flux_drop: external C declaration (Aether RC in rc.c)

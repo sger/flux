@@ -181,6 +181,24 @@ fn half<a: Num>(x: a, y: a) -> a {
     );
 }
 
+/// The value `()` has the one unit type, the type a block with no value
+/// has, so a function whose body is `()` and one whose body ends with `;`
+/// get the same scheme (KI-229).
+#[test]
+fn the_value_unit_has_the_type_unit_ki229() {
+    let source = r#"
+fn literal() { () }
+
+fn nothing() {
+    let x = 1;
+}
+"#;
+    let (literal, diags) = infer_scheme(source, "literal");
+    assert!(diags.is_empty(), "unexpected diagnostics:\n{diags}");
+    let (nothing, _) = infer_scheme(source, "nothing");
+    assert_eq!(literal, nothing);
+}
+
 // ─── Guarantee 4 — deterministic scheme rendering ───────────────────────────
 
 #[test]

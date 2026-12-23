@@ -788,7 +788,7 @@ impl Compiler {
                     compiler.compile_block_with_tail_mode(block, in_tail, !in_tail)
                 })?;
                 if !self.block_has_value_tail(block) {
-                    self.emit(OpCode::OpNone, &[]);
+                    self.emit(OpCode::OpUnit, &[]);
                 }
             }
             Expression::Function {
@@ -825,6 +825,10 @@ impl Compiler {
                     self.compile_non_tail_expression(element)?;
                 }
                 self.emit_array_count(elements.len());
+            }
+            // @KI-229: `()` is the unit value.
+            Expression::TupleLiteral { elements, .. } if elements.is_empty() => {
+                self.emit(OpCode::OpUnit, &[]);
             }
             Expression::TupleLiteral { elements, .. } => {
                 for element in elements {
@@ -2820,7 +2824,7 @@ impl Compiler {
                 self.remove_last_pop();
             }
         } else {
-            self.emit(OpCode::OpNone, &[]);
+            self.emit(OpCode::OpUnit, &[]);
         }
 
         let jump_pos = self.emit(OpCode::OpJump, &[9999]);
@@ -2842,10 +2846,10 @@ impl Compiler {
                     self.remove_last_pop();
                 }
             } else {
-                self.emit(OpCode::OpNone, &[]);
+                self.emit(OpCode::OpUnit, &[]);
             }
         } else {
-            self.emit(OpCode::OpNone, &[]);
+            self.emit(OpCode::OpUnit, &[]);
         }
 
         self.change_operand(jump_pos, self.current_instructions().len());
@@ -3284,6 +3288,8 @@ impl Compiler {
 
                 Ok(jumps)
             }
+            // @KI-229: `()` is the unit pattern, which unit always matches.
+            Pattern::Tuple { elements, .. } if elements.is_empty() => Ok(Vec::new()),
             Pattern::Tuple { elements, .. } => {
                 self.load_symbol(scrutinee);
                 self.emit(OpCode::OpIsTuple, &[]);

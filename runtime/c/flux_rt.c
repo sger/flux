@@ -286,6 +286,10 @@ static void flux_print_value(int64_t val) {
         flux_out_printf("None");
         return;
     }
+    if (val == FLUX_UNIT) {
+        flux_out_printf("()");
+        return;
+    }
     if (val == FLUX_FALSE) {
         flux_out_printf("false");
         return;
@@ -449,11 +453,11 @@ int64_t flux_print(int64_t val) {
         }
         flux_tape_console_done();
         flux_out_len = 0;
-        return FLUX_NONE;
+        return FLUX_UNIT;
     }
     putchar('\n');
     fflush(stdout);
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_println(int64_t val) {
@@ -480,7 +484,7 @@ int64_t flux_debug_trace(int64_t val) {
             }
             flux_tape_console_done();
             free(line);
-            return FLUX_NONE;
+            return FLUX_UNIT;
         }
     }
     if (flux_is_ptr(val) && flux_obj_tag(flux_untag_ptr(val)) == FLUX_OBJ_STRING) {
@@ -494,7 +498,7 @@ int64_t flux_debug_trace(int64_t val) {
         fprintf(stderr, "<debug non-string value=%lld>\n", (long long)val);
     }
     fflush(stderr);
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 /* Print value without newline, followed by a space — used for multi-arg print. */
 void flux_print_space(int64_t val) {
@@ -852,9 +856,9 @@ int64_t flux_io_fail(FluxIoTags tags, int errnum, int64_t path) {
     return flux_io_make_adt(tags.err_tag, &io_err, 1);
 }
 
-/* Ok(()) — unit is FLUX_NONE, matching the VM. */
+/* Ok(()). */
 static int64_t flux_io_unit_ok(FluxIoTags tags) {
-    int64_t unit = FLUX_NONE;
+    int64_t unit = FLUX_UNIT;
     return flux_io_make_adt(tags.ok_tag, &unit, 1);
 }
 
@@ -1874,7 +1878,9 @@ static int64_t flux_write_file_untaped(int64_t path, int64_t content) {
     size_t written = fwrite(content_str, 1, content_len, f);
     fclose(f);
 
-    return flux_make_bool(written == content_len);
+    /* @KI-307: success is unit, as the primop's type says; failure stays
+     * `false`, which the tape records as a failed write. */
+    return written == content_len ? FLUX_UNIT : flux_make_bool(0);
 }
 
 /* Recorded or replayed while an effect tape is active (proposal 0188 S1). */
@@ -2484,6 +2490,7 @@ int64_t flux_rt_index(int64_t collection, int64_t key) {
 int64_t flux_type_of(int64_t val) {
     if (flux_is_int(val))          return flux_string_new("Int", 3);
     if (val == FLUX_NONE)          return flux_string_new("None", 4);
+    if (val == FLUX_UNIT)          return flux_string_new("Unit", 4);
     if (val == FLUX_FALSE || val == FLUX_TRUE) return flux_string_new("Bool", 4);
     if (val == FLUX_EMPTY_LIST)    return flux_string_new("List", 4);
 
@@ -2583,6 +2590,7 @@ const char *flux_value_kind_name(int64_t val) {
     if (flux_is_int(val)) return "Int";
     if (val == FLUX_TRUE || val == FLUX_FALSE) return "Bool";
     if (val == FLUX_NONE) return "None";
+    if (val == FLUX_UNIT) return "Unit";
     if (val == FLUX_EMPTY_LIST) return "List";
     if (!flux_is_ptr(val)) return "Uninit";
     void *ptr = flux_untag_ptr(val);
@@ -3004,7 +3012,7 @@ int64_t flux_assert_throws(int64_t thunk, int64_t expected_msg) {
         }
     }
     flux_try_error_msg = saved_msg;
-    return 0; /* FLUX_NONE */
+    return FLUX_UNIT;
 }
 #else
 int64_t flux_assert_throws(int64_t thunk, int64_t expected_msg) {
@@ -3046,7 +3054,7 @@ int64_t flux_assert_throws(int64_t thunk, int64_t expected_msg) {
                 }
             }
         }
-        return 0; /* FLUX_NONE */
+        return FLUX_UNIT;
     }
 }
 #endif
@@ -3217,6 +3225,7 @@ int64_t flux_to_string(int64_t val) {
 
     /* Sentinel values */
     if (val == FLUX_NONE)       return flux_string_new("None", 4);
+    if (val == FLUX_UNIT)       return flux_string_new("()", 2);
     if (val == FLUX_TRUE)       return flux_string_new("true", 4);
     if (val == FLUX_FALSE)      return flux_string_new("false", 5);
     if (val == FLUX_EMPTY_LIST) return flux_string_new("[]", 2);
@@ -3391,6 +3400,7 @@ int64_t flux_to_string_value(int64_t val) {
 
     /* Sentinel values */
     if (val == FLUX_NONE)       return flux_string_new("None", 4);
+    if (val == FLUX_UNIT)       return flux_string_new("()", 2);
     if (val == FLUX_TRUE)       return flux_string_new("true", 4);
     if (val == FLUX_FALSE)      return flux_string_new("false", 5);
     if (val == FLUX_EMPTY_LIST) return flux_string_new("[]", 2);

@@ -123,8 +123,7 @@ pub(super) fn outcome(op: CorePrimOp, result: Result<Value, String>) -> Outcome 
 
 fn value_outcome(op: CorePrimOp, value: &Value) -> Outcome {
     match value {
-        // Unit and `None` are the same VM value; the operation says which.
-        Value::None if is_unit_result(op) => Outcome::Unit,
+        Value::Unit => Outcome::Unit,
         Value::None => Outcome::None,
         Value::Boolean(b) => Outcome::Bool(*b),
         Value::Integer(i) => Outcome::Int(*i),
@@ -183,14 +182,6 @@ fn adt_outcome(op: CorePrimOp, adt: &AdtValue) -> Outcome {
     }
 }
 
-fn is_unit_result(op: CorePrimOp) -> bool {
-    use CorePrimOp::*;
-    matches!(
-        op,
-        WriteFile | FsWriteFile | FsCreateDirAll | FsRemoveFile | FsRemoveDirAll | FsRename
-    )
-}
-
 fn text_field(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.to_string(),
@@ -227,7 +218,8 @@ pub(super) fn to_value(outcome: Outcome) -> Result<Value, String> {
         outcome @ (Outcome::Bytes(_) | Outcome::Addrs(_)) => {
             return Err(format!("the tape has {outcome} where a synchronous effect returns"));
         }
-        Outcome::Unit | Outcome::None => Value::None,
+        Outcome::Unit => Value::Unit,
+        Outcome::None => Value::None,
         Outcome::Bool(b) => Value::Boolean(b),
         Outcome::Int(i) => Value::Integer(i),
         Outcome::Text(text) => string(text),
@@ -304,7 +296,7 @@ mod tests {
         round_trip(EnvVar, Value::None);
         round_trip(EnvArgs, Value::Array(vec![Value::String("app.flx".to_string().into())].into()));
         round_trip(TryReadFile, vm_io_ok(Value::String("contents".to_string().into())));
-        round_trip(FsWriteFile, vm_io_ok(Value::None));
+        round_trip(FsWriteFile, vm_io_ok(Value::Unit));
         round_trip(
             FsMetadata,
             vm_io_ok(adt(
@@ -348,7 +340,7 @@ mod tests {
 
     #[test]
     fn write_results_are_unit_and_absent_values_are_none() {
-        assert_eq!(outcome(WriteFile, Ok(Value::None)), Outcome::Unit);
+        assert_eq!(outcome(WriteFile, Ok(Value::Unit)), Outcome::Unit);
         assert_eq!(outcome(EnvHomeDir, Ok(Value::None)), Outcome::None);
     }
 }

@@ -3292,7 +3292,7 @@ impl<'a> FnLower<'a> {
                 self.program.intern_string(s.clone());
                 LirConst::String(s.clone())
             }
-            CoreLit::Unit => LirConst::None,
+            CoreLit::Unit => LirConst::Unit,
         };
         self.emit(LirInstr::Const { dst, value });
         dst

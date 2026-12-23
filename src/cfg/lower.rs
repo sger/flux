@@ -477,6 +477,17 @@ impl<'a> FunctionLoweringContext<'a> {
                 });
                 Ok(dest)
             }
+            // @KI-229: `()` is the unit value.
+            Expression::TupleLiteral { elements, .. } if elements.is_empty() => {
+                let dest = self.next_var();
+                let metadata = metadata_for(expr, &self.lowerer.hm_expr_types);
+                self.current_block_mut().instrs.push(IrInstr::Assign {
+                    dest,
+                    expr: IrExpr::Const(IrConst::Unit),
+                    metadata,
+                });
+                Ok(dest)
+            }
             Expression::TupleLiteral { elements, .. } => {
                 let vars = self.lower_expr_list(elements)?;
                 let dest = self.next_var();
@@ -1709,6 +1720,8 @@ impl<'a> FunctionLoweringContext<'a> {
                 self.emit_pattern_test(head_var, head, fail_block, span)?;
                 self.emit_pattern_test(tail_var, tail, fail_block, span)?;
             }
+            // @KI-229: `()` is the unit pattern, which unit always matches.
+            Pattern::Tuple { elements, .. } if elements.is_empty() => {}
             Pattern::Tuple { elements, span: tuple_span } => {
                 let pass_block = self.lowerer.next_block();
                 let cond = self.next_var();

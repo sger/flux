@@ -307,7 +307,6 @@ impl Compiler {
                 Box::new(self.core_type_to_runtime_type(key, bindings)?),
                 Box::new(self.core_type_to_runtime_type(value, bindings)?),
             )),
-            CoreType::Tuple(elements) if elements.is_empty() => Some(RuntimeType::Unit),
             CoreType::Tuple(elements) => Some(RuntimeType::Tuple(
                 elements
                     .iter()
@@ -1034,7 +1033,7 @@ impl Compiler {
 
     fn destructure_pattern_expected_type(&mut self, pattern: &Pattern) -> Option<InferType> {
         match pattern {
-            Pattern::Tuple { elements, .. } => Some(InferType::Tuple(
+            Pattern::Tuple { elements, .. } => Some(InferType::tuple(
                 elements
                     .iter()
                     .map(|elem| {

@@ -223,16 +223,17 @@ impl VM {
                 if self.profiling {
                     self.exit_cost_centre();
                 }
+                // @KI-307: a function that ends with no value gives unit.
                 if let Some(contract) = self.current_frame().closure.function.contract.as_ref()
                     && let Some(expected) = contract.ret.as_ref()
-                    && !expected.matches_value(&Value::None, self)
+                    && !expected.matches_value(&Value::Unit, self)
                 {
                     let expected_name = expected.type_name();
-                    let value_preview = format_value(&Value::None);
+                    let value_preview = format_value(&Value::Unit);
                     if let Some((file, span)) = self.function_boundary_location() {
                         return Err(self.runtime_type_error_at_location(
                             &expected_name,
-                            Value::None.type_name(),
+                            Value::Unit.type_name(),
                             Some(&value_preview),
                             file,
                             span,
@@ -240,14 +241,14 @@ impl VM {
                     }
                     return Err(self.runtime_type_error_enhanced(
                         &expected_name,
-                        Value::None.type_name(),
+                        Value::Unit.type_name(),
                         Some(&value_preview),
                     ));
                 }
                 let return_slot = self.pop_frame_return_slot();
                 self.leave_resume_boundaries();
                 self.reset_sp(return_slot)?;
-                self.push(Value::None)?;
+                self.push(Value::Unit)?;
                 Ok(0)
             }
             OpCode::OpGetLocal => {
@@ -820,6 +821,10 @@ impl VM {
             }
             OpCode::OpNone => {
                 self.push(Value::None)?;
+                Ok(1)
+            }
+            OpCode::OpUnit => {
+                self.push(Value::Unit)?;
                 Ok(1)
             }
             OpCode::OpSome => {

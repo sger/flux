@@ -18,6 +18,7 @@
  *   6  = EmptyList
  *   8  = Uninit
  *   10 = YieldSentinel
+ *   12 = Unit
  *
  * Floats are heap-boxed: pointer to { FluxHeader, double }. An Int outside
  * 63 bits will be one too, { FluxHeader, int64_t } (see flux_make_int).
@@ -42,12 +43,15 @@ extern "C" {
 #define FLUX_EMPTY_LIST        ((int64_t)6)
 #define FLUX_UNINIT            ((int64_t)8)
 #define FLUX_YIELD_SENTINEL    ((int64_t)10)
+/* @KI-307: unit's own value, so it isn't Option's `None`. FLUX_MIN_PTR moved
+ * from 12 to 16 to make room; a heap pointer is far above either. */
+#define FLUX_UNIT              ((int64_t)12)
 /* @KI-258: what a final yield unwinds with in place of the sentinel, so a
  * frame tells it apart from the value it compares with no call: no value is
  * 26, as none is 10 (an odd tagged Int, a constant below, or an 8-byte
  * aligned pointer of FLUX_MIN_PTR or more). */
 #define FLUX_YIELD_FINAL       ((int64_t)26)
-#define FLUX_MIN_PTR           ((uint64_t)12)
+#define FLUX_MIN_PTR           ((uint64_t)16)
 
 /* ── Inline pointer-tag helpers ────────────────────────────────────── */
 
@@ -594,7 +598,7 @@ int64_t flux_json_stringify(
 
 /* ── I/O ────────────────────────────────────────────────────────────── */
 
-/* They return Unit (FLUX_NONE): compiled code drops a primop's result. */
+/* They return Unit (FLUX_UNIT): compiled code drops a primop's result. */
 int64_t flux_print(int64_t value);
 int64_t flux_println(int64_t value);
 int64_t flux_debug_trace(int64_t value);

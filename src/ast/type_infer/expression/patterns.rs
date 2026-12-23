@@ -180,8 +180,13 @@ impl<'a> InferCtx<'a> {
         span: Span,
     ) {
         let tuple_shape =
-            InferType::Tuple(elements.iter().map(|_| self.env.alloc_infer_type_var()).collect());
+            InferType::tuple(elements.iter().map(|_| self.env.alloc_infer_type_var()).collect());
         let unified = self.unify_reporting(resolved_scrutinee, &tuple_shape, span);
+        // `()` is the unit pattern: it binds nothing, and the unification
+        // above reported a scrutinee that isn't unit.
+        if elements.is_empty() {
+            return;
+        }
         if let InferType::Tuple(component_types) = unified.apply_type_subst(&self.subst) {
             for (elem, elem_ty) in elements.iter().zip(component_types.iter()) {
                 self.bind_pattern_variables(elem, elem_ty, span);
@@ -412,7 +417,7 @@ impl<'a> InferCtx<'a> {
             PatternFamily::List => {
                 Some(InferType::App(TypeConstructor::List, vec![self.env.alloc_infer_type_var()]))
             }
-            PatternFamily::Tuple(arity) => Some(InferType::Tuple(
+            PatternFamily::Tuple(arity) => Some(InferType::tuple(
                 (0..*arity).map(|_| self.env.alloc_infer_type_var()).collect(),
             )),
             PatternFamily::Adt(adt_name) => {

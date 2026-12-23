@@ -368,7 +368,7 @@ int64_t flux_task_cancel(int64_t task) {
         if (flux_tape_mode) flux_tape_ordered_end(FLUX_TAPE_NONE, 0);
     }
     /* Slot not found → already joined; cancel is a no-op. */
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_task_await(int64_t task) {
@@ -769,7 +769,7 @@ int64_t flux_task_cancel(int64_t task) {
         LeaveCriticalSection(&e->mutex);
         if (flux_tape_mode) flux_tape_ordered_end(FLUX_TAPE_NONE, 0);
     }
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_task_await(int64_t task) {
@@ -853,13 +853,13 @@ static void flux_fiber_unimplemented(const char *which) {
 int64_t flux_fiber_suspend(int64_t setup_closure) {
     (void)setup_closure;
     flux_fiber_unimplemented("flux_fiber_suspend");
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_fiber_fork(int64_t body_closure) {
     (void)body_closure;
     flux_fiber_unimplemented("flux_fiber_fork");
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_fiber_get_context(void) {
@@ -950,7 +950,7 @@ int64_t flux_fiber_yield_now(void) {
      * flux_async_yield_request returns 0 and this is a no-op. */
     uint64_t request_id = flux_async_yield_request();
     if (request_id == 0) {
-        return FLUX_NONE;
+        return FLUX_UNIT;
     }
     return flux_async_suspend_request(request_id);
 }
@@ -1163,7 +1163,7 @@ int64_t flux_fiber_fork_scoped(int64_t s, int64_t f) {
         fprintf(stderr, "flux_fiber_fork_scoped: async scheduler is not active\n");
         abort();
     }
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 int64_t flux_fiber_cancel_scope(int64_t s) {
@@ -1174,7 +1174,7 @@ int64_t flux_fiber_cancel_scope(int64_t s) {
         fprintf(stderr, "flux_fiber_cancel_scope: async scheduler is not active\n");
         abort();
     }
-    return FLUX_NONE;
+    return FLUX_UNIT;
 }
 
 /* Phase 2 slice 2-iv: poll the current fiber's scope cancel flag. */

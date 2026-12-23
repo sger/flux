@@ -87,7 +87,7 @@ define internal fastcc i1 @flux_is_ptr(i64 %val) alwaysinline uwtable {
 entry:
   %bit0 = and i64 %val, 1
   %not_int = icmp eq i64 %bit0, 0
-  %above_sentinel = icmp sge i64 %val, 12
+  %above_sentinel = icmp sge i64 %val, 16
   %result = and i1 %not_int, %above_sentinel
   ret i1 %result
 }
@@ -754,7 +754,7 @@ match.boxed.1:
   %match.isadt.9 = icmp eq i8 %match.ot.8, 242
   br i1 %match.isadt.9, label %match.adt.3, label %bb4
 match.ptrguard.10:
-  %match.ptrck.11 = icmp ule i64 12, %v0
+  %match.ptrck.11 = icmp ule i64 16, %v0
   br i1 %match.ptrck.11, label %match.boxed.1, label %bb4
 bb1:
   %v1 = phi i64 [ %v4, %bb2 ], [ %v10, %bb5 ]
@@ -843,7 +843,7 @@ bb4:
   %v21 = load i64, ptr %t28, align 8
   br label %bb9
 bb5:
-  %match.ptrck.39 = icmp ule i64 12, %v10
+  %match.ptrck.39 = icmp ule i64 16, %v10
   br i1 %match.ptrck.39, label %match.boxed.30, label %bb4
 match.extract.6.31:
   %ext.ptr.6 = inttoptr i64 %v10 to ptr
@@ -880,7 +880,7 @@ bb7:
 bb8:
   unreachable
 bb9:
-  %match.ptrck.55 = icmp ule i64 12, %v21
+  %match.ptrck.55 = icmp ule i64 16, %v21
   br i1 %match.ptrck.55, label %match.boxed.47, label %bb8
 match.adt.48:
   %match.adtptr.49 = inttoptr i64 %v21 to ptr

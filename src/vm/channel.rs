@@ -66,9 +66,7 @@ fn publish(request_id: u64, result: ChannelResult) {
 }
 
 fn unit() -> VmSendValue {
-    // The VM accepts Value::None as Unit; existing Unit-returning async
-    // primops (sleep, cancel, TCP write) resume with the same value.
-    VmSendValue::None
+    VmSendValue::Unit
 }
 
 fn some(value: VmSendValue) -> VmSendValue {
@@ -456,7 +454,7 @@ mod tests {
 
         let (req, sent) = try_recv_completion().expect("sender wake completion");
         assert_eq!(req, 42);
-        assert_eq!(sent.expect("sender completion value"), Value::None);
+        assert_eq!(sent.expect("sender completion value"), Value::Unit);
 
         let second = recv(id).expect("recv value from parked sender");
         assert_eq!(second, Value::Some(std::rc::Rc::new(Value::Integer(4))));

@@ -1,0 +1,57 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-229: the value `()` and the type `Unit` (also written `()`) were two types that don't unify, so a function annotated `-> ()` was refused even when its body is `()`
+// parity-expected-stdout-begin
+// ()
+// ()
+// ()
+// "ran"
+// true
+// true
+// true
+// "unit pattern"
+// [(), ()]
+// Wrap(())
+// Some(())
+// parity-expected-stdout-end
+
+data Wrap { Wrap(()) }
+
+fn literal() -> () { () }
+
+fn named() -> Unit { () }
+
+fn nothing() {
+    let x = 1;
+}
+
+fn run_if(c: Bool, f) {
+    if c { f() }
+}
+
+fn ran() -> () with IO {
+    print("ran");
+    ()
+}
+
+fn describe(u: Unit) -> String {
+    match u {
+        () -> "unit pattern"
+    }
+}
+
+fn main() with IO {
+    let u: Unit = ()
+    print(u)
+    print(literal())
+    print(named())
+    run_if(true, \() -> ())
+    run_if(true, ran)
+    print(literal() == ())
+    print(() == ())
+    print(nothing() == literal())
+    print(describe(nothing()))
+    print([(), nothing()])
+    print(Wrap(()))
+    print(Some(()))
+}

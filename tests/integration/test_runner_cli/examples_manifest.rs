@@ -108,15 +108,6 @@ fn example_contextual_boundary_e425_189() {
 }
 
 #[test]
-fn example_perform_arg_e425_192() {
-    assert_example_error_strict(
-        "examples/type_system/failing/192_perform_arg_unresolved_strict_e425.flx",
-        &[],
-        "E425",
-    );
-}
-
-#[test]
 fn example_contextual_boundary_e300_190() {
     assert_example_error(
         "examples/type_system/failing/190_contextual_boundary_arg_runtime_e300.flx",

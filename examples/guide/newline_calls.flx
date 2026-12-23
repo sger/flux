@@ -49,7 +49,7 @@
 // 42
 // Some(20)
 // (5, 5)
-// None
+// ()
 // parity-expected-stdout-end
 
 effect A { a : (Int) -> Int }
