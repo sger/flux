@@ -1,0 +1,32 @@
+// parity: vm, vm_cached, llvm, llvm_cached
+// expect: success
+// bug: KI-324. Native code infers a program again, and that inference left
+//      aliases as they were written. `Op` was then a type of its own and
+//      `with IO` an effect of its own, so a constrained function passed where
+//      one was declared was never given its type, nor its dictionary.
+// parity-expected-stdout-begin
+// 10
+// "io 6"
+// "loud 7"
+// parity-expected-stdout-end
+
+alias Op = (Int) -> Int
+alias Loud = <Console | FileSystem>
+
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn shout<a: Show>(x: a) -> Unit with IO { print("io " + show(x)) }
+
+fn murmur<a: Show>(x: a) -> Unit with Loud { print("loud " + show(x)) }
+
+fn run(x: Int, f: Op) -> Int { f(x) }
+
+fn each(x: Int, f: (Int) -> Unit with IO) -> Unit with IO { f(x) }
+
+fn each_loud(x: Int, f: (Int) -> Unit with Loud) -> Unit with Loud { f(x) }
+
+fn main() with IO {
+    print(run(5, dbl))
+    each(6, shout)
+    each_loud(7, murmur)
+}

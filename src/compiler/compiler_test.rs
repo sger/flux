@@ -1,4 +1,5 @@
 use crate::{
+    ast::type_infer::display_infer_type,
     bytecode::op_code::{OpCode, disassemble},
     compiler::Compiler,
     diagnostics::render_diagnostics,
@@ -378,6 +379,40 @@ fn infer_expr_types_for_program_stores_owned_program_after_0165_preparation() {
         matches!(prepared.effective_program, std::borrow::Cow::Owned(_)),
         "expected owned final AST after 0165 preparation"
     );
+}
+
+/// Native code infers a program again on its own. Its types must be the ones
+/// the first inference gave, with aliases replaced by what they stand for.
+#[test]
+fn infer_expr_types_for_program_expands_aliases_ki324() {
+    let (program, interner) = parse_program(
+        r#"
+alias Op = (Float) -> Float
+alias Loud = <Console | Clock>
+
+fn run(x: Float, f: Op) -> Float { f(x) }
+
+fn each(x: Int, f: (Int) -> Unit with Loud) -> Unit with Loud { f(x) }
+"#,
+    );
+    let mut compiler = Compiler::new_with_interner("<test>", interner);
+
+    let types: Vec<String> = compiler
+        .infer_expr_types_for_program(&program)
+        .values()
+        .map(|ty| display_infer_type(ty, &compiler.interner))
+        .collect();
+
+    assert!(
+        types.iter().any(|ty| ty == "(Float) -> Float"),
+        "`f` in `run` is a function: {types:?}"
+    );
+    for alias in ["Op", "Loud"] {
+        assert!(
+            !types.iter().any(|ty| ty.contains(alias)),
+            "`{alias}` is still in a type: {types:?}"
+        );
+    }
 }
 
 #[test]
