@@ -1425,6 +1425,23 @@ mod compiler_test;
 #[cfg(test)]
 mod spec_copies_tests;
 
+/// The instruction that makes a closure of the function in constant `idx`,
+/// with `num_free` captures: the shortest whose operands hold both.
+fn closure_op(idx: usize, num_free: usize) -> OpCode {
+    if num_free > MAX_SHORT_LOCAL {
+        OpCode::OpClosureWide
+    } else if u16::try_from(idx).is_ok() {
+        OpCode::OpClosure
+    } else {
+        OpCode::OpClosureLong
+    }
+}
+
+/// The instruction that makes a tuple of `count` values.
+fn tuple_op(count: usize) -> OpCode {
+    if u16::try_from(count).is_ok() { OpCode::OpTuple } else { OpCode::OpTupleLong }
+}
+
 impl Compiler {
     /// The solver's evidence for every predicate a call site raised.
     ///
@@ -7108,13 +7125,7 @@ impl Compiler {
     }
 
     pub(super) fn emit_closure_index(&mut self, idx: usize, num_free: usize) {
-        if num_free > MAX_SHORT_LOCAL {
-            self.emit(OpCode::OpClosureWide, &[idx, num_free]);
-        } else if u16::try_from(idx).is_ok() {
-            self.emit(OpCode::OpClosure, &[idx, num_free]);
-        } else {
-            self.emit(OpCode::OpClosureLong, &[idx, num_free]);
-        }
+        self.emit(closure_op(idx, num_free), &[idx, num_free]);
     }
 
     pub(super) fn emit_array_count(&mut self, count: usize) {
@@ -7126,11 +7137,7 @@ impl Compiler {
     }
 
     pub(super) fn emit_tuple_count(&mut self, count: usize) {
-        if u16::try_from(count).is_ok() {
-            self.emit(OpCode::OpTuple, &[count]);
-        } else {
-            self.emit(OpCode::OpTupleLong, &[count]);
-        }
+        self.emit(tuple_op(count), &[count]);
     }
 
     pub(super) fn emit_hash_count(&mut self, count: usize) {
@@ -8221,8 +8228,7 @@ impl Compiler {
             None, // no name
         ));
         let fn_idx = self.add_constant(Value::Function(func));
-        // Emit OpClosure with 0 free variables.
-        self.emit(OpCode::OpClosure, &[fn_idx, 0]);
+        self.emit_closure_index(fn_idx, 0);
     }
 
     /// Effect-availability predicate consulted during the AST → bytecode

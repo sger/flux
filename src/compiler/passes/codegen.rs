@@ -16,7 +16,7 @@ use crate::types::{
     translate::DictArg,
 };
 
-use super::super::{Compiler, tag_diagnostics};
+use super::super::{Compiler, closure_op, tag_diagnostics, tuple_op};
 
 /// Whether compiling `statement` emits code that runs when the module loads.
 ///
@@ -334,14 +334,13 @@ impl Compiler {
                     let forwarder = Self::contextual_dict_forwarder(method, context_arity, *arity);
                     let forwarder = self.add_constant(Value::Function(Arc::new(forwarder)));
                     code.extend((0..context_arity).map(|ctx| (OpCode::OpGetLocal, vec![ctx])));
-                    code.push((OpCode::OpClosure, vec![forwarder, context_arity]));
+                    let op = closure_op(forwarder, context_arity);
+                    code.push((op, vec![forwarder, context_arity]));
                 }
             }
         }
-        code.push(match plan.slots.len() {
-            count @ ..=255 => (OpCode::OpTuple, vec![count]),
-            count => (OpCode::OpTupleLong, vec![count]),
-        });
+        let count = plan.slots.len();
+        code.push((tuple_op(count), vec![count]));
         Some(code)
     }
 
