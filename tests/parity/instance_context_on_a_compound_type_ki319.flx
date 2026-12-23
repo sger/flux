@@ -1,0 +1,60 @@
+// parity: vm, vm_cached, llvm, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-319. `instance S<Option<a>> => M<Option<a>>` gives its methods an
+//      `S<Option<a>>` dictionary. They took it for an `S<a>` one, built an
+//      `S<Option<a>>` from it, and printed `Some(4)` for `Some(8)` on both
+//      backends.
+// parity-expected-stdout-begin
+// Some(8)
+// Some(10)
+// Some(12)
+// ["ab", "ab"]
+// parity-expected-stdout-end
+
+class S<a> {
+    fn app(x: a, y: a) -> a
+}
+
+class S<a> => M<a> {
+    fn twice(x: a) -> a
+}
+
+instance S<Int> {
+    fn app(x, y) { x + y }
+}
+
+instance S<a> => S<Option<a>> {
+    fn app(x, y) {
+        match x {
+            Some(u) -> match y { Some(v) -> Some(app(u, v)), _ -> x },
+            _ -> y
+        }
+    }
+}
+
+instance S<Option<a>> => M<Option<a>> {
+    fn twice(x) { app(x, x) }
+}
+
+// The context's instance has no context of its own.
+instance S<List<a>> {
+    fn app(x, y) {
+        match x {
+            [h | t] -> [h | app(t, y)],
+            _ -> y
+        }
+    }
+}
+
+instance S<List<a>> => M<List<a>> {
+    fn twice(x) { app(x, x) }
+}
+
+fn doubled<a: M>(x: a) -> a { twice(x) }
+
+fn main() with IO {
+    print(doubled(Some(4)))
+    print(twice(Some(5)))
+    print(app(twice(Some(3)), Some(6)))
+    print(doubled(["ab"]))
+}
