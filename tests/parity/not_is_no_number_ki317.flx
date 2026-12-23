@@ -1,0 +1,14 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-317. `!7.5` is a `Bool`, but had the type `Float`, so arithmetic on
+//      it compiled. The VM stopped with E1009. Natively the `Int` line
+//      printed 2 and the `Float` one crashed.
+
+fn whole() -> Int { !5 + 1 } //~ E300
+
+fn part() -> Float { !7.5 + 1.0 } //~ E300
+
+fn main() with IO {
+    print(whole())
+    print(part())
+}
