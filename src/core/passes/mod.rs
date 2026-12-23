@@ -618,6 +618,13 @@ pub(crate) fn core_lint_stage(
     if let Err(errors) = lint::lint_core_program(program, flags) {
         return Err(core_lint_failure(&errors, &format!("`{stage}`"), interner));
     }
+    // Only once the structure is sound: the rules look binders up by id.
+    if flags.check_types && lint::types::gate() {
+        let errors = lint::types::check_types(program, interner).errors;
+        if !errors.is_empty() {
+            return Err(core_type_failure(&errors, interner));
+        }
+    }
     Ok(())
 }
 
@@ -626,26 +633,41 @@ fn core_lint_failure(
     after: &str,
     interner: Option<&Interner>,
 ) -> Diagnostic {
-    let detail = errors
-        .iter()
-        .map(|e| {
-            let def = e
-                .def_name
-                .map(|n| {
-                    let resolved = interner.and_then(|i| i.try_resolve(n)).unwrap_or("?");
-                    format!(" in `{resolved}`")
-                })
-                .unwrap_or_default();
-            format!("  [{:?}]{def} {}", e.kind, e.message)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
     diagnostic_for(&CORE_LINT_FAILURE)
         .with_message(format!(
-            "Core IR has {} structural violation(s) after {after}:\n{detail}",
-            errors.len()
+            "Core IR has {} structural violation(s) after {after}:\n{}",
+            errors.len(),
+            lint_details(errors, interner)
         ))
         .with_phase(DiagnosticPhase::Validation)
+}
+
+/// What the typed lint found in lowering's output.
+fn core_type_failure(errors: &[lint::CoreLintError], interner: Option<&Interner>) -> Diagnostic {
+    diagnostic_for(&CORE_LINT_FAILURE)
+        .with_message(format!(
+            "This is a compiler bug, not a problem in your code: the types of the lowered program \
+             disagree in {} place(s), so it was not compiled.\n\nFor the bug report:\n{}",
+            errors.len(),
+            lint_details(errors, interner)
+        ))
+        .with_hint_text(
+            "Please report this at: https://github.com/flux-lang/flux/issues\nSetting \
+             FLUX_CORE_TYPES=0 builds it anyway, but the program may then crash or print wrong \
+             results.",
+        )
+        .with_phase(DiagnosticPhase::Validation)
+}
+
+fn lint_details(errors: &[lint::CoreLintError], interner: Option<&Interner>) -> String {
+    let line = |error: &lint::CoreLintError| {
+        let def = error.def_name.map(|name| {
+            let resolved = interner.and_then(|i| i.try_resolve(name)).unwrap_or("?");
+            format!(" in `{resolved}`")
+        });
+        format!("  [{:?}]{} {}", error.kind, def.unwrap_or_default(), error.message)
+    };
+    errors.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The top-level binders, all in scope in every definition, when
