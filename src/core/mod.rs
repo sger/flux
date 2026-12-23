@@ -7,7 +7,7 @@
 //! - backends lower from Core, not directly from AST.
 //! - backend IR remains a distinct lower layer below Core.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     diagnostics::position::Span,
@@ -2346,6 +2346,9 @@ pub struct CoreProgram {
     pub assocs: AssocTable,
     /// The type of each effect operation it performs, by effect and name.
     pub operations: HashMap<(Identifier, Identifier), CoreType>,
+    /// Where inference let two types disagree. An expression here isn't
+    /// checked against its surroundings.
+    pub accepted_mismatches: HashSet<Span>,
 }
 
 impl CoreProgram {
@@ -2359,6 +2362,7 @@ impl CoreProgram {
             dicts: DictTable::default(),
             assocs: AssocTable::default(),
             operations: HashMap::new(),
+            accepted_mismatches: HashSet::new(),
         }
     }
 }
