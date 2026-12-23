@@ -68,6 +68,59 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-330 — Natively, a module's cached object doesn't say whether it was compiled as the entry file
+
+**Severity:** Medium (loud, and `--no-cache` works around it) · **Area:** native module cache (`compute_native_cache_key`, `src/driver/pipeline/native/parallel.rs`) · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, running the corpus natively with a cache
+
+```flux
+// Rolemod.flx
+module Rolemod { public fn f(x: Int) -> Int { x + 1 } }
+
+// use.flx
+import Rolemod
+fn main() with IO { print(Rolemod.f(1)) }
+```
+
+```
+$ flux --native use.flx
+2
+$ flux --native Rolemod.flx
+llvm linker failed: cc failed (exit 1): Undefined symbols for architecture arm64:
+  "_flux_main", referenced from: _main in libflux_rt.a
+```
+
+Compiled as the entry file, a module's object defines `flux_main`. Compiled as
+an import, it doesn't. The cache key is the same for both, so whichever was
+compiled first is reused. The other way round, a file that was an entry first
+and is imported later brings a second `flux_main`: "duplicate symbol
+'_flux_main'", as `examples/aoc/2024/day02.flx` gives after its own modules
+have been run.
+
+[KI-110](#ki-110) is the uncached failure to link a module without `main`.
+
+**Workaround:** `--no-cache`.
+
+### KI-331 — A function value called with the wrong number of arguments compiles
+
+**Severity:** Medium (loud on the VM; natively see [KI-107](#ki-107)) · **Area:** `infer_call_typed_callee` (`src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** proposal 0213's Phase 2, whose typed lint reported it
+
+```flux
+fn add(a, b) { a + b }
+
+fn main() {
+    let f = add
+    let ignored = f(1)      // VM: E1000, want=2, got=1
+}
+```
+
+A call of a function by its own name with the wrong number of arguments is
+refused with E056. Inference sees the same mismatch here, where `f`'s type is
+a function of two parameters, and says nothing. The typed lint skips such a call,
+since the program would otherwise stop with an internal error.
+
+**Likely fix:** report E056 from inference, for any callee whose type is a
+function.
+
 ### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance
 
 **Severity:** High (a correct program compiles and then fails) · **Area:** operator desugaring for library files (`desugar_changed_program`, `src/compiler/mod.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](#ki-076)
@@ -1904,6 +1957,13 @@ this. `cargo xtask fuzz reduce` does: it tries `[]` in place of an
 expression, keeps it while the two ways still differ, and so turned a planted
 dictionary miscompile into this (`case_2` and `case_64` of seed 1's run with
 classes).
+
+**2026-12-23, in general:** when two types disagree and one of them isn't fully
+known (`[]` is a `List<a>`, `a` unsolved), inference reports nothing, at an
+argument, a returned value or anywhere two types must agree. It records the
+place instead (`TypeRecords::accepted_mismatches`), and the typed lint of
+proposal 0213 checks nothing there, as it would stop the program with an
+internal error.
 
 ### KI-180 — A named-field constructor with no lowercase letter in its name can be declared but not built
 
