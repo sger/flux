@@ -552,6 +552,9 @@ impl<'a> InferCtx<'a> {
             class_env: self.class_env.as_ref(),
             interner: self.interner,
             restriction: spec.mode,
+            is_instance_method: crate::types::class_env::is_generated_instance_method(
+                self.interner.resolve(spec.binder),
+            ),
         });
         // Only a `Definition`'s obligation actually transfers: elaboration
         // rewrites its call sites to pass the dictionary. A nested binding
