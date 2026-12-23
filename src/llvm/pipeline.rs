@@ -562,51 +562,37 @@ fn discover_rust_staticlib() -> Option<PathBuf> {
 fn choose_staticlib(exe: &Path, has_sentinel: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let (profile_dir, candidates) = staticlib_candidates(exe)?;
 
-    // Fast path: sidecar written by a previous successful check, naming the
-    // archive with its size and modification time. An archive that still
-    // matches them is the one checked then, so `nm` need not read its
-    // hundreds of MB again on every native build. The archive filename
-    // embeds a cargo content hash — if native_abi.rs changed, cargo produces
-    // a new hash and the old sidecar path no longer exists on disk, causing
-    // an automatic fallthrough to the slow scan.
+    // Fast path: the choice made after this same build, so `nm` need not read
+    // hundreds of MB again on every native build.
+    //
+    // @KI-309: Cargo keeps the archives of earlier builds, so the remembered
+    // one can't tell that a newer one exists. The sidecar also names the
+    // newest archive there was, which need not be the one chosen: it may have
+    // been built without the native backend.
+    let newest = archive_record(candidates.first()?)?;
     let sidecar = profile_dir.join("flux-staticlib.path");
-    if let Ok(raw) = fs::read_to_string(&sidecar) {
-        let mut lines = raw.lines();
-        let path = PathBuf::from(lines.next().unwrap_or_default().trim());
-        let stamp = lines.next().map(str::trim);
-        if stamp.is_some() && stamp == archive_stamp(&path).as_deref() {
-            return Some(path);
-        }
-        if path.exists() && has_sentinel(&path) {
-            write_staticlib_sidecar(&sidecar, &path);
-            return Some(path);
-        }
+    if let Ok(remembered) = fs::read_to_string(&sidecar)
+        && let Some(path) = remembered.lines().next().map(PathBuf::from)
+        && let Some(chosen) = archive_record(&path)
+        && remembered == format!("{chosen}{newest}")
+    {
+        return Some(path);
     }
 
-    // Slow fallback: check each candidate, newest first.
+    // Slow path: check each candidate, newest first.
     let found = candidates.into_iter().find(|p| has_sentinel(p))?;
-
-    // Cache result. Next run uses the fast path unless the file disappears
-    // (which happens automatically when cargo rebuilds with a new content hash).
-    write_staticlib_sidecar(&sidecar, &found);
+    if let Some(chosen) = archive_record(&found) {
+        let _ = fs::write(&sidecar, format!("{chosen}{newest}"));
+    }
     Some(found)
 }
 
-/// The size and modification time of `path`, as the staticlib sidecar
-/// records them.
-fn archive_stamp(path: &Path) -> Option<String> {
+/// Two lines that identify the archive at `path` as it is now, for the
+/// staticlib sidecar: its path, then its size and modification time.
+fn archive_record(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some(format!("{} {}", metadata.len(), modified.as_nanos()))
-}
-
-fn write_staticlib_sidecar(sidecar: &Path, archive: &Path) {
-    let mut contents = format!("{}\n", archive.to_string_lossy());
-    if let Some(stamp) = archive_stamp(archive) {
-        contents.push_str(&stamp);
-        contents.push('\n');
-    }
-    let _ = fs::write(sidecar, contents);
+    Some(format!("{}\n{} {}\n", path.to_string_lossy(), metadata.len(), modified.as_nanos()))
 }
 
 /// Whether the archive at `path` exports every one of `symbols`, read from
