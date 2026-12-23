@@ -1,0 +1,3 @@
+module ConstrainedAsValue.Doubling {
+    public fn dbl<a: Num>(x: a) -> a { x + x }
+}
