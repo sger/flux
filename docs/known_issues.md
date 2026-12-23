@@ -68,6 +68,138 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance
+
+**Severity:** High (a correct program compiles and then fails) · **Area:** operator desugaring for library files (`desugar_changed_program`, `src/compiler/mod.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](#ki-076)
+
+```flux
+data V { V(Int) }
+fn raw(x: V) -> Int { match x { V(n) -> n } }
+
+instance Eq<V> {
+    fn eq(x, y) { raw(x) == raw(y) }
+    fn neq(x, y) { raw(x) != raw(y) }
+}
+
+instance Ord<V> {
+    fn compare(x, y) { raw(x) - raw(y) }
+    fn lt(x, y) { raw(x) < raw(y) }
+    fn lte(x, y) { raw(x) <= raw(y) }
+    fn gt(x, y) { raw(x) > raw(y) }
+    fn gte(x, y) { raw(x) >= raw(y) }
+}
+
+fn main() with IO { print(map(sort([V(3), V(1)]), raw)) }
+```
+
+```
+error[E1009]: cannot compare Adt with OpLessThanOrEqual
+  lib/Flow/List.flx:621:32
+```
+
+An operator on a type parameter becomes a call of its class's method, except in
+the files of the standard library, where that step is skipped. So
+`key_fn(a) <= key_fn(b)` in `merge_by_key` stays a comparison of built-in
+values, whatever the `Ord` instance says.
+
+**Workaround:** a sort of your own that calls `lte` or `compare`.
+
+### KI-328 — Natively, a `Float` passed to an operator's method through a dictionary leaks
+
+**Severity:** Medium (the answers are right; one block for each call) · **Area:** native reference counting of a call through a dictionary; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`), `--native --leak-check` · **From:** the fixture for [KI-090](#ki-090)
+
+```flux
+fn triple<a: Num>(x: a) -> a { x + x + x }
+
+fn main() with IO { print(triple(1.5)) }   // 4.5, and 1 Float live at exit
+```
+
+The first sum is a new `Float`, passed to the second `+` as an owned argument.
+`Add<Float>`'s `add` only reads the number, and nothing releases its box.
+`x + x` alone doesn't leak.
+
+`constrained_fn_as_value_ki090.flx` allows its 8 blocks under this KI.
+
+### KI-327 — A class method passed as a value panics
+
+**Severity:** High (a correct program compiles and then fails; a lambda works around it) · **Area:** `infer_identifier_expression` (`src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`, `vm` and `llvm`) · **From:** [KI-090](#ki-090)
+
+```flux
+fn main() with IO { print(map([1, 2], show)) }
+```
+
+```
+native, and the VM with the cache:  error[E1009]: No instance of Show.show for the given type
+VM without the cache:               error[E1000]: wrong number of arguments: want=2, got=1
+```
+
+A call of a class method raises the predicate its dictionary comes from. The
+bare name raises none, so the value is the method's dispatch stub, which only
+panics. A constrained function used as a value raises its predicates since it
+was written, and KI-090 gave it its dictionaries; a method needs the predicate
+too.
+
+**Workaround:** `map([1, 2], \x -> show(x))`.
+
+### KI-326 — On the VM, a nested function with a class constraint gets no dictionary
+
+**Severity:** High (a correct program compiles and then fails) · **Area:** the AST compiler, `compile_function_statement` (`src/compiler/statement.rs`) and `build_dictionary_elaborated_call` (`src/compiler/expression.rs`) · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`); natively both programs are right · **From:** [KI-090](#ki-090)
+
+```flux
+fn main() with IO {
+    fn dbl<a: Num>(x: a) -> a { x + x }
+    print(dbl(2))   // VM: E1000, want=3, got=2; with the cache, E1009
+}
+```
+
+The VM compiles a function with a nested function, a lambda or a handler from
+the AST, and works out dictionaries again there from types. It finds a
+function's constraints by looking its name up at the top level, so a nested
+function has none.
+
+It also names a dictionary after its class. When a nested function and the one
+around it are constrained on the same class, both dictionaries have one name,
+and a use of the outer one gets the inner one:
+
+```flux
+fn use(f: (Int) -> Int) -> Int { f(1) }
+
+fn outer<a: Num>(x: a) -> a {
+    fn inner<b: Num>(y: b) {
+        let n = use(\k -> k + 1)
+        let z = y + y
+        x + x                       // VM: E1004, adds with Num<Float>
+    }
+    inner(1.5)
+}
+
+fn main() with IO { print(outer(2)) }
+```
+
+**Likely fix:** read both from the solver's evidence, which has every
+definition's parameters and every call's dictionaries by id. A constrained
+function passed as a value already does (`src/compiler/constrained_value.rs`).
+
+### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int`
+
+**Severity:** Medium (loud, but a correct program is refused) · **Area:** Type inference, generalising a nested definition · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`) · **From:** [KI-090](#ki-090)
+
+```flux
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn outer<a: Num>(x: a) {
+    fn inner<b: Num>(y: b) { (dbl(x), dbl(y)) }
+    inner(1.5)
+}
+
+fn main() with IO { print(outer(2.5)) }   // E300: `outer` takes an `Int`
+```
+
+The same happens when `inner` is `\y -> (dbl(x), y)`. It works when `inner` has
+no constraint and isn't a lambda, or when it uses an operator on `x` instead of
+calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
+defaulted when `inner` is generalised; not confirmed.
+
 ### KI-322 — `.0` on a value that isn't a tuple compiles
 
 **Severity:** High (natively a wrong value or a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/aoc/2025/aoc_day12_haskell_style.flx`
@@ -330,8 +462,11 @@ nothing on entry. A function whose types are a variable gets no contract either
 way, which is why the two agreed on the generic `twice` until Phase 0 recorded
 a specialised function's types as its instantiation's.
 
-`ki_090_constrained_fn_as_value.flx` skips its uncached VM ways (`vm`,
-`vm_opt`, `vm_verify`) under this KI.
+That program was KI-090's fixture. KI-090 is fixed since, so it prints `8`
+with and without the cache. The difference is still there for
+[KI-327](#ki-327): a class method passed to a function that takes
+`(Int) -> String` fails at the call without the cache, and inside the function
+with it.
 
 ### KI-296 — On the VM, a run with a cached stdlib and one without show different stack traces and reference counts
 
@@ -4533,152 +4668,6 @@ this spelling; `where Convert<a, b>` is what the user needs.
 The diagnostic should say so — that the class takes two parameters and the bound
 sugar reaches only one — rather than suggesting an impossible declaration.
 
-### KI-076 — An operator on a class-constrained type parameter does not dispatch inside a `module` block
-
-**Severity:** High · **Area:** Type classes / dictionary passing · **Verified:** 2026-09-11 · **From:** Flume typeclass conversion
-
-> **Re-measured 2026-09-11: the symptom below is out of date.** The trap is no
-> longer `cannot compare Adt with OpLessThanOrEqual`. It is now
-> `error[E1000]: wrong number of arguments: want=3, got=2`, raised at the
-> `x <= y` itself. `want=3` is `lte(dict, x, y)` and `got=2` is `lte(x, y)`, so
-> the operator *does* now route to the dictionary-passing method — it just
-> arrives without the dictionary. That is a different and later failure point
-> than "cannot compare", which was a missing dispatch entirely, so anyone
-> working from the description below should re-derive it. The control still
-> holds: the identical program at the top level of a script prints `9`.
-> Reproduced by
-> [`examples/generics/failing/runtime/ki_076_operator_in_module.flx`](../examples/generics/failing/runtime/ki_076_operator_in_module.flx),
-> which is snapshot-pinned, so the next change of symptom shows up as a diff.
->
-> **Re-measured 2026-10-13: native now runs; the VM does not.** Since 0.0.8's
-> step 1e, native prints `9`, as the top-level control does. The VM still fails with
-> `want=3, got=2` at the `x <= y`. Evidence is right on both: the `<=` in
-> `bigger` is a `MethodCall` answered from `bigger`'s own `Ord` parameter,
-> and the merged program's Core projects `lte` out of it. `want=3` is the arity of
-> `Ord<V>`'s instance method with its `Eq<V>` context dictionary first, which
-> points at how the VM builds or applies a contextual instance's dictionary
-> rather than at the operator. Not yet confirmed.
-
-At top level, a constrained function's operator dispatches through the
-dictionary and works on a user type:
-
-```flux
-fn bigger<a: Ord>(x: a, y: a) -> a { if x <= y { y } else { x } }   // works
-```
-
-The identical function inside a `module` block traps at runtime:
-
-```
-cannot compare Adt with OpLessThanOrEqual
-```
-
-**The visible consequence is that `List.sort` and `List.sort_by` cannot sort a
-user type that has an `Ord` instance.** `sort_by<a, b: Ord>` delegates to
-`merge_by_key` ([List.flx](../lib/Flow/List.flx)), whose `key_fn(a) <= key_fn(b)`
-is inside `module Flow.List`; the public signature promises `b: Ord` and the
-implementation cannot honour it. Annotating the private helpers with `<a, b: Ord>`
-does *not* fix it — that was checked, and the constraint reaches them correctly;
-the operator is what fails to dispatch.
-
-This is the shape of [KI-061](#ki-061) but for *operators* rather than calls by
-name, so that fix did not reach it. The claim in
-[Flow/Eq.flx](../lib/Flow/Eq.flx) that "operators desugar through a path that
-does carry the dictionary" holds only outside module blocks.
-
-Found by trying to replace the hand-rolled insertion sort in
-`Flume.Resolve.Solver` — whose comment explains that the sort is hand-rolled
-because `Version` cannot be sorted generically — with `List.sort_by`.
-
-### KI-090 — A constrained function passed as a value loses its dictionary
-
-**Severity:** High · **Area:** Dictionary elaboration · **Verified:** 2026-09-07 · **From:** Proposal 0186
-
-Referencing a constrained function *as a value* rather than calling it does not
-supply its dictionary, so the callee invokes an arity it does not have:
-
-```flux
-fn twice<a>(f: (a) -> a, x: a) -> a { f(f(x)) }
-fn dbl<a: Num>(x: a) -> a { x + x }
-
-fn main() with IO { print(twice(dbl, 2)) }
-```
-
-```
-error[E1000]: wrong number of arguments: want=2, got=1
-1 | fn twice<a>(f: (a) -> a, x: a) -> a { f(f(x)) }
-  |                                         ^^^^
-```
-
-`dbl` is elaborated to take `(dictionary, x)`, but `f` is called with one
-argument. Elaboration rewrites *call sites* of a constrained function; a
-reference that is not a call has no site to rewrite, and nothing eta-expands it
-into one.
-
-**Not caused by generalize-by-arity** — it reproduces identically on `main`,
-with proposal 0186 stashed. What stage 6 changes is the *reach*: before it, an
-unannotated helper was monomorphic and so carried no dictionary, and only a
-function whose author wrote `<a: Num>` could hit this. Now any unannotated
-helper over a class method can.
-
-**Fix direction:** the single evidence-passing translation (proposal 0186 stage
-5), and *only* that — this was attempted locally first and the attempt is what
-established it.
-
-Eta-expanding the reference is the right shape: `dbl` becomes
-`λp0. dbl(__dict_Num_Int, p0)`, since Flux calls are arity-checked rather than
-curried and the dictionary must be applied alongside the value arguments. But
-`insert_dict_args_at_call_sites` cannot build that argument. `resolve_dict_arg`
-answers only two cases — the caller already holds a dictionary for exactly this
-predicate, or the predicate is concrete — and at a reference the scheme's
-predicate is `Num<a>`. The instantiation to `Num<Int>` exists at the *use*, and
-Core does not carry it: `CoreVarRef` is a name and a binder id, with no type,
-and `hm_expr_types` is keyed by AST `ExprId`.
-
-So the missing information is per-site evidence, which is what
-`EvidenceMap`/`EvidenceSite` are for. Resolving it any other way here would
-mean guessing an instance from the class name — which is what KI-052 was.
-
-**Second attempt (2026-09-07), from AST lowering with evidence in hand.** This
-got the Core right and still failed, and the remaining obstacle is *not* about
-evidence. Recorded so the next attempt starts here:
-
-- Evidence reaches lowering once `LowerInputs` carries it. Note the VM path
-  lowers through `cfg/mod.rs`, not the `compiler/mod.rs` entry point — wiring
-  only the latter leaves the map absent where it matters.
-- `Num<Int>` is a *contextual* instance (`instance Add<Int> => Num<Int>` in
-  `lib/Flow/Num.flx`), so its evidence is `FromInstance` with a context and
-  `translate` yields `DictArg::Applied`. That still names a single global: a
-  concrete instance's dictionary is built once, already applied. Only a context
-  reaching a `DictArg::Param` must be assembled at the use site.
-- Naming works. `dictionary_name(class_id, "Int", interner)` produces the
-  module-mangled `__dict_m8_466C6F772E4E756D_Num_Int`, which is the symbol the
-  program actually defines.
-- The lambda's parameters must **not** be named after the function. `λdbl.
-  dbl(dict, dbl)` shadows the callee it wraps.
-
-With all of that, `--dump-core` shows exactly the intended form:
-
-```
-let %t568 = (λ%t569. dbl(__dict_m8_466C6F772E4E756D_Num_Int, %t569))
-twice(%t568, 2)
-```
-
-and **both backends still reject it** — the VM reports the same `E1000` and the
-native backend segfaults. So the defect is downstream of Core: a synthesized
-`CoreExpr::Lam` needs more than the right shape. The prime suspect is
-`param_types: vec![None; n]` and `result_ty: None`, which drive `FluxRep`
-selection and closure conversion; every lambda the ordinary path builds carries
-types. Fixing that is the next step, not more work on evidence.
-
-**Since 2026-12-20** (proposal 0213, Phase 0): `twice` has one instantiation,
-so it is lowered at `a = Int`, and its parameter types are now recorded as
-that instantiation's. An uncached VM build checks those types on entry, so it
-rejects the closure at the call to `twice`, `error[E1004]` with
-`expected type: (Int) -> Int`. A cached VM build and the native backend still
-stop at `f(f(x))` with `E1000` (KI-297). The bug is the same. The fixture
-`ki_090_constrained_fn_as_value.flx` pins `E1000` and skips the uncached VM
-ways; its runtime snapshot, an uncached VM run, shows `E1004`.
-
 ### KI-086 — A class declared inside a `module` loses its default method bodies
 
 **Severity:** High · **Area:** type classes, module interfaces · **Verified:** 2026-09-11 · **From:** Proposal 0186
@@ -4830,6 +4819,168 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-076 — An operator on a class-constrained type parameter does not dispatch inside a `module` block — FIXED 2026-12-23
+
+**Severity:** High · **Area:** Type classes / dictionary passing · **Verified:** 2026-09-11; **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** Flume typeclass conversion
+
+> **Re-measured 2026-09-11: the symptom below is out of date.** The trap is no
+> longer `cannot compare Adt with OpLessThanOrEqual`. It is now
+> `error[E1000]: wrong number of arguments: want=3, got=2`, raised at the
+> `x <= y` itself. `want=3` is `lte(dict, x, y)` and `got=2` is `lte(x, y)`, so
+> the operator *does* now route to the dictionary-passing method — it just
+> arrives without the dictionary. That is a different and later failure point
+> than "cannot compare", which was a missing dispatch entirely, so anyone
+> working from the description below should re-derive it. The control still
+> holds: the identical program at the top level of a script prints `9`.
+> Reproduced by `examples/generics/failing/runtime/ki_076_operator_in_module.flx`,
+> which is snapshot-pinned, so the next change of symptom shows up as a diff.
+>
+> **Re-measured 2026-10-13: native now runs; the VM does not.** Since 0.0.8's
+> step 1e, native prints `9`, as the top-level control does. The VM still fails with
+> `want=3, got=2` at the `x <= y`. Evidence is right on both: the `<=` in
+> `bigger` is a `MethodCall` answered from `bigger`'s own `Ord` parameter,
+> and the merged program's Core projects `lte` out of it. `want=3` is the arity of
+> `Ord<V>`'s instance method with its `Eq<V>` context dictionary first, which
+> points at how the VM builds or applies a contextual instance's dictionary
+> rather than at the operator. Not yet confirmed.
+
+At top level, a constrained function's operator dispatches through the
+dictionary and works on a user type:
+
+```flux
+fn bigger<a: Ord>(x: a, y: a) -> a { if x <= y { y } else { x } }   // works
+```
+
+The identical function inside a `module` block traps at runtime:
+
+```
+cannot compare Adt with OpLessThanOrEqual
+```
+
+**The visible consequence is that `List.sort` and `List.sort_by` cannot sort a
+user type that has an `Ord` instance.** `sort_by<a, b: Ord>` delegates to
+`merge_by_key` ([List.flx](../lib/Flow/List.flx)), whose `key_fn(a) <= key_fn(b)`
+is inside `module Flow.List`; the public signature promises `b: Ord` and the
+implementation cannot honour it. Annotating the private helpers with `<a, b: Ord>`
+does *not* fix it — that was checked, and the constraint reaches them correctly;
+the operator is what fails to dispatch.
+
+This is the shape of [KI-061](#ki-061) but for *operators* rather than calls by
+name, so that fix did not reach it. The claim in
+[Flow/Eq.flx](../lib/Flow/Eq.flx) that "operators desugar through a path that
+does carry the dictionary" holds only outside module blocks.
+
+Found by trying to replace the hand-rolled insertion sort in
+`Flume.Resolve.Solver` — whose comment explains that the sort is hand-rolled
+because `Version` cannot be sorted generically — with `List.sort_by`.
+
+**Fixed 2026-12-23** by the change for [KI-313](#ki-313). Building the
+dictionary of a class with a superclass filled the superclass's slot and left
+out the instance's own context dictionaries, so `Ord<V>`'s `lte` arrived one
+argument short, as the 2026-10-13 note suspected. The program fails at
+3937370d and prints `9` at 0b00ffe5, the fix. `--strict` still refuses it with
+E425, as it does the same function at the top level: it can't check the return
+of a function whose result is a type parameter.
+`tests/parity/operator_in_module_ki076.flx` covers it.
+
+Sorting a user type with `List.sort` fails for another reason, now
+[KI-329](#ki-329).
+
+### KI-090 — A constrained function passed as a value loses its dictionary — FIXED 2026-12-23
+
+**Severity:** High · **Area:** Dictionary elaboration · **Verified:** 2026-09-07; **verified fixed** 2026-12-23 (`vm` and `llvm`) · **From:** Proposal 0186
+
+Referencing a constrained function *as a value* rather than calling it does not
+supply its dictionary, so the callee invokes an arity it does not have:
+
+```flux
+fn twice<a>(f: (a) -> a, x: a) -> a { f(f(x)) }
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn main() with IO { print(twice(dbl, 2)) }
+```
+
+```
+error[E1000]: wrong number of arguments: want=2, got=1
+1 | fn twice<a>(f: (a) -> a, x: a) -> a { f(f(x)) }
+  |                                         ^^^^
+```
+
+`dbl` is elaborated to take `(dictionary, x)`, but `f` is called with one
+argument. Elaboration rewrites *call sites* of a constrained function; a
+reference that is not a call has no site to rewrite, and nothing eta-expands it
+into one.
+
+**Not caused by generalize-by-arity** — it reproduces identically on `main`,
+with proposal 0186 stashed. What stage 6 changes is the *reach*: before it, an
+unannotated helper was monomorphic and so carried no dictionary, and only a
+function whose author wrote `<a: Num>` could hit this. Now any unannotated
+helper over a class method can.
+
+**Fix direction:** the single evidence-passing translation (proposal 0186 stage
+5), and *only* that — this was attempted locally first and the attempt is what
+established it.
+
+Eta-expanding the reference is the right shape: `dbl` becomes
+`λp0. dbl(__dict_Num_Int, p0)`, since Flux calls are arity-checked rather than
+curried and the dictionary must be applied alongside the value arguments. But
+`insert_dict_args_at_call_sites` cannot build that argument. `resolve_dict_arg`
+answers only two cases — the caller already holds a dictionary for exactly this
+predicate, or the predicate is concrete — and at a reference the scheme's
+predicate is `Num<a>`. The instantiation to `Num<Int>` exists at the *use*, and
+Core does not carry it: `CoreVarRef` is a name and a binder id, with no type,
+and `hm_expr_types` is keyed by AST `ExprId`.
+
+So the missing information is per-site evidence, which is what
+`EvidenceMap`/`EvidenceSite` are for. Resolving it any other way here would
+mean guessing an instance from the class name — which is what KI-052 was.
+
+**Second attempt (2026-09-07), from AST lowering with evidence in hand.** This
+got the Core right and still failed, and the remaining obstacle is *not* about
+evidence. Recorded so the next attempt starts here:
+
+- Evidence reaches lowering once `LowerInputs` carries it. Note the VM path
+  lowers through `cfg/mod.rs`, not the `compiler/mod.rs` entry point — wiring
+  only the latter leaves the map absent where it matters.
+- `Num<Int>` is a *contextual* instance (`instance Add<Int> => Num<Int>` in
+  `lib/Flow/Num.flx`), so its evidence is `FromInstance` with a context and
+  `translate` yields `DictArg::Applied`. That still names a single global: a
+  concrete instance's dictionary is built once, already applied. Only a context
+  reaching a `DictArg::Param` must be assembled at the use site.
+- Naming works. `dictionary_name(class_id, "Int", interner)` produces the
+  module-mangled `__dict_m8_466C6F772E4E756D_Num_Int`, which is the symbol the
+  program actually defines.
+- The lambda's parameters must **not** be named after the function. `λdbl.
+  dbl(dict, dbl)` shadows the callee it wraps.
+
+With all of that, `--dump-core` shows exactly the intended form:
+
+```
+let %t568 = (λ%t569. dbl(__dict_m8_466C6F772E4E756D_Num_Int, %t569))
+twice(%t568, 2)
+```
+
+and **both backends still reject it** — the VM reports the same `E1000` and the
+native backend segfaults. So the defect is downstream of Core: a synthesized
+`CoreExpr::Lam` needs more than the right shape. The prime suspect is
+`param_types: vec![None; n]` and `result_ty: None`, which drive `FluxRep`
+selection and closure conversion; every lambda the ordinary path builds carries
+types. Fixing that is the next step, not more work on evidence.
+
+**Fixed 2026-12-23** (proposal 0213, Phase 2). Core lowering makes the value a
+lambda, `\x -> dbl(dictionary, x)`, with the dictionaries the use's evidence
+names and the types inference recorded (`lower_name_as_value` in
+`src/core/lower_ast/emit.rs`). Natively that was enough once the lambda had
+types.
+
+The VM still failed, for a reason the second attempt missed: `main` handles its
+effects, so the VM compiles it from the AST and never reads that Core. The AST
+compiler now makes the same lambda from the same evidence
+(`src/compiler/constrained_value.rs`). A nested constrained function still
+fails there ([KI-326](#ki-326)), called or passed.
+
+`constrained_fn_as_value_ki090.flx` covers it.
 
 ### KI-323 — A projection past the end of a tuple of a known type compiles — FIXED 2026-12-23
 
