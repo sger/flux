@@ -1280,6 +1280,11 @@ way: consing 32,000 elements onto a `List<Int>` parameter takes 0.80 s, and
 onto a `List<a>` 0.10 s. A type parameter has nothing to check, so the
 generic loops are linear. Natively there is no such check.
 
+Since proposal 0213's Phase 2 (2026-12-23) inference finds the element type of
+more recursive functions over lists, where it used to leave a variable, so more
+of them have this check. One over 20,000 elements went from 0.41 s to 0.71 s in
+an uncached run.
+
 Checking less, for example only the outer constructor, also changes what the
 VM catches at run time when a value's type is wrong, so it is a decision to
 make and not only a speed fix.
@@ -4879,6 +4884,103 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-335 — Applying a lambda moves its `return` to the function around the call — FIXED 2026-12-23
+
+**Severity:** High (a wrong result with no error, the same on both backends) · **Area:** `beta_reduce` (`src/core/passes/beta.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 (`vm`, `llvm`, `vm_opt` and `llvm_opt`) · **From:** proposal 0213's Phase 2, [KI-334](#ki-334)'s fixture
+
+```flux
+fn applied(k: Int) -> Int {
+    let n = (fn(x) {
+        if x > 0 { return 5; }
+        x
+    })(k)
+    n + 100
+}
+```
+
+`applied(1)` gave 5, not 105, on every way. Core reduces a call of a known
+lambda to the lambda's body, and `return` in Core means "leave the function
+this is in". After the reduction that was `applied`. With `--optimize` the same
+happened to a lambda passed to a small function, once the function was inlined.
+
+Both backends compile the same Core, so parity saw two equal answers.
+
+**Fixed 2026-12-23:** `beta_reduce` leaves a call alone when the lambda has a
+`return` of its own (`returns_from_frame`, `src/core/passes/helpers.rs`).
+`tests/parity/return_in_an_inlined_lambda_ki335.flx` covers it.
+
+### KI-334 — A lambda passed as an argument is checked without its `return`s or its closing `;` — FIXED 2026-12-23
+
+**Severity:** High (native printed a wrong value) · **Area:** `check_lambda_expression` and `check_block_value` (`src/ast/type_infer/expression/checked.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 (`vm`, `llvm`, `vm_opt` and `llvm_opt`) · **From:** proposal 0213's Phase 2, the typed lint
+
+```flux
+fn call(f: (Int) -> Int) -> Int { f(1) }
+
+fn main() with IO { print(call(fn(x) { x * 2; })) }
+```
+
+The body ends in `;`, so it gives `()`, but this compiled. The VM stopped with
+E1004 and native printed `()`. A block has one rule for its value when its type
+is inferred and had another when it was checked against an expected type, as a
+lambda passed as an argument is. The second one:
+
+- said nothing of a block that ends in `;`. When the expected type wasn't known
+  either (`map(xs, fn(x) { f(x); })`), it stayed unknown.
+- compared a lambda's `return` with the result of the function *around* it. That
+  refused correct programs and let a wrong `return` through when the two
+  results had the same type.
+- took the last `return` or value of a block, not the first `return`, so code
+  after a `return` had to have the lambda's result type.
+- didn't compare a `return` in a `do` block with the function's result.
+
+**Fixed 2026-12-23:** inferring and checking a block share one walk
+(`walk_block`, `src/ast/type_infer/statement.rs`), and a checked lambda collects
+its own `return`s. A lambda whose body ends in `;` where a value is needed is
+now E300, also when the last statement is `panic(...);`, as it already was for a
+named function. `tests/parity/lambda_result_mismatch_ki334.flx` and
+`tests/parity/lambda_return_and_semicolon_ki334.flx` cover it.
+
+### KI-333 — A `let` of a nested call can be used at two types — FIXED 2026-12-23
+
+**Severity:** High (native segfaulted) · **Area:** `unify_fun_types` and `unify_many` (`src/types/unify.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 (`vm` and `llvm`) · **From:** proposal 0213's Phase 2, the typed lint
+
+A `let` bound to a call like `f(apply(f, n))` got the type `forall b. b`. Using
+it as an `Int` and as a `String` compiled, then failed with E1004 on the VM and
+segfaulted natively.
+
+Unification handles a function type's parameters and result one after the other,
+and looked each variable up only in the bindings of the current step. A variable
+the parameters had bound was still free when it came to the result, was bound a
+second time, and the first binding was lost. What was left looked like a
+variable nothing constrains, so the `let` generalised it.
+
+**Fixed 2026-12-23:** a variable is looked up in the bindings of every enclosing
+step (`Bindings`, `src/types/unify.rs`). A unit test there and
+`tests/parity/let_of_a_nested_call_at_two_types_ki333.flx` cover it.
+
+### KI-332 — A recursive function's result can be used at a type its body doesn't have — FIXED 2026-12-23
+
+**Severity:** High (native printed an address) · **Area:** `refine_unannotated_self_recursive_return` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 (`vm` and `llvm`) · **From:** proposal 0213's Phase 2, the typed lint
+
+```flux
+fn label(n) {
+    if n < 2 {
+        "one"
+    } else {
+        let doubled = label(n - 1) * 2
+        "many"
+    }
+}
+```
+
+`label` gives a `String` and uses its own result as an `Int`. It compiled when
+it had no annotations. The VM stopped with E1004 and native printed
+`2171021188`. The body of such a function is inferred twice, and the second time
+the disagreement was found and dropped.
+
+**Fixed 2026-12-23:** it is reported as E300, at the body's value.
+`tests/parity/recursive_result_at_another_type_ki332.flx` covers it.
 
 ### KI-324 — Natively, a type alias or an effect alias stays in the types of the program's second inference — FIXED 2026-12-23
 
