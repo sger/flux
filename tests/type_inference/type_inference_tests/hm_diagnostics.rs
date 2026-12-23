@@ -334,6 +334,33 @@ fn main() -> Unit {
     );
 }
 
+/// `None` alone says nothing of what the array holds; `Some(1)` does.
+#[test]
+fn infer_array_literal_takes_its_element_type_from_every_element_ki320() {
+    let source = r#"
+fn shout(o: Option<String>) -> String {
+    match o {
+        Some(s) -> s,
+        _ -> "none",
+    }
+}
+
+fn first_shout() -> String {
+    let xs = [|None, Some(1)|]
+    match xs[1] {
+        Some(o) -> shout(o),
+        _ -> "missing",
+    }
+}
+"#;
+    let (result, _) = infer_program_from_source(source);
+    assert!(
+        has_diagnostic_code(&result, "E300"),
+        "expected E300 for an `Option<Int>` passed as an `Option<String>`, got: {:#?}",
+        result.diagnostics
+    );
+}
+
 #[test]
 fn infer_array_literal_with_equivalent_generic_map_elements_stays_concrete() {
     let source = r##"
