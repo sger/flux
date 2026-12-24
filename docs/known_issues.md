@@ -4848,6 +4848,29 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-340 — A call of `list` is accepted at any type — FIXED 2026-12-24
+
+**Severity:** High (natively a wrong answer, with no compile error) · **Area:** `infer_call_unresolved_callee` (`src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-24 (`main` at 25334f5b, `vm` and `llvm`); **verified fixed** 2026-12-24 · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+
+```flux
+fn main() with IO {
+    let x: Int = list(1, 2)
+    print(x + 1)
+}
+```
+
+The VM stopped with "Cannot add List and Int values", and natively the program
+printed a number such as 2149401365.
+
+`list` takes any number of arguments, so it has no scheme, and inference
+treated it as a name it doesn't know: its call had the type of whatever it was
+used as. The typed lint saw a call of a function of that type and had nothing
+to compare it with, until `promote_builtins` made it a `MakeList`.
+
+**Fixed:** a call of `list` is inferred as the list literal of its arguments
+is, so the program above is an E300, and so is `list(1, "a")`. A binding named
+`list` is still called as itself.
+
 ### KI-339 — Natively, a clause that calls `resume` before its last act runs as if that call gave back its argument — FIXED 2026-12-24
 
 **Severity:** High (silent wrong output) · **Area:** `is_arm_tail_resumptive` (`src/core/passes/tail_resumptive.rs`) · **Verified:** 2026-12-24 (also `main` at 25334f5b); **verified fixed** 2026-12-24 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 3, typing the evidence pass
