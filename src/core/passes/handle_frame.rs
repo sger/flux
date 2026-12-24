@@ -170,6 +170,25 @@ mod tests {
         assert!(tr(resume_of(handle(perform(), resume_x()))));
     }
 
+    /// Called where the perform was, `resume` gives back its argument, which
+    /// is the clause's value only as its last act. A clause that also resumes
+    /// before that needs the rest of the handled code to run each time.
+    #[test]
+    fn a_clause_that_also_resumes_before_its_last_act_is_not_tail_resumptive_ki339() {
+        let let_first = |rhs| CoreExpr::Let {
+            var: binder(4),
+            rhs: Box::new(rhs),
+            body: Box::new(resume_of(CoreExpr::bound_var(&binder(4), Span::default()))),
+            span: Span::default(),
+        };
+        let tr = |clause| {
+            is_core_handler_tail_resumptive(Symbol::new(900), &handlers_of(handle(int(0), clause)))
+        };
+        assert!(tr(let_first(int(1))));
+        assert!(!tr(let_first(resume_x())));
+        assert!(!tr(resume_of(resume_x())));
+    }
+
     #[test]
     fn a_body_that_performs_or_computes_after_a_call_gets_a_frame() {
         let performs = handle_body_frames(handle(perform(), int(100)));
