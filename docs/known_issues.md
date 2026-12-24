@@ -68,6 +68,49 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
+
+**Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 25334f5b, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+
+```flux
+fn main() with IO {
+    fn dbl(a) { a + a }
+    fn wrap(x) { dbl(x) }
+    print(dbl(2))
+    print(wrap("a"))
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [RecordedTypeMismatch] in `main` `wrap` is `(Int) -> Int`, but `(String) -> String` is needed
+```
+
+`dbl` raises a constraint and has no signature, so it has one type, which
+`dbl(2)` makes `(Int) -> Int`. `wrap` passes `x` to it, so it should have one
+type too, and `wrap("a")` should be an ordinary type error (E300). Instead
+`wrap` is generalised: it reads the environment's free variables as they were
+stored (`TypeEnv::free_vars`), not through the substitution, and misses that
+`x`'s variable is in `dbl`'s type. A `let` reads them through it
+([KI-096](#ki-096)).
+
+Without `dbl(2)`, the program compiles and prints the right thing, since
+nothing fixes `dbl`'s type and its code stays generic.
+
+**Why it isn't a one-line fix.** Reading through the substitution, and leaving
+out the function's own placeholder, reports the program above. But
+`Flow.List.sort` depends on the looseness: `sort<a: Ord>` calls
+`merge_sort_by`, which has a constraint and no signature, and `sort` then
+lost its `Ord` parameter. So did every user function that works today only
+because of this. The fix needs signatures on those helpers, or constrained
+functions generalised without one.
+
+The typed lint's scope check (`src/core/passes/lint/type_scope.rs`) leaves out
+a type variable that was out of scope before the pass, for this issue.
+
+**Workaround:** define the helper at the top level with a signature,
+`fn dbl<a: Num>(a: a) -> a`. A nested one stops on the VM ([KI-326](#ki-326)).
+
 ### KI-330 — Natively, a module's cached object doesn't say whether it was compiled as the entry file
 
 **Severity:** Medium (loud, and `--no-cache` works around it) · **Area:** native module cache (`compute_native_cache_key`, `src/driver/pipeline/native/parallel.rs`) · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, running the corpus natively with a cache
