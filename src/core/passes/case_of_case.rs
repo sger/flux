@@ -18,6 +18,7 @@ use crate::core::{CoreAlt, CoreExpr};
 use crate::shared::opt_bisect;
 
 use super::helpers::{expr_size, map_children};
+use super::type_layers::split_types;
 
 /// Maximum total node count of outer alternatives before we skip the
 /// transformation to avoid code size explosion.
@@ -42,6 +43,7 @@ pub fn case_of_case(expr: CoreExpr) -> CoreExpr {
                 })
                 .collect();
 
+            let (scrutinee, types) = split_types(scrutinee);
             // Check if the (now-simplified) scrutinee is itself a Case.
             if let CoreExpr::Case {
                 scrutinee: inner_scrutinee,
@@ -63,12 +65,12 @@ pub fn case_of_case(expr: CoreExpr) -> CoreExpr {
                     })
                 {
                     return CoreExpr::Case {
-                        scrutinee: Box::new(CoreExpr::Case {
+                        scrutinee: Box::new(types.around(CoreExpr::Case {
                             scrutinee: inner_scrutinee,
                             alts: inner_alts,
-                            join_ty: inner_join_ty.clone(),
+                            join_ty: inner_join_ty,
                             span: inner_span,
-                        }),
+                        })),
                         alts: outer_alts,
                         join_ty: outer_join_ty,
                         span: outer_span,
@@ -80,7 +82,7 @@ pub fn case_of_case(expr: CoreExpr) -> CoreExpr {
                     .into_iter()
                     .map(|mut inner_alt| {
                         inner_alt.rhs = CoreExpr::Case {
-                            scrutinee: Box::new(inner_alt.rhs),
+                            scrutinee: Box::new(types.around(inner_alt.rhs)),
                             alts: outer_alts.clone(),
                             join_ty: outer_join_ty.clone(),
                             span: outer_span,
@@ -95,12 +97,13 @@ pub fn case_of_case(expr: CoreExpr) -> CoreExpr {
                 CoreExpr::Case {
                     scrutinee: inner_scrutinee,
                     alts: new_inner_alts,
-                    join_ty: inner_join_ty,
+                    // Each arm now gives what the outer case does.
+                    join_ty: outer_join_ty,
                     span: inner_span,
                 }
             } else {
                 CoreExpr::Case {
-                    scrutinee: Box::new(scrutinee),
+                    scrutinee: Box::new(types.around(scrutinee)),
                     alts: outer_alts,
                     join_ty: outer_join_ty,
                     span: outer_span,
@@ -116,7 +119,10 @@ pub fn case_of_case(expr: CoreExpr) -> CoreExpr {
         | CoreExpr::PrimOp { .. }
         | CoreExpr::Return { .. }
         | CoreExpr::Perform { .. }
-        | CoreExpr::Handle { .. } => map_children(expr, case_of_case),
+        | CoreExpr::Handle { .. }
+        | CoreExpr::TyLam { .. }
+        | CoreExpr::TyApp { .. }
+        | CoreExpr::Typed { .. } => map_children(expr, case_of_case),
         other => other,
     }
 }

@@ -6,8 +6,8 @@
 //! arguments in [`super::instantiate`], once each name is bound.
 //!
 //! None of it is written when the caller has no records or no evidence, as
-//! for a test's program, and none of it is left after
-//! [`erase_types`](crate::core::erase_types).
+//! for a test's program. The Core passes keep it up to date, and
+//! [`erase_types`](crate::core::erase_types) removes it after them.
 
 use std::collections::BTreeSet;
 

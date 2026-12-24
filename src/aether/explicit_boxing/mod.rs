@@ -574,8 +574,8 @@ impl Boxer<'_> {
                         var.rep = primop_result_rep(&typed);
                     }
                 }
-                // A worker's raw result stays raw: ANF types a call's binder
-                // from `scalar_result_reps`, which has no Floats.
+                // A worker's raw result stays raw, where the call's own type
+                // is unknown and its binder is a tagged word.
                 if var.rep == FluxRep::TaggedRep
                     && let Some(kind) = self.raw_call_result(&rhs)
                 {
