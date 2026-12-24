@@ -704,7 +704,10 @@ effects, have none either. What Phase 3 decided:
 - **What it costs**, in instructions on 14 programs compiled to bytecode against
   `main`: keeping the types adds 2.4 to 4.6%, and 3.6 to 6.9% with `-O`. Running
   the type rules after simplification and after normalization adds 0.4 to 1.2%
-  more.
+  more. The compiler allocates 12.7% more over the parity corpus, about 10% per
+  program and 15% with `-O`. The programs it makes are level with `main`'s: the
+  VM runs the same instructions and allocations, and the native benchmarks are
+  within 0.5% or better.
 
 KI-339 was found here, by reading a pass and not by the lint: natively, a clause
 that calls `resume` before its last act could lose the rest of the clause.
