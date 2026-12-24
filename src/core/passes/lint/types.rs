@@ -1,6 +1,6 @@
 //! The value rules of the typed lint (proposal 0213, rules 1 to 7).
 //!
-//! Works out the type of each expression in lowering's output from its parts,
+//! Works out the type of each expression from its parts,
 //! and compares it with the type its surroundings need. Core at this point
 //! says what each polymorphic name is used at, so nothing is inferred: a
 //! disagreement is a bug in lowering or in what it was given, which both
@@ -14,17 +14,21 @@
 //!
 //! An `intrinsic fn` is its own primitive's signature, so a primitive with a
 //! recorded type is trusted. The rest are the operators and literals lowering
-//! writes itself, whose signatures are in [`super::signatures`].
+//! writes itself, whose signatures are in `core::signatures`.
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
-use super::{CoreLintError, CoreLintErrorKind as Rule, signatures::Signature};
+use super::{CoreLintError, CoreLintErrorKind as Rule, type_scope};
 use crate::{
     core::{
-        CoreBinder, CoreBinderId, CoreEffectRow, CoreExpr, CoreHandler, CoreLit, CorePat,
-        CorePrimOp, CoreProgram, CoreTag, CoreType, TypeComparison, TypeId,
-        display::describe_types,
+        AssocTable, CoreBinder, CoreBinderId, CoreDef, CoreEffectRow, CoreExpr, CoreHandler,
+        CorePat, CorePrimOp, CoreProgram, CoreTag, CoreType, CtorTable, DictTable, TypeComparison,
+        TypeId, TypeTable, display::describe_types, signatures::Signature, type_of::lit_type,
     },
+    diagnostics::position::Span,
     syntax::{Identifier, interner::Interner},
     types::{TypeVarId, kind::Kind},
 };
@@ -42,8 +46,69 @@ pub struct TypeCheck {
 /// return to its place, or it is a module's name.
 type Ty<'a> = Option<Cow<'a, CoreType>>;
 
-/// A type Core doesn't record: a variable nothing binds.
-static UNKNOWN: CoreType = CoreType::Var(TypeVarId::MAX);
+/// A type Core doesn't record.
+static UNKNOWN: CoreType = CoreType::UNKNOWN;
+
+/// What the rules read of a program besides the code they check: a pass has
+/// taken a definition out of its program when that definition is checked.
+#[derive(Clone, Copy)]
+pub struct TypeContext<'a> {
+    pub types: &'a TypeTable,
+    pub ctors: &'a CtorTable,
+    pub dicts: &'a DictTable,
+    pub assocs: &'a AssocTable,
+    pub operations: &'a HashMap<(Identifier, Identifier), CoreType>,
+    pub primitives: &'a HashMap<CorePrimOp, Option<CoreType>>,
+    pub accepted_mismatches: &'a HashSet<Span>,
+}
+
+impl<'a> TypeContext<'a> {
+    pub fn of(program: &'a CoreProgram) -> Self {
+        Self {
+            types: &program.types,
+            ctors: &program.ctors,
+            dicts: &program.dicts,
+            assocs: &program.assocs,
+            operations: &program.operations,
+            primitives: &program.primitives,
+            accepted_mismatches: &program.accepted_mismatches,
+        }
+    }
+}
+
+/// The types of a program's definitions, by binder and by name.
+#[derive(Debug, Default)]
+pub struct Globals {
+    binders: Vec<Option<TypeId>>,
+    /// For a use that isn't resolved to a binder: dictionaries are defined
+    /// after names are resolved.
+    names: HashMap<Identifier, TypeId>,
+}
+
+impl Globals {
+    pub fn of(defs: &[CoreDef]) -> Self {
+        let mut globals = Self::default();
+        for def in defs {
+            let index = def.binder.id.0 as usize;
+            if globals.binders.len() <= index {
+                globals.binders.resize(index + 1, None);
+            }
+            globals.binders[index] = def.binder.ty;
+            if let Some(ty) = def.binder.ty.filter(|_| !def.is_anonymous) {
+                globals.names.insert(def.name, ty);
+            }
+        }
+        globals
+    }
+
+    pub fn binder(&self, id: CoreBinderId) -> Option<TypeId> {
+        self.binders.get(id.0 as usize).copied().flatten()
+    }
+
+    pub fn named(&self, name: Identifier) -> Option<TypeId> {
+        self.names.get(&name).copied()
+    }
+}
 
 /// Whether this build runs the rules. Every build does, since both backends
 /// would compile what they find the same wrong way. `FLUX_CORE_TYPES=0` opts
@@ -52,34 +117,16 @@ pub fn gate() -> bool {
     std::env::var("FLUX_CORE_TYPES").as_deref() != Ok("0")
 }
 
-/// Checks every definition of `program`, which is lowering's output with its
-/// types still in it. `interner` names what an error is about.
+/// Checks every definition of `program`, whose types are still in it.
+/// `interner` names what an error is about.
 pub fn check_types(program: &CoreProgram, interner: Option<&Interner>) -> TypeCheck {
     let unnamed = Interner::new();
-    let mut checker = Checker {
-        program,
-        interner: interner.unwrap_or(&unnamed),
-        binders: Vec::new(),
-        globals: HashMap::new(),
-        rigid: Vec::new(),
-        results: Vec::new(),
-        accepted: false,
-        errors: Vec::new(),
-        unsolved: 0,
-    };
-    for def in &program.defs {
-        checker.bind(&def.binder);
-        if let Some(ty) = def.binder.ty.filter(|_| !def.is_anonymous) {
-            checker.globals.insert(def.name, ty);
-        }
-    }
+    let globals = Globals::of(&program.defs);
+    let mut checker =
+        Checker::new(TypeContext::of(program), &globals, interner.unwrap_or(&unnamed));
     let mut unsolved = HashMap::new();
     for def in &program.defs {
-        let already = checker.errors.len();
-        checker.binding(&def.binder, &def.expr);
-        for error in &mut checker.errors[already..] {
-            error.def_name = Some(def.name);
-        }
+        checker.definition(def, &def.expr);
         let count = std::mem::take(&mut checker.unsolved);
         if count > 0 {
             *unsolved.entry(def.name).or_default() += count;
@@ -88,16 +135,37 @@ pub fn check_types(program: &CoreProgram, interner: Option<&Interner>) -> TypeCh
     TypeCheck { errors: checker.errors, unsolved }
 }
 
+/// Checks `expr` as the body of `def`, which a pass has taken it out of.
+/// `quantified` is the type variables its `TyLam`s bound before the pass
+/// ([`type_scope`]).
+pub fn check_definition(
+    def: &CoreDef,
+    expr: &CoreExpr,
+    context: TypeContext<'_>,
+    globals: &Globals,
+    quantified: &type_scope::Quantified,
+    interner: Option<&Interner>,
+) -> Vec<CoreLintError> {
+    let unnamed = Interner::new();
+    let mut checker = Checker::new(context, globals, interner.unwrap_or(&unnamed));
+    checker.definition(def, expr);
+    let mut errors = checker.errors;
+    errors.extend(type_scope::escaped(expr, quantified, context.types).into_iter().map(|var| {
+        let message = format!("a type names the type variable {var}, which nothing binds there");
+        CoreLintError { kind: Rule::EscapedTypeVar, message, def_name: Some(def.name) }
+    }));
+    errors
+}
+
 struct Checker<'a> {
-    program: &'a CoreProgram,
+    program: TypeContext<'a>,
     interner: &'a Interner,
-    /// Each binder's type by its id. A binder's id is its own in all of
-    /// lowering's output, so a type needn't leave with its scope, which the
-    /// structural lint checks.
+    /// The type of each local binder in scope, by its id.
     binders: Vec<Option<TypeId>>,
-    /// The type of each definition by name, for a use that isn't resolved to
-    /// one: dictionaries are defined after names are resolved.
-    globals: HashMap<Identifier, TypeId>,
+    /// What each binder in scope replaced in `binders`, to put back when it
+    /// leaves. A pass can copy a binder under itself, at another type.
+    shadowed: Vec<(CoreBinderId, Option<TypeId>)>,
+    globals: &'a Globals,
     /// The type variables the enclosing `TyLam`s bind.
     rigid: Vec<TypeVarId>,
     /// The result type of each enclosing function, for `return`.
@@ -111,16 +179,52 @@ struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    fn new(program: TypeContext<'a>, globals: &'a Globals, interner: &'a Interner) -> Self {
+        Self {
+            program,
+            interner,
+            binders: Vec::new(),
+            shadowed: Vec::new(),
+            globals,
+            rigid: Vec::new(),
+            results: Vec::new(),
+            accepted: false,
+            errors: Vec::new(),
+            unsolved: 0,
+        }
+    }
+
+    fn definition(&mut self, def: &CoreDef, expr: &'a CoreExpr) {
+        let already = self.errors.len();
+        self.binding(&def.binder, expr);
+        for error in &mut self.errors[already..] {
+            error.def_name = Some(def.name);
+        }
+    }
+
     fn bind(&mut self, binder: &CoreBinder) {
         let index = binder.id.0 as usize;
         if self.binders.len() <= index {
             self.binders.resize(index + 1, None);
         }
+        self.shadowed.push((binder.id, self.binders[index]));
         self.binders[index] = binder.ty;
     }
 
+    /// Runs `check`, then ends the scope of each binder it bound.
+    fn scoped<R>(&mut self, check: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = self.shadowed.len();
+        let result = check(self);
+        for (id, ty) in self.shadowed.drain(outer..).rev() {
+            self.binders[id.0 as usize] = ty;
+        }
+        result
+    }
+
     fn bound(&self, id: CoreBinderId) -> Option<&'a CoreType> {
-        let ty = (*self.binders.get(id.0 as usize)?)?;
+        let index = id.0 as usize;
+        let local = self.binders.get(index).copied().flatten();
+        let ty = local.or_else(|| self.globals.binder(id))?;
         Some(self.program.types.get(ty))
     }
 
@@ -166,7 +270,7 @@ impl<'a> Checker<'a> {
     fn same(&mut self, a: &CoreType, b: &CoreType) -> bool {
         let rigid = &self.rigid;
         let is_rigid = |var| rigid.contains(&var);
-        let mut comparison = TypeComparison::new(&self.program.assocs, &is_rigid);
+        let mut comparison = TypeComparison::new(self.program.assocs, &is_rigid);
         let same = comparison.same(a, b);
         let used_unsolved = comparison.used_unsolved;
         self.unsolved += usize::from(same && used_unsolved);
@@ -217,9 +321,20 @@ impl<'a> Checker<'a> {
 
     fn expr(&mut self, expr: &'a CoreExpr) -> Ty<'a> {
         let accepted = self.program.accepted_mismatches.contains(&expr.span());
+        self.leniently(accepted, |this| this.checked(expr, accepted))
+    }
+
+    /// Runs `check` on an expression whose own errors count for nothing when
+    /// `accepted`.
+    fn leniently<R>(&mut self, accepted: bool, check: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::replace(&mut self.accepted, accepted);
-        let ty = self.type_of(expr);
+        let result = check(self);
         self.accepted = outer;
+        result
+    }
+
+    fn checked(&mut self, expr: &'a CoreExpr, accepted: bool) -> Ty<'a> {
+        let ty = self.scoped(|this| this.type_of(expr));
         if accepted { ty.map(|_| Cow::Borrowed(&UNKNOWN)) } else { ty }
     }
 
@@ -228,7 +343,7 @@ impl<'a> Checker<'a> {
             CoreExpr::Var { var, .. } => {
                 let ty = match var.binder {
                     Some(id) => self.bound(id),
-                    None => self.globals.get(&var.name).map(|ty| self.program.types.get(*ty)),
+                    None => self.globals.named(var.name).map(|ty| self.program.types.get(ty)),
                 };
                 Some(Cow::Borrowed(ty.unwrap_or(&UNKNOWN)))
             }
@@ -257,14 +372,16 @@ impl<'a> Checker<'a> {
                 let mut result = join_ty.as_ref().map(Cow::Borrowed);
                 let mut yields = false;
                 for alt in alts {
-                    self.pattern(&alt.pat, scrutinee.as_deref());
-                    if let Some(guard) = &alt.guard {
-                        let guard = self.expr(guard);
-                        self.expect(Rule::AlternativeMismatch, &guard, &CoreType::Bool, |_| {
-                            "a guard".to_string()
-                        });
-                    }
-                    let found = self.expr(&alt.rhs);
+                    let found = self.scoped(|this| {
+                        this.pattern(&alt.pat, scrutinee.as_deref());
+                        if let Some(guard) = &alt.guard {
+                            let guard = this.expr(guard);
+                            this.expect(Rule::AlternativeMismatch, &guard, &CoreType::Bool, |_| {
+                                "a guard".to_string()
+                            });
+                        }
+                        this.expr(&alt.rhs)
+                    });
                     yields |= found.is_some();
                     match &result {
                         Some(expected) => {
@@ -316,6 +433,13 @@ impl<'a> Checker<'a> {
                 let polymorphic = self.expr(expr)?;
                 Some(Cow::Owned(self.instantiate(&polymorphic, tys)))
             }
+            // A pass moved what inference accepted: what this wraps is
+            // checked on its own, as an accepted span is.
+            CoreExpr::Typed { expr, ty: TypeId::UNKNOWN, .. } => {
+                let ty = self.leniently(true, |this| this.checked(expr, true));
+                self.unsolved += 1;
+                ty
+            }
             CoreExpr::Typed { expr, ty, .. } => {
                 let ty = self.program.types.get(*ty);
                 self.recorded(expr, ty);
@@ -348,7 +472,7 @@ impl<'a> Checker<'a> {
     /// this program defines all the same is a dictionary or an instance's
     /// method, and generated code passes it no type arguments.
     fn global(&mut self, name: Identifier, ty: &CoreType) {
-        let Some(&defined) = self.globals.get(&name) else {
+        let Some(defined) = self.globals.named(name) else {
             return;
         };
         let defined = self.program.types.get(defined);
@@ -554,7 +678,7 @@ impl<'a> Checker<'a> {
                     .collect(),
             ),
             (CorePrimOp::MakeTuple, CoreType::Dict(..)) => self.program.dicts.fields_at(&ty),
-            _ => None,
+            _ => self.declared_params(op, &ty).filter(|params| params.len() == args.len()),
         };
         match parts {
             Some(parts) => {
@@ -562,6 +686,26 @@ impl<'a> Checker<'a> {
             }
             None => args.iter().for_each(|arg| drop(self.expr(arg))),
         }
+    }
+
+    /// What a primitive that was a call takes when it returns a `result`. A
+    /// type variable the result doesn't say stands for any type.
+    fn declared_params(&self, op: CorePrimOp, result: &CoreType) -> Option<Vec<CoreType>> {
+        let declared = self.program.primitives.get(&op)?.as_ref()?;
+        let (vars, body) = match declared {
+            CoreType::Forall(vars, body) => (vars.as_slice(), body.as_ref()),
+            body => (&[][..], body),
+        };
+        let CoreType::Function(params, _, returned) = body else {
+            return None;
+        };
+        let bound = vars.iter().map(|(var, _)| *var).collect();
+        let mut args = HashMap::new();
+        returned.match_instance(result, &bound, &mut args);
+        for (var, _) in vars {
+            args.entry(*var).or_insert_with(|| UNKNOWN.clone());
+        }
+        Some(params.iter().map(|param| param.substitute(&args)).collect())
     }
 
     /// Rule 6 for a primitive lowering writes itself.
@@ -693,7 +837,7 @@ impl<'a> Checker<'a> {
             format!("the body of a handler of `{}`", this.name(effect))
         });
         for handler in handlers {
-            self.clause(handler, effect, state.as_ref(), &result);
+            self.scoped(|this| this.clause(handler, effect, state.as_ref(), &result));
         }
         Some(result)
     }
@@ -763,16 +907,6 @@ fn name_of(expr: &CoreExpr) -> Option<Identifier> {
         CoreExpr::MemberAccess { member, .. } => Some(*member),
         CoreExpr::TyApp { expr, .. } | CoreExpr::Typed { expr, .. } => name_of(expr),
         _ => None,
-    }
-}
-
-fn lit_type(lit: &CoreLit) -> CoreType {
-    match lit {
-        CoreLit::Int(_) => CoreType::Int,
-        CoreLit::Float(_) => CoreType::Float,
-        CoreLit::Bool(_) => CoreType::Bool,
-        CoreLit::String(_) => CoreType::String,
-        CoreLit::Unit => CoreType::Unit,
     }
 }
 

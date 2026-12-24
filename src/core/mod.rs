@@ -17,12 +17,15 @@ use crate::{
     },
     types::{TypeVarId, kind::Kind},
 };
+use passes::lint::LintFlags;
 
 pub mod display;
 mod erase;
 pub mod lower_ast;
 pub mod passes;
+mod signatures;
 pub mod to_ir;
+pub mod type_of;
 pub mod types;
 
 pub use erase::erase_types;
@@ -47,8 +50,8 @@ pub struct CoreBinder {
     /// Defaults to `TaggedRep` (a tagged word) when type is unknown.
     pub rep: FluxRep,
     /// The binder's type, in its program's [`TypeTable`] (proposal 0213).
-    /// Lowering gives every binder it makes one; a pass's new binders have
-    /// none until Phase 3.
+    /// Lowering and the Core passes give every binder they make one. Aether's
+    /// own binders have only a `rep`.
     pub ty: Option<TypeId>,
 }
 
@@ -2223,8 +2226,9 @@ pub enum CoreExpr {
     /// `Forall` of them.
     ///
     /// This and the next two nodes hold types and nothing else. Lowering
-    /// writes them, the typed lint reads them, and [`erase_types`] removes
-    /// them before the first pass (proposal 0213, Phase 2).
+    /// writes them, the passes keep them up to date and the typed lint reads
+    /// them. [`erase_types`] removes them after the last Core pass (proposal
+    /// 0213).
     TyLam {
         vars: Vec<(TypeVarId, Kind)>,
         expr: Box<CoreExpr>,
@@ -2346,9 +2350,15 @@ pub struct CoreProgram {
     pub assocs: AssocTable,
     /// The type of each effect operation it performs, by effect and name.
     pub operations: HashMap<(Identifier, Identifier), CoreType>,
+    /// The declared type of each primitive whose calls became operations, or
+    /// `None` where two functions that are one primitive disagree.
+    pub primitives: HashMap<CorePrimOp, Option<CoreType>>,
     /// Where inference let two types disagree. An expression here isn't
     /// checked against its surroundings.
     pub accepted_mismatches: HashSet<Span>,
+    /// What the lint can check of it: the type rules need lowering's types,
+    /// which a test's program or an erased one doesn't have.
+    pub lint: LintFlags,
 }
 
 impl CoreProgram {
@@ -2362,7 +2372,9 @@ impl CoreProgram {
             dicts: DictTable::default(),
             assocs: AssocTable::default(),
             operations: HashMap::new(),
+            primitives: HashMap::new(),
             accepted_mismatches: HashSet::new(),
+            lint: LintFlags::default(),
         }
     }
 }
@@ -2491,6 +2503,42 @@ impl CoreExpr {
                 .chain(handlers.iter_mut().map(|handler| &mut handler.body))
                 .collect(),
         }
+    }
+
+    /// What a pass leaves where it takes an expression out to change it.
+    pub(crate) fn placeholder() -> CoreExpr {
+        CoreExpr::Lit(CoreLit::Unit, Span::default())
+    }
+
+    /// The expression inside any type nodes around this one, which is what
+    /// runs: `f` for `(f : Int -> a)@[Bool]`.
+    pub fn untyped(&self) -> &CoreExpr {
+        match self {
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => expr.untyped(),
+            expr => expr,
+        }
+    }
+
+    /// [`Self::untyped`], to change it.
+    pub fn untyped_mut(&mut self) -> &mut CoreExpr {
+        match self {
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => expr.untyped_mut(),
+            expr => expr,
+        }
+    }
+
+    /// This expression, whose type Core doesn't know, or knows is wrong: the
+    /// lint doesn't check it against its surroundings.
+    pub fn unchecked(self) -> CoreExpr {
+        if matches!(self, CoreExpr::Typed { ty: TypeId::UNKNOWN, .. }) {
+            return self;
+        }
+        let span = self.span();
+        CoreExpr::Typed { expr: Box::new(self), ty: TypeId::UNKNOWN, span }
     }
 
     pub fn apply(func: CoreExpr, args: Vec<CoreExpr>, span: Span) -> CoreExpr {

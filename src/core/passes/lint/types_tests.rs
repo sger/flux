@@ -17,82 +17,89 @@ use crate::{
     types::{TypeVarId, infer_type::InferType, kind::Kind, type_env::TypeEnv},
 };
 
-const A: TypeVarId = 1;
+pub(in crate::core::passes) const A: TypeVarId = 1;
 
-fn s() -> Span {
+pub(in crate::core::passes) fn s() -> Span {
     Span::default()
 }
 
-fn int(value: i64) -> CoreExpr {
+pub(in crate::core::passes) fn int(value: i64) -> CoreExpr {
     CoreExpr::Lit(CoreLit::Int(value), s())
 }
 
-fn boolean() -> CoreExpr {
+pub(in crate::core::passes) fn boolean() -> CoreExpr {
     CoreExpr::Lit(CoreLit::Bool(true), s())
 }
 
-fn string() -> CoreExpr {
+pub(in crate::core::passes) fn string() -> CoreExpr {
     CoreExpr::Lit(CoreLit::String("s".to_string()), s())
 }
 
-fn function(params: &[CoreType], result: CoreType) -> CoreType {
+pub(in crate::core::passes) fn function(params: &[CoreType], result: CoreType) -> CoreType {
     CoreType::Function(params.to_vec(), CoreEffectRow::pure(), Box::new(result))
 }
 
-fn option(ty: CoreType) -> CoreType {
+pub(in crate::core::passes) fn option(ty: CoreType) -> CoreType {
     CoreType::Option(Box::new(ty))
 }
 
-fn list(ty: CoreType) -> CoreType {
+pub(in crate::core::passes) fn list(ty: CoreType) -> CoreType {
     CoreType::List(Box::new(ty))
 }
 
-fn primop(op: CorePrimOp, args: Vec<CoreExpr>) -> CoreExpr {
+pub(in crate::core::passes) fn primop(op: CorePrimOp, args: Vec<CoreExpr>) -> CoreExpr {
     CoreExpr::PrimOp { op, args, span: s() }
 }
 
-fn call(func: CoreExpr, args: Vec<CoreExpr>) -> CoreExpr {
+pub(in crate::core::passes) fn call(func: CoreExpr, args: Vec<CoreExpr>) -> CoreExpr {
     CoreExpr::App { func: Box::new(func), args, span: s() }
 }
 
-fn var(binder: CoreBinder) -> CoreExpr {
+pub(in crate::core::passes) fn var(binder: CoreBinder) -> CoreExpr {
     CoreExpr::bound_var(&binder, s())
 }
 
-fn some(value: CoreExpr) -> CoreExpr {
+pub(in crate::core::passes) fn some(value: CoreExpr) -> CoreExpr {
     CoreExpr::Con { tag: CoreTag::Some, fields: vec![value], span: s() }
 }
 
-fn returning(value: CoreExpr) -> CoreExpr {
+pub(in crate::core::passes) fn returning(value: CoreExpr) -> CoreExpr {
     CoreExpr::Return { value: Box::new(value), span: s() }
 }
 
 /// `match scrutinee { pat if guard -> rhs, ... }`
-fn case(scrutinee: CoreExpr, alts: Vec<(CorePat, Option<CoreExpr>, CoreExpr)>) -> CoreExpr {
+pub(in crate::core::passes) fn case(
+    scrutinee: CoreExpr,
+    alts: Vec<(CorePat, Option<CoreExpr>, CoreExpr)>,
+) -> CoreExpr {
     let alts =
         alts.into_iter().map(|(pat, guard, rhs)| CoreAlt { pat, guard, rhs, span: s() }).collect();
     CoreExpr::Case { scrutinee: Box::new(scrutinee), alts, join_ty: None, span: s() }
 }
 
 /// A program being written, one definition's expression at a time.
-struct Core(CoreProgram);
+pub(in crate::core::passes) struct Core(pub(in crate::core::passes) CoreProgram);
 
 impl Core {
-    fn new() -> Self {
+    pub(in crate::core::passes) fn new() -> Self {
         Self(CoreProgram::new(Vec::new(), Vec::new()))
     }
 
     /// The variable `id`, of type `ty`.
-    fn binder(&mut self, id: u32, ty: CoreType) -> CoreBinder {
+    pub(in crate::core::passes) fn binder(&mut self, id: u32, ty: CoreType) -> CoreBinder {
         let ty = self.0.types.intern(ty);
         CoreBinder::typed(CoreBinderId(id), Symbol::new(id), ty, &self.0.types)
     }
 
-    fn typed(&mut self, expr: CoreExpr, ty: CoreType) -> CoreExpr {
+    pub(in crate::core::passes) fn typed(&mut self, expr: CoreExpr, ty: CoreType) -> CoreExpr {
         CoreExpr::Typed { expr: Box::new(expr), ty: self.0.types.intern(ty), span: s() }
     }
 
-    fn lambda(params: Vec<CoreBinder>, result_ty: CoreType, body: CoreExpr) -> CoreExpr {
+    pub(in crate::core::passes) fn lambda(
+        params: Vec<CoreBinder>,
+        result_ty: CoreType,
+        body: CoreExpr,
+    ) -> CoreExpr {
         CoreExpr::Lam {
             params,
             param_types: Vec::new(),
@@ -102,12 +109,21 @@ impl Core {
         }
     }
 
-    fn bind(var: CoreBinder, rhs: CoreExpr, body: CoreExpr) -> CoreExpr {
+    pub(in crate::core::passes) fn bind(
+        var: CoreBinder,
+        rhs: CoreExpr,
+        body: CoreExpr,
+    ) -> CoreExpr {
         CoreExpr::Let { var, rhs: Box::new(rhs), body: Box::new(body), span: s() }
     }
 
     /// Adds the definition `id`, of type `ty`.
-    fn define(&mut self, id: u32, ty: CoreType, expr: CoreExpr) -> CoreBinder {
+    pub(in crate::core::passes) fn define(
+        &mut self,
+        id: u32,
+        ty: CoreType,
+        expr: CoreExpr,
+    ) -> CoreBinder {
         let binder = self.binder(id, ty);
         self.0.defs.push(CoreDef {
             name: binder.name,

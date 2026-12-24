@@ -79,12 +79,12 @@ letrec __tc_m8_466C6F772E416464_Add_String_add : (String, String) -> String =
 
 letrec assert_failed : (String) -> <Console> Unit =
 λname#57: String.
-    let %t1: ? = Add("ASSERTION FAILED: ", name#57)
+    let %t1: String = Add("ASSERTION FAILED: ", name#57)
     perform Console.println(#4001391[synthetic]#1391)
 
 letrec assert_eq : forall a. (a, a) -> <Console> Unit =
 λa#59: a, b#60: a.
-    let %t2: Unit = (let %t3: ? = CmpEq(a#59, b#60)
+    let %t2: Unit = (let %t3: Bool = CmpEq(a#59, b#60)
     case #4001392[synthetic]#1392 of
       true →
         ()
@@ -97,7 +97,7 @@ letrec assert_eq : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_neq : forall a. (a, a) -> <Console> Unit =
 λa#66: a, b#67: a.
-    let %t7: Unit = (let %t8: ? = CmpNe(a#66, b#67)
+    let %t7: Unit = (let %t8: Bool = CmpNe(a#66, b#67)
     case #4001393[synthetic]#1393 of
       true →
         ()
@@ -117,7 +117,7 @@ letrec assert_true : (Bool) -> <Console> Unit =
 
 letrec assert_false : (Bool) -> <Console> Unit =
 λx#74: Bool.
-    let %t11: Unit = (let %t12: ? @Bool = Not(x#74)
+    let %t11: Unit = (let %t12: Bool = Not(x#74)
     case #4001394[synthetic]#1394 of
       true →
         ()
@@ -127,7 +127,7 @@ letrec assert_false : (Bool) -> <Console> Unit =
 
 letrec assert_gt : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#79: Dict<Ord<a>>, a#77: a, b#78: a.
-    let %t13: Unit = (let %t14: ? = (let %t15: ? = __dict_m8_466C6F772E4F7264_Ord#79.4
+    let %t13: Unit = (let %t14: Bool = (let %t15: (a, a) -> <Panic> Bool = __dict_m8_466C6F772E4F7264_Ord#79.4
     #4001395[synthetic]#1395(a#77, b#78))
     case #4001396[synthetic]#1396 of
       true →
@@ -138,7 +138,7 @@ letrec assert_gt : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_lt : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#84: Dict<Ord<a>>, a#82: a, b#83: a.
-    let %t16: Unit = (let %t17: ? = (let %t18: ? = __dict_m8_466C6F772E4F7264_Ord#84.2
+    let %t16: Unit = (let %t17: Bool = (let %t18: (a, a) -> <Panic> Bool = __dict_m8_466C6F772E4F7264_Ord#84.2
     #4001397[synthetic]#1397(a#82, b#83))
     case #4001398[synthetic]#1398 of
       true →
@@ -149,7 +149,7 @@ letrec assert_lt : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_gte : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#89: Dict<Ord<a>>, a#87: a, b#88: a.
-    let %t19: Unit = (let %t20: ? = (let %t21: ? = __dict_m8_466C6F772E4F7264_Ord#89.5
+    let %t19: Unit = (let %t20: Bool = (let %t21: (a, a) -> <Panic> Bool = __dict_m8_466C6F772E4F7264_Ord#89.5
     #4001399[synthetic]#1399(a#87, b#88))
     case #4001400[synthetic]#1400 of
       true →
@@ -160,7 +160,7 @@ letrec assert_gte : forall a. (a, a) -> <Console> Unit =
 
 letrec assert_lte : forall a. (a, a) -> <Console> Unit =
 λ__dict_m8_466C6F772E4F7264_Ord#94: Dict<Ord<a>>, a#92: a, b#93: a.
-    let %t22: Unit = (let %t23: ? = (let %t24: ? = __dict_m8_466C6F772E4F7264_Ord#94.3
+    let %t22: Unit = (let %t23: Bool = (let %t24: (a, a) -> <Panic> Bool = __dict_m8_466C6F772E4F7264_Ord#94.3
     #4001401[synthetic]#1401(a#92, b#93))
     case #4001402[synthetic]#1402 of
       true →
@@ -172,7 +172,7 @@ letrec assert_lte : forall a. (a, a) -> <Console> Unit =
 letrec assert_len : forall a. (a, Int) -> <Console> Unit =
 λcollection#97: a, expected#98: Int.
     let actual#100: Int = Len(collection#97)
-    let %t25: Unit = (let %t26: ? @Bool = ICmpEq(actual#100, expected#98)
+    let %t25: Unit = (let %t26: Bool = ICmpEq(actual#100, expected#98)
     case #4001403[synthetic]#1403 of
       true →
         ()
@@ -195,258 +195,258 @@ letrec try_catch : forall a, b. (() -> <b> a) -> (String, String) =
 
 letrec debug : forall a. (a) -> <Debug> a =
 λx#108: a.
-    let %t28: Unit = (let %t29: ? @Box = ToString(x#108)
+    let %t28: Unit = (let %t29: String = ToString(x#108)
     perform Debug.trace(#4001404[synthetic]#1404))
     x#108
 
 letrec debug_labeled : forall a. (String, a) -> <Debug> a =
 λlabel#111: String, x#112: a.
-    let %t30: Unit = (let %t31: ? = (let %t32: ? = Add(label#111, " = ")
-    let %t33: ? @Box = ToString(x#112)
+    let %t30: Unit = (let %t31: String = (let %t32: String = Add(label#111, " = ")
+    let %t33: String = ToString(x#112)
     Add(#4001405[synthetic]#1405, #4001406[synthetic]#1406))
     perform Debug.trace(#4001407[synthetic]#1407))
     x#112
 
 letrec debug_with : forall a. ((a) -> String, a) -> <Debug> a =
 λf#115: (a) -> String, x#116: a.
-    let %t34: Unit = (let %t35: ? = f#115(x#116)
+    let %t34: Unit = (let %t35: String = f#115(x#116)
     perform Debug.trace(#4001408[synthetic]#1408))
     x#116
 
 letrec map : forall a, b. (Array<a>, (a) -> b) -> Array<b> =
 λarr#119: Array<a>, f#120: (a) -> b.
     letrec map_go#121: (Int, Array<b>) -> Array<b> = (λidx#122: Int, acc#123: Array<b>.
-      let %t36: ? @Bool = (let %t37: ? = Len(arr#119)
+      let %t36: Bool = (let %t37: Int = Len(arr#119)
       ICmpGe(idx#122, #4001409[synthetic]#1409))
       case #4001410[synthetic]#1410 of
         true →
           acc#123
         _ →
-          let %t38: ? = Index(arr#119, idx#122)
+          let %t38: Option<a> = Index(arr#119, idx#122)
           case #4001411[synthetic]#1411 of
             Some(v#124: a) →
-              let %t39: ? @Int = IAdd(idx#122, 1)
-              let %t40: ? = (let %t41: ? = f#120(v#124)
+              let %t39: Int = IAdd(idx#122, 1)
+              let %t40: Array<b> = (let %t41: b = f#120(v#124)
               push#1333(acc#123, #4001413[synthetic]#1413))
               map_go#121(#4001412[synthetic]#1412, #4001414[synthetic]#1414)
             _ →
-              let %t42: ? @Int = IAdd(idx#122, 1)
+              let %t42: Int = IAdd(idx#122, 1)
               map_go#121(#4001415[synthetic]#1415, acc#123))
-    let %t43: ? @Box = MakeArray()
+    let %t43: Array<b> = MakeArray()
     map_go#121(0, #4001416[synthetic]#1416)
 
 letrec filter : forall a. (Array<a>, (a) -> Bool) -> Array<a> =
 λarr#126: Array<a>, pred#127: (a) -> Bool.
     letrec filter_go#128: (Int, Array<a>) -> Array<a> = (λidx#129: Int, acc#130: Array<a>.
-      let %t44: ? @Bool = (let %t45: ? = Len(arr#126)
+      let %t44: Bool = (let %t45: Int = Len(arr#126)
       ICmpGe(idx#129, #4001417[synthetic]#1417))
       case #4001418[synthetic]#1418 of
         true →
           acc#130
         _ →
-          let %t46: ? = Index(arr#126, idx#129)
+          let %t46: Option<a> = Index(arr#126, idx#129)
           case #4001419[synthetic]#1419 of
             Some(v#131: a) →
-              let %t47: ? = pred#127(v#131)
+              let %t47: Bool = pred#127(v#131)
               case #4001420[synthetic]#1420 of
                 true →
-                  let %t48: ? @Int = IAdd(idx#129, 1)
-                  let %t49: ? = push#1333(acc#130, v#131)
+                  let %t48: Int = IAdd(idx#129, 1)
+                  let %t49: Array<a> = push#1333(acc#130, v#131)
                   filter_go#128(#4001421[synthetic]#1421, #4001422[synthetic]#1422)
                 _ →
-                  let %t50: ? @Int = IAdd(idx#129, 1)
+                  let %t50: Int = IAdd(idx#129, 1)
                   filter_go#128(#4001423[synthetic]#1423, acc#130)
             _ →
-              let %t51: ? @Int = IAdd(idx#129, 1)
+              let %t51: Int = IAdd(idx#129, 1)
               filter_go#128(#4001424[synthetic]#1424, acc#130))
-    let %t52: ? @Box = MakeArray()
+    let %t52: Array<a> = MakeArray()
     filter_go#128(0, #4001425[synthetic]#1425)
 
 letrec fold : forall a, b. (Array<a>, b, (b, a) -> b) -> b =
 λarr#133: Array<a>, acc#134: b, f#135: (b, a) -> b.
     letrec fold_go#136: (Int, b) -> b = (λidx#137: Int, a#138: b.
-      let %t53: ? @Bool = (let %t54: ? = Len(arr#133)
+      let %t53: Bool = (let %t54: Int = Len(arr#133)
       ICmpGe(idx#137, #4001426[synthetic]#1426))
       case #4001427[synthetic]#1427 of
         true →
           a#138
         _ →
-          let %t55: ? = Index(arr#133, idx#137)
+          let %t55: Option<a> = Index(arr#133, idx#137)
           case #4001428[synthetic]#1428 of
             Some(v#139: a) →
-              let %t56: ? @Int = IAdd(idx#137, 1)
-              let %t57: ? = f#135(a#138, v#139)
+              let %t56: Int = IAdd(idx#137, 1)
+              let %t57: b = f#135(a#138, v#139)
               fold_go#136(#4001429[synthetic]#1429, #4001430[synthetic]#1430)
             _ →
-              let %t58: ? @Int = IAdd(idx#137, 1)
+              let %t58: Int = IAdd(idx#137, 1)
               fold_go#136(#4001431[synthetic]#1431, a#138))
     fold_go#136(0, acc#134)
 
 letrec each : forall a. (Array<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#141: Array<a>, f#142: (a) -> Unit.
     letrec each_go#143: (Int) -> Unit = (λidx#144: Int.
-      let %t59: ? @Bool = (let %t60: ? = Len(arr#141)
+      let %t59: Bool = (let %t60: Int = Len(arr#141)
       ICmpGe(idx#144, #4001432[synthetic]#1432))
       case #4001433[synthetic]#1433 of
         true →
           ()
         _ →
-          let %t61: ? = Index(arr#141, idx#144)
+          let %t61: Option<a> = Index(arr#141, idx#144)
           case #4001434[synthetic]#1434 of
             Some(v#145: a) →
               let %t62: Unit = f#142(v#145)
-              let %t63: ? @Int = IAdd(idx#144, 1)
+              let %t63: Int = IAdd(idx#144, 1)
               each_go#143(#4001435[synthetic]#1435)
             _ →
-              let %t64: ? @Int = IAdd(idx#144, 1)
+              let %t64: Int = IAdd(idx#144, 1)
               each_go#143(#4001436[synthetic]#1436))
     each_go#143(0)
 
 letrec any : forall a. (Array<a>, (a) -> Bool) -> Bool =
 λarr#148: Array<a>, pred#149: (a) -> Bool.
     letrec any_go#150: (Int) -> Bool = (λidx#151: Int.
-      let %t65: ? @Bool = (let %t66: ? = Len(arr#148)
+      let %t65: Bool = (let %t66: Int = Len(arr#148)
       ICmpGe(idx#151, #4001437[synthetic]#1437))
       case #4001438[synthetic]#1438 of
         true →
           false
         _ →
-          let %t67: ? = Index(arr#148, idx#151)
+          let %t67: Option<a> = Index(arr#148, idx#151)
           case #4001439[synthetic]#1439 of
             Some(v#152: a) →
-              let %t68: ? = pred#149(v#152)
+              let %t68: Bool = pred#149(v#152)
               case #4001440[synthetic]#1440 of
                 true →
                   true
                 _ →
-                  let %t69: ? @Int = IAdd(idx#151, 1)
+                  let %t69: Int = IAdd(idx#151, 1)
                   any_go#150(#4001441[synthetic]#1441)
             _ →
-              let %t70: ? @Int = IAdd(idx#151, 1)
+              let %t70: Int = IAdd(idx#151, 1)
               any_go#150(#4001442[synthetic]#1442))
     any_go#150(0)
 
 letrec all : forall a. (Array<a>, (a) -> Bool) -> Bool =
 λarr#154: Array<a>, pred#155: (a) -> Bool.
     letrec all_go#156: (Int) -> Bool = (λidx#157: Int.
-      let %t71: ? @Bool = (let %t72: ? = Len(arr#154)
+      let %t71: Bool = (let %t72: Int = Len(arr#154)
       ICmpGe(idx#157, #4001443[synthetic]#1443))
       case #4001444[synthetic]#1444 of
         true →
           true
         _ →
-          let %t73: ? = Index(arr#154, idx#157)
+          let %t73: Option<a> = Index(arr#154, idx#157)
           case #4001445[synthetic]#1445 of
             Some(v#158: a) →
-              let %t74: ? = pred#155(v#158)
+              let %t74: Bool = pred#155(v#158)
               case #4001446[synthetic]#1446 of
                 true →
-                  let %t75: ? @Int = IAdd(idx#157, 1)
+                  let %t75: Int = IAdd(idx#157, 1)
                   all_go#156(#4001447[synthetic]#1447)
                 _ →
                   false
             _ →
-              let %t76: ? @Int = IAdd(idx#157, 1)
+              let %t76: Int = IAdd(idx#157, 1)
               all_go#156(#4001448[synthetic]#1448))
     all_go#156(0)
 
 letrec find : forall a. (Array<a>, (a) -> Bool) -> Option<a> =
 λarr#160: Array<a>, pred#161: (a) -> Bool.
     letrec find_go#162: (Int) -> Option<a> = (λidx#163: Int.
-      let %t77: ? @Bool = (let %t78: ? = Len(arr#160)
+      let %t77: Bool = (let %t78: Int = Len(arr#160)
       ICmpGe(idx#163, #4001449[synthetic]#1449))
       case #4001450[synthetic]#1450 of
         true →
           None
         _ →
-          let %t79: ? = Index(arr#160, idx#163)
+          let %t79: Option<a> = Index(arr#160, idx#163)
           case #4001451[synthetic]#1451 of
             Some(v#164: a) →
-              let %t80: ? = pred#161(v#164)
+              let %t80: Bool = pred#161(v#164)
               case #4001452[synthetic]#1452 of
                 true →
                   Some(v#164)
                 _ →
-                  let %t81: ? @Int = IAdd(idx#163, 1)
+                  let %t81: Int = IAdd(idx#163, 1)
                   find_go#162(#4001453[synthetic]#1453)
             _ →
-              let %t82: ? @Int = IAdd(idx#163, 1)
+              let %t82: Int = IAdd(idx#163, 1)
               find_go#162(#4001454[synthetic]#1454))
     find_go#162(0)
 
 letrec count : forall a. (Array<a>, (a) -> Bool) -> Int =
 λarr#166: Array<a>, pred#167: (a) -> Bool.
     letrec count_go#168: (Int, Int) -> Int = (λidx#169: Int, n#170: Int.
-      let %t83: ? @Bool = (let %t84: ? = Len(arr#166)
+      let %t83: Bool = (let %t84: Int = Len(arr#166)
       ICmpGe(idx#169, #4001455[synthetic]#1455))
       case #4001456[synthetic]#1456 of
         true →
           n#170
         _ →
-          let %t85: ? = Index(arr#166, idx#169)
+          let %t85: Option<a> = Index(arr#166, idx#169)
           case #4001457[synthetic]#1457 of
             Some(v#171: a) →
-              let %t86: ? = pred#167(v#171)
+              let %t86: Bool = pred#167(v#171)
               case #4001458[synthetic]#1458 of
                 true →
-                  let %t87: ? @Int = IAdd(idx#169, 1)
-                  let %t88: ? @Int = IAdd(n#170, 1)
+                  let %t87: Int = IAdd(idx#169, 1)
+                  let %t88: Int = IAdd(n#170, 1)
                   count_go#168(#4001459[synthetic]#1459, #4001460[synthetic]#1460)
                 _ →
-                  let %t89: ? @Int = IAdd(idx#169, 1)
+                  let %t89: Int = IAdd(idx#169, 1)
                   count_go#168(#4001461[synthetic]#1461, n#170)
             _ →
-              let %t90: ? @Int = IAdd(idx#169, 1)
+              let %t90: Int = IAdd(idx#169, 1)
               count_go#168(#4001462[synthetic]#1462, n#170))
     count_go#168(0, 0)
 
 letrec flat_map : forall a, b. (Array<a>, (a) -> Array<b>) -> Array<b> =
 λarr#173: Array<a>, f#174: (a) -> Array<b>.
     letrec flat_map_go#175: (Int, Array<b>) -> Array<b> = (λidx#176: Int, acc#177: Array<b>.
-      let %t91: ? @Bool = (let %t92: ? = Len(arr#173)
+      let %t91: Bool = (let %t92: Int = Len(arr#173)
       ICmpGe(idx#176, #4001463[synthetic]#1463))
       case #4001464[synthetic]#1464 of
         true →
           acc#177
         _ →
-          let %t93: ? = Index(arr#173, idx#176)
+          let %t93: Option<a> = Index(arr#173, idx#176)
           case #4001465[synthetic]#1465 of
             Some(v#178: a) →
-              let %t94: ? @Int = IAdd(idx#176, 1)
-              let %t95: ? = (let %t96: ? = f#174(v#178)
+              let %t94: Int = IAdd(idx#176, 1)
+              let %t95: Array<b> = (let %t96: Array<b> = f#174(v#178)
               concat#399(acc#177, #4001467[synthetic]#1467))
               flat_map_go#175(#4001466[synthetic]#1466, #4001468[synthetic]#1468)
             _ →
-              let %t97: ? @Int = IAdd(idx#176, 1)
+              let %t97: Int = IAdd(idx#176, 1)
               flat_map_go#175(#4001469[synthetic]#1469, acc#177))
-    let %t98: ? @Box = MakeArray()
+    let %t98: Array<b> = MakeArray()
     flat_map_go#175(0, #4001470[synthetic]#1470)
 
 letrec flatten : forall a. (Array<Array<a>>) -> Array<a> =
 λarr#180: Array<Array<a>>.
     letrec flatten_go#181: (Int, Array<a>) -> Array<a> = (λidx#182: Int, acc#183: Array<a>.
-      let %t99: ? @Bool = (let %t100: ? = Len(arr#180)
+      let %t99: Bool = (let %t100: Int = Len(arr#180)
       ICmpGe(idx#182, #4001471[synthetic]#1471))
       case #4001472[synthetic]#1472 of
         true →
           acc#183
         _ →
-          let %t101: ? = Index(arr#180, idx#182)
+          let %t101: Option<Array<a>> = Index(arr#180, idx#182)
           case #4001473[synthetic]#1473 of
             Some(v#184: Array<a>) →
-              let %t102: ? @Int = IAdd(idx#182, 1)
-              let %t103: ? = concat#399(acc#183, v#184)
+              let %t102: Int = IAdd(idx#182, 1)
+              let %t103: Array<a> = concat#399(acc#183, v#184)
               flatten_go#181(#4001474[synthetic]#1474, #4001475[synthetic]#1475)
             _ →
-              let %t104: ? @Int = IAdd(idx#182, 1)
+              let %t104: Int = IAdd(idx#182, 1)
               flatten_go#181(#4001476[synthetic]#1476, acc#183))
-    let %t105: ? @Box = MakeArray()
+    let %t105: Array<a> = MakeArray()
     flatten_go#181(0, #4001477[synthetic]#1477)
 
 letrec zip : forall a, b. (Array<a>, Array<b>) -> Array<(a, b)> =
 λa_arr#186: Array<a>, b_arr#187: Array<b>.
-    let min_len#193: Int = (let %t106: ? @Bool = (let %t107: ? = Len(a_arr#186)
-    let %t108: ? = Len(b_arr#187)
+    let min_len#193: Int = (let %t106: Bool = (let %t107: Int = Len(a_arr#186)
+    let %t108: Int = Len(b_arr#187)
     ICmpLt(#4001478[synthetic]#1478, #4001479[synthetic]#1479))
     case #4001480[synthetic]#1480 of
       true →
@@ -454,32 +454,32 @@ letrec zip : forall a, b. (Array<a>, Array<b>) -> Array<(a, b)> =
       _ →
         Len(b_arr#187))
     letrec zip_go#188: (Int, Array<(a, b)>) -> Array<(a, b)> = (λidx#189: Int, acc#190: Array<(a, b)>.
-      let %t109: ? @Bool = ICmpGe(idx#189, min_len#193)
+      let %t109: Bool = ICmpGe(idx#189, min_len#193)
       case #4001481[synthetic]#1481 of
         true →
           acc#190
         _ →
-          let %t110: ? = Index(a_arr#186, idx#189)
+          let %t110: Option<a> = Index(a_arr#186, idx#189)
           case #4001482[synthetic]#1482 of
             Some(va#191: a) →
-              let %t111: ? = Index(b_arr#187, idx#189)
+              let %t111: Option<b> = Index(b_arr#187, idx#189)
               case #4001483[synthetic]#1483 of
                 Some(vb#192: b) →
-                  let %t112: ? @Int = IAdd(idx#189, 1)
-                  let %t113: ? = (let %t114: ? @Box = MakeTuple(va#191, vb#192)
+                  let %t112: Int = IAdd(idx#189, 1)
+                  let %t113: Array<(a, b)> = (let %t114: (a, b) = MakeTuple(va#191, vb#192)
                   push#1333(acc#190, #4001485[synthetic]#1485))
                   zip_go#188(#4001484[synthetic]#1484, #4001486[synthetic]#1486)
                 _ →
                   acc#190
             _ →
               acc#190)
-    let %t115: ? @Box = MakeArray()
+    let %t115: Array<(a, b)> = MakeArray()
     zip_go#188(0, #4001487[synthetic]#1487)
 
 letrec contains : forall a. (Array<a>, a) -> Bool =
 λ__dict_m7_466C6F772E4571_Eq#197: Dict<Eq<a>>, arr#195: Array<a>, x#196: a.
-    let %t116: ? @Box = (λv#198: a.
-      let %t117: ? = __dict_m7_466C6F772E4571_Eq#197.0
+    let %t116: (a) -> Bool = (λv#198: a.
+      let %t117: (a, a) -> <Panic> Bool = __dict_m7_466C6F772E4571_Eq#197.0
       #4001488[synthetic]#1488(v#198, x#196))
     any#401(arr#195, #4001489[synthetic]#1489)
 
@@ -505,19 +505,19 @@ letrec push : forall a. (Array<a>, a) -> Array<a> =
 
 letrec reverse : forall a. (Array<a>) -> Array<a> =
 λarr#215: Array<a>.
-    let %t118: ? @Bool = (let %t119: ? = Len(arr#215)
+    let %t118: Bool = (let %t119: Int = Len(arr#215)
     ICmpEq(#4001490[synthetic]#1490, 0))
     case #4001491[synthetic]#1491 of
       true →
         MakeArray()
       _ →
-        let %t120: ? = Index(arr#215, 0)
+        let %t120: Option<a> = Index(arr#215, 0)
         case #4001492[synthetic]#1492 of
           Some(v#216: a) →
-            let %t121: ? = (let %t122: ? = (let %t123: ? = Len(arr#215)
+            let %t121: Array<a> = (let %t122: Array<a> = (let %t123: Int = Len(arr#215)
             slice#217(arr#215, 1, #4001493[synthetic]#1493))
             reverse#526(#4001494[synthetic]#1494))
-            let %t124: ? @Box = MakeArray(v#216)
+            let %t124: Array<a> = MakeArray(v#216)
             concat#399(#4001495[synthetic]#1495, #4001496[synthetic]#1496)
           _ →
             MakeArray()
@@ -532,30 +532,30 @@ letrec update : forall a. (Array<a>, Int, a) -> Array<a> =
 
 letrec sum : (Array<Int>) -> Int =
 λarr#226: Array<Int>.
-    let %t125: ? @Box = (λa#227: Int, x#228: Int.
+    let %t125: (Int, Int) -> Int = (λa#227: Int, x#228: Int.
       IAdd(a#227, x#228))
     fold#364(arr#226, 0, #4001497[synthetic]#1497)
 
 letrec product : (Array<Int>) -> Int =
 λarr#230: Array<Int>.
-    let %t126: ? @Box = (λa#231: Int, x#232: Int.
+    let %t126: (Int, Int) -> Int = (λa#231: Int, x#232: Int.
       IMul(a#231, x#232))
     fold#364(arr#230, 1, #4001498[synthetic]#1498)
 
 letrec maximum : (Array<Int>) -> Int =
 λarr#234: Array<Int>.
     letrec maximum_go#236: (Int, Int) -> Int = (λi#237: Int, best#238: Int.
-      let %t127: ? @Bool = (let %t128: ? = Len(arr#234)
+      let %t127: Bool = (let %t128: Int = Len(arr#234)
       ICmpGe(i#237, #4001499[synthetic]#1499))
       case #4001500[synthetic]#1500 of
         true →
           best#238
         _ →
-          let %t129: ? = Index(arr#234, i#237)
+          let %t129: Option<Int> = Index(arr#234, i#237)
           case #4001501[synthetic]#1501 of
             Some(v#239: Int) →
-              let %t130: ? @Int = IAdd(i#237, 1)
-              let %t131: ? = (let %t132: ? @Bool = ICmpGt(v#239, best#238)
+              let %t130: Int = IAdd(i#237, 1)
+              let %t131: Int = (let %t132: Bool = ICmpGt(v#239, best#238)
               case #4001503[synthetic]#1503 of
                 true →
                   v#239
@@ -563,15 +563,15 @@ letrec maximum : (Array<Int>) -> Int =
                   best#238)
               maximum_go#236(#4001502[synthetic]#1502, #4001504[synthetic]#1504)
             _ →
-              let %t133: ? @Int = IAdd(i#237, 1)
+              let %t133: Int = IAdd(i#237, 1)
               maximum_go#236(#4001505[synthetic]#1505, best#238))
-    let %t134: ? @Bool = (let %t135: ? = Len(arr#234)
+    let %t134: Bool = (let %t135: Int = Len(arr#234)
     ICmpEq(#4001506[synthetic]#1506, 0))
     case #4001507[synthetic]#1507 of
       true →
         0
       _ →
-        let %t136: ? = Index(arr#234, 0)
+        let %t136: Option<Int> = Index(arr#234, 0)
         case #4001508[synthetic]#1508 of
           Some(first#235: Int) →
             maximum_go#236(1, first#235)
@@ -581,17 +581,17 @@ letrec maximum : (Array<Int>) -> Int =
 letrec minimum : (Array<Int>) -> Int =
 λarr#241: Array<Int>.
     letrec minimum_go#243: (Int, Int) -> Int = (λi#244: Int, best#245: Int.
-      let %t137: ? @Bool = (let %t138: ? = Len(arr#241)
+      let %t137: Bool = (let %t138: Int = Len(arr#241)
       ICmpGe(i#244, #4001509[synthetic]#1509))
       case #4001510[synthetic]#1510 of
         true →
           best#245
         _ →
-          let %t139: ? = Index(arr#241, i#244)
+          let %t139: Option<Int> = Index(arr#241, i#244)
           case #4001511[synthetic]#1511 of
             Some(v#246: Int) →
-              let %t140: ? @Int = IAdd(i#244, 1)
-              let %t141: ? = (let %t142: ? @Bool = ICmpLt(v#246, best#245)
+              let %t140: Int = IAdd(i#244, 1)
+              let %t141: Int = (let %t142: Bool = ICmpLt(v#246, best#245)
               case #4001513[synthetic]#1513 of
                 true →
                   v#246
@@ -599,15 +599,15 @@ letrec minimum : (Array<Int>) -> Int =
                   best#245)
               minimum_go#243(#4001512[synthetic]#1512, #4001514[synthetic]#1514)
             _ →
-              let %t143: ? @Int = IAdd(i#244, 1)
+              let %t143: Int = IAdd(i#244, 1)
               minimum_go#243(#4001515[synthetic]#1515, best#245))
-    let %t144: ? @Bool = (let %t145: ? = Len(arr#241)
+    let %t144: Bool = (let %t145: Int = Len(arr#241)
     ICmpEq(#4001516[synthetic]#1516, 0))
     case #4001517[synthetic]#1517 of
       true →
         0
       _ →
-        let %t146: ? = Index(arr#241, 0)
+        let %t146: Option<Int> = Index(arr#241, 0)
         case #4001518[synthetic]#1518 of
           Some(first#242: Int) →
             minimum_go#243(1, first#242)
@@ -621,89 +621,89 @@ letrec first : forall a. (Array<a>) -> Option<a> =
 letrec last : forall a. (Array<a>) -> Option<a> =
 λarr#250: Array<a>.
     let n#251: Int = Len(arr#250)
-    let %t147: ? @Bool = ICmpEq(n#251, 0)
+    let %t147: Bool = ICmpEq(n#251, 0)
     case #4001519[synthetic]#1519 of
       true →
         None
       _ →
-        let %t148: ? @Int = ISub(n#251, 1)
+        let %t148: Int = ISub(n#251, 1)
         Index(arr#250, #4001520[synthetic]#1520)
 
 letrec range : (Int, Int) -> Array<Int> =
 λstart#253: Int, stop#254: Int.
     letrec range_go#255: (Int, Array<Int>) -> Array<Int> = (λi#256: Int, acc#257: Array<Int>.
-      let %t149: ? @Bool = ICmpGe(i#256, stop#254)
+      let %t149: Bool = ICmpGe(i#256, stop#254)
       case #4001521[synthetic]#1521 of
         true →
           acc#257
         _ →
-          let %t150: ? @Int = IAdd(i#256, 1)
-          let %t151: ? = push#1333(acc#257, i#256)
+          let %t150: Int = IAdd(i#256, 1)
+          let %t151: Array<Int> = push#1333(acc#257, i#256)
           range_go#255(#4001522[synthetic]#1522, #4001523[synthetic]#1523))
-    let %t152: ? @Box = MakeArray()
+    let %t152: Array<Int> = MakeArray()
     range_go#255(start#253, #4001524[synthetic]#1524)
 
 letrec sort : forall a. (Array<a>) -> Array<a> =
 λ__dict_m8_466C6F772E4F7264_Ord#260: Dict<Ord<a>>, arr#259: Array<a>.
-    let %t153: ? @Box = (λv#261: a.
+    let %t153: (a) -> a = (λv#261: a.
       v#261)
     sort_by#485(__dict_m8_466C6F772E4F7264_Ord#260, arr#259, #4001525[synthetic]#1525)
 
 letrec sort_by : forall a, b. (Array<a>, (a) -> b) -> Array<a> =
 λ__dict_m8_466C6F772E4F7264_Ord#265: Dict<Ord<b>>, arr#263: Array<a>, f#264: (a) -> b.
     letrec insert_tagged#271: (Array<(b, a)>, (b, a), Int) -> Array<(b, a)> = (λsorted#272: Array<(b, a)>, pair#273: (b, a), idx#274: Int.
-      let %t154: ? @Bool = (let %t155: ? = Len(sorted#272)
+      let %t154: Bool = (let %t155: Int = Len(sorted#272)
       ICmpGe(idx#274, #4001526[synthetic]#1526))
       case #4001527[synthetic]#1527 of
         true →
           push#1333(sorted#272, pair#273)
         _ →
-          let %t156: ? = Index(sorted#272, idx#274)
+          let %t156: Option<(b, a)> = Index(sorted#272, idx#274)
           case #4001528[synthetic]#1528 of
             Some(current#275: (b, a)) →
-              let %t157: ? @Bool = (let %t158: ? = pair#273.0
-              let %t159: ? = current#275.0
+              let %t157: Bool = (let %t158: b = pair#273.0
+              let %t159: b = current#275.0
               Le(#4001529[synthetic]#1529, #4001530[synthetic]#1530))
               case #4001531[synthetic]#1531 of
                 true →
                   let left#277: Array<(b, a)> = slice#217(sorted#272, 0, idx#274)
-                  let right#276: Array<(b, a)> = (let %t160: ? = Len(sorted#272)
+                  let right#276: Array<(b, a)> = (let %t160: Int = Len(sorted#272)
                   slice#217(sorted#272, idx#274, #4001532[synthetic]#1532))
-                  let %t161: ? = (let %t162: ? @Box = MakeArray(pair#273)
+                  let %t161: Array<(b, a)> = (let %t162: Array<(b, a)> = MakeArray(pair#273)
                   concat#399(left#277, #4001533[synthetic]#1533))
                   concat#399(#4001534[synthetic]#1534, right#276)
                 _ →
-                  let %t163: ? @Int = IAdd(idx#274, 1)
+                  let %t163: Int = IAdd(idx#274, 1)
                   insert_tagged#271(sorted#272, pair#273, #4001535[synthetic]#1535)
             _ →
               push#1333(sorted#272, pair#273))
     letrec sort_by_go#267: (Int, Array<(b, a)>) -> Array<(b, a)> = (λidx#268: Int, pairs#269: Array<(b, a)>.
-      let %t164: ? @Bool = (let %t165: ? = Len(arr#263)
+      let %t164: Bool = (let %t165: Int = Len(arr#263)
       ICmpGe(idx#268, #4001536[synthetic]#1536))
       case #4001537[synthetic]#1537 of
         true →
           pairs#269
         _ →
-          let %t166: ? = Index(arr#263, idx#268)
+          let %t166: Option<a> = Index(arr#263, idx#268)
           case #4001538[synthetic]#1538 of
             Some(v#270: a) →
-              let %t167: ? @Int = IAdd(idx#268, 1)
-              let %t168: ? = (let %t169: ? @Box = (let %t170: ? = f#264(v#270)
+              let %t167: Int = IAdd(idx#268, 1)
+              let %t168: Array<(b, a)> = (let %t169: (b, a) = (let %t170: b = f#264(v#270)
               MakeTuple(#4001540[synthetic]#1540, v#270))
               insert_tagged#271(pairs#269, #4001541[synthetic]#1541, 0))
               sort_by_go#267(#4001539[synthetic]#1539, #4001542[synthetic]#1542)
             _ →
-              let %t171: ? @Int = IAdd(idx#268, 1)
+              let %t171: Int = IAdd(idx#268, 1)
               sort_by_go#267(#4001543[synthetic]#1543, pairs#269))
-    let %t172: ? = (let %t173: ? @Box = MakeArray()
+    let %t172: Array<(b, a)> = (let %t173: Array<(b, a)> = MakeArray()
     sort_by_go#267(0, #4001544[synthetic]#1544))
-    let %t174: ? @Box = (λp#266: (b, a).
+    let %t174: ((b, a)) -> a = (λp#266: (b, a).
       p#266.1)
     map#348(#4001545[synthetic]#1545, #4001546[synthetic]#1546)
 
 letrec take : forall a. (Array<a>, Int) -> Array<a> =
 λarr#279: Array<a>, n#280: Int.
-    let %t175: ? = (let %t176: ? @Bool = (let %t177: ? = Len(arr#279)
+    let %t175: Int = (let %t176: Bool = (let %t177: Int = Len(arr#279)
     ICmpGt(n#280, #4001547[synthetic]#1547))
     case #4001548[synthetic]#1548 of
       true →
@@ -714,25 +714,25 @@ letrec take : forall a. (Array<a>, Int) -> Array<a> =
 
 letrec drop : forall a. (Array<a>, Int) -> Array<a> =
 λarr#282: Array<a>, n#283: Int.
-    let %t178: ? = (let %t179: ? @Bool = (let %t180: ? = Len(arr#282)
+    let %t178: Int = (let %t179: Bool = (let %t180: Int = Len(arr#282)
     ICmpGt(n#283, #4001550[synthetic]#1550))
     case #4001551[synthetic]#1551 of
       true →
         Len(arr#282)
       _ →
         n#283)
-    let %t181: ? = Len(arr#282)
+    let %t181: Int = Len(arr#282)
     slice#217(arr#282, #4001552[synthetic]#1552, #4001553[synthetic]#1553)
 
 letrec swap : forall a. (Array<a>, Int, Int) -> Array<a> =
 λarr#285: Array<a>, i#286: Int, j#287: Int.
-    let %t182: ? = Index(arr#285, i#286)
+    let %t182: Option<a> = Index(arr#285, i#286)
     case #4001554[synthetic]#1554 of
       Some(vi#288: a) →
-        let %t183: ? = Index(arr#285, j#287)
+        let %t183: Option<a> = Index(arr#285, j#287)
         case #4001555[synthetic]#1555 of
           Some(vj#289: a) →
-            let %t184: ? = update#221(arr#285, i#286, vj#289)
+            let %t184: Array<a> = update#221(arr#285, i#286, vj#289)
             update#221(#4001556[synthetic]#1556, j#287, vi#288)
           _ →
             arr#285
@@ -742,38 +742,38 @@ letrec swap : forall a. (Array<a>, Int, Int) -> Array<a> =
 letrec enumerate : forall a. (Array<a>) -> Array<(Int, a)> =
 λarr#291: Array<a>.
     letrec enumerate_go#292: (Int, Array<(Int, a)>) -> Array<(Int, a)> = (λidx#293: Int, acc#294: Array<(Int, a)>.
-      let %t185: ? @Bool = (let %t186: ? = Len(arr#291)
+      let %t185: Bool = (let %t186: Int = Len(arr#291)
       ICmpGe(idx#293, #4001557[synthetic]#1557))
       case #4001558[synthetic]#1558 of
         true →
           acc#294
         _ →
-          let %t187: ? = Index(arr#291, idx#293)
+          let %t187: Option<a> = Index(arr#291, idx#293)
           case #4001559[synthetic]#1559 of
             Some(v#295: a) →
-              let %t188: ? @Int = IAdd(idx#293, 1)
-              let %t189: ? = (let %t190: ? @Box = MakeTuple(idx#293, v#295)
+              let %t188: Int = IAdd(idx#293, 1)
+              let %t189: Array<(Int, a)> = (let %t190: (Int, a) = MakeTuple(idx#293, v#295)
               push#1333(acc#294, #4001561[synthetic]#1561))
               enumerate_go#292(#4001560[synthetic]#1560, #4001562[synthetic]#1562)
             _ →
-              let %t191: ? @Int = IAdd(idx#293, 1)
+              let %t191: Int = IAdd(idx#293, 1)
               enumerate_go#292(#4001563[synthetic]#1563, acc#294))
-    let %t192: ? @Box = MakeArray()
+    let %t192: Array<(Int, a)> = MakeArray()
     enumerate_go#292(0, #4001564[synthetic]#1564)
 
 letrec tabulate : forall a. (Int, (Int) -> a) -> Array<a> =
 λn#297: Int, f#298: (Int) -> a.
     letrec tabulate_go#299: (Int, Array<a>) -> Array<a> = (λi#300: Int, acc#301: Array<a>.
-      let %t193: ? @Bool = ICmpGe(i#300, n#297)
+      let %t193: Bool = ICmpGe(i#300, n#297)
       case #4001565[synthetic]#1565 of
         true →
           acc#301
         _ →
-          let %t194: ? @Int = IAdd(i#300, 1)
-          let %t195: ? = (let %t196: ? = f#298(i#300)
+          let %t194: Int = IAdd(i#300, 1)
+          let %t195: Array<a> = (let %t196: a = f#298(i#300)
           push#1333(acc#301, #4001567[synthetic]#1567))
           tabulate_go#299(#4001566[synthetic]#1566, #4001568[synthetic]#1568))
-    let %t197: ? @Box = MakeArray()
+    let %t197: Array<a> = MakeArray()
     tabulate_go#299(0, #4001569[synthetic]#1569)
 
 letrec from_list : forall a. (List<a>) -> Array<a> =
@@ -781,54 +781,54 @@ letrec from_list : forall a. (List<a>) -> Array<a> =
     letrec from_list_go#304: forall b. (List<b>, Array<b>) -> Array<b> = (λys#305: List<b>, acc#306: Array<b>.
       case ys#305 of
         ::(h#307: b, t#308: List<b>) →
-          let %t198: ? = push#1333(acc#306, h#307)
+          let %t198: Array<b> = push#1333(acc#306, h#307)
           from_list_go#304(t#308, #4001570[synthetic]#1570)
         _ →
           acc#306)
-    let %t199: ? @Box = MakeArray()
+    let %t199: Array<a> = MakeArray()
     from_list_go#304(xs#303, #4001571[synthetic]#1571)
 
 letrec find_index : forall a. (Array<a>, (a) -> Bool) -> Option<Int> =
 λarr#310: Array<a>, pred#311: (a) -> Bool.
     letrec find_index_go#312: (Int) -> Option<Int> = (λidx#313: Int.
-      let %t200: ? @Bool = (let %t201: ? = Len(arr#310)
+      let %t200: Bool = (let %t201: Int = Len(arr#310)
       ICmpGe(idx#313, #4001572[synthetic]#1572))
       case #4001573[synthetic]#1573 of
         true →
           None
         _ →
-          let %t202: ? = Index(arr#310, idx#313)
+          let %t202: Option<a> = Index(arr#310, idx#313)
           case #4001574[synthetic]#1574 of
             Some(v#314: a) →
-              let %t203: ? = pred#311(v#314)
+              let %t203: Bool = pred#311(v#314)
               case #4001575[synthetic]#1575 of
                 true →
                   Some(idx#313)
                 _ →
-                  let %t204: ? @Int = IAdd(idx#313, 1)
+                  let %t204: Int = IAdd(idx#313, 1)
                   find_index_go#312(#4001576[synthetic]#1576)
             _ →
-              let %t205: ? @Int = IAdd(idx#313, 1)
+              let %t205: Int = IAdd(idx#313, 1)
               find_index_go#312(#4001577[synthetic]#1577))
     find_index_go#312(0)
 
 letrec each_indexed : forall a. (Array<a>, (Int, a) -> Unit) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#316: Array<a>, f#317: (Int, a) -> Unit.
     letrec each_indexed_go#318: (Int) -> Unit = (λidx#319: Int.
-      let %t206: ? @Bool = (let %t207: ? = Len(arr#316)
+      let %t206: Bool = (let %t207: Int = Len(arr#316)
       ICmpGe(idx#319, #4001578[synthetic]#1578))
       case #4001579[synthetic]#1579 of
         true →
           ()
         _ →
-          let %t208: ? = Index(arr#316, idx#319)
+          let %t208: Option<a> = Index(arr#316, idx#319)
           case #4001580[synthetic]#1580 of
             Some(v#320: a) →
               let %t209: Unit = f#317(idx#319, v#320)
-              let %t210: ? @Int = IAdd(idx#319, 1)
+              let %t210: Int = IAdd(idx#319, 1)
               each_indexed_go#318(#4001581[synthetic]#1581)
             _ →
-              let %t211: ? @Int = IAdd(idx#319, 1)
+              let %t211: Int = IAdd(idx#319, 1)
               each_indexed_go#318(#4001582[synthetic]#1582))
     each_indexed_go#318(0)
 
@@ -837,8 +837,8 @@ letrec update_many : forall a. (Array<a>, List<(Int, a)>) -> Array<a> =
     letrec update_many_go#325: (Array<a>, List<(Int, a)>) -> Array<a> = (λa#326: Array<a>, ps#327: List<(Int, a)>.
       case ps#327 of
         ::(p#328: (Int, a), rest#329: List<(Int, a)>) →
-          let %t212: ? = (let %t213: ? = p#328.0
-          let %t214: ? = p#328.1
+          let %t212: Array<a> = (let %t213: Int = p#328.0
+          let %t214: a = p#328.1
           update#221(a#326, #4001583[synthetic]#1583, #4001584[synthetic]#1584))
           update_many_go#325(#4001585[synthetic]#1585, rest#329)
         _ →
@@ -847,18 +847,18 @@ letrec update_many : forall a. (Array<a>, List<(Int, a)>) -> Array<a> =
 
 letrec accum : forall a, b. (Int, a, List<(Int, b)>, (a, b) -> a) -> Array<a> =
 λsize#331: Int, init#332: a, pairs#333: List<(Int, b)>, f#334: (a, b) -> a.
-    let base#341: Array<a> = (let %t215: ? @Box = (λ_#342: Int.
+    let base#341: Array<a> = (let %t215: (Int) -> a = (λ_#342: Int.
       init#332)
     tabulate#296(size#331, #4001586[synthetic]#1586))
     letrec accum_go#335: (Array<a>, List<(Int, b)>) -> Array<a> = (λa#336: Array<a>, ps#337: List<(Int, b)>.
       case ps#337 of
         ::(p#338: (Int, b), rest#339: List<(Int, b)>) →
-          let %t216: ? = (let %t217: ? = p#338.0
+          let %t216: Option<c> = (let %t217: c = p#338.0
           Index(a#336, #4001587[synthetic]#1587))
           case #4001588[synthetic]#1588 of
             Some(cur#340: a) →
-              let %t218: ? = (let %t219: ? = p#338.0
-              let %t220: ? = (let %t221: ? = p#338.1
+              let %t218: Array<a> = (let %t219: Int = p#338.0
+              let %t220: a = (let %t221: b = p#338.1
               f#334(cur#340, #4001590[synthetic]#1590))
               update#221(a#336, #4001589[synthetic]#1589, #4001591[synthetic]#1591))
               accum_go#335(#4001592[synthetic]#1592, rest#339)
@@ -871,20 +871,20 @@ letrec accum : forall a, b. (Int, a, List<(Int, b)>, (a, b) -> a) -> Array<a> =
 letrec to_list : forall a. (Array<a>) -> List<a> =
 λarr#344: Array<a>.
     letrec to_list_go#345: (Int) -> List<a> = (λidx#346: Int.
-      let %t222: ? @Bool = (let %t223: ? = Len(arr#344)
+      let %t222: Bool = (let %t223: Int = Len(arr#344)
       ICmpGe(idx#346, #4001593[synthetic]#1593))
       case #4001594[synthetic]#1594 of
         true →
           []
         _ →
-          let %t224: ? = Index(arr#344, idx#346)
+          let %t224: Option<a> = Index(arr#344, idx#346)
           case #4001595[synthetic]#1595 of
             Some(v#347: a) →
-              let %t225: ? = (let %t226: ? @Int = IAdd(idx#346, 1)
+              let %t225: List<a> = (let %t226: Int = IAdd(idx#346, 1)
               to_list_go#345(#4001596[synthetic]#1596))
               ::(v#347, #4001597[synthetic]#1597)
             _ →
-              let %t227: ? @Int = IAdd(idx#346, 1)
+              let %t227: Int = IAdd(idx#346, 1)
               to_list_go#345(#4001598[synthetic]#1598))
     to_list_go#345(0)
 
@@ -893,12 +893,12 @@ letrec map : forall a, b, c. (List<a>, (a) -> <c> b) -> <c> List<b> =
     letrec map_acc#351: (List<a>, List<b>) -> List<b> = (λys#352: List<a>, acc#353: List<b>.
       case ys#352 of
         ::(h#354: a, t#355: List<a>) →
-          let %t228: ? @Box = (let %t229: ? = f#350(h#354)
+          let %t228: List<b> = (let %t229: b = f#350(h#354)
           ::(#4001599[synthetic]#1599, acc#353))
           map_acc#351(t#355, #4001600[synthetic]#1600)
         _ →
           reverse#526(acc#353))
-    let %t230: ? @Unit = []
+    let %t230: List<b> = []
     map_acc#351(xs#349, #4001601[synthetic]#1601)
 
 letrec filter : forall a, b. (List<a>, (a) -> <b> Bool) -> <b> List<a> =
@@ -906,16 +906,16 @@ letrec filter : forall a, b. (List<a>, (a) -> <b> Bool) -> <b> List<a> =
     letrec filter_acc#359: (List<a>, List<a>) -> List<a> = (λys#360: List<a>, acc#361: List<a>.
       case ys#360 of
         ::(h#362: a, t#363: List<a>) →
-          let %t231: ? = pred#358(h#362)
+          let %t231: Bool = pred#358(h#362)
           case #4001602[synthetic]#1602 of
             true →
-              let %t232: ? @Box = ::(h#362, acc#361)
+              let %t232: List<a> = ::(h#362, acc#361)
               filter_acc#359(t#363, #4001603[synthetic]#1603)
             _ →
               filter_acc#359(t#363, acc#361)
         _ →
           reverse#526(acc#361))
-    let %t233: ? @Unit = []
+    let %t233: List<a> = []
     filter_acc#359(xs#357, #4001604[synthetic]#1604)
 
 letrec fold : forall a, b. (List<a>, b, (b, a) -> b) -> b =
@@ -923,7 +923,7 @@ letrec fold : forall a, b. (List<a>, b, (b, a) -> b) -> b =
     letrec fold_list#368: (List<a>, b) -> b = (λys#369: List<a>, a#370: b.
       case ys#369 of
         ::(h#371: a, t#372: List<a>) →
-          let %t234: ? = f#367(a#370, h#371)
+          let %t234: b = f#367(a#370, h#371)
           fold_list#368(t#372, #4001605[synthetic]#1605)
         _ →
           a#370)
@@ -933,7 +933,7 @@ letrec foldr : forall a, b. (List<a>, b, (a, b) -> b) -> b =
 λxs#374: List<a>, acc#375: b, f#376: (a, b) -> b.
     case xs#374 of
       ::(h#377: a, t#378: List<a>) →
-        let %t235: ? = foldr#373(t#378, acc#375, f#376)
+        let %t235: b = foldr#373(t#378, acc#375, f#376)
         f#376(h#377, #4001606[synthetic]#1606)
       _ →
         acc#375
@@ -951,13 +951,13 @@ letrec flat_map : forall a, b. (List<a>, (a) -> List<b>) -> List<b> =
     letrec flat_map_acc#387: (List<a>, List<b>) -> List<b> = (λys#388: List<a>, acc#389: List<b>.
       case ys#388 of
         ::(h#390: a, t#391: List<a>) →
-          let %t236: ? = (let %t237: ? = (let %t238: ? = f#386(h#390)
+          let %t236: List<b> = (let %t237: List<b> = (let %t238: List<b> = f#386(h#390)
           reverse#526(#4001607[synthetic]#1607))
           concat_lists#652(#4001608[synthetic]#1608, acc#389))
           flat_map_acc#387(t#391, #4001609[synthetic]#1609)
         _ →
           reverse#526(acc#389))
-    let %t239: ? @Unit = []
+    let %t239: List<b> = []
     flat_map_acc#387(xs#385, #4001610[synthetic]#1610)
 
 letrec flatten : forall a. (List<List<a>>) -> List<a> =
@@ -965,12 +965,12 @@ letrec flatten : forall a. (List<List<a>>) -> List<a> =
     letrec flatten_acc#394: forall b. (List<List<b>>, List<b>) -> List<b> = (λys#395: List<List<b>>, acc#396: List<b>.
       case ys#395 of
         ::(h#397: List<b>, t#398: List<List<b>>) →
-          let %t240: ? = (let %t241: ? = reverse#526(h#397)
+          let %t240: List<b> = (let %t241: List<b> = reverse#526(h#397)
           concat_lists#652(#4001611[synthetic]#1611, acc#396))
           flatten_acc#394(t#398, #4001612[synthetic]#1612)
         _ →
           reverse#526(acc#396))
-    let %t242: ? @Unit = []
+    let %t242: List<a> = []
     flatten_acc#394(xs#393, #4001613[synthetic]#1613)
 
 letrec concat : forall a. (List<List<a>>) -> List<a> =
@@ -981,7 +981,7 @@ letrec any : forall a. (List<a>, (a) -> Bool) -> Bool =
 λxs#402: List<a>, pred#403: (a) -> Bool.
     case xs#402 of
       ::(h#404: a, t#405: List<a>) →
-        let %t243: ? = pred#403(h#404)
+        let %t243: Bool = pred#403(h#404)
         case #4001614[synthetic]#1614 of
           true →
             true
@@ -994,7 +994,7 @@ letrec all : forall a. (List<a>, (a) -> Bool) -> Bool =
 λxs#407: List<a>, pred#408: (a) -> Bool.
     case xs#407 of
       ::(h#409: a, t#410: List<a>) →
-        let %t244: ? = pred#408(h#409)
+        let %t244: Bool = pred#408(h#409)
         case #4001615[synthetic]#1615 of
           true →
             all#406(t#410, pred#408)
@@ -1007,7 +1007,7 @@ letrec find : forall a. (List<a>, (a) -> Bool) -> Option<a> =
 λxs#412: List<a>, pred#413: (a) -> Bool.
     case xs#412 of
       ::(h#414: a, t#415: List<a>) →
-        let %t245: ? = pred#413(h#414)
+        let %t245: Bool = pred#413(h#414)
         case #4001616[synthetic]#1616 of
           true →
             Some(h#414)
@@ -1021,10 +1021,10 @@ letrec count : forall a. (List<a>, (a) -> Bool) -> Int =
     letrec count_go#419: (List<a>, Int) -> Int = (λys#420: List<a>, n#421: Int.
       case ys#420 of
         ::(h#422: a, t#423: List<a>) →
-          let %t246: ? = pred#418(h#422)
+          let %t246: Bool = pred#418(h#422)
           case #4001617[synthetic]#1617 of
             true →
-              let %t247: ? @Int = IAdd(n#421, 1)
+              let %t247: Int = IAdd(n#421, 1)
               count_go#419(t#423, #4001618[synthetic]#1618)
             _ →
               count_go#419(t#423, n#421)
@@ -1044,31 +1044,31 @@ letrec each : forall a. (List<a>, (a) -> Unit) -> <Console, FileSystem, Stdin, E
 letrec take : forall a. (List<a>, Int) -> List<a> =
 λxs#431: List<a>, n#432: Int.
     letrec take_acc#433: (List<a>, Int, List<a>) -> List<a> = (λys#434: List<a>, remaining#435: Int, acc#436: List<a>.
-      let %t249: ? @Bool = ICmpLe(remaining#435, 0)
+      let %t249: Bool = ICmpLe(remaining#435, 0)
       case #4001619[synthetic]#1619 of
         true →
           reverse#526(acc#436)
         _ →
           case ys#434 of
             ::(h#437: a, t#438: List<a>) →
-              let %t250: ? @Int = ISub(remaining#435, 1)
-              let %t251: ? @Box = ::(h#437, acc#436)
+              let %t250: Int = ISub(remaining#435, 1)
+              let %t251: List<a> = ::(h#437, acc#436)
               take_acc#433(t#438, #4001620[synthetic]#1620, #4001621[synthetic]#1621)
             _ →
               reverse#526(acc#436))
-    let %t252: ? @Unit = []
+    let %t252: List<a> = []
     take_acc#433(xs#431, n#432, #4001622[synthetic]#1622)
 
 letrec drop : forall a. (List<a>, Int) -> List<a> =
 λxs#440: List<a>, n#441: Int.
-    let %t253: ? @Bool = ICmpLe(n#441, 0)
+    let %t253: Bool = ICmpLe(n#441, 0)
     case #4001623[synthetic]#1623 of
       true →
         xs#440
       _ →
         case xs#440 of
           ::(h#442: a, t#443: List<a>) →
-            let %t254: ? @Int = ISub(n#441, 1)
+            let %t254: Int = ISub(n#441, 1)
             drop#439(t#443, #4001624[synthetic]#1624)
           _ →
             []
@@ -1078,23 +1078,23 @@ letrec take_while : forall a. (List<a>, (a) -> Bool) -> List<a> =
     letrec take_while_acc#447: (List<a>, List<a>) -> List<a> = (λys#448: List<a>, acc#449: List<a>.
       case ys#448 of
         ::(h#450: a, t#451: List<a>) →
-          let %t255: ? = pred#446(h#450)
+          let %t255: Bool = pred#446(h#450)
           case #4001625[synthetic]#1625 of
             true →
-              let %t256: ? @Box = ::(h#450, acc#449)
+              let %t256: List<a> = ::(h#450, acc#449)
               take_while_acc#447(t#451, #4001626[synthetic]#1626)
             _ →
               reverse#526(acc#449)
         _ →
           reverse#526(acc#449))
-    let %t257: ? @Unit = []
+    let %t257: List<a> = []
     take_while_acc#447(xs#445, #4001627[synthetic]#1627)
 
 letrec drop_while : forall a. (List<a>, (a) -> Bool) -> List<a> =
 λxs#453: List<a>, pred#454: (a) -> Bool.
     case xs#453 of
       ::(h#455: a, t#456: List<a>) →
-        let %t258: ? = pred#454(h#455)
+        let %t258: Bool = pred#454(h#455)
         case #4001628[synthetic]#1628 of
           true →
             drop_while#452(t#456, pred#454)
@@ -1105,60 +1105,60 @@ letrec drop_while : forall a. (List<a>, (a) -> Bool) -> List<a> =
 
 letrec split_at : forall a. (List<a>, Int) -> (List<a>, List<a>) =
 λxs#458: List<a>, n#459: Int.
-    let %t259: ? @Bool = ICmpLe(n#459, 0)
+    let %t259: Bool = ICmpLe(n#459, 0)
     case #4001629[synthetic]#1629 of
       true →
-        let %t260: ? @Unit = []
+        let %t260: List<a> = []
         MakeTuple(#4001630[synthetic]#1630, xs#458)
       _ →
         case xs#458 of
           ::(h#460: a, t#461: List<a>) →
-            let %t261: ? = (let %t262: ? @Int = ISub(n#459, 1)
+            let %t261: (List<a>, List<a>) = (let %t262: Int = ISub(n#459, 1)
             split_at#457(t#461, #4001631[synthetic]#1631))
             case #4001632[synthetic]#1632 of
               (left#462: List<a>, right#463: List<a>) →
-                let %t263: ? @Box = ::(h#460, left#462)
+                let %t263: List<a> = ::(h#460, left#462)
                 MakeTuple(#4001633[synthetic]#1633, right#463)
           _ →
-            let %t264: ? @Unit = []
-            let %t265: ? @Unit = []
+            let %t264: List<a> = []
+            let %t265: List<a> = []
             MakeTuple(#4001634[synthetic]#1634, #4001635[synthetic]#1635)
 
 letrec span : forall a. (List<a>, (a) -> Bool) -> (List<a>, List<a>) =
 λxs#465: List<a>, pred#466: (a) -> Bool.
     case xs#465 of
       ::(h#467: a, t#468: List<a>) →
-        let %t266: ? = pred#466(h#467)
+        let %t266: Bool = pred#466(h#467)
         case #4001636[synthetic]#1636 of
           true →
-            let %t267: ? = span#464(t#468, pred#466)
+            let %t267: (List<a>, List<a>) = span#464(t#468, pred#466)
             case #4001637[synthetic]#1637 of
               (left#469: List<a>, right#470: List<a>) →
-                let %t268: ? @Box = ::(h#467, left#469)
+                let %t268: List<a> = ::(h#467, left#469)
                 MakeTuple(#4001638[synthetic]#1638, right#470)
           _ →
-            let %t269: ? @Unit = []
+            let %t269: List<a> = []
             MakeTuple(#4001639[synthetic]#1639, xs#465)
       _ →
-        let %t270: ? @Unit = []
-        let %t271: ? @Unit = []
+        let %t270: List<a> = []
+        let %t271: List<a> = []
         MakeTuple(#4001640[synthetic]#1640, #4001641[synthetic]#1641)
 
 letrec scanl : forall a, b. (List<a>, b, (b, a) -> b) -> List<b> =
 λxs#472: List<a>, acc#473: b, f#474: (b, a) -> b.
-    let %t272: ? = scanl_rest#687(xs#472, acc#473, f#474)
+    let %t272: List<b> = scanl_rest#687(xs#472, acc#473, f#474)
     ::(acc#473, #4001642[synthetic]#1642)
 
 letrec scanr : forall a, b. (List<a>, b, (a, b) -> b) -> List<b> =
 λxs#476: List<a>, acc#477: b, f#478: (a, b) -> b.
-    let %t273: ? = scanr_go#713(xs#476, acc#477, f#478)
+    let %t273: (List<b>, b) = scanr_go#713(xs#476, acc#477, f#478)
     case #4001643[synthetic]#1643 of
       (result#479: List<b>, last_acc#480: b) →
         result#479
 
 letrec sort : forall a. (List<a>) -> List<a> =
 λ__dict_m8_466C6F772E4F7264_Ord#483: Dict<Ord<a>>, xs#482: List<a>.
-    let %t274: ? @Box = (λx#484: b.
+    let %t274: (b) -> b = (λx#484: b.
       x#484)
     merge_sort_by#732(xs#482, #4001644[synthetic]#1644)
 
@@ -1199,7 +1199,7 @@ letrec length : forall a. (List<a>) -> Int =
     letrec length_go#505: (List<a>, Int) -> Int = (λys#506: List<a>, acc#507: Int.
       case ys#506 of
         ::(h#508: a, t#509: List<a>) →
-          let %t275: ? @Int = IAdd(acc#507, 1)
+          let %t275: Int = IAdd(acc#507, 1)
           length_go#505(t#509, #4001645[synthetic]#1645)
         _ →
           acc#507)
@@ -1211,7 +1211,7 @@ letrec init : forall a. (List<a>) -> List<a> =
       ::(h#512: a, t#513: List<a>) →
         case t#513 of
           ::(h2#514: a, t2#515: List<a>) →
-            let %t276: ? = init#510(t#513)
+            let %t276: List<a> = init#510(t#513)
             ::(h#512, #4001646[synthetic]#1646)
           _ →
             []
@@ -1229,15 +1229,15 @@ letrec null : forall a. (List<a>) -> Bool =
 letrec range : (Int, Int) -> List<Int> =
 λstart#521: Int, stop#522: Int.
     letrec range_go#523: (Int, List<Int>) -> List<Int> = (λcurrent#524: Int, acc#525: List<Int>.
-      let %t277: ? @Bool = ICmpGe(current#524, stop#522)
+      let %t277: Bool = ICmpGe(current#524, stop#522)
       case #4001647[synthetic]#1647 of
         true →
           reverse#526(acc#525)
         _ →
-          let %t278: ? @Int = IAdd(current#524, 1)
-          let %t279: ? @Box = ::(current#524, acc#525)
+          let %t278: Int = IAdd(current#524, 1)
+          let %t279: List<Int> = ::(current#524, acc#525)
           range_go#523(#4001648[synthetic]#1648, #4001649[synthetic]#1649))
-    let %t280: ? @Unit = []
+    let %t280: List<Int> = []
     range_go#523(start#521, #4001650[synthetic]#1650)
 
 letrec reverse : forall a. (List<a>) -> List<a> =
@@ -1245,22 +1245,22 @@ letrec reverse : forall a. (List<a>) -> List<a> =
     letrec rev_acc#528: forall b. (List<b>, List<b>) -> List<b> = (λys#529: List<b>, acc#530: List<b>.
       case ys#529 of
         ::(h#531: b, t#532: List<b>) →
-          let %t281: ? @Box = ::(h#531, acc#530)
+          let %t281: List<b> = ::(h#531, acc#530)
           rev_acc#528(t#532, #4001651[synthetic]#1651)
         _ →
           acc#530)
-    let %t282: ? @Unit = []
+    let %t282: List<a> = []
     rev_acc#528(xs#527, #4001652[synthetic]#1652)
 
 letrec zip : forall a, b. (List<a>, List<b>) -> List<(a, b)> =
 λxs#534: List<a>, ys#535: List<b>.
-    let %t283: ? = (let %t284: ? @Unit = []
+    let %t283: List<(a, b)> = (let %t284: List<(a, b)> = []
     zip_go#750(xs#534, ys#535, #4001653[synthetic]#1653))
     reverse#526(#4001654[synthetic]#1654)
 
 letrec zip_with : forall a, b, c. (List<a>, List<b>, (a, b) -> c) -> List<c> =
 λxs#537: List<a>, ys#538: List<b>, f#539: (a, b) -> c.
-    let %t285: ? = (let %t286: ? @Unit = []
+    let %t285: List<c> = (let %t286: List<c> = []
     zip_with_go#758(xs#537, ys#538, f#539, #4001655[synthetic]#1655))
     reverse#526(#4001656[synthetic]#1656)
 
@@ -1268,15 +1268,15 @@ letrec unzip : forall a, b. (List<(a, b)>) -> (List<a>, List<b>) =
 λxs#541: List<(a, b)>.
     case xs#541 of
       ::((a#542: a, b#543: b), t#544: List<(a, b)>) →
-        let %t287: ? = unzip#540(t#544)
+        let %t287: (List<a>, List<b>) = unzip#540(t#544)
         case #4001657[synthetic]#1657 of
           (left#545: List<a>, right#546: List<b>) →
-            let %t288: ? @Box = ::(a#542, left#545)
-            let %t289: ? @Box = ::(b#543, right#546)
+            let %t288: List<a> = ::(a#542, left#545)
+            let %t289: List<b> = ::(b#543, right#546)
             MakeTuple(#4001658[synthetic]#1658, #4001659[synthetic]#1659)
       _ →
-        let %t290: ? @Unit = []
-        let %t291: ? @Unit = []
+        let %t290: List<a> = []
+        let %t291: List<b> = []
         MakeTuple(#4001660[synthetic]#1660, #4001661[synthetic]#1661)
 
 letrec enumerate : forall a. (List<a>) -> List<(Int, a)> =
@@ -1287,7 +1287,7 @@ letrec contains : forall a. (List<a>, a) -> Bool =
 λ__dict_m7_466C6F772E4571_Eq#552: Dict<Eq<a>>, xs#550: List<a>, x#551: a.
     case xs#550 of
       ::(h#553: a, t#554: List<a>) →
-        let %t292: ? = (let %t293: ? = __dict_m7_466C6F772E4571_Eq#552.0
+        let %t292: Bool = (let %t293: (a, a) -> <Panic> Bool = __dict_m7_466C6F772E4571_Eq#552.0
         #4001662[synthetic]#1662(h#553, x#551))
         case #4001663[synthetic]#1663 of
           true →
@@ -1299,7 +1299,7 @@ letrec contains : forall a. (List<a>, a) -> Bool =
 
 letrec nub : forall a. (List<a>) -> List<a> =
 λ__dict_m7_466C6F772E4571_Eq#557: Dict<Eq<a>>, xs#556: List<a>.
-    let %t294: ? @Box = (λx#558: a.
+    let %t294: (a) -> a = (λx#558: a.
       x#558)
     unique_by#624(__dict_m7_466C6F772E4571_Eq#557, xs#556, #4001664[synthetic]#1664)
 
@@ -1307,20 +1307,20 @@ letrec partition : forall a. (List<a>, (a) -> Bool) -> (List<a>, List<a>) =
 λxs#560: List<a>, pred#561: (a) -> Bool.
     case xs#560 of
       ::(h#562: a, t#563: List<a>) →
-        let %t295: ? = partition#559(t#563, pred#561)
+        let %t295: (List<a>, List<a>) = partition#559(t#563, pred#561)
         case #4001665[synthetic]#1665 of
           (yes#564: List<a>, no#565: List<a>) →
-            let %t296: ? = pred#561(h#562)
+            let %t296: Bool = pred#561(h#562)
             case #4001666[synthetic]#1666 of
               true →
-                let %t297: ? @Box = ::(h#562, yes#564)
+                let %t297: List<a> = ::(h#562, yes#564)
                 MakeTuple(#4001667[synthetic]#1667, no#565)
               _ →
-                let %t298: ? @Box = ::(h#562, no#565)
+                let %t298: List<a> = ::(h#562, no#565)
                 MakeTuple(yes#564, #4001668[synthetic]#1668)
       _ →
-        let %t299: ? @Unit = []
-        let %t300: ? @Unit = []
+        let %t299: List<a> = []
+        let %t300: List<a> = []
         MakeTuple(#4001669[synthetic]#1669, #4001670[synthetic]#1670)
 
 letrec delete : forall a. (List<a>, a) -> List<a> =
@@ -1329,21 +1329,21 @@ letrec delete : forall a. (List<a>, a) -> List<a> =
 
 letrec delete_go : forall a. (List<a>, a) -> List<a> =
 λxs#571: List<a>, x#572: a.
-    let %t301: ? @Unit = []
+    let %t301: List<a> = []
     delete_go_acc#573(xs#571, x#572, #4001671[synthetic]#1671)
 
 letrec delete_go_acc : forall a. (List<a>, a, List<a>) -> List<a> =
 λxs#574: List<a>, x#575: a, acc#576: List<a>.
     case xs#574 of
       ::(h#577: a, t#578: List<a>) →
-        let %t302: ? @Bool = Eq(h#577, x#575)
+        let %t302: Bool = Eq(h#577, x#575)
         case #4001672[synthetic]#1672 of
           true →
-            let %t303: ? = reverse#526(acc#576)
-            let %t304: ? = clone_list#579(t#578)
+            let %t303: List<a> = reverse#526(acc#576)
+            let %t304: List<a> = clone_list#579(t#578)
             concat_lists#652(#4001673[synthetic]#1673, #4001674[synthetic]#1674)
           _ →
-            let %t305: ? @Box = ::(h#577, acc#576)
+            let %t305: List<a> = ::(h#577, acc#576)
             delete_go_acc#573(t#578, x#575, #4001675[synthetic]#1675)
       _ →
         reverse#526(acc#576)
@@ -1352,7 +1352,7 @@ letrec clone_list : forall a. (List<a>) -> List<a> =
 λxs#580: List<a>.
     case xs#580 of
       ::(h#581: a, t#582: List<a>) →
-        let %t306: ? = clone_list#579(t#582)
+        let %t306: List<a> = clone_list#579(t#582)
         ::(h#581, #4001676[synthetic]#1676)
       _ →
         []
@@ -1361,14 +1361,14 @@ letrec intersperse : forall a. (List<a>, a) -> List<a> =
 λxs#584: List<a>, sep#585: a.
     case xs#584 of
       ::(h#586: a, t#587: List<a>) →
-        let %t307: ? = intersperse_rest#677(t#587, sep#585)
+        let %t307: List<a> = intersperse_rest#677(t#587, sep#585)
         ::(h#586, #4001677[synthetic]#1677)
       _ →
         []
 
 letrec intercalate : forall a. (List<List<a>>, List<a>) -> List<a> =
 λxss#589: List<List<a>>, sep#590: List<a>.
-    let %t308: ? = intersperse#583(xss#589, sep#590)
+    let %t308: List<List<a>> = intersperse#583(xss#589, sep#590)
     concat#399(#4001678[synthetic]#1678)
 
 letrec is_prefix : forall a. (List<a>, List<a>) -> Bool =
@@ -1377,7 +1377,7 @@ letrec is_prefix : forall a. (List<a>, List<a>) -> Bool =
       ::(p#595: a, pt#596: List<a>) →
         case xs#593 of
           ::(x#597: a, xt#598: List<a>) →
-            let %t309: ? = (let %t310: ? = __dict_m7_466C6F772E4571_Eq#594.0
+            let %t309: Bool = (let %t310: (a, a) -> <Panic> Bool = __dict_m7_466C6F772E4571_Eq#594.0
             #4001679[synthetic]#1679(p#595, x#597))
             case #4001680[synthetic]#1680 of
               true →
@@ -1391,59 +1391,59 @@ letrec is_prefix : forall a. (List<a>, List<a>) -> Bool =
 
 letrec is_suffix : forall a. (List<a>, List<a>) -> Bool =
 λ__dict_m7_466C6F772E4571_Eq#602: Dict<Eq<a>>, suffix#600: List<a>, xs#601: List<a>.
-    let %t311: ? = reverse#526(suffix#600)
-    let %t312: ? = reverse#526(xs#601)
+    let %t311: List<a> = reverse#526(suffix#600)
+    let %t312: List<a> = reverse#526(xs#601)
     is_prefix#591(__dict_m7_466C6F772E4571_Eq#602, #4001681[synthetic]#1681, #4001682[synthetic]#1682)
 
 letrec nth : forall a. (List<a>, Int) -> Option<a> =
 λxs#604: List<a>, n#605: Int.
-    let %t313: ? @Bool = ICmpLt(n#605, 0)
+    let %t313: Bool = ICmpLt(n#605, 0)
     case #4001683[synthetic]#1683 of
       true →
         None
       _ →
         case xs#604 of
           ::(h#606: a, t#607: List<a>) →
-            let %t314: ? @Bool = ICmpEq(n#605, 0)
+            let %t314: Bool = ICmpEq(n#605, 0)
             case #4001684[synthetic]#1684 of
               true →
                 Some(h#606)
               _ →
-                let %t315: ? @Int = ISub(n#605, 1)
+                let %t315: Int = ISub(n#605, 1)
                 nth#603(t#607, #4001685[synthetic]#1685)
           _ →
             None
 
 letrec replicate : forall a. (Int, a) -> List<a> =
 λn#609: Int, x#610: a.
-    let %t316: ? @Bool = ICmpLe(n#609, 0)
+    let %t316: Bool = ICmpLe(n#609, 0)
     case #4001686[synthetic]#1686 of
       true →
         []
       _ →
-        let %t317: ? = (let %t318: ? @Int = ISub(n#609, 1)
+        let %t317: List<a> = (let %t318: Int = ISub(n#609, 1)
         replicate#608(#4001687[synthetic]#1687, x#610))
         ::(x#610, #4001688[synthetic]#1688)
 
 letrec iterate : forall a. (a, (a) -> a, Int) -> List<a> =
 λx#612: a, f#613: (a) -> a, n#614: Int.
-    let %t319: ? @Bool = ICmpLe(n#614, 0)
+    let %t319: Bool = ICmpLe(n#614, 0)
     case #4001689[synthetic]#1689 of
       true →
         []
       _ →
-        let %t320: ? = (let %t321: ? = f#613(x#612)
-        let %t322: ? @Int = ISub(n#614, 1)
+        let %t320: List<a> = (let %t321: a = f#613(x#612)
+        let %t322: Int = ISub(n#614, 1)
         iterate#611(#4001690[synthetic]#1690, f#613, #4001691[synthetic]#1691))
         ::(x#612, #4001692[synthetic]#1692)
 
 letrec unfold : forall a, b. (a, (a) -> Option<(b, a)>) -> List<b> =
 λseed#616: a, f#617: (a) -> Option<(b, a)>.
-    let %t323: ? = f#617(seed#616)
+    let %t323: Option<(b, a)> = f#617(seed#616)
     case #4001693[synthetic]#1693 of
       Some(step#618: (b, a)) →
-        let %t324: ? = step#618.0
-        let %t325: ? = (let %t326: ? = step#618.1
+        let %t324: b = step#618.0
+        let %t325: List<b> = (let %t326: a = step#618.1
         unfold#615(#4001695[synthetic]#1695, f#617))
         ::(#4001694[synthetic]#1694, #4001696[synthetic]#1696)
       _ →
@@ -1459,8 +1459,8 @@ letrec group_by : forall a. (List<a>, (a, a) -> Bool) -> List<List<a>> =
 
 letrec unique_by : forall a, b. (List<a>, (a) -> b) -> List<a> =
 λ__dict_m7_466C6F772E4571_Eq#627: Dict<Eq<b>>, xs#625: List<a>, f#626: (a) -> b.
-    let %t327: ? = (let %t328: ? @Unit = []
-    let %t329: ? @Unit = []
+    let %t327: List<a> = (let %t328: List<b> = []
+    let %t329: List<a> = []
     unique_by_go#697(__dict_m7_466C6F772E4571_Eq#627, xs#625, f#626, #4001697[synthetic]#1697, #4001698[synthetic]#1698))
     reverse#526(#4001699[synthetic]#1699)
 
@@ -1468,7 +1468,7 @@ letrec maximum : forall a. (List<a>) -> Option<a> =
 λ__dict_m8_466C6F772E4F7264_Ord#630: Dict<Ord<a>>, xs#629: List<a>.
     case xs#629 of
       ::(h#631: a, t#632: List<a>) →
-        let %t330: ? = maximum_go#774(t#632, h#631)
+        let %t330: a = maximum_go#774(t#632, h#631)
         Some(#4001700[synthetic]#1700)
       _ →
         None
@@ -1477,7 +1477,7 @@ letrec minimum : forall a. (List<a>) -> Option<a> =
 λ__dict_m8_466C6F772E4F7264_Ord#635: Dict<Ord<a>>, xs#634: List<a>.
     case xs#634 of
       ::(h#636: a, t#637: List<a>) →
-        let %t331: ? = minimum_go#779(t#637, h#636)
+        let %t331: a = minimum_go#779(t#637, h#636)
         Some(#4001701[synthetic]#1701)
       _ →
         None
@@ -1487,7 +1487,7 @@ letrec sum : (List<Int>) -> Int =
     letrec sum_go#640: (List<Int>, Int) -> Int = (λys#641: List<Int>, acc#642: Int.
       case ys#641 of
         ::(h#643: Int, t#644: List<Int>) →
-          let %t332: ? @Int = IAdd(acc#642, h#643)
+          let %t332: Int = IAdd(acc#642, h#643)
           sum_go#640(t#644, #4001702[synthetic]#1702)
         _ →
           acc#642)
@@ -1498,7 +1498,7 @@ letrec product : (List<Int>) -> Int =
     letrec product_go#647: (List<Int>, Int) -> Int = (λys#648: List<Int>, acc#649: Int.
       case ys#648 of
         ::(h#650: Int, t#651: List<Int>) →
-          let %t333: ? @Int = IMul(acc#649, h#650)
+          let %t333: Int = IMul(acc#649, h#650)
           product_go#647(t#651, #4001703[synthetic]#1703)
         _ →
           acc#649)
@@ -1508,15 +1508,15 @@ letrec concat_lists : forall a. (List<a>, List<a>) -> List<a> =
 λxs#653: List<a>, ys#654: List<a>.
     case xs#653 of
       ::(h#655: a, t#656: List<a>) →
-        let %t334: ? = concat_lists#652(t#656, ys#654)
+        let %t334: List<a> = concat_lists#652(t#656, ys#654)
         ::(h#655, #4001704[synthetic]#1704)
       _ →
         ys#654
 
 letrec break_at : forall a. (List<a>, (a) -> Bool) -> (List<a>, List<a>) =
 λxs#658: List<a>, pred#659: (a) -> Bool.
-    let %t335: ? @Box = (λx#660: a.
-      let %t336: ? = pred#659(x#660)
+    let %t335: (a) -> Bool = (λx#660: a.
+      let %t336: Bool = pred#659(x#660)
       Not(#4001705[synthetic]#1705))
     span#464(xs#658, #4001706[synthetic]#1706)
 
@@ -1524,7 +1524,7 @@ letrec lookup : forall a, b. (List<(a, b)>, a) -> Option<b> =
 λ__dict_m7_466C6F772E4571_Eq#664: Dict<Eq<a>>, xs#662: List<(a, b)>, key#663: a.
     case xs#662 of
       ::((k#665: a, v#666: b), t#667: List<(a, b)>) →
-        let %t337: ? = (let %t338: ? = __dict_m7_466C6F772E4571_Eq#664.0
+        let %t337: Bool = (let %t338: (a, a) -> <Panic> Bool = __dict_m7_466C6F772E4571_Eq#664.0
         #4001707[synthetic]#1707(k#665, key#663))
         case #4001708[synthetic]#1708 of
           true →
@@ -1536,15 +1536,15 @@ letrec lookup : forall a, b. (List<(a, b)>, a) -> Option<b> =
 
 letrec not_elem : forall a. (List<a>, a) -> Bool =
 λ__dict_m7_466C6F772E4571_Eq#671: Dict<Eq<a>>, xs#669: List<a>, x#670: a.
-    let %t339: ? @Bool = contains#549(__dict_m7_466C6F772E4571_Eq#671, xs#669, x#670)
+    let %t339: Bool = contains#549(__dict_m7_466C6F772E4571_Eq#671, xs#669, x#670)
     Not(#4001709[synthetic]#1709)
 
 letrec enumerate_go : forall a. (List<a>, Int) -> List<(Int, a)> =
 λxs#673: List<a>, i#674: Int.
     case xs#673 of
       ::(h#675: a, t#676: List<a>) →
-        let %t340: ? @Box = MakeTuple(i#674, h#675)
-        let %t341: ? = (let %t342: ? @Int = IAdd(i#674, 1)
+        let %t340: (Int, a) = MakeTuple(i#674, h#675)
+        let %t341: List<(Int, a)> = (let %t342: Int = IAdd(i#674, 1)
         enumerate_go#672(t#676, #4001711[synthetic]#1711))
         ::(#4001710[synthetic]#1710, #4001712[synthetic]#1712)
       _ →
@@ -1554,7 +1554,7 @@ letrec intersperse_rest : forall a. (List<a>, a) -> List<a> =
 λxs#678: List<a>, sep#679: a.
     case xs#678 of
       ::(h#680: a, t#681: List<a>) →
-        let %t343: ? @Box = (let %t344: ? = intersperse_rest#677(t#681, sep#679)
+        let %t343: List<a> = (let %t344: List<a> = intersperse_rest#677(t#681, sep#679)
         ::(h#680, #4001713[synthetic]#1713))
         ::(sep#679, #4001714[synthetic]#1714)
       _ →
@@ -1564,7 +1564,7 @@ letrec intercalate_rest : forall a. (List<List<a>>, List<a>) -> List<a> =
 λxss#683: List<List<a>>, sep#684: List<a>.
     case xss#683 of
       ::(h#685: List<a>, t#686: List<List<a>>) →
-        let %t345: ? = (let %t346: ? = intercalate_rest#682(t#686, sep#684)
+        let %t345: List<a> = (let %t346: List<a> = intercalate_rest#682(t#686, sep#684)
         concat_lists#652(h#685, #4001715[synthetic]#1715))
         concat_lists#652(sep#684, #4001716[synthetic]#1716)
       _ →
@@ -1574,44 +1574,44 @@ letrec scanl_rest : forall a, b, c. (List<a>, b, (b, a) -> <c> b) -> List<b> =
 λxs#688: List<a>, acc#689: b, f#690: (b, a) -> <c> b.
     case xs#688 of
       ::(h#691: a, t#692: List<a>) →
-        let %t347: ? = f#690(acc#689, h#691)
+        let %t347: b = f#690(acc#689, h#691)
         scanl_emit#693(t#692, #4001717[synthetic]#1717, f#690)
       _ →
         []
 
 letrec scanl_emit : forall a, b, c. (List<a>, b, (b, a) -> <c> b) -> List<b> =
 λxs#694: List<a>, next#695: b, f#696: (b, a) -> <c> b.
-    let %t348: ? = scanl_rest#687(xs#694, next#695, f#696)
+    let %t348: List<b> = scanl_rest#687(xs#694, next#695, f#696)
     ::(next#695, #4001718[synthetic]#1718)
 
 letrec unique_by_go : forall a, b. (List<a>, (a) -> b, List<b>, List<a>) -> List<a> =
 λ__dict_m7_466C6F772E4571_Eq#702: Dict<Eq<b>>, xs#698: List<a>, f#699: (a) -> b, seen#700: List<b>, acc#701: List<a>.
     case xs#698 of
       ::(h#703: a, t#704: List<a>) →
-        let %t349: ? = f#699(h#703)
+        let %t349: b = f#699(h#703)
         unique_by_step#705(__dict_m7_466C6F772E4571_Eq#702, t#704, h#703, #4001719[synthetic]#1719, f#699, seen#700, acc#701)
       _ →
         acc#701
 
 letrec unique_by_step : forall a, b. (List<a>, a, b, (a) -> b, List<b>, List<a>) -> List<a> =
 λ__dict_m7_466C6F772E4571_Eq#712: Dict<Eq<b>>, xs#706: List<a>, value#707: a, key#708: b, f#709: (a) -> b, seen#710: List<b>, acc#711: List<a>.
-    let %t350: ? @Bool = contains#549(__dict_m7_466C6F772E4571_Eq#712, seen#710, key#708)
+    let %t350: Bool = contains#549(__dict_m7_466C6F772E4571_Eq#712, seen#710, key#708)
     case #4001720[synthetic]#1720 of
       true →
         unique_by_go#697(__dict_m7_466C6F772E4571_Eq#712, xs#706, f#709, seen#710, acc#711)
       _ →
-        let %t351: ? @Box = ::(key#708, seen#710)
-        let %t352: ? @Box = ::(value#707, acc#711)
+        let %t351: List<b> = ::(key#708, seen#710)
+        let %t352: List<a> = ::(value#707, acc#711)
         unique_by_go#697(__dict_m7_466C6F772E4571_Eq#712, xs#706, f#709, #4001721[synthetic]#1721, #4001722[synthetic]#1722)
 
 letrec scanr_go : forall a, b, c. (List<a>, b, (a, b) -> <c> b) -> (List<b>, b) =
 λxs#714: List<a>, acc#715: b, f#716: (a, b) -> <c> b.
     case xs#714 of
       ::(h#717: a, t#718: List<a>) →
-        let %t353: ? = scanr_go#713(t#718, acc#715, f#716)
+        let %t353: (List<b>, b) = scanr_go#713(t#718, acc#715, f#716)
         scanr_step#719(h#717, #4001723[synthetic]#1723, acc#715, f#716)
       _ →
-        let %t354: ? @Box = MakeList(acc#715)
+        let %t354: List<b> = MakeList(acc#715)
         MakeTuple(#4001724[synthetic]#1724, acc#715)
 
 letrec scanr_step : forall a, b, c, d, e. (a, (List<b>, c), d, (a, c) -> <e> b) -> (List<b>, b) =
@@ -1623,7 +1623,7 @@ letrec scanr_step : forall a, b, c, d, e. (a, (List<b>, c), d, (a, c) -> <e> b) 
 letrec scanr_finish : forall a, b, c, d. (List<a>, b, c, (c, b) -> <d> a) -> (List<a>, a) =
 λrest#727: List<a>, next_acc#728: b, h#729: c, f#730: (c, b) -> <d> a.
     let current#731: a = f#730(h#729, next_acc#728)
-    let %t355: ? @Box = ::(current#731, rest#727)
+    let %t355: List<a> = ::(current#731, rest#727)
     MakeTuple(#4001725[synthetic]#1725, current#731)
 
 letrec merge_sort_by : forall a, b, c. (List<a>, (a) -> <c> b) -> List<a> =
@@ -1640,13 +1640,13 @@ letrec merge_sort_by : forall a, b, c. (List<a>, (a) -> <c> b) -> List<a> =
 
 letrec merge_sort_do : forall a, b, c. (List<a>, (a) -> <c> b) -> List<a> =
 λxs#737: List<a>, key_fn#738: (a) -> <c> b.
-    let mid#741: Int = (let %t356: ? @Int = length#503(xs#737)
+    let mid#741: Int = (let %t356: Int = length#503(xs#737)
     IDiv(#4001726[synthetic]#1726, 2))
-    let %t357: ? = split_at#457(xs#737, mid#741)
+    let %t357: (List<a>, List<a>) = split_at#457(xs#737, mid#741)
     case #4001727[synthetic]#1727 of
       (left#739: List<a>, right#740: List<a>) →
-        let %t358: ? = merge_sort_by#732(left#739, key_fn#738)
-        let %t359: ? = merge_sort_by#732(right#740, key_fn#738)
+        let %t358: List<a> = merge_sort_by#732(left#739, key_fn#738)
+        let %t359: List<a> = merge_sort_by#732(right#740, key_fn#738)
         merge_by_key#742(#4001728[synthetic]#1728, #4001729[synthetic]#1729, key_fn#738)
 
 letrec merge_by_key : forall a, b, c. (List<a>, List<a>, (a) -> <c> b) -> List<a> =
@@ -1655,15 +1655,15 @@ letrec merge_by_key : forall a, b, c. (List<a>, List<a>, (a) -> <c> b) -> List<a
       ::(a#746: a, at#747: List<a>) →
         case right#744 of
           ::(b#748: a, bt#749: List<a>) →
-            let %t360: ? @Bool = (let %t361: ? = key_fn#745(a#746)
-            let %t362: ? = key_fn#745(b#748)
+            let %t360: Bool = (let %t361: b = key_fn#745(a#746)
+            let %t362: b = key_fn#745(b#748)
             Le(#4001730[synthetic]#1730, #4001731[synthetic]#1731))
             case #4001732[synthetic]#1732 of
               true →
-                let %t363: ? = merge_by_key#742(at#747, right#744, key_fn#745)
+                let %t363: List<a> = merge_by_key#742(at#747, right#744, key_fn#745)
                 ::(a#746, #4001733[synthetic]#1733)
               _ →
-                let %t364: ? = merge_by_key#742(left#743, bt#749, key_fn#745)
+                let %t364: List<a> = merge_by_key#742(left#743, bt#749, key_fn#745)
                 ::(b#748, #4001734[synthetic]#1734)
           _ →
             left#743
@@ -1676,7 +1676,7 @@ letrec zip_go : forall a, b. (List<a>, List<b>, List<(a, b)>) -> List<(a, b)> =
       ::(a#754: a, at#755: List<a>) →
         case ys#752 of
           ::(b#756: b, bt#757: List<b>) →
-            let %t365: ? @Box = (let %t366: ? @Box = MakeTuple(a#754, b#756)
+            let %t365: List<(a, b)> = (let %t366: (a, b) = MakeTuple(a#754, b#756)
             ::(#4001735[synthetic]#1735, acc#753))
             zip_go#750(at#755, bt#757, #4001736[synthetic]#1736)
           _ →
@@ -1690,7 +1690,7 @@ letrec zip_with_go : forall a, b, c, d. (List<a>, List<b>, (a, b) -> <d> c, List
       ::(a#763: a, at#764: List<a>) →
         case ys#760 of
           ::(b#765: b, bt#766: List<b>) →
-            let %t367: ? @Box = (let %t368: ? = f#761(a#763, b#765)
+            let %t367: List<c> = (let %t368: c = f#761(a#763, b#765)
             ::(#4001737[synthetic]#1737, acc#762))
             zip_with_go#758(at#764, bt#766, f#761, #4001738[synthetic]#1738)
           _ →
@@ -1700,20 +1700,20 @@ letrec zip_with_go : forall a, b, c, d. (List<a>, List<b>, (a, b) -> <d> c, List
 
 letrec group_by_head : forall a. (a, List<a>, (a, a) -> Bool) -> List<List<a>> =
 λh#768: a, t#769: List<a>, eq#770: (a, a) -> Bool.
-    let %t369: ? = (let %t370: ? @Box = (λx#771: a.
+    let %t369: (List<a>, List<a>) = (let %t370: (a) -> Bool = (λx#771: a.
       eq#770(h#768, x#771))
     span#464(t#769, #4001739[synthetic]#1739))
     case #4001740[synthetic]#1740 of
       (prefix#772: List<a>, rest#773: List<a>) →
-        let %t371: ? @Box = ::(h#768, prefix#772)
-        let %t372: ? = group_by#619(rest#773, eq#770)
+        let %t371: List<a> = ::(h#768, prefix#772)
+        let %t372: List<List<a>> = group_by#619(rest#773, eq#770)
         ::(#4001741[synthetic]#1741, #4001742[synthetic]#1742)
 
 letrec maximum_go : forall a. (List<a>, a) -> a =
 λxs#775: List<a>, best#776: a.
     case xs#775 of
       ::(h#777: a, t#778: List<a>) →
-        let %t373: ? = (let %t374: ? @Bool = Gt(h#777, best#776)
+        let %t373: a = (let %t374: Bool = Gt(h#777, best#776)
         case #4001743[synthetic]#1743 of
           true →
             h#777
@@ -1727,7 +1727,7 @@ letrec minimum_go : forall a. (List<a>, a) -> a =
 λxs#780: List<a>, best#781: a.
     case xs#780 of
       ::(h#782: a, t#783: List<a>) →
-        let %t375: ? = (let %t376: ? @Bool = Lt(h#782, best#781)
+        let %t375: a = (let %t376: Bool = Lt(h#782, best#781)
         case #4001745[synthetic]#1745 of
           true →
             h#782
@@ -1742,11 +1742,11 @@ letrec to_array : forall a. (List<a>) -> Array<a> =
     letrec to_array_go#786: forall b. (List<b>, Array<b>) -> Array<b> = (λys#787: List<b>, acc#788: Array<b>.
       case ys#787 of
         ::(h#789: b, t#790: List<b>) →
-          let %t377: ? = Array#?[external].push(acc#788, h#789)
+          let %t377: Array<b> = Array#?[external].push(acc#788, h#789)
           to_array_go#786(t#790, #4001747[synthetic]#1747)
         _ →
           acc#788)
-    let %t378: ? @Box = MakeArray()
+    let %t378: Array<a> = MakeArray()
     to_array_go#786(xs#785, #4001748[synthetic]#1748)
 
 letrec either : forall a, b, c. (Either<a, b>, (a) -> c, (b) -> c) -> c =
@@ -1762,13 +1762,13 @@ letrec lefts : forall a, b. (List<Either<a, b>>) -> List<a> =
     letrec lefts_acc#799: forall c, d. (List<Either<c, d>>, List<c>) -> List<c> = (λys#800: List<Either<c, d>>, acc#801: List<c>.
       case ys#800 of
         ::(Left(x#802: c), t#803: List<Either<c, d>>) →
-          let %t379: ? @Box = ::(x#802, acc#801)
+          let %t379: List<c> = ::(x#802, acc#801)
           lefts_acc#799(t#803, #4001749[synthetic]#1749)
         ::(Right(_), t#804: List<Either<c, d>>) →
           lefts_acc#799(t#804, acc#801)
         _ →
           List#?[external].reverse(acc#801))
-    let %t380: ? @Unit = []
+    let %t380: List<a> = []
     lefts_acc#799(xs#798, #4001750[synthetic]#1750)
 
 letrec rights : forall a, b. (List<Either<a, b>>) -> List<b> =
@@ -1776,13 +1776,13 @@ letrec rights : forall a, b. (List<Either<a, b>>) -> List<b> =
     letrec rights_acc#807: forall c, d. (List<Either<c, d>>, List<d>) -> List<d> = (λys#808: List<Either<c, d>>, acc#809: List<d>.
       case ys#808 of
         ::(Right(y#810: d), t#811: List<Either<c, d>>) →
-          let %t381: ? @Box = ::(y#810, acc#809)
+          let %t381: List<d> = ::(y#810, acc#809)
           rights_acc#807(t#811, #4001751[synthetic]#1751)
         ::(Left(_), t#812: List<Either<c, d>>) →
           rights_acc#807(t#812, acc#809)
         _ →
           List#?[external].reverse(acc#809))
-    let %t382: ? @Unit = []
+    let %t382: List<b> = []
     rights_acc#807(xs#806, #4001752[synthetic]#1752)
 
 letrec partition_eithers : forall a, b. (List<Either<a, b>>) -> (List<a>, List<b>) =
@@ -1790,17 +1790,17 @@ letrec partition_eithers : forall a, b. (List<Either<a, b>>) -> (List<a>, List<b
     letrec partition_acc#815: forall c, d. (List<Either<c, d>>, List<c>, List<d>) -> (List<c>, List<d>) = (λys#816: List<Either<c, d>>, ls#817: List<c>, rs#818: List<d>.
       case ys#816 of
         ::(Left(x#819: c), t#820: List<Either<c, d>>) →
-          let %t383: ? @Box = ::(x#819, ls#817)
+          let %t383: List<c> = ::(x#819, ls#817)
           partition_acc#815(t#820, #4001753[synthetic]#1753, rs#818)
         ::(Right(y#821: d), t#822: List<Either<c, d>>) →
-          let %t384: ? @Box = ::(y#821, rs#818)
+          let %t384: List<d> = ::(y#821, rs#818)
           partition_acc#815(t#822, ls#817, #4001754[synthetic]#1754)
         _ →
-          let %t385: ? = List#?[external].reverse(ls#817)
-          let %t386: ? = List#?[external].reverse(rs#818)
+          let %t385: List<c> = List#?[external].reverse(ls#817)
+          let %t386: List<d> = List#?[external].reverse(rs#818)
           MakeTuple(#4001755[synthetic]#1755, #4001756[synthetic]#1756))
-    let %t387: ? @Unit = []
-    let %t388: ? @Unit = []
+    let %t387: List<a> = []
+    let %t388: List<b> = []
     partition_acc#815(xs#814, #4001757[synthetic]#1757, #4001758[synthetic]#1758)
 
 letrec __tc_m7_466C6F772E4571_Eq_Int_eq : (Int, Int) -> Bool =
@@ -1841,7 +1841,7 @@ letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq : forall a, b. (a, List<b>, List<b>)
       ::(h1#851: b, t1#852: List<b>) →
         case ys#850 of
           ::(h2#853: b, t2#854: List<b>) →
-            let %t389: ? = (let %t390: ? = __dict_m7_466C6F772E4571_Eq#848.0
+            let %t389: Bool = (let %t390: (b, b) -> <Panic> Bool = __dict_m7_466C6F772E4571_Eq#848.0
             #4001759[synthetic]#1759(h1#851, h2#853))
             case #4001760[synthetic]#1760 of
               true →
@@ -1859,7 +1859,7 @@ letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq : forall a, b. (a, List<b>, List<b>)
 
 letrec __tc_m7_466C6F772E4571_Eq_List<a>_neq : forall a, b. (a, List<b>, List<b>) -> Bool =
 λ__dict_m7_466C6F772E4571_Eq#858: Dict<Eq<b>>, xs#859: List<b>, ys#860: List<b>.
-    let %t391: ? @Bool = __tc_m7_466C6F772E4571_Eq_List<a>_eq#896(__dict_m7_466C6F772E4571_Eq#858, xs#859, ys#860)
+    let %t391: Bool = __tc_m7_466C6F772E4571_Eq_List<a>_eq#896(__dict_m7_466C6F772E4571_Eq#858, xs#859, ys#860)
     Not(#4001761[synthetic]#1761)
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq : forall a, b. (a, Option<b>, Option<b>) -> Bool =
@@ -1868,7 +1868,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq : forall a, b. (a, Option<b>, Opti
       Some(u#865: b) →
         case y#864 of
           Some(v#866: b) →
-            let %t392: ? = __dict_m7_466C6F772E4571_Eq#862.0
+            let %t392: (b, b) -> <Panic> Bool = __dict_m7_466C6F772E4571_Eq#862.0
             #4001762[synthetic]#1762(u#865, v#866)
           _ →
             false
@@ -1881,7 +1881,7 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq : forall a, b. (a, Option<b>, Opti
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Option<b>) -> Bool =
 λ__dict_m7_466C6F772E4571_Eq#869: Dict<Eq<b>>, x#870: Option<b>, y#871: Option<b>.
-    let %t393: ? @Bool = __tc_m7_466C6F772E4571_Eq_Option<a>_eq#904(__dict_m7_466C6F772E4571_Eq#869, x#870, y#871)
+    let %t393: Bool = __tc_m7_466C6F772E4571_Eq_Option<a>_eq#904(__dict_m7_466C6F772E4571_Eq#869, x#870, y#871)
     Not(#4001763[synthetic]#1763)
 
 letrec __tc_m7_466C6F772E4571_Eq_Int_eq : (Int, Int) -> Bool =
@@ -1935,17 +1935,17 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq : forall a, b. (a, Option<b>, Opt
 letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#913: Array<a>.
     letrec pa_go#915: (Int) -> <Console, FileSystem, Stdin, Env, Process> Unit = (λi#916: Int.
-      let %t394: ? @Bool = (let %t395: ? = Len(arr#913)
+      let %t394: Bool = (let %t395: Int = Len(arr#913)
       ICmpLt(i#916, #4001764[synthetic]#1764))
       case #4001765[synthetic]#1765 of
         true →
-          let %t396: Unit = (let %t397: ? = Index(arr#913, i#916)
+          let %t396: Unit = (let %t397: Option<a> = Index(arr#913, i#916)
           case #4001766[synthetic]#1766 of
             Some(v#918: a) →
               perform Console.print(v#918)
             _ →
               perform Console.print(""))
-          let %t398: ? @Int = IAdd(i#916, 1)
+          let %t398: Int = IAdd(i#916, 1)
           pa_go#915(#4001767[synthetic]#1767)
         _ →
           ())
@@ -1955,17 +1955,17 @@ letrec print_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Pro
 letrec println_all : forall a. (Array<a>) -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λarr#920: Array<a>.
     letrec pla_go#922: (Int) -> <Console, FileSystem, Stdin, Env, Process> Unit = (λi#923: Int.
-      let %t400: ? @Bool = (let %t401: ? = Len(arr#920)
+      let %t400: Bool = (let %t401: Int = Len(arr#920)
       ICmpLt(i#923, #4001768[synthetic]#1768))
       case #4001769[synthetic]#1769 of
         true →
-          let %t402: Unit = (let %t403: ? = Index(arr#920, i#923)
+          let %t402: Unit = (let %t403: Option<a> = Index(arr#920, i#923)
           case #4001770[synthetic]#1770 of
             Some(v#925: a) →
               perform Console.println(v#925)
             _ →
               perform Console.println(""))
-          let %t404: ? @Int = IAdd(i#923, 1)
+          let %t404: Int = IAdd(i#923, 1)
           pla_go#922(#4001771[synthetic]#1771)
         _ →
           ())
@@ -1980,23 +1980,23 @@ letrec read_lines : (String) -> <Console, FileSystem, Stdin, Env, Process> Array
 letrec parse_ints : (Array<String>) -> Array<Int> =
 λarr#930: Array<String>.
     letrec pi_go#931: (Int, Array<Int>) -> Array<Int> = (λi#932: Int, result#933: Array<Int>.
-      let %t406: ? @Bool = (let %t407: ? = Len(arr#930)
+      let %t406: Bool = (let %t407: Int = Len(arr#930)
       ICmpGe(i#932, #4001772[synthetic]#1772))
       case #4001773[synthetic]#1773 of
         true →
           result#933
         _ →
-          let %t408: ? = Index(arr#930, i#932)
+          let %t408: Option<String> = Index(arr#930, i#932)
           case #4001774[synthetic]#1774 of
             Some(s#934: String) →
-              let %t409: ? @Int = IAdd(i#932, 1)
-              let %t410: ? = (let %t411: ? = ParseInt(s#934)
+              let %t409: Int = IAdd(i#932, 1)
+              let %t410: Array<Int> = (let %t411: Int = ParseInt(s#934)
               Array#?[external].push(result#933, #4001776[synthetic]#1776))
               pi_go#931(#4001775[synthetic]#1775, #4001777[synthetic]#1777)
             _ →
-              let %t412: ? @Int = IAdd(i#932, 1)
+              let %t412: Int = IAdd(i#932, 1)
               pi_go#931(#4001778[synthetic]#1778, result#933))
-    let %t413: ? @Box = MakeArray()
+    let %t413: Array<Int> = MakeArray()
     pi_go#931(0, #4001779[synthetic]#1779)
 
 letrec split_ints : (String, String) -> Array<Int> =
@@ -2121,69 +2121,69 @@ letrec __tc_m8_466C6F772E4E756D_Num_Float_div : forall a. (a, Float, Float) -> F
 
 letrec even : (Int) -> Bool =
 λn#1021: Int.
-    let %t414: ? @Int = IMod(n#1021, 2)
+    let %t414: Int = IMod(n#1021, 2)
     ICmpEq(#4001780[synthetic]#1780, 0)
 
 letrec odd : (Int) -> Bool =
 λn#1023: Int.
-    let %t415: ? @Int = IMod(n#1023, 2)
+    let %t415: Int = IMod(n#1023, 2)
     ICmpNe(#4001781[synthetic]#1781, 0)
 
 letrec gcd : (Int, Int) -> Int =
 λa#1025: Int, b#1026: Int.
-    let aa#1031: Int = (let %t416: ? @Bool = ICmpLt(a#1025, 0)
+    let aa#1031: Int = (let %t416: Bool = ICmpLt(a#1025, 0)
     case #4001782[synthetic]#1782 of
       true →
         ISub(0, a#1025)
       _ →
         a#1025)
-    let bb#1030: Int = (let %t417: ? @Bool = ICmpLt(b#1026, 0)
+    let bb#1030: Int = (let %t417: Bool = ICmpLt(b#1026, 0)
     case #4001783[synthetic]#1783 of
       true →
         ISub(0, b#1026)
       _ →
         b#1026)
     letrec gcd_go#1027: (Int, Int) -> Int = (λx#1028: Int, y#1029: Int.
-      let %t418: ? @Bool = ICmpEq(y#1029, 0)
+      let %t418: Bool = ICmpEq(y#1029, 0)
       case #4001784[synthetic]#1784 of
         true →
           x#1028
         _ →
-          let %t419: ? @Int = IMod(x#1028, y#1029)
+          let %t419: Int = IMod(x#1028, y#1029)
           gcd_go#1027(y#1029, #4001785[synthetic]#1785))
     gcd_go#1027(aa#1031, bb#1030)
 
 letrec lcm : (Int, Int) -> Int =
 λa#1033: Int, b#1034: Int.
-    let %t420: ? @Bool = ICmpEq(a#1033, 0)
+    let %t420: Bool = ICmpEq(a#1033, 0)
     case #4001786[synthetic]#1786 of
       true →
         0
       _ →
-        let %t421: ? @Bool = ICmpEq(b#1034, 0)
+        let %t421: Bool = ICmpEq(b#1034, 0)
         case #4001787[synthetic]#1787 of
           true →
             0
           _ →
             let g#1037: Int = gcd#1024(a#1033, b#1034)
             let q#1036: Int = IDiv(a#1033, g#1037)
-            let %t422: ? @Bool = (let %t423: ? @Int = IMul(q#1036, b#1034)
+            let %t422: Bool = (let %t423: Int = IMul(q#1036, b#1034)
             ICmpLt(#4001788[synthetic]#1788, 0))
             case #4001789[synthetic]#1789 of
               true →
-                let %t424: ? @Int = IMul(q#1036, b#1034)
+                let %t424: Int = IMul(q#1036, b#1034)
                 ISub(0, #4001790[synthetic]#1790)
               _ →
                 IMul(q#1036, b#1034)
 
 letrec signum : (Int) -> Int =
 λn#1039: Int.
-    let %t425: ? @Bool = ICmpGt(n#1039, 0)
+    let %t425: Bool = ICmpGt(n#1039, 0)
     case #4001791[synthetic]#1791 of
       true →
         1
       _ →
-        let %t426: ? @Bool = ICmpLt(n#1039, 0)
+        let %t426: Bool = ICmpLt(n#1039, 0)
         case #4001792[synthetic]#1792 of
           true →
             -1
@@ -2194,11 +2194,11 @@ letrec floor_div : (Int, Int) -> Int =
 λa#1041: Int, b#1042: Int.
     let q#1044: Int = IDiv(a#1041, b#1042)
     let r#1043: Int = IMod(a#1041, b#1042)
-    let %t427: ? @Bool = ICmpNe(r#1043, 0)
+    let %t427: Bool = ICmpNe(r#1043, 0)
     case #4001793[synthetic]#1793 of
       true →
-        let %t428: ? @Bool = (let %t429: ? @Bool = ICmpLt(a#1041, 0)
-        let %t430: ? @Bool = ICmpLt(b#1042, 0)
+        let %t428: Bool = (let %t429: Bool = ICmpLt(a#1041, 0)
+        let %t430: Bool = ICmpLt(b#1042, 0)
         NEq(#4001794[synthetic]#1794, #4001795[synthetic]#1795))
         case #4001796[synthetic]#1796 of
           true →
@@ -2211,11 +2211,11 @@ letrec floor_div : (Int, Int) -> Int =
 letrec mod : (Int, Int) -> Int =
 λa#1046: Int, b#1047: Int.
     let r#1048: Int = IMod(a#1046, b#1047)
-    let %t431: ? @Bool = ICmpNe(r#1048, 0)
+    let %t431: Bool = ICmpNe(r#1048, 0)
     case #4001797[synthetic]#1797 of
       true →
-        let %t432: ? @Bool = (let %t433: ? @Bool = ICmpLt(r#1048, 0)
-        let %t434: ? @Bool = ICmpLt(b#1047, 0)
+        let %t432: Bool = (let %t433: Bool = ICmpLt(r#1048, 0)
+        let %t434: Bool = ICmpLt(b#1047, 0)
         NEq(#4001798[synthetic]#1798, #4001799[synthetic]#1799))
         case #4001800[synthetic]#1800 of
           true →
@@ -2245,7 +2245,7 @@ letrec map_option : forall a, b. (Option<a>, (a) -> b) -> Option<b> =
 λopt#1057: Option<a>, f#1058: (a) -> b.
     case opt#1057 of
       Some(v#1059: a) →
-        let %t435: ? = f#1058(v#1059)
+        let %t435: b = f#1058(v#1059)
         Some(#4001801[synthetic]#1801)
       _ →
         None
@@ -2276,12 +2276,12 @@ letrec is_none_opt : forall a. (Option<a>) -> Bool =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Int_compare : forall a. (a, Int, Int) -> Int =
 λ__dict_m7_466C6F772E4571_Eq#1069: a, x#1070: Int, y#1071: Int.
-    let %t436: ? @Bool = ICmpLt(x#1070, y#1071)
+    let %t436: Bool = ICmpLt(x#1070, y#1071)
     case #4001802[synthetic]#1802 of
       true →
         Neg(1)
       _ →
-        let %t437: ? @Bool = ICmpGt(x#1070, y#1071)
+        let %t437: Bool = ICmpGt(x#1070, y#1071)
         case #4001803[synthetic]#1803 of
           true →
             1
@@ -2306,12 +2306,12 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Int_gte : forall a. (a, Int, Int) -> Bool =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Float_compare : forall a. (a, Float, Float) -> Int =
 λ__dict_m7_466C6F772E4571_Eq#1089: a, x#1090: Float, y#1091: Float.
-    let %t438: ? @Bool = FCmpLt(x#1090, y#1091)
+    let %t438: Bool = FCmpLt(x#1090, y#1091)
     case #4001804[synthetic]#1804 of
       true →
         Neg(1)
       _ →
-        let %t439: ? @Bool = FCmpGt(x#1090, y#1091)
+        let %t439: Bool = FCmpGt(x#1090, y#1091)
         case #4001805[synthetic]#1805 of
           true →
             1
@@ -2336,12 +2336,12 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Float_gte : forall a. (a, Float, Float) -> B
 
 letrec __tc_m8_466C6F772E4F7264_Ord_String_compare : forall a. (a, String, String) -> Int =
 λ__dict_m7_466C6F772E4571_Eq#1109: a, x#1110: String, y#1111: String.
-    let %t440: ? @Bool = Lt(x#1110, y#1111)
+    let %t440: Bool = Lt(x#1110, y#1111)
     case #4001806[synthetic]#1806 of
       true →
         Neg(1)
       _ →
-        let %t441: ? @Bool = Gt(x#1110, y#1111)
+        let %t441: Bool = Gt(x#1110, y#1111)
         case #4001807[synthetic]#1807 of
           true →
             1
@@ -2530,7 +2530,7 @@ letrec __tc_m14_466C6F772E53656D6967726F7570_Semigroup_Option<a>_append : forall
       Some(u#1245: b) →
         case y#1244 of
           Some(v#1246: b) →
-            let %t442: ? = (let %t443: ? = __dict_m14_466C6F772E53656D6967726F7570_Semigroup#1242.0
+            let %t442: b = (let %t443: (b, b) -> <Panic> b = __dict_m14_466C6F772E53656D6967726F7570_Semigroup#1242.0
             #4001808[synthetic]#1808(u#1245, v#1246))
             Some(#4001809[synthetic]#1809)
           _ →
@@ -2550,7 +2550,7 @@ letrec append_lists : forall a. (List<a>, List<a>) -> List<a> =
 λxs#1254: List<a>, ys#1255: List<a>.
     case xs#1254 of
       ::(h#1256: a, t#1257: List<a>) →
-        let %t444: ? = append_lists#1253(t#1257, ys#1255)
+        let %t444: List<a> = append_lists#1253(t#1257, ys#1255)
         ::(h#1256, #4001810[synthetic]#1810)
       _ →
         ys#1255
@@ -2606,71 +2606,71 @@ letrec __tc_m9_466C6F772E53686F77_Show_Bool_show : (Bool) -> String =
 letrec starts_with : (String, String) -> Bool =
 λs#1288: String, prefix#1289: String.
     let plen#1290: Int = Len(prefix#1289)
-    let %t445: ? @Bool = (let %t446: ? = Len(s#1288)
+    let %t445: Bool = (let %t446: Int = Len(s#1288)
     ICmpGt(plen#1290, #4001811[synthetic]#1811))
     case #4001812[synthetic]#1812 of
       true →
         false
       _ →
-        let %t447: ? @Box = Substring(s#1288, 0, plen#1290)
+        let %t447: String = Substring(s#1288, 0, plen#1290)
         Eq(#4001813[synthetic]#1813, prefix#1289)
 
 letrec ends_with : (String, String) -> Bool =
 λs#1292: String, suffix#1293: String.
     let slen#1295: Int = Len(s#1292)
     let plen#1294: Int = Len(suffix#1293)
-    let %t448: ? @Bool = ICmpGt(plen#1294, slen#1295)
+    let %t448: Bool = ICmpGt(plen#1294, slen#1295)
     case #4001814[synthetic]#1814 of
       true →
         false
       _ →
-        let %t449: ? @Box = (let %t450: ? @Int = ISub(slen#1295, plen#1294)
+        let %t449: String = (let %t450: Int = ISub(slen#1295, plen#1294)
         Substring(s#1292, #4001815[synthetic]#1815, slen#1295))
         Eq(#4001816[synthetic]#1816, suffix#1293)
 
 letrec chars : (String) -> Array<String> =
 λs#1297: String.
     letrec chars_go#1298: (Int, Array<String>) -> Array<String> = (λi#1299: Int, result#1300: Array<String>.
-      let %t451: ? @Bool = (let %t452: ? = Len(s#1297)
+      let %t451: Bool = (let %t452: Int = Len(s#1297)
       ICmpGe(i#1299, #4001817[synthetic]#1817))
       case #4001818[synthetic]#1818 of
         true →
           result#1300
         _ →
-          let %t453: ? @Int = IAdd(i#1299, 1)
-          let %t454: ? = (let %t455: ? @Box = (let %t456: ? @Int = IAdd(i#1299, 1)
+          let %t453: Int = IAdd(i#1299, 1)
+          let %t454: Array<String> = (let %t455: String = (let %t456: Int = IAdd(i#1299, 1)
           Substring(s#1297, i#1299, #4001820[synthetic]#1820))
           Array#?[external].push(result#1300, #4001821[synthetic]#1821))
           chars_go#1298(#4001819[synthetic]#1819, #4001822[synthetic]#1822))
-    let %t457: ? @Box = MakeArray()
+    let %t457: Array<String> = MakeArray()
     chars_go#1298(0, #4001823[synthetic]#1823)
 
 letrec join : (Array<String>, String) -> String =
 λarr#1302: Array<String>, sep#1303: String.
-    let %t458: ? @Bool = (let %t459: ? = Len(arr#1302)
+    let %t458: Bool = (let %t459: Int = Len(arr#1302)
     ICmpEq(#4001824[synthetic]#1824, 0))
     case #4001825[synthetic]#1825 of
       true →
         ""
       _ →
         letrec join_go#1305: (Int, String) -> String = (λi#1306: Int, result#1307: String.
-          let %t460: ? @Bool = (let %t461: ? = Len(arr#1302)
+          let %t460: Bool = (let %t461: Int = Len(arr#1302)
           ICmpGe(i#1306, #4001826[synthetic]#1826))
           case #4001827[synthetic]#1827 of
             true →
               result#1307
             _ →
-              let %t462: ? = Index(arr#1302, i#1306)
+              let %t462: Option<String> = Index(arr#1302, i#1306)
               case #4001828[synthetic]#1828 of
                 Some(v#1308: String) →
-                  let %t463: ? @Int = IAdd(i#1306, 1)
-                  let %t464: ? = (let %t465: ? = Add(result#1307, sep#1303)
+                  let %t463: Int = IAdd(i#1306, 1)
+                  let %t464: String = (let %t465: String = Add(result#1307, sep#1303)
                   Add(#4001830[synthetic]#1830, v#1308))
                   join_go#1305(#4001829[synthetic]#1829, #4001831[synthetic]#1831)
                 _ →
-                  let %t466: ? @Int = IAdd(i#1306, 1)
+                  let %t466: Int = IAdd(i#1306, 1)
                   join_go#1305(#4001832[synthetic]#1832, result#1307))
-        let %t467: ? = Index(arr#1302, 0)
+        let %t467: Option<String> = Index(arr#1302, 0)
         case #4001833[synthetic]#1833 of
           Some(first_val#1304: String) →
             join_go#1305(1, first_val#1304)
@@ -2693,26 +2693,26 @@ letrec str_contains : (String, String) -> Bool =
 λs#1319: String, needle#1320: String.
     let slen#1324: Int = Len(s#1319)
     let nlen#1323: Int = Len(needle#1320)
-    let %t468: ? @Bool = ICmpGt(nlen#1323, slen#1324)
+    let %t468: Bool = ICmpGt(nlen#1323, slen#1324)
     case #4001834[synthetic]#1834 of
       true →
         false
       _ →
         letrec sc_go#1321: (Int) -> Bool = (λi#1322: Int.
-          let %t469: ? @Bool = (let %t470: ? @Int = IAdd(i#1322, nlen#1323)
+          let %t469: Bool = (let %t470: Int = IAdd(i#1322, nlen#1323)
           ICmpGt(#4001835[synthetic]#1835, slen#1324))
           case #4001836[synthetic]#1836 of
             true →
               false
             _ →
-              let %t471: ? @Bool = (let %t472: ? @Box = (let %t473: ? @Int = IAdd(i#1322, nlen#1323)
+              let %t471: Bool = (let %t472: String = (let %t473: Int = IAdd(i#1322, nlen#1323)
               Substring(s#1319, i#1322, #4001837[synthetic]#1837))
               Eq(#4001838[synthetic]#1838, needle#1320))
               case #4001839[synthetic]#1839 of
                 true →
                   true
                 _ →
-                  let %t474: ? @Int = IAdd(i#1322, 1)
+                  let %t474: Int = IAdd(i#1322, 1)
                   sc_go#1321(#4001840[synthetic]#1840))
         sc_go#1321(0)
 
@@ -2720,7 +2720,7 @@ letrec rev_append : forall a. (List<a>, List<a>) -> List<a> =
 λxs#1326: List<a>, acc#1327: List<a>.
     case xs#1326 of
       ::(h#1328: a, t#1329: List<a>) →
-        let %t475: ? @Box = ::(h#1328, acc#1327)
+        let %t475: List<a> = ::(h#1328, acc#1327)
         rev_append#1325(t#1329, #4001841[synthetic]#1841)
       _ →
         acc#1327
@@ -2729,9 +2729,9 @@ letrec normalize : forall a. (Queue<a>) -> Queue<a> =
 λq#1331: Queue<a>.
     case q#1331 of
       Queue([], back#1332: List<a>) →
-        let %t476: ? = (let %t477: ? @Unit = []
+        let %t476: List<a> = (let %t477: List<a> = []
         rev_append#1325(back#1332, #4001842[synthetic]#1842))
-        let %t478: ? @Unit = []
+        let %t478: List<a> = []
         Queue#?[external](#4001843[synthetic]#1843, #4001844[synthetic]#1844)
       _ →
         q#1331
@@ -2740,15 +2740,15 @@ letrec push : forall a. (Queue<a>, a) -> Queue<a> =
 λq#1334: Queue<a>, value#1335: a.
     case q#1334 of
       Queue(front#1336: List<a>, back#1337: List<a>) →
-        let %t479: ? @Box = ::(value#1335, back#1337)
+        let %t479: List<a> = ::(value#1335, back#1337)
         Queue#?[external](front#1336, #4001845[synthetic]#1845)
 
 letrec pop : (Queue<Int>) -> Pop<Int> =
 λq#1339: Queue<Int>.
-    let %t480: ? = normalize#1330(q#1339)
+    let %t480: Queue<Int> = normalize#1330(q#1339)
     case #4001846[synthetic]#1846 of
       Queue(::(h#1340: Int, t#1341: List<Int>), back#1342: List<Int>) →
-        let %t481: ? = Queue#?[external](t#1341, back#1342)
+        let %t481: a = Queue#?[external](t#1341, back#1342)
         Popped#?[external](h#1340, #4001847[synthetic]#1847)
       _ →
         EmptyQ#?[external]
@@ -2756,142 +2756,142 @@ letrec pop : (Queue<Int>) -> Pop<Int> =
 letrec build_queue : (Int) -> Queue<Int> =
 λn#1344: Int.
     letrec go#1345: (Int, Queue<Int>) -> Queue<Int> = (λi#1346: Int, q#1347: Queue<Int>.
-      let %t482: ? @Bool = ICmpLe(i#1346, 0)
+      let %t482: Bool = ICmpLe(i#1346, 0)
       case #4001848[synthetic]#1848 of
         true →
           q#1347
         _ →
-          let %t483: ? @Int = ISub(i#1346, 1)
-          let %t484: ? = push#1333(q#1347, i#1346)
+          let %t483: Int = ISub(i#1346, 1)
+          let %t484: Queue<Int> = push#1333(q#1347, i#1346)
           go#1345(#4001849[synthetic]#1849, #4001850[synthetic]#1850))
-    let %t485: ? = (let %t486: ? @Unit = []
-    let %t487: ? @Unit = []
+    let %t485: a = (let %t486: List<Int> = []
+    let %t487: List<Int> = []
     Queue#?[external](#4001851[synthetic]#1851, #4001852[synthetic]#1852))
     go#1345(n#1344, #4001853[synthetic]#1853)
 
 letrec rotate_sum : (Queue<Int>, Int, Int) -> Int =
 λq#1349: Queue<Int>, rounds#1350: Int, total#1351: Int.
-    let %t488: ? @Bool = ICmpLe(rounds#1350, 0)
+    let %t488: Bool = ICmpLe(rounds#1350, 0)
     case #4001854[synthetic]#1854 of
       true →
         total#1351
       _ →
-        let %t489: ? = pop#1338(q#1349)
+        let %t489: Pop<Int> = pop#1338(q#1349)
         case #4001855[synthetic]#1855 of
           Popped(value#1352: Int, rest#1353: Queue<Int>) →
-            let %t490: ? = (let %t491: ? @Int = IAdd(value#1352, 1)
+            let %t490: Queue<Int> = (let %t491: Int = IAdd(value#1352, 1)
             push#1333(rest#1353, #4001856[synthetic]#1856))
-            let %t492: ? @Int = ISub(rounds#1350, 1)
-            let %t493: ? @Int = IAdd(total#1351, value#1352)
+            let %t492: Int = ISub(rounds#1350, 1)
+            let %t493: Int = IAdd(total#1351, value#1352)
             rotate_sum#1348(#4001857[synthetic]#1857, #4001858[synthetic]#1858, #4001859[synthetic]#1859)
           _ →
             total#1351
 
 letrec drain_sum : (Queue<Int>, Int) -> Int =
 λq#1355: Queue<Int>, total#1356: Int.
-    let %t494: ? = pop#1338(q#1355)
+    let %t494: Pop<Int> = pop#1338(q#1355)
     case #4001860[synthetic]#1860 of
       Popped(value#1357: Int, rest#1358: Queue<Int>) →
-        let %t495: ? @Int = IAdd(total#1356, value#1357)
+        let %t495: Int = IAdd(total#1356, value#1357)
         drain_sum#1354(rest#1358, #4001861[synthetic]#1861)
       _ →
         total#1356
 
 letrec main : () -> <Console, FileSystem, Stdin, Env, Process> Unit =
 λ.
-    let %t496: ? @Box = (λ__resume_default#1390: (String) -> Unit, __arg0#1388: String, __arg1#1389: Array<String>.
-      let %t497: ? @Box = ProcRun(__arg0#1388, __arg1#1389)
+    let %t496: ((String) -> String, String, Array<String>) -> String = (λ__resume_default#1390: (String) -> String, __arg0#1388: String, __arg1#1389: Array<String>.
+      let %t497: String = ProcRun(__arg0#1388, __arg1#1389)
       __resume_default#1390(#4001877[synthetic]#1877))
     handle Process {
       proc_run(__arg0#1388: String, __arg1#1389: Array<String>; __resume_default#1390: (String) -> Unit) →
-        let %t498: ? @Box = ProcRun(__arg0#1388, __arg1#1389)
+        let %t498: String = ProcRun(__arg0#1388, __arg1#1389)
         __resume_default#1390(#4001899[synthetic]#1899)
     } with
-      let %t499: ? @Box = (λ__resume_default#1384: (String) -> Unit, __arg0#1383: String.
-        let %t500: ? @Box = EnvVar(__arg0#1383)
+      let %t499: ((String) -> String, String) -> String = (λ__resume_default#1384: (String) -> String, __arg0#1383: String.
+        let %t500: String = EnvVar(__arg0#1383)
         __resume_default#1384(#4001878[synthetic]#1878))
-      let %t501: ? @Box = (λ__resume_default#1385: (Array<String>) -> Unit.
-        let %t502: ? @Box = EnvArgs()
+      let %t501: ((Array<String>) -> Array<String>) -> Array<String> = (λ__resume_default#1385: (Array<String>) -> Array<String>.
+        let %t502: Array<String> = EnvArgs()
         __resume_default#1385(#4001879[synthetic]#1879))
-      let %t503: ? @Box = (λ__resume_default#1386: (String) -> Unit.
-        let %t504: ? @Box = EnvCwd()
+      let %t503: ((String) -> String) -> String = (λ__resume_default#1386: (String) -> String.
+        let %t504: String = EnvCwd()
         __resume_default#1386(#4001880[synthetic]#1880))
-      let %t505: ? @Box = (λ__resume_default#1387: (String) -> Unit.
-        let %t506: ? @Box = EnvHomeDir()
+      let %t505: ((String) -> String) -> String = (λ__resume_default#1387: (String) -> String.
+        let %t506: String = EnvHomeDir()
         __resume_default#1387(#4001881[synthetic]#1881))
       handle Env {
         env_var(__arg0#1383: String; __resume_default#1384: (String) -> Unit) →
-          let %t507: ? @Box = EnvVar(__arg0#1383)
+          let %t507: String = EnvVar(__arg0#1383)
           __resume_default#1384(#4001895[synthetic]#1895)
         env_args(; __resume_default#1385: (Array<String>) -> Unit) →
-          let %t508: ? @Box = EnvArgs()
+          let %t508: Array<String> = EnvArgs()
           __resume_default#1385(#4001896[synthetic]#1896)
         env_cwd(; __resume_default#1386: (String) -> Unit) →
-          let %t509: ? @Box = EnvCwd()
+          let %t509: String = EnvCwd()
           __resume_default#1386(#4001897[synthetic]#1897)
         env_home_dir(; __resume_default#1387: (String) -> Unit) →
-          let %t510: ? @Box = EnvHomeDir()
+          let %t510: String = EnvHomeDir()
           __resume_default#1387(#4001898[synthetic]#1898)
       } with
-        let %t511: ? @Box = (λ__resume_default#1382: (String) -> Unit.
-          let %t512: ? = __primop_read_stdin#1227()
+        let %t511: ((String) -> String) -> String = (λ__resume_default#1382: (String) -> String.
+          let %t512: String = __primop_read_stdin#1227()
           __resume_default#1382(#4001882[synthetic]#1882))
         handle Stdin {
           read_stdin(; __resume_default#1382: (String) -> Unit) →
-            let %t513: ? = __primop_read_stdin#1227()
+            let %t513: String = __primop_read_stdin#1227()
             __resume_default#1382(#4001894[synthetic]#1894)
         } with
-          let %t514: ? @Box = (λ__resume_default#1375: (String) -> Unit, __arg0#1374: String.
-            let %t515: ? = __primop_read_file#1220(__arg0#1374)
+          let %t514: ((String) -> String, String) -> String = (λ__resume_default#1375: (String) -> String, __arg0#1374: String.
+            let %t515: String = __primop_read_file#1220(__arg0#1374)
             __resume_default#1375(#4001883[synthetic]#1883))
-          let %t516: ? @Box = (λ__resume_default#1377: (Array<String>) -> Unit, __arg0#1376: String.
-            let %t517: ? = __primop_read_lines#1222(__arg0#1376)
+          let %t516: ((Array<String>) -> Array<String>, String) -> Array<String> = (λ__resume_default#1377: (Array<String>) -> Array<String>, __arg0#1376: String.
+            let %t517: Array<String> = __primop_read_lines#1222(__arg0#1376)
             __resume_default#1377(#4001884[synthetic]#1884))
-          let %t518: ? @Box = (λ__resume_default#1380: (Unit) -> Unit, __arg0#1378: String, __arg1#1379: String.
+          let %t518: ((Unit) -> Unit, String, String) -> Unit = (λ__resume_default#1380: (Unit) -> Unit, __arg0#1378: String, __arg1#1379: String.
             let %t519: Unit = __primop_write_file#1224(__arg0#1378, __arg1#1379)
             __resume_default#1380(()))
           handle FileSystem {
             read_file(__arg0#1374: String; __resume_default#1375: (String) -> Unit) →
-              let %t520: ? = __primop_read_file#1220(__arg0#1374)
+              let %t520: String = __primop_read_file#1220(__arg0#1374)
               __resume_default#1375(#4001892[synthetic]#1892)
             read_lines(__arg0#1376: String; __resume_default#1377: (Array<String>) -> Unit) →
-              let %t521: ? = __primop_read_lines#1222(__arg0#1376)
+              let %t521: Array<String> = __primop_read_lines#1222(__arg0#1376)
               __resume_default#1377(#4001893[synthetic]#1893)
             write_file(__arg0#1378: String, __arg1#1379: String; __resume_default#1380: (Unit) -> Unit) →
               let %t519: Unit = __primop_write_file#1224(__arg0#1378, __arg1#1379)
               __resume_default#1380(())
           } with
-            let %t522: ? @Box = (λ__resume_default#1369: (Unit) -> Unit, __arg0#1368: a.
+            let %t522: forall a. ((Unit) -> Unit, a) -> Unit = (λ__resume_default#1369: (Unit) -> Unit, __arg0#1368: a.
               let %t523: Unit = __primop_print#1216(__arg0#1368)
               __resume_default#1369(()))
-            let %t524: ? @Box = (λ__resume_default#1372: (Unit) -> Unit, __arg0#1371: b.
+            let %t524: forall b. ((Unit) -> Unit, b) -> Unit = (λ__resume_default#1372: (Unit) -> Unit, __arg0#1371: b.
               let %t525: Unit = __primop_println#1218(__arg0#1371)
               __resume_default#1372(()))
             handle Console {
-              print(__arg0#1368: a; __resume_default#1369: (Unit) -> Unit) →
+              print(__arg0#1368: c; __resume_default#1369: (Unit) -> Unit) →
                 let %t523: Unit = __primop_print#1216(__arg0#1368)
                 __resume_default#1369(())
-              println(__arg0#1371: b; __resume_default#1372: (Unit) -> Unit) →
+              println(__arg0#1371: d; __resume_default#1372: (Unit) -> Unit) →
                 let %t525: Unit = __primop_println#1218(__arg0#1371)
                 __resume_default#1372(())
             } with
               let seed_queue#1365: Queue<Int> = build_queue#1343(2000)
               let rotated#1364: Int = rotate_sum#1348(seed_queue#1365, 3000, 0)
-              let drained#1363: Int = (let %t526: ? = build_queue#1343(2000)
+              let drained#1363: Int = (let %t526: Queue<Int> = build_queue#1343(2000)
               drain_sum#1354(#4001885[synthetic]#1885, 0))
-              let %t527: Unit = (let %t528: ? @Box = (λ%t529: ? @Box.
+              let %t527: Unit = (let %t528: (Unit) -> Unit = (λ%t529: Unit.
                 #6001873[synthetic]#1873)
               #6001871[synthetic]#1871(#4001886[synthetic]#1886, "Queue workload"))
-              let %t530: Unit = (let %t531: ? @Box = (λ%t532: ? @Box.
+              let %t530: Unit = (let %t531: (Unit) -> Unit = (λ%t532: Unit.
                 #6001874[synthetic]#1874)
               #6001871[synthetic]#1871(#4001887[synthetic]#1887, "=============="))
-              let %t533: Unit = (let %t534: ? @Box = (λ%t535: ? @Box.
+              let %t533: Unit = (let %t534: (Unit) -> Unit = (λ%t535: Unit.
                 #6001875[synthetic]#1875)
-              let %t536: ? @Box = Interpolate("rotated total = ", rotated#1364)
+              let %t536: String = Interpolate("rotated total = ", rotated#1364)
               #6001871[synthetic]#1871(#4001888[synthetic]#1888, #4001889[synthetic]#1889))
-              let %t537: ? @Box = (λ%t538: ? @Box.
+              let %t537: (Unit) -> Unit = (λ%t538: Unit.
                 #6001876[synthetic]#1876)
-              let %t539: ? @Box = Interpolate("drained total = ", drained#1363)
+              let %t539: String = Interpolate("drained total = ", drained#1363)
               #6001871[synthetic]#1871(#4001890[synthetic]#1890, #4001891[synthetic]#1891)
 
 [ 1 of 18] Compiling  Add

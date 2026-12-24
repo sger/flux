@@ -32,7 +32,7 @@ pub fn specialize_known_shapes(expr: CoreExpr) -> CoreExpr {
 }
 
 fn is_specializable_rhs(expr: &CoreExpr) -> bool {
-    match expr {
+    match expr.untyped() {
         CoreExpr::Var { .. } => true,
         CoreExpr::Lam { params, body, .. } => is_specializable_wrapper(params, body),
         _ => false,
@@ -40,7 +40,7 @@ fn is_specializable_rhs(expr: &CoreExpr) -> bool {
 }
 
 fn is_specializable_wrapper(params: &[CoreBinder], body: &CoreExpr) -> bool {
-    match body {
+    match body.untyped() {
         CoreExpr::Con { fields, .. } => fields.iter().all(|field| wrapper_atom(params, field)),
         CoreExpr::PrimOp { op, args, .. } => {
             is_wrapper_primop(*op) && args.iter().all(|arg| wrapper_atom(params, arg))
@@ -53,7 +53,7 @@ fn is_specializable_wrapper(params: &[CoreBinder], body: &CoreExpr) -> bool {
 }
 
 fn wrapper_atom(params: &[CoreBinder], expr: &CoreExpr) -> bool {
-    match expr {
+    match expr.untyped() {
         CoreExpr::Var { var, .. } => {
             var.binder.is_some_and(|binder| params.iter().any(|param| param.id == binder))
                 || var.binder.is_none()
