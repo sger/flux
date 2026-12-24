@@ -4848,6 +4848,31 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 ## Resolved
 
+### KI-339 — Natively, a clause that calls `resume` before its last act runs as if that call gave back its argument — FIXED 2026-12-24
+
+**Severity:** High (silent wrong output) · **Area:** `is_arm_tail_resumptive` (`src/core/passes/tail_resumptive.rs`) · **Verified:** 2026-12-24 (also `main` at 25334f5b); **verified fixed** 2026-12-24 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 3, typing the evidence pass
+
+```flux
+(perform Ask.ask(3) * 10) handle Ask {
+    ask(resume, n) -> match resume(n) {
+        x -> resume(x + 1)
+    }
+}
+```
+
+This gave 40 natively and 310 on the VM. The first `resume(3)` runs the rest of
+the handled code, so it is 30, and `resume(31)` is 310.
+
+A clause whose last act is its only `resume` can be called where the perform is,
+with a `resume` that gives back its argument. The Core pass that does this checked
+that every path ends in a `resume`, but not that there is no other one, so the
+first `resume(3)` was 3. It shows only when the perform is written in the handle
+itself. Aether's check and the VM's (since [KI-243](#ki-243)) were right.
+
+**Fixed 2026-12-24:** the pass also checks that `resume` appears nowhere else.
+`a_clause_that_also_resumes_before_its_last_act_is_not_tail_resumptive_ki339` and
+`tests/parity/effect_resume_twice_in_a_clause_ki339.flx` cover it.
+
 ### KI-338 — The parity runner waits for its timeout when a program prints more than 64 KB — FIXED 2026-12-23
 
 **Severity:** Medium (tooling: a mismatch took minutes to report, and a program with that much output was called a timeout) · **Area:** `spawn_with_timeout` (`src/parity/runner.rs`) · **Verified:** 2026-12-23; **verified fixed** 2026-12-23 · **From:** proposal 0213's Phase 2, `FLUX_VERIFY_EACH=1 cargo test-all`
