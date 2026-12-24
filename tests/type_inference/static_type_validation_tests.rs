@@ -1830,6 +1830,30 @@ fn lambda_as_list() -> List<Int> { \x -> x }
     assert_eq!(refused.len(), 3, "{:#?}", result.diagnostics);
 }
 
+/// `list(..)` builds a list of its arguments, so it has the type a list
+/// literal of them has. Its call was accepted at any type.
+#[test]
+fn a_call_of_list_is_a_list_of_its_arguments_ki340() {
+    let (result, _, _) = infer(
+        r#"
+fn ints() -> List<Int> { list(1, 2) }
+fn none() -> List<String> { list() }
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:#?}", result.diagnostics);
+
+    let (result, _, _) = infer(
+        r#"
+fn as_int() -> Int { list(1, 2) }
+fn as_strings() -> List<String> { list(1, 2) }
+fn mixed() { list(1, "a") }
+"#,
+    );
+    let refused: Vec<_> =
+        result.diagnostics.iter().filter(|diag| diag.code() == Some("E300")).collect();
+    assert_eq!(refused.len(), 3, "{:#?}", result.diagnostics);
+}
+
 /// A handler arm's parameter and `resume` are recorded under the arm body's
 /// id: the parameter at the operation's signature, and `resume` from the
 /// operation's result to the handled expression's type.
