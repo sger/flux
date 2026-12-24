@@ -7,22 +7,28 @@
 //! - backends lower from Core, not directly from AST.
 //! - backend IR remains a distinct lower layer below Core.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::{
     diagnostics::position::Span,
     syntax::{
         Identifier, data_variant::DataVariant, effect_expr::EffectExpr, effect_ops::EffectOp,
         type_expr::TypeExpr,
     },
+    types::{TypeVarId, kind::Kind},
 };
 
 pub mod display;
+mod erase;
 pub mod lower_ast;
 pub mod passes;
 pub mod to_ir;
 pub mod types;
 
+pub use erase::erase_types;
 pub use types::{
-    CoreEffectRow, CoreType, CtorTable, CtorType, DictTable, DictType, TypeId, TypeTable, rep_of,
+    AssocTable, CoreEffectRow, CoreType, CtorTable, CtorType, DictTable, DictType, TypeComparison,
+    TypeId, TypeTable, rep_of,
 };
 
 // ── Binder identity ──────────────────────────────────────────────────────────
@@ -2213,6 +2219,30 @@ pub enum CoreExpr {
         handlers: Vec<CoreHandler>,
         span: Span,
     },
+    /// `expr` polymorphic in `vars`, whose types it may name. Its type is a
+    /// `Forall` of them.
+    ///
+    /// This and the next two nodes hold types and nothing else. Lowering
+    /// writes them, the typed lint reads them, and [`erase_types`] removes
+    /// them before the first pass (proposal 0213, Phase 2).
+    TyLam {
+        vars: Vec<(TypeVarId, Kind)>,
+        expr: Box<CoreExpr>,
+        span: Span,
+    },
+    /// The polymorphic `expr` at one type or row for each of its variables.
+    TyApp {
+        expr: Box<CoreExpr>,
+        tys: Vec<CoreType>,
+        span: Span,
+    },
+    /// `expr`, which has the type `ty`, where its parts don't say so: the
+    /// data type a constructor builds, or the result of an operation.
+    Typed {
+        expr: Box<CoreExpr>,
+        ty: TypeId,
+        span: Span,
+    },
 }
 
 // ── Top-level definitions ─────────────────────────────────────────────────────
@@ -2312,6 +2342,13 @@ pub struct CoreProgram {
     pub ctors: CtorTable,
     /// The dictionary type of each class it can see.
     pub dicts: DictTable,
+    /// The associated types of the instances it can see.
+    pub assocs: AssocTable,
+    /// The type of each effect operation it performs, by effect and name.
+    pub operations: HashMap<(Identifier, Identifier), CoreType>,
+    /// Where inference let two types disagree. An expression here isn't
+    /// checked against its surroundings.
+    pub accepted_mismatches: HashSet<Span>,
 }
 
 impl CoreProgram {
@@ -2323,6 +2360,9 @@ impl CoreProgram {
             types: TypeTable::default(),
             ctors: CtorTable::default(),
             dicts: DictTable::default(),
+            assocs: AssocTable::default(),
+            operations: HashMap::new(),
+            accepted_mismatches: HashSet::new(),
         }
     }
 }
@@ -2379,7 +2419,77 @@ impl CoreExpr {
             | CoreExpr::Perform { span, .. }
             | CoreExpr::Handle { span, .. }
             | CoreExpr::MemberAccess { span, .. }
-            | CoreExpr::TupleField { span, .. } => *span,
+            | CoreExpr::TupleField { span, .. }
+            | CoreExpr::TyLam { span, .. }
+            | CoreExpr::TyApp { span, .. }
+            | CoreExpr::Typed { span, .. } => *span,
+        }
+    }
+
+    /// The expressions directly inside this one, in the order they are written.
+    pub fn children(&self) -> Vec<&CoreExpr> {
+        match self {
+            CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
+            CoreExpr::Lam { body, .. } => vec![body],
+            CoreExpr::App { func, args, .. } => std::iter::once(&**func).chain(args).collect(),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => vec![rhs, body],
+            CoreExpr::LetRecGroup { bindings, body, .. } => {
+                bindings.iter().map(|(_, rhs)| &**rhs).chain(std::iter::once(&**body)).collect()
+            }
+            CoreExpr::Case { scrutinee, alts, .. } => std::iter::once(&**scrutinee)
+                .chain(
+                    alts.iter().flat_map(|alt| alt.guard.iter().chain(std::iter::once(&alt.rhs))),
+                )
+                .collect(),
+            CoreExpr::Con { fields: args, .. }
+            | CoreExpr::PrimOp { args, .. }
+            | CoreExpr::Perform { args, .. } => args.iter().collect(),
+            CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+                vec![object]
+            }
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => vec![value],
+            CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(&**body)
+                .chain(parameter.as_deref())
+                .chain(handlers.iter().map(|handler| &handler.body))
+                .collect(),
+        }
+    }
+
+    /// [`Self::children`], to change them.
+    pub fn children_mut(&mut self) -> Vec<&mut CoreExpr> {
+        match self {
+            CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
+            CoreExpr::Lam { body, .. } => vec![body],
+            CoreExpr::App { func, args, .. } => std::iter::once(&mut **func).chain(args).collect(),
+            CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => vec![rhs, body],
+            CoreExpr::LetRecGroup { bindings, body, .. } => bindings
+                .iter_mut()
+                .map(|(_, rhs)| &mut **rhs)
+                .chain(std::iter::once(&mut **body))
+                .collect(),
+            CoreExpr::Case { scrutinee, alts, .. } => std::iter::once(&mut **scrutinee)
+                .chain(
+                    alts.iter_mut()
+                        .flat_map(|alt| alt.guard.iter_mut().chain(std::iter::once(&mut alt.rhs))),
+                )
+                .collect(),
+            CoreExpr::Con { fields: args, .. }
+            | CoreExpr::PrimOp { args, .. }
+            | CoreExpr::Perform { args, .. } => args.iter_mut().collect(),
+            CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
+                vec![object]
+            }
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => vec![value],
+            CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(&mut **body)
+                .chain(parameter.as_deref_mut())
+                .chain(handlers.iter_mut().map(|handler| &mut handler.body))
+                .collect(),
         }
     }
 

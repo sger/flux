@@ -584,7 +584,10 @@ pub(super) fn children(expr: &CoreExpr) -> Vec<&CoreExpr> {
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             vec![object]
         }
-        CoreExpr::Return { value, .. } => vec![value],
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => vec![value],
         CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(body.as_ref())
             .chain(parameter.as_deref())
             .chain(handlers.iter().map(|handler| &handler.body))

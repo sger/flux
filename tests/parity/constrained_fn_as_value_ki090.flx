@@ -1,0 +1,55 @@
+// parity: vm, vm_cached, llvm, llvm_cached, llvm_heap
+// expect: success
+// expect-leak: llvm_heap <= 8: KI-328 a Float passed to `+` through a dictionary
+// bug: KI-090. A constrained function takes its dictionaries as its first
+//      arguments. Passed as a value it was given none, so whatever called it
+//      passed too few arguments: E1000 on the VM and a crash natively.
+
+import ConstrainedAsValue.Doubling as Doubling
+import ConstrainedAsValue.Doubling exposing (dbl)
+
+fn twice<a>(f: (a) -> a, x: a) -> a { f(f(x)) }
+
+fn apply2<a, b, c>(f: (a, b) -> c, x: a, y: b) -> c { f(x, y) }
+
+fn triple<a: Num>(x: a) -> a { x + x + x }
+
+// Two dictionaries.
+fn both<a: Show, b: Show>(x: a, y: b) -> String { show(x) + " " + show(y) }
+
+// A dictionary built from another.
+fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
+
+// The dictionary is the caller's own.
+fn nine_times<a: Num>(x: a) -> a { twice(triple, x) }
+
+fn pick() -> (Int) -> Int { triple }
+
+fn shout<a: Show>(x: a) -> Unit with Console { print("! " + show(x)) }
+
+fn each(x: Int, f: (Int) -> Unit with Console) -> Unit with Console { f(x) }
+
+fn main() with IO {
+    print(twice(triple, 2))
+    print(twice(triple, 1.5))
+    print(apply2(both, 3, "x"))
+    print(apply2(same, Some(1), Some(1)))
+    print(nine_times(1))
+    print(nine_times(0.5))
+
+    // Another module's, qualified and exposed.
+    print(twice(Doubling.dbl, 2))
+    print(twice(dbl, 0.5))
+
+    // With an effect.
+    each(5, shout)
+
+    // Returned, stored, and held by data.
+    print(pick()(5))
+    let stored: (Float) -> Float = triple
+    print(stored(2.0))
+    match [triple, dbl] {
+        [first | _] -> print(first(7)),
+        _ -> print("none")
+    }
+}

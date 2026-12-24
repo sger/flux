@@ -1,0 +1,45 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// bug: KI-334. A lambda's `return` was checked against the result of the
+//      function around it, and what follows a `return` against the lambda's.
+//      Both refused correct programs.
+// parity-expected-stdout-begin
+// "n is 5"
+// 2
+// 3
+// 3
+// parity-expected-stdout-end
+
+fn call(f: (Int) -> Int) -> Int { f(1) }
+
+fn early() -> String {
+    let n = call(fn(x) {
+        if x > 0 { return 5; }
+        x
+    })
+    "n is " + to_string(n)
+}
+
+fn dead_code() -> Int {
+    call(fn(x) {
+        return x + 1;
+        "unused"
+    })
+}
+
+fn helpers_in_any_order() -> Int {
+    call(fn(x) {
+        fn first(n) { second(n) + 1 }
+        fn second(n) { n * 2 }
+        first(x)
+    })
+}
+
+// A body ending in `;` gives `()`, whatever the parameter's type says.
+fn units() -> Int { len(map([1, 2, 3], fn(x) { x * 2; })) }
+
+fn main() with IO {
+    print(early())
+    print(dead_code())
+    print(helpers_in_any_order())
+    print(units())
+}

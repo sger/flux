@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use flux::{
-    ast::type_infer::{InferProgramConfig, InferProgramResult, infer_program},
+    ast::type_infer::{InferProgramConfig, InferProgramResult, TypeArg, infer_program},
     ast::visit::{Visitor, walk_expr},
     diagnostics::{DiagnosticBuilder, compiler_errors::UNDEFINED_VARIABLE, diagnostic_for},
     syntax::{
@@ -1868,4 +1868,77 @@ fn main() -> String {
     };
     assert_eq!(resume_params, &vec![string.clone()]);
     assert_eq!(resume_result.as_ref(), &string);
+}
+
+/// Each polymorphic use is recorded under its expression's id with one
+/// argument per quantifier, an effect row included. A monomorphic name has no
+/// entry, nor has a recursive call, unless the function's signature is written
+/// in full: then the call instantiates it, at the function's own variables.
+#[test]
+fn a_polymorphic_use_records_its_type_arguments() {
+    let (result, program, interner) = infer(
+        r#"
+effect Ask { ask : (Int) -> String }
+
+fn each<a, b>(n: Int, x: a, f: (a) -> b with |e) -> b with |e {
+    if n > 0 { each(n - 1, x, f) } else { f(x) }
+}
+
+fn repeat(n, f) { if n > 0 { repeat(n - 1, f) } else { f(n) } }
+
+fn once(n: Int) -> String with Ask { perform Ask.ask(n) }
+
+fn asks() -> String with Ask { each(1, 2, once) }
+"#,
+    );
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    struct Names(Vec<(flux::syntax::Identifier, flux::syntax::expression::ExprId)>);
+    impl<'ast> Visitor<'ast> for Names {
+        fn visit_expr(&mut self, expr: &'ast Expression) {
+            if let Expression::Identifier { name, id, .. } = expr {
+                self.0.push((*name, *id));
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut names = Names(Vec::new());
+    names.visit_program(&program);
+    let uses_of = |wanted: &str| -> Vec<_> {
+        names
+            .0
+            .iter()
+            .filter(|(name, _)| interner.resolve(*name) == wanted)
+            .map(|(_, id)| result.records.uses.get(id))
+            .collect()
+    };
+
+    assert_eq!(uses_of("once"), [None]);
+    assert_eq!(uses_of("repeat"), [None]);
+    let [Some(recursive), Some(outer)] = uses_of("each")[..] else {
+        panic!("both calls instantiate a written signature: {:?}", uses_of("each"));
+    };
+    assert_eq!(recursive.args.len(), recursive.scheme.forall.len());
+    assert_eq!(outer.args.len(), outer.scheme.forall.len());
+    let types: Vec<_> = outer
+        .args
+        .iter()
+        .filter_map(|arg| match arg {
+            TypeArg::Type(ty) => Some(ty.clone()),
+            TypeArg::Row(_) => None,
+        })
+        .collect();
+    let con = |con| InferType::Con(con);
+    assert!(types.contains(&con(TypeConstructor::Int)), "{types:?}");
+    assert!(types.contains(&con(TypeConstructor::String)), "{types:?}");
+    let rows: Vec<_> = outer
+        .args
+        .iter()
+        .filter_map(|arg| match arg {
+            TypeArg::Row(row) => {
+                Some(row.concrete().iter().map(|e| interner.resolve(*e)).collect())
+            }
+            TypeArg::Type(_) => None,
+        })
+        .collect::<Vec<Vec<_>>>();
+    assert_eq!(rows, [["Ask"]]);
 }

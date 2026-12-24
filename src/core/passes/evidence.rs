@@ -275,6 +275,9 @@ fn evidence_transform(
             span,
         },
 
+        CoreExpr::TyLam { expr, .. }
+        | CoreExpr::TyApp { expr, .. }
+        | CoreExpr::Typed { expr, .. } => evidence_transform(*expr, next_id, evidence, pure_calls),
         CoreExpr::Return { value, span } => CoreExpr::Return {
             value: Box::new(evidence_transform(*value, next_id, evidence, pure_calls)),
             span,

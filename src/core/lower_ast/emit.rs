@@ -10,28 +10,28 @@
 //! - a call to a constrained function raised its predicates at the callee,
 //!   and passes their dictionaries ahead of its own arguments.
 //!
+//! A constrained function passed as a value raised its predicates at the
+//! name. It becomes a function of its own parameters that calls it.
+//!
 //! A site with no usable evidence is an internal error naming it.
 //!
-//! Left as they are:
-//!
-//! - a bare reference to a constrained function, passed as a value rather
-//!   than called, passes no dictionaries (KI-090, Phase 3a);
-//! - infix operators stay `PrimOp`s. `desugar_operators` runs before
-//!   inference, so a constrained body's operators are already method calls.
+//! Infix operators stay `PrimOp`s. `desugar_operators` runs before inference,
+//! so a constrained body's operators are already method calls.
 
 use crate::{
     ast::type_infer::constraint::WantedClassConstraintOrigin,
-    core::CoreExpr,
+    core::{CoreBinder, CoreExpr, CoreType},
     diagnostics::{Diagnostic, DiagnosticBuilder},
     source::position::Span,
     syntax::{
         Identifier,
         expression::{ExprId, Expression},
+        symbol::Symbol,
     },
     types::{evidence::EvidenceSite, translate::DictArg},
 };
 
-use super::AstLowerer;
+use super::{AstLowerer, typing::with_dictionaries};
 
 impl AstLowerer<'_> {
     /// Lower the call `call_id` at `span` with its dictionaries from
@@ -96,6 +96,10 @@ impl AstLowerer<'_> {
         span: Span,
     ) -> (CoreExpr, Vec<CoreExpr>) {
         let fallback = |this: &mut Self| (this.lower_expr(function), Vec::new());
+        // The callee's own type is the method's at this call, without the
+        // dictionaries the instance's method takes.
+        let method_ty =
+            self.writes_types.then(|| self.expr_core_type(function.expr_id())).flatten();
         let method = match function {
             Expression::Identifier { name, .. } => *name,
             Expression::MemberAccess { member, .. } => *member,
@@ -128,7 +132,7 @@ impl AstLowerer<'_> {
                     return fallback(self);
                 };
                 let func = CoreExpr::TupleField { object: Box::new(object), index: slot, span };
-                (func, Vec::new())
+                (self.typed(func, method_ty), Vec::new())
             }
             [DictArg::Global { instance }] | [DictArg::Applied { instance, .. }] => {
                 let mangled = crate::types::class_env::mangled_method_name(
@@ -145,6 +149,8 @@ impl AstLowerer<'_> {
                     DictArg::Applied { context, .. } => context.as_slice(),
                     _ => &[],
                 };
+                let context_types: Option<Vec<_>> =
+                    context.iter().map(|arg| self.dict_arg_type(arg)).collect();
                 let Some(context) = context
                     .iter()
                     .map(|arg| self.render_dict_arg(arg, span))
@@ -156,7 +162,10 @@ impl AstLowerer<'_> {
                     );
                     return fallback(self);
                 };
-                (CoreExpr::external_var(mangled, span), context)
+                let ty = method_ty
+                    .zip(context_types)
+                    .map(|(ty, context)| with_dictionaries(context, 0, ty));
+                (self.typed(CoreExpr::external_var(mangled, span), ty), context)
             }
             _ => {
                 self.site_error(span, "a method call answered with more than one dictionary");
@@ -179,7 +188,8 @@ impl AstLowerer<'_> {
         let callee = function.expr_id();
         let callee_span = function.span();
         let raised = self.evidence.map_or(0, |evidence| evidence.raised(callee));
-        let func = self.lower_expr(function);
+        let forwarded = self.forwarded_dictionaries(arguments);
+        let func = self.lower_callee(function, forwarded.len());
         if raised == 0 {
             // A call to an enclosing definition that takes dictionaries: its
             // own recursive call, with no declared signature to raise them.
@@ -213,7 +223,6 @@ impl AstLowerer<'_> {
             return (func, Vec::new());
         };
 
-        let forwarded = self.forwarded_dictionaries(arguments);
         if forwarded.is_empty() {
             return (func, rendered);
         }
@@ -221,6 +230,10 @@ impl AstLowerer<'_> {
             .iter()
             .map(|dictionary| match dictionary {
                 CoreExpr::Var { var, .. } => Some(var.name),
+                CoreExpr::Typed { expr, .. } => match expr.as_ref() {
+                    CoreExpr::Var { var, .. } => Some(var.name),
+                    _ => None,
+                },
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -231,6 +244,41 @@ impl AstLowerer<'_> {
             );
         }
         (func, Vec::new())
+    }
+
+    /// Lower `name`, used other than as the function of a call.
+    ///
+    /// @KI-090: a constrained function takes its dictionaries first, and what
+    /// calls the value doesn't know of them. So the value is
+    /// `\(x) -> dbl(dictionary, x)`.
+    pub(super) fn lower_name_as_value(&mut self, name: &Expression) -> CoreExpr {
+        let (id, span) = (name.expr_id(), name.span());
+        if self.evidence.is_none_or(|evidence| evidence.raised(id) == 0) {
+            return self.lower_callee(name, 0);
+        }
+        let ty = self.expr_core_type(id);
+        let (func, mut args) = self.constrained_call_from_evidence(name, &[]);
+        let Some(CoreType::Function(param_types, _, result)) = ty.filter(|_| !args.is_empty())
+        else {
+            return func;
+        };
+        let params: Vec<_> =
+            param_types.iter().map(|ty| self.fresh_lambda_param(ty.clone())).collect();
+        args.extend(params.iter().map(|param| CoreExpr::bound_var(param, span)));
+        CoreExpr::Lam {
+            params,
+            param_types: param_types.into_iter().map(Some).collect(),
+            result_ty: Some(*result),
+            body: Box::new(CoreExpr::App { func: Box::new(func), args, span }),
+            span,
+        }
+    }
+
+    /// A parameter of type `ty` for a function the source doesn't write.
+    fn fresh_lambda_param(&mut self, ty: CoreType) -> CoreBinder {
+        let name = Symbol::new(6_000_000 + self.fresh);
+        self.fresh += 1;
+        self.bind_name_of_type(name, Some(ty))
     }
 
     /// The leading arguments that are dictionary variables.

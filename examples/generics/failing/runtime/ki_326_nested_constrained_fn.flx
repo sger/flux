@@ -1,0 +1,16 @@
+// expect: runtime_error
+// skip-way: vm_cached: KI-326 with the cache it fails in the method's stub instead, with E1009 "No instance of Add.add for the given type"
+// skip-way: vm_strict: KI-326 strict rejects (E425) what the VM runs and fails
+// skip-way: llvm, llvm_opt: KI-326 native passes the dictionary and prints 4
+// GAP — owner: KI-326, High.
+// Measured 2026-12-23 on the VM, uncached: error[E1000] wrong number of arguments:
+// want=3, got=2.
+//
+// `dbl` takes its `Num` dictionary before `x`. The VM looks a function's
+// constraints up by its name at the top level, so a nested one has none and
+// its caller passes only `x`. At the top level, the same `dbl` works.
+
+fn main() with IO {
+    fn dbl<a: Num>(x: a) -> a { x + x } //~ E1000
+    print(dbl(2))
+}

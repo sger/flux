@@ -7,10 +7,9 @@
 // backend agree about it.
 //
 // Rule for this file: nothing from examples/generics/failing/ is mirrored
-// here. The three gaps that segfault or diverge natively (KI-090, KI-071,
-// KI-073) all live under failing/, so keeping them out makes the native leg
-// safe by construction rather than by an exclusion list this harness has no
-// way to express.
+// here. The gaps that segfault or diverge natively (KI-071, KI-073) live under
+// failing/, so keeping them out makes the native leg safe by construction
+// rather than by an exclusion list this harness has no way to express.
 
 import Flow.Result exposing (..)
 

@@ -12,8 +12,7 @@
 // This is the piece of the type-class machinery that generics depends on — a
 // constrained type parameter is only useful if the dictionary reaches the body
 // that needs it. Where that breaks is the subject of most of ../../failing/:
-// a constrained function passed as a *value* loses its dictionary (KI-090),
-// and a class declared inside a `module` loses its default bodies (KI-086).
+// a class declared inside a `module` loses its default bodies (KI-086).
 
 class Sizeable<a> {
     fn size(x: a) -> Int

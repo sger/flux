@@ -1,0 +1,22 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-317. `!` takes any value and gives a `Bool`, but its type was the
+//      operand's. `!5` couldn't be compared with a `Bool`, nor returned as
+//      one (E300).
+// parity-expected-stdout-begin
+// "no"
+// "yes"
+// (true, true, false)
+// [false, true]
+// parity-expected-stdout-end
+
+fn missing(x: Option<Int>) -> Bool { !x }
+
+fn flip(x) { !x }
+
+fn main() with IO {
+    print(if !5 == false { "no" } else { "yes" })
+    print(if !flip(7.5) { "yes" } else { "no" })
+    print((missing(None), flip(false), flip("text")))
+    print([!1.5, !!1.5])
+}

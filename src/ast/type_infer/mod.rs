@@ -414,6 +414,27 @@ impl<'a> InferCtx<'a> {
         self.instantiated_expr_vars.extend(vars);
     }
 
+    /// Instantiate `scheme` for one use of the name it types, and raise the
+    /// predicates the use owes.
+    ///
+    /// The use is recorded under `use_id`, so lowering can write its type
+    /// arguments (proposal 0213). A monomorphic use has none, and the
+    /// expression's own type says all there is to say about it.
+    fn instantiate_use(&mut self, scheme: Scheme, use_id: Option<ExprId>, span: Span) -> InferType {
+        let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
+        for &fresh in mapping.values() {
+            self.env.record_var_level(fresh);
+        }
+        self.record_instantiated_expr_vars(mapping.values().copied());
+        self.emit_scheme_constraints(&constraints, span);
+        if let Some(use_id) = use_id.filter(|id| id.is_set())
+            && !scheme.forall.is_empty()
+        {
+            self.records.uses.insert(use_id, SchemeUse::new(scheme, &mapping));
+        }
+        ty
+    }
+
     /// Record a constraint in the log for observability and future deferred solving.
     fn record_constraint(&mut self, constraint: constraint::Constraint) {
         self.contraint_log.push(constraint);
@@ -531,6 +552,9 @@ impl<'a> InferCtx<'a> {
             class_env: self.class_env.as_ref(),
             interner: self.interner,
             restriction: spec.mode,
+            is_instance_method: crate::types::class_env::is_generated_instance_method(
+                self.interner.resolve(spec.binder),
+            ),
         });
         // Only a `Definition`'s obligation actually transfers: elaboration
         // rewrites its call sites to pass the dictionary. A nested binding
@@ -1049,19 +1073,7 @@ fn discharge_tuple_predicate(
                 let element = element.clone();
                 ctx.unify_reporting(element_ty, &element, constraint.span);
             }
-            None => {
-                let arity = elements.len();
-                ctx.errors.push(
-                    diagnostic_for(&crate::diagnostics::compiler_errors::TUPLE_INDEX_OUT_OF_RANGE)
-                        .with_file(ctx.file_path.clone())
-                        .with_span(constraint.span)
-                        .with_message(format!(
-                            "This tuple has {arity} elements, so there is no `.{index}` to \
-                             project. Valid indices are 0 to {}.",
-                            arity.saturating_sub(1)
-                        )),
-                );
-            }
+            None => ctx.report_tuple_index_out_of_range(elements.len(), index, constraint.span),
         }
         return;
     }
@@ -1249,7 +1261,14 @@ fn resolve_type_records(
             (id, arm)
         })
         .collect();
-    TypeRecords { binding_schemes, handle_arms, imported_data: Vec::new() }
+    let uses = records.uses.into_iter().map(|(id, use_)| (id, use_.resolve(subst))).collect();
+    TypeRecords {
+        binding_schemes,
+        handle_arms,
+        uses,
+        imported_data: Vec::new(),
+        accepted_mismatches: records.accepted_mismatches,
+    }
 }
 
 /// Apply the final substitution to all recorded expression types.
@@ -1314,7 +1333,8 @@ fn init_class_env(
 
 /// What inference records for lowering beside each expression's type
 /// (proposal 0213): each generalised binding's scheme, the types a handler
-/// arm binds, and the data types declared elsewhere.
+/// arm binds, the type arguments of each polymorphic use, and the data types
+/// declared elsewhere.
 #[derive(Debug, Clone, Default)]
 pub struct TypeRecords {
     /// Each statement-level generalization site's scheme, keyed by
@@ -1323,9 +1343,18 @@ pub struct TypeRecords {
     pub binding_schemes: HashMap<ExprId, Scheme>,
     /// The types each handler arm binds, keyed by the arm body's id.
     pub handle_arms: HashMap<ExprId, HandleArmTypes>,
+    /// Each use of a polymorphic name or effect operation, keyed by the
+    /// identifier's, the member access's or the `perform`'s id. A `perform`
+    /// has one even when its operation is monomorphic. A recursive
+    /// call has no entry unless the function's signature is written in full:
+    /// it is inferred at the function's own type.
+    pub uses: HashMap<ExprId, SchemeUse>,
     /// The `data` declarations in scope from outside the program: its
     /// imports' and, in the REPL, earlier lines'.
     pub imported_data: Vec<Statement>,
+    /// Where two types disagree and inference reported nothing, because one
+    /// of them isn't fully known. Core's typed lint doesn't check these.
+    pub accepted_mismatches: HashSet<Span>,
 }
 
 /// The types one handler arm binds, at the instance of the operation's
@@ -1338,6 +1367,78 @@ pub struct HandleArmTypes {
     pub state: Option<InferType>,
     /// `resume`'s type.
     pub resume: InferType,
+}
+
+/// One use of a polymorphic name: its scheme, and the type it was used at.
+///
+/// The scheme is here as well as the arguments because an imported name, a
+/// module member and an effect operation have no binder in the unit to read
+/// it from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SchemeUse {
+    /// The scheme that was instantiated.
+    pub scheme: Scheme,
+    /// One argument for each of the scheme's quantifiers, in their order.
+    pub args: Vec<TypeArg>,
+}
+
+/// What a use puts for one quantified variable: a type, or an effect row for
+/// a variable that stands for the rest of a row.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeArg {
+    Type(InferType),
+    Row(InferEffectRow),
+}
+
+impl SchemeUse {
+    /// The use of `scheme` whose fresh variables are `mapping`, as
+    /// [`Scheme::instantiate`] returned it.
+    fn new(scheme: Scheme, mapping: &HashMap<TypeVarId, TypeVarId>) -> Self {
+        let type_vars = scheme.infer_type.free_type_vars();
+        let rows = scheme.infer_type.free_vars();
+        let args = scheme
+            .forall
+            .iter()
+            .map(|var| {
+                let fresh = mapping[var];
+                if rows.contains(var) && !type_vars.contains(var) {
+                    TypeArg::Row(InferEffectRow::open_from_symbols([], fresh))
+                } else {
+                    TypeArg::Type(InferType::Var(fresh))
+                }
+            })
+            .collect();
+        Self { scheme, args }
+    }
+
+    /// This use with the final substitution applied.
+    ///
+    /// Only the variables the scheme leaves free are looked up in its type.
+    /// Its own may come from another module's interface, where the same number
+    /// means something else.
+    fn resolve(mut self, subst: &TypeSubst) -> Self {
+        let mut captured = TypeSubst::empty();
+        for var in self.scheme.free_vars() {
+            if let Some(row) = subst.get_row(var) {
+                captured.insert_row(var, row.apply_row_subst(subst));
+            } else {
+                let ty = InferType::Var(var).apply_type_subst(subst);
+                if ty != InferType::Var(var) {
+                    captured.insert(var, ty);
+                }
+            }
+        }
+        if !captured.is_empty() {
+            self.scheme.infer_type = self.scheme.infer_type.apply_type_subst(&captured);
+        }
+        for arg in &mut self.args {
+            *arg = match arg {
+                TypeArg::Type(ty) => TypeArg::Type(ty.apply_type_subst(subst)),
+                TypeArg::Row(row) => TypeArg::Row(row.apply_row_subst(subst)),
+            };
+        }
+        self
+    }
 }
 
 #[derive(Debug)]

@@ -1,0 +1,14 @@
+// parity: vm, vm_cached, llvm, llvm_cached
+// expect: success
+// bug: KI-076. Inside a `module`, an operator on a class-constrained parameter
+//      failed on the VM with E1000, "want=3, got=2": the instance's own context
+//      dictionary was missing. At the top level the same program worked.
+// parity-expected-stdout-begin
+// 9
+// parity-expected-stdout-end
+
+import OperatorInModule.Version as Version
+
+fn main() with IO {
+    print(Version.demo())
+}

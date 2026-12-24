@@ -334,6 +334,33 @@ fn main() -> Unit {
     );
 }
 
+/// `None` alone says nothing of what the array holds; `Some(1)` does.
+#[test]
+fn infer_array_literal_takes_its_element_type_from_every_element_ki320() {
+    let source = r#"
+fn shout(o: Option<String>) -> String {
+    match o {
+        Some(s) -> s,
+        _ -> "none",
+    }
+}
+
+fn first_shout() -> String {
+    let xs = [|None, Some(1)|]
+    match xs[1] {
+        Some(o) -> shout(o),
+        _ -> "missing",
+    }
+}
+"#;
+    let (result, _) = infer_program_from_source(source);
+    assert!(
+        has_diagnostic_code(&result, "E300"),
+        "expected E300 for an `Option<Int>` passed as an `Option<String>`, got: {:#?}",
+        result.diagnostics
+    );
+}
+
 #[test]
 fn infer_array_literal_with_equivalent_generic_map_elements_stays_concrete() {
     let source = r##"
@@ -794,5 +821,22 @@ fn main() -> Unit {
         has_diagnostic_message_fragment(&result, "too many arguments"),
         "expected function arity mismatch message, got: {:#?}",
         result.diagnostics.iter().map(|d| d.message().unwrap_or("")).collect::<Vec<_>>()
+    );
+}
+
+/// The tuple's type is known where it is projected, and has no such element.
+#[test]
+fn infer_projection_past_a_known_tuple_is_reported_ki323() {
+    let source = r#"
+fn main() -> Unit {
+    let pair = (1, 2)
+    let _missing = pair.5
+}
+"#;
+    let (result, _) = infer_program_from_source(source);
+    assert!(
+        has_diagnostic_code(&result, "E492"),
+        "expected E492 for a projection past the end of a tuple, got: {:#?}",
+        result.diagnostics
     );
 }

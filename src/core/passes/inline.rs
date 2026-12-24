@@ -95,7 +95,10 @@ fn occurs_as_callee(var: crate::core::CoreBinderId, expr: &CoreExpr) -> bool {
         CoreExpr::Con { fields, .. } | CoreExpr::PrimOp { args: fields, .. } => {
             fields.iter().any(|field| occurs_as_callee(var, field))
         }
-        CoreExpr::Return { value, .. } => occurs_as_callee(var, value),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => occurs_as_callee(var, value),
         CoreExpr::Perform { args, .. } => args.iter().any(|arg| occurs_as_callee(var, arg)),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             parameter.as_ref().is_some_and(|parameter| occurs_as_callee(var, parameter))

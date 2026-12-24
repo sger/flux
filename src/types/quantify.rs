@@ -56,6 +56,9 @@ pub struct QuantifySpec<'a> {
     /// Whether the monomorphism restriction applies — see
     /// [`monomorphism_restriction`].
     pub restriction: MonoRestriction,
+    /// Whether the binding is a method of an instance, whose dictionary
+    /// parameters are that instance's context.
+    pub is_instance_method: bool,
 }
 
 /// The single decision: what this binding quantifies, and over what context.
@@ -210,14 +213,7 @@ pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
         .unwrap_or_default();
     let mut diagnostics: Vec<Diagnostic> = outcome.diagnostics().cloned().collect();
 
-    let scheme_constraints = collect_scheme_constraints(
-        &finalized_constraints,
-        &quantified,
-        spec.env_free_vars,
-        spec.restriction,
-        spec.class_env,
-        spec.interner,
-    );
+    let scheme_constraints = collect_scheme_constraints(&finalized_constraints, &quantified, &spec);
     let dispositions = mark_generalized(outcome, &scheme_constraints);
 
     // A declared bound over a variable this signature never mentions cannot be
@@ -338,12 +334,9 @@ pub fn monomorphism_restriction(arity: usize, has_complete_signature: bool) -> M
 fn collect_scheme_constraints(
     constraints: &[WantedClassConstraint],
     quantified: &HashSet<TypeVarId>,
-    env_free_vars: &HashSet<TypeVarId>,
-    mode: MonoRestriction,
-    class_env: Option<&ClassEnv>,
-    interner: &Interner,
+    spec: &QuantifySpec<'_>,
 ) -> Vec<SchemeConstraint> {
-    let (_deferred, retained) = split(constraints, env_free_vars, quantified);
+    let (_deferred, retained) = split(constraints, spec.env_free_vars, quantified);
 
     // A signature that names its context owns it. GHC's `decideQuantification`
     // calls this case (P2) in Note [Constraints in partial type signatures]:
@@ -360,7 +353,7 @@ fn collect_scheme_constraints(
     // A signature that names *no* bound is the other case: nothing was
     // specified, so inference still supplies the context, which is what keeps
     // `fn list_size<a>(value: List<a>)` working.
-    let declared_context = mode == MonoRestriction::Generalize
+    let declared_context = spec.restriction == MonoRestriction::Generalize
         && constraints.iter().any(|c| c.origin == WantedClassConstraintOrigin::ExplicitBound);
 
     let mut result: Vec<SchemeConstraint> = Vec::new();
@@ -416,13 +409,16 @@ fn collect_scheme_constraints(
         }
     }
 
-    match class_env {
-        Some(class_env) => {
-            let reduced = reduce_to_head_normal_form(result, class_env, interner);
-            retain_minimal_by_superclasses(reduced, class_env)
-        }
-        None => result,
+    let Some(class_env) = spec.class_env else {
+        return result;
+    };
+    // @KI-319: an instance's method is given the dictionaries of the instance's
+    // context as it is written. Reduced, `S<Option<a>>` was `S<a>`, and the
+    // method took the one dictionary for the other.
+    if !(spec.is_instance_method && declared_context) {
+        result = reduce_to_head_normal_form(result, class_env, spec.interner);
     }
+    retain_minimal_by_superclasses(result, class_env)
 }
 
 /// Drop a retained predicate that another retained predicate already implies.
@@ -774,6 +770,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_instance_method: false,
         });
 
         assert_eq!(finalized.infer_type, bool_());
@@ -797,6 +794,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_instance_method: false,
         });
 
         assert!(finalized.default_subst.is_empty());
@@ -822,6 +820,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_instance_method: false,
         });
 
         assert!(finalized.default_subst.is_empty());
@@ -847,6 +846,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_instance_method: false,
         });
 
         assert!(finalized.default_subst.is_empty());
@@ -870,6 +870,7 @@ mod tests {
             class_env: Some(&class_env),
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_instance_method: false,
         });
 
         assert!(
@@ -923,6 +924,7 @@ mod quantification_decision_tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_instance_method: false,
         });
 
         assert_eq!(decided.forall, vec![1]);
@@ -966,6 +968,7 @@ mod quantification_decision_tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Restricted,
+            is_instance_method: false,
         });
 
         assert_eq!(decided.forall, vec![1]);

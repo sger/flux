@@ -84,7 +84,8 @@ fn find_unbound_var(
         | CoreType::Bool
         | CoreType::String
         | CoreType::Unit
-        | CoreType::Never => None,
+        | CoreType::Never
+        | CoreType::Row(_) => None,
         CoreType::Var(var) => {
             if bound.contains(var) {
                 None

@@ -15,6 +15,11 @@
 //! Modeled after GHC's Core Lint (`GHC.Core.Lint`) and Flux's Aether
 //! verifier (`src/aether/verify.rs`).
 
+mod signatures;
+pub mod types;
+#[cfg(test)]
+mod types_tests;
+
 use std::collections::HashSet;
 
 use crate::core::{
@@ -32,7 +37,7 @@ pub struct CoreLintError {
 }
 
 /// Categories of Core lint violations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreLintErrorKind {
     /// Variable reference with `binder: Some(id)` where `id` is not in scope.
     UnresolvedVar,
@@ -50,6 +55,26 @@ pub enum CoreLintErrorKind {
     RepMismatch,
     /// A binder has no type of its own.
     UntypedBinder,
+    /// Rule 1: a name or an expression doesn't have the type Core records for
+    /// its use.
+    RecordedTypeMismatch,
+    /// Rule 2: a call's arguments don't match its function's parameters.
+    CallMismatch,
+    /// Rule 3: a type argument has the wrong kind, or there are too many.
+    TypeArgMismatch,
+    /// Rule 4: a binder's type isn't that of what it is bound to, or a
+    /// function's result type that of its body.
+    BindingMismatch,
+    /// Rule 5: a pattern's variable, a guard or an alternative has the wrong
+    /// type.
+    AlternativeMismatch,
+    /// Rule 6: a primitive's operands don't match its signature.
+    PrimOpMismatch,
+    /// Rule 6: a constructor's fields don't match its declaration.
+    ConstructorMismatch,
+    /// Rule 7: an operation's arguments, or a handler's clauses, don't match
+    /// its declaration.
+    OperationMismatch,
 }
 
 /// Which checks a lint runs, as GHC's `LintFlags` switch checks by pass.
@@ -63,18 +88,26 @@ pub struct LintFlags {
     /// output only: a pass can still make an untyped binder until proposal
     /// 0213's Phase 3.
     pub require_types: bool,
+    /// Whether the value rules in [`types`] run. Only lowering's output still
+    /// has the types they read.
+    pub check_types: bool,
 }
 
 impl LintFlags {
     /// For explicit boxing's output, where reps no longer follow types.
-    pub const AFTER_BOXING: Self = Self { check_reps: false, require_types: false };
+    pub const AFTER_BOXING: Self =
+        Self { check_reps: false, require_types: false, check_types: false };
     /// For lowering's output, before any pass.
-    pub const LOWERED: Self = Self { check_reps: true, require_types: true };
+    pub const LOWERED: Self = Self { check_reps: true, require_types: true, check_types: false };
+    /// For lowering's output in a compile whose result runs. A dump merges a
+    /// program's modules into one, where functions of the same name collide
+    /// and types disagree for no fault of lowering's.
+    pub const COMPILED: Self = Self { check_types: true, ..Self::LOWERED };
 }
 
 impl Default for LintFlags {
     fn default() -> Self {
-        Self { check_reps: true, require_types: false }
+        Self { check_reps: true, require_types: false, check_types: false }
     }
 }
 
@@ -307,7 +340,10 @@ impl<'a> Linter<'a> {
                 self.expr(object);
             }
 
-            CoreExpr::Return { value, .. } => {
+            CoreExpr::Return { value, .. }
+            | CoreExpr::TyLam { expr: value, .. }
+            | CoreExpr::TyApp { expr: value, .. }
+            | CoreExpr::Typed { expr: value, .. } => {
                 self.expr(value);
             }
 

@@ -109,7 +109,10 @@ fn collect_used_candidate_binders(
                 collect_used_candidate_binders(field, bound, candidates, used);
             }
         }
-        CoreExpr::Return { value, .. } => {
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => {
             collect_used_candidate_binders(value, bound, candidates, used);
         }
         CoreExpr::PrimOp { args, .. } | CoreExpr::Perform { args, .. } => {

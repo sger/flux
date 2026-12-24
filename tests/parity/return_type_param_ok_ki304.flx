@@ -13,8 +13,6 @@
 fn swap<a, b>(x: a, y: b) -> (b, a) { (y, x) }
 fn first<a>(xs: List<a>, d: a) -> a { match xs { [h | t] -> h, _ -> d } }
 fn either_of<a>(c: Bool, x: a, y: a) -> a { if c { x } else { y } }
-// @KI-190: not called, because on the VM a returned lambda whose parameter is
-// a type variable stops with E1004.
 fn constant<a, b>(x: a) -> ((b) -> a) { \(y: b) -> x }
 
 // The nested function's signature names the outer parameter, once as a

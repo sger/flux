@@ -1,5 +1,4 @@
 use super::*;
-use crate::types::unify::unify;
 
 impl<'a> InferCtx<'a> {
     /// Infer tuple literals by inferring each element in order.
@@ -35,9 +34,9 @@ impl<'a> InferCtx<'a> {
         let mut heterogeneous = false;
         for element in elements.iter().skip(1) {
             let ty = self.infer_expression(element);
-            let ty_resolved = ty.apply_type_subst(&self.subst);
-            let first_resolved = first.apply_type_subst(&self.subst);
-            if unify(&first_resolved, &ty_resolved).is_err() {
+            // @KI-320: what an element says of the type is kept, so
+            // `[|None, Some(1)|]` holds `Option<Int>`.
+            if self.try_unify_and_compose_subst(&first, &ty, element.span()).is_err() {
                 heterogeneous = true;
                 self.unify_reporting(&first, &ty, element.span());
             }

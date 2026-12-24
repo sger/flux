@@ -6,6 +6,19 @@ use crate::diagnostics::{
 };
 
 impl<'a> InferCtx<'a> {
+    /// Infer a prefix operator: `-` has its operand's type.
+    ///
+    /// @KI-317: `!` takes any value and gives a `Bool`, whatever it was. With
+    /// its operand's type, `!7.5 + 1.0` compiled.
+    pub(super) fn infer_prefix_expression(
+        &mut self,
+        operator: &str,
+        right: &Expression,
+    ) -> InferType {
+        let operand = self.infer_expression(right);
+        if operator == "!" { InferType::Con(TypeConstructor::Bool) } else { operand }
+    }
+
     /// Infer infix operators with gradual fallback semantics.
     pub(super) fn infer_infix_expression(
         &mut self,

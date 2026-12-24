@@ -22,7 +22,6 @@ fn counter(c: Int) -> Int with St {
 }
 
 // Koka's handler returns `fn(s) x` for the action's result.
-// @KI-190: on the VM an unannotated `\(s)` here stops with E1004.
 fn action() -> ((Int) -> Int) with St {
     let c = counter(0)
     \(s: Int) -> c

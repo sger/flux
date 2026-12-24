@@ -119,7 +119,10 @@ fn resolve_expr_binders(
                 resolve_expr_binders(field, scopes, is_dict);
             }
         }
-        CoreExpr::Return { value, .. } => resolve_expr_binders(value, scopes, is_dict),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => resolve_expr_binders(value, scopes, is_dict),
         CoreExpr::Perform { args, .. } => {
             for arg in args {
                 resolve_expr_binders(arg, scopes, is_dict);
@@ -215,7 +218,10 @@ fn validate_expr_binders(
         CoreExpr::Con { fields, .. } => {
             fields.iter().all(|field| validate_expr_binders(field, scopes, is_dict))
         }
-        CoreExpr::Return { value, .. } => validate_expr_binders(value, scopes, is_dict),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => validate_expr_binders(value, scopes, is_dict),
         CoreExpr::PrimOp { args, .. } | CoreExpr::Perform { args, .. } => {
             args.iter().all(|arg| validate_expr_binders(arg, scopes, is_dict))
         }

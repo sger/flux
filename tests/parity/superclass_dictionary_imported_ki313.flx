@@ -1,0 +1,33 @@
+// parity: vm, vm_cached, llvm, llvm_cached, llvm_heap
+// expect: success
+// bug: KI-313, for instances another module defines. The VM builds their
+//      dictionaries again in each module that imports them, from the class
+//      environment and not from Core. `Mid<List<Int>>`'s is built by calling
+//      the function of `Base<List<a>>`, which the module declares later.
+// parity-expected-stdout-begin
+// (102, 2)
+// (103, 1003)
+// (204, 2004)
+// (105, 7)
+// parity-expected-stdout-end
+
+import SuperclassAtItsType.Levels as Levels
+import SuperclassAtItsType.Levels exposing (Pair, both)
+
+data Box<a> { Box(a) }
+
+instance Base<a> => Base<Box<a>> {
+    fn base(b) { match b { Box(x) -> base(x) + 100 } }
+}
+
+// Its superclass's dictionary is this module's, given an imported one.
+instance Mid<Box<Int>> {
+    fn mid(b) { 7 }
+}
+
+fn main() with IO {
+    print(both([2, 0]))
+    print(both(Pair(3, 0)))
+    print(both(Pair(Pair(4, 0), Pair(0, 0))))
+    print(both(Box(5)))
+}

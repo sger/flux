@@ -293,7 +293,7 @@ impl Scan {
                 }
             }
             _ => {
-                for child in children(expr) {
+                for child in expr.children() {
                     self.walk(child);
                 }
             }
@@ -339,7 +339,7 @@ impl Specialiser<'_> {
     /// Rewrites the calls in `expr`, innermost first: a lambda that holds a
     /// call is copied with that call already rewritten.
     fn rewrite(&mut self, expr: &mut CoreExpr, scope: &Scope) {
-        for child in children_mut(expr) {
+        for child in expr.children_mut() {
             self.rewrite(child, scope);
         }
         let CoreExpr::App { func, args, span } = expr else {
@@ -514,7 +514,7 @@ impl Specialiser<'_> {
     }
 
     fn resolve_selections(&mut self, expr: &mut CoreExpr) -> bool {
-        for child in children_mut(expr) {
+        for child in expr.children_mut() {
             if !self.resolve_selections(child) {
                 return false;
             }
@@ -559,7 +559,7 @@ impl Specialiser<'_> {
                     .sum();
             }
         }
-        children(expr).into_iter().map(|child| self.built_dictionaries(child)).sum()
+        expr.children().into_iter().map(|child| self.built_dictionaries(child)).sum()
     }
 }
 
@@ -664,7 +664,7 @@ impl Substitution<'_> {
             *expr = arg;
             return;
         }
-        for child in children_mut(expr) {
+        for child in expr.children_mut() {
             self.apply(child);
         }
     }
@@ -681,7 +681,7 @@ fn is_var(expr: &CoreExpr, id: CoreBinderId) -> bool {
 }
 
 fn contains_return(expr: &CoreExpr) -> bool {
-    matches!(expr, CoreExpr::Return { .. }) || children(expr).into_iter().any(contains_return)
+    matches!(expr, CoreExpr::Return { .. }) || expr.children().into_iter().any(contains_return)
 }
 
 /// The variables `expr` uses that are bound neither in it nor at the top
@@ -703,7 +703,7 @@ fn uses_in(expr: &CoreExpr, found: &mut impl FnMut(CoreBinderId)) {
     if let CoreExpr::Var { var: CoreVarRef { binder: Some(id), .. }, .. } = expr {
         found(*id);
     }
-    for child in children(expr) {
+    for child in expr.children() {
         uses_in(child, found);
     }
 }
@@ -764,7 +764,7 @@ fn collect_binders(expr: &CoreExpr, types: Option<&TypeTable>, scope: &mut Scope
         }
         _ => {}
     }
-    for child in children(expr) {
+    for child in expr.children() {
         collect_binders(child, types, scope);
     }
 }
@@ -829,7 +829,7 @@ fn rename(expr: &mut CoreExpr, renames: &HashMap<CoreBinderId, CoreBinderId>) {
         }
         _ => {}
     }
-    for child in children_mut(expr) {
+    for child in expr.children_mut() {
         rename(child, renames);
     }
 }
@@ -847,62 +847,5 @@ fn rename_pattern(pat: &mut CorePat, renames: &HashMap<CoreBinderId, CoreBinderI
             }
         }
         CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
-    }
-}
-
-fn children(expr: &CoreExpr) -> Vec<&CoreExpr> {
-    match expr {
-        CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
-        CoreExpr::Lam { body, .. } => vec![body],
-        CoreExpr::App { func, args, .. } => std::iter::once(&**func).chain(args).collect(),
-        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => vec![rhs, body],
-        CoreExpr::LetRecGroup { bindings, body, .. } => {
-            bindings.iter().map(|(_, rhs)| &**rhs).chain(std::iter::once(&**body)).collect()
-        }
-        CoreExpr::Case { scrutinee, alts, .. } => std::iter::once(&**scrutinee)
-            .chain(alts.iter().flat_map(|alt| alt.guard.iter().chain(std::iter::once(&alt.rhs))))
-            .collect(),
-        CoreExpr::Con { fields: args, .. }
-        | CoreExpr::PrimOp { args, .. }
-        | CoreExpr::Perform { args, .. } => args.iter().collect(),
-        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-            vec![object]
-        }
-        CoreExpr::Return { value, .. } => vec![value],
-        CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(&**body)
-            .chain(parameter.as_deref())
-            .chain(handlers.iter().map(|handler| &handler.body))
-            .collect(),
-    }
-}
-
-fn children_mut(expr: &mut CoreExpr) -> Vec<&mut CoreExpr> {
-    match expr {
-        CoreExpr::Var { .. } | CoreExpr::Lit(..) => Vec::new(),
-        CoreExpr::Lam { body, .. } => vec![body],
-        CoreExpr::App { func, args, .. } => std::iter::once(&mut **func).chain(args).collect(),
-        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => vec![rhs, body],
-        CoreExpr::LetRecGroup { bindings, body, .. } => bindings
-            .iter_mut()
-            .map(|(_, rhs)| &mut **rhs)
-            .chain(std::iter::once(&mut **body))
-            .collect(),
-        CoreExpr::Case { scrutinee, alts, .. } => std::iter::once(&mut **scrutinee)
-            .chain(
-                alts.iter_mut()
-                    .flat_map(|alt| alt.guard.iter_mut().chain(std::iter::once(&mut alt.rhs))),
-            )
-            .collect(),
-        CoreExpr::Con { fields: args, .. }
-        | CoreExpr::PrimOp { args, .. }
-        | CoreExpr::Perform { args, .. } => args.iter_mut().collect(),
-        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-            vec![object]
-        }
-        CoreExpr::Return { value, .. } => vec![value],
-        CoreExpr::Handle { body, parameter, handlers, .. } => std::iter::once(&mut **body)
-            .chain(parameter.as_deref_mut())
-            .chain(handlers.iter_mut().map(|handler| &mut handler.body))
-            .collect(),
     }
 }

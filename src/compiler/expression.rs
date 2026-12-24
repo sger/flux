@@ -486,6 +486,9 @@ impl Compiler {
         &mut self,
         expression: &Expression,
     ) -> CompileResult<()> {
+        if let Some(function) = self.constrained_fn_as_value(expression) {
+            return self.compile_expression(&function);
+        }
         let previous_span = self.current_span;
         self.current_span = Some(expression.span());
         match expression {
@@ -1018,7 +1021,7 @@ impl Compiler {
                 }
 
                 if !is_self_non_tail_call {
-                    self.compile_non_tail_expression(function)?;
+                    self.compile_callee(function)?;
                 }
 
                 let mut consumable_counts: HashMap<Symbol, usize> = HashMap::new();
@@ -4374,6 +4377,13 @@ impl Compiler {
         self.with_tail_position(false, |compiler| compiler.compile_expression(expression))
     }
 
+    /// Compile the function of a call, which gets its dictionaries from the
+    /// call.
+    fn compile_callee(&mut self, function: &Expression) -> CompileResult<()> {
+        self.compiling_callee = Some(function.expr_id());
+        self.compile_non_tail_expression(function)
+    }
+
     fn compile_tail_call_argument(
         &mut self,
         expression: &Expression,
@@ -4395,7 +4405,7 @@ impl Compiler {
                     return Ok(());
                 }
 
-                self.compile_non_tail_expression(function)?;
+                self.compile_callee(function)?;
 
                 for arg in arguments {
                     if let Expression::Identifier { name, .. } = arg {
@@ -5537,7 +5547,7 @@ impl Compiler {
         }
     }
 
-    fn lower_dictionary_ref_ast(
+    pub(super) fn lower_dictionary_ref_ast(
         &mut self,
         dict_ref: &crate::types::class_env::ResolvedDictionaryRef,
         span: Span,

@@ -235,15 +235,17 @@ impl RuntimeType {
                 _ => false,
             },
             RuntimeType::Function { params, ret, effects } => {
-                if !value.is_callable() {
-                    return false;
-                }
-                let Some(contract) = ctx.callable_contract(value) else {
-                    return matches!(
-                        value,
-                        Value::Closure(closure)
-                            if params.is_empty() && closure.function.num_parameters == 0
-                    );
+                let contract = match (ctx.callable_contract(value), value) {
+                    (Some(contract), _) => contract,
+                    // @KI-190: a function whose types aren't known here was
+                    // refused, though inference had checked them. How many
+                    // arguments it takes is all there is to compare.
+                    (None, Value::Closure(closure)) => {
+                        return closure.function.num_parameters == params.len();
+                    }
+                    // @KI-228: `resume` never says what it takes.
+                    (None, Value::Continuation(_)) => return true,
+                    (None, _) => return false,
                 };
                 if contract.params.len() != params.len() {
                     return false;
@@ -461,16 +463,19 @@ mod tests {
     }
 
     #[test]
-    fn function_runtime_type_rejects_closure_missing_contract() {
+    fn function_runtime_type_compares_a_closure_missing_contract_by_arity_ki190() {
         let ctx = TestCtx::new();
-        let compiled = CompiledFunction::new(vec![], 0, 1, None).with_contract(None);
-        let closure = Value::Closure(Rc::new(Closure::new(Arc::new(compiled), vec![])));
+        let without_contract = |num_parameters| {
+            let compiled = CompiledFunction::new(vec![], 0, num_parameters, None);
+            Value::Closure(Rc::new(Closure::new(Arc::new(compiled), vec![])))
+        };
         let expected = RuntimeType::Function {
             params: vec![RuntimeType::Int],
             ret: Box::new(RuntimeType::Bool),
             effects: vec![],
         };
-        assert!(!expected.matches_value(&closure, &ctx));
+        assert!(expected.matches_value(&without_contract(1), &ctx));
+        assert!(!expected.matches_value(&without_contract(2), &ctx));
     }
 
     #[test]

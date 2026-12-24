@@ -1,0 +1,89 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-313. `Mid<List<a>>` needs a dictionary of its superclass at the same
+//      type, `Base<List<a>>`, which is the `Base<a> => Base<List<a>>`
+//      instance's given a `Base<a>`. The instance's dictionary held
+//      `Base<a>`'s itself, or the instance's with nothing given, or it wasn't
+//      built at all (E004, for `Pair`). A method read through a wrong one
+//      stopped the VM with E1004, and natively printed an address or
+//      crashed. Each case reads one: `base` through a `Mid` dictionary.
+// parity-expected-stdout-begin
+// (101, 1)
+// (102, 2)
+// (103, 1003)
+// (204, 2004)
+// (205, 5)
+// parity-expected-stdout-end
+
+class Base<a> {
+    fn base(x: a) -> Int
+}
+
+class Base<a> => Mid<a> {
+    fn mid(x: a) -> Int
+}
+
+instance Base<Int> {
+    fn base(x) { x }
+}
+
+instance Base<a> => Base<List<a>> {
+    fn base(xs) {
+        match xs {
+            [h | _] -> base(h) + 100,
+            _ -> 0
+        }
+    }
+}
+
+fn both<a: Mid>(x: a) -> (Int, Int) {
+    (base(x), mid(x))
+}
+
+data Box<a> { Box(a) }
+
+// The context has the superclass itself, at the element's type.
+instance Base<a> => Base<Box<a>> {
+    fn base(b) { match b { Box(x) -> base(x) + 100 } }
+}
+
+instance Base<a> => Mid<Box<a>> {
+    fn mid(b) { match b { Box(x) -> base(x) } }
+}
+
+// No context, so the dictionary is given where it is defined.
+instance Mid<List<Int>> {
+    fn mid(xs) { 2 }
+}
+
+// The context has a subclass, which has the superclass's dictionary.
+data Pair<a> { Pair(a, a) }
+
+instance Mid<Int> {
+    fn mid(x) { x }
+}
+
+instance Base<a> => Base<Pair<a>> {
+    fn base(p) { match p { Pair(x, _) -> base(x) + 100 } }
+}
+
+instance Mid<a> => Mid<Pair<a>> {
+    fn mid(p) { match p { Pair(x, _) -> mid(x) + 1000 } }
+}
+
+// Two instances deep.
+instance Base<a> => Mid<Option<a>> {
+    fn mid(o) { 5 }
+}
+
+instance Base<a> => Base<Option<a>> {
+    fn base(o) { match o { Some(x) -> base([x]) + 100, _ -> 0 } }
+}
+
+fn main() with IO {
+    print(both(Box(1)))
+    print(both([2, 0]))
+    print(both(Pair(3, 0)))
+    print(both(Pair(Pair(4, 0), Pair(0, 0))))
+    print(both(Some(5)))
+}

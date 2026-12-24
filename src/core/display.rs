@@ -259,6 +259,28 @@ impl<'a> Formatter<'a> {
                 self.write_expr_inline(out, object, indent);
                 write!(out, ".{index}").unwrap();
             }
+            CoreExpr::TyLam { vars, expr, .. } => {
+                let vars: Vec<_> = vars
+                    .iter()
+                    .map(|(var, _)| self.format_bound_type(&CoreType::Var(*var)))
+                    .collect();
+                write!(out, "Λ{}. ", vars.join(", ")).unwrap();
+                self.write_expr(out, expr, indent);
+            }
+            CoreExpr::TyApp { expr, tys, .. } => {
+                self.write_expr_inline(out, expr, indent);
+                let tys: Vec<_> = tys.iter().map(|ty| self.format_bound_type(ty)).collect();
+                write!(out, "@[{}]", tys.join(", ")).unwrap();
+            }
+            CoreExpr::Typed { expr, ty, .. } => {
+                let ty = self.types.map(|types| types.get(*ty));
+                let Some(ty) = ty.map(|ty| self.format_bound_type(ty)) else {
+                    return self.write_expr(out, expr, indent);
+                };
+                out.push('(');
+                self.write_expr(out, expr, indent);
+                write!(out, " : {ty})").unwrap();
+            }
         }
     }
 
@@ -805,6 +827,11 @@ fn collect_core_bound_var_order(
                 collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
             }
         }
+        CoreType::Row(row) => {
+            if let Some(tail) = row.tail() {
+                collect_core_bound_var_order(&CoreType::Var(tail), bound, order);
+            }
+        }
         CoreType::Adt(_, args) | CoreType::Dict(_, args) | CoreType::Assoc(_, _, args) => {
             for arg in args {
                 collect_core_bound_var_order(arg, bound, order);
@@ -824,6 +851,15 @@ fn collect_core_bound_var_order(
         | CoreType::Never
         | CoreType::Con(_) => {}
     }
+}
+
+/// `tys` as Flux writes them, with one name for each variable they share.
+pub(crate) fn describe_types<const N: usize>(
+    tys: [&CoreType; N],
+    interner: &Interner,
+) -> [String; N] {
+    let mut vars = TypeVarNames::default();
+    tys.map(|ty| format_core_type(ty, interner, &mut vars))
 }
 
 fn format_core_type(ty: &CoreType, interner: &Interner, vars: &mut TypeVarNames) -> String {
@@ -886,6 +922,10 @@ fn format_core_type(ty: &CoreType, interner: &Interner, vars: &mut TypeVarNames)
             let name = resolve_or(interner, *name, "Assoc");
             format!("{name}<{}>", format_core_types(args, interner, vars))
         }
+        CoreType::Row(row) => match format_row(row, interner, vars) {
+            row if row.is_empty() => "<>".to_string(),
+            row => row.trim_end().to_string(),
+        },
     }
 }
 

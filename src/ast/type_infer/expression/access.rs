@@ -6,6 +6,7 @@ impl<'a> InferCtx<'a> {
         &mut self,
         left: &Expression,
         index: &Expression,
+        span: Span,
     ) -> InferType {
         let left_ty = self.infer_expression(left);
         let _index_ty = self.infer_expression(index);
@@ -21,6 +22,9 @@ impl<'a> InferCtx<'a> {
             }
             InferType::Tuple(elements) => self.infer_tuple_index_expression(&elements, index),
             _other => {
+                // @KI-321: the element's type isn't connected to the
+                // collection's, which may only be known later.
+                self.records.accepted_mismatches.insert(span);
                 InferType::App(TypeConstructor::Option, vec![self.env.alloc_infer_type_var()])
             }
         }
@@ -119,14 +123,7 @@ impl<'a> InferCtx<'a> {
                 .cloned()
                 .or_else(|| self.declared_class_method_scheme(*module_name, member))
         {
-            let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-            let fresh_vars = mapping.values().copied().collect::<Vec<_>>();
-            for &fresh in &fresh_vars {
-                self.env.record_var_level(fresh);
-            }
-            self.record_instantiated_expr_vars(fresh_vars);
-            self.emit_scheme_constraints(&constraints, expr.span());
-            return ty;
+            return self.instantiate_use(scheme, Some(expr.expr_id()), expr.span());
         }
 
         if let Expression::Identifier { name: module_name, .. } = object
@@ -228,7 +225,13 @@ impl<'a> InferCtx<'a> {
         let object_ty = self.infer_expression(object);
         match object_ty.apply_type_subst(&self.subst) {
             InferType::Tuple(elements) => {
-                elements.get(index).cloned().unwrap_or_else(|| self.alloc_fallback_var())
+                if let Some(element) = elements.get(index) {
+                    return element.clone();
+                }
+                // @KI-323: no later constraint reports it, since the type is
+                // already known.
+                self.report_tuple_index_out_of_range(elements.len(), index, span);
+                self.alloc_fallback_var()
             }
             // The same guard the field predicate uses: a receiver that is an
             // unbound name has already been reported as `E004`, and its type is
@@ -239,8 +242,31 @@ impl<'a> InferCtx<'a> {
                 self.emit_tuple_predicate(&object_ty, index, span)
             }
             InferType::Var(_) => self.alloc_fallback_var(),
-            _other => self.alloc_fallback_var(),
+            _other => {
+                // @KI-322: not reported, because the type can be wrong.
+                self.records.accepted_mismatches.insert(span);
+                self.alloc_fallback_var()
+            }
         }
+    }
+
+    /// Report a projection `.index` of a tuple with only `arity` elements.
+    pub(in crate::ast::type_infer) fn report_tuple_index_out_of_range(
+        &mut self,
+        arity: usize,
+        index: usize,
+        span: Span,
+    ) {
+        self.errors.push(
+            diagnostic_for(&crate::diagnostics::compiler_errors::TUPLE_INDEX_OUT_OF_RANGE)
+                .with_file(self.file_path.clone())
+                .with_span(span)
+                .with_message(format!(
+                    "This tuple has {arity} elements, so there is no `.{index}` to \
+                     project. Valid indices are 0 to {}.",
+                    arity.saturating_sub(1)
+                )),
+        );
     }
 
     /// Record that `object` must be a tuple with an element at `index`, and

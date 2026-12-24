@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::bytecode::bytecode_cache::{BytecodeCache, hash_bytes, hash_cache_key};
@@ -761,39 +762,26 @@ fn spawn_with_timeout(binary: &Path, args: &[String], timeout: Duration) -> Spaw
         Err(e) => return SpawnResult::SpawnError(format!("failed to spawn: {e}")),
     };
 
-    // Use a thread to implement timeout since std::process has no built-in timeout.
-    let timeout_ms = timeout.as_millis() as u64;
-    let start = std::time::Instant::now();
+    // @KI-338: read while the child runs. A pipe holds 64 KiB, so a child with
+    // more to print waits for a reader, and would never exit.
+    let stdout = child.stdout.take().map(read_in_background);
+    let stderr = child.stderr.take().map(read_in_background);
+    let collect = |reader: Option<JoinHandle<String>>| {
+        reader.and_then(|reader| reader.join().ok()).unwrap_or_default()
+    };
 
+    let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = child
-                    .stdout
-                    .take()
-                    .map(|mut s| {
-                        let mut buf = String::new();
-                        std::io::Read::read_to_string(&mut s, &mut buf).ok();
-                        buf
-                    })
-                    .unwrap_or_default();
-                let stderr = child
-                    .stderr
-                    .take()
-                    .map(|mut s| {
-                        let mut buf = String::new();
-                        std::io::Read::read_to_string(&mut s, &mut buf).ok();
-                        buf
-                    })
-                    .unwrap_or_default();
                 return SpawnResult::Completed {
                     exit_code: status.code().unwrap_or(-1),
-                    stdout,
-                    stderr,
+                    stdout: collect(stdout),
+                    stderr: collect(stderr),
                 };
             }
             Ok(None) => {
-                if start.elapsed().as_millis() as u64 > timeout_ms {
+                if start.elapsed() > timeout {
                     let _ = child.kill();
                     let _ = child.wait();
                     return SpawnResult::Timeout;
@@ -803,6 +791,14 @@ fn spawn_with_timeout(binary: &Path, args: &[String], timeout: Duration) -> Spaw
             Err(e) => return SpawnResult::SpawnError(format!("wait error: {e}")),
         }
     }
+}
+
+fn read_in_background(mut pipe: impl std::io::Read + Send + 'static) -> JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        pipe.read_to_string(&mut text).ok();
+        text
+    })
 }
 
 // ── Exit classification ────────────────────────────────────────────────────
@@ -902,6 +898,19 @@ mod tests {
         assert_eq!(metrics.get("aether_allocs"), Some(&1));
         assert_eq!(metrics.get("aether_reuses"), Some(&3));
         assert_eq!(metrics.len(), 2);
+    }
+
+    /// This test binary's own list of tests stands in for a long dump.
+    #[test]
+    fn output_longer_than_a_pipe_holds_is_read_ki338() {
+        let binary = std::env::current_exe().expect("this test's binary");
+        let result = spawn_with_timeout(&binary, &["--list".to_string()], Duration::from_secs(20));
+        let SpawnResult::Completed { exit_code, stdout, .. } = result else {
+            panic!("the child didn't finish");
+        };
+        assert_eq!(exit_code, 0);
+        assert!(stdout.len() > 64 * 1024, "only {} bytes: too short to fill a pipe", stdout.len());
+        assert!(stdout.contains("output_longer_than_a_pipe_holds_is_read_ki338"));
     }
 
     #[test]

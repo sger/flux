@@ -582,7 +582,7 @@ fn consume_short_value_option(
     Err(format!("Error: {flag} requires an output path argument."))
 }
 
-/// Consumes `--dump-core` or `--dump-core=debug` and returns the requested dump mode.
+/// Consumes `--dump-core`, alone or with `=debug` or `=lowered`, and returns the dump mode.
 ///
 /// The parser rejects every other value so dump-surface selection stays aligned with the
 /// supported Core dump modes.
@@ -599,8 +599,10 @@ fn consume_dump_core_option(
     };
     let mode = match value {
         "debug" => CoreDumpMode::Debug,
-        "" => return Err("Error: --dump-core expects no value or `debug`.".to_string()),
-        _ => return Err("Error: --dump-core expects no value or `debug`.".to_string()),
+        "lowered" => CoreDumpMode::Lowered,
+        _ => {
+            return Err("Error: --dump-core expects no value, `debug` or `lowered`.".to_string());
+        }
     };
     args.remove(*index);
     Ok(Some(mode))

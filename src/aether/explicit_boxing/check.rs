@@ -257,6 +257,9 @@ impl Checker<'_> {
                 self.expr(object, Want::Is(Rep::Uniform));
                 self.gives(Rep::Uniform, want, "a field read");
             }
+            CoreExpr::TyLam { expr, .. }
+            | CoreExpr::TyApp { expr, .. }
+            | CoreExpr::Typed { expr, .. } => self.expr(expr, want),
             // A `return` gives the function's result rep, whatever the context
             // around it wants, and control does not come back.
             CoreExpr::Return { value, .. } => self.expr(value, Want::Is(self.result)),

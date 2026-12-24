@@ -73,10 +73,7 @@ fn a_value_with_255_fields_runs() {
         let path = scratch.write(&format!("widest_{name}.flx"), &program);
         let file = path.to_string_lossy();
         for (backend, args) in [("native", &["--native"][..]), ("vm", &[][..])] {
-            // @KI-190: uncached, as under FLUX_VERIFY_EACH, the VM rejects
-            // the closure `make` returns, so its run keeps the cache on.
-            let env: &[_] = if backend == "vm" { &[scratch::NO_VERIFY_EACH] } else { &[] };
-            let (stdout, stderr, code) = run_env(&scratch, &file, args, env);
+            let (stdout, stderr, code) = run_env(&scratch, &file, args, &[]);
             if code != 0 || stdout.lines().last() != Some(printed.as_str()) {
                 failures.push(format!(
                     "{name} on {backend}: exit {code}, printed {stdout:?}, want {printed}\n{}",

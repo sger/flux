@@ -274,14 +274,8 @@ impl<'a> InferCtx<'a> {
     /// `x`. Emits E466 when no such binding exists.
     pub(super) fn infer_punned_field(&mut self, name: Identifier, span: Span) -> InferType {
         if let Some(scheme) = self.env.lookup(name).cloned() {
-            let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-            let fresh_vars = mapping.values().copied().collect::<Vec<_>>();
-            for &fresh in &fresh_vars {
-                self.env.record_var_level(fresh);
-            }
-            self.record_instantiated_expr_vars(fresh_vars);
-            self.emit_scheme_constraints(&constraints, span);
-            return ty;
+            // A pun has no expression of its own to record the use under.
+            return self.instantiate_use(scheme, None, span);
         }
         let resolved = self.interner.resolve(name).to_string();
         let msg = format!("No variable named `{resolved}` is in scope for punning.");

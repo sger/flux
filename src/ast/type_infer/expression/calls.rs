@@ -250,6 +250,9 @@ impl<'a> InferCtx<'a> {
                     .with_primary_label(spec.input.span, "wrong resume arity in handler arm"),
                 );
             }
+            // @KI-331: a call of a known function is refused later, but one
+            // through a variable compiles and fails when it runs.
+            self.records.accepted_mismatches.insert(spec.input.span);
             self.body_facts.arity_mismatches.push(self.class_constraints.open_window().simple);
             return spec.ret_ty.apply_type_subst(&self.subst);
         }
@@ -484,6 +487,8 @@ impl<'a> InferCtx<'a> {
             && actual.is_concrete()
             && expected_param_ty.heads_conflict(&actual);
         if !((expected.is_concrete() && actual.is_concrete()) || heads_conflict) {
+            // @KI-179: not reported, because a type isn't fully known.
+            self.records.accepted_mismatches.insert(arg_span);
             return;
         }
 

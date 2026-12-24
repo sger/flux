@@ -69,6 +69,7 @@ fn metrics_has_every_count() {
             "bytecode_bytes",
             "compiler_allocs",
             "core_size",
+            "core_unsolved_types",
             "core_untyped_binders",
             "vm_allocs",
             "vm_instructions",
