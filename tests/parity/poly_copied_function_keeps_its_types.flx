@@ -1,0 +1,60 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: Guards the optimiser where it copies a recursive function for a known
+//      argument: a lambda that names its caller's type variables, one that
+//      captures a polymorphic function, and an argument shared by calls at
+//      different types.
+// parity-expected-stdout-begin
+// [("k", 1.5), ("k", 2.5)]
+// [(7, "p")]
+// [(1, "s"), (2, "s")]
+// [(1, 1), (2, 2)]
+// [("a", "a")]
+// 4.25
+// 2
+// true
+// parity-expected-stdout-end
+fn map_all<a, b>(xs: List<a>, f: (a) -> b) -> List<b> {
+    match xs {
+        [x | rest] -> [f(x) | map_all(rest, f)],
+        _ -> [],
+    }
+}
+
+fn fold_all<a, b>(xs: List<a>, acc: b, f: (b, a) -> b) -> b {
+    match xs {
+        [x | rest] -> fold_all(rest, f(acc, x), f),
+        _ -> acc,
+    }
+}
+
+fn tag_all<k, v>(xs: List<v>, key: k) -> List<(k, v)> {
+    map_all(xs, \x -> (key, x))
+}
+
+fn twice_each(xs: List<Int>) -> List<(Int, String)> {
+    let twice = \y -> (y, y)
+    map_all(xs, \x -> (twice(x).0, twice("s").1))
+}
+
+fn pair<c>(x: c) -> (c, c) {
+    (x, x)
+}
+
+fn member<a: Eq>(xs: List<a>, y: a) -> Bool {
+    match xs {
+        [x | rest] -> x == y || member(rest, y),
+        _ -> false,
+    }
+}
+
+fn main() with IO {
+    println(tag_all([1.5, 2.5], "k"))
+    println(tag_all(["p"], 7))
+    println(twice_each([1, 2]))
+    println(map_all([1, 2], pair))
+    println(map_all(["a"], pair))
+    println(fold_all([1.5, 2.5], 0.25, \(acc, x) -> acc + x))
+    println(fold_all([true, false, true], 0, \(n, x) -> if x { n + 1 } else { n }))
+    println(member([[1], [5, 2], [3]], [3]))
+}

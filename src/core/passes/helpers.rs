@@ -2,6 +2,7 @@
 ///
 /// These utilities (substitution, tree walking, free-variable analysis) are
 /// used by multiple optimization passes.
+use super::type_layers::part_of;
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag,
 };
@@ -30,7 +31,7 @@ pub(super) fn select_known_arm<'a>(
             KnownArm::CannotMatch => continue,
             KnownArm::Undecided => return None,
         };
-        match &alt.guard {
+        match alt.guard.as_ref().map(CoreExpr::untyped) {
             Some(CoreExpr::Lit(CoreLit::Bool(false), _)) => {}
             Some(CoreExpr::Lit(CoreLit::Bool(true), _)) | None => return Some((alt, bindings)),
             Some(_) => return None,
@@ -41,7 +42,7 @@ pub(super) fn select_known_arm<'a>(
 
 /// `None` when `scrutinee` isn't a known value.
 fn known_arm(pat: &CorePat, scrutinee: &CoreExpr) -> Option<KnownArm> {
-    match scrutinee {
+    match scrutinee.untyped() {
         CoreExpr::Con { tag, fields, .. } => Some(known_con_arm(pat, scrutinee, tag, fields)),
         CoreExpr::Lit(lit, _) => Some(known_lit_arm(pat, scrutinee, lit)),
         _ => None,
@@ -60,7 +61,9 @@ fn known_con_arm(pat: &CorePat, value: &CoreExpr, tag: &CoreTag, fields: &[CoreE
             for (pat_field, field) in pat_fields.iter().zip(fields) {
                 match pat_field {
                     CorePat::Wildcard if is_pure(field) => {}
-                    CorePat::Var(binder) => bindings.push((*binder, field.clone())),
+                    CorePat::Var(binder) => {
+                        bindings.push((*binder, part_of(value, field.clone())));
+                    }
                     _ => return KnownArm::Undecided,
                 }
             }
@@ -115,11 +118,14 @@ pub(super) fn in_frame(expr: &CoreExpr, found: &dyn Fn(&CoreExpr) -> bool) -> bo
         | CoreExpr::Perform { args, .. } => any_in_frame(args, found),
         CoreExpr::Return { value: inner, .. }
         | CoreExpr::MemberAccess { object: inner, .. }
-        | CoreExpr::TupleField { object: inner, .. } => in_frame(inner, found),
+        | CoreExpr::TupleField { object: inner, .. }
+        | CoreExpr::TyLam { expr: inner, .. }
+        | CoreExpr::TyApp { expr: inner, .. }
+        | CoreExpr::Typed { expr: inner, .. } => in_frame(inner, found),
         CoreExpr::Handle { body, parameter, .. } => {
             in_frame(body, found) || parameter.as_ref().is_some_and(|p| in_frame(p, found))
         }
-        _ => false,
+        CoreExpr::Var { .. } | CoreExpr::Lit(..) => false,
     }
 }
 
@@ -283,7 +289,16 @@ pub(super) fn subst(expr: CoreExpr, var: CoreBinderId, replacement: &CoreExpr) -
         CoreExpr::TupleField { object, index, span } => {
             CoreExpr::TupleField { object: Box::new(subst(*object, var, replacement)), index, span }
         }
-        other => other,
+        CoreExpr::TyLam { vars, expr, span } => {
+            CoreExpr::TyLam { vars, expr: Box::new(subst(*expr, var, replacement)), span }
+        }
+        CoreExpr::TyApp { expr, tys, span } => {
+            CoreExpr::TyApp { expr: Box::new(subst(*expr, var, replacement)), tys, span }
+        }
+        CoreExpr::Typed { expr, ty, span } => {
+            CoreExpr::Typed { expr: Box::new(subst(*expr, var, replacement)), ty, span }
+        }
+        lit @ CoreExpr::Lit(..) => lit,
     }
 }
 
@@ -367,7 +382,16 @@ pub(super) fn map_children(expr: CoreExpr, f: fn(CoreExpr) -> CoreExpr) -> CoreE
         CoreExpr::TupleField { object, index, span } => {
             CoreExpr::TupleField { object: Box::new(f(*object)), index, span }
         }
-        other => other,
+        CoreExpr::TyLam { vars, expr, span } => {
+            CoreExpr::TyLam { vars, expr: Box::new(f(*expr)), span }
+        }
+        CoreExpr::TyApp { expr, tys, span } => {
+            CoreExpr::TyApp { expr: Box::new(f(*expr)), tys, span }
+        }
+        CoreExpr::Typed { expr, ty, span } => {
+            CoreExpr::Typed { expr: Box::new(f(*expr)), ty, span }
+        }
+        atom @ (CoreExpr::Var { .. } | CoreExpr::Lit(..)) => atom,
     }
 }
 
@@ -376,7 +400,7 @@ pub(super) fn map_children(expr: CoreExpr, f: fn(CoreExpr) -> CoreExpr) -> CoreE
 /// Returns true when `expr` is trivially pure — only literals and variables.
 /// Used by `inline_trivial_lets` which must not duplicate non-trivial computation.
 pub(super) fn is_trivially_pure(expr: &CoreExpr) -> bool {
-    matches!(expr, CoreExpr::Lit(_, _) | CoreExpr::Var { .. })
+    matches!(expr.untyped(), CoreExpr::Lit(_, _) | CoreExpr::Var { .. })
 }
 
 /// Returns true when `expr` is guaranteed pure (no effects, no calls, cannot fail).
@@ -386,7 +410,7 @@ pub(super) fn is_trivially_pure(expr: &CoreExpr) -> bool {
 /// multi-use copy rule — where "is this safe to duplicate or reorder?" needs
 /// the strict answer.
 pub(super) fn is_pure(expr: &CoreExpr) -> bool {
-    match expr {
+    match expr.untyped() {
         CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => true,
         CoreExpr::Lam { .. } => true,
         CoreExpr::Con { fields, .. } => fields.iter().all(is_pure),
@@ -442,7 +466,7 @@ pub(super) fn primop_effect_class(op: &CorePrimOp) -> PrimOpEffectClass {
 /// never observed (it's on a dead binding). This is strictly weaker than
 /// `is_pure`, which additionally guarantees the expression cannot trap.
 pub(super) fn can_discard(expr: &CoreExpr) -> bool {
-    match expr {
+    match expr.untyped() {
         CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => true,
         CoreExpr::Lam { .. } => true,
         CoreExpr::Con { fields, .. } => fields.iter().all(can_discard),
@@ -744,7 +768,8 @@ pub(super) fn appears_free(var: CoreBinderId, expr: &CoreExpr) -> bool {
     }
 }
 
-/// Count the number of nodes in a `CoreExpr` (for size-based guards).
+/// Count the number of nodes in a `CoreExpr` (for size-based guards). A type
+/// node counts for nothing, since no code runs for it.
 pub(crate) fn expr_size(expr: &CoreExpr) -> usize {
     match expr {
         CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => 1,
@@ -767,10 +792,10 @@ pub(crate) fn expr_size(expr: &CoreExpr) -> usize {
         }
         CoreExpr::Con { fields, .. } => 1 + fields.iter().map(expr_size).sum::<usize>(),
         CoreExpr::PrimOp { args, .. } => 1 + args.iter().map(expr_size).sum::<usize>(),
-        CoreExpr::Return { value, .. }
-        | CoreExpr::TyLam { expr: value, .. }
+        CoreExpr::Return { value, .. } => 1 + expr_size(value),
+        CoreExpr::TyLam { expr: value, .. }
         | CoreExpr::TyApp { expr: value, .. }
-        | CoreExpr::Typed { expr: value, .. } => 1 + expr_size(value),
+        | CoreExpr::Typed { expr: value, .. } => expr_size(value),
         CoreExpr::Perform { args, .. } => 1 + args.iter().map(expr_size).sum::<usize>(),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             1 + expr_size(body)

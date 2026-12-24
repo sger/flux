@@ -26,13 +26,16 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
     match expr {
         CoreExpr::PrimOp { op, args, span } => {
             let args: Vec<CoreExpr> = args.into_iter().map(algebraic_simplify).collect();
-            let simplified = match (op, args.as_slice()) {
-                (CorePrimOp::IAdd, [lhs, CoreExpr::Lit(CoreLit::Int(0), _)])
-                | (CorePrimOp::ISub, [lhs, CoreExpr::Lit(CoreLit::Int(0), _)])
-                | (CorePrimOp::IMul, [lhs, CoreExpr::Lit(CoreLit::Int(1), _)])
-                | (CorePrimOp::IDiv, [lhs, CoreExpr::Lit(CoreLit::Int(1), _)]) => lhs.clone(),
-                (CorePrimOp::IAdd, [CoreExpr::Lit(CoreLit::Int(0), _), rhs])
-                | (CorePrimOp::IMul, [CoreExpr::Lit(CoreLit::Int(1), _), rhs]) => rhs.clone(),
+            // An operand's shape is that of the value inside its type nodes, but
+            // what is left of the operation keeps them.
+            let values: Vec<&CoreExpr> = args.iter().map(CoreExpr::untyped).collect();
+            let simplified = match (op, values.as_slice()) {
+                (CorePrimOp::IAdd, [_, CoreExpr::Lit(CoreLit::Int(0), _)])
+                | (CorePrimOp::ISub, [_, CoreExpr::Lit(CoreLit::Int(0), _)])
+                | (CorePrimOp::IMul, [_, CoreExpr::Lit(CoreLit::Int(1), _)])
+                | (CorePrimOp::IDiv, [_, CoreExpr::Lit(CoreLit::Int(1), _)]) => args[0].clone(),
+                (CorePrimOp::IAdd, [CoreExpr::Lit(CoreLit::Int(0), _), _])
+                | (CorePrimOp::IMul, [CoreExpr::Lit(CoreLit::Int(1), _), _]) => args[1].clone(),
                 // @KI-200: these discard an operand, which may be a call.
                 (CorePrimOp::IMul, [x, CoreExpr::Lit(CoreLit::Int(0), _)])
                 | (CorePrimOp::IMul, [CoreExpr::Lit(CoreLit::Int(0), _), x])
@@ -45,29 +48,29 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
                 // @KI-200: `-0.0 + 0.0` is `+0.0`, so adding `+0.0` is not an
                 // identity, and `x * 0.0` is `-0.0` or NaN for some `x`. Only
                 // adding `-0.0` and subtracting `+0.0` keep every `x`.
-                (CorePrimOp::FAdd, [lhs, CoreExpr::Lit(CoreLit::Float(v), _)])
+                (CorePrimOp::FAdd, [_, CoreExpr::Lit(CoreLit::Float(v), _)])
                     if v.to_bits() == NEG_ZERO =>
                 {
-                    lhs.clone()
+                    args[0].clone()
                 }
-                (CorePrimOp::FAdd, [CoreExpr::Lit(CoreLit::Float(v), _), rhs])
+                (CorePrimOp::FAdd, [CoreExpr::Lit(CoreLit::Float(v), _), _])
                     if v.to_bits() == NEG_ZERO =>
                 {
-                    rhs.clone()
+                    args[1].clone()
                 }
-                (CorePrimOp::FSub, [lhs, CoreExpr::Lit(CoreLit::Float(v), _)])
+                (CorePrimOp::FSub, [_, CoreExpr::Lit(CoreLit::Float(v), _)])
                     if v.to_bits() == POS_ZERO =>
                 {
-                    lhs.clone()
+                    args[0].clone()
                 }
-                (CorePrimOp::FMul, [lhs, CoreExpr::Lit(CoreLit::Float(v), _)]) if *v == 1.0 => {
-                    lhs.clone()
+                (CorePrimOp::FMul, [_, CoreExpr::Lit(CoreLit::Float(v), _)]) if *v == 1.0 => {
+                    args[0].clone()
                 }
-                (CorePrimOp::FDiv, [lhs, CoreExpr::Lit(CoreLit::Float(v), _)]) if *v == 1.0 => {
-                    lhs.clone()
+                (CorePrimOp::FDiv, [_, CoreExpr::Lit(CoreLit::Float(v), _)]) if *v == 1.0 => {
+                    args[0].clone()
                 }
-                (CorePrimOp::FMul, [CoreExpr::Lit(CoreLit::Float(v), _), rhs]) if *v == 1.0 => {
-                    rhs.clone()
+                (CorePrimOp::FMul, [CoreExpr::Lit(CoreLit::Float(v), _), _]) if *v == 1.0 => {
+                    args[1].clone()
                 }
 
                 (CorePrimOp::Not, [CoreExpr::PrimOp { op: CorePrimOp::Not, args: inner, .. }])
@@ -78,12 +81,12 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
                 (CorePrimOp::And, [lhs, CoreExpr::Lit(CoreLit::Bool(true), _)])
                     if expr_is_known_bool(lhs) =>
                 {
-                    lhs.clone()
+                    args[0].clone()
                 }
                 (CorePrimOp::And, [CoreExpr::Lit(CoreLit::Bool(true), _), rhs])
                     if expr_is_known_bool(rhs) =>
                 {
-                    rhs.clone()
+                    args[1].clone()
                 }
                 // The left operand runs first, so the right one may be skipped;
                 // the left one is discarded only when pure (@KI-200).
@@ -98,12 +101,12 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
                 (CorePrimOp::Or, [lhs, CoreExpr::Lit(CoreLit::Bool(false), _)])
                     if expr_is_known_bool(lhs) =>
                 {
-                    lhs.clone()
+                    args[0].clone()
                 }
                 (CorePrimOp::Or, [CoreExpr::Lit(CoreLit::Bool(false), _), rhs])
                     if expr_is_known_bool(rhs) =>
                 {
-                    rhs.clone()
+                    args[1].clone()
                 }
                 (CorePrimOp::Or, [CoreExpr::Lit(CoreLit::Bool(true), _), _]) => {
                     CoreExpr::Lit(CoreLit::Bool(true), span)
@@ -126,7 +129,7 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
 
 fn expr_is_known_bool(expr: &CoreExpr) -> bool {
     matches!(
-        expr,
+        expr.untyped(),
         CoreExpr::Lit(CoreLit::Bool(_), _)
             | CoreExpr::PrimOp {
                 op: CorePrimOp::Not

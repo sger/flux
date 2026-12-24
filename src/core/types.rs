@@ -113,6 +113,10 @@ impl CoreEffectRow {
 }
 
 impl CoreType {
+    /// A type Core doesn't know: a variable nothing binds, so it stands for
+    /// any type ([`TypeId::UNKNOWN`]).
+    pub const UNKNOWN: Self = Self::Var(TypeVarId::MAX);
+
     /// The Core type of an inferred type.
     ///
     /// Its free variables stay free: only [`Self::from_scheme`] quantifies.
@@ -230,6 +234,8 @@ impl CoreType {
                     .into_iter()
                     .chain(captured.iter().copied())
                     .chain(bound.iter().map(|(var, _)| *var))
+                    // `UNKNOWN` is the last variable, with none after it.
+                    .filter(|var| *var != TypeVarId::MAX)
                     .max()
                     .map_or(0, |max| max + 1);
                 let mut bound = bound.clone();
@@ -267,7 +273,7 @@ impl CoreType {
 
     /// The head and arguments of an application, saturated or not: `Int` is
     /// what `List` is applied to in `List<Int>`. `None` for any other type.
-    fn as_application(&self) -> Option<(CoreType, Vec<&CoreType>)> {
+    pub(super) fn as_application(&self) -> Option<(CoreType, Vec<&CoreType>)> {
         Some(match self {
             CoreType::List(elem) => (CoreType::Con(TypeConstructor::List), vec![elem]),
             CoreType::Array(elem) => (CoreType::Con(TypeConstructor::Array), vec![elem]),
@@ -443,17 +449,28 @@ impl CoreType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TypeId(u32);
 
+impl TypeId {
+    /// [`CoreType::UNKNOWN`], in every table. A pass that has no table can
+    /// give an expression this type.
+    pub const UNKNOWN: Self = Self(u32::MAX);
+}
+
 /// The types of one program, each stored once (proposal 0213, task 1.1), as
 /// the debug-information builder stores its types.
 #[derive(Debug, Clone, Default)]
 pub struct TypeTable {
     types: Vec<CoreType>,
     ids: HashMap<CoreType, TypeId>,
+    /// How many variables [`Self::fresh_var`] has given.
+    fresh_vars: TypeVarId,
 }
 
 impl TypeTable {
     /// The id of `ty`, adding it if the table doesn't have it yet.
     pub fn intern(&mut self, ty: CoreType) -> TypeId {
+        if ty == CoreType::UNKNOWN {
+            return TypeId::UNKNOWN;
+        }
         if let Some(&id) = self.ids.get(&ty) {
             return id;
         }
@@ -465,7 +482,17 @@ impl TypeTable {
 
     /// The type `id` stands for. `id` must come from this table.
     pub fn get(&self, id: TypeId) -> &CoreType {
+        if id == TypeId::UNKNOWN {
+            return &CoreType::UNKNOWN;
+        }
         &self.types[id.0 as usize]
+    }
+
+    /// A type variable nothing in the program names. A pass's are numbered
+    /// from the middle of the range, which inference counts up to from 0.
+    pub fn fresh_var(&mut self) -> TypeVarId {
+        self.fresh_vars += 1;
+        TypeVarId::MAX / 2 + self.fresh_vars
     }
 
     pub fn len(&self) -> usize {

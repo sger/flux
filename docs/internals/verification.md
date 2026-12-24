@@ -210,8 +210,10 @@ fixture this way.
 
 ### When the typed lint reports a program
 
-Every compile also checks the types of lowering's output (proposal 0213). When
-they disagree, the error is an `E998` that starts "This is a compiler bug" and
+Every compile also checks the types of Core (proposal 0213): after lowering,
+after each round of simplification and after normalization. `--verify-each`
+checks them after each Core pass as well. When they disagree, the error is an
+`E998` that starts "This is a compiler bug", says after which stage or pass, and
 lists each place with the rule it breaks. To look into one:
 
 ```sh
@@ -221,7 +223,9 @@ FLUX_CORE_TYPES=0 cargo run -- program.flx --no-cache     # without the check
 
 - If the program is wrong, inference should have reported it: fix that, with a
   test, so that the user sees an ordinary type error.
-- If the program is right, lowering lost or changed a type.
+- If the program is right, the stage or pass the error names lost or changed a
+  type. If it names simplification or normalization, `--verify-each` names the
+  pass.
 - `FLUX_CORE_TYPES=0` is for telling the two apart, and for getting past a rule
   that is itself wrong. It isn't a fix.
 

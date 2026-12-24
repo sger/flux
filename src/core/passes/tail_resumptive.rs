@@ -81,7 +81,7 @@ pub fn performs_nothing(
         CoreExpr::Var { .. } | CoreExpr::Lit(..) | CoreExpr::Lam { .. } => Vec::new(),
         CoreExpr::Perform { .. } | CoreExpr::Handle { .. } => return false,
         CoreExpr::App { func, args, .. } => {
-            let pure_call = matches!(func.as_ref(), CoreExpr::Var { var, .. } if pure_calls.contains(&var.name));
+            let pure_call = matches!(func.untyped(), CoreExpr::Var { var, .. } if pure_calls.contains(&var.name));
             if !is_resume_var(resume, func) && !pure_call {
                 return false;
             }
@@ -116,7 +116,7 @@ pub fn performs_nothing(
 fn is_arm_tail_resumptive(resume_id: CoreBinderId, body: &CoreExpr) -> bool {
     let last = |expr: &CoreExpr| is_arm_tail_resumptive(resume_id, expr);
     let mentions = |expr: &CoreExpr| mentions(resume_id, expr);
-    match body {
+    match body.untyped() {
         CoreExpr::App { func, args, .. } => {
             is_resume_var(resume_id, func) && args.len() == 1 && !mentions(&args[0])
         }
@@ -154,5 +154,5 @@ fn mentions(resume_id: CoreBinderId, expr: &CoreExpr) -> bool {
 
 /// Check whether `expr` is a reference to the resume binder.
 fn is_resume_var(resume_id: CoreBinderId, expr: &CoreExpr) -> bool {
-    matches!(expr, CoreExpr::Var { var, .. } if var.binder == Some(resume_id))
+    matches!(expr.untyped(), CoreExpr::Var { var, .. } if var.binder == Some(resume_id))
 }

@@ -25,11 +25,14 @@ pub(crate) mod spec_args;
 mod specialize;
 pub mod static_contract;
 mod tail_resumptive;
+mod type_beta;
+mod type_layers;
+mod type_unify;
 
 pub(crate) use helpers::is_primop_pure;
 
 pub use algebraic::algebraic_simplify;
-pub use anf::{anf_normalize, def_result_rep, primop_result_rep, scalar_result_reps};
+pub use anf::{anf_normalize, def_result_rep, primop_result_rep};
 pub use beta::beta_reduce;
 pub use canonicalize::call_and_case_canonicalize;
 pub use case_of_case::case_of_case;
@@ -50,8 +53,9 @@ pub use tail_resumptive::performs_effect;
 
 use std::collections::HashSet;
 
-use crate::core::{CoreExpr, CoreLit, CorePat, CoreProgram};
+use crate::core::{CoreExpr, CorePat, CoreProgram, erase_types, type_of::TypeOf};
 use crate::diagnostics::compiler_errors::CORE_LINT_FAILURE;
+use crate::diagnostics::position::Span;
 use crate::diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticCategory, DiagnosticPhase, ErrorType, diagnostic_for,
 };
@@ -167,7 +171,7 @@ pub fn run_core_passes_making_copies(
         && !keep::is_keeping()
         && spec_args::specialise_arguments(program, interner, &mut next_id)
     {
-        core_lint_stage(program, "spec_args", lint::LintFlags::default(), Some(interner))?;
+        core_lint_stage(program, "spec_args", pass_flags(program), Some(interner))?;
         // Reduces each call of the argument in a copy.
         simplify_round(program, Some(interner))?;
     }
@@ -185,6 +189,9 @@ fn simplify(
     // before simplification (so Core passes see PrimOp, not App).
     if let Some(interner) = interner {
         promote_builtins(program, interner);
+        if crate::shared::verify_each::is_active() {
+            core_lint_stage(program, "promote_builtins", program.lint, Some(interner))?;
+        }
     }
 
     // ── Stage 1: Simplification passes (iterated when optimize=true) ─────
@@ -222,48 +229,44 @@ fn simplify_round(
     program: &mut CoreProgram,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
-    let sentinel = CoreExpr::Lit(CoreLit::Unit, Default::default());
     let scope = lint_scope(program);
     // Definitions are simplified one at a time, so their order must not
     // matter; `--shuffle-seed` varies it to check (0190 §9).
     for index in crate::shared::shuffle::visit_order(program.defs.len(), "core-simplify") {
         let def = &mut program.defs[index];
         opt_bisect::set_def(|| opt_bisect::def_name(def.name, interner));
-        let e = std::mem::replace(&mut def.expr, sentinel.clone());
+        let mut e = std::mem::replace(&mut def.expr, CoreExpr::placeholder());
+        type_beta::apply_type_lambdas(&mut e, &mut program.types);
+        let check =
+            |e: &CoreExpr, pass| check_pass(program, index, e, pass, scope.as_ref(), interner);
+        check(&e, "type_beta")?;
         let e = beta_reduce(e);
-        check_pass(def, &e, "beta_reduce", scope.as_ref(), &program.types, interner)?;
+        check(&e, "beta_reduce")?;
         let e = case_of_case(e);
-        check_pass(def, &e, "case_of_case", scope.as_ref(), &program.types, interner)?;
+        check(&e, "case_of_case")?;
         let e = case_of_known_constructor(e);
-        check_pass(def, &e, "case_of_known_constructor", scope.as_ref(), &program.types, interner)?;
+        check(&e, "case_of_known_constructor")?;
         let e = call_and_case_canonicalize(e);
-        check_pass(
-            def,
-            &e,
-            "call_and_case_canonicalize",
-            scope.as_ref(),
-            &program.types,
-            interner,
-        )?;
+        check(&e, "call_and_case_canonicalize")?;
         let e = specialize_known_shapes(e);
-        check_pass(def, &e, "specialize_known_shapes", scope.as_ref(), &program.types, interner)?;
+        check(&e, "specialize_known_shapes")?;
         let e = algebraic_simplify(e);
-        check_pass(def, &e, "algebraic_simplify", scope.as_ref(), &program.types, interner)?;
+        check(&e, "algebraic_simplify")?;
         let e = constant_fold(e);
-        check_pass(def, &e, "constant_fold", scope.as_ref(), &program.types, interner)?;
+        check(&e, "constant_fold")?;
         let e = disciplined_inline(e);
-        check_pass(def, &e, "disciplined_inline", scope.as_ref(), &program.types, interner)?;
+        check(&e, "disciplined_inline")?;
         let e = inline_lets(e);
-        check_pass(def, &e, "inline_lets", scope.as_ref(), &program.types, interner)?;
+        check(&e, "inline_lets")?;
         let e = elim_dead_let(e);
-        check_pass(def, &e, "elim_dead_let", scope.as_ref(), &program.types, interner)?;
-        def.expr = e;
+        check(&e, "elim_dead_let")?;
+        program.defs[index].expr = e;
     }
 
     normalize_lam_param_type_lengths(program, interner);
 
     // Verify Core invariants after each simplification round.
-    core_lint_stage(program, "simplification", lint::LintFlags::default(), interner)?;
+    core_lint_stage(program, "simplification", program.lint, interner)?;
     Ok(())
 }
 
@@ -274,7 +277,6 @@ fn normalize(
     next_id: &mut u32,
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let mut warnings: Vec<Diagnostic> = Vec::new();
-    let sentinel = CoreExpr::Lit(CoreLit::Unit, Default::default());
 
     // `cargo xtask bisect-opt` diffs one definition between two limits
     // (0190 §13).
@@ -326,27 +328,26 @@ fn normalize(
                 .collect()
         })
         .unwrap_or_default();
+    let globals = lint::types::Globals::of(&program.defs);
     // The order may change the fresh binders `next_id` hands out, never the
     // program (0190 §9).
     for index in crate::shared::shuffle::visit_order(program.defs.len(), "core-normalize") {
-        let def = &mut program.defs[index];
-        let e = std::mem::replace(&mut def.expr, sentinel.clone());
-        let e = evidence_pass(e, next_id, &pure_calls);
-        check_pass(def, &e, "evidence_pass", scope.as_ref(), &program.types, interner)?;
-        let e = handle_body_frames(e);
-        check_pass(def, &e, "handle_body_frames", scope.as_ref(), &program.types, interner)?;
-        let e = anf_normalize(e, next_id);
-        check_pass(def, &e, "anf_normalize", scope.as_ref(), &program.types, interner)?;
-        def.expr = e;
-    }
-    // After the evidence pass, so an arity counts the dictionaries it adds.
-    let result_reps = anf::scalar_result_reps(program);
-    for def in &mut program.defs {
-        anf::type_call_results(&mut def.expr, &result_reps);
+        let e = std::mem::replace(&mut program.defs[index].expr, CoreExpr::placeholder());
+        let check = |program: &CoreProgram, e: &CoreExpr, pass| {
+            check_pass(program, index, e, pass, scope.as_ref(), interner)
+        };
+        let e = evidence_pass(e, next_id, &pure_calls, &program.operations, &mut program.types);
+        check(program, &e, "evidence_pass")?;
+        let e = handle_body_frames(e, &mut TypeOf::new(program, &globals));
+        check(program, &e, "handle_body_frames")?;
+        let e = anf_normalize(e, next_id, &mut TypeOf::new(program, &globals));
+        check(program, &e, "anf_normalize")?;
+        program.defs[index].expr = e;
     }
 
     // Verify Core invariants after normalization.
-    core_lint_stage(program, "normalization", lint::LintFlags::default(), interner)?;
+    core_lint_stage(program, "normalization", program.lint, interner)?;
+    erase_types(program);
 
     limits::check_field_counts(program)?;
 
@@ -580,9 +581,6 @@ fn collect_max_pattern_binder_id(pat: &CorePat, max: &mut u32) {
 
 /// Completes lowering's output: defines the dictionaries `program` names,
 /// when `class_env` is given, and lints the whole.
-///
-/// The program still has its types. The caller runs
-/// [`erase_types`](crate::core::erase_types) before any pass.
 #[allow(clippy::result_large_err)]
 pub(crate) fn finish_lowering(
     program: &mut CoreProgram,
@@ -596,7 +594,38 @@ pub(crate) fn finish_lowering(
         let mut next_id = next_fresh_binder_id(program);
         build_referenced_dictionaries(program, class_env, interner, &mut next_id);
     }
-    core_lint_stage(program, "lowering", flags, interner)
+    program.lint = flags;
+    core_lint_stage(program, "lowering", flags, interner)?;
+    mark_accepted_mismatches(program);
+    Ok(())
+}
+
+/// Moves what [`CoreProgram::accepted_mismatches`] says of a place in the
+/// source onto the expressions there, which the passes move and copy.
+fn mark_accepted_mismatches(program: &mut CoreProgram) {
+    let accepted = std::mem::take(&mut program.accepted_mismatches);
+    if !accepted.is_empty() {
+        for def in &mut program.defs {
+            mark_unchecked(&mut def.expr, &accepted);
+        }
+    }
+}
+
+fn mark_unchecked(expr: &mut CoreExpr, accepted: &HashSet<Span>) {
+    let is_accepted = accepted.contains(&expr.span());
+    let mark = |expr: &mut CoreExpr| {
+        *expr = std::mem::replace(expr, CoreExpr::placeholder()).unchecked();
+    };
+    for child in expr.untyped_mut().children_mut() {
+        mark_unchecked(child, accepted);
+        // A pass that takes `expr` apart leaves its parts to disagree.
+        if is_accepted {
+            mark(child);
+        }
+    }
+    if is_accepted {
+        mark(expr);
+    }
 }
 
 /// Verify Core IR structural invariants for the entire program.
@@ -622,7 +651,7 @@ pub(crate) fn core_lint_stage(
     if flags.check_types && lint::types::gate() {
         let errors = lint::types::check_types(program, interner).errors;
         if !errors.is_empty() {
-            return Err(core_type_failure(&errors, interner));
+            return Err(core_type_failure(&errors, stage, interner));
         }
     }
     Ok(())
@@ -642,12 +671,16 @@ fn core_lint_failure(
         .with_phase(DiagnosticPhase::Validation)
 }
 
-/// What the typed lint found in lowering's output.
-fn core_type_failure(errors: &[lint::CoreLintError], interner: Option<&Interner>) -> Diagnostic {
+/// What the typed lint found after `after`, a pass or a stage.
+fn core_type_failure(
+    errors: &[lint::CoreLintError],
+    after: &str,
+    interner: Option<&Interner>,
+) -> Diagnostic {
     diagnostic_for(&CORE_LINT_FAILURE)
         .with_message(format!(
-            "This is a compiler bug, not a problem in your code: the types of the lowered program \
-             disagree in {} place(s), so it was not compiled.\n\nFor the bug report:\n{}",
+            "This is a compiler bug, not a problem in your code: the types of the program disagree \
+             in {} place(s) after {after}, so it was not compiled.\n\nFor the bug report:\n{}",
             errors.len(),
             lint_details(errors, interner)
         ))
@@ -670,30 +703,74 @@ fn lint_details(errors: &[lint::CoreLintError], interner: Option<&Interner>) -> 
     errors.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
-/// The top-level binders, all in scope in every definition, when
-/// `--verify-each` lints each definition after each pass (0190 §14).
-fn lint_scope(program: &CoreProgram) -> Option<HashSet<crate::core::CoreBinderId>> {
-    crate::shared::verify_each::is_active()
-        .then(|| program.defs.iter().map(|def| def.binder.id).collect())
+/// What the lint checks after a pass on the whole program. The type rules wait
+/// for the end of the stage, unless `--verify-each` asks which pass broke them.
+fn pass_flags(program: &CoreProgram) -> lint::LintFlags {
+    let check_types = program.lint.check_types && crate::shared::verify_each::is_active();
+    lint::LintFlags { check_types, ..program.lint }
 }
 
-/// After each Core pass on one definition: Aether's contract, and under
-/// `--verify-each` (`scope` is `Some`) Core lint as well, naming the pass.
+/// What every definition can use of the others: their binders, all in scope,
+/// and their types.
+struct PassScope {
+    binders: HashSet<crate::core::CoreBinderId>,
+    globals: lint::types::Globals,
+    /// The type variables each definition names only in scope.
+    quantified: Vec<lint::type_scope::Quantified>,
+}
+
+impl PassScope {
+    fn of(program: &CoreProgram) -> Self {
+        Self {
+            binders: program.defs.iter().map(|def| def.binder.id).collect(),
+            globals: lint::types::Globals::of(&program.defs),
+            quantified: program
+                .defs
+                .iter()
+                .map(|def| lint::type_scope::kept_in_scope(&def.expr, &program.types))
+                .collect(),
+        }
+    }
+}
+
+/// The scope to lint each definition in after each pass, under
+/// `--verify-each` (0190 §14).
+fn lint_scope(program: &CoreProgram) -> Option<PassScope> {
+    crate::shared::verify_each::is_active().then(|| PassScope::of(program))
+}
+
+/// After each Core pass on one definition, whose body `expr` is out of
+/// `program`: Aether's contract, and under `--verify-each` (`scope` is
+/// `Some`) Core lint as well, naming the pass.
 #[allow(clippy::result_large_err)]
 fn check_pass(
-    def: &crate::core::CoreDef,
+    program: &CoreProgram,
+    index: usize,
     expr: &CoreExpr,
     pass: &'static str,
-    scope: Option<&HashSet<crate::core::CoreBinderId>>,
-    types: &crate::core::TypeTable,
+    scope: Option<&PassScope>,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
+    let def = &program.defs[index];
     verify_aether_contract_stage(def, expr, pass)?;
-    if let Some(scope) = scope
-        && let Err(errors) = lint::lint_core_expr(expr, scope, types, lint::LintFlags::default())
-    {
+    let Some(scope) = scope else {
+        return Ok(());
+    };
+    let after = || {
         let name = interner.and_then(|i| i.try_resolve(def.name)).unwrap_or("?");
-        return Err(core_lint_failure(&errors, &format!("`{pass}` in `{name}`"), interner));
+        format!("`{pass}` in `{name}`")
+    };
+    if let Err(errors) = lint::lint_core_expr(expr, &scope.binders, &program.types, program.lint) {
+        return Err(core_lint_failure(&errors, &after(), interner));
+    }
+    if program.lint.check_types && lint::types::gate() {
+        let context = lint::types::TypeContext::of(program);
+        let quantified = &scope.quantified[index];
+        let errors =
+            lint::types::check_definition(def, expr, context, &scope.globals, quantified, interner);
+        if !errors.is_empty() {
+            return Err(core_type_failure(&errors, &after(), interner));
+        }
     }
     Ok(())
 }
@@ -790,3 +867,6 @@ mod tests;
 
 #[cfg(test)]
 mod spec_args_tests;
+
+#[cfg(test)]
+mod typed_tests;

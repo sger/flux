@@ -1005,6 +1005,13 @@ fn inliner_preserves_letrec() {
     assert!(matches!(result, CoreExpr::LetRec { .. }), "letrec must be preserved, got {result:?}");
 }
 
+/// [`anf_normalize`] in a program with no definitions.
+fn normalized(expr: CoreExpr, next_id: &mut u32) -> CoreExpr {
+    let mut program = CoreProgram::new(Vec::new(), Vec::new());
+    let globals = lint::types::Globals::default();
+    anf_normalize(expr, next_id, &mut TypeOf::new(&mut program, &globals))
+}
+
 // ── anf_normalize ─────────────────────────────────────────────────────────
 
 #[test]
@@ -1029,7 +1036,7 @@ fn anf_flattens_nested_primop_args() {
     };
 
     let mut next_id = 100;
-    let result = anf_normalize(nested, &mut next_id);
+    let result = normalized(nested, &mut next_id);
 
     // Should be Let(_, PrimOp(IMul, ...), PrimOp(IAdd, [Var, Lit]))
     match &result {
@@ -1071,8 +1078,8 @@ fn anf_leaves_trivial_expressions_alone() {
     let lit_expr = CoreExpr::Lit(CoreLit::Int(42), s());
 
     let mut next_id = 100;
-    let r1 = anf_normalize(var_expr.clone(), &mut next_id);
-    let r2 = anf_normalize(lit_expr.clone(), &mut next_id);
+    let r1 = normalized(var_expr.clone(), &mut next_id);
+    let r2 = normalized(lit_expr.clone(), &mut next_id);
 
     assert!(matches!(r1, CoreExpr::Var { .. }));
     assert!(matches!(r2, CoreExpr::Lit(CoreLit::Int(42), _)));
@@ -1099,7 +1106,7 @@ fn anf_normalizes_app_func_and_args() {
     };
 
     let mut next_id = 100;
-    let result = anf_normalize(expr, &mut next_id);
+    let result = normalized(expr, &mut next_id);
 
     // Should produce two Let bindings wrapping an App of trivial operands.
     // Let(t0, PrimOp(IAdd,...), Let(t1, PrimOp(IMul,...), App(Var(t0), [Var(t1)])))
@@ -1718,15 +1725,17 @@ fn verify_each_names_the_core_pass_after_which_lint_fails() {
     };
     // A variable bound nowhere, as a pass that lost a binding would leave.
     let broken = var_ref(binder(99, ghost));
-    let scope: HashSet<CoreBinderId> = [f_binder.id].into_iter().collect();
+    let program = CoreProgram::new(vec![def], Vec::new());
+    let scope = PassScope::of(&program);
+    let check = |scope| {
+        check_pass(&program, 0, &broken, "inline_lets", scope, Some(&interner)).map_err(Box::new)
+    };
 
-    let types = crate::core::TypeTable::default();
-    let error = check_pass(&def, &broken, "inline_lets", Some(&scope), &types, Some(&interner))
-        .unwrap_err();
+    let error = check(Some(&scope)).unwrap_err();
     assert_eq!(error.code(), Some("E998"));
     let message = error.message().unwrap_or_default();
     assert!(message.contains("after `inline_lets` in `f`"), "{message}");
-    assert!(check_pass(&def, &broken, "inline_lets", None, &types, Some(&interner)).is_ok());
+    assert!(check(None).is_ok());
 
     let empty = CoreProgram::new(Vec::new(), Vec::new());
     crate::shared::verify_each::with_disabled(|| assert!(lint_scope(&empty).is_none()));

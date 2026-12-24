@@ -197,9 +197,8 @@ pub fn lower_program_to_core_typed(
     }
 
     crate::core::passes::finish_lowering(&mut core, class_env, interner, flags)?;
-    crate::core::erase_types(&mut core);
     if let Some(slot) = pre_pass_core {
-        *slot = Some(core.clone());
+        *slot = Some(core.erased());
     }
     Ok(core)
 }

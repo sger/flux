@@ -4,10 +4,10 @@
 //! Any other primitive reaches Core through an `intrinsic fn`, whose
 //! declaration is its signature.
 
-use crate::core::{CorePrimOp, CoreType};
+use super::{CorePrimOp, CoreType};
 
 /// What a primitive takes and returns.
-pub(super) enum Signature {
+pub(in crate::core) enum Signature {
     /// Every operand has the type `param`.
     Fixed { param: CoreType, result: CoreType },
     /// Every operand has one type, which is the result's too unless it has
@@ -22,7 +22,7 @@ pub(super) enum Signature {
 }
 
 impl Signature {
-    pub(super) fn of(op: CorePrimOp) -> Option<Self> {
+    pub(in crate::core) fn of(op: CorePrimOp) -> Option<Self> {
         use CorePrimOp::*;
         let fixed = |param, result| Signature::Fixed { param, result };
         Some(match op {

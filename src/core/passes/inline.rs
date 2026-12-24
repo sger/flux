@@ -22,7 +22,7 @@ pub fn inline_trivial_lets(expr: CoreExpr) -> CoreExpr {
             let rhs = inline_trivial_lets(*rhs);
             let body = inline_trivial_lets(*body);
             let preserves_call_boundary =
-                matches!(rhs, CoreExpr::Var { .. } | CoreExpr::Lam { .. })
+                matches!(rhs.untyped(), CoreExpr::Var { .. } | CoreExpr::Lam { .. })
                     && occurs_as_callee(var.id, &body);
             if is_trivially_pure(&rhs) && !preserves_call_boundary {
                 // Substitute and continue — may unlock further inlining.
@@ -42,7 +42,10 @@ pub fn inline_trivial_lets(expr: CoreExpr) -> CoreExpr {
         | CoreExpr::PrimOp { .. }
         | CoreExpr::Return { .. }
         | CoreExpr::Perform { .. }
-        | CoreExpr::Handle { .. } => map_children(expr, inline_trivial_lets),
+        | CoreExpr::Handle { .. }
+        | CoreExpr::TyLam { .. }
+        | CoreExpr::TyApp { .. }
+        | CoreExpr::Typed { .. } => map_children(expr, inline_trivial_lets),
         other => other,
     }
 }
@@ -58,7 +61,7 @@ fn occurs_as_callee(var: crate::core::CoreBinderId, expr: &CoreExpr) -> bool {
             }
         }
         CoreExpr::App { func, args, .. } => {
-            matches!(func.as_ref(), CoreExpr::Var { var: ref_var, .. } if ref_var.binder == Some(var))
+            matches!(func.untyped(), CoreExpr::Var { var: ref_var, .. } if ref_var.binder == Some(var))
                 || occurs_as_callee(var, func)
                 || args.iter().any(|arg| occurs_as_callee(var, arg))
         }

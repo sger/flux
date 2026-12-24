@@ -48,7 +48,7 @@ pub fn disciplined_inline(expr: CoreExpr) -> CoreExpr {
 }
 
 fn is_wrapper_rhs(expr: &CoreExpr) -> bool {
-    match expr {
+    match expr.untyped() {
         CoreExpr::Var { .. } => true,
         CoreExpr::Lam { params, body, .. } => forwards_params(params, body),
         _ => false,
@@ -56,7 +56,7 @@ fn is_wrapper_rhs(expr: &CoreExpr) -> bool {
 }
 
 fn forwards_params(params: &[CoreBinder], body: &CoreExpr) -> bool {
-    match body {
+    match body.untyped() {
         CoreExpr::Con { fields, .. } => fields.iter().all(|field| forwards_params(params, field)),
         CoreExpr::PrimOp { args, op, .. } => {
             is_wrapper_primop(*op) && args.iter().all(|arg| forwards_params(params, arg))

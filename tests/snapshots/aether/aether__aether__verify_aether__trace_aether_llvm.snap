@@ -126,7 +126,7 @@ lam(t) ->
     _ ->
       t#10
 ── fn my_filter ──
-  Dups: 3  Drops: 5  Reuses: 1  DropSpecs: 0  BorrowedCallGuards: 0  FBIP: fip
+  Dups: 3  Drops: 3  Reuses: 1  DropSpecs: 0  BorrowedCallGuards: 0  FBIP: fip
   FreshAllocs: 0
   verifier: ok
 lam(xs, f) ->
@@ -138,15 +138,13 @@ lam(xs, f) ->
             aether_call[owned] f#19(dup h#20 in h#20)
           case <sym:4000070>#70 of
             true ->
-              drop <sym:4000070>#70 in
-                let <sym:4000071> =
-                  aether_call[owned, borrowed] my_filter#17(t#21, f#19)
-                reuse xs#18 as Cons mask=0x2(h#20, <sym:4000071>#71)
+              let <sym:4000071> =
+                aether_call[owned, borrowed] my_filter#17(t#21, f#19)
+              reuse xs#18 as Cons mask=0x2(h#20, <sym:4000071>#71)
             _ ->
-                  drop xs#18 in
-                drop h#20 in
-              drop <sym:4000070>#70 in
-                    aether_call[owned, borrowed] my_filter#17(t#21, f#19)
+                drop xs#18 in
+              drop h#20 in
+                  aether_call[owned, borrowed] my_filter#17(t#21, f#19)
     _ ->
       drop xs#18 in
         Nil
@@ -219,7 +217,7 @@ lam(xs) ->
         0
 
 ── Total ──
-  Dups: 9  Drops: 46  Reuses: 4  DropSpecs: 5  BorrowedCallGuards: 2  FBIP: fbip(3)  FreeShells: 2  Yields: 0  Handles: 5  HandlerArms: 11
+  Dups: 9  Drops: 44  Reuses: 4  DropSpecs: 5  BorrowedCallGuards: 2  FBIP: fbip(3)  FreeShells: 2  Yields: 0  Handles: 5  HandlerArms: 11
   FreshAllocs: 3
 
 [2, 4, 6]
