@@ -545,8 +545,8 @@ fn terminator_successors(term: &LirTerminator) -> Vec<BlockId> {
 }
 
 /// The parent's raw words that the continuation's copied blocks define
-/// themselves: a block parameter, an instruction's result or a call's. The
-/// resume value and the captures reach the continuation through the closure,
+/// themselves: a block parameter, an instruction's result, a call's, or a
+/// field a `match` binds. The resume value and the captures reach the continuation through the closure,
 /// as uniform words, so they are left out.
 fn carried_raw_words(
     parent: &LirFunction,
@@ -561,8 +561,15 @@ fn carried_raw_words(
     for block in blocks {
         defined.extend(block.params.iter().copied());
         defined.extend(block.instrs.iter().filter_map(liveness::instr_def));
-        if let LirTerminator::Call { dst, .. } = &block.terminator {
-            defined.insert(*dst);
+        match &block.terminator {
+            LirTerminator::Call { dst, .. } => {
+                defined.insert(*dst);
+            }
+            // @KI-337: a constructor's Float fields are raw in its cell.
+            LirTerminator::MatchCtor { arms, .. } => {
+                defined.extend(arms.iter().flat_map(|arm| arm.field_binders.iter().copied()));
+            }
+            _ => {}
         }
     }
     parent
@@ -577,7 +584,7 @@ fn carried_raw_words(
 mod tests {
     use super::*;
     use crate::core::RawKind;
-    use crate::lir::{CallKind, LirBlock, LirFuncId, LirInstr, LirProgram};
+    use crate::lir::{CallKind, CtorTag, LirBlock, LirFuncId, LirInstr, LirProgram};
 
     fn empty_function(id: u32, name: &str) -> LirFunction {
         LirFunction {
@@ -817,6 +824,61 @@ mod tests {
         assert_eq!(synth.capture_vars, vec![v_func, LirVar(5)]);
         let int = |v| (v, RawKind::Int);
         assert_eq!(synth.raw_words, [int(v_arg), int(v_raw)].into_iter().collect());
+    }
+
+    #[test]
+    fn a_continuation_keeps_the_raw_fields_its_match_binds_ki337() {
+        let mut program = LirProgram::new();
+        let mut f = empty_function(0, "f");
+        let [v_func, v_dst, v_name, v_field] = [0, 1, 2, 3].map(LirVar);
+        f.params = vec![v_func];
+        let call = LirTerminator::Call {
+            dst: v_dst,
+            func: v_func,
+            args: Vec::new(),
+            cont: BlockId(1),
+            kind: CallKind::Indirect { async_capable: false },
+            suppress_yield_check: false,
+            yield_cont: None,
+            held: None,
+        };
+        let matched = LirTerminator::MatchCtor {
+            scrutinee: v_dst,
+            arms: vec![CtorArm {
+                tag: CtorTag::Named("Named".to_string()),
+                field_binders: vec![v_name, v_field],
+                target: BlockId(2),
+            }],
+            default: BlockId(2),
+        };
+        for (id, params, terminator) in [
+            (0, Vec::new(), call),
+            (1, vec![v_dst], matched),
+            (2, Vec::new(), LirTerminator::Return(v_dst)),
+        ] {
+            f.blocks.push(LirBlock {
+                locs: Vec::new(),
+                term_loc: Default::default(),
+                id: BlockId(id),
+                params,
+                instrs: Vec::new(),
+                terminator,
+            });
+        }
+        f.raw_words = [(v_field, RawKind::Float)].into_iter().collect();
+        f.next_var = 4;
+        program.push_function(f);
+
+        let live = liveness::compute(&program.functions[0]);
+        let site = CallSite {
+            block_id: BlockId(0),
+            dst: v_dst,
+            cont: BlockId(1),
+            synth_id: LirFuncId(100),
+            held: None,
+        };
+        let (synth, ..) = synthesize_continuation(&program, 0, &site, &live).unwrap();
+        assert_eq!(synth.raw_words, [(v_field, RawKind::Float)].into_iter().collect());
     }
 
     /// A raw word live across the call reaches the continuation boxed: the

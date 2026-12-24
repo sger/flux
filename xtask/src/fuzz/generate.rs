@@ -27,9 +27,9 @@
 //! a generic data type, user classes with instances (one contextual, on the
 //! generic type), generic and constrained helpers, and `deriving (Eq, Show)`.
 //! Its open KIs: an instance method never calls its own method at its own type
-//! (KI-104); a constrained function is never passed as a value (KI-090) and is
-//! fully annotated (KI-101); classes take one parameter (KI-075); nothing is
-//! inside a `module` (KI-076, KI-086), and no name is a prelude method's.
+//! (KI-104); a constrained function is fully annotated (KI-101); classes take
+//! one parameter (KI-075); nothing is inside a `module` (KI-086), and no name
+//! is a prelude method's.
 //!
 //! `values` (S17b) adds named-field records, closures as values (bound,
 //! passed, returned from helpers, stored in lists and record fields and called
@@ -39,7 +39,7 @@
 //! `String` (KI-157); Arrays and Maps are used through their aliases, with
 //! exact arity (KI-146), and an index or `get` gives an `Option`, never
 //! `array_get` (KI-147); a function value is called with exactly its arity
-//! (KI-107), and no generic, constrained or recursive helper is one (KI-090).
+//! (KI-107), and no recursive helper is one.
 //! A value holding a function is never printed whole, since a closure's
 //! printed form is the backend's own; `main` prints what it gives instead.
 //! Nor are a Map's `keys` or `values`, whose order is the hash's.
@@ -76,8 +76,7 @@
 //! `exposing`: a constructor through an alias fails natively (KI-103), and a
 //! qualified type can't be written (KI-023). Classes, instances, effects and
 //! the other helpers stay in `main`: a class in a module loses its default
-//! methods (KI-086), and an operator on a constrained type there fails on the
-//! VM (KI-076). One module per case (KI-056), named apart from `Main`,
+//! methods (KI-086). One module per case (KI-056), named apart from `Main`,
 //! `Flow` and `Flume`, whose files are roots already.
 //!
 //! `order` changes no function, only where each is written. Without it a
@@ -2297,10 +2296,27 @@ impl<'r> Gen<'r> {
         paths
     }
 
+    /// Whether helper `f` is a function from `params` to `ret`, at some type
+    /// its constraint allows when it is generic.
+    fn fits_as_value(&self, f: usize, params: &[Ty], ret: &Ty) -> bool {
+        let f = &self.fns[f];
+        if f.recursive || !f.effects.is_empty() || f.params.len() != params.len() {
+            return false;
+        }
+        let mut bound = None;
+        let fits = f.params.iter().zip(params).all(|(has, want)| unify(has, want, &mut bound))
+            && unify(&f.ret, ret, &mut bound);
+        let allowed = match (f.tparam, bound) {
+            (None, _) => true,
+            (Some(constraint), Some(ty)) => self.meets(constraint, &ty),
+            (Some(_), None) => false,
+        };
+        fits && allowed
+    }
+
     /// A function value: a helper's result, a lambda, a record's field, or a
-    /// helper's name. A
-    /// generic or constrained helper is never one (KI-090), nor a recursive
-    /// one, whose countdown only its callers bound.
+    /// helper's name. A recursive helper is never one, since only its
+    /// callers bound its countdown.
     fn fun_expr(&mut self, params: &[Ty], ret: &Ty, ty: &Ty, d: u32) -> String {
         // A helper that returns one, often a closure over its arguments.
         if self.chance(40)
@@ -2308,16 +2324,8 @@ impl<'r> Gen<'r> {
         {
             return call;
         }
-        let fitting: Vec<usize> = (0..self.fns.len())
-            .filter(|&i| {
-                let f = &self.fns[i];
-                f.tparam.is_none()
-                    && !f.recursive
-                    && f.effects.is_empty()
-                    && f.params == params
-                    && f.ret == *ret
-            })
-            .collect();
+        let fitting: Vec<usize> =
+            (0..self.fns.len()).filter(|&i| self.fits_as_value(i, params, ret)).collect();
         let mut named: Vec<String> = fitting.into_iter().map(|f| self.fn_ref(f)).collect();
         named.extend(self.field_paths(ty));
         if named.is_empty() || self.chance(50) {
@@ -3277,8 +3285,8 @@ mod tests {
 
     /// What `modules` writes, and the rules it keeps: every item in the
     /// module public; no class, instance, effect or generic function in it
-    /// (KI-086, KI-076); no constructor through the alias (KI-103); and
-    /// `main` always calls the pair helper through the alias.
+    /// (KI-086); no constructor through the alias (KI-103); and `main` always
+    /// calls the pair helper through the alias.
     #[test]
     fn modules_programs_use_every_form_and_keep_clear_of_their_known_issues() {
         let (mut bare, mut records) = (false, false);

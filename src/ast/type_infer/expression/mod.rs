@@ -18,14 +18,7 @@ impl<'a> InferCtx<'a> {
         if let Some(scheme) =
             self.env.lookup(name).cloned().or_else(|| self.unbound_class_method_scheme(name))
         {
-            let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-            let fresh_vars = mapping.values().copied().collect::<Vec<_>>();
-            for &fresh in &fresh_vars {
-                self.env.record_var_level(fresh);
-            }
-            self.record_instantiated_expr_vars(fresh_vars);
-            self.emit_scheme_constraints(&constraints, expr.span());
-            return ty;
+            return self.instantiate_use(scheme, Some(expr.expr_id()), expr.span());
         }
 
         // A `_` / `_name` with no binding in scope is a typed hole: record it (it
@@ -105,7 +98,9 @@ impl<'a> InferCtx<'a> {
             // Identifiers
             Expression::Identifier { name, .. } => self.infer_identifier_expression(expr, *name),
             // Operators
-            Expression::Prefix { right, .. } => self.infer_expression(right),
+            Expression::Prefix { operator, right, .. } => {
+                self.infer_prefix_expression(operator, right)
+            }
             Expression::Infix { left, operator, right, span, .. } => {
                 self.infer_infix_expression(left, operator, right, *span)
             }
@@ -153,7 +148,9 @@ impl<'a> InferCtx<'a> {
                 self.infer_cons_expression(head, tail, *span)
             }
             // Access
-            Expression::Index { left, index, .. } => self.infer_index_expression(left, index),
+            Expression::Index { left, index, span, .. } => {
+                self.infer_index_expression(left, index, *span)
+            }
             Expression::MemberAccess { object, member, .. } => {
                 self.infer_member_access_expression(expr, object, *member)
             }
@@ -182,7 +179,11 @@ impl<'a> InferCtx<'a> {
 
         self.current_expr = enclosing_expr;
         let resolved = inferred.apply_type_subst(&self.subst);
-        self.expr_types.insert(expr_id, resolved.clone());
+        // @KI-315: a type recorded for no expression in particular was read
+        // back for every other expression without an id.
+        if expr_id.is_set() {
+            self.expr_types.insert(expr_id, resolved.clone());
+        }
         resolved
     }
 }

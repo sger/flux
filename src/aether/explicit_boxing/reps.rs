@@ -256,7 +256,10 @@ pub(crate) fn walk(expr: &CoreExpr, visit: &mut impl FnMut(Node)) {
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             walk(object, visit);
         }
-        CoreExpr::Return { value, .. } => walk(value, visit),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => walk(value, visit),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             walk(body, visit);
             if let Some(parameter) = parameter {
@@ -318,7 +321,10 @@ pub(crate) fn binders_mut(expr: &mut CoreExpr, visit: &mut impl FnMut(&mut CoreB
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             binders_mut(object, visit);
         }
-        CoreExpr::Return { value, .. } => binders_mut(value, visit),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => binders_mut(value, visit),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             binders_mut(body, visit);
             if let Some(parameter) = parameter {

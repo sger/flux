@@ -19,6 +19,12 @@ impl ExprId {
     /// Sentinel value for expressions created outside the parser
     /// (AST transforms, compiler-generated nodes, tests).
     pub const UNSET: ExprId = ExprId(0);
+
+    /// Whether this names one expression, so that something can be recorded
+    /// for it. Any number of expressions share [`Self::UNSET`].
+    pub fn is_set(self) -> bool {
+        self != Self::UNSET
+    }
 }
 
 /// Monotonic counter for allocating fresh [`ExprId`] values.

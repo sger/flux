@@ -491,23 +491,35 @@ impl<'a> InferCtx<'a> {
     ///
     /// Returns `Unit` when the block has no value expression.
     pub(super) fn infer_block(&mut self, block: &Block) -> InferType {
+        self.walk_block(block, Self::infer_block_value)
+            .unwrap_or(InferType::Con(TypeConstructor::Unit))
+    }
+
+    /// Infer a block's statements, handing the one that gives its value to
+    /// `value`. Returns what `value` did, or `None` for a block that is empty
+    /// or ends in a function definition, whose value is `()`.
+    pub(super) fn walk_block<T>(
+        &mut self,
+        block: &Block,
+        mut value: impl FnMut(&mut Self, &Statement) -> T,
+    ) -> Option<T> {
         self.predeclare_nested_functions(block);
 
         // @KI-117: the statements are inferred in the plan's order, as in
         // `infer_program`, but which one gives the value is a matter of where
         // they are written.
         let value_index = block_value_index(block);
-        let mut value_ty = InferType::Con(TypeConstructor::Unit);
+        let mut result = None;
         for item in plan_block(&block.statements) {
             match item {
                 PlanItem::Group { members } => self.infer_binding_group(&members),
                 PlanItem::Other(index, stmt) if Some(index) == value_index => {
-                    value_ty = self.infer_block_value(stmt);
+                    result = Some(value(self, stmt));
                 }
                 PlanItem::Other(_, stmt) => self.infer_statement(stmt),
             }
         }
-        value_ty
+        result
     }
 
     /// Infer the statement that gives a block its value, and return the
@@ -519,15 +531,21 @@ impl<'a> InferCtx<'a> {
             }
             Statement::Return { value: Some(value), .. } => {
                 let ty = self.infer_expression(value);
-                if let Some(frame) = self.body_facts.return_frames.last_mut() {
-                    frame.push((ty.clone(), value.span()));
-                }
+                self.record_return(&ty, value.span());
                 ty
             }
             _ => {
                 self.infer_statement(stmt);
                 InferType::Con(TypeConstructor::Unit)
             }
+        }
+    }
+
+    /// Record a `return` for the function or lambda being inferred, which
+    /// compares it with its result.
+    pub(super) fn record_return(&mut self, ty: &InferType, span: Span) {
+        if let Some(frame) = self.body_facts.return_frames.last_mut() {
+            frame.push((ty.clone(), span));
         }
     }
 }

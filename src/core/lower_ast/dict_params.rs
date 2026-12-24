@@ -12,7 +12,7 @@
 
 use crate::{
     ast::type_infer::constraint::SchemeConstraint,
-    core::{CoreBinder, CoreExpr, CoreType},
+    core::{CoreBinder, CoreEffectRow, CoreExpr, CoreType},
     source::position::Span,
     syntax::{Identifier, expression::ExprId, interner::Interner},
     types::{class_id::ClassId, translate::DictArg},
@@ -36,7 +36,7 @@ impl AstLowerer<'_> {
         &mut self,
         id: ExprId,
         name: Identifier,
-        params: &[CoreBinder],
+        params: &mut [CoreBinder],
         span: Span,
     ) -> Vec<CoreBinder> {
         let (Some(evidence), Some(interner)) = (self.evidence, self.interner) else {
@@ -56,12 +56,17 @@ impl AstLowerer<'_> {
             .take_while(|param| {
                 crate::types::class_env::is_dictionary_name(interner.resolve(param.name))
             })
-            .copied()
-            .collect::<Vec<_>>();
-        if !explicit.is_empty() {
+            .count();
+        if explicit > 0 {
+            let explicit = &mut params[..explicit];
             let matched = names
                 .iter()
-                .map(|name| explicit.iter().find(|param| param.name == *name).copied())
+                .zip(&definition.params)
+                .map(|(name, constraint)| {
+                    let param = explicit.iter_mut().find(|param| param.name == *name)?;
+                    self.type_explicit_dictionary(param, constraint);
+                    Some(*param)
+                })
                 .collect::<Option<Vec<_>>>();
             match matched {
                 Some(binders) => self.remember_dict_params(id, &binders),
@@ -78,6 +83,19 @@ impl AstLowerer<'_> {
         binders
     }
 
+    /// Gives `param`, a dictionary parameter that generated code names, the
+    /// type of the dictionary `constraint` asks for. Inference sees only an
+    /// ordinary parameter, which its body uses at no particular type.
+    fn type_explicit_dictionary(&mut self, param: &mut CoreBinder, constraint: &SchemeConstraint) {
+        if !self.writes_types {
+            return;
+        }
+        let ty = self.dictionary_type(constraint.class_id, &constraint.type_args);
+        let ty = self.types.intern(ty);
+        *param = CoreBinder::typed(param.id, param.name, ty, &self.types);
+        self.record_binder_type(param);
+    }
+
     /// A binder for each dictionary parameter, of the type of the dictionary
     /// its constraint asks for.
     fn fresh_dict_binders(
@@ -89,12 +107,8 @@ impl AstLowerer<'_> {
             .iter()
             .zip(names)
             .map(|(param, name)| {
-                let args = param
-                    .type_args
-                    .iter()
-                    .map(|arg| CoreType::from_infer(&self.under_active_subst(arg)))
-                    .collect();
-                self.bind_name_of_type(name, Some(CoreType::Dict(param.class_id, args)))
+                let ty = self.dictionary_type(param.class_id, &param.type_args);
+                self.bind_name_of_type(name, Some(ty))
             })
             .collect()
     }
@@ -119,19 +133,27 @@ impl AstLowerer<'_> {
     /// binder: lowering did not create the owner's parameters. A `DictArg::None`
     /// is a marker and passes nothing, so it is `None` too; `dict_args_at`
     /// never returns one.
-    pub(super) fn render_dict_arg(&self, arg: &DictArg, span: Span) -> Option<CoreExpr> {
+    pub(super) fn render_dict_arg(&mut self, arg: &DictArg, span: Span) -> Option<CoreExpr> {
+        let ty = self.dict_arg_type(arg);
         match arg {
             DictArg::Global { instance } => {
-                Some(CoreExpr::external_var(instance.dict_name(self.interner?)?, span))
+                let dictionary = CoreExpr::external_var(instance.dict_name(self.interner?)?, span);
+                Some(self.typed(dictionary, ty))
             }
-            DictArg::Applied { instance, context } => Some(CoreExpr::App {
-                func: Box::new(CoreExpr::external_var(instance.dict_name(self.interner?)?, span)),
-                args: context
+            DictArg::Applied { instance, context } => {
+                let build = CoreExpr::external_var(instance.dict_name(self.interner?)?, span);
+                let params: Option<Vec<_>> =
+                    context.iter().map(|arg| self.dict_arg_type(arg)).collect();
+                let build_ty = params.zip(ty).map(|(params, ty)| {
+                    CoreType::Function(params, CoreEffectRow::pure(), Box::new(ty))
+                });
+                let func = Box::new(self.typed(build, build_ty));
+                let args = context
                     .iter()
                     .map(|arg| self.render_dict_arg(arg, span))
-                    .collect::<Option<_>>()?,
-                span,
-            }),
+                    .collect::<Option<_>>()?;
+                Some(CoreExpr::App { func, args, span })
+            }
             DictArg::Param { owner, index, path } => {
                 let binder = self.dict_param_binders.get(&(*owner, u16::try_from(*index).ok()?))?;
                 Some(path.iter().fold(CoreExpr::bound_var(binder, span), |object, &index| {

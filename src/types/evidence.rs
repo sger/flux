@@ -66,6 +66,7 @@ use crate::{
     types::{
         class_disposition::Evidence,
         class_id::ClassId,
+        infer_type::InferType,
         translate::{DictArg, evidence_to_arg},
     },
 };
@@ -79,6 +80,9 @@ use crate::{
 pub struct RaisedPredicate {
     pub class_name: Identifier,
     pub class_id: ClassId,
+    /// The types it needs an instance for, which say what type the dictionary
+    /// that answers it must have (proposal 0213).
+    pub type_args: Vec<InferType>,
     pub origin: WantedClassConstraintOrigin,
     pub span: Span,
 }
@@ -88,6 +92,7 @@ impl From<&WantedClassConstraint> for RaisedPredicate {
         Self {
             class_name: wanted.class_name,
             class_id: wanted.class_id,
+            type_args: wanted.type_args.clone(),
             origin: wanted.origin,
             span: wanted.span,
         }
@@ -303,7 +308,7 @@ impl EvidenceMap {
                     let is_param = given
                         .type_args
                         .iter()
-                        .flat_map(crate::types::infer_type::InferType::free_vars)
+                        .flat_map(InferType::free_vars)
                         .all(|var| quantified.contains(&var))
                         && class_env.constraint_needs_dictionary(given);
                     is_param.then(|| {

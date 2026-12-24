@@ -135,6 +135,11 @@ fn lower_program_to_ir_impl(
     member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
     pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
 ) -> Result<(IrProgram, Vec<Diagnostic>), Diagnostic> {
+    // Only a caller with inference's records can have every binder typed.
+    let flags = match records {
+        Some(_) => crate::core::passes::lint::LintFlags::LOWERED,
+        None => crate::core::passes::lint::LintFlags::default(),
+    };
     let mut core = lower_program_to_core_typed(
         program,
         hm_expr_types,
@@ -145,6 +150,7 @@ fn lower_program_to_ir_impl(
         evidence,
         member_schemes,
         pre_pass_core,
+        flags,
     )?;
     let warnings = if let Some(interner) = interner {
         crate::core::passes::run_core_passes_with_interner_and_warnings(
@@ -159,7 +165,7 @@ fn lower_program_to_ir_impl(
 
 /// The first half of [`lower_program_to_ir_typed`]: the program in Core, with
 /// the dictionaries it names, before any Core pass. A caller that runs the
-/// passes itself goes on with [`lower_core_to_ir`].
+/// passes itself goes on with [`lower_core_to_ir`]. `flags` says how to lint it.
 #[allow(clippy::result_large_err, clippy::too_many_arguments)]
 pub fn lower_program_to_core_typed(
     program: &Program,
@@ -171,6 +177,7 @@ pub fn lower_program_to_core_typed(
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<crate::core::lower_ast::ModuleMemberSchemes<'_>>,
     pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+    flags: crate::core::passes::lint::LintFlags,
 ) -> Result<crate::core::CoreProgram, Diagnostic> {
     // 0.0.8 plan step 1e: dictionary parameters, arguments and method calls
     // come from evidence, and elaboration only defines the dictionaries the
@@ -189,27 +196,8 @@ pub fn lower_program_to_core_typed(
         return Err(error);
     }
 
-    // Only a caller with inference's records can have every binder typed.
-    let flags = match records {
-        Some(_) => crate::core::passes::lint::LintFlags::LOWERED,
-        None => crate::core::passes::lint::LintFlags::default(),
-    };
-    crate::core::passes::core_lint_stage(&core, "lowering", flags, interner)?;
-
-    // Define the `__dict_*` globals the program refers to (Proposal 0145,
-    // Step 5b); lowering has already placed every parameter and argument.
-    if let (Some(ce), Some(int)) = (class_env, interner)
-        && !ce.classes.is_empty()
-    {
-        // Seeded from every binder in the program, bodies included. Scanning
-        // only the top-level def binders left the counter below ids already
-        // used by `Lam` parameters and `Let`s inside those bodies, so a fresh
-        // dictionary parameter could collide with one — `[DuplicateBinder] in
-        // `multiply` duplicate binder CoreBinderId(5) in Lam`. Latent while few
-        // functions carried dictionaries; reachable as soon as more do.
-        let mut next_id = crate::core::passes::next_fresh_binder_id(&core);
-        crate::core::passes::build_referenced_dictionaries(&mut core, ce, int, &mut next_id);
-    }
+    crate::core::passes::finish_lowering(&mut core, class_env, interner, flags)?;
+    crate::core::erase_types(&mut core);
     if let Some(slot) = pre_pass_core {
         *slot = Some(core.clone());
     }

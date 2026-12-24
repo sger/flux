@@ -1,7 +1,11 @@
 use crate::ast::fold::{self, Folder};
 use crate::ast::visit::{self, Visitor};
 use crate::shared::opt_bisect;
-use crate::syntax::{expression::Expression, interner::Interner, program::Program};
+use crate::syntax::{
+    expression::{ExprIdGen, Expression},
+    interner::Interner,
+    program::Program,
+};
 use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -91,6 +95,7 @@ pub fn desugar(program: Program) -> Program {
 struct OperatorDesugarPass<'a> {
     hm_expr_types: &'a HashMap<crate::syntax::expression::ExprId, InferType>,
     interner: &'a mut Interner,
+    ids: ExprIdGen,
     in_generated_instance_method: bool,
     in_explicit_constraint_context: bool,
 }
@@ -270,7 +275,8 @@ impl Folder for OperatorDesugarPass<'_> {
             function: Box::new(Expression::Identifier {
                 name: self.interner.intern(method_name),
                 span,
-                id: crate::syntax::expression::ExprId::UNSET,
+                // @KI-315: its own, for inference to record its type under.
+                id: self.ids.next_id(),
             }),
             arguments: vec![*left, *right],
             span,
@@ -433,6 +439,7 @@ pub fn desugar_operators(
     let mut pass = OperatorDesugarPass {
         hm_expr_types,
         interner,
+        ids: ExprIdGen::resuming_past_program(&program),
         in_generated_instance_method: false,
         in_explicit_constraint_context: false,
     };

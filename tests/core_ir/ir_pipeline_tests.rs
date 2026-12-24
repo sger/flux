@@ -146,7 +146,10 @@ fn collect_core_exprs(expr: &CoreExpr) -> Vec<&CoreExpr> {
                 out.extend(collect_core_exprs(a));
             }
         }
-        CoreExpr::Return { value, .. } => {
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => {
             out.extend(collect_core_exprs(value));
         }
         CoreExpr::Handle { body, parameter, handlers, .. } => {

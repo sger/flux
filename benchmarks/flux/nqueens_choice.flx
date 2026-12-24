@@ -32,9 +32,7 @@ fn counted(n: Int) -> Int with Search {
     1
 }
 
-// Resumes with every row and adds up the placements. `resume` stays
-// unannotated: on the VM a resume passed to a parameter of function type
-// fails the runtime type check (KI-228).
+// Resumes with every row and adds up the placements.
 fn each(resume, i: Int, size: Int, a: Int) -> Int {
     if i == size { a + resume(i) } else { each(resume, i + 1, size, a + resume(i)) }
 }

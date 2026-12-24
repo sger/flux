@@ -5,8 +5,8 @@ debug info: <root>/examples/type_classes/contextual_dictionary.flx
 __dict_MyEq_List<a> [dictionary, artificial] @?
   evidence __dict_m7_466C6F772E4571_Eq: ? @? (artificial)
 <lambda in __dict_MyEq_List<a>> [lambda in __dict_MyEq_List<a>, artificial] @?
-  param __x0: ? @? (artificial)
-  param __x1: ? @? (artificial)
+  param __x0: List<?> @? (artificial)
+  param __x1: List<?> @? (artificial)
 __dict_m7_466C6F772E4571_Eq_Int [dictionary, artificial] @?
 __tc_MyEq_List<a>_my_eq [instance method, artificial] @?
   evidence __dict_m7_466C6F772E4571_Eq: ? @? (artificial)

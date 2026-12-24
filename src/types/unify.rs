@@ -34,51 +34,85 @@ pub fn unify_with_span(
     unify_core(t1, t2, &TypeSubst::empty(), span, &mut fresh_row_var, &empty)
 }
 
-/// Follow variable chains in a substitution to resolve the head constructor.
+/// What variables stand for during a unification: what it has bound so far,
+/// then what each unification around it has, then the caller's substitution.
 ///
-/// Only resolves top-level `Var` nodes — does NOT recurse into `Fun`/`App`/`Tuple`
-/// children. This is O(chain_length), typically O(1), instead of the O(type_size)
-/// full `apply_type_subst` walk.
-fn resolve_head<'a>(ty: &'a InferType, subst: &'a TypeSubst) -> &'a InferType {
-    const MAX_DEPTH: usize = 128;
-    let mut current = ty;
-    for _ in 0..MAX_DEPTH {
-        match current {
-            InferType::Var(v) => match subst.get(*v) {
-                Some(bound) => current = bound,
-                None => break,
-            },
-            _ => break,
-        }
-    }
-    current
+/// @KI-333: they are looked up together. A chain of variables may leave one
+/// and come back to another, and a variable that looks free in one alone was
+/// bound a second time, which `compose` then dropped.
+#[derive(Clone, Copy)]
+struct Bindings<'a> {
+    innermost: &'a TypeSubst,
+    outer: Option<&'a Bindings<'a>>,
 }
 
+impl<'a> Bindings<'a> {
+    fn new(subst: &'a TypeSubst) -> Self {
+        Self { innermost: subst, outer: None }
+    }
+
+    /// These bindings and those of `subst`, found inside them.
+    fn with(&'a self, subst: &'a TypeSubst) -> Self {
+        Self { innermost: subst, outer: Some(self) }
+    }
+
+    fn substs(self) -> impl Iterator<Item = &'a TypeSubst> {
+        std::iter::successors(Some(self), |bindings| bindings.outer.copied())
+            .map(|bindings| bindings.innermost)
+    }
+
+    /// `ty`, or what it stands for when it is a variable.
+    ///
+    /// Only resolves top-level `Var` nodes — does NOT recurse into
+    /// `Fun`/`App`/`Tuple` children. This is O(chain_length), typically O(1),
+    /// instead of the O(type_size) full `apply_type_subst` walk.
+    fn resolve_head(self, ty: &'a InferType) -> &'a InferType {
+        let mut current = ty;
+        for _ in 0..MAX_CHAIN {
+            let InferType::Var(var) = current else { break };
+            let Some(bound) = self.substs().find_map(|subst| subst.get(*var)) else { break };
+            current = bound;
+        }
+        current
+    }
+
+    fn resolve_row(self, row: &InferEffectRow) -> InferEffectRow {
+        let mut row = row.clone();
+        for _ in 0..MAX_CHAIN {
+            let bound = |var| self.substs().find(|subst| subst.get_row(var).is_some());
+            let Some(subst) = row.tail().and_then(bound) else { break };
+            row = row.apply_row_subst(subst);
+        }
+        row
+    }
+
+    /// `ty` with its variables replaced, for an error's text.
+    fn apply(self, ty: &InferType) -> InferType {
+        self.substs().fold(ty.clone(), |ty, subst| ty.apply_type_subst(subst))
+    }
+}
+
+/// Where a chain of variables is taken for a cycle.
+const MAX_CHAIN: usize = 128;
+
 /// Check whether type variable `v` occurs anywhere in `ty`, resolving variables
-/// through `ctx_subst` lazily at each level (without building a fully-resolved tree).
-fn occurs_in_with_ctx(v: TypeVarId, ty: &InferType, ctx_subst: &TypeSubst) -> bool {
-    match resolve_head(ty, ctx_subst) {
+/// lazily at each level (without building a fully-resolved tree).
+fn occurs_in(v: TypeVarId, ty: &InferType, bindings: Bindings<'_>) -> bool {
+    let occurs = |ty| occurs_in(v, ty, bindings);
+    match bindings.resolve_head(ty) {
         InferType::Var(w) => *w == v,
         InferType::Con(_) => false,
-        InferType::App(_, args) | InferType::Assoc(_, _, args) => {
-            args.iter().any(|a| occurs_in_with_ctx(v, a, ctx_subst))
-        }
-        InferType::Fun(params, ret, _) => {
-            params.iter().any(|p| occurs_in_with_ctx(v, p, ctx_subst))
-                || occurs_in_with_ctx(v, ret, ctx_subst)
-        }
-        InferType::Tuple(elems) => elems.iter().any(|e| occurs_in_with_ctx(v, e, ctx_subst)),
-        InferType::HktApp(head, args) => {
-            occurs_in_with_ctx(v, head, ctx_subst)
-                || args.iter().any(|a| occurs_in_with_ctx(v, a, ctx_subst))
-        }
+        InferType::App(_, args) | InferType::Assoc(_, _, args) => args.iter().any(occurs),
+        InferType::Fun(params, ret, _) => params.iter().any(occurs) || occurs(ret),
+        InferType::Tuple(elems) => elems.iter().any(occurs),
+        InferType::HktApp(head, args) => occurs(head) || args.iter().any(occurs),
     }
 }
 
 /// Unify two types with full context: substitution, span, and row-variable state.
 ///
 /// This is the core unification entry point. It:
-/// 1. Resolves variables lazily through `ctx_subst` (via `resolve_head`)
+/// 1. Resolves variables lazily through `ctx_subst`
 ///    instead of requiring callers to pre-apply substitutions
 /// 2. Tracks a `fresh_row_var` counter for fresh row variables during
 ///    effect-row unification
@@ -91,8 +125,21 @@ pub fn unify_core(
     fresh_row_var: &mut u32,
     skolems: &HashSet<TypeVarId>,
 ) -> Result<TypeSubst, UnifyError> {
-    let expected_head = resolve_head(expected, ctx_subst);
-    let actual_head = resolve_head(actual, ctx_subst);
+    unify_in(expected, actual, Bindings::new(ctx_subst), span, fresh_row_var, skolems)
+}
+
+/// [`unify_core`] inside another unification, whose bindings so far are
+/// `bindings`. Returns only new ones, for variables none of those bind.
+fn unify_in(
+    expected: &InferType,
+    actual: &InferType,
+    bindings: Bindings<'_>,
+    span: Span,
+    fresh_row_var: &mut u32,
+    skolems: &HashSet<TypeVarId>,
+) -> Result<TypeSubst, UnifyError> {
+    let expected_head = bindings.resolve_head(expected);
+    let actual_head = bindings.resolve_head(actual);
 
     match (expected_head, actual_head) {
         // Identical types unify trivially
@@ -103,20 +150,20 @@ pub fn unify_core(
         // of the (illegal) reverse. Otherwise fall through to the default
         // var-on-left rule.
         (InferType::Var(v), InferType::Var(w)) if skolems.contains(v) && !skolems.contains(w) => {
-            bind_var_with_ctx(*w, &InferType::Var(*v), ctx_subst, span, skolems)
+            bind_var(*w, &InferType::Var(*v), bindings, span, skolems)
         }
 
         // Type variable on the left
-        (InferType::Var(v), t) => bind_var_with_ctx(*v, t, ctx_subst, span, skolems),
+        (InferType::Var(v), t) => bind_var(*v, t, bindings, span, skolems),
 
         // Type variable on the right
-        (t, InferType::Var(v)) => bind_var_with_ctx(*v, t, ctx_subst, span, skolems),
+        (t, InferType::Var(v)) => bind_var(*v, t, bindings, span, skolems),
 
         // Two type applications: same constructor, same arity
         (InferType::App(c1, args1), InferType::App(c2, args2))
             if c1 == c2 && args1.len() == args2.len() =>
         {
-            unify_many(args1, args2, ctx_subst, span, fresh_row_var, skolems)
+            unify_many(args1, args2, bindings, span, fresh_row_var, skolems)
         }
 
         // Two unreduced associated types: equal when they name the same
@@ -131,7 +178,7 @@ pub fn unify_core(
         (InferType::Assoc(class1, name1, args1), InferType::Assoc(class2, name2, args2))
             if class1 == class2 && name1 == name2 && args1.len() == args2.len() =>
         {
-            unify_many(args1, args2, ctx_subst, span, fresh_row_var, skolems)
+            unify_many(args1, args2, bindings, span, fresh_row_var, skolems)
         }
 
         // Function types: same arity
@@ -145,7 +192,7 @@ pub fn unify_core(
                 params2,
                 ret2,
                 effects2,
-                ctx_subst,
+                bindings,
                 span,
                 fresh_row_var,
                 skolems,
@@ -162,30 +209,27 @@ pub fn unify_core(
 
         // Tuple types: same length
         (InferType::Tuple(elems1), InferType::Tuple(elems2)) if elems1.len() == elems2.len() => {
-            unify_many(elems1, elems2, ctx_subst, span, fresh_row_var, skolems)
+            unify_many(elems1, elems2, bindings, span, fresh_row_var, skolems)
         }
 
         // HKT application: unify heads and args pairwise
         (InferType::HktApp(h1, args1), InferType::HktApp(h2, args2))
             if args1.len() == args2.len() =>
         {
-            let head_subst = unify_core(h1, h2, ctx_subst, span, fresh_row_var, skolems)?;
-            let combined = ctx_subst.clone().compose(&head_subst);
-            let mut result = head_subst;
+            let head_subst = unify_in(h1, h2, bindings, span, fresh_row_var, skolems)?;
             let applied_args1: Vec<InferType> =
-                args1.iter().map(|a| a.apply_type_subst(&combined)).collect();
+                args1.iter().map(|a| a.apply_type_subst(&head_subst)).collect();
             let applied_args2: Vec<InferType> =
-                args2.iter().map(|a| a.apply_type_subst(&combined)).collect();
+                args2.iter().map(|a| a.apply_type_subst(&head_subst)).collect();
             let args_subst = unify_many(
                 &applied_args1,
                 &applied_args2,
-                &combined,
+                bindings.with(&head_subst),
                 span,
                 fresh_row_var,
                 skolems,
             )?;
-            result = result.compose(&args_subst);
-            Ok(result)
+            Ok(head_subst.compose(&args_subst))
         }
 
         // HktApp(Var(f), args) vs App(tc, args2): bind f → Con(tc), unify args.
@@ -204,24 +248,20 @@ pub fn unify_core(
                 InferType::HktApp(Box::new(InferType::Con(tc.clone())), args2[..leading].to_vec())
             };
             let args2 = &args2[leading..];
-            let head_subst =
-                unify_core(head, &applied_head, ctx_subst, span, fresh_row_var, skolems)?;
-            let combined = ctx_subst.clone().compose(&head_subst);
-            let mut result = head_subst;
+            let head_subst = unify_in(head, &applied_head, bindings, span, fresh_row_var, skolems)?;
             let applied_args1: Vec<InferType> =
-                args1.iter().map(|a| a.apply_type_subst(&combined)).collect();
+                args1.iter().map(|a| a.apply_type_subst(&head_subst)).collect();
             let applied_args2: Vec<InferType> =
-                args2.iter().map(|a| a.apply_type_subst(&combined)).collect();
+                args2.iter().map(|a| a.apply_type_subst(&head_subst)).collect();
             let args_subst = unify_many(
                 &applied_args1,
                 &applied_args2,
-                &combined,
+                bindings.with(&head_subst),
                 span,
                 fresh_row_var,
                 skolems,
             )?;
-            result = result.compose(&args_subst);
-            Ok(result)
+            Ok(head_subst.compose(&args_subst))
         }
 
         // Everything else is a mismatch
@@ -238,7 +278,7 @@ pub fn unify_core(
 fn unify_many(
     ts1: &[InferType],
     ts2: &[InferType],
-    ctx_subst: &TypeSubst,
+    bindings: Bindings<'_>,
     span: Span,
     fresh_row_var: &mut u32,
     skolems: &HashSet<TypeVarId>,
@@ -247,11 +287,12 @@ fn unify_many(
     let mut local_subst = TypeSubst::empty();
 
     for (t1, t2) in ts1.iter().zip(ts2.iter()) {
-        // Apply only the small local subst (accumulated from earlier pairs);
-        // ctx_subst is handled lazily via resolve_head in the recursive call.
+        // The earlier pairs' bindings are written into the types so that an
+        // error shows them; `bindings` are looked up as they are met.
         let t1_sub = t1.apply_type_subst(&local_subst);
         let t2_sub = t2.apply_type_subst(&local_subst);
-        let s = unify_core(&t1_sub, &t2_sub, ctx_subst, span, fresh_row_var, skolems)?;
+        let s =
+            unify_in(&t1_sub, &t2_sub, bindings.with(&local_subst), span, fresh_row_var, skolems)?;
         local_subst = local_subst.compose(&s);
     }
     Ok(local_subst)
@@ -268,20 +309,20 @@ fn unify_fun_types(
     params2: &[InferType],
     ret2: &InferType,
     effects2: &InferEffectRow,
-    ctx_subst: &TypeSubst,
+    bindings: Bindings<'_>,
     span: Span,
     fresh_row_var: &mut u32,
     skolems: &HashSet<TypeVarId>,
 ) -> Result<TypeSubst, UnifyError> {
     let mut subst = TypeSubst::empty();
-    let row_subst = unify_effect_rows(effects1, effects2, span, fresh_row_var, ctx_subst, &subst)?;
+    let row_subst = unify_effect_rows(effects1, effects2, span, fresh_row_var, bindings)?;
     subst = subst.compose(&row_subst);
 
     for (index, (p1, p2)) in params1.iter().zip(params2.iter()).enumerate() {
         let p1_sub = p1.apply_type_subst(&subst);
         let p2_sub = p2.apply_type_subst(&subst);
-        let s =
-            unify_core(&p1_sub, &p2_sub, ctx_subst, span, fresh_row_var, skolems).map_err(|e| {
+        let s = unify_in(&p1_sub, &p2_sub, bindings.with(&subst), span, fresh_row_var, skolems)
+            .map_err(|e| {
                 let detail = UnifyErrorDetail::FunParamMismatch { index };
                 if e.effect_row {
                     // The rows alone, dressed as `() -> Unit with …`, would
@@ -289,8 +330,8 @@ fn unify_fun_types(
                     UnifyError {
                         effect_row: true,
                         ..UnifyError::mismatch(
-                            p1_sub.apply_type_subst(ctx_subst),
-                            p2_sub.apply_type_subst(ctx_subst),
+                            bindings.apply(&p1_sub),
+                            bindings.apply(&p2_sub),
                             e.span,
                             detail,
                         )
@@ -304,24 +345,11 @@ fn unify_fun_types(
 
     let ret1_sub = ret1.apply_type_subst(&subst);
     let ret2_sub = ret2.apply_type_subst(&subst);
-    let s2 =
-        unify_core(&ret1_sub, &ret2_sub, ctx_subst, span, fresh_row_var, skolems).map_err(|e| {
+    let s2 = unify_in(&ret1_sub, &ret2_sub, bindings.with(&subst), span, fresh_row_var, skolems)
+        .map_err(|e| {
             UnifyError::mismatch(e.expected, e.actual, e.span, UnifyErrorDetail::FunReturnMismatch)
         })?;
     Ok(subst.compose(&s2))
-}
-
-/// Resolve an effect row through both local and context substitutions.
-///
-/// Applies local first (small, from current unification), then context
-/// (large, from InferCtx). Each `apply_row_subst` just follows the tail
-/// variable, so this is O(1) per call.
-fn resolve_row(
-    row: &InferEffectRow,
-    ctx_subst: &TypeSubst,
-    local_subst: &TypeSubst,
-) -> InferEffectRow {
-    row.apply_row_subst(local_subst).apply_row_subst(ctx_subst)
 }
 
 /// Unify two effect rows by dispatching on their tail structure.
@@ -336,11 +364,10 @@ fn unify_effect_rows(
     right: &InferEffectRow,
     span: Span,
     fresh_row_var: &mut u32,
-    ctx_subst: &TypeSubst,
-    local_subst: &TypeSubst,
+    bindings: Bindings<'_>,
 ) -> Result<TypeSubst, UnifyError> {
-    let left_resolved = resolve_row(left, ctx_subst, local_subst);
-    let right_resolved = resolve_row(right, ctx_subst, local_subst);
+    let left_resolved = bindings.resolve_row(left);
+    let right_resolved = bindings.resolve_row(right);
     let left_set: HashSet<_> = left_resolved.concrete().iter().copied().collect();
     let right_set: HashSet<_> = right_resolved.concrete().iter().copied().collect();
 
@@ -358,8 +385,7 @@ fn unify_effect_rows(
             &left_resolved,
             &right_resolved,
             span,
-            ctx_subst,
-            local_subst,
+            bindings,
         ),
 
         (None, Some(tail)) => unify_open_with_closed(
@@ -369,8 +395,7 @@ fn unify_effect_rows(
             &left_resolved,
             &right_resolved,
             span,
-            ctx_subst,
-            local_subst,
+            bindings,
         ),
 
         (Some(left_tail), Some(right_tail)) => unify_both_open_rows(
@@ -380,8 +405,7 @@ fn unify_effect_rows(
             &right_set,
             span,
             fresh_row_var,
-            ctx_subst,
-            local_subst,
+            bindings,
         ),
 
         _ => Err(UnifyError::effect_row_mismatch(left_resolved, right_resolved, span)),
@@ -399,8 +423,7 @@ fn unify_open_with_closed(
     left_resolved: &InferEffectRow,
     right_resolved: &InferEffectRow,
     span: Span,
-    ctx_subst: &TypeSubst,
-    local_subst: &TypeSubst,
+    bindings: Bindings<'_>,
 ) -> Result<TypeSubst, UnifyError> {
     if !open_set.is_subset(closed_set) {
         return Err(UnifyError::effect_row_mismatch(
@@ -410,13 +433,7 @@ fn unify_open_with_closed(
         ));
     }
     let diff = closed_set.difference(open_set).copied().collect::<HashSet<_>>();
-    unify_row_var(
-        open_tail,
-        InferEffectRow::closed_from_symbols(diff),
-        span,
-        ctx_subst,
-        local_subst,
-    )
+    unify_row_var(open_tail, InferEffectRow::closed_from_symbols(diff), span, bindings)
 }
 
 /// Unify two open rows with different tail variables.
@@ -430,8 +447,7 @@ fn unify_both_open_rows(
     right_set: &HashSet<Identifier>,
     span: Span,
     fresh_row_var: &mut u32,
-    ctx_subst: &TypeSubst,
-    local_subst: &TypeSubst,
+    bindings: Bindings<'_>,
 ) -> Result<TypeSubst, UnifyError> {
     let residual = *fresh_row_var;
     *fresh_row_var += 1;
@@ -442,9 +458,8 @@ fn unify_both_open_rows(
     let left_bind = InferEffectRow::open_from_symbols(right_extra, residual);
     let right_bind = InferEffectRow::open_from_symbols(left_extra, residual);
 
-    let s1 = unify_row_var(left_tail, left_bind, span, ctx_subst, local_subst)?;
-    let merged_local = local_subst.clone().compose(&s1);
-    let s2 = unify_row_var(right_tail, right_bind, span, ctx_subst, &merged_local)?;
+    let s1 = unify_row_var(left_tail, left_bind, span, bindings)?;
+    let s2 = unify_row_var(right_tail, right_bind, span, bindings.with(&s1))?;
     Ok(s1.compose(&s2))
 }
 
@@ -453,10 +468,9 @@ fn unify_row_var(
     row_var: TypeVarId,
     row: InferEffectRow,
     span: Span,
-    ctx_subst: &TypeSubst,
-    local_subst: &TypeSubst,
+    bindings: Bindings<'_>,
 ) -> Result<TypeSubst, UnifyError> {
-    let resolved = resolve_row(&row, ctx_subst, local_subst);
+    let resolved = bindings.resolve_row(&row);
 
     if resolved.tail().is_some_and(|tail| tail == row_var) {
         return Err(UnifyError::effect_row_mismatch(
@@ -473,10 +487,10 @@ fn unify_row_var(
 
 /// Bind a type variable to a type, checking for infinite types and rigid
 /// (skolem) variables (Proposal 0159).
-fn bind_var_with_ctx(
+fn bind_var(
     v: TypeVarId,
     ty: &InferType,
-    ctx_subst: &TypeSubst,
+    bindings: Bindings<'_>,
     span: Span,
     skolems: &HashSet<TypeVarId>,
 ) -> Result<TypeSubst, UnifyError> {
@@ -492,19 +506,19 @@ fn bind_var_with_ctx(
     // the substitution (e.g. a flexible var was previously bound to this
     // skolem) — accept that case silently before rejecting anything else.
     if skolems.contains(&v) {
-        if let InferType::Var(w) = resolve_head(ty, ctx_subst)
+        if let InferType::Var(w) = bindings.resolve_head(ty)
             && *w == v
         {
             return Ok(TypeSubst::empty());
         }
-        let ty_resolved = ty.apply_type_subst(ctx_subst);
+        let ty_resolved = bindings.apply(ty);
         return Err(UnifyError::rigid_bind(v, ty_resolved, span));
     }
 
-    // Occurs check: v must not appear free in ty (resolving through ctx_subst)
-    if occurs_in_with_ctx(v, ty, ctx_subst) {
+    // Occurs check: v must not appear free in ty (resolving through `bindings`)
+    if occurs_in(v, ty, bindings) {
         // Resolve for the error message so the user sees meaningful types
-        let ty_resolved = ty.apply_type_subst(ctx_subst);
+        let ty_resolved = bindings.apply(ty);
         return Err(UnifyError::occurs(v, ty_resolved, span));
     }
 
@@ -515,13 +529,16 @@ fn bind_var_with_ctx(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use crate::{
         diagnostics::position::{Position, Span},
         types::{
             infer_effect_row::InferEffectRow,
             infer_type::InferType,
             type_constructor::TypeConstructor,
-            unify::{unify, unify_with_span},
+            type_subst::TypeSubst,
+            unify::{unify, unify_core, unify_with_span},
             unify_error::{UnifyErrorDetail, UnifyErrorKind},
         },
     };
@@ -555,6 +572,32 @@ mod tests {
 
         let subst = unify(&left, &right).expect("function unification should succeed");
         assert_eq!(subst.get(0), Some(&int()));
+    }
+
+    /// `(a) -> b` with `(c) -> d`, where the caller already knows `a = Int`
+    /// and `b = c`. The parameters give `c = Int`, so the results must give
+    /// `d = Int`: looking `b` up in what the caller knows leads back to `c`.
+    #[test]
+    fn a_variable_bound_by_a_parameter_is_bound_in_the_result_ki333() {
+        let (a, b, c, d) = (0, 1, 2, 3);
+        let function = |param, result| {
+            InferType::Fun(vec![param], Box::new(result), InferEffectRow::closed_empty())
+        };
+        let mut known = TypeSubst::empty();
+        known.insert(a, int());
+        known.insert(b, infer_var(c));
+
+        let new = unify_core(
+            &function(infer_var(a), infer_var(b)),
+            &function(infer_var(c), infer_var(d)),
+            &known,
+            Span::default(),
+            &mut 10,
+            &HashSet::new(),
+        )
+        .expect("the functions unify");
+
+        assert_eq!(infer_var(d).apply_type_subst(&known.compose(&new)), int());
     }
 
     #[test]
@@ -618,9 +661,8 @@ mod tests {
 
     // --- Effect row unification tests ---
 
-    use super::unify_effect_rows;
+    use super::{Bindings, unify_effect_rows};
     use crate::syntax::symbol::Symbol;
-    use crate::types::type_subst::TypeSubst;
 
     fn sym(i: u32) -> Symbol {
         Symbol::new(i)
@@ -639,8 +681,7 @@ mod tests {
             &row,
             Span::default(),
             &mut fresh,
-            &TypeSubst::empty(),
-            &TypeSubst::empty(),
+            Bindings::new(&TypeSubst::empty()),
         );
         assert!(result.is_ok());
         assert!(result.unwrap().is_empty());
@@ -656,8 +697,7 @@ mod tests {
             &right,
             Span::default(),
             &mut fresh,
-            &TypeSubst::empty(),
-            &TypeSubst::empty(),
+            Bindings::new(&TypeSubst::empty()),
         );
         assert!(result.is_err());
     }
@@ -672,8 +712,7 @@ mod tests {
             &closed,
             Span::default(),
             &mut fresh,
-            &TypeSubst::empty(),
-            &TypeSubst::empty(),
+            Bindings::new(&TypeSubst::empty()),
         )
         .expect("open subset of closed should unify");
         let bound = subst.get_row(10).expect("tail 10 should be bound");
@@ -692,8 +731,7 @@ mod tests {
             &closed,
             Span::default(),
             &mut fresh,
-            &TypeSubst::empty(),
-            &TypeSubst::empty(),
+            Bindings::new(&TypeSubst::empty()),
         );
         assert!(result.is_err());
     }
@@ -707,8 +745,7 @@ mod tests {
             &row,
             Span::default(),
             &mut fresh,
-            &TypeSubst::empty(),
-            &TypeSubst::empty(),
+            Bindings::new(&TypeSubst::empty()),
         );
         assert!(result.is_ok());
         assert!(result.unwrap().is_empty());
@@ -724,8 +761,7 @@ mod tests {
             &right,
             Span::default(),
             &mut fresh,
-            &TypeSubst::empty(),
-            &TypeSubst::empty(),
+            Bindings::new(&TypeSubst::empty()),
         )
         .expect("both open with different tails should unify");
 

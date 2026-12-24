@@ -17,7 +17,6 @@ fn declared_later(n: Int) -> Int { n + 1 }
 fn id<a>(x: a) -> a { x }
 fn through_id() -> Int { id(1) }
 fn nothing_yet<a>(x: a) -> Option<a> { if false { Some(x) } else { None } }
-// @KI-190: the lambda's parameter is annotated, or the VM stops with E1004.
 fn an_adder() -> (Int) -> Int { \(x: Int) -> x + 1 }
 
 fn main() with IO {

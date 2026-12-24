@@ -27,7 +27,7 @@ fn mutual_recursion_three_functions() {
 #[test]
 fn self_recursion_still_works() {
     // Ensure basic recursion still works
-    compile_ok_in("test.flx", "fn factorial(n) { if n < 2 { 1; } else { n * factorial(n - 1); } }");
+    compile_ok_in("test.flx", "fn factorial(n) { if n < 2 { 1 } else { n * factorial(n - 1) } }");
 }
 
 #[test]

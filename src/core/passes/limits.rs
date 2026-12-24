@@ -99,7 +99,10 @@ fn check(expr: &CoreExpr, local: &HashSet<CoreBinderId>) -> Result<(), Diagnosti
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             check(object, local)
         }
-        CoreExpr::Return { value, .. } => check(value, local),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => check(value, local),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             check(body, local)?;
             if let Some(parameter) = parameter {
@@ -155,7 +158,10 @@ fn bound_in(expr: &CoreExpr, out: &mut HashSet<CoreBinderId>) {
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             bound_in(object, out)
         }
-        CoreExpr::Return { value, .. } => bound_in(value, out),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => bound_in(value, out),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             bound_in(body, out);
             if let Some(parameter) = parameter {

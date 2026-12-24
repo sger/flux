@@ -495,6 +495,34 @@ fn classify_constraint(
     }
 }
 
+/// How the superclass predicate `superclass<type_args>` of an instance follows
+/// from the instance's own context, `givens`, or `None` when it doesn't.
+///
+/// A given the evidence names is identified by its position in `givens`: an
+/// instance is no definition, so the rest of its [`GivenRef`] means nothing.
+///
+/// [`GivenRef`]: crate::types::class_disposition::GivenRef
+pub fn superclass_evidence(
+    superclass: crate::types::class_id::ClassId,
+    type_args: &[InferType],
+    givens: &[SchemeConstraint],
+    class_env: &ClassEnv,
+    interner: &Interner,
+) -> Option<Evidence> {
+    let givens: Vec<_> = (0..)
+        .zip(givens)
+        .map(|(index, constraint)| Given {
+            constraint: constraint.clone(),
+            owner: crate::types::class_disposition::GivenRef {
+                definition: crate::syntax::expression::ExprId::UNSET,
+                index,
+            },
+        })
+        .collect();
+    let mut search = InstanceSearch { givens: &givens, ..InstanceSearch::default() };
+    solve_instance_evidence(superclass, type_args, class_env, interner, &mut search)
+}
+
 /// Solve a predicate against the class environment, recording *how*.
 ///
 /// Returns the evidence that discharges it, or `None` when nothing does. This

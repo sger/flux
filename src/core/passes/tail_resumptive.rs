@@ -51,7 +51,10 @@ pub fn performs_effect(expr: &CoreExpr, effect: Identifier) -> bool {
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             vec![object]
         }
-        CoreExpr::Return { value, .. } => vec![value],
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => vec![value],
         CoreExpr::Handle { body, effect: handled, parameter, handlers, .. } => {
             std::iter::once(body.as_ref())
                 .filter(|_| *handled != effect)
@@ -96,7 +99,10 @@ pub fn performs_nothing(
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             vec![object]
         }
-        CoreExpr::Return { value, .. } => vec![value],
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => vec![value],
     };
     children.into_iter().all(|child| performs_nothing(child, resume, pure_calls))
 }

@@ -1,0 +1,57 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// bug: KI-335. Applying a lambda in Core put its `return` in the function
+//      around the call, which then stopped there. `applied(1)` gave 5 on
+//      every way, and `passed()` gave 5 with --optimize.
+// parity-expected-stdout-begin
+// 105
+// (105, 100)
+// (105, 100)
+// (117, 110)
+// parity-expected-stdout-end
+
+fn call(f: (Int) -> Int, n: Int) -> Int { f(n) }
+
+fn once(f: (Int) -> Int) -> Int { f(1) }
+
+fn passed() -> Int {
+    let n = once(fn(x) {
+        if x > 0 { return 5; }
+        x
+    })
+    n + 100
+}
+
+fn applied(k: Int) -> Int {
+    let n = (fn(x) {
+        if x > 0 { return 5; }
+        x
+    })(k)
+    n + 100
+}
+
+fn named(k: Int) -> Int {
+    let pick = fn(x) {
+        if x > 0 { return 5; }
+        x
+    }
+    let n = pick(k)
+    n + 100
+}
+
+// The `return` of a lambda inside the one that is applied stays its own.
+fn inner(k: Int) -> Int {
+    let n = call(fn(x) {
+        call(fn(y) {
+            if y > 0 { return 7; }
+            y
+        }, x) + 10
+    }, k)
+    n + 100
+}
+
+fn main() with IO {
+    print(passed())
+    print((applied(1), applied(0)))
+    print((named(1), named(0)))
+    print((inner(1), inner(0)))
+}

@@ -148,7 +148,10 @@ pub(super) fn count_occurrences(var: CoreBinderId, expr: &CoreExpr) -> usize {
         }
         CoreExpr::Con { fields, .. } => fields.iter().map(|f| count_occurrences(var, f)).sum(),
         CoreExpr::PrimOp { args, .. } => args.iter().map(|a| count_occurrences(var, a)).sum(),
-        CoreExpr::Return { value, .. } => count_occurrences(var, value),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => count_occurrences(var, value),
         CoreExpr::Perform { args, .. } => args.iter().map(|a| count_occurrences(var, a)).sum(),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             parameter.as_ref().map_or(0, |parameter| count_occurrences(var, parameter))
@@ -212,7 +215,10 @@ pub(super) fn occurs_under_lambda(var: CoreBinderId, expr: &CoreExpr) -> bool {
         }
         CoreExpr::Con { fields, .. } => fields.iter().any(|f| occurs_under_lambda(var, f)),
         CoreExpr::PrimOp { args, .. } => args.iter().any(|a| occurs_under_lambda(var, a)),
-        CoreExpr::Return { value, .. } => occurs_under_lambda(var, value),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => occurs_under_lambda(var, value),
         CoreExpr::Perform { args, .. } => args.iter().any(|a| occurs_under_lambda(var, a)),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             parameter.as_ref().is_some_and(|parameter| occurs_under_lambda(var, parameter))
@@ -274,7 +280,10 @@ pub(super) fn occurs_as_callee(var: CoreBinderId, expr: &CoreExpr) -> bool {
         }
         CoreExpr::Con { fields, .. } => fields.iter().any(|f| occurs_as_callee(var, f)),
         CoreExpr::PrimOp { args, .. } => args.iter().any(|a| occurs_as_callee(var, a)),
-        CoreExpr::Return { value, .. } => occurs_as_callee(var, value),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => occurs_as_callee(var, value),
         CoreExpr::Perform { args, .. } => args.iter().any(|a| occurs_as_callee(var, a)),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             parameter.as_ref().is_some_and(|parameter| occurs_as_callee(var, parameter))

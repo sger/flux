@@ -138,7 +138,10 @@ fn collect(expr: &CoreExpr, interner: &Interner, kept: &mut HashSet<CoreBinderId
         CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
             collect(object, interner, kept);
         }
-        CoreExpr::Return { value, .. } => collect(value, interner, kept),
+        CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. } => collect(value, interner, kept),
         CoreExpr::Handle { body, parameter, handlers, .. } => {
             collect(body, interner, kept);
             if let Some(parameter) = parameter {

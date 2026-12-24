@@ -276,9 +276,10 @@ declare a class of the same name without collision.
   function of the same name** ([KI-071](../known_issues.md#ki-071)). Declaring
   `instance Ord<Version>` inside a module that already has `fn compare` silently
   rebinds every bare `compare(...)` in that module to the class stub.
-- An operator on a class-constrained rigid type parameter does not dispatch
-  through the dictionary **inside a `module` block**, though it does at top
-  level ([KI-076](../known_issues.md#ki-076)).
+- An operator on a class-constrained type parameter dispatches through the
+  dictionary everywhere except **in the standard library's own files**, so
+  `List.sort` fails on a user type
+  ([KI-329](../known_issues.md#ki-329)).
 
 ---
 

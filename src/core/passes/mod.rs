@@ -36,7 +36,7 @@ pub use case_of_case::case_of_case;
 pub use cokc::case_of_known_constructor;
 pub use const_fold::constant_fold;
 pub use dead_let::elim_dead_let;
-pub use dict_elaborate::build_referenced_dictionaries;
+use dict_elaborate::build_referenced_dictionaries;
 pub(crate) use dict_elaborate::reachable_methods;
 pub use disciplined_inline::disciplined_inline;
 pub use evidence::evidence_pass;
@@ -57,6 +57,7 @@ use crate::diagnostics::{
 };
 use crate::shared::opt_bisect;
 use crate::syntax::interner::Interner;
+use crate::types::class_env::ClassEnv;
 
 // ── Pass pipeline ─────────────────────────────────────────────────────────────
 
@@ -400,6 +401,9 @@ fn normalize_lam_param_type_lengths_expr(expr: &mut CoreExpr) {
             }
         }
         CoreExpr::Return { value, .. }
+        | CoreExpr::TyLam { expr: value, .. }
+        | CoreExpr::TyApp { expr: value, .. }
+        | CoreExpr::Typed { expr: value, .. }
         | CoreExpr::MemberAccess { object: value, .. }
         | CoreExpr::TupleField { object: value, .. } => {
             normalize_lam_param_type_lengths_expr(value);
@@ -537,7 +541,10 @@ fn collect_max_binder_id(expr: &CoreExpr, max: &mut u32) {
                 collect_max_binder_id(a, max);
             }
         }
-        Return { value, .. } => collect_max_binder_id(value, max),
+        Return { value, .. }
+        | TyLam { expr: value, .. }
+        | TyApp { expr: value, .. }
+        | Typed { expr: value, .. } => collect_max_binder_id(value, max),
         Perform { args, .. } => {
             for a in args {
                 collect_max_binder_id(a, max);
@@ -571,6 +578,27 @@ fn collect_max_pattern_binder_id(pat: &CorePat, max: &mut u32) {
     }
 }
 
+/// Completes lowering's output: defines the dictionaries `program` names,
+/// when `class_env` is given, and lints the whole.
+///
+/// The program still has its types. The caller runs
+/// [`erase_types`](crate::core::erase_types) before any pass.
+#[allow(clippy::result_large_err)]
+pub(crate) fn finish_lowering(
+    program: &mut CoreProgram,
+    class_env: Option<&ClassEnv>,
+    interner: Option<&Interner>,
+    flags: lint::LintFlags,
+) -> Result<(), Diagnostic> {
+    if let (Some(class_env), Some(interner)) = (class_env, interner) {
+        // Seeded from every binder in the program, bodies included, so a
+        // dictionary's binder can't collide with one inside a definition.
+        let mut next_id = next_fresh_binder_id(program);
+        build_referenced_dictionaries(program, class_env, interner, &mut next_id);
+    }
+    core_lint_stage(program, "lowering", flags, interner)
+}
+
 /// Verify Core IR structural invariants for the entire program.
 ///
 /// Fatal: any lint violation produces an `E998 CORE_LINT_FAILURE` diagnostic
@@ -590,6 +618,13 @@ pub(crate) fn core_lint_stage(
     if let Err(errors) = lint::lint_core_program(program, flags) {
         return Err(core_lint_failure(&errors, &format!("`{stage}`"), interner));
     }
+    // Only once the structure is sound: the rules look binders up by id.
+    if flags.check_types && lint::types::gate() {
+        let errors = lint::types::check_types(program, interner).errors;
+        if !errors.is_empty() {
+            return Err(core_type_failure(&errors, interner));
+        }
+    }
     Ok(())
 }
 
@@ -598,26 +633,41 @@ fn core_lint_failure(
     after: &str,
     interner: Option<&Interner>,
 ) -> Diagnostic {
-    let detail = errors
-        .iter()
-        .map(|e| {
-            let def = e
-                .def_name
-                .map(|n| {
-                    let resolved = interner.and_then(|i| i.try_resolve(n)).unwrap_or("?");
-                    format!(" in `{resolved}`")
-                })
-                .unwrap_or_default();
-            format!("  [{:?}]{def} {}", e.kind, e.message)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
     diagnostic_for(&CORE_LINT_FAILURE)
         .with_message(format!(
-            "Core IR has {} structural violation(s) after {after}:\n{detail}",
-            errors.len()
+            "Core IR has {} structural violation(s) after {after}:\n{}",
+            errors.len(),
+            lint_details(errors, interner)
         ))
         .with_phase(DiagnosticPhase::Validation)
+}
+
+/// What the typed lint found in lowering's output.
+fn core_type_failure(errors: &[lint::CoreLintError], interner: Option<&Interner>) -> Diagnostic {
+    diagnostic_for(&CORE_LINT_FAILURE)
+        .with_message(format!(
+            "This is a compiler bug, not a problem in your code: the types of the lowered program \
+             disagree in {} place(s), so it was not compiled.\n\nFor the bug report:\n{}",
+            errors.len(),
+            lint_details(errors, interner)
+        ))
+        .with_hint_text(
+            "Please report this at: https://github.com/flux-lang/flux/issues\nSetting \
+             FLUX_CORE_TYPES=0 builds it anyway, but the program may then crash or print wrong \
+             results.",
+        )
+        .with_phase(DiagnosticPhase::Validation)
+}
+
+fn lint_details(errors: &[lint::CoreLintError], interner: Option<&Interner>) -> String {
+    let line = |error: &lint::CoreLintError| {
+        let def = error.def_name.map(|name| {
+            let resolved = interner.and_then(|i| i.try_resolve(name)).unwrap_or("?");
+            format!(" in `{resolved}`")
+        });
+        format!("  [{:?}]{} {}", error.kind, def.unwrap_or_default(), error.message)
+    };
+    errors.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The top-level binders, all in scope in every definition, when

@@ -208,6 +208,23 @@ The errors are `E998` (Core lint), `E999` (Aether's ownership contract) and
 `E997` (CFG or LIR). The `vm_verify` and `llvm_verify` parity ways run every
 fixture this way.
 
+### When the typed lint reports a program
+
+Every compile also checks the types of lowering's output (proposal 0213). When
+they disagree, the error is an `E998` that starts "This is a compiler bug" and
+lists each place with the rule it breaks. To look into one:
+
+```sh
+cargo run -- program.flx --no-cache --dump-core=lowered   # Core with its types
+FLUX_CORE_TYPES=0 cargo run -- program.flx --no-cache     # without the check
+```
+
+- If the program is wrong, inference should have reported it: fix that, with a
+  test, so that the user sees an ordinary type error.
+- If the program is right, lowering lost or changed a type.
+- `FLUX_CORE_TYPES=0` is for telling the two apart, and for getting past a rule
+  that is itself wrong. It isn't a fix.
+
 ### Other checks
 
 - `cargo xtask rewrite` rewrites each fixture in ways that can't change its

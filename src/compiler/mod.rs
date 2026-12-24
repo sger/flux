@@ -7,6 +7,7 @@ use crate::cfg::{FunctionId, IrFunction, IrInstr, IrProgram, IrTerminator};
 use crate::compiler::constructor_info::ConstructorInfo;
 use crate::compiler::effect_rows::EffectRow;
 use crate::compiler::hm_expr_typer::HmExprTypeResult;
+use crate::core::passes::lint::LintFlags;
 use crate::syntax::expression::ExprId;
 use crate::types::infer_effect_row::InferEffectRow;
 use crate::types::{TypeVarId, infer_type::InferType, scheme::Scheme};
@@ -63,6 +64,7 @@ mod builder;
 mod cfg_bytecode;
 mod cfg_stack_code;
 pub mod compilation_scope;
+mod constrained_value;
 mod constructor_info;
 mod contracts;
 mod debug_sites;
@@ -1254,6 +1256,8 @@ pub struct Compiler {
     /// deciding which instance a call uses happens once rather than at six
     /// independent sites.
     pub(super) evidence_map: crate::types::evidence::EvidenceMap,
+    /// The function of the call being compiled, which isn't used as a value.
+    pub(super) compiling_callee: Option<ExprId>,
     pub(super) contextual_function_contracts: HashMap<ExprId, FunctionContract>,
     /// The current unit's private module members' schemes, by (module,
     /// member). Never exported: a private member is in no interface.
@@ -1407,6 +1411,9 @@ pub struct ProgramMetrics {
     pub core_size: usize,
     /// Binders in that Core with no recorded type (proposal 0213, task 0.4).
     pub core_untyped_binders: usize,
+    /// Comparisons the typed lint let pass because it doesn't know a type
+    /// (proposal 0213, task 2.5).
+    pub core_unsolved_types: usize,
 }
 
 struct FinalInferenceResult<'a> {
@@ -1424,6 +1431,23 @@ enum LoweringPreparationMode {
 mod compiler_test;
 #[cfg(test)]
 mod spec_copies_tests;
+
+/// The instruction that makes a closure of the function in constant `idx`,
+/// with `num_free` captures: the shortest whose operands hold both.
+fn closure_op(idx: usize, num_free: usize) -> OpCode {
+    if num_free > MAX_SHORT_LOCAL {
+        OpCode::OpClosureWide
+    } else if u16::try_from(idx).is_ok() {
+        OpCode::OpClosure
+    } else {
+        OpCode::OpClosureLong
+    }
+}
+
+/// The instruction that makes a tuple of `count` values.
+fn tuple_op(count: usize) -> OpCode {
+    if u16::try_from(count).is_ok() { OpCode::OpTuple } else { OpCode::OpTupleLong }
+}
 
 impl Compiler {
     /// The solver's evidence for every predicate a call site raised.
@@ -1872,6 +1896,7 @@ impl Compiler {
             hm_expr_types: HashMap::new(),
             type_records: Default::default(),
             evidence_map: crate::types::evidence::EvidenceMap::new(),
+            compiling_callee: None,
             contextual_function_contracts: HashMap::new(),
             private_member_schemes: HashMap::new(),
             cached_member_schemes: HashMap::new(),
@@ -2041,6 +2066,7 @@ impl Compiler {
             optimize,
             define_dictionaries,
             None,
+            LintFlags::LOWERED,
         )
         .map(|(core, _)| core)
     }
@@ -2060,15 +2086,15 @@ impl Compiler {
         crate::core::lower_ast::ModuleMemberSchemes { public, private }
     }
 
+    /// `program_to_lower` in typed Core, linted as `flags` says, with the
+    /// dictionaries it names when `define_dictionaries` is set.
     #[allow(clippy::result_large_err)]
-    fn lower_core_from_program_capturing(
-        &mut self,
+    fn lower_typed_core_from_program(
+        &self,
         program_to_lower: &Program,
-        optimize: bool,
         define_dictionaries: bool,
-        pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
-    ) -> Result<(crate::core::CoreProgram, Vec<crate::core::InlineSite>), Diagnostic> {
-        crate::shared::opt_bisect::set_module(&self.file_path);
+        flags: LintFlags,
+    ) -> Result<crate::core::CoreProgram, Diagnostic> {
         let class_env_ref =
             if self.class_env.classes.is_empty() { None } else { Some(&self.class_env) };
         // 0.0.8 plan step 1e: dictionary parameters, arguments and method
@@ -2088,22 +2114,28 @@ impl Compiler {
             error.set_file(self.file_path.clone());
             return Err(error);
         }
-        crate::core::passes::core_lint_stage(
-            &core,
-            "lowering",
-            crate::core::passes::lint::LintFlags::LOWERED,
+        crate::core::passes::finish_lowering(
+            &mut core,
+            define_dictionaries.then_some(&self.class_env),
             Some(&self.interner),
+            flags,
         )?;
+        Ok(core)
+    }
 
-        if define_dictionaries {
-            let mut next_id = crate::core::passes::next_fresh_binder_id(&core);
-            crate::core::passes::build_referenced_dictionaries(
-                &mut core,
-                &self.class_env,
-                &self.interner,
-                &mut next_id,
-            );
-        }
+    #[allow(clippy::result_large_err)]
+    fn lower_core_from_program_capturing(
+        &mut self,
+        program_to_lower: &Program,
+        optimize: bool,
+        define_dictionaries: bool,
+        pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+        flags: LintFlags,
+    ) -> Result<(crate::core::CoreProgram, Vec<crate::core::InlineSite>), Diagnostic> {
+        crate::shared::opt_bisect::set_module(&self.file_path);
+        let mut core =
+            self.lower_typed_core_from_program(program_to_lower, define_dictionaries, flags)?;
+        crate::core::erase_types(&mut core);
         if let Some(slot) = pre_pass_core {
             *slot = Some(core.clone());
         }
@@ -2134,12 +2166,14 @@ impl Compiler {
         optimize: bool,
         define_dictionaries: bool,
         pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
+        flags: LintFlags,
     ) -> Result<crate::aether::AetherProgram, Diagnostic> {
         let (core, inline_sites) = self.lower_core_from_program_capturing(
             program_to_lower,
             optimize,
             define_dictionaries,
             pre_pass_core,
+            flags,
         )?;
         let preloaded_registry = self.build_preloaded_borrow_registry(program_to_lower);
         let (mut aether, _) = crate::aether::lower_core_to_native_aether_program(
@@ -2164,12 +2198,18 @@ impl Compiler {
         optimize: bool,
         define_dictionaries: bool,
     ) -> Result<crate::core::CoreProgram, Diagnostic> {
+        let program_to_lower = self.program_to_lower(program, optimize);
+        self.lower_core_from_program(&program_to_lower, optimize, define_dictionaries)
+    }
+
+    /// `program` as lowering takes it, once the compiler holds its types.
+    fn program_to_lower(&mut self, program: &Program, optimize: bool) -> Program {
         let optimized = self.optimize_for_lowering(program.clone(), optimize);
         let prepared = self.prepare_program_for_lowering(&optimized);
         self.apply_hm_final(&prepared.hm_final);
         let mut program_to_lower = prepared.effective_program.into_owned();
         self.apply_named_field_desugar(&mut program_to_lower);
-        self.lower_core_from_program(&program_to_lower, optimize, define_dictionaries)
+        program_to_lower
     }
 
     /// With `optimize`, the syntactic optimizations a lowering path applies.
@@ -2244,12 +2284,18 @@ impl Compiler {
         program: &Program,
         optimize: bool,
     ) -> Result<crate::aether::AetherProgram, Diagnostic> {
+        let program_to_lower = self.program_to_lower_with_preloaded(program, optimize);
+        self.lower_aether_from_program(&program_to_lower, optimize, true, None, LintFlags::LOWERED)
+    }
+
+    /// [`Self::program_to_lower`] for a program that is one module of several.
+    fn program_to_lower_with_preloaded(&mut self, program: &Program, optimize: bool) -> Program {
         let optimized = self.optimize_for_lowering(program.clone(), optimize);
         let prepared = self.prepare_program_for_lowering_with_preloaded(&optimized);
         self.apply_hm_final(&prepared.hm_final);
         let mut program_to_lower = prepared.effective_program.into_owned();
         self.apply_named_field_desugar(&mut program_to_lower);
-        self.lower_aether_from_program(&program_to_lower, optimize, true, None)
+        program_to_lower
     }
 
     fn prepare_program_for_lowering_internal<'a>(
@@ -2347,6 +2393,8 @@ impl Compiler {
         let routed_program = routing.program;
         let program = if routing.changed { &routed_program } else { program };
 
+        self.collect_effect_aliases_for_contracts(program);
+        self.collect_transparent_type_aliases(program);
         self.collect_module_function_visibility(program);
         if matches!(mode, LoweringPreparationMode::WithPreloaded) {
             self.collect_module_adt_constructors(program);
@@ -2356,7 +2404,9 @@ impl Compiler {
         self.collect_effect_declarations(program);
         self.auto_expose_flow_modules();
 
-        if !self.class_env.classes.is_empty() {
+        let class_augmented = if self.class_env.classes.is_empty() {
+            Cow::Borrowed(program)
+        } else {
             let additional_reserved_names = self
                 .preloaded_imported_globals
                 .iter()
@@ -2389,25 +2439,18 @@ impl Compiler {
                 dispatch_options,
             );
             if extra.is_empty() {
-                let final_inference = self.infer_final_program(program);
-                FinalInferenceResult {
-                    effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
-                    hm_final: final_inference.hm_final,
-                }
+                Cow::Borrowed(program)
             } else {
-                let class_augmented = self.inject_generated_dispatch_functions(program, extra);
-                let final_inference = self.infer_final_program(&class_augmented);
-                FinalInferenceResult {
-                    effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
-                    hm_final: final_inference.hm_final,
-                }
+                Cow::Owned(self.inject_generated_dispatch_functions(program, extra))
             }
-        } else {
-            let final_inference = self.infer_final_program(program);
-            FinalInferenceResult {
-                effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
-                hm_final: final_inference.hm_final,
-            }
+        };
+
+        // @KI-324: this inference saw aliases that the first one had expanded.
+        let expanded = self.expand_aliases(&class_augmented);
+        let final_inference = self.infer_final_program(&expanded);
+        FinalInferenceResult {
+            effective_program: Cow::Owned(final_inference.effective_program.into_owned()),
+            hm_final: final_inference.hm_final,
         }
     }
 
@@ -6514,6 +6557,19 @@ impl Compiler {
         Ok(ir_text)
     }
 
+    /// Core as lowering leaves it, before any pass, with the types the lint
+    /// checks.
+    #[allow(clippy::result_large_err)]
+    pub fn dump_lowered_core(
+        &mut self,
+        program: &Program,
+        optimize: bool,
+    ) -> Result<String, Diagnostic> {
+        let program = self.program_to_lower(program, optimize);
+        let core = self.lower_typed_core_from_program(&program, true, LintFlags::LOWERED)?;
+        Ok(crate::core::display::display_program_debug(&core, &self.interner))
+    }
+
     /// Lower to Core IR, then to LIR, and return a human-readable dump.
     #[allow(clippy::result_large_err)]
     pub fn dump_lir(&mut self, program: &Program, optimize: bool) -> Result<String, Diagnostic> {
@@ -6597,17 +6653,19 @@ impl Compiler {
         emit_entry_main: bool,
     ) -> Result<crate::llvm::LlvmModule, Diagnostic> {
         let _ = self.phase_collection(program);
-        let optimized = self.optimize_for_lowering(program.clone(), optimize);
-        let prepared = self.prepare_program_for_lowering_with_preloaded(&optimized);
-        self.apply_hm_final(&prepared.hm_final);
-        let mut effective_program = prepared.effective_program.into_owned();
-        self.apply_named_field_desugar(&mut effective_program);
+        let effective_program = self.program_to_lower_with_preloaded(program, optimize);
         let mut pre_pass_core = None;
         let capture = self.debug_level.is_enabled().then_some(&mut pre_pass_core);
         self.intern_owned_clone_names(&effective_program.statements);
         // @KI-256: part b. A native module gives functions raw Int workers.
         self.raw_int_workers = true;
-        let aether = self.lower_aether_from_program(&effective_program, optimize, true, capture)?;
+        let aether = self.lower_aether_from_program(
+            &effective_program,
+            optimize,
+            true,
+            capture,
+            LintFlags::COMPILED,
+        )?;
         if let Some(core) = &pre_pass_core {
             self.record_debug_info(core);
         }
@@ -6767,8 +6825,16 @@ impl Compiler {
                 _ => None,
             })
             .collect();
-        let aether = self.lower_aether_report_program(program, optimize)?;
-        let mut metrics = ProgramMetrics::default();
+        let program = self.program_to_lower_with_preloaded(program, optimize);
+        let typed = self.lower_typed_core_from_program(&program, true, LintFlags::LOWERED)?;
+        let unsolved =
+            crate::core::passes::lint::types::check_types(&typed, Some(&self.interner)).unsolved;
+        let aether =
+            self.lower_aether_from_program(&program, optimize, true, None, LintFlags::LOWERED)?;
+        let mut metrics = ProgramMetrics {
+            core_unsolved_types: own.iter().filter_map(|name| unsolved.get(name)).sum(),
+            ..Default::default()
+        };
         for def in aether.defs().iter().filter(|def| own.contains(&def.name)) {
             metrics.aether.add(&crate::aether::collect_stats(&def.expr));
         }
@@ -7086,13 +7152,7 @@ impl Compiler {
     }
 
     pub(super) fn emit_closure_index(&mut self, idx: usize, num_free: usize) {
-        if num_free > MAX_SHORT_LOCAL {
-            self.emit(OpCode::OpClosureWide, &[idx, num_free]);
-        } else if u16::try_from(idx).is_ok() {
-            self.emit(OpCode::OpClosure, &[idx, num_free]);
-        } else {
-            self.emit(OpCode::OpClosureLong, &[idx, num_free]);
-        }
+        self.emit(closure_op(idx, num_free), &[idx, num_free]);
     }
 
     pub(super) fn emit_array_count(&mut self, count: usize) {
@@ -7104,11 +7164,7 @@ impl Compiler {
     }
 
     pub(super) fn emit_tuple_count(&mut self, count: usize) {
-        if u16::try_from(count).is_ok() {
-            self.emit(OpCode::OpTuple, &[count]);
-        } else {
-            self.emit(OpCode::OpTupleLong, &[count]);
-        }
+        self.emit(tuple_op(count), &[count]);
     }
 
     pub(super) fn emit_hash_count(&mut self, count: usize) {
@@ -8199,8 +8255,7 @@ impl Compiler {
             None, // no name
         ));
         let fn_idx = self.add_constant(Value::Function(func));
-        // Emit OpClosure with 0 free variables.
-        self.emit(OpCode::OpClosure, &[fn_idx, 0]);
+        self.emit_closure_index(fn_idx, 0);
     }
 
     /// Effect-availability predicate consulted during the AST → bytecode
