@@ -1,7 +1,8 @@
 /// Core-level tail-resumptive handler detection.
 ///
 /// A handler is tail-resumptive when every arm's body terminates with exactly
-/// one call to `resume(expr)` as its terminal expression on every code path.
+/// one call to `resume(expr)` as its terminal expression on every code path,
+/// and calls it nowhere else.
 /// For these handlers, the `evidence_pass` can rewrite Perform/Handle into
 /// explicit evidence passing (direct function calls).
 use std::collections::HashSet;
@@ -107,28 +108,47 @@ pub fn performs_nothing(
     children.into_iter().all(|child| performs_nothing(child, resume, pure_calls))
 }
 
-/// Check whether a handler arm body terminates with `resume(v)` on every path.
+/// Whether every path through a clause ends in one call of `resume`, and
+/// `resume` appears nowhere else.
+///
+/// @KI-339: called where the perform was, `resume` gives back its argument.
+/// That is what the clause gives only when it is the last thing it does.
 fn is_arm_tail_resumptive(resume_id: CoreBinderId, body: &CoreExpr) -> bool {
+    let last = |expr: &CoreExpr| is_arm_tail_resumptive(resume_id, expr);
+    let mentions = |expr: &CoreExpr| mentions(resume_id, expr);
     match body {
-        // Terminal: App(Var(resume), [arg]) — the ideal case.
-        CoreExpr::App { func, args, .. } => is_resume_var(resume_id, func) && args.len() == 1,
-
-        // Let: let x = e in <tail-resumptive body>
-        CoreExpr::Let { body, .. } => is_arm_tail_resumptive(resume_id, body),
-
-        // LetRec: letrec x = e in <tail-resumptive body>
-        CoreExpr::LetRec { body, .. } => is_arm_tail_resumptive(resume_id, body),
-
-        // LetRecGroup: letrec group in <tail-resumptive body>
-        CoreExpr::LetRecGroup { body, .. } => is_arm_tail_resumptive(resume_id, body),
-
-        // Case: all alternatives must be tail-resumptive.
-        CoreExpr::Case { alts, .. } => {
-            alts.iter().all(|alt| is_arm_tail_resumptive(resume_id, &alt.rhs))
+        CoreExpr::App { func, args, .. } => {
+            is_resume_var(resume_id, func) && args.len() == 1 && !mentions(&args[0])
         }
-
+        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
+            !mentions(rhs) && last(body)
+        }
+        CoreExpr::LetRecGroup { bindings, body, .. } => {
+            !bindings.iter().any(|(_, rhs)| mentions(rhs)) && last(body)
+        }
+        CoreExpr::Case { scrutinee, alts, .. } => {
+            !mentions(scrutinee)
+                && alts
+                    .iter()
+                    .all(|alt| !alt.guard.as_ref().is_some_and(mentions) && last(&alt.rhs))
+        }
         // Anything else is conservatively NOT tail-resumptive.
         _ => false,
+    }
+}
+
+/// Whether `expr` names `resume` anywhere in it. A handler inside it can bind
+/// the same `resume` again: a pass that copies a clause keeps its binders.
+fn mentions(resume_id: CoreBinderId, expr: &CoreExpr) -> bool {
+    let anywhere = |expr: &CoreExpr| mentions(resume_id, expr);
+    match expr {
+        CoreExpr::Handle { body, parameter, handlers, .. } => {
+            let mut clauses = handlers.iter().filter(|h| h.resume.id != resume_id);
+            anywhere(body)
+                || parameter.as_deref().is_some_and(anywhere)
+                || clauses.any(|h| anywhere(&h.body))
+        }
+        expr => is_resume_var(resume_id, expr) || expr.children().into_iter().any(anywhere),
     }
 }
 
