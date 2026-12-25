@@ -1,5 +1,5 @@
 import PrivateTypes.Shapes as Shapes
 
 module PrivateTypes.Through {
-    public fn circle() { Shapes.circle() }
+    public fn circle() -> Circle { Shapes.circle() }
 }
