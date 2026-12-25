@@ -198,6 +198,13 @@ pub(super) fn share_with_original(
                 || !param.rep.needs_rc()
         });
     let param = params[owned];
+    // @KI-346: a raw result held as a uniform word was boxed, and the box
+    // never released.
+    let result_rep = registry
+        .raw_results
+        .get(&original.id)
+        .filter(|(arity, _)| *arity == params.len())
+        .map_or(crate::core::FluxRep::TaggedRep, |&(_, rep)| rep);
     let mut next = first_free_temp(&body);
     let body = match *body {
         AetherExpr::Case { scrutinee, alts, join_ty, span: case_span }
@@ -219,7 +226,7 @@ pub(super) fn share_with_original(
                                 super::insert::FIRST_TEMP_SYMBOL
                                     + (next - super::insert::FIRST_TEMP_ID),
                             ),
-                            crate::core::FluxRep::TaggedRep,
+                            result_rep,
                         );
                         next += 1;
                         **shared_body = lend_to_original(
