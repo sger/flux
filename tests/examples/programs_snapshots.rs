@@ -27,6 +27,11 @@ fn programs_flow() {
 }
 
 #[test]
+fn programs_functions() {
+    run_subdir("functions");
+}
+
+#[test]
 fn programs_generics() {
     run_subdir("generics");
 }
@@ -49,6 +54,11 @@ fn programs_modules() {
 #[test]
 fn programs_namespaces() {
     run_subdir("namespaces");
+}
+
+#[test]
+fn programs_patterns() {
+    run_subdir("patterns");
 }
 
 #[test]
