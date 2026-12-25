@@ -1,18 +1,18 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/flow/base_duplicate_except_error.flx
+Fixture: tests/programs/flow/base_unknown_except_error.flx
 == compile ==
 failed (compile)
 == diagnostics ==
 error[E012]: Unknown Module Member
 
-Module `Flow` has no member named `print`.
+Module `Flow` has no member named `not_real`.
 
-  examples/flow/base_duplicate_except_error.flx:10:5
+  tests/programs/flow/base_unknown_except_error.flx:10:11
    |
-10 |     Flow.print("unreachable")
-   |     ^^^^^^^^^^
+10 |     print(Flow.not_real())
+   |           ^^^^^^^^^^^^^
 
 Hint:
   Check the module's public members or import the correct module.

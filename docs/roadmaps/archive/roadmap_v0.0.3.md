@@ -398,8 +398,8 @@ print(stats.1);  // 5
 - `to_option(either)` - convert to Option
 
 **Implementation:**
-1. Create `examples/flow/Option.flx`
-2. Create `examples/flow/Either.flx`
+1. Create `tests/programs/flow/Option.flx`
+2. Create `tests/programs/flow/Either.flx`
 3. Add comprehensive examples
 4. Write integration tests
 
@@ -422,8 +422,8 @@ fn process(data) {
 ```
 
 **Critical Files:**
-- `examples/flow/Option.flx` (new)
-- `examples/flow/Either.flx` (new)
+- `tests/programs/flow/Option.flx` (new)
+- `tests/programs/flow/Either.flx` (new)
 - `tests/flow_library_tests.rs` (new)
 
 ---

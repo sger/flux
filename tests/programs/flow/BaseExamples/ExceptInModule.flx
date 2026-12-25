@@ -1,6 +1,6 @@
 // parity-expected-stdout-begin
 // parity-expected-stdout-end
-// root: examples/flow
+// root: tests/programs/flow
 
 import Flow except [print]
 
