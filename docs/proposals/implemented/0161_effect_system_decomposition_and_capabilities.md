@@ -1,6 +1,6 @@
 - Feature Name: Effect System Decomposition and Capabilities
 - Start Date: 2026-04-18
-- Status: Implemented (2026-04-23: alias expansion, compiler-seeded decomposition, strict Flow audit, sealing, shared compiler/Aether Phase 3 registry cleanup, intrinsic-backed `Flow.Primops` declarations, prelude scheme authority, and `examples/sealing/` fixtures are in place; Rust HM primop injection remains only as a bootstrap fallback)
+- Status: Implemented (2026-04-23: alias expansion, compiler-seeded decomposition, strict Flow audit, sealing, shared compiler/Aether Phase 3 registry cleanup, intrinsic-backed `Flow.Primops` declarations, prelude scheme authority, and `tests/programs/sealing/` fixtures are in place; Rust HM primop injection remains only as a bootstrap fallback)
 - Proposal PR:
 - Flux Issue:
 - Depends on: [0160](0160_static_typing_hardening_closure.md) (Static Typing Hardening Closure), [0145](0145_type_classes.md) (Type Classes), [0086](0086_backend_neutral_core_ir.md) (Backend-Neutral Core IR)
@@ -265,7 +265,7 @@ Phase 1.5 (base audit) ships when:
 Phase 2 (sealing) ships when:
 - Done: `expr sealing { … }` parses, type-checks, and rejects row violations with the dedicated `E427` sealing diagnostic.
 - Done: `expr sealing (ambient - E)` parses and lowers away as a compile-time row-subset restriction.
-- Done: `examples/sealing/` covers allow, deny, `IO` alias expansion, algebraic subtraction, nested seals, and polymorphic callees.
+- Done: `tests/programs/sealing/` covers allow, deny, `IO` alias expansion, algebraic subtraction, nested seals, and polymorphic callees.
 
 Phase 3 (optimizer levels) ships when:
 - Done: `primop_effect` derives from `BuiltinEffectRegistry`.

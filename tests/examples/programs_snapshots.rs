@@ -57,6 +57,11 @@ fn programs_roots() {
 }
 
 #[test]
+fn programs_sealing() {
+    run_subdir("sealing");
+}
+
+#[test]
 fn programs_strict_types() {
     run_subdir("strict_types");
 }
