@@ -140,6 +140,11 @@ impl<'a> InferCtx<'a> {
         if let Some(field_ty) = self.resolve_named_field_access(&object_ty, member, expr.span()) {
             return field_ty;
         }
+        if self.report_private_field(&object_ty, member, expr.span()) {
+            // Not a fallback variable: one of those would add an E430 for the
+            // function that returns the field.
+            return self.env.alloc_infer_type_var();
+        }
         if !self.is_field_predicate_receiver(object, &object_ty) {
             return self.alloc_fallback_var();
         }

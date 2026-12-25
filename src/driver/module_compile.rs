@@ -122,6 +122,7 @@ fn seed_native_constructor_tags(
     for path in paths {
         if let Some(node) = nodes_by_path.get(path) {
             compiler.seed_native_constructor_tags(&node.program);
+            compiler.note_private_types(&node.program);
         }
     }
 }

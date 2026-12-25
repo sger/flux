@@ -234,6 +234,10 @@ impl<'a> InferCtx<'a> {
             }
             return;
         }
+        if let Pattern::Constructor { name, span: pattern_span, .. } = pattern {
+            let reads = private_types::positional_pattern_reads(fields);
+            self.report_private_constructor_pattern(*name, reads, *pattern_span);
+        }
         for field in fields {
             let fallback = self.alloc_fallback_var();
             self.bind_pattern_variables(field, &fallback, span);
@@ -253,6 +257,8 @@ impl<'a> InferCtx<'a> {
         span: Span,
     ) {
         let Some(info) = self.adt_constructor_types.get(&name).cloned() else {
+            let reads = private_types::named_pattern_reads(fields);
+            self.report_private_constructor_pattern(name, reads, span);
             self.bind_named_pattern_fallback(fields, span);
             return;
         };

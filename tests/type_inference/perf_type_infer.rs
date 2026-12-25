@@ -57,6 +57,7 @@ fn infer_program_perf_guard() {
                 effect_row_aliases: HashMap::new(),
                 class_env: None,
                 preloaded_adt_data: Vec::new(),
+                private_types: Default::default(),
             },
         );
         black_box(result.diagnostics.len());

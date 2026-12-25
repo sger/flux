@@ -195,6 +195,7 @@ pub fn infer_fixture(rel: &str) -> InferredFixture {
             effect_row_aliases: HashMap::new(),
             class_env: Some(class_env),
             preloaded_adt_data: Vec::new(),
+            private_types: Default::default(),
         },
     );
     InferredFixture { result, interner, source }
