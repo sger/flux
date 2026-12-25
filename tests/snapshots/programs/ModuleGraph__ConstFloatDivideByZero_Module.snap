@@ -1,15 +1,15 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/ModuleGraph/ConstFloatDivideByZero_Module.flx
+Fixture: tests/programs/ModuleGraph/ConstFloatDivideByZero_Module.flx
 == compile ==
 failed (module)
 == diagnostics ==
 error[E024]: Module Path Mismatch
 
-Module name `ModuleGraph.ConstFloatDivideByZero` doesn't match file path `examples/ModuleGraph/ConstFloatDivideByZero_Module.flx`.
+Module name `ModuleGraph.ConstFloatDivideByZero` doesn't match file path `tests/programs/ModuleGraph/ConstFloatDivideByZero_Module.flx`.
 
-  examples/ModuleGraph/ConstFloatDivideByZero_Module.flx:6:1
+  tests/programs/ModuleGraph/ConstFloatDivideByZero_Module.flx:6:1
   |
 6 | module ModuleGraph.ConstFloatDivideByZero {
   | ^

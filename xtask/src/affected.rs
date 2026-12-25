@@ -771,7 +771,7 @@ mod tests {
 
     #[test]
     fn an_example_selects_its_directorys_test_function() {
-        let selection = select(&["examples/ModuleGraph/main.flx"]);
+        let selection = select(&["tests/programs/ModuleGraph/main.flx"]);
         assert_eq!(
             filters(&selection),
             [

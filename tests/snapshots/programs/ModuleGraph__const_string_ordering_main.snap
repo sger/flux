@@ -1,7 +1,7 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/ModuleGraph/const_string_ordering_main.flx
+Fixture: tests/programs/ModuleGraph/const_string_ordering_main.flx
 == compile ==
 failed (module)
 == diagnostics ==
@@ -9,13 +9,13 @@ error[E018]: Import Not Found
 
 Cannot find module `ModuleGraph.ConstStringOrdering` to import.
 
-  examples/ModuleGraph/const_string_ordering_main.flx:4:1
+  tests/programs/ModuleGraph/const_string_ordering_main.flx:4:1
   |
 4 | import ModuleGraph.ConstStringOrdering
   | ^
 
 Hint:
   Check that: 1) The module file exists (e.g., `ModuleGraph.ConstStringOrdering.flx`), 2) The file is in a module root directory (current dir or ./src by default), 3) The module path matches the file structure (e.g., `Foo.Bar` → `Foo/Bar.flx`). Use `--root` flag to add more search paths.
-  Looked for module `ModuleGraph.ConstStringOrdering` under roots: examples/ModuleGraph, src, lib (imported from examples/ModuleGraph/const_string_ordering_main.flx).
+  Looked for module `ModuleGraph.ConstStringOrdering` under roots: tests/programs/ModuleGraph, src, lib (imported from tests/programs/ModuleGraph/const_string_ordering_main.flx).
 == stdout ==
 <not executed>
