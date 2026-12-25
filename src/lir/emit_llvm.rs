@@ -1628,7 +1628,17 @@ impl<'a> FnEmitter<'a> {
                     rhs: self.i64_const(1),
                 });
             }
-            LirInstr::UntagInt { dst, val } | LirInstr::UnboxInt { dst, val, .. } => {
+            // @KI-039: a word that is not inline is a box.
+            LirInstr::UnboxInt { dst, val, release } => {
+                let helper = if *release { "flux_unbox_int_move" } else { "flux_unbox_int" };
+                self.call_fastcc(
+                    Some(self.var_local(*dst)),
+                    helper,
+                    vec![(LlvmType::i64(), self.var(*val))],
+                    LlvmType::i64(),
+                );
+            }
+            LirInstr::UntagInt { dst, val } => {
                 // Pointer-tag untag int: val >> 1 (arithmetic shift)
                 self.emit(LlvmInstr::Binary {
                     dst: self.var_local(*dst),
@@ -4213,6 +4223,7 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
         name,
         // Pointer-tag tag/untag
         "flux_tag_int" | "flux_untag_int" | "flux_is_ptr"
+        | "flux_unbox_int" | "flux_unbox_int_move"
         | "flux_tag_thunk" | "flux_untag_thunk_ptr" | "flux_is_thunk"
         | "flux_tag_boxed_ptr" | "flux_untag_boxed_ptr"
         // Integer arithmetic
