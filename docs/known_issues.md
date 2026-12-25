@@ -136,8 +136,7 @@ Compiled as the entry file, a module's object defines `flux_main`. Compiled as
 an import, it doesn't. The cache key is the same for both, so whichever was
 compiled first is reused. The other way round, a file that was an entry first
 and is imported later brings a second `flux_main`: "duplicate symbol
-'_flux_main'", as `examples/aoc/2024/day02.flx` gives after its own modules
-have been run.
+'_flux_main'", which a program gives after its own modules have been run.
 
 [KI-110](#ki-110) is the uncached failure to link a module without `main`.
 
@@ -298,7 +297,7 @@ defaulted when `inner` is generalised; not confirmed.
 
 ### KI-322 — `.0` on a value that isn't a tuple compiles
 
-**Severity:** High (natively a wrong value or a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/aoc/2025/aoc_day12_haskell_style.flx`
+**Severity:** High (natively a wrong value or a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
 
 ```flux
 fn main() with IO {
@@ -311,10 +310,25 @@ fn main() with IO {
 When the object's type is known and isn't a tuple, inference gives the
 projection an unknown type and reports nothing.
 
-It can't simply be an error yet. In `aoc_day12_haskell_style.flx` the value is
-a tuple, and the program is right, but [KI-321](#ki-321) gives it the type of
-an array. Fix that one first. Until then Core's typed lint doesn't check such
-a projection.
+It can't simply be an error yet. This program is right, and prints 20 on both
+backends, but [KI-321](#ki-321) gives `area` the type of an array:
+
+```flux
+fn area_at(areas, i: Int) {
+    match areas[i] {
+        Some(area) -> area,
+        _ -> [||],
+    }
+}
+
+fn main() with IO {
+    let area = area_at([|(4, 5)|], 0)
+    print(area.0 * area.1)
+}
+```
+
+Fix that one first. Until then Core's typed lint doesn't check such a
+projection.
 
 **Workaround:** none needed in a correct program.
 
@@ -3414,18 +3428,6 @@ isn't known; [KI-122](#ki-122)'s fix (6afe53eb) is the likely one. The HTTP
 examples, which need a server, are not rechecked, so this stays open for them.
 0190 S17d's generated programs send values between fibers over channels.
 
-### KI-109 — Natively, indexing fails with "index operator not supported: Object" in AoC 2025 day 8
-
-**Severity:** Medium · **Area:** Native backend, indexing · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
-
-```
-$ flux --native --no-cache examples/aoc/2025/aoc_day8_part1.flx
-error[E1009]: index operator not supported: Object
-```
-
-`vm` and `vm_opt` print the answer; `llvm` and `llvm_opt` stop with this
-error. Not yet reduced to the indexing expression involved.
-
 ### KI-110 — Natively, a module file without `main` that imports others fails to link
 
 **Severity:** Low · **Area:** Native backend, linking · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
@@ -4355,8 +4357,7 @@ since it has no `let` to generalize.
 
 **It blocked E1 a second time, and no longer does.** 0185 stage 5 converts tuple projection onto
 the same predicate, so `r.0` in this shape becomes `E491` where it used to
-compile — `examples/aoc/2025/aoc_day11_haskell_style.flx` is exactly this
-program. It compiled before only because the old code unified an unresolved
+compile, and an example program had exactly this shape. It compiled before only because the old code unified an unresolved
 receiver with a *guessed* tuple shape, which is to say it was typed by luck
 rather than by inference. Both of E1's blockers ([KI-095](#ki-095) and this) are
 pre-existing holes in what it copies, not defects in the conversion.
@@ -4890,6 +4891,36 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-109 — Natively, an array read from a tuple was used after it was freed — FIXED 2026-10-21
+
+**Severity:** High (a crash or a silent wrong answer) · **Area:** Aether, tuple fields · **Verified:** 2026-10-17; **verified fixed** 2026-12-25 (`vm`, `vm_opt`, `llvm`, `llvm_opt` and `llvm_heap`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+
+```flux
+import Flow.Array as Array
+
+fn main() with IO {
+    fn first(state) { state.0 }
+
+    fn step(state, k) {
+        let xs = first(state)
+        if k % 3 == 0 { state } else { (Array.push(xs, k), k) }
+    }
+
+    let end = fold(range(0, 3000), ([||], 0), \(state, k) -> step(state, k))
+    print(Array.sum(first(end)))
+}
+```
+
+This prints 3000000. Natively it crashed or printed 2999. It was filed from an
+example program that stopped with "index operator not supported: Object", since
+the freed array's memory held another value by the time it was indexed. A small
+input worked, which hid that the cause was memory and not indexing.
+
+**Fixed** by cd6d3f56, which copies a tuple's field before an owned use of it.
+Its parent, 404476c4, still fails on both this program and the original one.
+
+Pinned by `tests/parity/tuple_fold_state_kept_or_rebuilt_ki109.flx`.
 
 ### KI-340 — A call of `list` is accepted at any type — FIXED 2026-12-24
 
@@ -10351,7 +10382,7 @@ inside one function, which caused three different failures:
 
 It needs the highest ids in the unit lowered to be a pattern's, so it mostly
 hit small modules: a detector run on both paths over `examples`, `tests`, `lib`
-and `benchmarks` found it in `int_at` in `examples/aoc/2024/Aoc2024Shared.flx`,
+and `benchmarks` found it in one example's `int_at`, like `at` above,
 reported from 5 of the 1,644 files.
 
 **Fixed:** the search counts the variables patterns bind, at any depth. The same
