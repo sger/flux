@@ -648,7 +648,7 @@ fn dump_aether_and_native_trace_aether_share_report_content() {
 #[test]
 fn snapshot_ki_098_baseline_core_def() {
     assert_core_def_snapshot(
-        "examples/generics/failing/degraded/ki_098_baseline_one_instantiation.flx",
+        "tests/programs/generics/failing/degraded/ki_098_baseline_one_instantiation.flx",
         "copy_head",
         "dump_core_def",
     );
@@ -657,7 +657,7 @@ fn snapshot_ki_098_baseline_core_def() {
 #[test]
 fn snapshot_ki_098_despecialised_core_def() {
     assert_core_def_snapshot(
-        "examples/generics/failing/degraded/ki_098_despecialised_two_instantiations.flx",
+        "tests/programs/generics/failing/degraded/ki_098_despecialised_two_instantiations.flx",
         "copy_head",
         "dump_core_def",
     );

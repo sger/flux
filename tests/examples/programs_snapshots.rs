@@ -12,6 +12,11 @@ fn programs_diagnostics() {
 }
 
 #[test]
+fn programs_generics() {
+    run_subdir("generics");
+}
+
+#[test]
 fn programs_type_classes() {
     run_subdir("type_classes");
 }
