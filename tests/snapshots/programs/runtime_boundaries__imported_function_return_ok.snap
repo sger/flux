@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/type_inference/numeric_defaulting_binding_finalization.flx
+Fixture: tests/programs/runtime_boundaries/imported_function_return_ok.flx
 == compile ==
 ok
 == diagnostics ==

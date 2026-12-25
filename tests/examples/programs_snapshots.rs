@@ -57,6 +57,11 @@ fn programs_roots() {
 }
 
 #[test]
+fn programs_runtime_boundaries() {
+    run_subdir("runtime_boundaries");
+}
+
+#[test]
 fn programs_sealing() {
     run_subdir("sealing");
 }
@@ -69,6 +74,11 @@ fn programs_strict_types() {
 #[test]
 fn programs_type_classes() {
     run_subdir("type_classes");
+}
+
+#[test]
+fn programs_type_inference() {
+    run_subdir("type_inference");
 }
 
 #[test]

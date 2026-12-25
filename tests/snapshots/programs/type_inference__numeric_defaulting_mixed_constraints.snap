@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/type_inference/numeric_defaulting_local_let.flx
+Fixture: tests/programs/type_inference/numeric_defaulting_mixed_constraints.flx
 == compile ==
 ok
 == diagnostics ==
