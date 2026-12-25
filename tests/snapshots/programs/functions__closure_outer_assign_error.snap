@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/functions/closure_outer_assign_error.flx
+Fixture: tests/programs/functions/closure_outer_assign_error.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E003]: Outer Assignment
 
 Cannot assign to variable `x` from outer scope.
 
-  examples/functions/closure_outer_assign_error.flx:6:9
+  tests/programs/functions/closure_outer_assign_error.flx:6:9
   |
 6 |         x = 2;
   |         ^^^^^^

@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/functions/immutability_invalid.flx
+Fixture: tests/programs/functions/immutability_invalid.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E002]: Immutable Binding
 
 Cannot reassign to immutable variable `a`.
 
-  examples/functions/immutability_invalid.flx:4:1
+  tests/programs/functions/immutability_invalid.flx:4:1
   |
 4 | a = 10;
   | ^^^^^^^

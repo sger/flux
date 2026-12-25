@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/functions/function_redeclaration_error.flx
+Fixture: tests/programs/functions/function_redeclaration_error.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E001]: Duplicate Name
 
 Duplicate binding: `my_func` is already defined.
 
-  examples/functions/function_redeclaration_error.flx:6:1
+  tests/programs/functions/function_redeclaration_error.flx:6:1
   |
 6 | fn my_func() {
   | ^^^^^^^^^^^^
@@ -18,7 +18,7 @@ Hint:
   Use a different name or remove the previous definition.
 
    = note: first defined here
-  examples/functions/function_redeclaration_error.flx:2:1
+  tests/programs/functions/function_redeclaration_error.flx:2:1
   |
 2 | fn my_func() {
   | ^^^^^^^^^^^^
