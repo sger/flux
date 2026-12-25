@@ -2481,8 +2481,9 @@ leaves 6 blocks, and ten parses of `{"a": "b"}` in a recursive function leave
 on the parse side. The VM prints the same. In heap parity it is all of
 `json_derived_codecs.flx` (10 blocks), `json_derived_decode_errors.flx` (41),
 `json_parse_stringify_sorts_keys.flx` (26),
-`json_int_decode_rejects_fractions.flx` (2) and
-`json_integer_round_trip.flx` (2).
+`json_int_decode_rejects_fractions.flx` (2), `json_integer_round_trip.flx`
+(2), `json_as_int_large_float_ki265.flx` (6) and `json_int_boxed_ki039.flx`
+(13, three of them boxed Ints).
 
 Likely cause, not traced: `json_parse_prim` is `primop JsonParse`
 (`lib/Flow/Json.flx:41`), and `flux_json_parse` (`runtime/c/json.c`) builds a
