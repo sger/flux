@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/sealing/nested_sealing.flx
+Fixture: tests/programs/sealing/allow_console.flx
 == compile ==
 ok
 == diagnostics ==
