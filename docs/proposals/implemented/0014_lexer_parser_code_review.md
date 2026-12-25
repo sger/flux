@@ -32,8 +32,8 @@ The technical details below consolidate implementation, validation, and policy n
 
 ### Consolidated technical points
 
-- **Consolidated technical points:** - **Current State:** **Files:** [src/syntax/lexer/mod.rs](../src/syntax/lexer/mod.rs) + lexer submodules - **✅ Strengths:** 1. **Clear Responsibilities** - Clean separation betw...
-- **Current State:** **Files:** [src/syntax/lexer/mod.rs](../src/syntax/lexer/mod.rs) + lexer submodules
+- **Consolidated technical points:** - **Current State:** **Files:** [src/syntax/lexer/mod.rs](../../../src/syntax/lexer/mod.rs) + lexer submodules - **✅ Strengths:** 1. **Clear Responsibilities** - Clean separation betw...
+- **Current State:** **Files:** [src/syntax/lexer/mod.rs](../../../src/syntax/lexer/mod.rs) + lexer submodules
 - **✅ Strengths:** 1. **Clear Responsibilities** - Clean separation between character reading and token scanning - Good handling of string interpolation edge cases - Proper line/column tracking
 - **1. **String Handling Could Be More Robust**:** **Issue:** Escape sequence handling is permissive ```rust // Line 323: Unknown escapes just return the character Some(c) => { // Unknown escape - just return the character as-is...
 - **2. **Number Parsing Could Be More Strict**:** **Analysis:** The concern about parsing malformed numbers like `1.2.3` is not actually a lexer issue.
@@ -69,8 +69,8 @@ The technical details below consolidate implementation, validation, and policy n
 ### References
 
 - [Phase 2 Module Split](0012_phase2_module_split_plan.md)
-- [Lexer Implementation](../src/syntax/lexer/mod.rs)
-- [Parser Implementation](../src/syntax/parser/)
+- [Lexer Implementation](../../../src/syntax/lexer/mod.rs)
+- [Parser Implementation](../../../src/syntax/parser)
 - **Crafting Interpreters:** Chapter on Lexing & Parsing
 
 ### References

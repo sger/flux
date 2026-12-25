@@ -56,15 +56,15 @@ Validation evidence:
 Flux already has working effect syntax — `effect Console { print: String -> () }`,
 `perform Console.print(s)`, `handle Console { print(resume, s) -> … }`
 all parse and execute today, demonstrated by
-[examples/guide_type_system/05_perform_handle_basics.flx](../../examples/guide_type_system/05_perform_handle_basics.flx).
+[examples/guide_type_system/05_perform_handle_basics.flx](../../../examples/guide_type_system/05_perform_handle_basics.flx).
 
 But the IO primops do not go through that machinery. In
-[src/core/passes/primop_promote.rs:26-31](../../src/core/passes/primop_promote.rs#L26-L31),
+[src/core/passes/primop_promote.rs:26-31](../../../src/core/passes/primop_promote.rs#L26-L31),
 calls like `println(x)` are promoted directly to `CorePrimOp::Println`
 and lowered to a direct C call to `flux_println` in
-[runtime/c/flux_rt.c:229-237](../../runtime/c/flux_rt.c#L229-L237). The
+[runtime/c/flux_rt.c:229-237](../../../runtime/c/flux_rt.c#L229-L237). The
 `with IO` annotations on functions in
-[lib/Flow/IO.flx](../../lib/Flow/IO.flx) are tracked by the type
+[lib/Flow/IO.flx](../../../lib/Flow/IO.flx) are tracked by the type
 system, but no `perform` is ever emitted, no handler frame exists at
 runtime, and there is no way for a test to intercept the call.
 
@@ -96,12 +96,12 @@ proposal is the 0157/0158-shaped task for 0099 Part 1.
 Investigation of `https://github.com/koka-lang/koka` confirmed
 that Koka declares `console`, `fsys`, `net`, `ui` as kind-`X` phantom
 types with no operations
-([koka/lib/std/core.kk:54-78](../../koka/lib/std/core.kk#L54-L78),
-[koka/lib/std/core/console.kk:23](../../koka/lib/std/core/console.kk#L23))
+(koka/lib/std/core.kk:54-78,
+koka/lib/std/core/console.kk:23)
 and calls `kk_print` directly via `extern`
-([koka/kklib/src/string.c:872](../../koka/kklib/src/string.c#L872)).
+(koka/kklib/src/string.c:872).
 Mocking is a global redirect ref
-([koka/lib/std/core/console.kk:33-35](../../koka/lib/std/core/console.kk#L33-L35)),
+(koka/lib/std/core/console.kk:33-35),
 not a handler swap. Zero tests in the Koka repo install a `console`
 handler.
 
@@ -186,7 +186,7 @@ fn test_greets_world() {
 #### 1. Primop promotion rewrites to `Perform`
 
 Today in
-[src/core/passes/primop_promote.rs:26-31](../../src/core/passes/primop_promote.rs#L26-L31):
+[src/core/passes/primop_promote.rs:26-31](../../../src/core/passes/primop_promote.rs#L26-L31):
 
 ```
 App(Var("println"),  [s]) → PrimOp(Println,  [s])
@@ -245,7 +245,7 @@ preparation paths.
 
 #### 4. `lib/Flow/IO.flx` migration
 
-[lib/Flow/IO.flx](../../lib/Flow/IO.flx) functions currently declare
+[lib/Flow/IO.flx](../../../lib/Flow/IO.flx) functions currently declare
 `with IO`. After 0161, `IO` is an alias over the decomposed labels. No
 function-body edits are required — calls to `println(v)`,
 `read_file(path)`, etc. inside these functions route through the

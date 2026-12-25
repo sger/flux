@@ -1,9 +1,9 @@
 - Feature Name: Typeclass Soundness and Extension Roadmap
 - Start Date: 2026-08-29
-- Status: Draft
+- Status: Implemented
 - Proposal PR:
 - Flux Issue:
-- Depends on: [0145](implemented/0145_type_classes.md), [0146](implemented/0146_type_class_hardening.md), [0147](implemented/0147_constrained_type_params_and_instance_contexts.md), [0150](implemented/0150_hkt_instance_resolution.md), [0151](implemented/0151_module_scoped_type_classes.md), [0168](implemented/0168_hkt_polymorphic_dispatch_completion.md)
+- Depends on: [0145](0145_type_classes.md), [0146](0146_type_class_hardening.md), [0147](0147_constrained_type_params_and_instance_contexts.md), [0150](0150_hkt_instance_resolution.md), [0151](0151_module_scoped_type_classes.md), [0168](0168_hkt_polymorphic_dispatch_completion.md)
 
 # Proposal 0179: Typeclass Soundness and Extension Roadmap
 

@@ -2,9 +2,9 @@
 - Start Date: 2026-10-13
 - Proposal PR:
 - Flux Issue:
-- Status: Draft
-- Depends on: [0038](0038_deterministic_effect_replay.md) (replay semantics and CLI; implemented by this proposal's S1), [0162](implemented/0162_unified_effect_handler_runtime.md) (yield-based handler runtime), [0174](0174_async_effect_concurrency.md) (fibers, tasks, channels), [0163](0163_flux_language_server.md) (crate and editor-extension pattern)
-- Relates to: [0129](0129_vm_improvements_ghc_inspired.md) (absorbs Phase 3), [0024](0024_runtime_instrumentation_and_value_tracer.md) (first consumer of Part A), [0076](0076_debug_toolkit.md) (print and dump tooling), [0122](implemented/0122_explicit_stack_and_tco.md) (its native-stack description no longer holds), [0175](0175_interactive_repl.md) / [0176](0176_interactive_repl_persistent_engine.md) (REPL `:break` / `:step`)
+- Status: Partially Implemented
+- Depends on: [0038](implemented/0038_deterministic_effect_replay.md) (replay semantics and CLI; implemented by this proposal's S1), [0162](implemented/0162_unified_effect_handler_runtime.md) (yield-based handler runtime), [0174](0174_async_effect_concurrency.md) (fibers, tasks, channels), [0163](0163_flux_language_server.md) (crate and editor-extension pattern)
+- Relates to: [0129](0129_vm_improvements_ghc_inspired.md) (absorbs Phase 3), [0024](0024_runtime_instrumentation_and_value_tracer.md) (first consumer of Part A), [0076](0076_debug_toolkit.md) (print and dump tooling), [0122](implemented/0122_explicit_stack_and_tco.md) (its native-stack description no longer holds), [0175](implemented/0175_interactive_repl.md) / [0176](implemented/0176_interactive_repl_persistent_engine.md) (REPL `:break` / `:step`)
 
 # Proposal 0188: Flux Debugger — DAP, DWARF and time travel
 
@@ -72,7 +72,7 @@ with no file, line or variables.
 - [0129](0129_vm_improvements_ghc_inspired.md) Phase 3 sketches `OpBreakpoint`.
 - [0024](0024_runtime_instrumentation_and_value_tracer.md) sketches VM observer
   hooks. Part A is not implemented: there is no observer trait in `src/`.
-- [0038](0038_deterministic_effect_replay.md) sketches record and replay. Its
+- [0038](implemented/0038_deterministic_effect_replay.md) sketches record and replay. Its
   event list predates Env, Process, `Fs*` and async.
 - [0163](0163_flux_language_server.md) mentions a `flux-dap` crate as future work.
 

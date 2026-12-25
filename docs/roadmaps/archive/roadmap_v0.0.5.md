@@ -96,7 +96,7 @@ focuses on filling the remaining language gaps that block real-world adoption.
 
 ### M1: Compiler Phase Pipeline (0044) — Weeks 1-2
 
-**Proposal:** [0044_compiler_phase_pipeline_refactor.md](../proposals/0044_compiler_phase_pipeline_refactor.md)
+**Proposal:** [0044_compiler_phase_pipeline_refactor.md](../../proposals/implemented/0044_compiler_phase_pipeline_refactor.md)
 
 **Problem:** The bytecode compiler is concentrated in three large files:
 - `mod.rs` — 3033 lines (state, inference, validation, codegen)
@@ -139,7 +139,7 @@ cargo run -- parity-check tests/parity
 
 ### M2: Traits Phase A (0053) — Weeks 3-5
 
-**Proposal:** [0053_traits_and_typeclasses.md](../proposals/0053_traits_and_typeclasses.md)
+**Proposal:** [0053_traits_and_typeclasses.md](../../proposals/superseded/0053_traits_and_typeclasses.md)
 
 **Scope (Phase A only):**
 
@@ -184,7 +184,7 @@ impl Show for Int {
 
 ### M3: Typed Records (0048) — Week 6
 
-**Proposal:** [0048_typed_record_types.md](../proposals/0048_typed_record_types.md)
+**Proposal:** [0048_typed_record_types.md](../../proposals/superseded/0048_typed_record_types.md)
 
 **Syntax:**
 ```flux

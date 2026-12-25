@@ -88,7 +88,7 @@ HashMap<Rc<str>, Object>
 
 3. **Related:**
    - [Proposal 0001: Module Constants](./0001_module_constants.md)
-   - [COMPILER_ARCHITECTURE.md](../COMPILER_ARCHITECTURE.md) - Phase 3 overview
+   - [compiler_architecture.md](../../internals/compiler_architecture.md) - Phase 3 overview
 
 ### Option A: Rc<str> (Shared String References)
 

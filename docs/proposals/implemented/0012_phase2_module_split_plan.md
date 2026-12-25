@@ -99,7 +99,7 @@ The technical details below consolidate implementation, validation, and policy n
 
 - [Phase 1 Module Split](0006_phase1_module_split_plan.md)
 - [Visitor Pattern Proposal](0007_visitor_pattern.md)
-- [Compiler Architecture](../architecture/compiler_architecture.md)
+- [Compiler Architecture](../../internals/compiler_architecture.md)
 - Rust API Guidelines: [Module Organization](https://rust-lang.github.io/api-guidelines/organization.html)
 
 ### References

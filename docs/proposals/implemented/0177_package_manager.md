@@ -4,10 +4,10 @@
 - Completion Date: 2026-08-26
 - Proposal PR:
 - Flux Issue:
-- Supersedes: [0015_package_module_workflow_mvp.md](0015_package_module_workflow_mvp.md) (the MVP sketch; this proposal subsumes and completes it)
+- Supersedes: [0015_package_module_workflow_mvp.md](../superseded/0015_package_module_workflow_mvp.md) (the MVP sketch; this proposal subsumes and completes it)
 - Requires (for a Flux implementation): [0178_os_capabilities_for_tooling.md](0178_os_capabilities_for_tooling.md)
-- Builds on: the module graph ([../../src/syntax/module_graph/module_resolution.rs](../../src/syntax/module_graph/module_resolution.rs)), module interfaces ([../../src/types/module_interface.rs](../../src/types/module_interface.rs)), the cache layout ([../../src/shared/cache_paths.rs](../../src/shared/cache_paths.rs)), and the CLI driver split ([0154](0154_cli_driver_split.md))
-- Relates to: [0163_flux_language_server.md](../0163_flux_language_server.md), [0175_interactive_repl.md](../0175_interactive_repl.md), [0011_phase2_module_system_enhancements.md](../0011_phase2_module_system_enhancements.md)
+- Builds on: the module graph ([../../src/syntax/module_graph/module_resolution.rs](../../../src/syntax/module_graph/module_resolution.rs)), module interfaces ([../../src/types/module_interface.rs](../../../src/types/module_interface.rs)), the cache layout ([../../src/shared/cache_paths.rs](../../../src/shared/cache_paths.rs)), and the CLI driver split ([0154](0154_cli_driver_split.md))
+- Relates to: [0163_flux_language_server.md](../0163_flux_language_server.md), [0175_interactive_repl.md](0175_interactive_repl.md), [0011_phase2_module_system_enhancements.md](../0011_phase2_module_system_enhancements.md)
 
 # Proposal 0177: Flux Package Manager
 
@@ -188,7 +188,7 @@ strongest argument for doing this work now. Three concrete defects, each verifie
 against the current tree:
 
 1. **The stdlib is found by a CWD-relative path.** `inject_flow_prelude`
-   ([../../src/driver/frontend.rs:92](../../src/driver/frontend.rs#L92)) does
+   ([../../src/driver/frontend.rs:92](../../../src/driver/frontend.rs#L92)) does
    `Path::new("lib").join("Flow")` and silently returns if it does not exist.
    Running a program that imports `Flow.List` from any directory other than the
    compiler checkout fails:
@@ -204,13 +204,13 @@ against the current tree:
    standard library.
 
 2. **Module roots are CWD-relative too.** `collect_roots`
-   ([../../src/driver/frontend.rs:146](../../src/driver/frontend.rs#L146)) pushes
+   ([../../src/driver/frontend.rs:146](../../../src/driver/frontend.rs#L146)) pushes
    `Path::new("src")` and `Path::new("lib")` — relative to the *process working
    directory*, not to the entry file or project root. `flux run foo/bar.flx` and
    `cd foo && flux run bar.flx` therefore see different module roots.
 
 3. **Project root detection keys on `Cargo.toml`.** `find_project_root`
-   ([../../src/shared/cache_paths.rs:74](../../src/shared/cache_paths.rs#L74))
+   ([../../src/shared/cache_paths.rs:74](../../../src/shared/cache_paths.rs#L74))
    walks up looking for `Cargo.toml` to place `target/flux`. In a Flux user's
    project there is no `Cargo.toml`, so every build silently falls back to a
    `.flux/cache` directory beside the entry file.
@@ -263,7 +263,7 @@ turns the collision problem into a naming convention the manifest enforces.
 ### The compiler already has the hard parts
 
 Flux is unusually well positioned. `ModuleInterface`
-([../../src/types/module_interface.rs:102](../../src/types/module_interface.rs#L102))
+([../../src/types/module_interface.rs:102](../../../src/types/module_interface.rs#L102))
 already records `source_hash`, `compiler_version`, `semantic_config_hash`,
 `interface_fingerprint`, and `dependency_fingerprints`. That is exactly the pair
 of hashes a build system needs — an *input* hash over the build inputs and an
@@ -276,8 +276,8 @@ this, not reinvent it.
 
 [`roadmap_to_1_0_0.md`](../../roadmaps/roadmap_to_1_0_0.md) lists "a coherent
 standard library and package/module workflow" as a 1.0 requirement, and
-[`roadmap_v0.0.6.md`](../../roadmaps/roadmap_v0.0.6.md) M5 scopes a package MVP.
-The existing [0015](0015_package_module_workflow_mvp.md) is a normalization-damaged
+[`roadmap_v0.0.6.md`](../../roadmaps/archive/roadmap_v0.0.6.md) M5 scopes a package MVP.
+The existing [0015](../superseded/0015_package_module_workflow_mvp.md) is a normalization-damaged
 stub (duplicated headings, elided body text, no resolver/lock/store design); it is
 not implementable as written. This proposal replaces it.
 
@@ -379,7 +379,7 @@ proposals do not relitigate them.
 duplicates only if the compiler gives each instance a distinct symbol namespace.
 Flux cannot: the VM linker keys globals by flat string name —
 `VmAssemblyContext::global_map_for`
-([../../src/compiler/module_linker.rs:73](../../src/compiler/module_linker.rs#L73))
+([../../src/compiler/module_linker.rs:73](../../../src/compiler/module_linker.rs#L73))
 looks up `binding.name` in a `HashMap<String, usize>` and, on a `Defined`
 collision, **silently reuses the existing global**. Two versions of one package
 would not error; they would silently alias each other's functions. The resolver
@@ -607,7 +607,7 @@ silently ignored.
 #### Module namespacing and resolution
 
 The namespace rule is enforced in the module graph. `resolve_import_path`
-([../../src/syntax/module_graph/module_resolution.rs:165](../../src/syntax/module_graph/module_resolution.rs#L165))
+([../../src/syntax/module_graph/module_resolution.rs:165](../../../src/syntax/module_graph/module_resolution.rs#L165))
 currently searches a flat list of roots and errors on multiple matches. It gains a
 package-aware layer:
 
@@ -633,7 +633,7 @@ toolchain-relative path rather than CWD-relative `lib/Flow`. Discovery order:
 `FLUX_STDLIB` env override → path relative to the running executable
 (`../lib/Flow`, `../share/flux/lib/Flow`) → the ancestor walk the LSP already
 implements in `find_flow_dir`
-([../../src/lsp_support.rs:342](../../src/lsp_support.rs#L342)) for
+([../../src/lsp_support.rs:342](../../../src/lsp_support.rs#L342)) for
 development checkouts. This single change is what makes an installed `flux`
 binary work at all, and it is worth landing first even independently of the rest.
 
@@ -643,11 +643,11 @@ everything else.
 #### Project root and cache location
 
 `find_project_root` currently walks up looking for `Cargo.toml`
-([../../src/shared/cache_paths.rs:74](../../src/shared/cache_paths.rs#L74)). It
+([../../src/shared/cache_paths.rs:74](../../../src/shared/cache_paths.rs#L74)). It
 must look for `flux.toml`, falling back to `Cargo.toml` only for the compiler's
 own test corpus. Build artifacts land in `<project-root>/target/flux/`.
 
-`collect_roots` ([../../src/driver/frontend.rs:146](../../src/driver/frontend.rs#L146))
+`collect_roots` ([../../src/driver/frontend.rs:146](../../../src/driver/frontend.rs#L146))
 must compute roots relative to the **manifest directory**, not the process working
 directory, so that `flux run foo/bar.flx` and `cd foo && flux run bar.flx` behave
 identically.
@@ -718,7 +718,7 @@ A package manager may permit semver-incompatible duplicates of one package only
 if the compiler gives each instance a distinct symbol namespace. Flux cannot do
 this today. The VM linker keys globals by flat
 string name — `VmAssemblyContext::global_map_for`
-([../../src/compiler/module_linker.rs:73](../../src/compiler/module_linker.rs#L73))
+([../../src/compiler/module_linker.rs:73](../../../src/compiler/module_linker.rs#L73))
 looks up `binding.name` in a `HashMap<String, usize>` and, on a `Defined`
 collision, **silently reuses the existing global**. Two versions of one package in
 one program would therefore not error — they would silently alias each other's
@@ -951,7 +951,7 @@ failure propagation, reusing the existing `rayon` dependency.
 layout; `flux build --plan json` emits the unit plan. Both are versioned. The
 Mature ecosystems converge on a stable machine-readable plan as the integration
 point for editors and external tooling, and the Flux LSP
-([0163](0163_flux_language_server.md)) is the immediate in-tree consumer — it
+([0163](../0163_flux_language_server.md)) is the immediate in-tree consumer — it
 currently reimplements stdlib discovery itself.
 
 #### Workspaces
@@ -1056,7 +1056,7 @@ missing language feature**:
 3. **Recoverable I/O errors (blocking).** `read_file` on a missing path aborts the
    program with `E1009` rather than returning a value the program can inspect;
    the primop is classified only as `FileSystem`
-   ([../../src/syntax/builtin_effects.rs:142](../../src/syntax/builtin_effects.rs#L142)),
+   ([../../src/syntax/builtin_effects.rs:142](../../../src/syntax/builtin_effects.rs#L142)),
    with no failure effect. "Does `flux.toml` exist here?" is therefore
    unanswerable in Flux today. The fix fits the existing effect system cleanly —
    classify fallible I/O under `Exn` and return `Result`-shaped values.

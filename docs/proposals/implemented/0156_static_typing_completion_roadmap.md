@@ -87,8 +87,8 @@ The remaining distinction after closure is architectural and proof-oriented:
    - that work is about semantic-vs-runtime-representation separation, not source-level gradual typing
 
 Downstream execution of that representation cleanup is now tracked by
-[0158_core_semantic_types_and_backend_rep_split_execution.md](docs/proposals/implemented/0158_core_semantic_types_and_backend_rep_split_execution.md:1),
-with [0157_explicit_core_types_and_runtime_representation_split.md](docs/proposals/0157_explicit_core_types_and_runtime_representation_split.md:1)
+[0158_core_semantic_types_and_backend_rep_split_execution.md](0158_core_semantic_types_and_backend_rep_split_execution.md),
+with 0157_explicit_core_types_and_runtime_representation_split.md
 as the architectural rationale.
 
 3. **The remaining closure work is no longer static-typing completion**
@@ -116,13 +116,13 @@ The central blocker is no longer broad type-class infrastructure, and it is no l
 These items were previously on the static-typing critical path but are already done in the repo:
 
 - **0149 operator desugaring** — implemented
-  - [0149_operator_desugaring.md](docs/proposals/implemented/0149_operator_desugaring.md:1)
+  - [0149_operator_desugaring.md](0149_operator_desugaring.md)
 - **0150 HKT instance resolution** — complete
-  - [0150_hkt_instance_resolution.md](docs/proposals/0150_hkt_instance_resolution.md:1)
+  - 0150_hkt_instance_resolution.md
 - **0074 base HM signature tightening** — implemented
-  - [0074_base_signature_tightening.md](docs/proposals/implemented/0074_base_signature_tightening.md:1)
+  - [0074_base_signature_tightening.md](0074_base_signature_tightening.md)
 - **typed Core/Aether/native pipeline work** — largely implemented
-  - [0123_full_static_typing.md](docs/proposals/implemented/0123_full_static_typing.md:1)
+  - [0123_full_static_typing.md](0123_full_static_typing.md)
 
 ### Follow-on work outside this completed proposal
 
@@ -222,32 +222,32 @@ Implemented baseline:
 Already implemented:
 
 - constrained generic parameter parsing:
-  - [statement.rs](src/syntax/parser/statement.rs:1721)
+  - [statement.rs](../../../src/syntax/parser/statement.rs)
 - `FunctionTypeParam.constraints` in the AST:
-  - [statement.rs](src/syntax/statement.rs:21)
+  - [statement.rs](../../../src/syntax/statement.rs)
 - explicit-bound constraint emission during function inference:
-  - [function.rs](src/ast/type_infer/function.rs:88)
+  - [function.rs](../../../src/ast/type_infer/function.rs)
 - generalized scheme constraints:
-  - [function.rs](src/ast/type_infer/function.rs:286)
-  - [scheme.rs](src/types/scheme.rs:193)
+  - [function.rs](../../../src/ast/type_infer/function.rs)
+  - [scheme.rs](../../../src/types/scheme.rs)
 - scheme constraint re-emission at use sites:
-  - [mod.rs](src/ast/type_infer/mod.rs:306)
+  - [mod.rs](../../../src/ast/type_infer/mod.rs)
 - parser and integration tests for constrained functions:
-  - [parser_test.rs](src/syntax/parser/parser_test.rs:669)
-  - [constrained_type_params_integration.rs](tests/constrained_type_params_integration.rs:32)
+  - [parser_test.rs](../../../src/syntax/parser/parser_test.rs)
+  - constrained_type_params_integration.rs
 
 Phase-1-complete evidence:
 
 - contextual instance runtime/Core tests:
-  - [ir_pipeline_tests.rs](tests/ir_pipeline_tests.rs:143)
+  - ir_pipeline_tests.rs
 - strict typing contextual instance tests:
-  - [static_type_validation_tests.rs](tests/static_type_validation_tests.rs:1)
+  - static_type_validation_tests.rs
 - native lowering contextual instance test:
-  - [llvm_type_class.rs](tests/llvm_type_class.rs:200)
+  - llvm_type_class.rs
 
 #### Files
 
-- [0147_constrained_type_params_and_instance_contexts.md](docs/proposals/implemented/0147_constrained_type_params_and_instance_contexts.md:1)
+- [0147_constrained_type_params_and_instance_contexts.md](0147_constrained_type_params_and_instance_contexts.md)
 - likely implementation in:
   - `src/syntax/parser/statement.rs`
   - `src/syntax/type_class.rs`
@@ -328,7 +328,7 @@ This phase is complete.
 
 Today, strict typing is primarily a post-pass:
 
-- [static_type_validation.rs](src/ast/type_infer/static_type_validation.rs:1)
+- [static_type_validation.rs](../../../src/ast/type_infer/static_type_validation.rs)
 
 It checks top-level binding schemes after HM completes. That is useful, but too shallow.
 

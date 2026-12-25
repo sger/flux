@@ -169,7 +169,7 @@ Total: 4 weeks (March 2026 release window)
    - `examples/aoc/2024/day05_part1_test.flx` (`--test`): VM/JIT both pass all 4 tests.
 
 6. Residual risk note  
-   Outcome: full `examples/aoc/2024/day05.flx` remains outside the curated release matrix due known VM stack-overflow behavior in Part 2 recursion; follow-up: [0016_tail_call_accumulator_optimization.md](../proposals/implemented/0016_tail_call_accumulator_optimization.md) (owner: Proposal 0016 track).
+   Outcome: full `examples/aoc/2024/day05.flx` remains outside the curated release matrix due known VM stack-overflow behavior in Part 2 recursion; follow-up: [0016_tail_call_accumulator_optimization.md](../../proposals/implemented/0016_tail_call_accumulator_optimization.md) (owner: Proposal 0016 track).
 
 7. Release-note diagnostics summary (0058/0059)  
    Outcome:
@@ -182,7 +182,7 @@ Total: 4 weeks (March 2026 release window)
 
 ### M1: HM Zero-Fallback Completion
 **Priority:** CRITICAL | **Effort:** Medium | **Risk:** Medium  
-**Proposals:** [0051_any_fallback_reduction.md](../proposals/implemented/0051_any_fallback_reduction.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
+**Proposals:** [0051_any_fallback_reduction.md](../../proposals/implemented/0051_any_fallback_reduction.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
 
 **Goal:** Make HM strict-path authority for typed validation callsites.
 
@@ -202,7 +202,7 @@ Total: 4 weeks (March 2026 release window)
 
 ### M2: ADT Semantics Hardening
 **Priority:** CRITICAL | **Effort:** Medium | **Risk:** Medium  
-**Proposals:** [0047_adt_semantics_deepening.md](../proposals/implemented/0047_adt_semantics_deepening.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
+**Proposals:** [0047_adt_semantics_deepening.md](../../proposals/implemented/0047_adt_semantics_deepening.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
 
 **Goal:** Stabilize ADT constructor typing and supported module-boundary behavior.
 
@@ -220,7 +220,7 @@ Total: 4 weeks (March 2026 release window)
 
 ### M3: Strong Exhaustiveness Completion
 **Priority:** CRITICAL | **Effort:** Medium | **Risk:** Medium  
-**Proposals:** [0050_totality_and_exhaustiveness_hardening.md](../proposals/implemented/0050_totality_and_exhaustiveness_hardening.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
+**Proposals:** [0050_totality_and_exhaustiveness_hardening.md](../../proposals/implemented/0050_totality_and_exhaustiveness_hardening.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
 
 **Goal:** Deterministic compile-time totality checks for supported pattern spaces.
 
@@ -239,7 +239,7 @@ Total: 4 weeks (March 2026 release window)
 
 ### M4: VM/JIT Parity Freeze + Runtime Stability
 **Priority:** CRITICAL | **Effort:** Medium | **Risk:** High  
-**Proposals:** [0043_pure_flux_checklist.md](../proposals/0043_pure_flux_checklist.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
+**Proposals:** [0043_pure_flux_checklist.md](../../proposals/implemented/0043_pure_flux_checklist.md), [0054_0_0_4_hm_adt_exhaustiveness_critical_path.md](../../proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md)
 
 **Goal:** Ensure parity and runtime behavior are release-safe.
 
@@ -264,7 +264,7 @@ cargo run --features jit -- --no-cache --test --root lib --root examples/aoc/202
 
 ### M5: Safe Performance Track (Release-Compatible)
 **Priority:** HIGH | **Effort:** Small-Medium | **Risk:** Low  
-**Proposals:** [0055_lexer_performance_and_architecture.md](../proposals/implemented/0055_lexer_performance_and_architecture.md), [0056_parser_performance_and_architecture.md](../proposals/implemented/0056_parser_performance_and_architecture.md), [0044_compiler_phase_pipeline_refactor.md](../proposals/0044_compiler_phase_pipeline_refactor.md)
+**Proposals:** [0055_lexer_performance_and_architecture.md](../../proposals/implemented/0055_lexer_performance_and_architecture.md), [0056_parser_performance_and_architecture.md](../../proposals/implemented/0056_parser_performance_and_architecture.md), [0044_compiler_phase_pipeline_refactor.md](../../proposals/implemented/0044_compiler_phase_pipeline_refactor.md)
 
 **Status:** Complete (baseline harnesses, two low-risk hot-path changes, and parity-safe evidence locked)
 
@@ -294,7 +294,7 @@ Week-4 release evidence now includes explicit 0058/0059 diagnostics release-note
 
 ### R4-T02: Track Day05 Part 2 VM recursion risk as explicit follow-up
 **Status:** Complete (pre-merge)  
-Week-4 Evidence item 6 now includes the concrete follow-up tracker [0016_tail_call_accumulator_optimization.md](../proposals/implemented/0016_tail_call_accumulator_optimization.md) and explicit owner (`Proposal 0016 track`) for the Day05 Part 2 VM recursion risk.
+Week-4 Evidence item 6 now includes the concrete follow-up tracker [0016_tail_call_accumulator_optimization.md](../../proposals/implemented/0016_tail_call_accumulator_optimization.md) and explicit owner (`Proposal 0016 track`) for the Day05 Part 2 VM recursion risk.
 
 ### R4-T03: Add contextual boundary/effect mismatch fixtures (0058 follow-up)
 **Status:** Complete (post-0.0.4 follow-up landed)  
@@ -326,7 +326,7 @@ What to do now:
 4. Record owner/status/target-release consolidation in `R4-T08`.
 
 ##### R4-T07A — Traits/Typeclasses (`0053`)
-**Proposal:** [0053_traits_and_typeclasses.md](../proposals/0053_traits_and_typeclasses.md)
+**Proposal:** [0053_traits_and_typeclasses.md](../../proposals/superseded/0053_traits_and_typeclasses.md)
 
 **Objective:** Stage an executable plan for nominal/coherent trait/typeclass delivery.
 
@@ -366,7 +366,7 @@ What to do now:
 - Proposal `0053` owner track.
 
 ##### R4-T07B — JIT Type-Specialization/Perf (`0062`)
-**Proposal:** [0062_performance_stabilization_program.md](../proposals/0062_performance_stabilization_program.md)
+**Proposal:** [0062_performance_stabilization_program.md](../../proposals/superseded/0062_performance_stabilization_program.md)
 
 **Objective:** Create a stabilization-first execution lane for perf without semantic expansion.
 
@@ -403,7 +403,7 @@ What to do now:
 - Proposal `0062` owner track.
 
 ##### R4-T07C — Effect-Handler Compilation Strategy (`0063`)
-**Proposal:** [0063_true_fp_completion_program.md](../proposals/0063_true_fp_completion_program.md)
+**Proposal:** [0063_true_fp_completion_program.md](../../proposals/0063_true_fp_completion_program.md)
 
 **Objective:** Materialize effect-handler strategy work as an executable lane with deterministic semantics gates.
 
@@ -452,9 +452,9 @@ The deferred-policy matrix below is the single tracking surface for deferred ite
 
 | Item | Source Proposal | Owner | Status | Target Release | Tracker |
 |---|---|---|---|---|---|
-| Traits/typeclasses (`0053`) | `0032` | Proposal `0053` track | Planned (post-0.0.4) | Post-0.0.4 (stage-2) | [0053_traits_and_typeclasses.md](../proposals/0053_traits_and_typeclasses.md) |
-| Effect-handler compilation strategy (`0063`) | `0032` | Proposal `0063` track | Planned (post-0.0.4) | Post-0.0.4 | [0063_true_fp_completion_program.md](../proposals/0063_true_fp_completion_program.md) |
-| JIT type-specialization/perf (`0062`) | `0032` | Proposal `0062` track | Planned (post-0.0.4) | Post-0.0.4 | [0062_performance_stabilization_program.md](../proposals/0062_performance_stabilization_program.md) |
+| Traits/typeclasses (`0053`) | `0032` | Proposal `0053` track | Planned (post-0.0.4) | Post-0.0.4 (stage-2) | [0053_traits_and_typeclasses.md](../../proposals/superseded/0053_traits_and_typeclasses.md) |
+| Effect-handler compilation strategy (`0063`) | `0032` | Proposal `0063` track | Planned (post-0.0.4) | Post-0.0.4 | [0063_true_fp_completion_program.md](../../proposals/0063_true_fp_completion_program.md) |
+| JIT type-specialization/perf (`0062`) | `0032` | Proposal `0062` track | Planned (post-0.0.4) | Post-0.0.4 | [0062_performance_stabilization_program.md](../../proposals/superseded/0062_performance_stabilization_program.md) |
 | Contextual boundary/effect mismatch expansion | `0058` | Proposal `0058` follow-up track | Complete (pre-merge + follow-up landed) | v0.0.4 hardening follow-up lane | [R4-T03](#r4-t03-add-contextual-boundaryeffect-mismatch-fixtures-0058-follow-up), [R4-T04](#r4-t04-snapshot-lock-for-0058-contextual-diagnostics) |
 | Parser contextual coverage + regression guard hardening | `0059` | Proposal `0059` follow-up track | Complete (pre-merge + follow-up landed) | v0.0.4 hardening follow-up lane | [R4-T05](#r4-t05-expand-0059-parser-contextual-coverage), [R4-T06](#r4-t06-add-parser-message-regression-guard) |
 
