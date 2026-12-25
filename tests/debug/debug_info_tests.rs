@@ -110,8 +110,8 @@ fn dump_gives_each_module_its_own_file() {
 fn native_dump_matches_vm_dump() {
     // Both backends build the model from the same Core, before their own
     // lowering, so they must agree.
-    let vm = dump_debug_info("functions/closure.flx", &[]);
-    let native = dump_debug_info("functions/closure.flx", &["--native"]);
+    let vm = dump_debug_info("examples/functions/closure.flx", &[]);
+    let native = dump_debug_info("examples/functions/closure.flx", &["--native"]);
     assert_eq!(vm, native);
 }
 

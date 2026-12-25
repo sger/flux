@@ -275,16 +275,16 @@ mod tests {
 
     #[test]
     fn finds_repo_root_from_nested_entry() {
-        let entry = Path::new("examples/aoc/2024/day06.flx");
+        let entry = Path::new("examples/guide/arithmetic.flx");
         let root = find_project_root(entry).expect("expected Cargo project root");
-        assert!(root.ends_with("flux"));
+        assert_eq!(root, Path::new(env!("CARGO_MANIFEST_DIR")));
     }
 
     #[test]
     fn resolves_repo_cache_root_to_target_flux() {
-        let entry = Path::new("examples/aoc/2024/day06.flx");
+        let entry = Path::new("examples/guide/arithmetic.flx");
         let root = resolve_cache_root(entry, None);
-        assert!(root.ends_with(Path::new("flux/target/flux")));
+        assert_eq!(root, Path::new(env!("CARGO_MANIFEST_DIR")).join("target/flux"));
     }
 
     #[test]
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn explicit_cache_dir_wins() {
-        let entry = Path::new("examples/aoc/2024/day06.flx");
+        let entry = Path::new("examples/guide/arithmetic.flx");
         let root = resolve_cache_root(entry, Some(Path::new("tmp/cache")));
         assert!(root.ends_with(Path::new("tmp/cache")));
     }
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn interface_paths_live_under_interfaces_dir() {
         let root = Path::new("/tmp/flux-cache");
-        let path = interface_cache_path(root, Path::new("examples/aoc/2024/day06.flx"));
+        let path = interface_cache_path(root, Path::new("examples/guide/arithmetic.flx"));
         assert_eq!(path.parent().unwrap(), Path::new("/tmp/flux-cache/interfaces"));
         assert!(path.file_name().unwrap().to_string_lossy().ends_with(".flxi"));
     }
