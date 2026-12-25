@@ -120,4 +120,4 @@ and no interaction with existing ADT semantics.
 | **E467** | Shared field name has different types across variants |
 | **E468** | Spread on multi-variant ADT whose variant isn't known |
 
-Worked examples live under [`examples/compiler_errors/`](../../examples/compiler_errors/).
+Worked examples live under [`tests/programs/compiler_errors/`](../../tests/programs/compiler_errors/).

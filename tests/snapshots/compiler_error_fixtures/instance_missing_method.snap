@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/instance_missing_method.flx
+Fixture: tests/programs/compiler_errors/instance_missing_method.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E442]: Missing Instance Method
 
 Missing method `value` in instance `Describable`.
 
-  examples/compiler_errors/instance_missing_method.flx:13:1
+  tests/programs/compiler_errors/instance_missing_method.flx:13:1
    |
 13 | instance Describable<Int> { //~ E442
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

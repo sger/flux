@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/wrong_argument_count.flx
+Fixture: tests/programs/compiler_errors/wrong_argument_count.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E056]: Wrong Number Of Arguments
 
 The `add` function takes 2 arguments, but 1 were provided.
 
-  examples/compiler_errors/wrong_argument_count.flx:8:19
+  tests/programs/compiler_errors/wrong_argument_count.flx:8:19
   |
 3 | fn add(a: Int, b: Int) -> Int {
   | ----------------------------- `add` is defined with 2 parameters

@@ -499,7 +499,7 @@ fn snapshot_drop_spec_recursive_dump_core_debug() {
 #[test]
 fn snapshot_fbip_failure_dump_aether() {
     assert_cli_snapshot_named(
-        "examples/compiler_errors/fbip_fail_nonfip_call.flx",
+        "tests/programs/compiler_errors/fbip_fail_nonfip_call.flx",
         "examples/aether/fbip_fail_nonfip_call.flx",
         &["--dump-aether"],
         "dump_aether",

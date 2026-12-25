@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/ambiguous_constraint_e476.flx
+Fixture: tests/programs/compiler_errors/ambiguous_constraint_e476.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E476]: Ambiguous Type Variable
 
 Type argument 2 of `Convert` is not determined by this signature, so no call can select an instance for it.
 
-  examples/compiler_errors/ambiguous_constraint_e476.flx:30:38
+  tests/programs/compiler_errors/ambiguous_constraint_e476.flx:30:38
    |
 30 | fn describe<a, b>(x: a) -> Int where Convert<a, b> {
    |                                      ^^^^^^^^^^^^^

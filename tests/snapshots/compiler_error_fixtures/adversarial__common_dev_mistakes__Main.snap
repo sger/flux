@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/adversarial/common_dev_mistakes/Main.flx
+Fixture: tests/programs/compiler_errors/adversarial/common_dev_mistakes/Main.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E300]: Argument Type Mismatch
 
 I found the wrong type in the 1st argument to `sum`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx:9:13
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx:9:13
   |
 9 |         sum([|1, 2, 3|])
   |             ^^^^^^^^^^^
@@ -26,14 +26,14 @@ Help:
 
 Note: Module Skipped
 
-I skipped module `examples/compiler_errors/adversarial/common_dev_mistakes/Main.flx` because its dependency `CollectionsConfusion` already has errors.
+I skipped module `tests/programs/compiler_errors/adversarial/common_dev_mistakes/Main.flx` because its dependency `CollectionsConfusion` already has errors.
 
 
 error[E011]: Private Member
 
 Cannot access private member `secret`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/MissingPublicAccess.flx:7:9
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/MissingPublicAccess.flx:7:9
   |
 7 |         HiddenApi.secret()
   |         ^^^^^^^^^^^^^^^^
@@ -46,7 +46,7 @@ error[E011]: Private Member
 
 Cannot access private member `_private_secret`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/PrivateMemberAccess.flx:7:9
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/PrivateMemberAccess.flx:7:9
   |
 7 |         HiddenApi._private_secret()
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -59,7 +59,7 @@ error[E013]: Module Not Imported
 
 Module `Flow` is not imported.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/UnknownBaseMemberTypo.flx:5:9
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/UnknownBaseMemberTypo.flx:5:9
   |
 5 |         Flow.prnit("x")
   |         ^^^^^^^^^^
@@ -72,7 +72,7 @@ error[E407]: Unknown Effect
 
 Function effect annotation references unknown effect `I`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectTypo.flx:4:27
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectTypo.flx:4:27
   |
 4 |     fn bad() -> Unit with I {
   |                           ^
@@ -86,7 +86,7 @@ error[E004]: Undefined Variable
 
 I can't find a value named `prnit`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/UnknownIdentifierTypo.flx:5:9
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/UnknownIdentifierTypo.flx:5:9
   |
 5 |         prnit("x")
   |         ^^^^^
@@ -99,7 +99,7 @@ error[E056]: Wrong Number Of Arguments
 
 The `add` function takes 2 arguments, but 1 were provided.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx:9:9
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx:9:9
   |
 9 |         add(1)
   |         ^^^^^^

@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/ambiguous_dictionary_e485.flx
+Fixture: tests/programs/compiler_errors/ambiguous_dictionary_e485.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E485]: Ambiguous Dictionary Selection
 
 This call to `mk` does not say which `Mk` instance it needs.
 
-  examples/compiler_errors/ambiguous_dictionary_e485.flx:29:5
+  tests/programs/compiler_errors/ambiguous_dictionary_e485.flx:29:5
    |
 29 |     mk(1)
    |     ^^^^^

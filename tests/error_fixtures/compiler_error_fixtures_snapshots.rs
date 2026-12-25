@@ -125,7 +125,7 @@ fn compiler_error_fixtures_snapshot() {
     let (_lock, _guard) = diagnostics_env::with_no_color(Some("1"));
 
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixtures_root = workspace_root.join("examples/compiler_errors");
+    let fixtures_root = workspace_root.join("tests/programs/compiler_errors");
     let fixtures = examples_snapshot::discover_fixtures(&fixtures_root);
 
     for fixture in fixtures {

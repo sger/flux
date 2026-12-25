@@ -371,7 +371,7 @@ instances out of range without a marker field on `InstanceDef`.
 
 `Ord` and `Num` become derivable again once their generated bodies compare
 constructors structurally rather than delegating to a primop;
-`examples/compiler_errors/underivable_ord_e486.flx` records that, so the
+`tests/programs/compiler_errors/underivable_ord_e486.flx` records that, so the
 restriction is not undone by someone reading only the table above.
 
 ### Structural predicates and their evidence

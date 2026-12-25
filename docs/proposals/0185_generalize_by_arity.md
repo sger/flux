@@ -290,7 +290,7 @@ instance … arising from a use of `zero`". New code in `compiler_errors.rs`,
 registered, with a docs row.
 
 Exit: Example A is a compile error; sweep diff is exactly the programs that
-were ambiguous, each moved to `examples/compiler_errors/` with a snapshot.
+were ambiguous, each moved to `tests/programs/compiler_errors/` with a snapshot.
 
 ### Stage 5 — tuple projection as a constraint — **shipped**
 
