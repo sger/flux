@@ -123,11 +123,6 @@ fn examples_performance() {
 }
 
 #[test]
-fn examples_primop() {
-    run_subdir("primop");
-}
-
-#[test]
 fn examples_roots() {
     run_subdir("roots");
 }

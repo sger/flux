@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/primop/parse.flx
+Fixture: tests/programs/primop/comparisons.flx
 == compile ==
 ok
 == diagnostics ==

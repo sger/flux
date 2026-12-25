@@ -178,7 +178,7 @@ fn direct_array_len_is_rejected_in_normal_example_files() {
 #[test]
 fn primop_example_fixtures_still_allow_legacy_helper_spellings() {
     let warnings = compile_ok_with_warnings_in(
-        "examples/primop/demo.flx",
+        "tests/programs/primop/demo.flx",
         "fn main() { array_len([|1, 2, 3|]) }",
         false,
     );
