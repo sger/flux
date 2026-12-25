@@ -8443,7 +8443,7 @@ fn add(a, b) { a + b }
 let result3 = add(1, 2, 3);   // E056 "wrong number of arguments" → E430
 ```
 
-(`examples/diagnostics/hint_demos/function_arg_mismatch.flx`.) The fixture
+(`tests/programs/diagnostics/hint_demos/function_arg_mismatch.flx`.) The fixture
 exists to demonstrate `E056`; with `add` generalized the call's result type
 stays unresolved and `E430` is reported instead.
 
@@ -8478,7 +8478,7 @@ call. It also reaches past `hm_expr_type_strict_path`, which treats a
 generalized callee's type as unknown because its variables are free, and
 exempts dictionary constructors and generated instance methods, whose arities
 belong to elaboration rather than to anyone's source.
-Pinned by `examples/diagnostics/hint_demos/constrained_arg_mismatch.flx`.
+Pinned by `tests/programs/diagnostics/hint_demos/constrained_arg_mismatch.flx`.
 
 A third failure — `[DuplicateBinder] in `multiply`` — was a separate latent bug
 in the CFG path's binder-id seeding and is fixed (see the commit that added this

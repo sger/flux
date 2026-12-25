@@ -35,7 +35,7 @@
 //! whose line numbers cannot move (snapshots, debugger scripts):
 //!
 //! ```text
-//! # examples/diagnostics/parity.dir
+//! # tests/programs/diagnostics/parity.dir
 //! expect: any
 //! hint_demos/math_module/Math.flx: expect: success
 //! // bug: description of the bug shape
