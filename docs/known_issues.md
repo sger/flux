@@ -68,6 +68,77 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-343 — On the VM, an interpolated `Left` or `Right` prints `{}` for its value
+
+**Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (610c2af4, `vm`; native at de95d8e3) · **From:** checking `docs/internals/value_system.md` against the code
+
+```flux
+fn main() with IO {
+    let l: Either<Int, String> = Left(1)
+    let r: Either<Int, String> = Right("a")
+    print("#{l}")
+    print("#{Some(r)}")
+}
+```
+
+| | VM | native |
+|---|---|---|
+| `"#{l}"` | `Left({})` | `Left(1)` |
+| `"#{Some(r)}"` | `Some(Right({}))` | `Some(Right("a"))` |
+
+`to_string_value` returns the text `"Left({})"` as it is, where a `format!`
+with the value was meant. `print(l)` and `to_string(l)` are right on both.
+
+The fix also has to choose the quotes. Natively, a string inside `Right` is
+quoted and one inside `Some` isn't.
+
+**Workaround:** `"#{to_string(l)}"`.
+
+### KI-342 — Reading a field of another module's private type is an internal error
+
+**Severity:** Medium (loud, and `public data` works around it) · **Area:** field access and constructor patterns in type inference (`resolve_named_field_access`, `src/ast/type_infer/expression/named_fields.rs`) · **Verified:** 2026-12-25 (610c2af4, on the VM, with and without a cache) · **From:** running a command in `docs/internals/modules.md`
+
+```flux
+// Lib.flx
+module Lib {
+    data Circle { Circle { label: String, radius: Int } }
+    public fn mk() -> Circle { Circle { label: "c", radius: 3 } }
+}
+
+// main.flx
+import Lib
+fn main() with IO {
+    let c = Lib.mk()
+    print(c.label)
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [UntypedBinder] in `main` binder CoreBinderId(1) (`6`) has no type
+```
+
+A module's interface carries only its public types
+(`preloaded_adt_data_statements`, `src/compiler/mod.rs`), so inference in
+`main.flx` doesn't know that `Circle` has fields. The field's type is left as a
+hole, and the check of Core's types stops the compile.
+
+The same cause gives other errors, none of which say that the type is private:
+
+| Program | Error |
+|---|---|
+| `match Lib.mk() { Circle { label, radius } -> … }` | `E998` |
+| `fn get(c) { c.label }`, called with a `Circle` | `E490`, can't tell which type it is, though it names `Circle` |
+| `{ ...Lib.mk(), radius: 4 }` | `E464`, the type has no named fields |
+
+Passing the value around, printing it and giving it back to `Lib` all work.
+
+Private means the fields are hidden too, so each of these should be an ordinary
+error that says `Circle` is private to `Lib`.
+
+**Workaround:** declare the type `public data`, or read the field through a
+public function of its module.
+
 ### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
 
 **Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 25334f5b, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
@@ -2524,7 +2595,7 @@ tolerance for those. Until then, a metrics step that fails only on
 
 ### KI-170 — A VM debugger session going back across a task can stop with a replay divergence
 
-**Severity:** Low · **Area:** VM debugger, replay · **Verified:** 2026-11-05 (one sighting, on the KI-163 change) · **From:** a full run of `cargo test --all --all-features`
+**Severity:** Low · **Area:** VM debugger, replay · **Verified:** 2026-12-25 (two sightings, the first on the KI-163 change) · **From:** a full run of `cargo test --all --all-features`
 
 `vm_debug_tests::going_back_across_a_task` failed once in a full suite run, with the rest
 of the `debug` suite running around it:
@@ -2539,7 +2610,11 @@ The re-run after `reverse-next` recorded the task ending before the tape's recor
 starting, so this looks like the order of two threads' events, not the program. That is
 a guess: the cause hasn't been traced.
 
-It hasn't come back. The test passed 6 times alone and in 2 more runs of the whole `debug`
+It failed a second time on 2026-12-25, in a run of the default test suite. That
+run's output wasn't kept, so whether it was the same divergence isn't known. The
+test then passed 3 times alone and in 2 more runs of the suite.
+
+After the first failure, the test passed 6 times alone and in 2 more runs of the whole `debug`
 suite, and 400 sessions of its program at 14 at a time ran clean, on each of a compiler with
 and without the KI-163 change. That change leaves this program's Aether plan
 byte-identical, so it isn't the cause. Those 800 sessions used a release build, and the
