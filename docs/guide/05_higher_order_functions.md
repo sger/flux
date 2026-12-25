@@ -1,6 +1,6 @@
 # Chapter 5 — Higher-Order Functions
 
-> Full examples: [`examples/guide/higher_order_base_functions.flx`](../../examples/guide/higher_order_base_functions.flx), [`examples/guide/functional_pipeline.flx`](../../examples/guide/functional_pipeline.flx)
+> Full examples: [`examples/guide/higher_order_builtins.flx`](../../examples/guide/higher_order_builtins.flx), [`examples/guide/functional_pipeline.flx`](../../examples/guide/functional_pipeline.flx)
 
 Higher-order functions take or return functions. Flux ships them as base functions — no imports needed.
 
