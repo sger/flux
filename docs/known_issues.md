@@ -68,6 +68,33 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-351 — Natively, an Int in a constructor's field is always a uniform word
+
+**Severity:** Low (slower, not wrong) · **Area:** native data layout (`src/lir/lower.rs`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** measuring the KI-039 fix
+
+A constructor keeps its trailing `Float` fields raw
+([0210](proposals/implemented/0210_unboxed_float.md)), but an `Int` field is always a uniform
+word. Building a value checks whether the Int fits 63 bits, and reading the field checks which
+form it has. `nqueens`, which keeps its columns in `Cons(Int, Solution)`, got about 7%
+slower when Ints became 64 bits, and an Int outside 63 bits also costs a box.
+
+Only trailing fields can be raw today, and the `Int` in `Cons(Int, Solution)` comes first.
+Pointer fields would have to be stored first. The runtime prints, compares and hashes fields in
+their declared order, and so does the debugger, so each of them would need to know the new
+order. That needs its own proposal.
+
+### KI-350 — Natively, an array operation takes its index as a uniform word
+
+**Severity:** Low (slower, not wrong) · **Area:** native calls of `Flow.Array`'s operations (`lib/Flow/Array.flx`, `src/lir/lower.rs`) · **Verified:** 2026-12-25 (831d3a52) · **From:** measuring the KI-039 fix
+
+`Array.get_or(xs, i, 0)` names a runtime operation, but another module calls it as a function
+of `Flow.Array`, with `i` and the result as uniform words. A loop that holds `i` raw makes a
+word for each call and reads the result back from one, with a check each way. That is
+extra work `fannkuch_redux` does, which got about 5% slower when Ints became 64 bits.
+
+A caller could use the runtime operation directly, with the index raw, as it does for
+arithmetic.
+
 ### KI-345 — A private type's values can be built outside its module
 
 **Severity:** Medium (a value can break a rule that its module is meant to keep) · **Area:** constructor visibility · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
@@ -1493,39 +1520,6 @@ For IEEE equality, the shortcut stays only for immediates and strings, so a
 structure is walked even when compared with itself. Fixture:
 `tests/parity/adt_nan_self_equality_ki266.flx`.
 
-### KI-265 — Natively, a Float prints with 15 significant digits and C's notation, where the VM prints the shortest digits that read back exactly
-
-**Severity:** High (silent: the two backends print different text for the same value) · **Area:** native Float formatting (`flux_print_value` in `runtime/c/flux_rt.c`, `flux_float_to_string` in `runtime/c/string.c`); the VM formats with Rust's `{}` (`src/runtime/value.rs`) · **Verified:** 2026-12-09, at bcfd3a4a, with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210
-
-```flux
-fn main() with IO {
-    print(0.1 + 0.2)
-    print(1.0e20)
-    print(1.0e-7)
-    print(1.2345678901234567)
-    print(0.0 / 0.0)
-    print("s=#{0.1 + 0.2}")
-}
-```
-
-The VM prints `0.30000000000000004`, `100000000000000000000`, `0.0000001`,
-`1.2345678901234567`, `NaN` and `"s=0.30000000000000004"`. Natively it is
-`0.3`, `1e+20`, `1e-07`, `1.23456789012346`, `nan` and `"s=0.3"`. `inf`,
-`-0` and whole values such as `3` print the same on both.
-
-Native code formats a Float with `%.15g` in both `print` and `to_string`
-(and so interpolation). Fifteen digits don't always identify a double, so
-native output can lose the last digits, and `%g` switches to exponent
-notation where Rust's `Display` never does. The VM's `{}` prints the
-shortest digits that read back as the same double, laid out without an
-exponent, with `NaN` and `inf` spelled Rust's way. A fix gives the runtime
-one formatter that matches it. For example, find the shortest precision
-from 1 to 17 at which `%.*e` reads back exactly with `strtod`, then place
-the digits without an exponent. The JSON encoder's `%.17g`
-(`runtime/c/json.c`) is a separate format and stays as it is. Parity
-fixtures avoid such values today, so no fixture shows it. Examples:
-`.verify/ki265/`.
-
 ### KI-264 — A thunk passed to `try_catch` that performs an effect handled outside it fails on both backends when the clause is not tail-resumptive
 
 **Severity:** Medium (a loud failure; a tail-resumptive clause, or a handle inside the thunk, works) · **Area:** `flux_try` (`runtime/c/flux_rt.c`) natively, the VM's try boundary · **Verified:** 2026-12-08, at 4ae9a52f, without `-O`, on the VM and natively · **From:** Perf Gaps task T8, auditing the callees of a yield check (KI-259)
@@ -2525,6 +2519,9 @@ leak: 1 block still live at exit
 ```
 
 The exit code is 3. `print(len(tagged("tag").label))` leaves the same block.
+A tuple does too: with `fn pair(s: String) -> (String, Int) { (s + "!", 1) }`,
+`print(len(pair("abc").0))` leaves one, and so does giving `pair("abc").0` to a
+function that only borrows it. `print(pair("abc").0)` doesn't.
 Bound first, `let t = tagged("tag")` then `print(t.label + "!")`, nothing
 leaks. The VM prints the same. Not traced: `try_lower_adt_field_access`
 lowers the read to a match on the call's result, and the temporary that holds
@@ -4161,39 +4158,6 @@ definition at *each* concrete instantiation and rewrite each call site to its
 clone. That is owed to 0.0.8's B2 regardless — generalizing constrained
 definitions makes this the common case rather than a seven-site curiosity — so
 it is scoped there rather than retrofitted onto B1.
-
-### KI-038 — VM slow-path arithmetic is unchecked
-
-**Severity:** High · **Area:** VM backend · **Verified:** 2026-08-26
-
-`src/vm/binary_ops.rs` uses plain `+`, `-`, and `*` on its slow path, while
-`src/vm/dispatch.rs` uses wrapping operations on the fast path. With Cargo's
-current `overflow-checks = false` the difference is hidden; enabling checks
-would make integer semantics depend on the emitted opcode shape. Reproduce with
-an integer expression that forces the slow path and compare it with the fast
-path equivalent.
-
-### KI-039 — Native integers truncate values that the VM boxes
-
-**Severity:** High · **Area:** VM/native parity · **Verified:** 2026-08-26
-
-The VM nanobox falls back to a heap box for integers outside its inline payload,
-but native `flux_tag_int` has no equivalent fallback. For example, `2^62`
-round-trips on the VM and becomes truncated garbage natively. Reproduce by
-printing that value under both backends.
-
-Since KI-256 part b, an Int that a raw worker takes or returns stays a raw
-word through direct calls, so a value past 63 bits truncates only where it
-reaches a uniform position: a wrapper, a closure, a data field
-(`tests/parity/arith_int_workers.flx` prints the VM's values).
-
-### KI-040 — `i64::MIN / -1` is unguarded
-
-**Severity:** High · **Area:** arithmetic · **Verified:** 2026-08-26
-
-The VM integer division path and native `sdiv` both leave the two's-complement
-minimum divided by `-1` unguarded. Reproduce with `(-9223372036854775807 - 1) /
--1` and compare the backend behavior.
 
 ### KI-041 — E1010 and E060 describe unwired overflow behavior
 
