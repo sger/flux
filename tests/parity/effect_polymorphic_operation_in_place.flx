@@ -1,0 +1,37 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: Guards the pass that turns a perform into a direct call of its clause:
+//      one polymorphic operation performed at an Int, a Float and a String in
+//      one handle, whose value has another type than the operation's.
+// parity-expected-stdout-begin
+// (331, 1.75)
+// [1, 2]
+// parity-expected-stdout-end
+effect Trace {
+    seen: a -> Int
+}
+
+fn in_the_handle(ratio: Float) -> (Int, Float) {
+    (perform Trace.seen(ratio) + perform Trace.seen("s") * 10 + perform Trace.seen(3) * 100, ratio + 0.25)
+        handle Trace {
+        seen(resume, x) -> match to_string(x) {
+            "1.5" -> resume(1),
+            "s" -> resume(2),
+            _ -> resume(3),
+        }
+    }
+}
+
+fn boxed(n: Int) -> List<Int> {
+    [perform Trace.seen(n), perform Trace.seen([n])] handle Trace {
+        seen(resume, x) -> match to_string(x) {
+            "7" -> resume(1),
+            _ -> resume(2),
+        }
+    }
+}
+
+fn main() with IO {
+    println(in_the_handle(1.5))
+    println(boxed(7))
+}

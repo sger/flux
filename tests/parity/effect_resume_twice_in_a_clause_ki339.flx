@@ -1,0 +1,38 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-339. A clause that ends with `resume` but also calls it before that
+//      ran as a function called at the perform, natively and only when the
+//      perform is written in the handle itself. Its first `resume` then gave
+//      back its argument instead of what the handled code returns: 40.
+// parity-expected-stdout-begin
+// 310
+// 310
+// parity-expected-stdout-end
+effect Ask {
+    ask: Int -> Int
+}
+
+fn in_the_handle() -> Int {
+    (perform Ask.ask(3) * 10) handle Ask {
+        ask(resume, n) -> match resume(n) {
+            x -> resume(x + 1)
+        }
+    }
+}
+
+fn asks() -> Int with Ask {
+    perform Ask.ask(3) * 10
+}
+
+fn in_a_call() -> Int {
+    asks() handle Ask {
+        ask(resume, n) -> match resume(n) {
+            x -> resume(x + 1)
+        }
+    }
+}
+
+fn main() with IO {
+    println(in_the_handle())
+    println(in_a_call())
+}

@@ -68,6 +68,49 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
+
+**Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 25334f5b, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+
+```flux
+fn main() with IO {
+    fn dbl(a) { a + a }
+    fn wrap(x) { dbl(x) }
+    print(dbl(2))
+    print(wrap("a"))
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [RecordedTypeMismatch] in `main` `wrap` is `(Int) -> Int`, but `(String) -> String` is needed
+```
+
+`dbl` raises a constraint and has no signature, so it has one type, which
+`dbl(2)` makes `(Int) -> Int`. `wrap` passes `x` to it, so it should have one
+type too, and `wrap("a")` should be an ordinary type error (E300). Instead
+`wrap` is generalised: it reads the environment's free variables as they were
+stored (`TypeEnv::free_vars`), not through the substitution, and misses that
+`x`'s variable is in `dbl`'s type. A `let` reads them through it
+([KI-096](#ki-096)).
+
+Without `dbl(2)`, the program compiles and prints the right thing, since
+nothing fixes `dbl`'s type and its code stays generic.
+
+**Why it isn't a one-line fix.** Reading through the substitution, and leaving
+out the function's own placeholder, reports the program above. But
+`Flow.List.sort` depends on the looseness: `sort<a: Ord>` calls
+`merge_sort_by`, which has a constraint and no signature, and `sort` then
+lost its `Ord` parameter. So did every user function that works today only
+because of this. The fix needs signatures on those helpers, or constrained
+functions generalised without one.
+
+The typed lint's scope check (`src/core/passes/lint/type_scope.rs`) leaves out
+a type variable that was out of scope before the pass, for this issue.
+
+**Workaround:** define the helper at the top level with a signature,
+`fn dbl<a: Num>(a: a) -> a`. A nested one stops on the VM ([KI-326](#ki-326)).
+
 ### KI-330 — Natively, a module's cached object doesn't say whether it was compiled as the entry file
 
 **Severity:** Medium (loud, and `--no-cache` works around it) · **Area:** native module cache (`compute_native_cache_key`, `src/driver/pipeline/native/parallel.rs`) · **Verified:** 2026-12-23 (`main` at 7c2d87ba and `feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, running the corpus natively with a cache
@@ -4847,6 +4890,54 @@ to direct dispatch when a unit cannot define the dictionary it references.
 
 
 ## Resolved
+
+### KI-340 — A call of `list` is accepted at any type — FIXED 2026-12-24
+
+**Severity:** High (natively a wrong answer, with no compile error) · **Area:** `infer_call_unresolved_callee` (`src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-24 (`main` at 25334f5b, `vm` and `llvm`); **verified fixed** 2026-12-24 · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+
+```flux
+fn main() with IO {
+    let x: Int = list(1, 2)
+    print(x + 1)
+}
+```
+
+The VM stopped with "Cannot add List and Int values", and natively the program
+printed a number such as 2149401365.
+
+`list` takes any number of arguments, so it has no scheme, and inference
+treated it as a name it doesn't know: its call had the type of whatever it was
+used as. The typed lint saw a call of a function of that type and had nothing
+to compare it with, until `promote_builtins` made it a `MakeList`.
+
+**Fixed:** a call of `list` is inferred as the list literal of its arguments
+is, so the program above is an E300, and so is `list(1, "a")`. A binding named
+`list` is still called as itself.
+
+### KI-339 — Natively, a clause that calls `resume` before its last act runs as if that call gave back its argument — FIXED 2026-12-24
+
+**Severity:** High (silent wrong output) · **Area:** `is_arm_tail_resumptive` (`src/core/passes/tail_resumptive.rs`) · **Verified:** 2026-12-24 (also `main` at 25334f5b); **verified fixed** 2026-12-24 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 3, typing the evidence pass
+
+```flux
+(perform Ask.ask(3) * 10) handle Ask {
+    ask(resume, n) -> match resume(n) {
+        x -> resume(x + 1)
+    }
+}
+```
+
+This gave 40 natively and 310 on the VM. The first `resume(3)` runs the rest of
+the handled code, so it is 30, and `resume(31)` is 310.
+
+A clause whose last act is its only `resume` can be called where the perform is,
+with a `resume` that gives back its argument. The Core pass that does this checked
+that every path ends in a `resume`, but not that there is no other one, so the
+first `resume(3)` was 3. It shows only when the perform is written in the handle
+itself. Aether's check and the VM's (since [KI-243](#ki-243)) were right.
+
+**Fixed 2026-12-24:** the pass also checks that `resume` appears nowhere else.
+`a_clause_that_also_resumes_before_its_last_act_is_not_tail_resumptive_ki339` and
+`tests/parity/effect_resume_twice_in_a_clause_ki339.flx` cover it.
 
 ### KI-338 — The parity runner waits for its timeout when a program prints more than 64 KB — FIXED 2026-12-23
 

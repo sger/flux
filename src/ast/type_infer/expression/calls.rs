@@ -514,18 +514,30 @@ impl<'a> InferCtx<'a> {
         fn_def_span: Option<Span>,
         ambient_effect_row: InferEffectRow,
     ) -> InferType {
-        let arg_tys: Vec<InferType> =
-            input.arguments.iter().map(|arg| self.infer_expression(arg)).collect();
-
-        let ret_var = self.env.alloc_infer_type_var();
-        let expected_fn_ty = InferType::Fun(arg_tys, Box::new(ret_var.clone()), ambient_effect_row);
+        let (arg_tys, ret_ty) = if self.is_builtin_list(input.function) {
+            let list = self.infer_list_literal_expression(input.arguments, input.span);
+            let InferType::App(_, elem) = &list else { unreachable!("a list literal is a List") };
+            (vec![elem[0].clone(); input.arguments.len()], list)
+        } else {
+            let args = input.arguments.iter().map(|arg| self.infer_expression(arg)).collect();
+            (args, self.env.alloc_infer_type_var())
+        };
+        let expected_fn_ty = InferType::Fun(arg_tys, Box::new(ret_ty.clone()), ambient_effect_row);
         self.unify_with_context(
             fn_ty,
             &expected_fn_ty,
             input.span,
             ReportContext::CallArg { fn_name, fn_def_span },
         );
-        ret_var.apply_type_subst(&self.subst)
+        ret_ty.apply_type_subst(&self.subst)
+    }
+
+    /// Whether `function` is the builtin `list`, which builds a list of its
+    /// arguments. It takes any number of them, so no scheme can be its type.
+    fn is_builtin_list(&self, function: &Expression) -> bool {
+        // @KI-340: a call of it had the type of whatever it was used as.
+        matches!(function, Expression::Identifier { name, .. }
+            if self.interner.resolve(*name) == "list" && self.env.lookup(*name).is_none())
     }
 
     /// Recognize a direct class-method call candidate.

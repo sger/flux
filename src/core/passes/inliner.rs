@@ -28,7 +28,7 @@ pub fn inline_lets(expr: CoreExpr) -> CoreExpr {
 
             let count = count_occurrences(var.id, &body);
             let preserves_call_boundary =
-                matches!(rhs, CoreExpr::Var { .. } | CoreExpr::Lam { .. })
+                matches!(rhs.untyped(), CoreExpr::Var { .. } | CoreExpr::Lam { .. })
                     && occurs_as_callee(var.id, &body);
 
             if keep::keeps(var.id) {
@@ -80,8 +80,11 @@ pub fn inline_lets(expr: CoreExpr) -> CoreExpr {
         | CoreExpr::Perform { .. }
         | CoreExpr::Handle { .. }
         | CoreExpr::MemberAccess { .. }
-        | CoreExpr::TupleField { .. } => map_children(expr, inline_lets),
-        other => other,
+        | CoreExpr::TupleField { .. }
+        | CoreExpr::TyLam { .. }
+        | CoreExpr::TyApp { .. }
+        | CoreExpr::Typed { .. } => map_children(expr, inline_lets),
+        atom @ (CoreExpr::Var { .. } | CoreExpr::Lit(..)) => atom,
     }
 }
 
@@ -247,7 +250,7 @@ pub(super) fn occurs_as_callee(var: CoreBinderId, expr: &CoreExpr) -> bool {
             }
         }
         CoreExpr::App { func, args, .. } => {
-            matches!(func.as_ref(), CoreExpr::Var { var: ref_var, .. } if ref_var.binder == Some(var))
+            matches!(func.untyped(), CoreExpr::Var { var: ref_var, .. } if ref_var.binder == Some(var))
                 || occurs_as_callee(var, func)
                 || args.iter().any(|arg| occurs_as_callee(var, arg))
         }

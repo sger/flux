@@ -1409,7 +1409,7 @@ pub struct ProgramMetrics {
     /// Core nodes after optimization, counted as the optimizer's size
     /// guards count them.
     pub core_size: usize,
-    /// Binders in that Core with no recorded type (proposal 0213, task 0.4).
+    /// Binders with no recorded type in the Core Aether is given.
     pub core_untyped_binders: usize,
     /// Comparisons the typed lint let pass because it doesn't know a type
     /// (proposal 0213, task 2.5).
@@ -2135,9 +2135,8 @@ impl Compiler {
         crate::shared::opt_bisect::set_module(&self.file_path);
         let mut core =
             self.lower_typed_core_from_program(program_to_lower, define_dictionaries, flags)?;
-        crate::core::erase_types(&mut core);
         if let Some(slot) = pre_pass_core {
-            *slot = Some(core.clone());
+            *slot = Some(core.erased());
         }
 
         let preloaded_registry = self.build_preloaded_borrow_registry(program_to_lower);
@@ -2175,9 +2174,21 @@ impl Compiler {
             pre_pass_core,
             flags,
         )?;
+        self.aether_from_core(program_to_lower, &core, inline_sites)
+    }
+
+    /// `program_to_lower` in Aether, from `core`, the Core the passes made of
+    /// it.
+    #[allow(clippy::result_large_err)]
+    fn aether_from_core(
+        &mut self,
+        program_to_lower: &Program,
+        core: &crate::core::CoreProgram,
+        inline_sites: Vec<crate::core::InlineSite>,
+    ) -> Result<crate::aether::AetherProgram, Diagnostic> {
         let preloaded_registry = self.build_preloaded_borrow_registry(program_to_lower);
         let (mut aether, _) = crate::aether::lower_core_to_native_aether_program(
-            &core,
+            core,
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
@@ -6829,8 +6840,14 @@ impl Compiler {
         let typed = self.lower_typed_core_from_program(&program, true, LintFlags::LOWERED)?;
         let unsolved =
             crate::core::passes::lint::types::check_types(&typed, Some(&self.interner)).unsolved;
-        let aether =
-            self.lower_aether_from_program(&program, optimize, true, None, LintFlags::LOWERED)?;
+        let (core, inline_sites) = self.lower_core_from_program_capturing(
+            &program,
+            optimize,
+            true,
+            None,
+            LintFlags::LOWERED,
+        )?;
+        let aether = self.aether_from_core(&program, &core, inline_sites)?;
         let mut metrics = ProgramMetrics {
             core_unsolved_types: own.iter().filter_map(|name| unsolved.get(name)).sum(),
             ..Default::default()
@@ -6840,8 +6857,13 @@ impl Compiler {
         }
         let own_defs = || aether.core.defs.iter().filter(|def| own.contains(&def.name));
         metrics.core_size = own_defs().map(|def| crate::core::passes::expr_size(&def.expr)).sum();
-        metrics.core_untyped_binders = own_defs()
-            .map(|def| crate::core::passes::lint::untyped_binders(def, &aether.core.types))
+        // Aether's own binders have a representation and no type, so the count
+        // is of the Core it was given.
+        metrics.core_untyped_binders = core
+            .defs
+            .iter()
+            .filter(|def| own.contains(&def.name))
+            .map(|def| crate::core::passes::lint::untyped_binders(def, &core.types))
             .sum();
         Ok(metrics)
     }

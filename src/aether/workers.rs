@@ -54,10 +54,6 @@ pub fn worker_call(
 /// returns an Int or a Float and no tail of it calls something whose result
 /// isn't raw, which would no longer be a tail call. A function left with
 /// nothing raw isn't a worker.
-///
-/// The result's type comes from the function's HM type here, not from
-/// `scalar_result_reps`, which shared normalization reads: a Float there
-/// would change the VM's Core.
 // @KI-256: part b, raw Int workers for direct calls.
 pub fn choose(
     core: &CoreProgram,

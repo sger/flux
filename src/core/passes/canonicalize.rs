@@ -1,3 +1,4 @@
+use super::type_layers::split_types;
 use crate::core::CoreExpr;
 
 /// Normalize Core call and case administrative shapes before later passes.
@@ -10,25 +11,23 @@ pub fn call_and_case_canonicalize(expr: CoreExpr) -> CoreExpr {
         CoreExpr::App { func, args, span } => {
             let func = call_and_case_canonicalize(*func);
             let args: Vec<CoreExpr> = args.into_iter().map(call_and_case_canonicalize).collect();
+            let (func, types) = split_types(func);
+            let call = |func: CoreExpr| {
+                Box::new(CoreExpr::App { func: Box::new(types.around(func)), args, span })
+            };
             match func {
-                CoreExpr::Let { var, rhs, body, span: let_span } => CoreExpr::Let {
-                    var,
-                    rhs,
-                    body: Box::new(CoreExpr::App { func: body, args, span }),
-                    span: let_span,
-                },
-                CoreExpr::LetRec { var, rhs, body, span: let_span } => CoreExpr::LetRec {
-                    var,
-                    rhs,
-                    body: Box::new(CoreExpr::App { func: body, args, span }),
-                    span: let_span,
-                },
-                CoreExpr::LetRecGroup { bindings, body, span: let_span } => CoreExpr::LetRecGroup {
-                    bindings,
-                    body: Box::new(CoreExpr::App { func: body, args, span }),
-                    span: let_span,
-                },
-                func => CoreExpr::App { func: Box::new(func), args, span },
+                // A binding under a `TyLam` may name its variables.
+                func if types.bind_types() => *call(func),
+                CoreExpr::Let { var, rhs, body, span: let_span } => {
+                    CoreExpr::Let { var, rhs, body: call(*body), span: let_span }
+                }
+                CoreExpr::LetRec { var, rhs, body, span: let_span } => {
+                    CoreExpr::LetRec { var, rhs, body: call(*body), span: let_span }
+                }
+                CoreExpr::LetRecGroup { bindings, body, span: let_span } => {
+                    CoreExpr::LetRecGroup { bindings, body: call(*body), span: let_span }
+                }
+                func => *call(func),
             }
         }
         CoreExpr::Case { scrutinee, alts, join_ty, span } => {
@@ -41,25 +40,23 @@ pub fn call_and_case_canonicalize(expr: CoreExpr) -> CoreExpr {
                     alt
                 })
                 .collect();
+            let (scrutinee, types) = split_types(scrutinee);
+            let case = |scrutinee: CoreExpr| {
+                let scrutinee = Box::new(types.around(scrutinee));
+                Box::new(CoreExpr::Case { scrutinee, alts, join_ty, span })
+            };
             match scrutinee {
-                CoreExpr::Let { var, rhs, body, span: let_span } => CoreExpr::Let {
-                    var,
-                    rhs,
-                    body: Box::new(CoreExpr::Case { scrutinee: body, alts, join_ty, span }),
-                    span: let_span,
-                },
-                CoreExpr::LetRec { var, rhs, body, span: let_span } => CoreExpr::LetRec {
-                    var,
-                    rhs,
-                    body: Box::new(CoreExpr::Case { scrutinee: body, alts, join_ty, span }),
-                    span: let_span,
-                },
-                CoreExpr::LetRecGroup { bindings, body, span: let_span } => CoreExpr::LetRecGroup {
-                    bindings,
-                    body: Box::new(CoreExpr::Case { scrutinee: body, alts, join_ty, span }),
-                    span: let_span,
-                },
-                scrutinee => CoreExpr::Case { scrutinee: Box::new(scrutinee), alts, join_ty, span },
+                scrutinee if types.bind_types() => *case(scrutinee),
+                CoreExpr::Let { var, rhs, body, span: let_span } => {
+                    CoreExpr::Let { var, rhs, body: case(*body), span: let_span }
+                }
+                CoreExpr::LetRec { var, rhs, body, span: let_span } => {
+                    CoreExpr::LetRec { var, rhs, body: case(*body), span: let_span }
+                }
+                CoreExpr::LetRecGroup { bindings, body, span: let_span } => {
+                    CoreExpr::LetRecGroup { bindings, body: case(*body), span: let_span }
+                }
+                scrutinee => *case(scrutinee),
             }
         }
         other => super::helpers::map_children(other, call_and_case_canonicalize),

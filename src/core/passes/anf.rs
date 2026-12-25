@@ -17,10 +17,12 @@
 ///
 /// This simplifies the Core→CFG lowering (`to_ir.rs`) because each `Let`
 /// maps directly to one IR instruction.
-use std::collections::HashMap;
-
+use super::type_layers::is_unchecked;
 use crate::{
-    core::{CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, CoreProgram, FluxRep},
+    core::{
+        CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, FluxRep,
+        type_of::{TypeOf, clause_binders, pattern_binders},
+    },
     diagnostics::position::Span,
 };
 
@@ -28,24 +30,9 @@ use crate::{
 ///
 /// The `next_id` counter is used to allocate fresh `CoreBinderId`s for
 /// synthetic let-bindings. It should start above the maximum binder ID
-/// in the program.
-pub fn anf_normalize(expr: CoreExpr, next_id: &mut u32) -> CoreExpr {
-    anf_expr(expr, next_id)
-}
-
-/// The top-level definitions whose HM type says a full call returns an Int or
-/// a Bool, with how many arguments a full call takes and that representation.
-pub fn scalar_result_reps(program: &CoreProgram) -> HashMap<CoreBinderId, (usize, FluxRep)> {
-    program
-        .defs
-        .iter()
-        .filter_map(|def| match def_result_rep(def)? {
-            (arity, rep @ (FluxRep::IntRep | FluxRep::BoolRep)) => {
-                Some((def.binder.id, (arity, rep)))
-            }
-            _ => None,
-        })
-        .collect()
+/// in the program. `types` gives each of them its type.
+pub fn anf_normalize(expr: CoreExpr, next_id: &mut u32, types: &mut TypeOf<'_>) -> CoreExpr {
+    Anf { next_id, types }.expr(expr)
 }
 
 /// How many arguments a full call of the function `def` takes, and the
@@ -59,164 +46,18 @@ pub fn def_result_rep(def: &CoreDef) -> Option<(usize, FluxRep)> {
     Some((arity, crate::core::rep_of(ret)))
 }
 
-/// The expression a `let` chain gives: its innermost body.
-/// @KI-256: ANF puts a computed argument's `let` inside the call's own
-/// right-hand side, `let r = (let a = n - 1; f(a))`, so the call is there.
-fn tail_call(expr: &CoreExpr) -> &CoreExpr {
-    match expr {
-        CoreExpr::Let { body, .. }
-        | CoreExpr::LetRec { body, .. }
-        | CoreExpr::LetRecGroup { body, .. } => tail_call(body),
-        other => other,
-    }
-}
-
-/// ANF names a call's result before knowing its type. A `let` that names a
-/// full call of one of `reps`'s definitions takes that definition's result
-/// representation, so Aether does not count an Int or a Bool.
-pub fn type_call_results(expr: &mut CoreExpr, reps: &HashMap<CoreBinderId, (usize, FluxRep)>) {
-    match expr {
-        CoreExpr::Let { var, rhs, body, .. } => {
-            if var.rep == FluxRep::TaggedRep
-                && let CoreExpr::App { func, args, .. } = tail_call(rhs)
-                && let CoreExpr::Var { var: callee, .. } = func.as_ref()
-                && let Some(&(arity, rep)) = callee.binder.and_then(|id| reps.get(&id))
-                && args.len() == arity
-            {
-                var.rep = rep;
-            }
-            type_call_results(rhs, reps);
-            type_call_results(body, reps);
-        }
-        CoreExpr::Lam { body, .. } => type_call_results(body, reps),
-        CoreExpr::App { func, args, .. } => {
-            type_call_results(func, reps);
-            for arg in args {
-                type_call_results(arg, reps);
-            }
-        }
-        CoreExpr::LetRec { rhs, body, .. } => {
-            type_call_results(rhs, reps);
-            type_call_results(body, reps);
-        }
-        CoreExpr::LetRecGroup { bindings, body, .. } => {
-            for (_, rhs) in bindings {
-                type_call_results(rhs, reps);
-            }
-            type_call_results(body, reps);
-        }
-        CoreExpr::Case { scrutinee, alts, .. } => {
-            type_call_results(scrutinee, reps);
-            for alt in alts {
-                if let Some(guard) = &mut alt.guard {
-                    type_call_results(guard, reps);
-                }
-                type_call_results(&mut alt.rhs, reps);
-            }
-        }
-        CoreExpr::Con { fields, .. } | CoreExpr::PrimOp { args: fields, .. } => {
-            for field in fields {
-                type_call_results(field, reps);
-            }
-        }
-        CoreExpr::Return { value, .. }
-        | CoreExpr::TyLam { expr: value, .. }
-        | CoreExpr::TyApp { expr: value, .. }
-        | CoreExpr::Typed { expr: value, .. }
-        | CoreExpr::MemberAccess { object: value, .. }
-        | CoreExpr::TupleField { object: value, .. } => type_call_results(value, reps),
-        CoreExpr::Perform { args, .. } => {
-            for arg in args {
-                type_call_results(arg, reps);
-            }
-        }
-        CoreExpr::Handle { body, parameter, handlers, .. } => {
-            type_call_results(body, reps);
-            if let Some(parameter) = parameter {
-                type_call_results(parameter, reps);
-            }
-            for handler in handlers {
-                type_call_results(&mut handler.body, reps);
-            }
-        }
-        CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => {}
-    }
-}
-
 /// Is this expression trivial (no need to let-bind)?
 fn is_trivial(expr: &CoreExpr) -> bool {
-    matches!(expr, CoreExpr::Var { .. } | CoreExpr::Lit(_, _))
+    matches!(expr.untyped(), CoreExpr::Var { .. } | CoreExpr::Lit(_, _))
 }
 
 /// `Module.member`, where `Module` names an imported module, not a value.
 fn is_module_member(expr: &CoreExpr) -> bool {
     matches!(
-        expr,
+        expr.untyped(),
         CoreExpr::MemberAccess { object, .. }
-            if matches!(object.as_ref(), CoreExpr::Var { var, .. } if var.binder.is_none())
+            if matches!(object.untyped(), CoreExpr::Var { var, .. } if var.binder.is_none())
     )
-}
-
-/// Allocate a fresh binder for an ANF temporary with a known rep.
-fn fresh_anf_binder(next_id: &mut u32, rep: FluxRep) -> CoreBinder {
-    let id = *next_id;
-    *next_id += 1;
-    // Use the 4_000_000 range for ANF synthetic symbols.
-    let sym = crate::syntax::symbol::Symbol::new(4_000_000 + id);
-    CoreBinder::with_rep(CoreBinderId(id), sym, rep)
-}
-
-/// Ensure `expr` is trivial. If not, let-bind it and return the variable.
-/// Accumulated bindings are pushed onto `bindings`.
-fn anf_atom(
-    expr: CoreExpr,
-    next_id: &mut u32,
-    bindings: &mut Vec<(CoreBinder, CoreExpr)>,
-) -> CoreExpr {
-    if is_trivial(&expr) {
-        expr
-    } else {
-        let span = expr.span();
-        let rep = rep_of_expr(&expr);
-        let binder = fresh_anf_binder(next_id, rep);
-        bindings.push((binder, expr));
-        CoreExpr::bound_var(&binder, span)
-    }
-}
-
-/// Infer the `FluxRep` of a Core expression from its structure.
-///
-/// This is a best-effort analysis — typed primops give precise reps,
-/// while generic operations and function calls fall back to `TaggedRep`.
-fn rep_of_expr(expr: &CoreExpr) -> FluxRep {
-    match expr {
-        CoreExpr::Lit(lit, _) => match lit {
-            crate::core::CoreLit::Int(_) => FluxRep::IntRep,
-            crate::core::CoreLit::Float(_) => FluxRep::FloatRep,
-            crate::core::CoreLit::Bool(_) => FluxRep::BoolRep,
-            crate::core::CoreLit::String(_) => FluxRep::BoxedRep,
-            crate::core::CoreLit::Unit => FluxRep::UnitRep,
-        },
-        CoreExpr::Var { var, .. } => {
-            // If the variable has a resolved binder, we could look up its rep.
-            // For now, fall back to TaggedRep.
-            let _ = var;
-            FluxRep::TaggedRep
-        }
-        CoreExpr::PrimOp { op, .. } => primop_result_rep(op),
-        CoreExpr::Con { tag, .. } => {
-            use crate::core::CoreTag;
-            match tag {
-                CoreTag::None | CoreTag::Nil => FluxRep::UnitRep,
-                _ => FluxRep::BoxedRep,
-            }
-        }
-        CoreExpr::Lam { .. } => FluxRep::BoxedRep,
-        CoreExpr::Let { body, .. }
-        | CoreExpr::LetRec { body, .. }
-        | CoreExpr::LetRecGroup { body, .. } => rep_of_expr(body),
-        _ => FluxRep::TaggedRep,
-    }
 }
 
 /// Determine the result representation of a primop.
@@ -346,8 +187,11 @@ pub fn primop_result_rep(op: &CorePrimOp) -> FluxRep {
     }
 }
 
+/// The temporaries an expression needs, the first computed first.
+type Bindings = Vec<(CoreBinder, CoreExpr)>;
+
 /// Wrap a body expression with accumulated let-bindings (innermost last).
-fn wrap_lets(bindings: Vec<(CoreBinder, CoreExpr)>, body: CoreExpr, span: Span) -> CoreExpr {
+fn wrap_lets(bindings: Bindings, body: CoreExpr, span: Span) -> CoreExpr {
     bindings.into_iter().rev().fold(body, |acc, (binder, rhs)| CoreExpr::Let {
         var: binder,
         rhs: Box::new(rhs),
@@ -356,168 +200,183 @@ fn wrap_lets(bindings: Vec<(CoreBinder, CoreExpr)>, body: CoreExpr, span: Span) 
     })
 }
 
-/// Recursively ANF-normalize an expression.
-fn anf_expr(expr: CoreExpr, next_id: &mut u32) -> CoreExpr {
-    match expr {
-        // Trivial — already in ANF.
-        CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => expr,
+struct Anf<'a, 'p> {
+    next_id: &'a mut u32,
+    types: &'a mut TypeOf<'p>,
+}
 
-        // Lambda — normalize body only (params stay as-is).
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
-            params,
-            param_types,
-            result_ty,
-            body: Box::new(anf_expr(*body, next_id)),
-            span,
-        },
+impl Anf<'_, '_> {
+    /// Recursively ANF-normalize an expression.
+    fn expr(&mut self, expr: CoreExpr) -> CoreExpr {
+        let span = expr.span();
+        let mut bindings = Vec::new();
+        let expr = self.parts(expr, &mut bindings);
+        wrap_lets(bindings, expr, span)
+    }
 
-        // Application — normalize func and each arg to atoms.
-        CoreExpr::App { func, args, span } => {
-            let mut bindings = Vec::new();
-            let func = anf_expr(*func, next_id);
-            // A module member stays the callee, so Aether can look up the
-            // imported function's signature: hoisted, it is a call to an
-            // unknown function, given arguments the function may only borrow.
-            let func =
-                if is_module_member(&func) { func } else { anf_atom(func, next_id, &mut bindings) };
-            let args: Vec<CoreExpr> = args
-                .into_iter()
-                .map(|a| {
-                    let a = anf_expr(a, next_id);
-                    anf_atom(a, next_id, &mut bindings)
-                })
-                .collect();
-            let app = CoreExpr::App { func: Box::new(func), args, span };
-            wrap_lets(bindings, app, span)
+    fn boxed(&mut self, expr: CoreExpr) -> Box<CoreExpr> {
+        Box::new(self.expr(expr))
+    }
+
+    fn boxed_under(
+        &mut self,
+        binders: impl IntoIterator<Item = CoreBinder>,
+        expr: CoreExpr,
+    ) -> Box<CoreExpr> {
+        Box::new(self.expr_under(binders, expr))
+    }
+
+    fn expr_under(
+        &mut self,
+        binders: impl IntoIterator<Item = CoreBinder>,
+        expr: CoreExpr,
+    ) -> CoreExpr {
+        let next_id = &mut *self.next_id;
+        self.types.under(binders, |types| Anf { next_id, types }.expr(expr))
+    }
+
+    /// `expr` normalized, and trivial: a temporary in `bindings` if it isn't
+    /// already.
+    fn atom(&mut self, expr: CoreExpr, bindings: &mut Bindings) -> CoreExpr {
+        let expr = self.expr(expr);
+        self.named(expr, bindings)
+    }
+
+    fn atoms(&mut self, exprs: Vec<CoreExpr>, bindings: &mut Bindings) -> Vec<CoreExpr> {
+        exprs.into_iter().map(|expr| self.atom(expr, bindings)).collect()
+    }
+
+    /// `expr`, already normalized, as a temporary if it isn't trivial.
+    fn named(&mut self, expr: CoreExpr, bindings: &mut Bindings) -> CoreExpr {
+        if is_trivial(&expr) {
+            return expr;
         }
-        // Let — normalize RHS and body.
-        CoreExpr::Let { var, rhs, body, span } => CoreExpr::Let {
-            var,
-            rhs: Box::new(anf_expr(*rhs, next_id)),
-            body: Box::new(anf_expr(*body, next_id)),
-            span,
-        },
+        let span = expr.span();
+        let id = CoreBinderId(*self.next_id);
+        *self.next_id += 1;
+        // Use the 4_000_000 range for ANF synthetic symbols.
+        let sym = crate::syntax::symbol::Symbol::new(4_000_000 + id.0);
+        let ty = self.types.type_of(&expr);
+        let binder = CoreBinder::typed(id, sym, ty, self.types.types);
+        // The temporary has the type the value really has, so its use is what
+        // disagrees now.
+        let unchecked = is_unchecked(&expr);
+        bindings.push((binder, expr));
+        let temporary = CoreExpr::bound_var(&binder, span);
+        if unchecked { temporary.unchecked() } else { temporary }
+    }
 
-        // LetRec — normalize RHS and body.
-        CoreExpr::LetRec { var, rhs, body, span } => CoreExpr::LetRec {
-            var,
-            rhs: Box::new(anf_expr(*rhs, next_id)),
-            body: Box::new(anf_expr(*body, next_id)),
-            span,
-        },
+    /// `expr` normalized, with the temporaries it needs added to `bindings`
+    /// rather than bound around it: the types recorded for `expr` stay on it.
+    fn parts(&mut self, expr: CoreExpr, bindings: &mut Bindings) -> CoreExpr {
+        match expr {
+            CoreExpr::Typed { expr, ty, span } => {
+                CoreExpr::Typed { expr: Box::new(self.parts(*expr, bindings)), ty, span }
+            }
+            CoreExpr::TyApp { expr, tys, span } => {
+                CoreExpr::TyApp { expr: Box::new(self.parts(*expr, bindings)), tys, span }
+            }
+            // Its temporaries can name the type variables it binds.
+            CoreExpr::TyLam { vars, expr, span } => {
+                CoreExpr::TyLam { vars, expr: self.boxed(*expr), span }
+            }
 
-        // LetRecGroup — normalize all RHS and body.
-        CoreExpr::LetRecGroup { bindings, body, span } => CoreExpr::LetRecGroup {
-            bindings: bindings
-                .into_iter()
-                .map(|(b, rhs)| (b, Box::new(anf_expr(*rhs, next_id))))
-                .collect(),
-            body: Box::new(anf_expr(*body, next_id)),
-            span,
-        },
+            // Trivial — already in ANF.
+            CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => expr,
 
-        // Case — normalize scrutinee to atom, normalize alt bodies.
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
-            let mut bindings = Vec::new();
-            let scrutinee = anf_expr(*scrutinee, next_id);
-            let scrutinee = anf_atom(scrutinee, next_id, &mut bindings);
-            let alts = alts
-                .into_iter()
-                .map(|mut alt| {
-                    alt.rhs = anf_expr(alt.rhs, next_id);
-                    alt.guard = alt.guard.map(|g| anf_expr(g, next_id));
-                    alt
-                })
-                .collect();
-            let case = CoreExpr::Case { scrutinee: Box::new(scrutinee), alts, join_ty, span };
-            wrap_lets(bindings, case, span)
-        }
+            // Lambda — normalize body only (params stay as-is).
+            CoreExpr::Lam { params, param_types, result_ty, body, span } => {
+                let body = self.boxed_under(params.clone(), *body);
+                CoreExpr::Lam { params, param_types, result_ty, body, span }
+            }
 
-        // Constructor — normalize fields to atoms.
-        CoreExpr::Con { tag, fields, span } => {
-            let mut bindings = Vec::new();
-            let fields: Vec<CoreExpr> = fields
-                .into_iter()
-                .map(|f| {
-                    let f = anf_expr(f, next_id);
-                    anf_atom(f, next_id, &mut bindings)
-                })
-                .collect();
-            let con = CoreExpr::Con { tag, fields, span };
-            wrap_lets(bindings, con, span)
-        }
+            // Application — normalize func and each arg to atoms.
+            CoreExpr::App { func, args, span } => {
+                let func = self.expr(*func);
+                // A module member stays the callee, so Aether can look up the
+                // imported function's signature: hoisted, it is a call to an
+                // unknown function, given arguments the function may only borrow.
+                let func = if is_module_member(&func) { func } else { self.named(func, bindings) };
+                CoreExpr::App { func: Box::new(func), args: self.atoms(args, bindings), span }
+            }
 
-        // PrimOp — normalize args to atoms.
-        CoreExpr::PrimOp { op, args, span } => {
-            let mut bindings = Vec::new();
-            let args: Vec<CoreExpr> = args
-                .into_iter()
-                .map(|a| {
-                    let a = anf_expr(a, next_id);
-                    anf_atom(a, next_id, &mut bindings)
-                })
-                .collect();
-            let primop = CoreExpr::PrimOp { op, args, span };
-            wrap_lets(bindings, primop, span)
-        }
+            // Let — normalize RHS and body.
+            CoreExpr::Let { var, rhs, body, span } => {
+                let rhs = self.boxed(*rhs);
+                CoreExpr::Let { var, rhs, body: self.boxed_under([var], *body), span }
+            }
 
-        CoreExpr::TyLam { expr, .. }
-        | CoreExpr::TyApp { expr, .. }
-        | CoreExpr::Typed { expr, .. } => anf_expr(*expr, next_id),
-        // Return — normalize value to atom.
-        CoreExpr::Return { value, span } => {
-            let mut bindings = Vec::new();
-            let value = anf_expr(*value, next_id);
-            let value = anf_atom(value, next_id, &mut bindings);
-            let ret = CoreExpr::Return { value: Box::new(value), span };
-            wrap_lets(bindings, ret, span)
-        }
+            // LetRec — normalize RHS and body.
+            CoreExpr::LetRec { var, rhs, body, span } => {
+                let rhs = self.boxed_under([var], *rhs);
+                CoreExpr::LetRec { var, rhs, body: self.boxed_under([var], *body), span }
+            }
 
-        // Perform — normalize args to atoms.
-        CoreExpr::Perform { effect, operation, args, span } => {
-            let mut bindings = Vec::new();
-            let args: Vec<CoreExpr> = args
-                .into_iter()
-                .map(|a| {
-                    let a = anf_expr(a, next_id);
-                    anf_atom(a, next_id, &mut bindings)
-                })
-                .collect();
-            let perform = CoreExpr::Perform { effect, operation, args, span };
-            wrap_lets(bindings, perform, span)
-        }
+            // LetRecGroup — normalize all RHS and body.
+            CoreExpr::LetRecGroup { bindings: group, body, span } => {
+                let vars: Vec<_> = group.iter().map(|(var, _)| *var).collect();
+                let group = group
+                    .into_iter()
+                    .map(|(var, rhs)| (var, self.boxed_under(vars.clone(), *rhs)))
+                    .collect();
+                let body = self.boxed_under(vars, *body);
+                CoreExpr::LetRecGroup { bindings: group, body, span }
+            }
 
-        // Handle — normalize body and handler bodies.
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(anf_expr(*body, next_id)),
-            effect,
-            parameter: parameter.map(|p| Box::new(anf_expr(*p, next_id))),
-            handlers: handlers
-                .into_iter()
-                .map(|mut h| {
-                    h.body = anf_expr(h.body, next_id);
-                    h
-                })
-                .collect(),
-            span,
-        },
+            // Case — normalize scrutinee to atom, normalize alt bodies.
+            CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+                let scrutinee = Box::new(self.atom(*scrutinee, bindings));
+                let alts = alts
+                    .into_iter()
+                    .map(|mut alt| {
+                        let bound = pattern_binders(&alt.pat);
+                        alt.rhs = self.expr_under(bound.clone(), alt.rhs);
+                        alt.guard = alt.guard.map(|guard| self.expr_under(bound, guard));
+                        alt
+                    })
+                    .collect();
+                CoreExpr::Case { scrutinee, alts, join_ty, span }
+            }
 
-        // MemberAccess — normalize object to atom.
-        CoreExpr::MemberAccess { object, member, span } => {
-            let mut bindings = Vec::new();
-            let object = anf_expr(*object, next_id);
-            let object = anf_atom(object, next_id, &mut bindings);
-            let access = CoreExpr::MemberAccess { object: Box::new(object), member, span };
-            wrap_lets(bindings, access, span)
-        }
+            // Constructor, primop, perform — normalize operands to atoms.
+            CoreExpr::Con { tag, fields, span } => {
+                CoreExpr::Con { tag, fields: self.atoms(fields, bindings), span }
+            }
+            CoreExpr::PrimOp { op, args, span } => {
+                CoreExpr::PrimOp { op, args: self.atoms(args, bindings), span }
+            }
+            CoreExpr::Perform { effect, operation, args, span } => {
+                CoreExpr::Perform { effect, operation, args: self.atoms(args, bindings), span }
+            }
 
-        // TupleField — normalize object to atom.
-        CoreExpr::TupleField { object, index, span } => {
-            let mut bindings = Vec::new();
-            let object = anf_expr(*object, next_id);
-            let object = anf_atom(object, next_id, &mut bindings);
-            let field = CoreExpr::TupleField { object: Box::new(object), index, span };
-            wrap_lets(bindings, field, span)
+            // Return — normalize value to atom.
+            CoreExpr::Return { value, span } => {
+                CoreExpr::Return { value: Box::new(self.atom(*value, bindings)), span }
+            }
+
+            // Handle — normalize body and handler bodies.
+            CoreExpr::Handle { body, effect, parameter, handlers, span } => {
+                let body = self.boxed(*body);
+                let parameter = parameter.map(|parameter| self.boxed(*parameter));
+                let handlers = handlers
+                    .into_iter()
+                    .map(|mut handler| {
+                        handler.body = self.expr_under(clause_binders(&handler), handler.body);
+                        handler
+                    })
+                    .collect();
+                CoreExpr::Handle { body, effect, parameter, handlers, span }
+            }
+
+            // MemberAccess, TupleField — normalize object to atom.
+            CoreExpr::MemberAccess { object, member, span } => CoreExpr::MemberAccess {
+                object: Box::new(self.atom(*object, bindings)),
+                member,
+                span,
+            },
+            CoreExpr::TupleField { object, index, span } => {
+                CoreExpr::TupleField { object: Box::new(self.atom(*object, bindings)), index, span }
+            }
         }
     }
 }

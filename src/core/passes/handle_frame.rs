@@ -18,51 +18,62 @@
 /// cannot perform: no call, perform or handle in its frame. A body with a `return`
 /// keeps its frame, since the `return` would leave the action instead of
 /// the function.
-use crate::core::CoreExpr;
+use crate::core::{CoreExpr, type_of::TypeOf};
 
-use super::helpers::{in_frame, map_children, returns_from_frame};
+use super::helpers::{in_frame, returns_from_frame};
 use super::tail_resumptive::is_core_handler_tail_resumptive;
+use super::type_layers::is_unchecked;
 
-pub fn handle_body_frames(expr: CoreExpr) -> CoreExpr {
-    match map_children(expr, handle_body_frames) {
-        CoreExpr::Handle { body, effect, parameter, handlers, span }
-            if !is_core_handler_tail_resumptive(effect, &handlers)
-                && !is_one_call(&body)
-                && in_frame(&body, &|e| {
-                    matches!(
-                        e,
-                        CoreExpr::App { .. } | CoreExpr::Perform { .. } | CoreExpr::Handle { .. }
-                    )
-                })
-                && !returns_from_frame(&body) =>
-        {
-            // No source position: the debugger hides what the compiler made.
-            let action = CoreExpr::Lam {
-                params: Vec::new(),
-                param_types: Vec::new(),
-                result_ty: None,
-                body,
-                span: crate::diagnostics::position::Span::default(),
-            };
-            let body = CoreExpr::App { func: Box::new(action), args: Vec::new(), span };
-            CoreExpr::Handle { body: Box::new(body), effect, parameter, handlers, span }
-        }
-        other => other,
+pub fn handle_body_frames(mut expr: CoreExpr, types: &mut TypeOf<'_>) -> CoreExpr {
+    frame(types, &mut expr);
+    expr
+}
+
+fn frame(types: &mut TypeOf<'_>, expr: &mut CoreExpr) {
+    types.for_each_child(expr, &mut frame);
+    let CoreExpr::Handle { body, effect, handlers, span, .. } = expr else {
+        return;
+    };
+    let calls = |expr: &CoreExpr| {
+        matches!(expr, CoreExpr::App { .. } | CoreExpr::Perform { .. } | CoreExpr::Handle { .. })
+    };
+    if is_core_handler_tail_resumptive(*effect, handlers)
+        || is_one_call(body)
+        || !in_frame(body, &calls)
+        || returns_from_frame(body)
+    {
+        return;
     }
+    let result = types.type_of(body);
+    let unchecked = is_unchecked(body);
+    // No source position: the debugger hides what the compiler made.
+    let action = CoreExpr::Lam {
+        params: Vec::new(),
+        param_types: Vec::new(),
+        result_ty: Some(types.types.get(result).clone()),
+        body: std::mem::replace(body, Box::new(CoreExpr::placeholder())),
+        span: crate::diagnostics::position::Span::default(),
+    };
+    let call = CoreExpr::App { func: Box::new(action), args: Vec::new(), span: *span };
+    **body = if unchecked { call.unchecked() } else { call };
 }
 
 /// `f(a, b)`, with a variable for `f` and nothing to compute in the
 /// arguments.
 fn is_one_call(expr: &CoreExpr) -> bool {
-    matches!(expr, CoreExpr::App { func, args, .. }
-        if matches!(func.as_ref(), CoreExpr::Var { .. })
-            && args.iter().all(|arg| matches!(arg, CoreExpr::Var { .. } | CoreExpr::Lit(..))))
+    matches!(expr.untyped(), CoreExpr::App { func, args, .. }
+    if matches!(func.untyped(), CoreExpr::Var { .. })
+        && args.iter().all(|arg| {
+            matches!(arg.untyped(), CoreExpr::Var { .. } | CoreExpr::Lit(..))
+        }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{CoreBinder, CoreBinderId, CoreHandler, CoreLit};
+    use crate::core::{
+        CoreBinder, CoreBinderId, CoreHandler, CoreLit, CoreProgram, passes::lint::types::Globals,
+    };
     use crate::diagnostics::position::Span;
     use crate::syntax::symbol::Symbol;
 
@@ -124,6 +135,11 @@ mod tests {
             if args.is_empty() && matches!(func.as_ref(), CoreExpr::Lam { params, .. } if params.is_empty()))
     }
 
+    fn framed(expr: CoreExpr) -> CoreExpr {
+        let mut program = CoreProgram::new(Vec::new(), Vec::new());
+        handle_body_frames(expr, &mut TypeOf::new(&mut program, &Globals::default()))
+    }
+
     /// `f(1)`: one call with nothing to compute in its arguments.
     fn call_f() -> CoreExpr {
         CoreExpr::App {
@@ -170,9 +186,28 @@ mod tests {
         assert!(tr(resume_of(handle(perform(), resume_x()))));
     }
 
+    /// Called where the perform was, `resume` gives back its argument, which
+    /// is the clause's value only as its last act. A clause that also resumes
+    /// before that needs the rest of the handled code to run each time.
+    #[test]
+    fn a_clause_that_also_resumes_before_its_last_act_is_not_tail_resumptive_ki339() {
+        let let_first = |rhs| CoreExpr::Let {
+            var: binder(4),
+            rhs: Box::new(rhs),
+            body: Box::new(resume_of(CoreExpr::bound_var(&binder(4), Span::default()))),
+            span: Span::default(),
+        };
+        let tr = |clause| {
+            is_core_handler_tail_resumptive(Symbol::new(900), &handlers_of(handle(int(0), clause)))
+        };
+        assert!(tr(let_first(int(1))));
+        assert!(!tr(let_first(resume_x())));
+        assert!(!tr(resume_of(resume_x())));
+    }
+
     #[test]
     fn a_body_that_performs_or_computes_after_a_call_gets_a_frame() {
-        let performs = handle_body_frames(handle(perform(), int(100)));
+        let performs = framed(handle(perform(), int(100)));
         assert!(is_action_call(body_of(&performs)), "{performs:?}");
 
         let after_call = CoreExpr::PrimOp {
@@ -180,16 +215,16 @@ mod tests {
             args: vec![call_f(), int(1)],
             span: Span::default(),
         };
-        let computes = handle_body_frames(handle(after_call, int(100)));
+        let computes = framed(handle(after_call, int(100)));
         assert!(is_action_call(body_of(&computes)), "{computes:?}");
     }
 
     #[test]
     fn a_tail_resumptive_handle_one_call_or_a_return_keeps_its_body() {
-        let tail_resumptive = handle_body_frames(handle(perform(), resume_x()));
+        let tail_resumptive = framed(handle(perform(), resume_x()));
         assert!(matches!(body_of(&tail_resumptive), CoreExpr::Perform { .. }));
 
-        let one_call = handle_body_frames(handle(call_f(), int(100)));
+        let one_call = framed(handle(call_f(), int(100)));
         assert!(matches!(body_of(&one_call), CoreExpr::App { func, .. }
             if matches!(func.as_ref(), CoreExpr::Var { .. })));
 
@@ -199,7 +234,7 @@ mod tests {
             body: Box::new(CoreExpr::Return { value: Box::new(int(0)), span: Span::default() }),
             span: Span::default(),
         };
-        let returns = handle_body_frames(handle(with_return, int(100)));
+        let returns = framed(handle(with_return, int(100)));
         assert!(matches!(body_of(&returns), CoreExpr::Let { .. }));
     }
 }

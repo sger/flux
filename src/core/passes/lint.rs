@@ -15,10 +15,10 @@
 //! Modeled after GHC's Core Lint (`GHC.Core.Lint`) and Flux's Aether
 //! verifier (`src/aether/verify.rs`).
 
-mod signatures;
+pub mod type_scope;
 pub mod types;
 #[cfg(test)]
-mod types_tests;
+pub(super) mod types_tests;
 
 use std::collections::HashSet;
 
@@ -60,6 +60,9 @@ pub enum CoreLintErrorKind {
     RecordedTypeMismatch,
     /// Rule 2: a call's arguments don't match its function's parameters.
     CallMismatch,
+    /// A type names a variable that the `TyLam` which bound it is no longer
+    /// around.
+    EscapedTypeVar,
     /// Rule 3: a type argument has the wrong kind, or there are too many.
     TypeArgMismatch,
     /// Rule 4: a binder's type isn't that of what it is bound to, or a
@@ -84,12 +87,11 @@ pub struct LintFlags {
     /// boxing changes reps by position on purpose (proposal 0210), so it is
     /// off for that pass's output, like GHC's `lf_check_fixed_rep`.
     pub check_reps: bool,
-    /// Whether every binder must have a type of its own. On for lowering's
-    /// output only: a pass can still make an untyped binder until proposal
-    /// 0213's Phase 3.
+    /// Whether every binder must have a type of its own. Off once the types
+    /// are erased: Aether's own binders have only a `rep`.
     pub require_types: bool,
-    /// Whether the value rules in [`types`] run. Only lowering's output still
-    /// has the types they read.
+    /// Whether the value rules in [`types`] run. They read types that
+    /// [`erase_types`](crate::core::erase_types) removes.
     pub check_types: bool,
 }
 
@@ -97,9 +99,9 @@ impl LintFlags {
     /// For explicit boxing's output, where reps no longer follow types.
     pub const AFTER_BOXING: Self =
         Self { check_reps: false, require_types: false, check_types: false };
-    /// For lowering's output, before any pass.
+    /// For Core that still has its types, in a dump or a count.
     pub const LOWERED: Self = Self { check_reps: true, require_types: true, check_types: false };
-    /// For lowering's output in a compile whose result runs. A dump merges a
+    /// For Core that still has its types, in a compile whose result runs. A dump merges a
     /// program's modules into one, where functions of the same name collide
     /// and types disagree for no fault of lowering's.
     pub const COMPILED: Self = Self { check_types: true, ..Self::LOWERED };
@@ -151,9 +153,8 @@ pub fn lint_core_expr(
 }
 
 /// The binders in `def`'s body with no type Core records: the binder has
-/// none, and its binding form gives none, so rule 8 has nothing to check them against. `--metrics`
-/// reports the sum as `core_untyped_binders` (proposal 0213, task 0.4), and
-/// Phases 1–3 bring it to zero.
+/// none, and its binding form gives none, so rule 8 has nothing to check them against.
+/// `--metrics` reports the sum as `core_untyped_binders`, which should be 0.
 pub fn untyped_binders(def: &CoreDef, types: &TypeTable) -> usize {
     // Only the count is wanted: the walk starts with nothing in scope, and
     // what it reports is dropped.
