@@ -91,8 +91,8 @@ Fallback to `Any` is **blocked** (Stage 1) when:
 
 - 40+ E425 cases in `tests/compiler_rules_tests.rs` validating strict-path behavior
 - E300 concrete-only guard tests in `tests/type_inference_tests.rs`
-- `examples/type_system/96_hm_stage2_generic_module_call_ok.flx` — passing: consistent generic calls, no error
-- `examples/type_system/failing/206_hm_stage2_generic_module_arg_mismatch.flx` — failing: `prepend<T>("hello", [|1,2,3|])` → E300 arg #2 `Array<Int>` vs `Array<String>`
+- `tests/programs/type_system/96_hm_stage2_generic_module_call_ok.flx` — passing: consistent generic calls, no error
+- `tests/programs/type_system/failing/206_hm_stage2_generic_module_arg_mismatch.flx` — failing: `prepend<T>("hello", [|1,2,3|])` → E300 arg #2 `Array<Int>` vs `Array<String>`
 - VM/JIT diagnostic parity verified for both fixtures
 
 ---
@@ -151,4 +151,4 @@ Fallback to `Any` is **blocked** (Stage 1) when:
 
 **Deferred to 0053:** HOF element types (`map`/`filter`/`fold` etc.) and overloaded builtins (`len`, `abs`, `min`, `max`, `sum`, `product`, `contains`, `concat`, `reverse`) remain `Any`-typed in HOF signatures until type classes land.
 
-**Test evidence:** 40+ E425 strict-path cases in `compiler_rules_tests.rs`; E300 concrete guard in `type_inference_tests.rs`; fixture matrix in `examples/type_system/failing/`.
+**Test evidence:** 40+ E425 strict-path cases in `compiler_rules_tests.rs`; E300 concrete guard in `type_inference_tests.rs`; fixture matrix in `tests/programs/type_system/failing/`.

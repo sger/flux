@@ -113,7 +113,7 @@ fn main() -> Unit with Id {
 #[test]
 fn effect_row_multi_missing_reports_deterministic_first_effect() {
     let source = include_str!(
-        "../../../examples/type_system/failing/194_effect_row_multi_missing_deterministic_e400.flx"
+        "../../programs/type_system/failing/194_effect_row_multi_missing_deterministic_e400.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -131,23 +131,28 @@ fn effect_row_multi_missing_reports_deterministic_first_effect() {
 #[test]
 fn effect_row_multivar_disambiguated_fixture_compiles() {
     let source =
-        include_str!("../../../examples/type_system/103_effect_row_multivar_disambiguated_ok.flx");
-    compile_ok_in("examples/type_system/103_effect_row_multivar_disambiguated_ok.flx", source);
+        include_str!("../../programs/type_system/103_effect_row_multivar_disambiguated_ok.flx");
+    compile_ok_in(
+        "tests/programs/type_system/103_effect_row_multivar_disambiguated_ok.flx",
+        source,
+    );
 }
 
 #[test]
 fn effect_row_absent_ordering_linked_ok_fixture_compiles() {
     let source =
-        include_str!("../../../examples/type_system/104_effect_row_absent_ordering_linked_ok.flx");
-    compile_ok_in("examples/type_system/104_effect_row_absent_ordering_linked_ok.flx", source);
+        include_str!("../../programs/type_system/104_effect_row_absent_ordering_linked_ok.flx");
+    compile_ok_in(
+        "tests/programs/type_system/104_effect_row_absent_ordering_linked_ok.flx",
+        source,
+    );
 }
 
 // The effect-row check names the subtraction at fault (KI-140).
 #[test]
 fn effect_row_invalid_subtract_reports_e421() {
-    let source = include_str!(
-        "../../../examples/type_system/failing/195_effect_row_invalid_subtract_e421.flx"
-    );
+    let source =
+        include_str!("../../programs/type_system/failing/195_effect_row_invalid_subtract_e421.flx");
     let rendered = compile_err_rendered(source);
     assert!(
         rendered.contains("error[E421]"),
@@ -169,7 +174,7 @@ fn effect_row_invalid_subtract_reports_e421() {
 #[test]
 fn effect_row_unresolved_single_subtract_reports_e419() {
     let source = include_str!(
-        "../../../examples/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx"
+        "../../programs/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -197,7 +202,7 @@ fn effect_row_unresolved_single_subtract_reports_e419() {
 #[test]
 fn effect_row_unresolved_multi_subtract_reports_e420() {
     let source = include_str!(
-        "../../../examples/type_system/failing/197_effect_row_subtract_unresolved_multi_e304.flx"
+        "../../programs/type_system/failing/197_effect_row_subtract_unresolved_multi_e304.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -225,7 +230,7 @@ fn effect_row_unresolved_multi_subtract_reports_e420() {
 #[test]
 fn effect_row_subset_unsatisfied_reports_e422() {
     let source = include_str!(
-        "../../../examples/type_system/failing/198_effect_row_subset_unsatisfied_e422.flx"
+        "../../programs/type_system/failing/198_effect_row_subset_unsatisfied_e422.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -253,7 +258,7 @@ fn effect_row_subset_unsatisfied_reports_e422() {
 #[test]
 fn effect_row_subset_missing_list_is_sorted() {
     let source = include_str!(
-        "../../../examples/type_system/failing/199_effect_row_subset_ordered_missing_e422.flx"
+        "../../programs/type_system/failing/199_effect_row_subset_ordered_missing_e422.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -274,7 +279,7 @@ fn effect_row_subset_missing_list_is_sorted() {
 #[test]
 fn effect_row_absent_ordering_linked_violation_reports_e421() {
     let source = include_str!(
-        "../../../examples/type_system/failing/200_effect_row_absent_ordering_linked_violation_e421.flx"
+        "../../programs/type_system/failing/200_effect_row_absent_ordering_linked_violation_e421.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(

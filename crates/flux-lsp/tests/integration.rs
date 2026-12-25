@@ -207,8 +207,7 @@ fn warm_prelude_loads_the_standard_library() {
         .unwrap()
         .parent()
         .unwrap()
-        .join("examples")
-        .join("type_classes");
+        .join("examples/type_classes");
     state.set_workspace_folders(vec![root]);
 
     assert!(!state.workspace.prelude_loaded(), "prelude should not be loaded before warm-up");

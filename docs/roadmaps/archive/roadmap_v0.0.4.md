@@ -115,10 +115,10 @@ Total: 4 weeks (March 2026 release window)
 3. `cargo test --test compiler_rules_tests`  
    Outcome: module ADT constructor boundary regression passes with dedicated class (`E084`).
 
-4. `cargo run -- --no-cache --root examples/type_system examples/type_system/failing/66_module_constructor_not_public_api.flx`  
+4. `cargo run -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/66_module_constructor_not_public_api.flx`  
    Outcome: deterministic ADT boundary failure on `E084` (no `E004` fallback path).
 
-5. `cargo run --features jit -- --no-cache --root examples/type_system examples/type_system/failing/66_module_constructor_not_public_api.flx --jit`  
+5. `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/66_module_constructor_not_public_api.flx --jit`  
    Outcome: JIT path matches VM diagnostic class/title for ADT boundary misuse.
 
 6. `cargo test --all --all-features purity_vm_jit_parity_snapshots`  
@@ -298,7 +298,7 @@ Week-4 Evidence item 6 now includes the concrete follow-up tracker [0016_tail_ca
 
 ### R4-T03: Add contextual boundary/effect mismatch fixtures (0058 follow-up)
 **Status:** Complete (post-0.0.4 follow-up landed)  
-Fixtures `161` (pass) and `189/190/191` (fail) are present with runnable VM/JIT commands in `examples/type_system/README.md` and `examples/type_system/failing/README.md`, and validation confirms expected outcomes (`E425`, `E1004`, `E400`) with `--root examples/type_system` where required.
+Fixtures `161` (pass) and `189/190/191` (fail) are present with runnable VM/JIT commands in `tests/programs/type_system/README.md` and `tests/programs/type_system/failing/README.md`, and validation confirms expected outcomes (`E425`, `E1004`, `E400`) with `--root tests/programs/type_system` where required.
 
 ### R4-T04: Snapshot lock for 0058 contextual diagnostics
 **Status:** Complete (pre-merge)  
@@ -344,7 +344,7 @@ What to do now:
 - A1 syntax + parser acceptance matrix.
 - A2 trait/impl table build + coherence enforcement.
 - A3 constrained-function checks + obligation diagnostics.
-- A4 fixtures (`examples/type_system/` + `failing/`) and README command entries.
+- A4 fixtures (`tests/programs/type_system/` + `failing/`) and README command entries.
 - A5 snapshot/parity review for new diagnostics.
 
 **Validation Gates:**
@@ -419,7 +419,7 @@ What to do now:
 **Execution Checklist:**
 - C1 readiness matrix row for handler strategy.
 - C2 explicit subtask list for compilation/lowering strategy decisions.
-- C3 fixture expansion for handler edge paths (`examples/type_system` + `failing`).
+- C3 fixture expansion for handler edge paths (`tests/programs/type_system` + `failing`).
 - C4 diagnostics + parser/recovery guards for handler-context errors.
 
 **Validation Gates:**

@@ -437,16 +437,23 @@ impl Selection {
     fn add_fixture(&mut self, repo: &Repo, path: &str) {
         let file_name = path.rsplit('/').next().unwrap_or(path);
         let stem = file_name.split('.').next().unwrap_or(file_name);
-        let sources = if let Some(rel) = path.strip_prefix("examples/") {
+        let corpus = [
+            ("examples/", "examples", EXAMPLES_SNAPSHOTS),
+            ("tests/programs/", "programs", PROGRAMS_SNAPSHOTS),
+        ];
+        let in_corpus = corpus.iter().find_map(|&(root, prefix, snapshots)| {
+            Some((root, prefix, snapshots, path.strip_prefix(root)?))
+        });
+        let sources = if let Some((root, prefix, snapshots, rel)) = in_corpus {
             if let Some((dir, _)) = rel.split_once('/') {
-                // One test function per top-level examples/ directory.
-                if let Some(filter) = repo.filter_for_source(EXAMPLES_SNAPSHOTS) {
+                // One test function per top-level directory.
+                if let Some(filter) = repo.filter_for_source(snapshots) {
                     self.filters.insert(format!(
-                        "({filter} & test(/(^|::)examples_{}$/))",
+                        "({filter} & test(/(^|::){prefix}_{}$/))",
                         snake_case(dir)
                     ));
                 }
-                repo.sources_mentioning(&format!("examples/{dir}"))
+                repo.sources_mentioning(&format!("{root}{dir}"))
             } else {
                 repo.sources_mentioning(path)
             }
@@ -647,6 +654,9 @@ const PARITY_CORPUS: &str = "tests/native_llvm/parity_corpus_tests.rs";
 /// The tests that snapshot `examples/`, one function per directory.
 const EXAMPLES_SNAPSHOTS: &str = "tests/examples/examples_fixtures_snapshots.rs";
 
+/// The same for `tests/programs/`.
+const PROGRAMS_SNAPSHOTS: &str = "tests/examples/programs_snapshots.rs";
+
 /// The modules a file declares with `mod <name>;`, as a folder's `main.rs`
 /// declares one per test file. Inline `mod <name> { … }` blocks are not files.
 pub fn declared_modules(text: &str) -> impl Iterator<Item = &str> {
@@ -670,6 +680,7 @@ mod tests {
                 ("llvm_codegen", "tests/native_llvm/llvm_codegen.rs"),
                 ("type_inference_tests", "tests/type_inference/type_inference_tests.rs"),
                 ("examples_fixtures_snapshots", "tests/examples/examples_fixtures_snapshots.rs"),
+                ("programs_snapshots", "tests/examples/programs_snapshots.rs"),
                 ("effect_multi_shot_tests", "tests/native_llvm/effect_multi_shot_tests.rs"),
                 ("parity_corpus_tests", "tests/native_llvm/parity_corpus_tests.rs"),
                 ("aether_cli_snapshots", "tests/aether/cli_snapshots.rs"),
@@ -766,6 +777,15 @@ mod tests {
             [
                 "(binary_id(=flux::examples_fixtures_snapshots) & test(/(^|::)examples_module_graph$/))"
             ]
+        );
+    }
+
+    #[test]
+    fn a_program_under_tests_selects_its_directorys_test_function() {
+        let selection = select(&["tests/programs/type_system/main.flx"]);
+        assert_eq!(
+            filters(&selection),
+            ["(binary_id(=flux::programs_snapshots) & test(/(^|::)programs_type_system$/))"]
         );
     }
 

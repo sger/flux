@@ -1,0 +1,12 @@
+//! Snapshots of the programs under `tests/programs/`, one function per folder.
+
+use super::examples_fixtures_snapshots::snapshot_subdir;
+
+fn run_subdir(subdir: &str) {
+    snapshot_subdir("tests/programs", subdir, "../snapshots/programs");
+}
+
+#[test]
+fn programs_type_system() {
+    run_subdir("type_system");
+}

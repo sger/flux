@@ -1,0 +1,27 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/type_system/failing/32_direct_time_hof_missing_effect.flx
+// error[E004]: Undefined Variable
+//
+// I can't find a value named `time`.
+//
+//   tests/programs/type_system/failing/32_direct_time_hof_missing_effect.flx:22:5
+//    |
+// 22 |     time(\() -> 1)
+//    |     ^^^^
+//
+// Hint:
+//   Define it first: let time = ...;
+// parity-expected-stderr-end
+// expect: compile_error
+
+// E400: `time(fn)` itself is Time-effectful.
+
+fn profiled() -> Int with IO {
+    time(\() -> 1) //~ E004
+}
+
+fn main() -> Unit with IO {
+    profiled();
+}

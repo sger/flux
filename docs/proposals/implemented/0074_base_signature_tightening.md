@@ -358,7 +358,7 @@ Each phase is independent and can be merged separately. The implementation patte
 3. Run `cargo test` — any new HM errors in existing examples reveal call sites that
    were previously unchecked
 4. Fix or update examples/snapshots as needed
-5. Add targeted failing fixtures in `examples/type_system/failing/` for each tightened
+5. Add targeted failing fixtures in `tests/programs/type_system/failing/` for each tightened
    builtin
 
 ### Helper constructors needed

@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/104_missing_colon_effect_op.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing Effect Operation Colon
+
+Missing `:` in effect operation signature. Write it as `op: Type -> Return`.
+
+  tests/programs/type_system/failing/104_missing_colon_effect_op.flx:6:11
+  |
+6 |     print String -> Unit
+  |           ^^^^^^
+
+Note:
+  while parsing effect `Console`
+== stdout ==
+<not executed>

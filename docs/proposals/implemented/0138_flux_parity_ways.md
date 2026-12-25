@@ -323,7 +323,7 @@ Use existing directories:
 - `examples/primop`
 - `examples/runtime_errors`
 - `examples/namespaces`
-- `examples/type_system`
+- `tests/programs/type_system`
 
 These provide integration coverage and broad semantic pressure.
 

@@ -3279,9 +3279,9 @@ fn main() -> Unit with Console {
 ```
 
 ```
-$ flux examples/type_system/failing/43_main_unhandled_custom_effect.flx
+$ flux tests/programs/type_system/failing/43_main_unhandled_custom_effect.flx
 "x"
-$ flux --native examples/type_system/failing/43_main_unhandled_custom_effect.flx
+$ flux --native tests/programs/type_system/failing/43_main_unhandled_custom_effect.flx
 flux_perform_direct: unhandled effect (htag=0x1)
 ```
 
@@ -3301,23 +3301,23 @@ Parity records the fixture with
 **Severity:** Low · **Area:** Diagnostics rendering · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c3
 
 ```
-$ flux --no-cache --root examples/type_system examples/type_system/failing/206_hm_stage2_generic_module_arg_mismatch.flx
+$ flux --no-cache --root tests/programs/type_system tests/programs/type_system/failing/206_hm_stage2_generic_module_arg_mismatch.flx
 error[E300]: Argument Type Mismatch
-  examples/type_system/failing/206_hm_stage2_generic_module_arg_mismatch.flx:18:34
+  tests/programs/type_system/failing/206_hm_stage2_generic_module_arg_mismatch.flx:18:34
    |
 14 |
    | - `prepend` expects `Array<String>` as the 2nd parameter
 ```
 
 The label points at `prepend`'s signature, which is line 14 of
-`examples/type_system/TypeSystem/HmGenericModule.flx`, but it is drawn under
+`tests/programs/type_system/TypeSystem/HmGenericModule.flx`, but it is drawn under
 line 14 of the importing file (here a blank line; before the fixture's header
 was rewritten, a comment line). Labels carry a span and no file, so the
 renderer reads every label from the diagnostic's own file. The snapshot
 `type_system__failing__206_hm_stage2_generic_module_arg_mismatch.snap` pins
 the wrong rendering; fixing this changes it.
 
-Old captured `parity-expected-stderr` blocks in `examples/type_system/failing`
+Old captured `parity-expected-stderr` blocks in `tests/programs/type_system/failing`
 quoted their own comment lines for the same reason.
 
 ### KI-112 — A module can use a type it does not import, when the module importing it does
@@ -3348,16 +3348,16 @@ the reproduction; the fix there is `import Flow.Result`.
 **Severity:** High · **Area:** Type inference, AST optimization · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
-// examples/type_system/failing/134_if_concrete_branch_mismatch.flx
+// tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
 fn main() -> Unit {
     let _x = if true { 42 } else { "nope" }
 }
 ```
 
 ```
-$ flux --no-cache examples/type_system/failing/134_if_concrete_branch_mismatch.flx
+$ flux --no-cache tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
 error[E300]: Branch Type Mismatch
-$ flux --no-cache --optimize examples/type_system/failing/134_if_concrete_branch_mismatch.flx
+$ flux --no-cache --optimize tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
 (runs, exit 0)
 ```
 
@@ -3369,12 +3369,12 @@ dead `else` branch, and its error, is gone before diagnostics are collected.
 Diagnostics should come from inference on the program as written. The same
 holds for:
 
-- `examples/type_system/failing/92_hm_if_branch_contextual_mismatch.flx`
-- `examples/type_system/failing/96_hm_fun_param_mismatch_contextual.flx`
-- `examples/type_system/failing/97_hm_fun_return_mismatch_contextual.flx`
-- `examples/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
-- `examples/type_system/failing/133_if_branch_value_span_precision.flx`
-- `examples/type_system/failing/135_if_any_branch_suppressed.flx`
+- `tests/programs/type_system/failing/92_hm_if_branch_contextual_mismatch.flx`
+- `tests/programs/type_system/failing/96_hm_fun_param_mismatch_contextual.flx`
+- `tests/programs/type_system/failing/97_hm_fun_return_mismatch_contextual.flx`
+- `tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
+- `tests/programs/type_system/failing/133_if_branch_value_span_precision.flx`
+- `tests/programs/type_system/failing/135_if_any_branch_suppressed.flx`
 
 ### KI-107 — Natively, calling a function through a variable with too few arguments is not an error
 
@@ -3573,7 +3573,7 @@ Parity records the fixture with `// skip-way: llvm, llvm_opt: KI-103`.
 
 **Without an alias too** (census c4, 2026-10-17). The full module path fails
 the same way, with a different message: `TypeSystem.BoundaryCtor.SomeInt(1)` in
-`examples/type_system/failing/150_cross_module_constructor_access_nonstrict_warning.flx`
+`tests/programs/type_system/failing/150_cross_module_constructor_access_nonstrict_warning.flx`
 gets W201, runs on the VM, and natively stops with `error[E1001]: Not A
 Function — Cannot call non-function value (got None)`. A `public data` type
 fails the same way, so this is not about the constructor being private. Not

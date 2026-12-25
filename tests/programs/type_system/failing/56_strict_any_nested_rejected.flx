@@ -1,0 +1,66 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 3 errors • tests/programs/type_system/failing/56_strict_any_nested_rejected.flx
+// error[E423]: Unknown Type
+//
+// I can't find a type named `Any`.
+//
+//   tests/programs/type_system/failing/56_strict_any_nested_rejected.flx:61:26
+//    |
+// 61 | public fn first(xs: List<Any>) -> Any {
+//    |                          ^^^
+//    |                          --- unknown type used here
+//
+// Hint:
+//   Use a built-in type, an in-scope type parameter, or a declared ADT.
+//
+//
+// error[E423]: Unknown Type
+//
+// I can't find a type named `Any`.
+//
+//   tests/programs/type_system/failing/56_strict_any_nested_rejected.flx:61:35
+//    |
+// 61 | public fn first(xs: List<Any>) -> Any {
+//    |                                   ^^^
+//    |                                   --- unknown type used here
+//
+// Hint:
+//   Use a built-in type, an in-scope type parameter, or a declared ADT.
+//
+//
+// error[E300]: Return Type Mismatch
+//
+// The body of `first` does not match its declared return type.
+//
+//   tests/programs/type_system/failing/56_strict_any_nested_rejected.flx:62:5
+//    |
+// 61 | public fn first(xs: List<Any>) -> Any {
+//    |                                   --- `first` was declared to return `Any`
+// 62 |     1
+//    |     ^
+//    |     - this expression has type `Int`
+//    |
+// help: Change return type to `Int`
+//    |
+// 61 | public fn first(xs: List<Any>) -> Int { //~ E423 E423
+//    |                                   ~~~
+//
+// Note:
+//   declared return type: Any
+//   body type: Int
+//
+// Help:
+//   Return a `Any` value from `first` or change its annotation.
+//
+// Found 3 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+public fn first(xs: List<Any>) -> Any { //~ E423 E423
+    1 //~ E300
+}
+
+fn main() -> Unit {
+}

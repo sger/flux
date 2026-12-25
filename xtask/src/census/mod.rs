@@ -513,7 +513,7 @@ impl Census {
     }
 }
 
-/// `examples/type_system` for `examples/type_system/a/b.flx`: the top folder
+/// `tests/programs/type_system` for `tests/programs/type_system/a/b.flx`: the top folder
 /// and the one below it.
 fn directory(file: &str) -> String {
     let parts: Vec<&str> = file.split('/').collect();

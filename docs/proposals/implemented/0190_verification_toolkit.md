@@ -1392,7 +1392,7 @@ The exit, checked 2026-11-22 with neither plant committed:
 The checks above guard what is already tested. They do not say what Flux
 supports: verify executes 427 of the 1,521 `.flx` files (the four main parity
 directories, `examples/guide` and the debug fixtures). The other files are only
-compiled, on one pipeline. `examples/type_system` (308 files), effects, async,
+compiled, on one pipeline. `tests/programs/type_system` (308 files), effects, async,
 aether, `aoc`, `Modules` and `runtime_errors` are never run.
 
 **Why `parity-check` cannot simply be pointed at everything today:**
@@ -1507,7 +1507,7 @@ each joined to an open KI:
   (KI-106), and native async and HTTP crashes (KI-108). KI-103 grew a second
   shape.
 - **Fixtures repaired:** most of the rest were header gaps, plus 17
-  `examples/type_system/failing` fixtures that had never found their imports.
+  `tests/programs/type_system/failing` fixtures that had never found their imports.
 - **Harness problems the census exposed:**
   - `expect: error` was read silently as success;
   - the examples snapshot harness ignored `// root:`, so 27 snapshots pinned
