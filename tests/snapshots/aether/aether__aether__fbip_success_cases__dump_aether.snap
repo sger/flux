@@ -4359,13 +4359,13 @@ lam() ->
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
 [18 of 18] Compiling  fbip_success_cases
-• 3 warnings • examples/aether/fbip_success_cases.flx
+• 3 warnings • tests/programs/aether/fbip_success_cases.flx
 Warning: FBIP Contract Not Proven
 
 @fip on `rebuild_list` analysis result Fbip { bound: 1 }:
 - fresh heap allocation remains on at least one path
 
-  examples/aether/fbip_success_cases.flx:16:6
+  tests/programs/aether/fbip_success_cases.flx:16:6
    |
 16 | @fip fn rebuild_list(xs) {
    |      ^^^^^^^^^^^^^^^^^^^
@@ -4376,7 +4376,7 @@ Warning: FBIP Contract Not Proven
 @fip on `rebuild_some` analysis result Fbip { bound: 1 }:
 - fresh heap allocation remains on at least one path
 
-  examples/aether/fbip_success_cases.flx:24:6
+  tests/programs/aether/fbip_success_cases.flx:24:6
    |
 24 | @fip fn rebuild_some(opt) {
    |      ^^^^^^^^^^^^^^^^^^^^
@@ -4387,7 +4387,7 @@ Warning: FBIP Contract Not Proven
 @fip on `set_black` analysis result NotProvable:
 - calls imported or name-only function `Node` whose FBIP behavior is conservative
 
-  examples/aether/fbip_success_cases.flx:32:6
+  tests/programs/aether/fbip_success_cases.flx:32:6
    |
 32 | @fip fn set_black(t) {
    |      ^^^^^^^^^^^^^^^

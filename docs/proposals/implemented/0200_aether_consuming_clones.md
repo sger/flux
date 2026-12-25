@@ -287,7 +287,7 @@ by 69% in instructions, to slightly below the borrowed walk.
 
 | Step | Change | Can it crash? |
 |---|---|---|
-| C0 | **Fixtures and baselines** in `examples/aether`, each with expected output: a binarytrees-shaped `sum_trees`; `length` of a dead list; a dead tree also kept in a list (count 2); even/odd walkers; a two-parameter `same(a, b)`; a kept-tree `rbtree` lookup; an effectful walk (excluded); `nodes` handing a field to `check_tree`. Record debug-heap counts and timings. | no change |
+| C0 | **Fixtures and baselines** in `tests/programs/aether`, each with expected output: a binarytrees-shaped `sum_trees`; `length` of a dead list; a dead tree also kept in a list (count 2); even/odd walkers; a two-parameter `same(a, b)`; a kept-tree `rbtree` lookup; an effectful walk (excluded); `nodes` handing a field to `check_tree`. Record debug-heap counts and timings. | no change |
 | C1b | **Arms that give a field away claim their cell** (above), in every function, with the snapshot review and the benchmark set run on its own. | yes: a claim the shared path does not balance; the verifier's single-release and read-after-release checks and the debug heap catch it |
 | C1 | **Candidates.** `src/aether/owned_clone.rs`, `candidates(&CoreProgram, &BorrowRegistry)` with E1–E5 and the fixpoint; the compiler interns the `$own` names. Nothing calls it yet. | no |
 | C2 | **Clones and call sites:** making and planning the clones, the call-site rule, LIR names, the dump, off on the VM. | yes: a wrong last-reference decision is a use after free; the verifier and the debug heap catch it |
@@ -319,7 +319,7 @@ before it, and C2, P1-3 and C3 also passed ASan/UBSan and TSan.
 ### Checks at every step
 
 - `FLUX_AETHER_VERIFY=1` throughout.
-- Debug heap against the VM over `examples/aether`, `examples/guide` and the
+- Debug heap against the VM over `tests/programs/aether`, `examples/guide` and the
   C0 fixtures; `allocs`, `frees` and `live` unchanged at every step.
 - `cargo xtask verify <tag>`, `cargo xtask sanitize` and
   `cargo xtask sanitize --thread`.

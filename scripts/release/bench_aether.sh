@@ -5,11 +5,11 @@ repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$repo_root"
 
 fixtures=(
-  "examples/aether/bench_reuse.flx"
-  "examples/aether/tree_updates.flx"
-  "examples/aether/bench_reuse_enabled.flx"
-  "examples/aether/bench_reuse_blocked.flx"
-  "examples/aether/queue_workload.flx"
+  "tests/programs/aether/bench_reuse.flx"
+  "tests/programs/aether/tree_updates.flx"
+  "tests/programs/aether/bench_reuse_enabled.flx"
+  "tests/programs/aether/bench_reuse_blocked.flx"
+  "tests/programs/aether/queue_workload.flx"
 )
 
 backends=("vm")

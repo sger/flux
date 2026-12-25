@@ -2363,9 +2363,9 @@ mod tests {
         assert_eq!(
             metric_rows(&result),
             [
-                "examples/aether/a.flx\tvm\taether_dups\t3",
-                "examples/aether/a.flx\tvm\tcore_size\t40",
-                "examples/aether/a.flx\tvm_opt\tcore_size\t31",
+                "tests/programs/aether/a.flx\tvm\taether_dups\t3",
+                "tests/programs/aether/a.flx\tvm\tcore_size\t40",
+                "tests/programs/aether/a.flx\tvm_opt\tcore_size\t31",
             ]
         );
     }

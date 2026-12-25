@@ -7,6 +7,11 @@ fn run_subdir(subdir: &str) {
 }
 
 #[test]
+fn programs_aether() {
+    run_subdir("aether");
+}
+
+#[test]
 fn programs_diagnostics() {
     run_subdir("diagnostics");
 }

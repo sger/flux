@@ -628,7 +628,7 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
         let mut failed_runs = 0;
         // A run that exits non-zero with no failing fixture to account for it.
         let mut unexplained_runs = 0;
-        let dirs = ["tests/parity", "examples/aether"];
+        let dirs = ["tests/parity", "tests/programs/aether"];
         for dir in dirs {
             println!("{}", Paint::detect().bold(&format!("=== {dir}")));
             writeln!(log, "=== {dir}").map_err(io)?;
@@ -721,7 +721,7 @@ const BEHAVIOUR_DIRS: [&str; 6] = [
     "tests/flux",
     "tests/parity",
     "examples/guide",
-    "examples/aether",
+    "tests/programs/aether",
 ];
 
 /// The behaviour check (0190 §11): each fixture's `vm` run again with the

@@ -38,11 +38,6 @@ fn examples_module_graph() {
 }
 
 #[test]
-fn examples_aether() {
-    run_subdir("aether");
-}
-
-#[test]
 fn examples_async() {
     run_subdir("async");
 }

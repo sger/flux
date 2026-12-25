@@ -601,7 +601,7 @@ The design is as written above, with these differences:
   `Encode<Float>.encode` takes its parameter Borrowed, not Owned, since
   the Float is unboxed into `JsonFloat`'s raw field, not moved into a box.
 - No cache key moves.
-- **Heap parity** over `tests/parity` and `examples/aether` is unchanged
+- **Heap parity** over `tests/parity` and `tests/programs/aether` is unchanged
   from S1's run: the same two KI-234 and KI-235 mismatches and the same
   leaks. The new `json_float_raw_field.flx` leaks 12 blocks, within the
   bound of KI-209, which the other Json fixtures already show.

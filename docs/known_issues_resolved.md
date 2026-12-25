@@ -860,7 +860,7 @@ written: [KI-312](known_issues.md#ki-312).
 
 **Severity:** Low · **Area:** Core lowering, `--dump-core` metadata · **Verified:** 2026-09-10; **verified fixed** 2026-12-23
 
-`examples/aether/verify_aether.flx` lowers `pi` to:
+`tests/programs/aether/verify_aether.flx` lowers `pi` to:
 
 ```
 def pi : List<Int> =
@@ -6603,7 +6603,7 @@ call.
 Tests: `tests/debug/heap/owned_arg.flx` (nothing live at exit
 under `--leak-check`) and `lent_and_owned.flx` (prints what the VM prints on
 the debug heap), plus a `call_guard_mask` unit test for both argument orders.
-The heap parity run over `tests/parity` and `examples/aether` found no
+The heap parity run over `tests/parity` and `tests/programs/aether` found no
 other heap fault. The debugger's reference counts in `native_debug_tests` and
 `dap_tests` drop from 3 to 2, the true count.
 
