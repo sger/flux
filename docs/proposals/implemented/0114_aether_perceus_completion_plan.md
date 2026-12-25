@@ -422,8 +422,8 @@ backends: VM, Cranelift JIT, and LLVM.
 
 - `tests/ir_pipeline_tests.rs`
 - new `tests/aether_*.rs`
-- `examples/aether/verify_aether.flx`
-- new `examples/aether/*.flx`
+- `tests/programs/aether/verify_aether.flx`
+- new `tests/programs/aether/*.flx`
 
 #### Acceptance criteria
 
@@ -636,7 +636,7 @@ Flux-native and preserving Flux's Core/Aether/CFG architecture.
 
 #### Primary files
 
-- `examples/aether/`
+- `tests/programs/aether/`
 - `tests/aether_core_regressions.rs`
 - `tests/aether_cli_snapshots.rs`
 - `tests/aether_backend_parity.rs`
@@ -689,7 +689,7 @@ Flux-native and preserving Flux's Core/Aether/CFG architecture.
 
 #### Primary files
 
-- `examples/aether/`
+- `tests/programs/aether/`
 - `tests/aether_core_regressions.rs`
 - `tests/aether_backend_parity.rs`
 - `tests/aether_cli_snapshots.rs`

@@ -1875,7 +1875,7 @@ fn main() with IO {
 - [src/core/passes/dict_elaborate.rs](../../../src/core/passes/dict_elaborate.rs) — tag generated `__dict_*` defs with borrow hint.
 - [src/types/class_env.rs](../../../src/types/class_env.rs) — expose `instances_for(ClassId)` to the borrow inference pass.
 - tests/aether_cli_snapshots.rs — new snapshots for user-defined classes.
-- [examples/aether/](../../../examples/aether) — new `class_borrow_calls.flx` fixture.
+- [tests/programs/aether/](../../../tests/programs/aether) — new `class_borrow_calls.flx` fixture.
 
 **Error codes introduced.** None.
 
@@ -2044,7 +2044,7 @@ Invariant C — polymorphic meet:
 
 Snapshot-only regression:
 
-- User-defined `class Sum<a> { fn add(x: a, y: a) -> a }` with `instance Sum<Int>` and `instance Sum<Float>`, exercised inside [examples/aether/](../../../examples/aether) alongside `borrow_calls.flx`. Add `class_borrow_calls.flx` and assert the Aether dump matches the snapshot. This fills the existing gap identified in the Aether investigation (current tests only cover built-in classes).
+- User-defined `class Sum<a> { fn add(x: a, y: a) -> a }` with `instance Sum<Int>` and `instance Sum<Float>`, exercised inside [tests/programs/aether/](../../../tests/programs/aether) alongside `borrow_calls.flx`. Add `class_borrow_calls.flx` and assert the Aether dump matches the snapshot. This fills the existing gap identified in the Aether investigation (current tests only cover built-in classes).
 
 ### Symbol encoding / mangling
 

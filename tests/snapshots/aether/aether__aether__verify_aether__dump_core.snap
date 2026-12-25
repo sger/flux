@@ -2908,7 +2908,7 @@ let %t482 = (λ__resume_default, __arg0, __arg1.
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
 [18 of 18] Compiling  verify_aether
-• 2 warnings • examples/aether/verify_aether.flx
+• 2 warnings • tests/programs/aether/verify_aether.flx
 Warning: FBIP Contract Not Proven
 
 @fip on `my_map` analysis result NotProvable:
@@ -2916,7 +2916,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/verify_aether.flx:20:6
+  tests/programs/aether/verify_aether.flx:20:6
    |
 20 | @fip fn my_map(xs, f) {
    |      ^^^^^^^^^^^^^^^^
@@ -2929,7 +2929,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/verify_aether.flx:28:6
+  tests/programs/aether/verify_aether.flx:28:6
    |
 28 | @fip fn option_map(opt, f) {
    |      ^^^^^^^^^^^^^^^^^^^^^

@@ -1,6 +1,6 @@
 use super::*;
 
-/// Each shape of `examples/aether/owned_clones.flx`, with the blocks it took before
+/// Each shape of `tests/programs/aether/owned_clones.flx`, with the blocks it took before
 /// consuming clones existed (proposal 0200 C0), less the `()` each `print` built
 /// until KI-119 was fixed. A clone frees what its caller would have, so it changes
 /// when a block goes and never how many there are.
@@ -70,7 +70,7 @@ const SHAPES: &[(&str, &str, (u64, u64, u64))] = &[
 
 #[test]
 fn a_consuming_clone_frees_exactly_what_its_caller_would_have() {
-    let fixture = include_str!("../../../examples/aether/owned_clones.flx");
+    let fixture = include_str!("../../programs/aether/owned_clones.flx");
     let definitions = &fixture[..fixture.find("fn main() with IO").expect("the fixture's main")];
     let scratch = Scratch::new("debug-heap-owned-clones");
     for (name, body, expected) in SHAPES {

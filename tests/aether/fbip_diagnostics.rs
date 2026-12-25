@@ -82,8 +82,8 @@ fn fbip_failure_is_hard_error() {
 
 #[test]
 fn vacuous_annotation_is_advisory_warning() {
-    let src =
-        std::fs::read_to_string("examples/aether/fbip_vacuous.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/fbip_vacuous.flx")
+        .expect("fixture should exist");
     let warnings = compile_ok_with_warnings(&src);
     assert!(warnings.iter().any(|d| {
         d.title() == "FBIP Annotation Has No Effect"
@@ -93,8 +93,8 @@ fn vacuous_annotation_is_advisory_warning() {
 
 #[test]
 fn verify_aether_my_map_reports_higher_order_blocker_not_self_recursion_noise() {
-    let src =
-        std::fs::read_to_string("examples/aether/verify_aether.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/verify_aether.flx")
+        .expect("fixture should exist");
     let warnings = compile_ok_with_warnings(&src);
     let my_map_warning = warnings
         .iter()
@@ -110,7 +110,7 @@ fn verify_aether_my_map_reports_higher_order_blocker_not_self_recursion_noise() 
 
 #[test]
 fn fbip_failure_cases_cover_current_warning_categories() {
-    let warnings = compile_fixture_warnings("examples/aether/fbip_failure_cases.flx");
+    let warnings = compile_fixture_warnings("tests/programs/aether/fbip_failure_cases.flx");
 
     assert!(
         warnings

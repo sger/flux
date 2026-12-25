@@ -1,7 +1,7 @@
 /*
 Aether Memory Model Verification
-Run with: cargo run -- --dump-aether examples/aether/verify_aether.flx
-Execute: cargo run -- examples/aether/verify_aether.flx
+Run with: cargo run -- --dump-aether tests/programs/aether/verify_aether.flx
+Execute: cargo run -- tests/programs/aether/verify_aether.flx
 */
 
 //

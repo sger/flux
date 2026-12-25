@@ -40,7 +40,7 @@ check, `check_fbip_aether`, runs only for `--dump-aether`
 (`src/compiler/mod.rs:6621`).
 
 The two disagree on the regression fixture that says every annotation in it is
-"expected to remain provable today" (`examples/aether/fbip_success_cases.flx`).
+"expected to remain provable today" (`tests/programs/aether/fbip_success_cases.flx`).
 In `tests/snapshots/aether/aether__aether__fbip_success_cases__dump_aether.snap`:
 
 | Function | Dump header (Aether) | Build diagnostic (Core) |
@@ -206,7 +206,7 @@ lands after F3-3.
 - `tests/aether/fbip_diagnostics.rs`: one test per rule broken (fresh
   constructor, non-fip call, closure, duplicated owned parameter), each asserting
   the code and the span.
-- `examples/aether/fbip_success_cases.flx`: add a red-black `balance`, the FP²
+- `tests/programs/aether/fbip_success_cases.flx`: add a red-black `balance`, the FP²
   `map`, and a `reverse` with an accumulator, all proved `fip` both in the dump and in
   the build.
 - A parity fixture per success case, so both backends run the code the check

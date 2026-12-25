@@ -143,7 +143,7 @@ fn dump_cfg_prints_cfg_ir_and_exits_before_execution() {
 
 #[test]
 fn dump_core_debug_excludes_aether_stats() {
-    let file = program_path("examples/aether/verify_aether.flx");
+    let file = program_path("tests/programs/aether/verify_aether.flx");
     let output = run_flux(&["--dump-core=debug", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -162,7 +162,7 @@ fn dump_core_debug_excludes_aether_stats() {
 
 #[test]
 fn dump_core_debug_shows_explicit_polymorphism_without_dynamic() {
-    let file = program_path("examples/aether/polymorphic_core_types.flx");
+    let file = program_path("tests/programs/aether/polymorphic_core_types.flx");
     let output = run_flux(&["--dump-core=debug", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -191,7 +191,7 @@ fn test_native_aether_queue_workload_matches_vm_totals() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = program_path("examples/aether/queue_workload.flx");
+    let file = program_path("tests/programs/aether/queue_workload.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
@@ -214,7 +214,7 @@ fn test_native_aether_queue_workload_matches_vm_totals() {
 
 #[test]
 fn test_aether_bench_reuse_enabled_prints_head_value() {
-    let file = program_path("examples/aether/bench_reuse_enabled.flx");
+    let file = program_path("tests/programs/aether/bench_reuse_enabled.flx");
     let output = run_flux(&["--no-cache", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -237,7 +237,7 @@ fn test_native_aether_bench_reuse_enabled_prints_head_value() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = program_path("examples/aether/bench_reuse_enabled.flx");
+    let file = program_path("tests/programs/aether/bench_reuse_enabled.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
@@ -354,7 +354,7 @@ fn main() with IO {
 
 #[test]
 fn test_aether_bench_reuse_blocked_prints_head_value() {
-    let file = program_path("examples/aether/bench_reuse_blocked.flx");
+    let file = program_path("tests/programs/aether/bench_reuse_blocked.flx");
     let output = run_flux(&["--no-cache", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -377,7 +377,7 @@ fn test_native_aether_bench_reuse_blocked_prints_head_value() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = program_path("examples/aether/bench_reuse_blocked.flx");
+    let file = program_path("tests/programs/aether/bench_reuse_blocked.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 

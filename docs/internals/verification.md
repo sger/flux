@@ -108,7 +108,7 @@ Each line is one step:
   `-g`.
 - `debug parity` runs each `tests/parity_debug/` session in the VM debugger
   and in lldb.
-- `heap parity` runs `tests/parity` and `examples/aether` natively on the
+- `heap parity` runs `tests/parity` and `tests/programs/aether` natively on the
   debug heap. With `--base`, a fixture that failed the base run's heap parity
   too is listed in a note, not failed, so only a new failure fails the step.
 
