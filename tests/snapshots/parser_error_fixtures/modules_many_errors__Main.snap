@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/modules_many_errors/Main.flx
+Fixture: tests/programs/parser_errors/modules_many_errors/Main.flx
 == compile ==
 failed (module)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E034]: Missing Effect Operation Colon
 
 Missing `:` in effect operation signature. Write it as `op: Type -> Return`.
 
-  examples/parser_errors/modules_many_errors/BrokenEffect.flx:36:15
+  tests/programs/parser_errors/modules_many_errors/BrokenEffect.flx:36:15
    |
 36 |         print String -> Unit,,
    |               ^^^^^^
@@ -22,7 +22,7 @@ error[E034]: Invalid Effect Operation
 
 I was expecting an operation name in this `effect` declaration, but I found `,`.
 
-  examples/parser_errors/modules_many_errors/BrokenEffect.flx:36:30
+  tests/programs/parser_errors/modules_many_errors/BrokenEffect.flx:36:30
    |
 36 |         print String -> Unit,,
    |                              ^
@@ -35,7 +35,7 @@ error[E034]: Missing Function Body
 
 This function body needs to start with `{`.
 
-  examples/parser_errors/modules_many_errors/BrokenFn.flx:48:9
+  tests/programs/parser_errors/modules_many_errors/BrokenFn.flx:48:9
    |
 47 |     pub fn greet(name: String) -> String
    |         - `greet` starts here
@@ -54,7 +54,7 @@ error[E034]: Missing Function Body
 
 This function body needs to start with `{`.
 
-  examples/parser_errors/modules_many_errors/BrokenFn.flx:51:9
+  tests/programs/parser_errors/modules_many_errors/BrokenFn.flx:51:9
    |
 50 |     pub fn parting(name: String) -> String
    |         - `parting` starts here
@@ -73,7 +73,7 @@ error[E034]: Missing Match Arm Arrow
 
 I was expecting `->` in this match arm, but I found a string literal.
 
-  examples/parser_errors/modules_many_errors/BrokenMatch.flx:25:15
+  tests/programs/parser_errors/modules_many_errors/BrokenMatch.flx:25:15
    |
 25 |             0 "zero",
    |               ^^^^^^
@@ -87,7 +87,7 @@ Help:
 
 Note: Module Skipped
 
-I skipped module `examples/parser_errors/modules_many_errors/Main.flx` because its dependency `BrokenEffect` already has errors.
+I skipped module `tests/programs/parser_errors/modules_many_errors/Main.flx` because its dependency `BrokenEffect` already has errors.
 
 Found 5 errors and 1 note across 4 modules.
 == stdout ==

@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/missing_string_interpolation_close.flx
+Fixture: tests/programs/parser_errors/missing_string_interpolation_close.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E034]: Missing Closing Delimiter
 
 Expected `}` to close string interpolation.
 
-  examples/parser_errors/missing_string_interpolation_close.flx:3:24
+  tests/programs/parser_errors/missing_string_interpolation_close.flx:3:24
   |
 3 |     print("Hello #{name")
   |                        ^^
@@ -22,7 +22,7 @@ error[E071]: Unterminated String
 
 String literal is missing closing quote.
 
-  examples/parser_errors/missing_string_interpolation_close.flx:3:24
+  tests/programs/parser_errors/missing_string_interpolation_close.flx:3:24
   |
 3 |     print("Hello #{name")
   |                        ^^
@@ -35,7 +35,7 @@ error[E071]: Unterminated String
 
 String literal is missing closing quote.
 
-  examples/parser_errors/missing_string_interpolation_close.flx:4:2
+  tests/programs/parser_errors/missing_string_interpolation_close.flx:4:2
   |
 4 | }
   |  ^

@@ -1,0 +1,33 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/missing_if_brace.flx
+// error[E034]: Missing If Body
+//
+// This `if` branch needs to start with `{`.
+//
+//   tests/programs/parser_errors/missing_if_brace.flx:30:12
+//    |
+// 30 |     if x > 3
+//    |            ^
+//    |            - this `if` branch starts here
+//
+// Note:
+//   while parsing function `main` > `if` expression
+//
+// Help:
+//   Try adding `{` after the `if` condition.
+// parity-expected-stderr-end
+// expect: compile_error
+
+// Missing `{` in if body.
+//
+// Expected: E034 contextual error about if body.
+//   Help about enclosing if body in braces.
+
+fn main() -> Unit {
+    let x = 5
+    if x > 3 //~ E034
+        print("big")
+}
+

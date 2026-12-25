@@ -236,15 +236,15 @@ fn t17_contextual_e034_regression_guard_exact_messages() {
 fn parser_torture_contextual_titles_and_no_token_jargon() {
     let cases = [
         (
-            include_str!("../../../examples/parser_errors/malformed_data_constructor_fields.flx"),
+            include_str!("../../programs/parser_errors/malformed_data_constructor_fields.flx"),
             "constructor",
         ),
         (
-            include_str!("../../../examples/parser_errors/malformed_type_variant_fields.flx"),
+            include_str!("../../programs/parser_errors/malformed_type_variant_fields.flx"),
             "constructor",
         ),
-        (include_str!("../../../examples/parser_errors/malformed_effect_op_list.flx"), "effect"),
-        (include_str!("../../../examples/parser_errors/eof_after_perform_dot.flx"), "perform"),
+        (include_str!("../../programs/parser_errors/malformed_effect_op_list.flx"), "effect"),
+        (include_str!("../../programs/parser_errors/eof_after_perform_dot.flx"), "perform"),
     ];
 
     for (input, fragment) in cases {
@@ -294,31 +294,31 @@ fn parser_torture_contextual_titles_and_no_token_jargon() {
 fn eof_truncation_diagnostics_anchor_to_real_source_tokens() {
     let cases = [
         (
-            include_str!("../../../examples/parser_errors/eof_after_if_condition.flx"),
+            include_str!("../../programs/parser_errors/eof_after_if_condition.flx"),
             "Missing If Body",
             2usize,
             "this `if` branch starts here",
         ),
         (
-            include_str!("../../../examples/parser_errors/eof_after_else.flx"),
+            include_str!("../../programs/parser_errors/eof_after_else.flx"),
             "Missing Else Body",
             2usize,
             "`else` starts here",
         ),
         (
-            include_str!("../../../examples/parser_errors/eof_after_match_open.flx"),
+            include_str!("../../programs/parser_errors/eof_after_match_open.flx"),
             "Missing Match Body",
             2usize,
             "this match expression starts here",
         ),
         (
-            include_str!("../../../examples/parser_errors/eof_after_lambda_params.flx"),
+            include_str!("../../programs/parser_errors/eof_after_lambda_params.flx"),
             "Missing Lambda Arrow",
             2usize,
             "this lambda parameter list ends here",
         ),
         (
-            include_str!("../../../examples/parser_errors/eof_after_perform_dot.flx"),
+            include_str!("../../programs/parser_errors/eof_after_perform_dot.flx"),
             "Missing Effect Operation Name",
             2usize,
             "this `perform` expression ends here",

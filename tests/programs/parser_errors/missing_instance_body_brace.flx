@@ -1,0 +1,35 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/missing_instance_body_brace.flx
+// error[E034]: Missing Instance Body
+//
+// Expected `{` to begin instance body.
+//
+//   tests/programs/parser_errors/missing_instance_body_brace.flx:30:5
+//    |
+// 30 |     fn size(x) { x }
+//    |     ^^
+//
+// Hint:
+//   Instance declarations use `instance ClassName<Type> { fn method(...) { ... } }`.
+// parity-expected-stderr-end
+// expect: compile_error
+
+// Missing `{` to begin instance body.
+//
+// Expected: E034 Missing Instance Body
+//   "Expected `{` to begin instance body."
+//   Help: "Instance declarations use `instance ClassName<Type> { fn method(...) { ... } }`."
+
+class Sizeable<a> {
+    fn size(x: a) -> Int
+}
+
+instance Sizeable<Int>
+    fn size(x) { x } //~ E034
+
+fn main() {
+    42
+}
+
