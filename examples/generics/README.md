@@ -212,7 +212,7 @@ now rather than when B2 starts.
 
 ## See also
 
-- `examples/type_classes/` — the class/instance surface in full, including
+- `tests/programs/type_classes/` — the class/instance surface in full, including
   associated types and default bodies
 - `examples/effects/README.md` — effect-row syntax, which generic signatures
   carry

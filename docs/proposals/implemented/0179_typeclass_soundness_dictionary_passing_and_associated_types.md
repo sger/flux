@@ -159,7 +159,7 @@ The pre-phase produces:
 1. `docs/internals/type_classes.md` describing the current Flux data-flow and
    calling convention.
 2. A Flux `.flx` example for every discovered obstacle under
-   `examples/type_classes/`, with expected output or diagnostic.
+   `tests/programs/type_classes/`, with expected output or diagnostic.
 3. A short blocker list in the Stage 0 pull request, with the smallest
    independently testable fix for each blocker.
 
@@ -214,11 +214,11 @@ fn main() with IO { print(same(20, 20)) }
 - Replace lossy scheme constraints with complete structured predicates. A
   predicate keeps its full type arguments through inference, generalization,
   instantiation, dictionary resolution, Core lowering, and interface metadata.
-  The executable contract is `examples/type_classes/structured_predicate.flx`.
+  The executable contract is `tests/programs/type_classes/structured_predicate.flx`.
 - Add contextual kind checking for constructors, class parameters, instance
   heads, and constraint arguments. Valid higher-kinded use is covered by
-  `examples/type_classes/kind_valid.flx` and
-  `examples/type_classes/hkt_instance_positive.flx`.
+  `tests/programs/type_classes/kind_valid.flx` and
+  `tests/programs/type_classes/hkt_instance_positive.flx`.
 - Keep invalid applications and mismatched predicates as stable diagnostics:
   `examples/compiler_errors/kind_invalid_ctor_arity_e472.flx`,
   `kind_invalid_underapplied_e472.flx`,
@@ -226,7 +226,7 @@ fn main() with IO { print(same(20, 20)) }
   `kind_invalid_constraint_e474.flx`, and
   `kind_invalid_class_param_conflict_e475.flx`.
 - Preserve public class and instance metadata across interface serialization
-  and reload, covered by `examples/type_classes/interface_roundtrip.flx`.
+  and reload, covered by `tests/programs/type_classes/interface_roundtrip.flx`.
 - Share structural predicate matching between AST and Core dictionary
   resolution so both lowering paths bind the same type variables.
 
@@ -628,7 +628,7 @@ cache-sensitive examples exercise cold and warm compilation paths. Examples
 are part of the feature contract and must be referenced by a Rust test or the
 parity runner so they cannot silently become stale.
 
-The default location is `examples/type_classes/`, using descriptive filenames.
+The default location is `tests/programs/type_classes/`, using descriptive filenames.
 A fixture may be mirrored into `tests/parity/` or `tests/fixtures/` when an
 existing harness requires that location.
 

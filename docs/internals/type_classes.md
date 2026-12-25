@@ -424,7 +424,7 @@ fixtures and tests so later stages can change one contract at a time.
 
 ## Stage 1 test contract
 
-Baseline fixtures live in `examples/type_classes/` and use
+Baseline fixtures live in `tests/programs/type_classes/` and use
 descriptive behavior names. They are loaded by the dedicated Rust contract
 tests and the typeclass parity fixture rather than by the broad example
 snapshot suite.

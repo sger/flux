@@ -136,7 +136,7 @@ mod tests {
 ## Open
 ### KI-102 — Effects leak under --no-cache
 **Severity:** Medium · **Area:** VM
-Fixture: `examples/type_classes/console_logger_example.flx` and
+Fixture: `tests/programs/type_classes/console_logger_example.flx` and
 tests/parity/foo.flx:12, and [c](../examples/c.flx).
 ### KI-011 — Old bug — FIXED 2026-01-02
 See examples/a.flx.
@@ -155,7 +155,7 @@ Was in ./examples/b.flx
         assert_eq!(
             ki102.files,
             [
-                "examples/type_classes/console_logger_example.flx",
+                "tests/programs/type_classes/console_logger_example.flx",
                 "tests/parity/foo.flx",
                 "examples/c.flx"
             ]

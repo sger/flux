@@ -504,7 +504,7 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
         let mut log = open_log(&log_path).map_err(io)?;
         let mut counts = ParityCounts::default();
         let mut failed_runs = 0;
-        let dirs = ["examples/type_classes", "examples/generics", "tests/flux", "tests/parity"];
+        let dirs = ["tests/programs/type_classes", "examples/generics", "tests/flux", "tests/parity"];
         let mut metric_parts = Vec::new();
         for (n, dir) in dirs.iter().enumerate() {
             println!("{}", Paint::detect().bold(&format!("=== {dir}")));
@@ -711,7 +711,7 @@ fn split_by_base(failures: &[String], base_log: &str) -> (Vec<String>, Vec<Strin
 /// The directories the behaviour check runs: main parity's, the guide and
 /// Aether's examples.
 const BEHAVIOUR_DIRS: [&str; 6] = [
-    "examples/type_classes",
+    "tests/programs/type_classes",
     "examples/generics",
     "tests/flux",
     "tests/parity",

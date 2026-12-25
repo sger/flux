@@ -324,7 +324,7 @@ than parts of it.
 
 ### The residue R6 inherits
 
-3,106 terminal stuck predicates over `examples/type_classes` + `tests/parity`,
+3,106 terminal stuck predicates over `tests/programs/type_classes` + `tests/parity`,
 all but 6 of them `UnresolvedAfterGeneralization`:
 
 | count | class | origin |
@@ -350,7 +350,7 @@ already states the intended end state —
 > which is what stops this variant from becoming a renamed silent drop.
 
 That escalation was never implemented. Measuring the corpus
-(`examples/type_classes` and `tests/parity`, 2026-09-03) explains why nobody
+(`tests/programs/type_classes` and `tests/parity`, 2026-09-03) explains why nobody
 could: **13,737** terminal stuck constraints, and even
 `fn main() { print(1) }` produced **68**. Escalating that wholesale would
 reject every program in the repository. The count was too large to act on, so

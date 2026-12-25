@@ -7,6 +7,11 @@ fn run_subdir(subdir: &str) {
 }
 
 #[test]
+fn programs_type_classes() {
+    run_subdir("type_classes");
+}
+
+#[test]
 fn programs_type_system() {
     run_subdir("type_system");
 }

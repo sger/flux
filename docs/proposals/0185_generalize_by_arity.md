@@ -163,7 +163,7 @@ cannot call a function declared below it either.
 
 Exit — met: the six-line reproduction prints `9`;
 `tests/parity/toplevel_pure_expression.flx` runs on the VM; sweep neutral.
-Pinned by `examples/type_classes/toplevel_constrained_call.flx`, which covers
+Pinned by `tests/programs/type_classes/toplevel_constrained_call.flx`, which covers
 a contextual stdlib dictionary, a local instance above its use, and an
 instance declared below one.
 

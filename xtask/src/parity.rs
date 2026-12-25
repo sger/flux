@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn a_long_path_keeps_its_end() {
         assert_eq!(tail("short.flx", 48), "short.flx");
-        let cut = tail("examples/type_classes/a_very_long_fixture_name.flx", 20);
+        let cut = tail("tests/programs/type_classes/a_very_long_fixture_name.flx", 20);
         assert_eq!(cut.chars().count(), 20);
         assert!(cut.starts_with('…') && cut.ends_with("_name.flx"));
     }
@@ -540,10 +540,10 @@ mod tests {
 
     #[test]
     fn a_skipped_way_names_its_way_and_ki() {
-        let line = r"SKIP_WAY examples/type_classes\c.flx vm_opt: KI-102 the example's own effect";
+        let line = r"SKIP_WAY tests/programs/type_classes\c.flx vm_opt: KI-102 the example's own effect";
         assert_eq!(
             skip_way_line(Paint::plain(), line),
-            "    SKIP WAY examples/type_classes/c.flx vm_opt KI-102 the example's own effect"
+            "    SKIP WAY tests/programs/type_classes/c.flx vm_opt KI-102 the example's own effect"
         );
         let no_ki = "SKIP_WAY d.flx llvm: native only on unix";
         assert_eq!(

@@ -3464,9 +3464,9 @@ boundary check on a closure passed where a function type is declared.
 **Severity:** Medium · **Area:** Effects, module compilation · **Verified:** 2026-10-16 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S2 triage
 
 ```
-$ flux --no-cache examples/type_classes/console_logger_example.flx
+$ flux --no-cache tests/programs/type_classes/console_logger_example.flx
 error[E1009]: unhandled effect: Console (no matching handle block)
-  examples/type_classes/console_logger_example.flx:4:5
+  tests/programs/type_classes/console_logger_example.flx:4:5
 4 |     print(to_string(Main.run()))
 ```
 
@@ -3505,7 +3505,7 @@ and the cached and native ways still compare.
 **Severity:** Medium · **Area:** Type classes, module compilation · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S3 triage
 
 ```flux
-// examples/type_classes/FoldableRowPolyExample/Flow/Foldable.flx
+// tests/programs/type_classes/FoldableRowPolyExample/Flow/Foldable.flx
 public instance Foldable<List> {
     fn fold(xs, init, step) {
         match xs {
@@ -3518,7 +3518,7 @@ public instance Foldable<List> {
 ```
 
 ```
-$ flux --no-cache examples/type_classes/foldable_row_poly_example.flx
+$ flux --no-cache tests/programs/type_classes/foldable_row_poly_example.flx
 error[E1000]: wrong number of arguments: want=3, got=4
   at FoldableRowPolyExample.Flow.Foldable.__tc_m36_…_Foldable_List_fold (Foldable.flx:14:31)
 ```
@@ -3550,7 +3550,7 @@ fn main() {
 ```
 
 The VM prints `true`. Natively the call fails at `V.Ver(1)` (column 18), with or
-without the cache. `examples/type_classes/module_member_shadows_stub.flx` is the
+without the cache. `tests/programs/type_classes/module_member_shadows_stub.flx` is the
 only program in the repository with this shape, and it gets warning W201 for it.
 
 **Cause.** Core lowers `V.Ver` as a `MemberAccess` on the alias, and ANF binds it
@@ -4264,7 +4264,7 @@ The stem is a reasonable guard against clashing with C runtime primops
 module path is. Deriving the qualifier from the module path, and falling back to
 the stem only for a file that declares no module, would remove the collision.
 
-Discovered while adding `examples/type_classes/qualified_class_id.flx`, which
+Discovered while adding `tests/programs/type_classes/qualified_class_id.flx`, which
 was written with both modules in `Render.flx` and had to be restructured to
 distinct stems to compile natively. The VM is unaffected.
 
@@ -4394,7 +4394,7 @@ class (see [type_class_syntax.md](internals/type_class_syntax.md#3-constraining-
 this makes multi-parameter classes unusable on the native backend in the general
 case.
 
-Reproduced by [`examples/type_classes/syntax_tour.flx`](../examples/type_classes/syntax_tour.flx),
+Reproduced by [`tests/programs/type_classes/syntax_tour.flx`](../tests/programs/type_classes/syntax_tour.flx),
 which is deliberately **not** mirrored into `tests/parity/` until this is fixed.
 
 ### KI-074 — A lowercase class name is declarable but unusable in a `where` clause
