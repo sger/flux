@@ -109,7 +109,7 @@ No new architectural bets. No new IRs. No new backends. v0.0.5 delivered a huge 
 
 ### M1: Named Fields (0152) — Weeks 1-2
 
-**Proposal:** [0152_named_fields_for_data_types.md](../proposals/0152_named_fields_for_data_types.md)
+**Proposal:** [0152_named_fields_for_data_types.md](../../proposals/implemented/0152_named_fields_for_data_types.md)
 
 **Scope:**
 
@@ -132,7 +132,7 @@ fn describe(p) {
 1. Parser: struct-variant arms in `type` declarations; `{ field: val, … }` in expressions and patterns.
 2. HM: field-name table per ADT; constructor synthesis produces named-field schemes.
 3. Core: lower field access to `TupleField` keyed by index; keep field-name metadata for display.
-4. Runtime contract ([runtime_type.rs](../../src/runtime/runtime_type.rs)): `AdtConstructorContract.fields` gains per-field names for boundary diagnostics.
+4. Runtime contract ([runtime_type.rs](../../../src/runtime/runtime_type.rs)): `AdtConstructorContract.fields` gains per-field names for boundary diagnostics.
 5. Diagnostics: new codes for duplicate field names, missing fields, unknown-field update.
 6. Supersedes 0048 — confirm the old proposal stays in `superseded/`.
 
@@ -145,9 +145,9 @@ fn describe(p) {
 
 ### M2: Module-Scoped Type Classes Closure (0151) — Week 3
 
-**Proposal:** [0151_module_scoped_type_classes.md](../proposals/0151_module_scoped_type_classes.md)
+**Proposal:** [0151_module_scoped_type_classes.md](../../proposals/implemented/0151_module_scoped_type_classes.md)
 
-**Problem:** The module-body validator already accepts `class` / `instance` / `import` inside `module { … }` blocks (Phase 1 Step 1, [tests/module_scoped_classes_tests.rs:1-10](../../tests/module_scoped_classes_tests.rs)). End-to-end resolution still treats those declarations as global.
+**Problem:** The module-body validator already accepts `class` / `instance` / `import` inside `module { … }` blocks (Phase 1 Step 1, tests/module_scoped_classes_tests.rs:1-10). End-to-end resolution still treats those declarations as global.
 
 **Deliverables:**
 1. **Phase 1a** — class-env carries `module_path: Option<Identifier>`; `lookup_class(name, caller_module)` respects it.
@@ -161,7 +161,7 @@ fn describe(p) {
 
 ### M3: Diagnostic Rendering Closure (0126) — Week 4
 
-**Proposal:** [0126_diagnostic_rendering_improvements.md](../proposals/0126_diagnostic_rendering_improvements.md)
+**Proposal:** [0126_diagnostic_rendering_improvements.md](../../proposals/0126_diagnostic_rendering_improvements.md)
 
 **Phase 2 — Narrow signature labels:**
 - `FnDecl` grows a `signature_span` (name through parameter list) alongside `name_span`.
@@ -177,7 +177,7 @@ fn describe(p) {
 
 ### M4: NonZero Refinement Type (0135 Phase 2) — Week 5
 
-**Proposal:** [0135_total_functions_and_safe_arithmetic.md](../proposals/0135_total_functions_and_safe_arithmetic.md)
+**Proposal:** [0135_total_functions_and_safe_arithmetic.md](../../proposals/0135_total_functions_and_safe_arithmetic.md)
 
 **Scope:**
 
@@ -205,7 +205,7 @@ fn safe_divide(x: Int, d: Int) -> Option<Int> {
 
 ### M5: Package Workflow MVP (0015) — Week 6
 
-**Proposal:** [0177_package_manager.md](../proposals/implemented/0177_package_manager.md) Phase 1 (supersedes the 0015 MVP sketch)
+**Proposal:** [0177_package_manager.md](../../proposals/implemented/0177_package_manager.md) Phase 1 (supersedes the 0015 MVP sketch)
 
 **MVP scope (explicitly narrow):**
 
@@ -240,7 +240,7 @@ Explicitly deferred:
 - **0143** Actor concurrency roadmap Phase 0 — deferred to v0.0.7 or later.
 - **0075** Effect sealing, **0082** Effect-directed pipelines, **0083** Typed holes — all active drafts, not yet scheduled.
 
-These stay in the backlog with accurate `Partially Implemented` / `Draft` status in [`0000_index.md`](../proposals/0000_index.md).
+These stay in the backlog with accurate `Partially Implemented` / `Draft` status in [`0000_index.md`](../../proposals/0000_index.md).
 
 ---
 
@@ -261,7 +261,7 @@ v0.0.6 ships when:
 - `cargo test --all --all-features` green, including new M1–M5 test files.
 - `cargo run -- parity-check tests/parity` at 100%.
 - VM and LLVM parity holds on the full `examples/` corpus.
-- Proposal statuses in [`0000_index.md`](../proposals/0000_index.md) updated: 0126 / 0135 / 0151 moved to `Implemented` (where applicable); 0152 moved to `implemented/`; 0015 either moved or set to `Partially Implemented` with a pointer to the MVP scope.
+- Proposal statuses in [`0000_index.md`](../../proposals/0000_index.md) updated: 0126 / 0135 / 0151 moved to `Implemented` (where applicable); 0152 moved to `implemented/`; 0015 either moved or set to `Partially Implemented` with a pointer to the MVP scope.
 - Changelog fragment in `changes/` per release procedure.
 
 ---

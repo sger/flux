@@ -61,12 +61,12 @@ It does **not** require:
 Core blockers:
 
 - [0027_language_syntax_specification.md](../proposals/0027_language_syntax_specification.md)
-- [0032_type_system_with_effects.md](../proposals/0032_type_system_with_effects.md)
-- [0057_parser_diagnostics_with_inferred_types.md](../proposals/0057_parser_diagnostics_with_inferred_types.md)
-- [0058_contextual_diagnostics_callsite_let_return.md](../proposals/0058_contextual_diagnostics_callsite_let_return.md)
-- [0059_parser_error_experience.md](../proposals/0059_parser_error_experience.md)
-- [0060_parser_diagnostics_hm_typechecker_hardening.md](../proposals/0060_parser_diagnostics_hm_typechecker_hardening.md)
-- [0061_stage_aware_diagnostic_pipeline.md](../proposals/0061_stage_aware_diagnostic_pipeline.md)
+- [0032_type_system_with_effects.md](../proposals/implemented/0032_type_system_with_effects.md)
+- [0057_parser_diagnostics_with_inferred_types.md](../proposals/implemented/0057_parser_diagnostics_with_inferred_types.md)
+- [0058_contextual_diagnostics_callsite_let_return.md](../proposals/implemented/0058_contextual_diagnostics_callsite_let_return.md)
+- [0059_parser_error_experience.md](../proposals/implemented/0059_parser_error_experience.md)
+- [0060_parser_diagnostics_hm_typechecker_hardening.md](../proposals/implemented/0060_parser_diagnostics_hm_typechecker_hardening.md)
+- [0061_stage_aware_diagnostic_pipeline.md](../proposals/implemented/0061_stage_aware_diagnostic_pipeline.md)
 - [0063_true_fp_completion_program.md](../proposals/0063_true_fp_completion_program.md)
 
 Optional:
@@ -83,10 +83,10 @@ Exit criteria:
 
 Core blockers:
 
-- [0030_flow.md](../proposals/0030_flow.md)
+- [0030_flow.md](../proposals/implemented/0030_flow.md)
 - [0177_package_manager.md](../proposals/implemented/0177_package_manager.md) (supersedes 0015; Phases 0–3 specified inline)
 - [0003_stdlib_proposal.md](../proposals/0003_stdlib_proposal.md)
-- [0029_base_and_flow.md](../proposals/0029_base_and_flow.md)
+- [0029_base_and_flow.md](../proposals/superseded/0029_base_and_flow.md)
 
 Optional:
 
@@ -147,7 +147,7 @@ Core blockers:
 
 Optional:
 
-- [0023_bytecode_decode_passes.md](../proposals/0023_bytecode_decode_passes.md)
+- [0023_bytecode_decode_passes.md](../proposals/superseded/0023_bytecode_decode_passes.md)
 
 Exit criteria:
 
@@ -227,9 +227,9 @@ This milestone means:
 
 Core blockers:
 
-- [0026_concurrency_model.md](../proposals/0026_concurrency_model.md)
-- [0065_actor_effect_stdlib.md](../proposals/0065_actor_effect_stdlib.md)
-- [0066_thread_per_actor_handler.md](../proposals/0066_thread_per_actor_handler.md)
+- [0026_concurrency_model.md](../proposals/superseded/0026_concurrency_model.md)
+- [0065_actor_effect_stdlib.md](../proposals/superseded/0065_actor_effect_stdlib.md)
+- [0066_thread_per_actor_handler.md](../proposals/superseded/0066_thread_per_actor_handler.md)
 
 Important interpretation:
 
@@ -245,13 +245,13 @@ Exit criteria:
 
 Core blockers:
 
-- [0068_perceus_uniqueness_analysis.md](../proposals/0068_perceus_uniqueness_analysis.md)
-- [0069_rcget_mut_fast_path.md](../proposals/0069_rcget_mut_fast_path.md)
+- [0068_perceus_uniqueness_analysis.md](../proposals/superseded/0068_perceus_uniqueness_analysis.md)
+- [0069_rcget_mut_fast_path.md](../proposals/superseded/0069_rcget_mut_fast_path.md)
 
 Optional:
 
-- [0077_type_informed_optimization.md](../proposals/0077_type_informed_optimization.md)
-- [0114_aether_perceus_completion_plan.md](../proposals/0114_aether_perceus_completion_plan.md)
+- [0077_type_informed_optimization.md](../proposals/implemented/0077_type_informed_optimization.md)
+- [0114_aether_perceus_completion_plan.md](../proposals/implemented/0114_aether_perceus_completion_plan.md)
 
 Exit criteria:
 
@@ -262,8 +262,8 @@ Exit criteria:
 
 Core blockers:
 
-- [0072_evidence_passing_handlers.md](../proposals/0072_evidence_passing_handlers.md)
-- [0073_state_reader_continuation_elim.md](../proposals/0073_state_reader_continuation_elim.md)
+- [0072_evidence_passing_handlers.md](../proposals/superseded/0072_evidence_passing_handlers.md)
+- [0073_state_reader_continuation_elim.md](../proposals/superseded/0073_state_reader_continuation_elim.md)
 
 Exit criteria:
 
@@ -274,8 +274,8 @@ Exit criteria:
 
 Core blockers:
 
-- [0048_typed_record_types.md](../proposals/0048_typed_record_types.md)
-- [0075_effect_sealing.md](../proposals/0075_effect_sealing.md)
+- [0048_typed_record_types.md](../proposals/superseded/0048_typed_record_types.md)
+- [0075_effect_sealing.md](../proposals/superseded/0075_effect_sealing.md)
 
 Exit criteria:
 
@@ -294,7 +294,7 @@ Optional if still unfinished:
 
 - [0188_flux_debugger.md](../proposals/0188_flux_debugger.md) stages S7–S10 (effect, fiber and Aether views)
 - [0024_runtime_instrumentation_and_value_tracer.md](../proposals/0024_runtime_instrumentation_and_value_tracer.md) (Part A is consumed by 0188 S2)
-- [0023_bytecode_decode_passes.md](../proposals/0023_bytecode_decode_passes.md)
+- [0023_bytecode_decode_passes.md](../proposals/superseded/0023_bytecode_decode_passes.md)
 
 Exit criteria:
 
@@ -305,7 +305,7 @@ Exit criteria:
 
 Core blockers:
 
-- finish any remaining stdlib polish still open under [0003_stdlib_proposal.md](../proposals/0003_stdlib_proposal.md) and [0030_flow.md](../proposals/0030_flow.md)
+- finish any remaining stdlib polish still open under [0003_stdlib_proposal.md](../proposals/0003_stdlib_proposal.md) and [0030_flow.md](../proposals/implemented/0030_flow.md)
 
 Optional:
 
@@ -328,13 +328,13 @@ Revision:
 
 Core blockers:
 
-- [0062_performance_stabilization_program.md](../proposals/0062_performance_stabilization_program.md)
+- [0062_performance_stabilization_program.md](../proposals/superseded/0062_performance_stabilization_program.md)
 - VM/JIT parity sweep
 - performance and diagnostics freeze
 
 Optional:
 
-- [0041_nan_boxing_runtime_optimization.md](../proposals/0041_nan_boxing_runtime_optimization.md)
+- [0041_nan_boxing_runtime_optimization.md](../proposals/implemented/0041_nan_boxing_runtime_optimization.md)
 
 Exit criteria:
 
@@ -352,7 +352,7 @@ Core blockers:
 
 Optional:
 
-- [0071_mn_scheduler_actor_handler.md](../proposals/0071_mn_scheduler_actor_handler.md)
+- [0071_mn_scheduler_actor_handler.md](../proposals/superseded/0071_mn_scheduler_actor_handler.md)
 
 Exit criteria:
 
@@ -366,7 +366,7 @@ the path to `1.0.0`.
 
 Candidate:
 
-- [0053_traits_and_typeclasses.md](../proposals/0053_traits_and_typeclasses.md)
+- [0053_traits_and_typeclasses.md](../proposals/superseded/0053_traits_and_typeclasses.md)
 
 Exit criteria if shipped:
 
@@ -390,11 +390,11 @@ Exit criteria if shipped:
 
 These should be treated as deferable unless they become unexpectedly easy and low-risk:
 
-- [0009_macro_system.md](../proposals/0009_macro_system.md)
+- [0009_macro_system.md](../proposals/superseded/0009_macro_system.md)
 - [0040_macro_system.md](../proposals/0040_macro_system.md)
-- [0041_nan_boxing_runtime_optimization.md](../proposals/0041_nan_boxing_runtime_optimization.md)
-- [0071_mn_scheduler_actor_handler.md](../proposals/0071_mn_scheduler_actor_handler.md)
-- [0038_deterministic_effect_replay.md](../proposals/0038_deterministic_effect_replay.md) (now delivered through 0188 S1, targeted at `0.6.0`)
+- [0041_nan_boxing_runtime_optimization.md](../proposals/implemented/0041_nan_boxing_runtime_optimization.md)
+- [0071_mn_scheduler_actor_handler.md](../proposals/superseded/0071_mn_scheduler_actor_handler.md)
+- [0038_deterministic_effect_replay.md](../proposals/implemented/0038_deterministic_effect_replay.md) (now delivered through 0188 S1, targeted at `0.6.0`)
 
 ## Biggest risks to the roadmap
 

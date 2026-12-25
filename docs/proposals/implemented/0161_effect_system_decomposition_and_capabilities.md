@@ -3,7 +3,7 @@
 - Status: Implemented (2026-04-23: alias expansion, compiler-seeded decomposition, strict Flow audit, sealing, shared compiler/Aether Phase 3 registry cleanup, intrinsic-backed `Flow.Primops` declarations, prelude scheme authority, and `examples/sealing/` fixtures are in place; Rust HM primop injection remains only as a bootstrap fallback)
 - Proposal PR:
 - Flux Issue:
-- Depends on: [0160](0160_static_typing_hardening_closure.md) (Static Typing Hardening Closure), [0145](../0145_type_classes.md) (Type Classes), [0086](0086_backend_neutral_core_ir.md) (Backend-Neutral Core IR)
+- Depends on: [0160](0160_static_typing_hardening_closure.md) (Static Typing Hardening Closure), [0145](0145_type_classes.md) (Type Classes), [0086](0086_backend_neutral_core_ir.md) (Backend-Neutral Core IR)
 - Supersedes: [0075](../superseded/0075_effect_sealing.md) (Phase 2), [0108](../superseded/0108_base_function_effect_audit.md) (Phase 1.5), [0131](../superseded/0131_primop_effect_levels.md) (Phase 3)
 
 # Proposal 0161: Effect System Decomposition and Capabilities

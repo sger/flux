@@ -3,7 +3,7 @@
 - Status: Implemented
 - Proposal PR:
 - Flux Issue:
-- Depends on: [0145](../0145_type_classes.md) (Type Classes — introduced `Scheme` / generalization), [0161](0161_effect_system_decomposition_and_capabilities.md) (Effect System Decomposition)
+- Depends on: [0145](0145_type_classes.md) (Type Classes — introduced `Scheme` / generalization), [0161](0161_effect_system_decomposition_and_capabilities.md) (Effect System Decomposition)
 - Related: [0165](0165_io_primop_migration_to_effect_handlers.md) (IO Primop Migration — unblocked by this)
 
 # Proposal 0170: Polymorphic Effect Operations
@@ -95,7 +95,7 @@ becomes mechanical the moment effect ops generalize.
 
 Polymorphic effect operations are the default in Koka, Effekt, and
 Unison. Flux already has the generalization machinery (`Scheme`,
-`generalize`, `instantiate` — [src/types/scheme.rs:35](../../src/types/scheme.rs#L35))
+`generalize`, `instantiate` — [src/types/scheme.rs:35](../../../src/types/scheme.rs#L35))
 for ordinary functions and type-class methods. Extending it to
 effect ops is a localized change that lifts a capability Flux's
 effect system already looks like it has but quietly doesn't.
@@ -179,7 +179,7 @@ scheme is trivially monomorphic (`forall = []`).
 ### Generalization (happens once, at collection time)
 
 During `collect_effect_declarations_from_stmt`
-([src/compiler/mod.rs:2169](../../src/compiler/mod.rs#L2169)), when
+([src/compiler/mod.rs:2169](../../../src/compiler/mod.rs#L2169)), when
 storing an op signature:
 
 1. Lower the `TypeExpr` to `InferType` using the existing conversion
@@ -188,7 +188,7 @@ storing an op signature:
    are *not* bound by any enclosing scope. For a top-level effect
    decl, that's all of them.
 3. Call `generalize(infer_type, &env_free_vars)` from
-   [src/types/scheme.rs:179](../../src/types/scheme.rs#L179) with an
+   [src/types/scheme.rs:179](../../../src/types/scheme.rs#L179) with an
    empty `env_free_vars` set, producing a `Scheme`.
 4. Store the scheme.
 
@@ -198,11 +198,11 @@ lifts those vars into the scheme's `forall`.
 
 ### Instantiation at `perform` sites
 
-`compile_perform` ([src/compiler/expression.rs:3198](../../src/compiler/expression.rs#L3198))
+`compile_perform` ([src/compiler/expression.rs:3198](../../../src/compiler/expression.rs#L3198))
 looks up the op signature and validates arg types. Two edits:
 
 1. `effect_operation_function_parts` currently returns
-   `(&[TypeExpr], &TypeExpr)` ([line 447](../../src/compiler/expression.rs#L447)).
+   `(&[TypeExpr], &TypeExpr)` ([line 447](../../../src/compiler/expression.rs#L447)).
    It becomes `instantiate(scheme) -> InferType::Fun(params, ret,
    row)`, returning owned `InferType` values.
 2. The caller unifies each arg against the instantiated param type
@@ -214,7 +214,7 @@ looks up the op signature and validates arg types. Two edits:
 ### Handler-arm parameter types
 
 Handler arms today derive param types from the op signature
-([src/compiler/expression.rs:3466](../../src/compiler/expression.rs#L3466)).
+([src/compiler/expression.rs:3466](../../../src/compiler/expression.rs#L3466)).
 Once the signature is a `Scheme`, the arm body sees the types at
 their **declared** form (the scheme's quantified variables are
 rigid inside the arm body — same discipline as a polymorphic

@@ -5,11 +5,11 @@
 - Proposal PR: 
 - Flux Issue: 
 
-> **Note:** This proposal has been superseded by [Proposal 0145](../0145_type_classes.md),
+> **Note:** This proposal has been superseded by [Proposal 0145](../implemented/0145_type_classes.md),
 > which implements Haskell-style type classes with `class`/`instance` syntax, ClassEnv
 > validation, and runtime dispatch. Proposal 0145 covers the same goals (Eq, Ord, Show,
 > constrained polymorphism) with a concrete implementation that is partially landed.
-> See also [Proposal 0123](../0123_full_static_typing.md) for the broader static typing
+> See also [Proposal 0123](../implemented/0123_full_static_typing.md) for the broader static typing
 > roadmap that 0145 is part of.
 
 # Proposal 0053: Traits and Typeclasses (Eq/Ord/Show/Functor)
