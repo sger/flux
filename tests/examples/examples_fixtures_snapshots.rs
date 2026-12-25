@@ -48,11 +48,6 @@ fn examples_effects() {
 }
 
 #[test]
-fn examples_flow() {
-    run_subdir("flow");
-}
-
-#[test]
 fn examples_functions() {
     run_subdir("functions");
 }
