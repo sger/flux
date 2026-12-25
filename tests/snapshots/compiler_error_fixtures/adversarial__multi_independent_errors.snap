@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/adversarial/multi_independent_errors.flx
+Fixture: tests/programs/compiler_errors/adversarial/multi_independent_errors.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E300]: Annotation Type Mismatch
 
 The value of `first` does not match its type annotation.
 
-  examples/compiler_errors/adversarial/multi_independent_errors.flx:8:22
+  tests/programs/compiler_errors/adversarial/multi_independent_errors.flx:8:22
   |
 8 |     let first: Int = "oops"
   |                      ^^^^^^
@@ -29,7 +29,7 @@ error[E056]: Wrong Number Of Arguments
 
 The `add` function takes 2 arguments, but 1 were provided.
 
-  examples/compiler_errors/adversarial/multi_independent_errors.flx:9:18
+  tests/programs/compiler_errors/adversarial/multi_independent_errors.flx:9:18
   |
 3 | fn add(a: Int, b: Int) -> Int {
   | ----------------------------- `add` is defined with 2 parameters

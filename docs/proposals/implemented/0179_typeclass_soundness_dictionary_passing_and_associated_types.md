@@ -220,7 +220,7 @@ fn main() with IO { print(same(20, 20)) }
   `tests/programs/type_classes/kind_valid.flx` and
   `tests/programs/type_classes/hkt_instance_positive.flx`.
 - Keep invalid applications and mismatched predicates as stable diagnostics:
-  `examples/compiler_errors/kind_invalid_ctor_arity_e472.flx`,
+  `tests/programs/compiler_errors/kind_invalid_ctor_arity_e472.flx`,
   `kind_invalid_underapplied_e472.flx`,
   `kind_invalid_instance_head_e473.flx`,
   `kind_invalid_constraint_e474.flx`, and

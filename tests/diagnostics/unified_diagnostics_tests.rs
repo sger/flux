@@ -374,7 +374,7 @@ fn adversarial_compiler_fixture_reports_multiple_independent_errors() {
     let root = root_scratch.path().to_path_buf();
     let entry = root.join("Main.flx");
     let source =
-        include_str!("../../examples/compiler_errors/adversarial/multi_independent_errors.flx");
+        include_str!("../programs/compiler_errors/adversarial/multi_independent_errors.flx");
     write_file(&entry, source);
 
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);
@@ -416,17 +416,17 @@ fn stage_filtering_suppresses_effects_but_all_errors_preserves_them() {
     let root = root_scratch.path().to_path_buf();
     write_file(
         &root.join("TypeBroken.flx"),
-        include_str!("../../examples/compiler_errors/adversarial/stage_all_errors/TypeBroken.flx"),
+        include_str!("../programs/compiler_errors/adversarial/stage_all_errors/TypeBroken.flx"),
     );
     write_file(
         &root.join("EffectBroken.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/stage_all_errors/EffectBroken.flx"
+            "../programs/compiler_errors/adversarial/stage_all_errors/EffectBroken.flx"
         ),
     );
     let entry = root.join("Main.flx");
     let source =
-        include_str!("../../examples/compiler_errors/adversarial/stage_all_errors/Main.flx");
+        include_str!("../programs/compiler_errors/adversarial/stage_all_errors/Main.flx");
     write_file(&entry, source);
 
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);
@@ -454,66 +454,66 @@ fn common_dev_mistakes_graph_reports_broad_compiler_errors() {
     let root = root_scratch.path().to_path_buf();
     write_file(
         &root.join("Main.flx"),
-        include_str!("../../examples/compiler_errors/adversarial/common_dev_mistakes/Main.flx"),
+        include_str!("../programs/compiler_errors/adversarial/common_dev_mistakes/Main.flx"),
     );
     write_file(
         &root.join("HiddenApi.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/HiddenApi.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/HiddenApi.flx"
         ),
     );
     write_file(
         &root.join("MissingPublicAccess.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/MissingPublicAccess.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/MissingPublicAccess.flx"
         ),
     );
     write_file(
         &root.join("PrivateMemberAccess.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/PrivateMemberAccess.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/PrivateMemberAccess.flx"
         ),
     );
     write_file(
         &root.join("CollectionsConfusion.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx"
         ),
     );
     write_file(
         &root.join("UnknownEffectTypo.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectTypo.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectTypo.flx"
         ),
     );
     write_file(
         &root.join("UnknownEffectOpTypo.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectOpTypo.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectOpTypo.flx"
         ),
     );
     write_file(
         &root.join("UnknownBaseMemberTypo.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/UnknownBaseMemberTypo.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/UnknownBaseMemberTypo.flx"
         ),
     );
     write_file(
         &root.join("UnknownIdentifierTypo.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/UnknownIdentifierTypo.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/UnknownIdentifierTypo.flx"
         ),
     );
     write_file(
         &root.join("WrongArity.flx"),
         include_str!(
-            "../../examples/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx"
+            "../programs/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx"
         ),
     );
 
     let entry = root.join("Main.flx");
     let source =
-        include_str!("../../examples/compiler_errors/adversarial/common_dev_mistakes/Main.flx");
+        include_str!("../programs/compiler_errors/adversarial/common_dev_mistakes/Main.flx");
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);
 
     assert!(

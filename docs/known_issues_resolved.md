@@ -1236,7 +1236,7 @@ hidden:
 
 An instance method is checked the same way: `fn fmap(x, func) { x }` compiled
 for a `Functor<List>`. One example had that mistake,
-`examples/compiler_errors/kind_invalid_instance_head_e473.flx`, and was
+`tests/programs/compiler_errors/kind_invalid_instance_head_e473.flx`, and was
 changed so that it still shows only its own error. The tests are
 `return_type_param_mismatch_ki304.flx` and `return_type_param_ok_ki304.flx` in
 `tests/parity/`, and two in
@@ -5956,7 +5956,7 @@ Test: `native_debug_heap_tests::effects::an_effect_context_crossing_threads_is_s
 
 ### KI-143 — A duplicate instance also reported a duplicate internal name, with no location — FIXED 2026-10-28
 
-**Severity:** Low · **Area:** diagnostics, type classes · **Verified fixed:** 2026-10-28 · **From:** moving `examples/compiler_errors` to `//~` annotations (proposal 0191)
+**Severity:** Low · **Area:** diagnostics, type classes · **Verified fixed:** 2026-10-28 · **From:** moving `tests/programs/compiler_errors` to `//~` annotations (proposal 0191)
 
 ```flux
 class Sizeable<a> {
@@ -6681,7 +6681,7 @@ shared scrutinee and reports.
 
 Regression coverage: `infer_constructor_pattern_*` in
 type_inference_tests.rs and
-[`examples/compiler_errors/constructor_pattern_wrong_adt_e300.flx`](../examples/compiler_errors/constructor_pattern_wrong_adt_e300.flx).
+[`tests/programs/compiler_errors/constructor_pattern_wrong_adt_e300.flx`](../tests/programs/compiler_errors/constructor_pattern_wrong_adt_e300.flx).
 
 **Follow-up not taken here:** the diagnostic underlines the whole `match` rather
 than the offending arm, because the scrutinee unification is reported at the
@@ -7734,7 +7734,7 @@ none and every field resolves through the first dictionary. `deriving (Eq)` on
 `data Pair<a, b>` therefore compared the second field with `a`'s evidence.
 
 That clause now reports **E486** naming the parameter count
-(`examples/compiler_errors/deriving_multi_param_eq_e486.flx`) — a diagnostic
+(`tests/programs/compiler_errors/deriving_multi_param_eq_e486.flx`) — a diagnostic
 instead of a wrong answer. Lifting it means teaching the Core pass to type
 `case` pattern binders, which needs the constructor's field types instantiated
 at the scrutinee's type; the pass already has the `TypeEnv` that holds them.
@@ -8284,7 +8284,7 @@ last-candidate fallback.
 **Still reported, correctly:** a method that mentions its class parameter
 *nowhere* — `fn mk(tag: Int) -> Int` on `class Mk<a>` — can be named by no call
 site at all, and remains `E485`
-(`examples/compiler_errors/ambiguous_dictionary_e485.flx`).
+(`tests/programs/compiler_errors/ambiguous_dictionary_e485.flx`).
 
 **Guarding the trap the notes recorded.** Scheme constraints are not dictionary
 parameters: `Flow.Json`'s `Decode<a> => Decode<List<a>>` method carries two
@@ -8380,9 +8380,9 @@ so a module compiled by an earlier build is reused verbatim — diagnostics
 included, which means diagnostics *not* re-reported:
 
 ```
-$ ./target/debug/flux examples/compiler_errors/instance_missing_method.flx ; echo $?
+$ ./target/debug/flux tests/programs/compiler_errors/instance_missing_method.flx ; echo $?
 0
-$ ./target/debug/flux examples/compiler_errors/instance_missing_method.flx --no-cache ; echo $?
+$ ./target/debug/flux tests/programs/compiler_errors/instance_missing_method.flx --no-cache ; echo $?
 error[E442]: Missing Instance Method
 1
 ```
@@ -9447,7 +9447,7 @@ function constrained twice on one class, whose method is distinguished only by
 its result, cannot say which of its two dictionaries it means — selection reads
 argument types, and neither backend has the call's expected type. That is
 `E485`, covered by
-`examples/compiler_errors/result_directed_ambiguity_e485.flx`. The workaround
+`tests/programs/compiler_errors/result_directed_ambiguity_e485.flx`. The workaround
 this entry recorded still applies there: reify the choice as a value, as
 `Flume.Manifest` does with a `Reader<a>` record, which also composes further
 than an instance head can (`array_of(element: Reader<a>) -> Reader<List<a>>`

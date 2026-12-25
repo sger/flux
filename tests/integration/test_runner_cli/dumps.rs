@@ -481,7 +481,7 @@ fn test_mode_parse_errors_exit_early_even_with_all_errors() {
 
 #[test]
 fn all_errors_flag_reveals_effect_diagnostics_after_type_errors() {
-    let file = program_path("examples/compiler_errors/adversarial/stage_all_errors/Main.flx");
+    let file = program_path("tests/programs/compiler_errors/adversarial/stage_all_errors/Main.flx");
 
     let default_output = run_flux(&["--no-cache", "--strict", file.to_str().unwrap()]);
     let default_text = combined_output(&default_output);

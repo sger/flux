@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/row_effects/missing_ambient_effect_deterministic_e400.flx
+Fixture: tests/programs/compiler_errors/row_effects/missing_ambient_effect_deterministic_e400.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E400]: Missing Ambient Effect
 
 Call to `call_requires_io_time` requires effect `Clock` in this function signature.
 
-  examples/compiler_errors/row_effects/missing_ambient_effect_deterministic_e400.flx:13:5
+  tests/programs/compiler_errors/row_effects/missing_ambient_effect_deterministic_e400.flx:13:5
    |
 13 |     call_requires_io_time(worker)
    |     ^^^^^^^^^^^^^^^^^^^^^
