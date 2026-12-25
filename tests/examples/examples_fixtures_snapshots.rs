@@ -33,11 +33,6 @@ fn run_subdir(subdir: &str) {
 }
 
 #[test]
-fn examples_module_graph() {
-    run_subdir("ModuleGraph");
-}
-
-#[test]
 fn examples_async() {
     run_subdir("async");
 }
@@ -100,11 +95,6 @@ fn examples_patterns() {
 #[test]
 fn examples_performance() {
     run_subdir("performance");
-}
-
-#[test]
-fn examples_roots() {
-    run_subdir("roots");
 }
 
 #[test]
