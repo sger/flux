@@ -27,7 +27,7 @@ fn run_flux_test(fixture: &str) -> (String, bool) {
 /// directory is passed as a module root.
 fn run_program(case: &str, module_name: &str, module_src: &str, main_src: &str) -> ProgramRun {
     // Unique per process: `case` alone is fixed, so concurrent test binaries
-    // shared this directory (KI-010 in docs/known_issues.md).
+    // shared this directory (KI-010).
     let scratch = Scratch::new(case);
     let dir = scratch.path().to_path_buf();
     scratch.write(&format!("{module_name}.flx"), module_src);

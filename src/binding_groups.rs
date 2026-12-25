@@ -13,7 +13,7 @@
 //! a `let` were then emitted as two nested bindings, and the outer one's
 //! reference to the inner was not in scope — which type-checked and then failed
 //! at run time with `E1001 ... (got Uninit)`. See
-//! `docs/known_issues.md#ki-087`.
+//! KI-087.
 //!
 //! # Why order is by dependency, not by source position
 //!

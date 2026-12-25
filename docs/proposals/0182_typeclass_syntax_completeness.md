@@ -145,7 +145,7 @@ well defined.
 More seriously, this widens a surface that already has open soundness bugs.
 [KI-071](../known_issues.md#ki-071) (an instance method capturing a module-level
 function, with a native SIGSEGV) and
-[KI-076](../known_issues.md#ki-076) (operators not dispatching inside a module)
+[KI-076](../known_issues_resolved.md#ki-076) (operators not dispatching inside a module)
 are both live. Adding syntax over them makes the existing defects reachable from
 more programs.
 

@@ -999,10 +999,10 @@ Inputs) does for C compilers.
 for all three kinds). 190 of the 195 fixtures could be rewritten. `rename`
 found nothing in its 162 copies. Two bugs and one rewriter bug:
 
-- **[KI-116](../../known_issues.md#ki-116)**, from `let-wrap`. On the VM, a
+- **[KI-116](../../known_issues_resolved.md#ki-116)**, from `let-wrap`. On the VM, a
   variable read by `let t = x` inside a `do` block is uninitialised afterwards.
   47 of the 190 copies fail, some with wrong output and no error.
-- **[KI-117](../../known_issues.md#ki-117)**, from `reorder`. A function written
+- **[KI-117](../../known_issues_resolved.md#ki-117)**, from `reorder`. A function written
   after its caller is typed from the call, giving a spurious `E400` in one copy
   and the VM's closure check ([KI-111](../../known_issues.md#ki-111)) in two.
 - **A rewriter bug:** `let (x, y) = …` was taken for a call to `let` and

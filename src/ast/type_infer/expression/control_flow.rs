@@ -270,7 +270,7 @@ impl<'a> InferCtx<'a> {
         // thing about it — `[r | _]` can only match a list whatever the
         // catch-all covers — so declining to record that leaves the arm's
         // bindings attached to a variable no call site can reach
-        // (`docs/known_issues.md#ki-095`).
+        // (KI-095).
         if has_nonconstraining_arm
             && !matches!(scrutinee_ty.apply_type_subst(&self.subst), InferType::Var(_))
         {
@@ -403,7 +403,7 @@ impl<'a> InferCtx<'a> {
     /// Only the head constructor and its arity decide a family — `List<a>` is
     /// as much a list as `List<Int>` — so this deliberately does not require
     /// the scrutinee to be fully concrete. Requiring that was
-    /// [KI-080](../../../../docs/known_issues.md#ki-080): inside
+    /// KI-080: inside
     /// `fn f<a: C>(xs: List<a>)`, `List<a>` has a free variable, so the arms
     /// were judged not to agree and each one bound against a fresh variable
     /// instead of the scrutinee. Every pattern variable in the match then lost

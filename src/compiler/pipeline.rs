@@ -126,7 +126,7 @@ impl Compiler {
     /// with Async`), which is only in the AST once the type alias has been
     /// substituted. Expanding effects first left it as a single atom `Async`
     /// while every other row was decomposed.
-    /// See docs/known_issues.md#ki-094.
+    /// See KI-094.
     pub(super) fn expand_aliases<'a>(&mut self, program: &'a Program) -> Cow<'a, Program> {
         let mut program = Cow::Borrowed(program);
         if !self.transparent_type_aliases.is_empty() {

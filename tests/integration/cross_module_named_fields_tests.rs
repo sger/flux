@@ -186,7 +186,7 @@ fn main() -> Unit {
     // Note: no `--no-cache`, so the first run populates the cache and the
     // second reads the interface back from disk. The cache is this test's own
     // (`--cache-dir`): sharing the repo-wide one let concurrent test binaries
-    // corrupt each other's interfaces — see KI-010 in docs/known_issues.md.
+    // corrupt each other's interfaces — see KI-010.
     let run = || {
         let output = Command::new(env!("CARGO_BIN_EXE_flux"))
             .current_dir(workspace_root())

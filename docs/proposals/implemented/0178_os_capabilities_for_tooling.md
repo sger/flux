@@ -449,7 +449,7 @@ same benefit with less ceremony.
 **During implementation:**
 
 5. ~~Whether `Flow.Fs` operations should be async-aware — tracked as
-   [KI-005](../../known_issues.md#ki-005-flowfs-is-not-async-aware).~~
+   [KI-005](../../known_issues_resolved.md#ki-005-flowfs-is-not-async-aware).~~
    **Resolved:** `Flow.Fs` automatically uses the async blocking filesystem
    pool inside `Async.run_async`; synchronous behavior remains unchanged
    outside an async boundary.
@@ -459,7 +459,7 @@ same benefit with less ceremony.
    [KI-006](../../known_issues.md#ki-006-io-uses-string-so-binary-data-cannot-round-trip).
 8. **Found during implementation:** `Flow.Process` is POSIX-only on the native
    backend — tracked as
-   [KI-004](../../known_issues.md#ki-004-native-subprocess-execution-is-posix-only).
+   [KI-004](../../known_issues_resolved.md#ki-004-native-subprocess-execution-is-posix-only).
 
 Questions 5–8 outlived the implementation and moved to
 [docs/known_issues.md](../../known_issues.md) so they stay visible after this

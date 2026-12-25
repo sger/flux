@@ -146,7 +146,7 @@ fn from_list(xs: List<Int>) -> Int {
 
 /// A field predicate whose receiver is bound by a match arm must be determined
 /// by the call site, like one bound as a parameter
-/// (`docs/known_issues.md#ki-095`).
+/// (KI-095).
 ///
 /// Before the fix a catch-all arm stopped the shared pattern family reaching an
 /// unresolved scrutinee, and the arms were then isolated onto fresh variables
@@ -203,7 +203,7 @@ fn main() -> Int {
 }
 
 /// A recursive group's predeclared placeholder must end up *being* what the
-/// member inferred, not merely replaced by it (`docs/known_issues.md#ki-096`).
+/// member inferred, not merely replaced by it (KI-096).
 ///
 /// `step` is predeclared at `Scheme::mono(v)` so `go` can call it. If `v` is
 /// never unified with `step`'s inferred type, the `let` in `go` holds a type

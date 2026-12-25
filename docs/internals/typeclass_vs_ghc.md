@@ -108,7 +108,7 @@ Lambdas are not generalized in either compiler.
 **Verdict.** Was the largest divergence; now half closed. The arity test
 matches GHC. What is left is constrained generalization, which is blocked on
 evidence passing rather than on anything about the MR.
-[KI-083](../known_issues.md#ki-083), named here as the blocker when this was
+[KI-083](../known_issues_resolved.md#ki-083), named here as the blocker when this was
 written, is fixed.
 
 ## 2. Solving

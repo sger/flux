@@ -36,9 +36,7 @@ pub fn run(root: &Path) -> Result<bool, String> {
     problems.extend(misnamed_fixtures(&flux_fixtures(root)?));
     let nextest = std::fs::read_to_string(root.join(".config/nextest.toml"))
         .map_err(|e| format!(".config/nextest.toml: {e}"))?;
-    let known = std::fs::read_to_string(root.join("docs/known_issues.md"))
-        .map_err(|e| format!("docs/known_issues.md: {e}"))?;
-    let known = KnownIssues::parse(&known);
+    let known = KnownIssues::load(root)?;
     problems.extend(uncited_flakes(&nextest, &known));
     problems.extend(uncited_exemptions(&rust_sources(&root.join("src/ast/type_infer"))?, &known));
     for problem in &problems {

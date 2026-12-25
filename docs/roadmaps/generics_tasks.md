@@ -160,7 +160,7 @@ reproduced.
       free vars in one place.
 - [x] **R5. Close the test gap that let R1 through.** Ordered — the first is a
       prerequisite for the second.
-      - **Fix [KI-062](../known_issues.md#ki-062) first.** *A parity fixture
+      - **Fix [KI-062](../known_issues_resolved.md#ki-062) first.** *A parity fixture
         would not have caught R1.* The harness compares the two backends'
         outputs; when both fail identically, the outputs match and
         `expect: success` is never checked against the compile result. R1 fails
@@ -204,7 +204,7 @@ reproduced.
 
 ## Track G — the instrument, and what it found
 
-- [x] **D8. [KI-088](../known_issues.md#ki-088)** — *fixed, all three rows.* A nested `fn` shadowing a top-level name now runs
+- [x] **D8. [KI-088](../known_issues_resolved.md#ki-088)** — *fixed, all three rows.* A nested `fn` shadowing a top-level name now runs
       the nested definition. Inference was fixed in `4654bad1`, the compiler's
       contract lookup in `33e43a28`, and codegen on 2026-09-11: `MakeClosure`
       was passing a binding **slot** where `OpClosure` takes a **constant**
@@ -239,7 +239,7 @@ reproduced.
       is a non-capturing `SymbolTable::lookup` at the analysis sites plus the
       check order in both duplicate checks; each half was reverted separately
       to confirm it is load-bearing.
-- [x] **D6. [KI-062](../known_issues.md#ki-062)** — the parity harness accepted a
+- [x] **D6. [KI-062](../known_issues_resolved.md#ki-062)** — the parity harness accepted a
       fixture that fails to compile on both backends. **Fixed**: `expect: success`
       now requires every way to exit `Success`, and a support module with no
       entry point is no longer swept as a fixture.
@@ -252,7 +252,7 @@ reproduced.
       the `"++" => "append"` desugar arms, `CorePrimOp::Concat`. Removing a
       `CorePrimOp` variant changes lowering and owes an epoch bump, so it is its
       own branch.
-- [x] **G1. [KI-091](../known_issues.md#ki-091)** — *High, fixed.* A user-defined
+- [x] **G1. [KI-091](../known_issues_resolved.md#ki-091)** — *High, fixed.* A user-defined
       top-level function is shadowed by a prelude function of the same name:
       `fn sum(a, b) { a + b }` then `sum(3, 4)` is `E300 expected List<Int>`.
       Same for `product`, `min`, `max`, `reverse`, `length`. Same family as
@@ -260,7 +260,7 @@ reproduced.
 
       Fixed: the unit's own function names are collected once and never treated
       as imported. `tests/parity/user_fn_name_no_collision.flx` is unskipped.
-- [x] **G2. [KI-093](../known_issues.md#ki-093)** — *High, fixed.* A local
+- [x] **G2. [KI-093](../known_issues_resolved.md#ki-093)** — *High, fixed.* A local
       binding named like an imported module is shadowed by the module:
       `let Math = { .. }` then `Math.square(5)` is `E012`, while the same code
       with the binding named `Widget` prints `25`. Same family as G1 — a
@@ -273,12 +273,12 @@ reproduced.
       a trailing `;` made the lambda return unit, which Flux spells `None`.
       Map member access on a function value has always worked.
 
-- [x] **G3. [KI-092](../known_issues.md#ki-092)** — *Medium, fixed.* A type
+- [x] **G3. [KI-092](../known_issues_resolved.md#ki-092)** — *Medium, fixed.* A type
       parameter used only in an effect row was rejected as phantom, so
       `alias Handler<a, e> = (a) -> a with <Async | e>` could not be written.
       `collect_type_expr_named_symbols` matched
       `TypeExpr::Function { params, ret, .. }` and the `..` discarded `effects`.
-- [x] **G4. [KI-094](../known_issues.md#ki-094) — DONE 2026-09-09.** *Found
+- [x] **G4. [KI-094](../known_issues_resolved.md#ki-094) — DONE 2026-09-09.** *Found
       behind G3, whose `E308` had been masking three further defects.*
 
       **Alias resolution:** *no* transparent type alias resolved —
@@ -328,7 +328,7 @@ reproduced.
       is waiting on. `jump_step(axis, ..)` passes `axis` to `jump_step_up`,
       which projects `axis.1` — four `examples/aoc/2024/day06*` programs broke
       with `E491` while all 445 tests stayed green. It is the disconnect of
-      [KI-095](../known_issues.md#ki-095) and [KI-096](../known_issues.md#ki-096)
+      [KI-095](../known_issues_resolved.md#ki-095) and [KI-096](../known_issues_resolved.md#ki-096)
       by a third route: not a match arm, not a recursive sibling, but a plain
       forwarding call. Pinning covers the definition that owns a predicate; this
       covers everyone the receiver passes through on the way there.
@@ -373,10 +373,10 @@ what two of them cost.
       holes in the machinery it copies rather than by anything in the
       conversion, and both are now fixed:
 
-      1. [KI-095](../known_issues.md#ki-095) — a receiver bound by a match arm
+      1. [KI-095](../known_issues_resolved.md#ki-095) — a receiver bound by a match arm
          was never determined. **Fixed**; that took the stdlib failures from six
          to one.
-      2. [KI-096](../known_issues.md#ki-096) — a recursive group's predeclared
+      2. [KI-096](../known_issues_resolved.md#ki-096) — a recursive group's predeclared
          monotype is never unified with what the member infers, so a sibling's
          projection has no receiver. **Fixed**, in two parts: the missing
          unification, and reading the environment through the substitution
@@ -498,7 +498,7 @@ Runs alongside the others; none of it is optional for a release.
 - [x] **F4. Move the proposals — none of them move at 0.0.7.** Checked
       2026-09-09; the premise was wrong. **0185** has four stages still open,
       not zero: stage 3 became Track B, stage 4 is blocked on B2, stage 5 is
-      blocked on [KI-095](../known_issues.md#ki-095) and stage 7 is documentation
+      blocked on [KI-095](../known_issues_resolved.md#ki-095) and stage 7 is documentation
       that must follow stage 4. **0187** has not started — it is 0.0.8 in its
       entirety. **0186** cannot move for the reason already recorded: its stage 5
       is Track C. So all three stay in `docs/proposals/`, and the move is a
@@ -618,14 +618,14 @@ Runs alongside the others; none of it is optional for a release.
       precision) still holds as far as it goes, but it predates four things and
       closes on a claim that is now false.
 
-      **Missing from it.** G4 ([KI-094](../known_issues.md#ki-094)) — no
+      **Missing from it.** G4 ([KI-094](../known_issues_resolved.md#ki-094)) — no
       transparent type alias resolved at all, and an effect alias left
       undecomposed at two sites. B1 (`4f45fb70`) — specialisation at a single
       concrete instantiation, and with it the finding that rewrote the entry:
       G5 introduced a *second* kind of despecialisation this list had not
       anticipated, one with no dictionary to clone on. The Aether baseline
       update (`cd91f954`), which is the evidence for both.
-      [KI-097](../known_issues.md#ki-097) and
+      [KI-097](../known_issues_resolved.md#ki-097) and
       [KI-098](../known_issues.md#ki-098), filed rather than fixed. And the
       2026-09-10 gate run's own findings: a determined field or tuple
       projection predicate is no longer retained on a scheme
@@ -651,7 +651,7 @@ Runs alongside the others; none of it is optional for a release.
       [KI-098](../known_issues.md#ki-098) is open and is *caused by this
       branch's own* G5 and B1 — a definition used at two types is still left
       despecialised, at seven sites recorded in the accepted baseline.
-      [KI-097](../known_issues.md#ki-097) is open. F3 is deferred to 0.0.8.
+      [KI-097](../known_issues_resolved.md#ki-097) is open. F3 is deferred to 0.0.8.
       `ba239f68`'s subject line repeats the claim, and that commit is in the
       history a reviewer reads, so the PR body has to state what is open
       plainly rather than leave that subject standing as the summary.
@@ -849,7 +849,7 @@ hand, and the Core pass retired behind that.
       below Core, in how a synthesized `Lam` must be built for closure
       conversion; prime suspect is `param_types: vec![None; n]` /
       `result_ty: None`, which drive `FluxRep` selection. See
-      [the known issue](../known_issues.md#ki-090) for the four obstacles
+      [the known issue](../known_issues_resolved.md#ki-090) for the four obstacles
       already solved.
 
       *This is closure-conversion work, not generics work — and it does not
@@ -951,7 +951,7 @@ Ranked by severity; complete as of this writing.
 - [ ] **D2. [KI-073](../known_issues.md#ki-073)** — result-directed selection is
       lost on native when routed through a constrained function.
       *Native backend; a VM/native divergence.*
-- [ ] **D3. [KI-076](../known_issues.md#ki-076)** — an operator on a
+- [ ] **D3. [KI-076](../known_issues_resolved.md#ki-076)** — an operator on a
       class-constrained type parameter does not dispatch inside a `module`
       block. *Dictionary passing.* **Symptom re-measured 2026-09-11 and the
       entry corrected**: not `cannot compare Adt with OpLessThanOrEqual` but
@@ -971,7 +971,7 @@ Ranked by severity; complete as of this writing.
       workaround and the reason the runtime half cannot be pinned in F9's
       corpus, whose runtime harness passes that flag; the `E004` half is pinned
       instead, at `examples/generics/failing/compile/Ki086Greet.flx`.
-- [ ] **D5. [KI-090](../known_issues.md#ki-090)** — a constrained function
+- [ ] **D5. [KI-090](../known_issues_resolved.md#ki-090)** — a constrained function
       passed as a value loses its dictionary. Tracked as **C7**; listed here so
       the High count is honest. Closure-conversion work, not generics work.
 
@@ -979,7 +979,7 @@ Ranked by severity; complete as of this writing.
 ### Medium
 
 
-- [x] **D7. [KI-069](../known_issues.md#ki-069)** — a contextual instance cannot
+- [x] **D7. [KI-069](../known_issues_resolved.md#ki-069)** — a contextual instance cannot
       compare a field of its own head type. **No longer reproduces, verified
       2026-09-11** against the entry's own repro, which now compiles and
       dispatches at `Tree<Int>`. The fixing change was not identified — this
@@ -989,7 +989,7 @@ Ranked by severity; complete as of this writing.
       Its "no workaround" line was the misleading part and is retracted.
 
 
-- [x] **D10. [KI-053](../known_issues.md#ki-053)** — the whole-program dumps
+- [x] **D10. [KI-053](../known_issues_resolved.md#ki-053)** — the whole-program dumps
       report types from the wrong module. Not generics; it is the instrument
       used to *read* generics dumps, which is why it is on this list.
       **Fixed**: every merged view shifts each module's expression ids

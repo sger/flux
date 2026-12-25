@@ -633,8 +633,7 @@ module Flume.Resolve.Solver {
     // instances of one class over two distinct ADTs, only the first resolves
     // and the second panics at runtime with "No instance ... for the given
     // type". The checker accepts the program, so the failure appears at the
-    // call, not the declaration. Verified with a two-ADT reproduction; see the
-    // note in `docs/known_issues.md`.
+    // call, not the declaration. Verified with a two-ADT reproduction (KI-012).
 
     /// Where a constraint came from, in a form a user can act on.
     public fn render_origin(origin: Origin) -> String {

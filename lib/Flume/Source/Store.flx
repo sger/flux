@@ -199,7 +199,7 @@ module Flume.Source.Store {
     }
 
     /// Pass the path through a parameter rather than returning it from the
-    /// match arm — see docs/known_issues.md#ki-022.
+    /// match arm — see KI-022.
     fn keep_path(path: String) -> Result<String, String> {
         Ok(path)
     }

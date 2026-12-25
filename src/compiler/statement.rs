@@ -1224,7 +1224,7 @@ impl Compiler {
                     // Check for duplicate in current scope FIRST (takes precedence).
                     //
                     // `exists_in_current_scope` is asked *before* `resolve`, and the
-                    // order is the whole point (docs/known_issues.md#ki-088).
+                    // order is the whole point (KI-088).
                     // `SymbolTable::resolve` takes `&mut self` and is not a query: on
                     // a miss it walks outward and, for any binding that is not
                     // `Global`, calls `define_free` — which inserts a `Free` entry for
@@ -2855,7 +2855,7 @@ impl Compiler {
         // reference rather than by adjacency and cannot disagree. A run scan
         // lived here too, and left a mutually recursive pair separated by a
         // `let` compiled as two independent bindings — see
-        // `docs/known_issues.md#ki-087`.
+        // KI-087.
         //
         // The plan is walked in **its** order, not the statement slice's. A
         // definition's dependencies have to be bound before the closure that

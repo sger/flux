@@ -89,9 +89,7 @@ pub fn run_census(root: &Path, options: &Options) -> Result<bool, String> {
     println!("{} file(s) tagged", features.len());
 
     steps.start("report");
-    let known = KnownIssues::parse(
-        &fs::read_to_string(root.join("docs/known_issues.md")).unwrap_or_default(),
-    );
+    let known = KnownIssues::load(root)?;
     let census = Census::build(rows, &features, &known);
     let base = base_out.as_deref().map(|dir| {
         fs::read_to_string(dir.join("census.tsv"))

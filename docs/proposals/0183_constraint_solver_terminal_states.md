@@ -50,7 +50,7 @@ checkout at commit `2ca87972f6`.
 | R6c | a class-method call stops emitting an unbindable instance context (KI-081) | shipped | — | stdlib residue 11 → 9; no diagnostic change |
 | R6d | `Disposition` loses `Stuck`; an inferred ambiguity is reported with its origin (Example A). **Was called `R6b` until 2026-09-11** — see item 4 below | not started; tracked as [0185](0185_generalize_by_arity.md) Stage 4 and roadmap **E2**, blocked on generalize-by-arity's constrained half | — | pinned by `examples/generics/working/rejects/e2_ambiguous_instance_selection.flx`, which reports `E459` at compile time since the 0.0.8 plan's step 1e; the message requirements remain |
 | — | [0184](0184_field_access_constraints.md) Stage 1: field access emits a predicate | shipped | — | new `E490`; no diagnostic change in 1,305 programs |
-| R6 | generalize unannotated definitions, then report what survives (M6) | unblocked ([KI-083](../known_issues.md#ki-083) and [KI-082](../known_issues.md#ki-082) fixed); tracked as [0185](0185_generalize_by_arity.md) Stage 3 | — | stdlib residue 9 → **0**; 2 of 1,305 programs break |
+| R6 | generalize unannotated definitions, then report what survives (M6) | unblocked ([KI-083](../known_issues_resolved.md#ki-083) and [KI-082](../known_issues_resolved.md#ki-082) fixed); tracked as [0185](0185_generalize_by_arity.md) Stage 3 | — | stdlib residue 9 → **0**; 2 of 1,305 programs break |
 | R7 | clear the fallout across `lib/Flow`, `examples`, `tests` | not started | — | 2 programs, both covered by KI-082/083 |
 | — | one `CACHE_EPOCH` bump covering R2 and R4 | shipped | `f8d8f585` | epoch 42, comment names R2/R4 |
 | — | rewrite this proposal around the GHC study; file Examples A/B/C as `#KI-nnn` | not started | — | — |
@@ -66,7 +66,7 @@ for the record.
 
 Seven items, in dependency order. Everything above this line is shipped.
 
-**1. Fix [KI-083](../known_issues.md#ki-083) — a top-level `let` cannot call a
+**1. Fix [KI-083](../known_issues_resolved.md#ki-083) — a top-level `let` cannot call a
 constrained function.** *Blocks R6.* A live correctness bug on annotated code
 today, independent of this proposal; R6 merely makes it universal.
 
@@ -82,9 +82,9 @@ constructor does not. `ir_lowering.rs` already special-cases `__dict_*` names to
 seen from the other end.
 
 Four hypotheses are already ruled out; see
-[KI-083](../known_issues.md#ki-083) before re-deriving them.
+[KI-083](../known_issues_resolved.md#ki-083) before re-deriving them.
 
-**2. Fix [KI-082](../known_issues.md#ki-082) — a generalized function masks an
+**2. Fix [KI-082](../known_issues_resolved.md#ki-082) — a generalized function masks an
 arity error.** `add(1, 2, 3)` reports `E430` instead of `E056`. Diagnostic
 quality, not correctness, but `examples/diagnostics/hint_demos/function_arg_mismatch.flx`
 exists to demonstrate `E056`, so R7 cannot be green without it.
@@ -271,7 +271,7 @@ from the quantified set). The variable is lost in `match`:
 `arm_pattern_scrutinee_ty` binds each arm against a *fresh fallback variable*
 when the arms disagree on pattern family, discarding the scrutinee's type, so a
 pattern-bound variable inside a generic function has no connection to the
-function's type parameter. Filed as [KI-080](../known_issues.md#ki-080), with a
+function's type parameter. Filed as [KI-080](../known_issues_resolved.md#ki-080), with a
 reproduction that needs no instances at all, and **fixed**: a pattern family is
 decided by the scrutinee's head, so `List<a>` settles it as well as `List<Int>`
 does. The stdlib residue falls from 15 to 11.

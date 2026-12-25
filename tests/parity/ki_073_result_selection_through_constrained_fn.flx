@@ -19,7 +19,7 @@
 // in that corpus as a running file: both of its harnesses are VM-only, and on
 // the VM this program is correct, so neither would show anything.
 //
-// See docs/known_issues.md#ki-073.
+// See KI-073.
 
 class Convert<a, b> {
     fn convert(x: a) -> b

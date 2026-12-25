@@ -31,7 +31,7 @@
 //! compilation unit. The interface path deliberately records no default body: a
 //! class rebuilt from a `.flxi` entry has method types but no bodies, which is
 //! the reach `MethodSig::default_body` had before this table existed. See
-//! `docs/known_issues.md#ki-086`.
+//! KI-086.
 
 use std::collections::HashMap;
 
