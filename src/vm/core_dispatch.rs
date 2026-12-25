@@ -4512,7 +4512,10 @@ fn float_cmp(args: &[Value], f: impl FnOnce(f64, f64) -> bool, op: &str) -> Resu
 
 fn numeric_min_max(args: &[Value], op: &str, is_min: bool) -> Result<Value, String> {
     let (a_num, b_num) = match (&args[0], &args[1]) {
-        (Value::Integer(x), Value::Integer(y)) => (*x as f64, *y as f64),
+        // @KI-348: as Ints, since a Float holds only 53 bits of one.
+        (Value::Integer(x), Value::Integer(y)) => {
+            return Ok(Value::Integer(if is_min { *x.min(y) } else { *x.max(y) }));
+        }
         (Value::Integer(x), Value::Float(y)) => (*x as f64, *y),
         (Value::Float(x), Value::Integer(y)) => (*x, *y as f64),
         (Value::Float(x), Value::Float(y)) => (*x, *y),
@@ -4526,10 +4529,7 @@ fn numeric_min_max(args: &[Value], op: &str, is_min: bool) -> Result<Value, Stri
         }
     };
     let result = if is_min { a_num.min(b_num) } else { a_num.max(b_num) };
-    match (&args[0], &args[1]) {
-        (Value::Integer(_), Value::Integer(_)) => Ok(Value::Integer(result as i64)),
-        _ => Ok(Value::Float(result)),
-    }
+    Ok(Value::Float(result))
 }
 
 fn hash_key_to_value(key: &HashKey) -> Value {
