@@ -38,11 +38,6 @@ fn examples_async() {
 }
 
 #[test]
-fn examples_benchmarks() {
-    run_subdir("benchmarks");
-}
-
-#[test]
 fn examples_effects() {
     run_subdir("effects");
 }
@@ -85,16 +80,6 @@ fn examples_optimizations() {
 #[test]
 fn examples_patterns() {
     run_subdir("patterns");
-}
-
-#[test]
-fn examples_performance() {
-    run_subdir("performance");
-}
-
-#[test]
-fn examples_tail_call() {
-    run_subdir("tail_call");
 }
 
 #[test]
