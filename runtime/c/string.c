@@ -10,6 +10,7 @@
  */
 
 #include "flux_rt.h"
+#include <ctype.h>
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
@@ -219,20 +220,40 @@ int64_t flux_double_to_string(double d) {
     return flux_string_new(buf, (uint32_t)flux_format_double(d, buf));
 }
 
+static int64_t flux_parse_int_error(int64_t s) {
+    int64_t before = flux_string_new("parse_int: could not parse '", 28);
+    int64_t after = flux_string_new("' as Int", 8);
+    int64_t start = flux_string_concat(before, s);
+    int64_t msg = flux_string_concat(start, after);
+    flux_drop(before);
+    flux_drop(after);
+    flux_drop(start);
+    flux_panic(msg);
+    return flux_tag_int(0); /* unreachable */
+}
+
+/* @KI-349: a sign and digits with whitespace around them, within 64 bits, as
+ * on the VM. Anything else stops the program: the caller reads what comes
+ * back as an Int, so there is no word that could say it failed. */
 int64_t flux_string_to_int(int64_t s) {
-    FluxString *str = string_ptr(s);
-    if (!str || str->len == 0) return flux_tag_int(0);
+    const char *p = flux_string_data(s);
+    const char *end = p + flux_string_len(s);
+    while (p < end && isspace((unsigned char)*p)) p++;
+    while (p < end && isspace((unsigned char)end[-1])) end--;
 
-    /* Null-terminate for strtoll. */
-    char buf[64];
-    uint32_t copy_len = str->len < 63 ? str->len : 63;
-    memcpy(buf, str->data, copy_len);
-    buf[copy_len] = '\0';
+    int negative = p < end && *p == '-';
+    if (p < end && (*p == '-' || *p == '+')) p++;
+    if (p == end) return flux_parse_int_error(s);
 
-    char *endptr;
-    long long val = strtoll(buf, &endptr, 10);
-    if (endptr == buf) return flux_make_none(); /* parse failure */
-    return flux_make_int((int64_t)val);
+    uint64_t limit = (uint64_t)INT64_MAX + (uint64_t)negative;
+    uint64_t value = 0;
+    for (; p < end; p++) {
+        if (*p < '0' || *p > '9') return flux_parse_int_error(s);
+        uint64_t digit = (uint64_t)(*p - '0');
+        if (value > (limit - digit) / 10) return flux_parse_int_error(s);
+        value = value * 10 + digit;
+    }
+    return flux_make_int((int64_t)(negative ? 0 - value : value));
 }
 
 int flux_string_eq(int64_t a, int64_t b) {
