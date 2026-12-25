@@ -16,12 +16,12 @@ cargo run -- tests/programs/flow/base_shadowing_ok.flx
 cargo run -- tests/programs/flow/all_phase3.flx
 ```
 
-Run with JIT:
+Run natively:
 
 ```bash
-cargo run --features jit -- tests/programs/flow/base_directives_ok.flx --jit
-cargo run --features jit -- tests/programs/flow/base_shadowing_ok.flx --jit
-cargo run --features jit -- tests/programs/flow/all_phase3.flx --jit
+cargo native tests/programs/flow/base_directives_ok.flx
+cargo native tests/programs/flow/base_shadowing_ok.flx
+cargo native tests/programs/flow/all_phase3.flx
 ```
 
 ## Error examples

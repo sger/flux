@@ -92,7 +92,7 @@ Run:
 
 ```bash
 cargo run -- --no-cache examples/guide_type_system/06_hof_with_e_compose.flx
-cargo run --features jit -- --no-cache examples/guide_type_system/06_hof_with_e_compose.flx --jit
+cargo native --no-cache examples/guide_type_system/06_hof_with_e_compose.flx
 ```
 
 ---
