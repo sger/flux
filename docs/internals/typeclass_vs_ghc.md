@@ -257,8 +257,7 @@ everything is known. A definition whose type shares a variable with an
 undischarged one therefore has to stay monomorphic, or the receiver inside the
 callee ends up determined by nothing — which is exactly what
 `shares_var_with_pending_field_predicate` withholds generalization for, and
-what cost four `examples/aoc/2024/day06*` programs when G5's rule was first
-written without it.
+what broke four example programs when G5's rule was first written without it.
 
 So the two designs reach the same answer for direct access and diverge on
 *forwarders*. GHC quantifies the constraint and passes it along; Flux pins the

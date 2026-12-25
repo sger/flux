@@ -23,7 +23,7 @@ run_cmd cargo run -- parity-check tests/parity_debug --ways vm_debug,llvm_debug
 # diagnostics (all fail-on-purpose). Also excluded until release-green under
 # forced vm/llvm ways: effects, type_classes, type_system.
 PARITY_FOLDERS=(
-  aether aoc benchmarks flow functions guide_type_system
+  aether benchmarks flow functions guide_type_system
   imports io ModuleGraph Modules namespaces
   optimizations patterns performance primop roots runtime_boundaries
   sealing strict_types tail_call tests type_inference

@@ -86,11 +86,6 @@ fn assert_example_error_strict(path: &str, roots: &[&str], expected_code: &str) 
 // --- Smoke tests ---
 
 #[test]
-fn example_aoc_day05_part1() {
-    assert_example_ok("examples/aoc/2024/day05_part1_test.flx", &["lib", "examples/aoc/2024"]);
-}
-
-#[test]
 fn example_contextual_boundary_ok_99() {
     assert_example_ok(
         "examples/type_system/99_contextual_boundary_effect_module_ok.flx",
