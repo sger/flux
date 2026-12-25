@@ -12,6 +12,11 @@ fn programs_aether() {
 }
 
 #[test]
+fn programs_benchmarks() {
+    run_subdir("benchmarks");
+}
+
+#[test]
 fn programs_diagnostics() {
     run_subdir("diagnostics");
 }
@@ -47,6 +52,11 @@ fn programs_namespaces() {
 }
 
 #[test]
+fn programs_performance() {
+    run_subdir("performance");
+}
+
+#[test]
 fn programs_primop() {
     run_subdir("primop");
 }
@@ -69,6 +79,11 @@ fn programs_sealing() {
 #[test]
 fn programs_strict_types() {
     run_subdir("strict_types");
+}
+
+#[test]
+fn programs_tail_call() {
+    run_subdir("tail_call");
 }
 
 #[test]

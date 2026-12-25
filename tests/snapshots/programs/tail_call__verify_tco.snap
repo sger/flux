@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/tail_call/test_parse.flx
+Fixture: tests/programs/tail_call/verify_tco.flx
 == compile ==
 ok
 == diagnostics ==
