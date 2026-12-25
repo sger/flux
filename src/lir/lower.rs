@@ -6424,8 +6424,6 @@ fn display_instr(instr: &LirInstr) -> String {
         LirInstr::Alloc { dst, size, scan_fields, obj_tag } => {
             format!("{dst} = alloc({size}, scan={scan_fields}, tag={obj_tag})")
         }
-        LirInstr::TagInt { dst, raw } => format!("{dst} = tag_int({raw})"),
-        LirInstr::UntagInt { dst, val } => format!("{dst} = untag_int({val})"),
         LirInstr::BoxInt { dst, raw } => format!("{dst} = box_int({raw})"),
         LirInstr::UnboxInt { dst, val, release } => {
             let how = if *release { "unbox_int_move" } else { "unbox_int" };

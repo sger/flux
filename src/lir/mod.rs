@@ -126,12 +126,6 @@ pub enum LirInstr {
     },
 
     // ── Tagging ─────────────────────────────────────────────────────
-    // In a worker (the raw-i64 copy of an all-`IntRep` function, 0140
-    // Phase 10) the integer and boolean forms are copies instead.
-    /// Tag a raw i64 as an integer: `(raw << 1) | 1`.
-    TagInt { dst: LirVar, raw: LirVar },
-    /// Untag an integer to raw i64: an arithmetic shift right by 1.
-    UntagInt { dst: LirVar, val: LirVar },
     /// Load the constructor tag (`i32` at offset 0) of an ADT value.
     GetTag { dst: LirVar, val: LirVar },
     /// Tag a raw heap pointer: a copy, since an aligned address is already
@@ -144,7 +138,7 @@ pub enum LirInstr {
     /// Untag a boolean to 0 or 1.
     UntagBool { dst: LirVar, val: LirVar },
     /// A raw Int as a uniform word: inline when it fits 63 bits, otherwise
-    /// a box. Unlike `TagInt`, which is only for words known to fit.
+    /// a box.
     BoxInt { dst: LirVar, raw: LirVar },
     /// The raw Int a uniform word holds, inline or boxed. With `release`, the
     /// word is given away here and a box it names is let go.
@@ -569,7 +563,7 @@ pub struct LirFunction {
     pub result_rep: crate::core::FluxRep,
     /// Variables that hold a raw word, and its kind, although no instruction
     /// made them raw: a raw parameter or a raw call result. The verifier takes
-    /// these with the words it sees made raw (`UntagInt`, the `I*` ops and
+    /// these with the words it sees made raw (`UnboxInt`, the `I*` ops and
     /// the like) when it checks that a raw word never reaches a slot that
     /// holds a uniform one.
     pub raw_words: std::collections::HashMap<LirVar, crate::core::RawKind>,

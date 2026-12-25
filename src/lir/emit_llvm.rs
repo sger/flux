@@ -1650,24 +1650,6 @@ impl<'a> FnEmitter<'a> {
                     LlvmType::i64(),
                 );
             }
-            LirInstr::TagInt { dst, raw } => {
-                // Pointer-tag int: (raw << 1) | 1
-                let shifted = self.tmp();
-                self.emit(LlvmInstr::Binary {
-                    dst: shifted.clone(),
-                    op: LlvmValueKind::Shl,
-                    ty: LlvmType::i64(),
-                    lhs: self.var(*raw),
-                    rhs: self.i64_const(1),
-                });
-                self.emit(LlvmInstr::Binary {
-                    dst: self.var_local(*dst),
-                    op: LlvmValueKind::Or,
-                    ty: LlvmType::i64(),
-                    lhs: LlvmOperand::Local(shifted),
-                    rhs: self.i64_const(1),
-                });
-            }
             // @KI-039: a word that is not inline is a box.
             LirInstr::UnboxInt { dst, val, release } => {
                 let helper = if *release { "flux_unbox_int_move" } else { "flux_unbox_int" };
@@ -1677,16 +1659,6 @@ impl<'a> FnEmitter<'a> {
                     vec![(LlvmType::i64(), self.var(*val))],
                     LlvmType::i64(),
                 );
-            }
-            LirInstr::UntagInt { dst, val } => {
-                // Pointer-tag untag int: val >> 1 (arithmetic shift)
-                self.emit(LlvmInstr::Binary {
-                    dst: self.var_local(*dst),
-                    op: LlvmValueKind::AShr,
-                    ty: LlvmType::i64(),
-                    lhs: self.var(*val),
-                    rhs: self.i64_const(1),
-                });
             }
             // Proposal 0210: a Float box is an inline allocation and a
             // store, and its unbox a load, where `flux_box_float_rt` and
@@ -4261,17 +4233,14 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
     matches!(
         name,
         // Pointer-tag tag/untag
-        "flux_tag_int" | "flux_untag_int" | "flux_is_ptr"
+        "flux_is_ptr"
         | "flux_box_int" | "flux_unbox_int" | "flux_unbox_int_move"
         | "flux_tag_thunk" | "flux_untag_thunk_ptr" | "flux_is_thunk"
         | "flux_tag_boxed_ptr" | "flux_untag_boxed_ptr"
         // Integer arithmetic
-        | "flux_iadd" | "flux_isub" | "flux_imul" | "flux_idiv" | "flux_imod" | "flux_ineg"
         | "flux_idiv_at" | "flux_imod_at"
         // Float arithmetic
-        | "flux_fadd" | "flux_fsub" | "flux_fmul" | "flux_fdiv" | "flux_fmod" | "flux_fneg"
-        // Polymorphic arithmetic (mixed int/float)
-        | "flux_add" | "flux_sub" | "flux_mul" | "flux_div" | "flux_mod" | "flux_neg"
+        | "flux_fadd" | "flux_fsub" | "flux_fmul" | "flux_fdiv"
         // Logic
         | "flux_not" | "flux_and" | "flux_or"
         // RC helpers
@@ -4296,7 +4265,12 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         | CorePrimOp::BoxFloat
         | CorePrimOp::UnboxFloat
         | CorePrimOp::UnboxFloatMove
-        | CorePrimOp::FNeg => {
+        | CorePrimOp::FNeg
+        | CorePrimOp::IAdd
+        | CorePrimOp::ISub
+        | CorePrimOp::IMul
+        | CorePrimOp::IDiv
+        | CorePrimOp::IMod => {
             unreachable!("LIR lowers {op:?} itself; it is never a runtime call")
         }
         CorePrimOp::Print => "print",
@@ -4411,12 +4385,6 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         CorePrimOp::Not => return "flux_not".to_string(),
         CorePrimOp::And => return "flux_and".to_string(),
         CorePrimOp::Or => return "flux_or".to_string(),
-        // Typed int ops (already untagged by LIR lowerer)
-        CorePrimOp::IAdd => return "flux_iadd".to_string(),
-        CorePrimOp::ISub => return "flux_isub".to_string(),
-        CorePrimOp::IMul => return "flux_imul".to_string(),
-        CorePrimOp::IDiv => return "flux_idiv".to_string(),
-        CorePrimOp::IMod => return "flux_imod".to_string(),
         CorePrimOp::ICmpEq => return "flux_rt_eq".to_string(),
         CorePrimOp::ICmpNe => return "flux_rt_neq".to_string(),
         CorePrimOp::ICmpLt => return "flux_rt_lt".to_string(),

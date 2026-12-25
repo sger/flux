@@ -797,7 +797,6 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
         LirInstr::Store { ptr, val, .. } => {
             vec![(*ptr, Raw, "the address"), (*val, Rep::Stored, "the stored value")]
         }
-        LirInstr::TagInt { raw, .. } => vec![(*raw, Int, "the word to tag")],
         LirInstr::TagBool { raw, .. } => vec![(*raw, Raw, "the word to tag")],
         LirInstr::BoxInt { raw, .. } => vec![(*raw, Int, "the Int to box")],
         LirInstr::BoxFloat { raw, .. } => vec![(*raw, Float, "the Float to box")],
@@ -805,8 +804,7 @@ fn instr_operand_reps(instr: &LirInstr) -> Vec<(LirVar, Rep, &'static str)> {
             vec![(*val, Uniform, "the word to unbox")]
         }
         LirInstr::TagPtr { ptr, .. } => vec![(*ptr, Raw, "the pointer to tag")],
-        LirInstr::UntagInt { val, .. }
-        | LirInstr::UntagBool { val, .. }
+        LirInstr::UntagBool { val, .. }
         | LirInstr::UntagPtr { val, .. }
         | LirInstr::GetTag { val, .. } => vec![(*val, Uniform, "the word to untag")],
         LirInstr::IAdd { a, b, .. }
@@ -926,7 +924,6 @@ fn terminator_operand_reps(
 fn raw_result(instr: &LirInstr) -> Option<LirVar> {
     match instr {
         LirInstr::Alloc { dst, .. }
-        | LirInstr::UntagInt { dst, .. }
         | LirInstr::UnboxInt { dst, .. }
         | LirInstr::UnboxFloat { dst, .. }
         | LirInstr::FBin { dst, .. }
@@ -1223,9 +1220,9 @@ mod tests {
         program(vec![f, g])
     }
 
-    /// `v1`, the raw Int `UntagInt` makes of `v0`.
-    fn untag() -> LirInstr {
-        LirInstr::UntagInt { dst: v(1), val: v(0) }
+    /// `v1`, the raw Int `UnboxInt` makes of `v0`.
+    fn unbox_v0() -> LirInstr {
+        LirInstr::UnboxInt { dst: v(1), val: v(0), release: false }
     }
 
     #[test]
@@ -1270,7 +1267,7 @@ mod tests {
             ),
         ];
         for (what, mut instrs, terminator) in cases {
-            instrs.insert(0, untag());
+            instrs.insert(0, unbox_v0());
             assert_eq!(rules(&single(instrs, terminator)), vec![Rule::RawInUniform], "{what}");
         }
     }
@@ -1303,7 +1300,7 @@ mod tests {
                     block(
                         0,
                         &[],
-                        vec![untag()],
+                        vec![unbox_v0()],
                         LirTerminator::Call {
                             dst: v(3),
                             func: v(0),
@@ -1330,12 +1327,12 @@ mod tests {
         use crate::core::RawKind::{Float, Int};
         let unbox_float = || LirInstr::UnboxFloat { dst: v(1), val: v(0), release: false };
         for (word, boxed, expected) in [
-            (untag(), vec![(v(1), Int)], Vec::new()),
-            (untag(), Vec::new(), vec![Rule::RawInUniform]),
+            (unbox_v0(), vec![(v(1), Int)], Vec::new()),
+            (unbox_v0(), Vec::new(), vec![Rule::RawInUniform]),
             (LirInstr::Copy { dst: v(1), src: v(0) }, vec![(v(1), Int)], vec![Rule::UniformInRaw]),
             (unbox_float(), vec![(v(1), Float)], Vec::new()),
             (unbox_float(), vec![(v(1), Int)], vec![Rule::RawKind]),
-            (untag(), vec![(v(1), Float)], vec![Rule::RawKind]),
+            (unbox_v0(), vec![(v(1), Float)], vec![Rule::RawKind]),
         ] {
             let g = function(
                 2,
@@ -1380,7 +1377,7 @@ mod tests {
         let ret = || LirTerminator::Return(v(0));
         let cases: Vec<(&str, Vec<LirInstr>, LirTerminator)> = vec![
             ("raw arithmetic", vec![LirInstr::IAdd { dst: v(2), a: v(0), b: v(1) }], ret()),
-            ("a tag's input", vec![LirInstr::TagInt { dst: v(2), raw: v(0) }], ret()),
+            ("a box's input", vec![LirInstr::BoxInt { dst: v(2), raw: v(0) }], ret()),
             ("an address", vec![LirInstr::Load { dst: v(2), ptr: v(0), offset: 0 }], ret()),
             (
                 "a branch condition",
@@ -1393,7 +1390,7 @@ mod tests {
             ),
         ];
         for (what, mut instrs, terminator) in cases {
-            instrs.insert(0, untag());
+            instrs.insert(0, unbox_v0());
             assert_eq!(rules(&single(instrs, terminator)), vec![Rule::UniformInRaw], "{what}");
         }
     }
@@ -1409,7 +1406,7 @@ mod tests {
                 block(
                     0,
                     &[],
-                    vec![untag(), LirInstr::UntagBool { dst: v(2), val: v(0) }],
+                    vec![unbox_v0(), LirInstr::UntagBool { dst: v(2), val: v(0) }],
                     LirTerminator::Branch {
                         cond: v(2),
                         then_block: BlockId(1),
@@ -1431,7 +1428,7 @@ mod tests {
                 block(
                     3,
                     &[3],
-                    vec![LirInstr::TagInt { dst: v(4), raw: v(3) }],
+                    vec![LirInstr::BoxInt { dst: v(4), raw: v(3) }],
                     LirTerminator::Return(v(4)),
                 ),
             ],
@@ -1449,7 +1446,7 @@ mod tests {
         let program = single(vec![unbox(0), sum, boxed], LirTerminator::Return(v(4)));
         assert_eq!(rules(&program), Vec::<Rule>::new());
 
-        let program = single(vec![untag(), unbox(1)], LirTerminator::Return(v(0)));
+        let program = single(vec![unbox_v0(), unbox(1)], LirTerminator::Return(v(0)));
         assert_eq!(rules(&program), vec![Rule::RawInUniform]);
         let program =
             single(vec![LirInstr::BoxInt { dst: v(2), raw: v(0) }], LirTerminator::Return(v(2)));
@@ -1505,8 +1502,8 @@ mod tests {
                 vec![float(), ctor(vec![2, 2], 1)],
                 Rule::RawInUniform,
             ),
-            ("a raw Int in a raw field", vec![untag(), ctor(vec![0, 1], 1)], Rule::RawKind),
-            ("a stored raw Int", [vec![untag()], store(1)].concat(), Rule::RawInUniform),
+            ("a raw Int in a raw field", vec![unbox_v0(), ctor(vec![0, 1], 1)], Rule::RawKind),
+            ("a stored raw Int", [vec![unbox_v0()], store(1)].concat(), Rule::RawInUniform),
         ];
         for (what, instrs, rule) in cases {
             assert_eq!(rules(&single(instrs, ret())), vec![rule], "{what}");
@@ -1559,15 +1556,14 @@ mod tests {
         let float = LirInstr::UnboxFloat { dst: v(1), val: v(0), release: false };
         let cases: Vec<(&str, LirInstr, LirInstr)> = vec![
             ("Int arithmetic", float.clone(), LirInstr::IAdd { dst: v(2), a: v(1), b: v(1) }),
-            ("an Int box", float.clone(), LirInstr::BoxInt { dst: v(2), raw: v(1) }),
-            ("a tag", float, LirInstr::TagInt { dst: v(2), raw: v(1) }),
+            ("an Int box", float, LirInstr::BoxInt { dst: v(2), raw: v(1) }),
             (
                 "Float arithmetic",
-                untag(),
+                unbox_v0(),
                 LirInstr::FBin { dst: v(2), op: crate::lir::LirFloatOp::Add, a: v(1), b: v(1) },
             ),
-            ("a Float box", untag(), LirInstr::BoxFloat { dst: v(2), raw: v(1) }),
-            ("a negation", untag(), LirInstr::FNeg { dst: v(2), a: v(1) }),
+            ("a Float box", unbox_v0(), LirInstr::BoxFloat { dst: v(2), raw: v(1) }),
+            ("a negation", unbox_v0(), LirInstr::FNeg { dst: v(2), a: v(1) }),
         ];
         for (what, def, use_) in cases {
             let mut found = rules(&single(vec![def, use_], ret()));
@@ -1581,7 +1577,7 @@ mod tests {
     fn a_raw_int_constant_is_raw() {
         let raw_const = LirInstr::Const { dst: v(2), value: LirConst::Int(5) };
         let sum = LirInstr::IAdd { dst: v(3), a: v(1), b: v(2) };
-        let program = single(vec![untag(), raw_const.clone(), sum], LirTerminator::Return(v(0)));
+        let program = single(vec![unbox_v0(), raw_const.clone(), sum], LirTerminator::Return(v(0)));
         assert_eq!(rules(&program), Vec::<Rule>::new());
         let program = single(vec![raw_const], LirTerminator::Return(v(2)));
         assert_eq!(rules(&program), vec![Rule::RawInUniform]);
@@ -1598,7 +1594,7 @@ mod tests {
                 vec![block(
                     0,
                     &[],
-                    vec![LirInstr::TagInt { dst: v(1), raw: v(0) }],
+                    vec![LirInstr::BoxInt { dst: v(1), raw: v(0) }],
                     LirTerminator::Return(v(1)),
                 )],
             );
@@ -1610,7 +1606,7 @@ mod tests {
                 vec![block(
                     0,
                     &[],
-                    vec![untag()],
+                    vec![unbox_v0()],
                     LirTerminator::TailCall {
                         func: v(0),
                         args: vec![v(arg)],
@@ -1653,13 +1649,13 @@ mod tests {
                     block(
                         0,
                         &[],
-                        vec![untag()],
+                        vec![unbox_v0()],
                         call(2, 0, &[1], 1, CallKind::Direct { func_id: LirFuncId(2) }),
                     ),
                     block(
                         1,
                         &[2],
-                        vec![LirInstr::TagInt { dst: v(3), raw: v(2) }],
+                        vec![LirInstr::BoxInt { dst: v(3), raw: v(2) }],
                         LirTerminator::Return(v(3)),
                     ),
                 ],
@@ -1683,7 +1679,7 @@ mod tests {
             vec![block(
                 0,
                 &[],
-                vec![untag()],
+                vec![unbox_v0()],
                 LirTerminator::TailCall {
                     func: v(0),
                     args: vec![v(1)],
