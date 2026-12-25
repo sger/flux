@@ -2595,7 +2595,7 @@ tolerance for those. Until then, a metrics step that fails only on
 
 ### KI-170 — A VM debugger session going back across a task can stop with a replay divergence
 
-**Severity:** Low · **Area:** VM debugger, replay · **Verified:** 2026-12-25 (two sightings, the first on the KI-163 change) · **From:** a full run of `cargo test --all --all-features`
+**Severity:** Low · **Area:** VM debugger, replay · **Verified:** 2026-12-25 (three sightings, the first on the KI-163 change) · **From:** a full run of `cargo test --all --all-features`
 
 `vm_debug_tests::going_back_across_a_task` failed once in a full suite run, with the rest
 of the `debug` suite running around it:
@@ -2613,6 +2613,10 @@ a guess: the cause hasn't been traced.
 It failed a second time on 2026-12-25, in a run of the default test suite. That
 run's output wasn't kept, so whether it was the same divergence isn't known. The
 test then passed 3 times alone and in 2 more runs of the suite.
+
+The third was the same day, in CI's `verify-each` job on Linux, with the divergence shown
+above. The retry passed. CI now retries this test and accepts a pass
+(`.config/nextest.toml`); remove that entry with the fix.
 
 After the first failure, the test passed 6 times alone and in 2 more runs of the whole `debug`
 suite, and 400 sessions of its program at 14 at a time ran clean, on each of a compiler with

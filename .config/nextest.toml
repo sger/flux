@@ -98,3 +98,9 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 # filter = "test(=binary_module::test_name)"
 # retries = 2
 # flaky-result = "pass"
+
+[[profile.ci.overrides]]
+# KI-170: a replay after going back can see a task end before it starts
+filter = "binary(=debug) & test(=vm_debug_tests::going_back_across_a_task)"
+retries = 2
+flaky-result = "pass"
