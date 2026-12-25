@@ -5407,7 +5407,7 @@ binarytrees, rbtree, rbtree_del, deriv, cfold, nqueens and qsort, with and witho
 **Severity:** High · **Area:** Core passes · **Verified:** 2026-11-04 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
-// examples/patterns/pattern_validation_happy_path.flx
+// tests/programs/patterns/pattern_validation_happy_path.flx
 let value = Some(Left(21));
 let result = match value {
     Some(Left(v)) -> v + 1,
