@@ -3774,7 +3774,7 @@ lam(path) ->
   drop content#928 in
     <sym:7000000>#4026531840
 ── fn parse_ints ──
-  Dups: 0  Drops: 2  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 0  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(arr) ->
@@ -3807,15 +3807,17 @@ lam(arr) ->
                 let <sym:4001789> =
                   ParseInt(s#934)
                 aether_call[owned, owned] Array.push(result#933, <sym:4001789>#1789)
-              let <sym:8002135> =
-                BoxInt(<sym:4001788>#1788)
-              aether_call[owned, owned] pi_go#931(<sym:8002135>#2135, <sym:4001790>#1790)
+              drop <sym:4001787>#1787 in
+                let <sym:8002135> =
+                  BoxInt(<sym:4001788>#1788)
+                aether_call[owned, owned] pi_go#931(<sym:8002135>#2135, <sym:4001790>#1790)
             _ ->
-              let <sym:4001791> =
-                IAdd(i#2132, 1)
-              let <sym:8002136> =
-                BoxInt(<sym:4001791>#1791)
-              aether_call[owned, owned] pi_go#931(<sym:8002136>#2136, result#933)
+              drop <sym:4001787>#1787 in
+                let <sym:4001791> =
+                  IAdd(i#2132, 1)
+                let <sym:8002136> =
+                  BoxInt(<sym:4001791>#1791)
+                aether_call[owned, owned] pi_go#931(<sym:8002136>#2136, result#933)
   let <sym:4001792> =
     MakeArray()
   let <sym:7000000> =
@@ -4466,7 +4468,7 @@ lam() ->
         aether_call[owned] __resume_default#1403(<sym:4001923>#1923)
 
 ── Total ──
-  Dups: 209  Drops: 380  Reuses: 16  DropSpecs: 45  BorrowedCallGuards: 15  FBIP: fbip(54)  FreeShells: 32  Yields: 11  Handles: 5  HandlerArms: 11
+  Dups: 209  Drops: 382  Reuses: 16  DropSpecs: 45  BorrowedCallGuards: 15  FBIP: fbip(54)  FreeShells: 32  Yields: 11  Handles: 5  HandlerArms: 11
   FreshAllocs: 54
 
 [ 1 of 18] Compiling  Add
