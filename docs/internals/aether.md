@@ -46,7 +46,7 @@ still need an efficient memory-management strategy.
 
 Aether exists to give Flux:
 
-- one coherent ownership/runtime story across VM, JIT, and LLVM
+- one coherent ownership/runtime story across the VM and LLVM backends
 - compile-time control over reference-count churn
 - zero-allocation functional updates when uniqueness makes them safe
 - a shared RC-backend place to reason about memory-management behavior
@@ -344,7 +344,7 @@ cargo run -- --dump-core=debug tests/programs/aether/borrow_calls.flx
 ```
 
 **`scripts/release/bench_aether.sh`** — opt-in release workload runner that
-prints Aether totals separately from VM/JIT/LLVM timing data.
+prints Aether totals separately from VM and LLVM timing data.
 
 ### Reading the report
 
@@ -478,4 +478,4 @@ The shortest accurate description is:
 > Aether is Flux's compile-time ownership and reuse pipeline. It inserts
 > explicit duplication and drop behavior in Core, recognizes legal in-place
 > reuse opportunities, verifies the transformed program, and provides the
-> semantic basis for `@fip` / `@fbip` across VM, JIT, and LLVM.
+> semantic basis for `@fip` / `@fbip` across the VM and LLVM backends.

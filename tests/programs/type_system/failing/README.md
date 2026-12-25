@@ -448,13 +448,12 @@ Note:
 | E/F | strict/public boundary pass/fail | `29_strict_missing_main.flx`, `57_strict_entry_path_parity.flx`, `58_strict_public_underscore_missing_annotation.flx`, `../61_strict_module_private_unannotated_allowed.flx` |
 
 Parity rule:
-- VM and JIT must match on diagnostic tuple: `error code + title + primary label`.
+- The VM and native backends must report the same error code, title and primary label.
 
 Run parity suite:
 
 ```bash
-cargo test --all --all-features purity_vm_jit_parity_snapshots
-INSTA_UPDATE=always cargo test --all --all-features purity_vm_jit_parity_snapshots
+cargo run --features llvm -- parity-check tests/programs/type_system --ways vm,llvm
 ```
 
 ## Run
@@ -582,122 +581,6 @@ cargo run -- --no-cache --strict tests/programs/type_system/failing/57_strict_en
 cargo run -- --no-cache --strict tests/programs/type_system/failing/58_strict_public_underscore_missing_annotation.flx
 cargo run -- --no-cache --strict tests/programs/type_system/failing/59_strict_module_public_effect_missing_with.flx
 ```
-
-JIT (compile-time failure examples):
-
-```bash
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/01_compile_type_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/07_typed_let_float_into_int.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/08_compile_identifier_type_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/09_compile_typed_call_return_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/15_effect_missing_from_caller.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/16_inferred_effect_missing_on_typed_caller.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/17_handle_unknown_operation.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/18_handle_incomplete_operation_set.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/19_effect_polymorphism_missing_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/20_direct_builtin_missing_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/21_perform_unknown_operation.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/22_effect_polymorphism_chain_missing_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/23_generic_call_return_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/24_adt_guarded_non_exhaustive.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/25_adt_mixed_constructors_in_match.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/26_adt_match_constructor_arity_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/27_adt_wildcard_guard_not_catchall.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/28_adt_nested_guard_non_exhaustive.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/29_strict_missing_main.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/30_strict_public_unannotated_effectful.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/31_direct_time_builtin_missing_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/32_direct_time_hof_missing_effect.flx --jit
-cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/33_module_qualified_effect_propagation_missing.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/34_generic_effect_propagation_missing.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/35_pure_context_typed_pure_rejects_io.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/36_pure_context_time_only_rejects_io.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/37_pure_context_unannotated_infers_io_then_rejects_time_caller.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/38_top_level_effect_rejected.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/40_effect_alias_print_in_time_function.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/41_effect_alias_now_ms_in_io_function.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/42_handle_unknown_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/43_main_unhandled_custom_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/44_effect_poly_hof_nested_missing_effect.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/45_effect_row_subtract_missing_io.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/46_duplicate_main_function.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/47_main_with_parameters.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/48_main_invalid_return_type.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/49_top_level_effect_with_existing_main.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/50_invalid_main_signature_no_root_discharge_noise.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/51_strict_public_missing_param_annotation.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/52_strict_public_missing_return_annotation.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/53_strict_public_effectful_missing_with.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/54_strict_any_param_rejected.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/55_strict_any_return_rejected.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/56_strict_any_nested_rejected.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/57_strict_entry_path_parity.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/58_strict_public_underscore_missing_annotation.flx --jit
-cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/59_strict_module_public_effect_missing_with.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/64_hm_inferred_call_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/65_adt_nested_constructor_non_exhaustive.flx --jit
-cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/66_module_constructor_not_public_api.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/67_adt_multi_arity_nested_non_exhaustive.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/68_adt_nested_list_non_exhaustive.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/69_hm_typed_let_infix_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/70_hm_prefix_non_numeric_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/71_hm_if_known_type_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/72_hm_match_known_type_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/73_hm_index_non_int_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/74_hm_index_non_indexable_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/75_hm_if_non_bool_condition_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/76_hm_match_guard_non_bool_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/77_hm_logical_non_bool_compile_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/78_hm_inline_call_no_runtime_fallback.flx --jit
-cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/79_hm_module_generic_call_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/80_type_adt_constructor_arity_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/81_match_bool_missing_false.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/82_match_list_missing_empty.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/83_match_guarded_wildcard_only_non_exhaustive.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/84_match_tuple_gap_no_fallback.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/88_effect_op_signature_argument_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/89_adt_generic_constructor_hm_mismatch.flx --jit
-cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/90_adt_module_constructor_alias_not_exported.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/91_adt_nested_pattern_binding_type_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/92_hm_if_branch_contextual_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/93_hm_match_arm_contextual_mismatch.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/94_wrong_argument_count_too_many.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/95_wrong_argument_count_too_few.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/96_hm_fun_param_mismatch_contextual.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/97_hm_fun_return_mismatch_contextual.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/99_multi_error_continuation.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/100_unclosed_string_recovery.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/101_missing_colon_let_annotation.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/102_missing_colon_function_param.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/103_missing_colon_lambda_param.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/104_missing_colon_effect_op.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/105_unknown_effect_suggestion.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/106_let_annotation_int_string.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/107_let_annotation_bool_int.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/108_fun_return_string_vs_int.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/109_fun_return_bool_vs_unit.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/110_call_arg_named_fn.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/111_call_arg_anonymous_fn.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/112_keyword_alias_def.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/113_keyword_alias_var.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/114_keyword_alias_case.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/115_keyword_alias_elif.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/116_keyword_alias_end.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/117_if_missing_brace.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/118_let_missing_eq.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/119_fn_missing_parens.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/120_match_pipe_separator.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/121_match_fat_arrow.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/142_match_bool_missing_true.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/143_match_bool_missing_false.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/144_guarded_wildcard_only_non_exhaustive_targeted.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/146_constructor_pattern_arity_some_too_many.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/147_constructor_pattern_arity_none_too_many.flx --jit
-cargo run --features jit -- --no-cache tests/programs/type_system/failing/148_constructor_pattern_arity_left_too_many.flx --jit
-cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/149_cross_module_constructor_access_strict.flx --jit
-cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/150_cross_module_constructor_access_nonstrict_warning.flx --jit
-```
 - `173_perform_missing_dot.flx`
   - Expected: parser diagnostic (`E034`) with contextual `perform` structure message (missing `.` between effect and operation)
 - `174_handle_missing_lbrace.flx`
@@ -735,12 +618,6 @@ Strict-mode commands (`154/155/156/162/168`; without `--strict` they report `E00
   - `cargo run -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/156_unresolved_call_arg_e004.flx`
   - `cargo run -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/162_tuple_destructure_unresolved_e004.flx`
   - `cargo run -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/168_tuple_destructure_unresolved_guard_e004.flx`
-- JIT:
-  - `cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/154_unresolved_projection_e004.flx --jit`
-  - `cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/155_unresolved_member_access_e004.flx --jit`
-  - `cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/156_unresolved_call_arg_e004.flx --jit`
-  - `cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/162_tuple_destructure_unresolved_e004.flx --jit`
-  - `cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/168_tuple_destructure_unresolved_guard_e004.flx --jit`
 
 Runtime-boundary focused commands (`185..188`, all reported as `E300` at compile time):
 - VM:
@@ -748,19 +625,10 @@ Runtime-boundary focused commands (`185..188`, all reported as `E300` at compile
   - `cargo run -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/186_runtime_boundary_return_e300.flx`
   - `cargo run -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/187_runtime_list_boundary_e300.flx`
   - `cargo run -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/188_runtime_either_boundary_e300.flx`
-- JIT:
-  - `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/185_runtime_boundary_arg_e300.flx --jit`
-  - `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/186_runtime_boundary_return_e300.flx --jit`
-  - `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/187_runtime_list_boundary_e300.flx --jit`
-  - `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/188_runtime_either_boundary_e300.flx --jit`
-  - Note: in `examples_fixtures_snapshots`, these may show `E018` due harness roots; canonical E1004 parity assertions live in `runtime_vm_jit_parity_release`.
+  - Note: in `examples_fixtures_snapshots`, these may show `E018` due harness roots; `parity-check` compares the two backends.
 
 0058 follow-up: contextual boundary/effect commands (`189..191`):
 - VM:
   - `cargo run -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/189_contextual_boundary_unresolved_strict_e425.flx`
   - `cargo run -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/190_contextual_boundary_arg_runtime_e300.flx`
   - `cargo run -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/191_contextual_effect_missing_module_call_e400.flx`
-- JIT:
-  - `cargo run --features jit -- --no-cache --strict --root tests/programs/type_system tests/programs/type_system/failing/189_contextual_boundary_unresolved_strict_e425.flx --jit`
-  - `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/190_contextual_boundary_arg_runtime_e300.flx --jit`
-  - `cargo run --features jit -- --no-cache --root tests/programs/type_system tests/programs/type_system/failing/191_contextual_effect_missing_module_call_e400.flx --jit`

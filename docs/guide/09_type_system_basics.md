@@ -156,7 +156,7 @@ Run:
 
 ```bash
 cargo run -- --no-cache examples/guide_type_system/01_typed_let_and_fn.flx
-cargo run --features jit -- --no-cache examples/guide_type_system/01_typed_let_and_fn.flx --jit
+cargo native --no-cache examples/guide_type_system/01_typed_let_and_fn.flx
 ```
 
 ---

@@ -4,8 +4,7 @@ This is a runnable pair-of-lists queue workload used to measure Aether
 behavior on wrapper-style list updates without claiming any unsupported
 optimization beyond what the regression tests assert.
 Run:   cargo run -- tests/programs/aether/queue_workload.flx
-JIT:   cargo run -- --jit tests/programs/aether/queue_workload.flx
-LLVM:  cargo run -- --llvm tests/programs/aether/queue_workload.flx
+Native: cargo native tests/programs/aether/queue_workload.flx
 Stats: cargo run -- --dump-aether tests/programs/aether/queue_workload.flx
 */
 
