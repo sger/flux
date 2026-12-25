@@ -28,6 +28,10 @@ declare ccc void @flux_dup(i64) nounwind
 
 declare ccc void @flux_drop(i64) nounwind
 
+declare ccc i64 @flux_box_big_int(i64) nounwind cold
+
+declare ccc i1 @llvm.expect.i1(i1, i1)
+
 declare ccc void @flux_gc_free(ptr) nounwind
 
 declare ccc ptr @flux_gc_alloc(i32) nounwind
@@ -122,10 +126,25 @@ done:
   ret void
 }
 
+define internal fastcc i64 @flux_box_int(i64 %raw) alwaysinline uwtable {
+entry:
+  %moved = add i64 %raw, 4611686018427387904
+  %fits = icmp sge i64 %moved, 0
+  br i1 %fits, label %inline, label %big
+inline:
+  %shifted = shl i64 %raw, 1
+  %tagged = or i64 %shifted, 1
+  ret i64 %tagged
+big:
+  %box = call ccc i64 @flux_box_big_int(i64 %raw)
+  ret i64 %box
+}
+
 define internal fastcc i64 @flux_unbox_int(i64 %val) alwaysinline uwtable {
 entry:
   %is_inline = trunc i64 %val to i1
-  br i1 %is_inline, label %inline, label %boxed
+  %likely = call ccc i1 @llvm.expect.i1(i1 %is_inline, i1 1)
+  br i1 %likely, label %inline, label %boxed
 inline:
   %raw = ashr i64 %val, 1
   ret i64 %raw
@@ -138,7 +157,8 @@ boxed:
 define internal fastcc i64 @flux_unbox_int_move(i64 %val) alwaysinline uwtable {
 entry:
   %is_inline = trunc i64 %val to i1
-  br i1 %is_inline, label %inline, label %boxed
+  %likely = call ccc i1 @llvm.expect.i1(i1 %is_inline, i1 1)
+  br i1 %likely, label %inline, label %boxed
 inline:
   %raw = ashr i64 %val, 1
   ret i64 %raw
@@ -147,6 +167,18 @@ boxed:
   %held = load i64, ptr %ptr, align 8
   call ccc void @flux_drop(i64 %val)
   ret i64 %held
+}
+
+define internal fastcc void @flux_drop_int(i64 %val) alwaysinline uwtable {
+entry:
+  %is_inline = trunc i64 %val to i1
+  %likely = call ccc i1 @llvm.expect.i1(i1 %is_inline, i1 1)
+  br i1 %likely, label %inline, label %boxed
+inline:
+  ret void
+boxed:
+  call ccc void @flux_drop(i64 %val)
+  ret void
 }
 
 define internal fastcc ptr @flux_drop_reuse(i64 %val, i32 %size) alwaysinline uwtable {

@@ -57,8 +57,7 @@ pub enum LirConst {
     /// A raw Int: the word holds the number itself, untagged.
     Int(i64),
     /// An Int literal outside the 63 bits a uniform word holds inline.
-    /// @KI-039: emitted as the truncated tagged word `(n << 1) | 1` until
-    /// native code boxes Ints that do not fit.
+    /// @KI-039: a static box, since a tagged word would cut it.
     BigInt(i64),
     /// IEEE 754 double (before boxing).
     Float(f64),
@@ -146,12 +145,9 @@ pub enum LirInstr {
     UntagBool { dst: LirVar, val: LirVar },
     /// A raw Int as a uniform word: inline when it fits 63 bits, otherwise
     /// a box. Unlike `TagInt`, which is only for words known to fit.
-    /// @KI-039: emitted like `TagInt` until native code boxes big Ints.
     BoxInt { dst: LirVar, raw: LirVar },
     /// The raw Int a uniform word holds, inline or boxed. With `release`, the
     /// word is given away here and a box it names is let go.
-    /// @KI-039: emitted like `UntagInt`, ignoring `release`, until native
-    /// code boxes big Ints.
     UnboxInt { dst: LirVar, val: LirVar, release: bool },
     /// A raw Float, the double's bits, as a uniform word: a fresh box
     /// (proposal 0210).

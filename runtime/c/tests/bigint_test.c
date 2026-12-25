@@ -2,8 +2,7 @@
  * bigint_test.c — the runtime reads a BIGINT box as the Int it holds
  * (KI-039).
  *
- * Nothing in the runtime makes a box yet, so these cases make them with
- * flux_make_int, which every producer will call after the flip.
+ * flux_make_int makes the boxes, as the runtime's arithmetic does.
  */
 
 #include "flux_test.h"

@@ -136,7 +136,7 @@ int64_t flux_string_to_int(int64_t s) {
     char *endptr;
     long long val = strtoll(buf, &endptr, 10);
     if (endptr == buf) return flux_make_none(); /* parse failure */
-    return flux_tag_int((int64_t)val);
+    return flux_make_int((int64_t)val);
 }
 
 int flux_string_eq(int64_t a, int64_t b) {
