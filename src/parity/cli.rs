@@ -1440,7 +1440,7 @@ fn judge(
         // both fail the same way their outputs match and `details` is empty, so
         // the fixture would pass without the program ever running — the one
         // thing a parity fixture exists to prove. See
-        // `docs/known_issues.md#ki-062`.
+        // KI-062.
         Verdict::ExpectedOutputMismatch {
             expected: ExitKind::Success.to_string(),
             actual: format!("{}: {}", failed.way, failed.exit_kind),
@@ -2296,10 +2296,11 @@ mod tests {
     #[test]
     fn a_dotted_module_is_rooted_above_its_folders() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let file = root.join("examples/runtime_errors/RuntimeErrors/BoundaryUnknown.flx");
-        assert_eq!(module_root(&file), Some(root.join("examples/runtime_errors")));
+        let file = root.join("tests/programs/runtime_errors/RuntimeErrors/BoundaryUnknown.flx");
+        assert_eq!(module_root(&file), Some(root.join("tests/programs/runtime_errors")));
         // A one-part name is already relative to its own folder.
-        let file = root.join("examples/runtime_errors/RuntimeErrors/ExposingRuntimeTarget.flx");
+        let file =
+            root.join("tests/programs/runtime_errors/RuntimeErrors/ExposingRuntimeTarget.flx");
         assert_eq!(module_root(&file), None);
     }
 
@@ -2348,7 +2349,7 @@ mod tests {
     #[test]
     fn metric_rows_are_one_per_way_and_count_with_forward_slashes() {
         let mut result = parity_result(vec![]);
-        result.file = PathBuf::from("examples\\aether\\a.flx");
+        result.file = PathBuf::from("tests\\programs\\aether\\a.flx");
         result.metrics = vec![
             (
                 Way::Vm,
@@ -2362,9 +2363,9 @@ mod tests {
         assert_eq!(
             metric_rows(&result),
             [
-                "examples/aether/a.flx\tvm\taether_dups\t3",
-                "examples/aether/a.flx\tvm\tcore_size\t40",
-                "examples/aether/a.flx\tvm_opt\tcore_size\t31",
+                "tests/programs/aether/a.flx\tvm\taether_dups\t3",
+                "tests/programs/aether/a.flx\tvm\tcore_size\t40",
+                "tests/programs/aether/a.flx\tvm_opt\tcore_size\t31",
             ]
         );
     }
@@ -2703,9 +2704,9 @@ mod tests {
 
     #[test]
     fn an_error_in_another_file_matches_an_annotation_naming_that_file() {
-        let stderr = rendered("E1000", "examples/generics/Mod.flx", 32);
+        let stderr = rendered("E1000", "tests/programs/generics/Mod.flx", 32);
         let runs = vec![result(Way::Vm, ExitKind::RuntimeError, "", &stderr)];
-        let fixture = Path::new("/repo/examples/generics/a.flx");
+        let fixture = Path::new("/repo/tests/programs/generics/a.flx");
         let expect = |line| vec![("Mod.flx".to_string(), line, "E1000".to_string())];
         assert!(collect_diagnostic_location_details(&runs, &[], &expect(32), fixture).is_empty());
 
@@ -2714,7 +2715,7 @@ mod tests {
             panic!("expected one location detail, got {details:?}");
         };
         assert_eq!(missing, &["Mod.flx:31: E1000"]);
-        assert_eq!(unexpected, &["examples/generics/Mod.flx:32: E1000"]);
+        assert_eq!(unexpected, &["tests/programs/generics/Mod.flx:32: E1000"]);
     }
 
     #[test]
@@ -3414,7 +3415,7 @@ fn collect_fixtures_recursive(path: &Path, include_all: bool, files: &mut Vec<Pa
 ///   something an actual fixture imports (`ImportedCtor/Shapes.flx` is imported
 ///   by `imported_constructor_types.flx`). Sweeping one in used to be invisible
 ///   because a fixture that failed to compile still passed; see
-///   `docs/known_issues.md#ki-062`.
+///   KI-062.
 ///
 /// Only applies to a directory sweep. A file named explicitly on the command
 /// line is always run, so a support module can still be inspected on purpose.

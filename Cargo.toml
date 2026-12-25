@@ -129,10 +129,6 @@ name = "hamt_bench"
 harness = false
 
 [[bench]]
-name = "aoc_day1_bench"
-harness = false
-
-[[bench]]
 name = "effect_tape_off_bench"
 harness = false
 

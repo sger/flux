@@ -115,8 +115,8 @@ The technical details below consolidate implementation, validation, and policy n
 ### References
 
 - Proposal 0020: map/filter/fold Base Functions
-- [src/runtime/vm/mod.rs](../src/runtime/vm/mod.rs) - VM stack limit and push overflow behavior
-- [benches/map_filter_fold_bench.rs](../benches/map_filter_fold_bench.rs) - Performance benchmarks
+- src/runtime/vm/mod.rs - VM stack limit and push overflow behavior
+- [benches/map_filter_fold_bench.rs](../../../benches/map_filter_fold_bench.rs) - Performance benchmarks
 
 ### References
 

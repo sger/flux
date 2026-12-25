@@ -504,7 +504,12 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
         let mut log = open_log(&log_path).map_err(io)?;
         let mut counts = ParityCounts::default();
         let mut failed_runs = 0;
-        let dirs = ["examples/type_classes", "examples/generics", "tests/flux", "tests/parity"];
+        let dirs = [
+            "tests/programs/type_classes",
+            "tests/programs/generics",
+            "tests/flux",
+            "tests/parity",
+        ];
         let mut metric_parts = Vec::new();
         for (n, dir) in dirs.iter().enumerate() {
             println!("{}", Paint::detect().bold(&format!("=== {dir}")));
@@ -623,7 +628,7 @@ pub fn run_verify(root: &Path, options: &Options) -> Result<bool, String> {
         let mut failed_runs = 0;
         // A run that exits non-zero with no failing fixture to account for it.
         let mut unexplained_runs = 0;
-        let dirs = ["tests/parity", "examples/aether"];
+        let dirs = ["tests/parity", "tests/programs/aether"];
         for dir in dirs {
             println!("{}", Paint::detect().bold(&format!("=== {dir}")));
             writeln!(log, "=== {dir}").map_err(io)?;
@@ -711,12 +716,12 @@ fn split_by_base(failures: &[String], base_log: &str) -> (Vec<String>, Vec<Strin
 /// The directories the behaviour check runs: main parity's, the guide and
 /// Aether's examples.
 const BEHAVIOUR_DIRS: [&str; 6] = [
-    "examples/type_classes",
-    "examples/generics",
+    "tests/programs/type_classes",
+    "tests/programs/generics",
     "tests/flux",
     "tests/parity",
     "examples/guide",
-    "examples/aether",
+    "tests/programs/aether",
 ];
 
 /// The behaviour check (0190 §11): each fixture's `vm` run again with the

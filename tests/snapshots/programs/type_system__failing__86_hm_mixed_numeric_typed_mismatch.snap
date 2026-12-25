@@ -1,0 +1,56 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/86_hm_mixed_numeric_typed_mismatch.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Type Mismatch
+
+I found a type mismatch.
+
+  tests/programs/type_system/failing/86_hm_mixed_numeric_typed_mismatch.flx:56:18
+   |
+56 |     let x: Int = 1 + 2.5
+   |                  ^^^^^^^
+   |                  ------- this expression has type `Float`
+
+   |                  ------- this type mismatch is reported here
+
+Note:
+  expected type: Int
+  found type: Float
+  the conflicting types meet at this expression
+
+Help:
+  Try `to_int(...)` if truncating a `Float` to an `Int` is intended.
+
+
+error[E300]: Return Type Mismatch
+
+The body of `main` does not match its declared return type.
+
+  tests/programs/type_system/failing/86_hm_mixed_numeric_typed_mismatch.flx:57:5
+   |
+55 | fn main() -> Unit {
+   |              ---- `main` was declared to return `Unit`
+56 |     let x: Int = 1 + 2.5
+57 |     x
+   |     ^
+   |     - this expression has type `Int`
+   |
+help: Change return type to `Int`
+   |
+55 | fn main() -> Int {
+   |              ~~~
+
+Note:
+  declared return type: Unit
+  body type: Int
+
+Help:
+  Return a `Unit` value from `main` or change its annotation.
+
+Found 2 errors.
+== stdout ==
+<not executed>

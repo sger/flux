@@ -1,10 +1,10 @@
 //! An effect row that only appears after a type alias expands
-//! ([KI-094](../../docs/known_issues.md#ki-094)).
+//! (KI-094).
 //!
 //! `tests/parity/type_alias_transparent.flx` covers the same ground, but a
 //! parity fixture compares the two backends against *each other*: when both
 //! fail identically the outputs match and the fixture is reported as passing.
-//! That is [KI-062](../../docs/known_issues.md#ki-062), and it is why this
+//! That is KI-062, and it is why this
 //! fixture sat skipped for so long without anyone noticing the feature had
 //! never run. These tests assert the program's actual output instead.
 

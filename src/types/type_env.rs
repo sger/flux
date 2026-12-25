@@ -204,7 +204,7 @@ impl TypeEnv {
     /// reports only `v` itself. The variables inside that function type then
     /// look free in nothing and get quantified — so the `let` binds a fresh
     /// variable at every use and its value's type is determined by nothing
-    /// (`docs/known_issues.md#ki-096`).
+    /// (KI-096).
     pub fn free_vars_through(&self, subst: &TypeSubst) -> HashSet<TypeVarId> {
         let mut set = HashSet::new();
         for stack in self.bindings.values() {

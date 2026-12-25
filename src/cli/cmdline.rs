@@ -224,12 +224,13 @@ fn has_no_command_or_input(args: &[String]) -> bool {
 /// free-form expression (which may contain `-`-leading tokens), so their tails are exempt.
 fn reject_unknown_flag_tokens(args: &[String]) -> Result<(), String> {
     // `parity-check` forwards raw arguments to its own parser, `eval` takes a
-    // free-form expression, and the package commands take their own flags
-    // (`--lib`, `--bin <name>`, `--filter <s>`).
+    // free-form expression, `fmt` checks its own flags, and the package
+    // commands take theirs (`--lib`, `--bin <name>`, `--filter <s>`).
     const OWN_FLAGS: &[&str] = &[
         "parity-check",
         "features",
         "eval",
+        "fmt",
         "init",
         "new",
         "build",
@@ -546,23 +547,19 @@ fn parse_fmt_subcommand(args: &[String]) -> Result<CliCommand, String> {
 
 /// Parses `flux fmt` arguments and returns the target path plus `--check` mode.
 ///
-/// The formatter accepts a single positional `.flx` path with an optional `--check` switch.
+/// `--check` may come before or after the path.
 fn parse_fmt_command(args: &[String]) -> Result<(String, bool), String> {
-    if args.len() < 3 {
-        return Err(fmt_usage().to_string());
+    let (flags, paths): (Vec<&String>, Vec<&String>) =
+        args.iter().skip(2).partition(|arg| arg.starts_with("--"));
+    if let Some(flag) = flags.iter().find(|flag| **flag != "--check") {
+        return Err(format!("Error: unknown flag `{flag}`."));
     }
-    let check = args.iter().any(|arg| arg == "--check");
-    if check && args.len() < 4 {
-        return Err(fmt_check_usage().to_string());
-    }
-    let path = require_fmt_path(args, check)?;
-    Ok((path, check))
-}
-
-/// Returns the required formatter path based on whether `--check` is present.
-fn require_fmt_path(args: &[String], check: bool) -> Result<String, String> {
-    let index = if check { 3 } else { 2 };
-    require_flx_arg(args, index, fmt_usage())
+    let check = !flags.is_empty();
+    let usage = if check { fmt_check_usage() } else { fmt_usage() };
+    let [path] = paths[..] else {
+        return Err(usage.to_string());
+    };
+    if is_flx_file(path) { Ok((path.clone(), check)) } else { Err(expected_flx(path)) }
 }
 
 /// Returns the required `.flx` argument at `index` or a CLI-formatted error.
@@ -905,6 +902,27 @@ mod tests {
 
         assert!(check);
         assert_eq!(path, "examples/guide/arithmetic.flx");
+    }
+
+    #[test]
+    fn fmt_takes_check_before_or_after_the_file() {
+        for args in [["flux", "fmt", "--check", "a.flx"], ["flux", "fmt", "a.flx", "--check"]] {
+            match parse_args(cli(&args)).unwrap() {
+                CliCommand::Fmt { path, check } => {
+                    assert_eq!(path, "a.flx");
+                    assert!(check);
+                }
+                other => panic!("expected fmt, got {other:?}"),
+            }
+        }
+    }
+
+    // `fmt` rewrites the file, so a misspelt `--check` must not be ignored.
+    #[test]
+    fn fmt_rejects_a_flag_it_does_not_know() {
+        let err = parse_args(cli(&["flux", "fmt", "a.flx", "--chekc"])).unwrap_err();
+
+        assert!(err.contains("unknown flag `--chekc`"), "{err}");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: examples/runtime_errors/primop_string_len_type.flx
+Fixture: tests/programs/runtime_errors/primop_string_len_type.flx
 == vm ==
 status: 1
 stdout:
@@ -24,12 +24,12 @@ stderr:
 [15 of 18] Compiling  Semigroup
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
-• 1 error, 1 warning • examples/runtime_errors/primop_string_len_type.flx
+• 1 error, 1 warning • tests/programs/runtime_errors/primop_string_len_type.flx
 Warning[W034]: Legacy Builtin Helper
 
 `string_len` is a legacy builtin helper spelling; prefer `Flow.String.string_len`.
 
-  examples/runtime_errors/primop_string_len_type.flx:2:19
+  tests/programs/runtime_errors/primop_string_len_type.flx:2:19
   |
 2 |     let ignored = string_len(1)
   |                   ^^^^^^^^^^
@@ -43,7 +43,7 @@ error[E300]: Type Mismatch
 
 I found a type mismatch.
 
-  examples/runtime_errors/primop_string_len_type.flx:2:30
+  tests/programs/runtime_errors/primop_string_len_type.flx:2:30
   |
 2 |     let ignored = string_len(1)
   |                              ^

@@ -1,0 +1,21 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/34_generic_effect_propagation_missing.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E400]: Missing Ambient Effect
+
+Call to `apply` requires effect `Console` in this function signature.
+
+  tests/programs/type_system/failing/34_generic_effect_propagation_missing.flx:17:5
+   |
+17 |     apply(io_inc, 1)
+   |     ^^^^^
+   |     ----- effectful call occurs here
+
+Hint:
+  Add `with Console` to the enclosing function.
+== stdout ==
+<not executed>

@@ -1,8 +1,0 @@
-// expect: compile_error
-
-// Run with: cargo run -- examples/ModuleGraph/const_divide_by_zero_main.flx
-// Expected: compiler error for division by zero during const eval.
-module ModuleGraph.ConstDivideByZero { //~ E024
-    let crash = 1 / 0;
-    fn value() { crash; }
-}

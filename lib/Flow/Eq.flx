@@ -14,7 +14,7 @@
 /// functions (`list_eq`, `option_eq`) rather than recursing directly: a
 /// predicate over the instance's own head was generalized into a second
 /// dictionary parameter, so `neq(xs, ys) { !eq(xs, ys) }` failed on arity.
-/// See docs/known_issues.md#ki-078.
+/// See KI-078.
 module Flow.Eq {
     public class Eq<a> {
         fn eq(x: a, y: a) -> Bool

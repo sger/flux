@@ -259,7 +259,7 @@ fn type_annotation_recovery_fixture_keeps_followup_statements() {
 
 #[test]
 fn unterminated_string_recovery_fixture_keeps_followup_statement() {
-    let input = include_str!("../../examples/type_system/failing/100_unclosed_string_recovery.flx");
+    let input = include_str!("../programs/type_system/failing/100_unclosed_string_recovery.flx");
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("unterminated-string recovery fixture should not panic");
 
@@ -275,7 +275,7 @@ fn unterminated_string_recovery_fixture_keeps_followup_statement() {
 
 #[test]
 fn kitchen_sink_many_errors_reports_broad_error_set_without_panicking() {
-    let input = include_str!("../../examples/parser_errors/kitchen_sink_many_errors.flx");
+    let input = include_str!("../programs/parser_errors/kitchen_sink_many_errors.flx");
     let (_program, diagnostics, _interner) =
         parse_no_panic(input).expect("kitchen-sink parser fixture should not panic");
 
@@ -318,7 +318,7 @@ fn kitchen_sink_many_errors_reports_broad_error_set_without_panicking() {
 
 #[test]
 fn long_functions_clean_many_errors_reports_broad_late_recovery_without_noise() {
-    let input = include_str!("../../examples/parser_errors/long_functions_clean_many_errors.flx");
+    let input = include_str!("../programs/parser_errors/long_functions_clean_many_errors.flx");
     let (_program, diagnostics, _interner) =
         parse_no_panic(input).expect("clean long-functions fixture should not panic");
 
@@ -363,7 +363,7 @@ fn long_functions_clean_many_errors_reports_broad_late_recovery_without_noise() 
 
 #[test]
 fn many_independent_parser_errors_are_all_reported() {
-    let input = include_str!("../../examples/parser_errors/many_independent_errors.flx");
+    let input = include_str!("../programs/parser_errors/many_independent_errors.flx");
     let (_program, diagnostics, _interner) =
         parse_no_panic(input).expect("many-errors fixture should not panic");
 
@@ -383,7 +383,7 @@ fn many_independent_parser_errors_are_all_reported() {
 
 #[test]
 fn missing_else_brace_does_not_emit_outer_unclosed_brace() {
-    let input = include_str!("../../examples/parser_errors/missing_else_brace.flx");
+    let input = include_str!("../programs/parser_errors/missing_else_brace.flx");
     let (_program, diagnostics, _) = parse_no_panic(input).expect("fixture should not panic");
 
     assert!(
@@ -401,7 +401,7 @@ fn missing_else_brace_does_not_emit_outer_unclosed_brace() {
 
 #[test]
 fn missing_lambda_arrow_does_not_emit_trailing_paren_expression_error() {
-    let input = include_str!("../../examples/parser_errors/missing_lambda_arrow.flx");
+    let input = include_str!("../programs/parser_errors/missing_lambda_arrow.flx");
     let (_program, diagnostics, _) = parse_no_panic(input).expect("fixture should not panic");
 
     assert!(
@@ -421,7 +421,7 @@ fn missing_lambda_arrow_does_not_emit_trailing_paren_expression_error() {
 
 #[test]
 fn missing_bracket_does_not_emit_missing_comma_fallout() {
-    let input = include_str!("../../examples/parser_errors/missing_bracket.flx");
+    let input = include_str!("../programs/parser_errors/missing_bracket.flx");
     let (_program, diagnostics, _) = parse_no_panic(input).expect("fixture should not panic");
 
     assert!(
@@ -436,7 +436,7 @@ fn missing_bracket_does_not_emit_missing_comma_fallout() {
 
 #[test]
 fn missing_import_path_points_at_import_site() {
-    let input = include_str!("../../examples/parser_errors/missing_import_path.flx");
+    let input = include_str!("../programs/parser_errors/missing_import_path.flx");
     let (_program, diagnostics, _) = parse_no_panic(input).expect("fixture should not panic");
 
     let import_diag = diagnostics
@@ -450,7 +450,7 @@ fn missing_import_path_points_at_import_site() {
 
 #[test]
 fn missing_module_brace_does_not_emit_stray_top_level_rbrace() {
-    let input = include_str!("../../examples/parser_errors/missing_module_brace.flx");
+    let input = include_str!("../programs/parser_errors/missing_module_brace.flx");
     let (_program, diagnostics, _) = parse_no_panic(input).expect("fixture should not panic");
 
     assert!(
@@ -495,7 +495,7 @@ fn parser_error_experience_recovery_fixture_keeps_followup_statement() {
 
 #[test]
 fn mixed_closer_nested_delimiters_does_not_invent_outer_unclosed_brace() {
-    let input = include_str!("../../examples/parser_errors/mixed_closer_nested_delimiters.flx");
+    let input = include_str!("../programs/parser_errors/mixed_closer_nested_delimiters.flx");
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("mixed-closer fixture should not panic");
 
@@ -519,28 +519,28 @@ fn eof_truncation_fixtures_report_root_construct_diagnostics() {
     let cases = [
         (
             "eof_after_if_condition",
-            include_str!("../../examples/parser_errors/eof_after_if_condition.flx"),
+            include_str!("../programs/parser_errors/eof_after_if_condition.flx"),
             "if",
         ),
-        ("eof_after_else", include_str!("../../examples/parser_errors/eof_after_else.flx"), "else"),
+        ("eof_after_else", include_str!("../programs/parser_errors/eof_after_else.flx"), "else"),
         (
             "eof_after_match_open",
-            include_str!("../../examples/parser_errors/eof_after_match_open.flx"),
+            include_str!("../programs/parser_errors/eof_after_match_open.flx"),
             "match",
         ),
         (
             "eof_after_lambda_params",
-            include_str!("../../examples/parser_errors/eof_after_lambda_params.flx"),
+            include_str!("../programs/parser_errors/eof_after_lambda_params.flx"),
             "lambda",
         ),
         (
             "eof_after_module_name",
-            include_str!("../../examples/parser_errors/eof_after_module_name.flx"),
+            include_str!("../programs/parser_errors/eof_after_module_name.flx"),
             "module",
         ),
         (
             "eof_after_perform_dot",
-            include_str!("../../examples/parser_errors/eof_after_perform_dot.flx"),
+            include_str!("../programs/parser_errors/eof_after_perform_dot.flx"),
             "perform",
         ),
     ];
@@ -579,20 +579,17 @@ fn malformed_declaration_fixtures_keep_followup_main_when_recoverable() {
     let cases = [
         (
             "malformed_data_constructor_fields",
-            include_str!("../../examples/parser_errors/malformed_data_constructor_fields.flx"),
+            include_str!("../programs/parser_errors/malformed_data_constructor_fields.flx"),
         ),
         (
             "malformed_type_variant_fields",
-            include_str!("../../examples/parser_errors/malformed_type_variant_fields.flx"),
+            include_str!("../programs/parser_errors/malformed_type_variant_fields.flx"),
         ),
         (
             "malformed_effect_op_list",
-            include_str!("../../examples/parser_errors/malformed_effect_op_list.flx"),
+            include_str!("../programs/parser_errors/malformed_effect_op_list.flx"),
         ),
-        (
-            "broken_import_alias",
-            include_str!("../../examples/parser_errors/broken_import_alias.flx"),
-        ),
+        ("broken_import_alias", include_str!("../programs/parser_errors/broken_import_alias.flx")),
     ];
 
     for (name, input) in cases {
@@ -609,8 +606,8 @@ fn malformed_declaration_fixtures_keep_followup_main_when_recoverable() {
 #[test]
 fn stray_top_level_tokens_do_not_prevent_followup_main() {
     let cases = [
-        include_str!("../../examples/parser_errors/stray_top_level_arrow.flx"),
-        include_str!("../../examples/parser_errors/stray_top_level_else.flx"),
+        include_str!("../programs/parser_errors/stray_top_level_arrow.flx"),
+        include_str!("../programs/parser_errors/stray_top_level_else.flx"),
     ];
 
     for input in cases {
@@ -623,7 +620,7 @@ fn stray_top_level_tokens_do_not_prevent_followup_main() {
 #[test]
 fn nested_multi_declaration_errors_are_all_reported() {
     let (_program, diagnostics, _) = parse_no_panic(include_str!(
-        "../../examples/parser_errors/nested_multi_declaration_errors.flx"
+        "../programs/parser_errors/nested_multi_declaration_errors.flx"
     ))
     .expect("nested multi-error fixture should not panic");
 
@@ -647,30 +644,30 @@ fn t1_named_delimiter_fixtures_keep_followup_statement_when_recoverable() {
     let cases = [
         (
             "hash_close",
-            include_str!("../../examples/type_system/failing/122_hash_missing_close_brace.flx"),
+            include_str!("../programs/type_system/failing/122_hash_missing_close_brace.flx"),
             true,
         ),
         (
             "array_close",
-            include_str!("../../examples/type_system/failing/123_array_missing_close_bracket.flx"),
+            include_str!("../programs/type_system/failing/123_array_missing_close_bracket.flx"),
             true,
         ),
         (
             "lambda_close_paren",
-            include_str!("../../examples/type_system/failing/124_lambda_missing_close_paren.flx"),
+            include_str!("../programs/type_system/failing/124_lambda_missing_close_paren.flx"),
             false,
         ),
         (
             "interpolation_close",
             include_str!(
-                "../../examples/type_system/failing/125_string_interpolation_missing_close_brace.flx"
+                "../programs/type_system/failing/125_string_interpolation_missing_close_brace.flx"
             ),
             true,
         ),
         (
             "comprehension_close",
             include_str!(
-                "../../examples/type_system/failing/126_list_comprehension_missing_close_bracket.flx"
+                "../programs/type_system/failing/126_list_comprehension_missing_close_bracket.flx"
             ),
             true,
         ),
@@ -697,11 +694,11 @@ fn t2_arrow_fixtures_emit_contextual_e034_and_recover() {
     let cases = [
         (
             "match_missing_arrow",
-            include_str!("../../examples/type_system/failing/127_match_missing_arrow.flx"),
+            include_str!("../programs/type_system/failing/127_match_missing_arrow.flx"),
         ),
         (
             "lambda_missing_arrow",
-            include_str!("../../examples/type_system/failing/128_lambda_missing_arrow.flx"),
+            include_str!("../programs/type_system/failing/128_lambda_missing_arrow.flx"),
         ),
     ];
 
@@ -728,7 +725,7 @@ fn t2_arrow_fixtures_emit_contextual_e034_and_recover() {
 #[test]
 fn t3_orphan_constructor_fixture_emits_contextual_e034_and_recovers() {
     let input = include_str!(
-        "../../examples/type_system/failing/129_orphan_constructor_pattern_statement.flx"
+        "../programs/type_system/failing/129_orphan_constructor_pattern_statement.flx"
     );
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("T3 fixture parse should not panic");
@@ -748,7 +745,7 @@ fn t3_orphan_constructor_fixture_emits_contextual_e034_and_recovers() {
 
 #[test]
 fn t4_do_missing_brace_fixture_emits_contextual_e034_and_recovers() {
-    let input = include_str!("../../examples/type_system/failing/130_do_missing_brace.flx");
+    let input = include_str!("../programs/type_system/failing/130_do_missing_brace.flx");
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("T4 fixture parse should not panic");
     assert!(
@@ -768,35 +765,33 @@ fn t15_broad_contextual_expect_peek_fixtures_emit_e034_and_recover() {
     let cases = [
         (
             "perform_missing_dot",
-            include_str!("../../examples/type_system/failing/173_perform_missing_dot.flx"),
+            include_str!("../programs/type_system/failing/173_perform_missing_dot.flx"),
         ),
         (
             "handle_missing_lbrace",
-            include_str!("../../examples/type_system/failing/174_handle_missing_lbrace.flx"),
+            include_str!("../programs/type_system/failing/174_handle_missing_lbrace.flx"),
         ),
         (
             "handle_arm_missing_arrow",
-            include_str!("../../examples/type_system/failing/175_handle_arm_missing_arrow.flx"),
+            include_str!("../programs/type_system/failing/175_handle_arm_missing_arrow.flx"),
         ),
         (
             "match_missing_open_brace",
-            include_str!("../../examples/type_system/failing/176_match_missing_open_brace.flx"),
+            include_str!("../programs/type_system/failing/176_match_missing_open_brace.flx"),
         ),
         (
             "import_except_missing_open_bracket",
             include_str!(
-                "../../examples/type_system/failing/178_import_except_missing_open_bracket.flx"
+                "../programs/type_system/failing/178_import_except_missing_open_bracket.flx"
             ),
         ),
         (
             "hash_missing_colon",
-            include_str!("../../examples/type_system/failing/183_hash_missing_colon.flx"),
+            include_str!("../programs/type_system/failing/183_hash_missing_colon.flx"),
         ),
         (
             "type_expr_missing_close_paren",
-            include_str!(
-                "../../examples/type_system/failing/184_type_expr_missing_close_paren.flx"
-            ),
+            include_str!("../programs/type_system/failing/184_type_expr_missing_close_paren.flx"),
         ),
     ];
 

@@ -114,7 +114,7 @@ expr handle Console {
 
 ### Detailed specification (migrated legacy content)
 
-Normative behavior is captured by this proposal plus fixtures in `examples/type_system/` and `examples/type_system/failing/`.
+Normative behavior is captured by this proposal plus fixtures in `tests/programs/type_system/` and `tests/programs/type_system/failing/`.
 
 ### Historical notes
 

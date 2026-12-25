@@ -650,7 +650,7 @@ impl<'a> InferCtx<'a> {
         // sibling that already referred to the member holds a type nothing will
         // ever resolve. Ordinary calls survive that, because the call site
         // unifies arguments and results anyway; a *projection* does not, and
-        // that is where it surfaced (`docs/known_issues.md#ki-096`).
+        // that is where it surfaced (KI-096).
         //
         // Bind at a monotype, infer the bodies, **unify**, then generalize — the
         // unify step of the standard binding-group algorithm.
@@ -761,9 +761,9 @@ impl<'a> InferCtx<'a> {
     /// `jump_step_up`, which projects `axis.1`. Generalizing the forwarder
     /// quantifies that variable, so every call instantiates a fresh copy and the
     /// pinned receiver inside the callee is determined by nothing. It is the
-    /// disconnect of `docs/known_issues.md#ki-095` and `#ki-096` arriving by a
-    /// third route, and it cost four `examples/aoc/2024/day06*` programs when
-    /// the rule was first written without this test.
+    /// disconnect of KI-095 and KI-096 arriving by a
+    /// third route, and it broke four example programs when the rule was first
+    /// written without this test.
     ///
     /// Pinning already covers the definition that owns the predicate. This
     /// covers everyone the receiver passes through on its way there.
@@ -801,7 +801,7 @@ impl<'a> InferCtx<'a> {
     /// Restricted to the innermost scope on purpose. A nested `fn` may shadow an
     /// outer function of the same name, and unifying with *that* would tie two
     /// unrelated definitions together — the failure mode of
-    /// `docs/known_issues.md#ki-088`, in a different pass.
+    /// KI-088, in a different pass.
     fn unify_with_group_predeclaration(&mut self, name: Identifier, fn_ty: &InferType, span: Span) {
         if !self.env.is_bound_in_current_scope(name) {
             return;

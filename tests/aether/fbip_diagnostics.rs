@@ -57,7 +57,7 @@ fn compile_err_diagnostics(input: &str) -> Vec<Diagnostic> {
 
 #[test]
 fn fip_warning_reports_fresh_allocation_cause() {
-    let src = std::fs::read_to_string("examples/compiler_errors/fbip_fail_nonfip_call.flx")
+    let src = std::fs::read_to_string("tests/programs/compiler_errors/fbip_fail_nonfip_call.flx")
         .expect("fixture should exist")
         .replace("@fbip fn bounded(f, x) {", "@fip fn bounded(f, x) {");
     let warnings = compile_ok_with_warnings(&src);
@@ -70,7 +70,7 @@ fn fip_warning_reports_fresh_allocation_cause() {
 
 #[test]
 fn fbip_failure_is_hard_error() {
-    let src = std::fs::read_to_string("examples/compiler_errors/fbip_fail_nonfip_call.flx")
+    let src = std::fs::read_to_string("tests/programs/compiler_errors/fbip_fail_nonfip_call.flx")
         .expect("fixture should exist");
     let diagnostics = compile_err_diagnostics(&src);
     assert!(
@@ -82,8 +82,8 @@ fn fbip_failure_is_hard_error() {
 
 #[test]
 fn vacuous_annotation_is_advisory_warning() {
-    let src =
-        std::fs::read_to_string("examples/aether/fbip_vacuous.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/fbip_vacuous.flx")
+        .expect("fixture should exist");
     let warnings = compile_ok_with_warnings(&src);
     assert!(warnings.iter().any(|d| {
         d.title() == "FBIP Annotation Has No Effect"
@@ -93,8 +93,8 @@ fn vacuous_annotation_is_advisory_warning() {
 
 #[test]
 fn verify_aether_my_map_reports_higher_order_blocker_not_self_recursion_noise() {
-    let src =
-        std::fs::read_to_string("examples/aether/verify_aether.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/verify_aether.flx")
+        .expect("fixture should exist");
     let warnings = compile_ok_with_warnings(&src);
     let my_map_warning = warnings
         .iter()
@@ -110,7 +110,7 @@ fn verify_aether_my_map_reports_higher_order_blocker_not_self_recursion_noise() 
 
 #[test]
 fn fbip_failure_cases_cover_current_warning_categories() {
-    let warnings = compile_fixture_warnings("examples/aether/fbip_failure_cases.flx");
+    let warnings = compile_fixture_warnings("tests/programs/aether/fbip_failure_cases.flx");
 
     assert!(
         warnings

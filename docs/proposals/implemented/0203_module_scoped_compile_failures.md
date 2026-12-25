@@ -24,7 +24,7 @@ No language change. Nothing runs when any error exists, and exit codes stay as t
 
 ### One parse error hides every type error
 
-`examples/type_system/failing/207_stage_parse_suppresses_type.flx` has an unterminated string in
+`tests/programs/type_system/failing/207_stage_parse_suppresses_type.flx` has an unterminated string in
 its entry and imports `Stage150Type`, which has an E300. Today the run prints only the E071. The
 import is never type-checked, so its error is never found. Fixing the string, then running again,
 is the only way to learn about the second error.

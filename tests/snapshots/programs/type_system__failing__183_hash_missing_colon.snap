@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/183_hash_missing_colon.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing Hash Colon
+
+This hash entry needs `:` between the key and value.
+
+  tests/programs/type_system/failing/183_hash_missing_colon.flx:5:15
+  |
+5 | let h = { "a" 1 }
+  |               ^
+
+Hint:
+  Hash literals use `{key: value, ...}`.
+== stdout ==
+<not executed>

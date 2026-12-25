@@ -211,7 +211,7 @@ Run:
 
 ```bash
 cargo run -- --no-cache examples/guide_type_system/04_with_io_and_with_time.flx
-cargo run --features jit -- --no-cache examples/guide_type_system/04_with_io_and_with_time.flx --jit
+cargo native --no-cache examples/guide_type_system/04_with_io_and_with_time.flx
 ```
 
 ---
@@ -224,7 +224,7 @@ Run:
 
 ```bash
 cargo run -- --no-cache examples/guide_type_system/05_perform_handle_basics.flx
-cargo run --features jit -- --no-cache examples/guide_type_system/05_perform_handle_basics.flx --jit
+cargo native --no-cache examples/guide_type_system/05_perform_handle_basics.flx
 ```
 
 ---

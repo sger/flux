@@ -1,6 +1,0 @@
-// root: examples
-// expect: compile_error
-
-import Errors.ScriptOnly //~ E018
-
-ScriptOnly;

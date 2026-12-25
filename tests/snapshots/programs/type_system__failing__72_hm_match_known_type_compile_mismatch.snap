@@ -1,0 +1,46 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/72_hm_match_known_type_compile_mismatch.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+Warning: Redundant Match Arm
+
+this arm is unreachable — earlier arms already cover it
+
+  tests/programs/type_system/failing/72_hm_match_known_type_compile_mismatch.flx:13:9
+   |
+13 |         _ -> "maybe",
+   |         ^^^^^^^^^^^^
+
+
+error[E300]: Argument Type Mismatch
+
+I found the wrong type in the 1st argument to `expect_int`.
+
+  tests/programs/type_system/failing/72_hm_match_known_type_compile_mismatch.flx:18:32
+   |
+ 5 | fn expect_int(x: Int) -> Int {
+   | ---------------------------- `expect_int` expects `Int` as the 1st parameter
+ 6 |     x
+ 7 | }
+... |
+16 | 
+17 | fn main() -> Unit with IO {
+18 |     print(to_string(expect_int(choose(true))))
+   |                                ^^^^^^^^^^^^
+   |                                ------------ this argument has type `String`
+
+Note:
+  expected argument type: Int
+  found argument type: String
+  the actual argument type is inferred from this expression
+  the expected argument type comes from the function signature
+
+Help:
+  Pass a `Int` value as the 1st argument.
+
+Found 1 error and 1 warning.
+== stdout ==
+<not executed>

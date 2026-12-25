@@ -1,0 +1,24 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/83_match_guarded_wildcard_only_non_exhaustive.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E015]: Non-Exhaustive Match
+
+Match is not exhaustive: 1 missing pattern.
+
+  tests/programs/type_system/failing/83_match_guarded_wildcard_only_non_exhaustive.flx:8:1
+   |
+ 8 | match n { //~ E015
+   | ^^^^^^^^^^^^^^^^^^
+ 9 |     _ if n > 0 -> 1
+   | ^^^^^^^^^^^^^^^^^^^
+10 | };
+   | ^
+
+Hint:
+  Add the missing pattern(s) or an unguarded `_ -> ...` catch-all.
+== stdout ==
+<not executed>

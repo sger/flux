@@ -46,7 +46,7 @@ module Flume.Schema.Lock {
     /// Where a locked package came from.
     ///
     /// The `Locked` prefix avoids colliding with `Flume.Resolve.Origin` and
-    /// `Flume.Manifest.Source` variants — see docs/known_issues.md#ki-023.
+    /// `Flume.Manifest.Source` variants — see KI-023.
     public data LockedOrigin {
         LockedRegistry { url: String },
         LockedPath { path: String },

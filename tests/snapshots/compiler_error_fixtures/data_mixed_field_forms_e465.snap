@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/data_mixed_field_forms_e465.flx
+Fixture: tests/programs/compiler_errors/data_mixed_field_forms_e465.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E465]: Mixed Positional And Named Variants
 
 Data type `Shape` mixes positional and named-field variants.
 
-  examples/compiler_errors/data_mixed_field_forms_e465.flx:10:5
+  tests/programs/compiler_errors/data_mixed_field_forms_e465.flx:10:5
    |
 10 |     Rect { width: Float, height: Float }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

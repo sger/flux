@@ -55,7 +55,7 @@ whole-program scope today; with the rule fixed, **0**.
 
 **The fix was blocked by a run-time bug that predates it.** A top-level `let`
 calling any constrained function failed with `E1001`
-([KI-083](../known_issues.md#ki-083)) — six lines of annotated Flux reproduced
+([KI-083](../known_issues_resolved.md#ki-083)) — six lines of annotated Flux reproduced
 it. Generalizing by arity does not cause this; it makes nearly every top-level
 helper constrained, so it would have made the bug universal. It had to go
 first, and it has: Stage 1 is shipped.
@@ -163,7 +163,7 @@ cannot call a function declared below it either.
 
 Exit — met: the six-line reproduction prints `9`;
 `tests/parity/toplevel_pure_expression.flx` runs on the VM; sweep neutral.
-Pinned by `examples/type_classes/toplevel_constrained_call.flx`, which covers
+Pinned by `tests/programs/type_classes/toplevel_constrained_call.flx`, which covers
 a contextual stdlib dictionary, a local instance above its use, and an
 instance declared below one.
 
@@ -200,9 +200,9 @@ the strict path skipped it entirely — and it exempts callees nobody writes,
 dictionary constructors and generated instance methods, whose arities are
 elaboration's own business.
 
-Exit — met: `examples/diagnostics/hint_demos/function_arg_mismatch.flx` reports
+Exit — met: `tests/programs/diagnostics/hint_demos/function_arg_mismatch.flx` reports
 `E056` both with and without the Stage 3 rule; sweep neutral. Pinned by
-`examples/diagnostics/hint_demos/constrained_arg_mismatch.flx`, which
+`tests/programs/diagnostics/hint_demos/constrained_arg_mismatch.flx`, which
 reproduces the bug without generalization and so fails on the unfixed
 compiler.
 
@@ -290,7 +290,7 @@ instance … arising from a use of `zero`". New code in `compiler_errors.rs`,
 registered, with a docs row.
 
 Exit: Example A is a compile error; sweep diff is exactly the programs that
-were ambiguous, each moved to `examples/compiler_errors/` with a snapshot.
+were ambiguous, each moved to `tests/programs/compiler_errors/` with a snapshot.
 
 ### Stage 5 — tuple projection as a constraint — **shipped**
 
@@ -313,7 +313,7 @@ exists. And the stage was not the self-contained conversion it reads as: it was
 blocked twice by pre-existing defects in the field-predicate machinery it
 copies, both of which reproduce for *record fields* on the compiler as shipped
 and neither of which any stdlib or test code had hit —
-[KI-095](../known_issues.md#ki-095) and [KI-096](../known_issues.md#ki-096).
+[KI-095](../known_issues_resolved.md#ki-095) and [KI-096](../known_issues_resolved.md#ki-096).
 Tuple projection is common where named-field access through a match arm or a
 recursive sibling is not, so this stage found them immediately. Three further
 fixes followed, recorded in the E1 entry of

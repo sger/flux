@@ -84,6 +84,8 @@ fn normalize_temp_paths(s: &str) -> String {
 fn normalize_relative_path_prefixes(s: &str) -> String {
     s.replace("./examples/", "examples/")
         .replace(".\\examples\\", "examples\\")
+        .replace("./tests/", "tests/")
+        .replace(".\\tests\\", "tests\\")
         .replace("./lib/", "lib/")
         .replace(".\\lib\\", "lib\\")
         .replace("./src/", "src/")
@@ -516,9 +518,10 @@ b12(v3):
     #[test]
     fn normalizes_relative_project_path_prefixes() {
         assert_eq!(
-            normalize("error at ./examples/type_system/foo.flx"),
-            "error at examples/type_system/foo.flx"
+            normalize("error at ./tests/programs/type_system/foo.flx"),
+            "error at tests/programs/type_system/foo.flx"
         );
+        assert_eq!(normalize("error at ./examples/a.flx"), "error at examples/a.flx");
     }
 
     #[test]

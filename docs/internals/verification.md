@@ -98,7 +98,7 @@ Each line is one step:
 - `compare` lines compare each sweep with the base run's.
 - `parity` runs the main ways (`vm`, `vm_cached`, `vm_strict`, `vm_opt`,
   `vm_verify`, `llvm`, `llvm_opt` and `llvm_verify`) over four folders:
-  `examples/type_classes`, `examples/generics`, `tests/flux` and
+  `tests/programs/type_classes`, `tests/programs/generics`, `tests/flux` and
   `tests/parity`.
 - `metrics`, with `--base`, compares the counts that `flux --metrics` reports
   for each fixture.
@@ -108,7 +108,7 @@ Each line is one step:
   `-g`.
 - `debug parity` runs each `tests/parity_debug/` session in the VM debugger
   and in lldb.
-- `heap parity` runs `tests/parity` and `examples/aether` natively on the
+- `heap parity` runs `tests/parity` and `tests/programs/aether` natively on the
   debug heap. With `--base`, a fixture that failed the base run's heap parity
   too is listed in a note, not failed, so only a new failure fails the step.
 

@@ -1,0 +1,24 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/82_match_list_missing_empty.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E015]: Non-Exhaustive Match
+
+Match is not exhaustive: 1 missing pattern.
+
+  tests/programs/type_system/failing/82_match_list_missing_empty.flx:8:1
+   |
+ 8 | match xs { //~ E015
+   | ^^^^^^^^^^^^^^^^^^^
+ 9 |     [h | t] -> h
+   | ^^^^^^^^^^^^^^^^
+10 | };
+   | ^
+
+Hint:
+  Add the missing pattern(s) or an unguarded `_ -> ...` catch-all.
+== stdout ==
+<not executed>

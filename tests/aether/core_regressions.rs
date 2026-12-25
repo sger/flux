@@ -586,7 +586,7 @@ fn a_unique_path_frees_its_cell_before_a_call_that_can_suspend() {
 /// unique path keeps one copy for the second store.
 #[test]
 fn a_unique_cell_reused_with_a_field_twice_keeps_one_copy() {
-    let src = std::fs::read_to_string("examples/aether/drop_spec_branchy.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/drop_spec_branchy.flx")
         .expect("fixture should exist");
     let (core, interner) = lowered_core_and_interner(src);
     let def = core
@@ -610,7 +610,7 @@ fn a_unique_cell_reused_with_a_field_twice_keeps_one_copy() {
 
 #[test]
 fn reuse_named_adt_alias_spine_emits_reuse() {
-    let src = std::fs::read_to_string("examples/aether/reuse_alias_spines.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/reuse_alias_spines.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     assert!(
@@ -623,7 +623,7 @@ fn reuse_named_adt_alias_spine_emits_reuse() {
 
 #[test]
 fn maintained_reuse_alias_spines_fixture_emits_masked_reuse() {
-    let src = std::fs::read_to_string("examples/aether/reuse_alias_spines.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/reuse_alias_spines.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let masked = core
@@ -660,7 +660,7 @@ fn main() { my_filter([1, 2, 3, 4, 5, 6], \x -> x % 2 == 0) }
 
 #[test]
 fn reuse_specialization_profitable_case_is_masked() {
-    let src = std::fs::read_to_string("examples/aether/reuse_specialization.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/reuse_specialization.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     assert!(core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).any(|expr| matches!(
@@ -671,7 +671,7 @@ fn reuse_specialization_profitable_case_is_masked() {
 
 #[test]
 fn maintained_drop_spec_branchy_fixture_emits_reuse_inside_drop_specialized() {
-    let src = std::fs::read_to_string("examples/aether/drop_spec_branchy.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/drop_spec_branchy.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let found =
@@ -700,7 +700,7 @@ fn maintained_drop_spec_recursive_fixture_copies_an_int_element_only_for_its_sec
     // `h` in [h | t] is an Int field: a uniform word, counted like `t`. Where
     // the cell is unique and reused, `h` moves into it and is copied only for
     // the arm that uses it twice.
-    let src = std::fs::read_to_string("examples/aether/drop_spec_recursive.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/drop_spec_recursive.flx")
         .expect("fixture should exist");
     let (core, interner) = lowered_core_and_interner(src);
     assert_eq!(
@@ -712,7 +712,7 @@ fn maintained_drop_spec_recursive_fixture_copies_an_int_element_only_for_its_sec
 
 #[test]
 fn maintained_drop_spec_branchy_fixture_copies_less_on_the_unique_path() {
-    let src = std::fs::read_to_string("examples/aether/drop_spec_branchy.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/drop_spec_branchy.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let found =
@@ -741,7 +741,7 @@ fn maintained_drop_spec_recursive_fixture_keeps_dups_minimal() {
     // In `rec_copy_or_keep`, the unique path copies `h` once, for its second
     // use; the shared path copies `h` and `t` out of the cell it does not
     // own, and `h` again for the arm that uses it twice. `main` copies once.
-    let src = std::fs::read_to_string("examples/aether/drop_spec_recursive.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/drop_spec_recursive.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let total_dups: usize = core
@@ -931,8 +931,8 @@ fn maintained_either_match_fixture_survives_aether_passes() {
 
 #[test]
 fn fbip_clean_fixture_keeps_annotations_provable() {
-    let src =
-        std::fs::read_to_string("examples/aether/verify_aether.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/verify_aether.flx")
+        .expect("fixture should exist");
     let (program, types, interner) = parse_and_infer(&src);
     let mut core = lower_program_ast(&program, &types);
     run_core_passes_with_interner(&mut core, &interner, false).expect("core passes should succeed");
@@ -942,7 +942,7 @@ fn fbip_clean_fixture_keeps_annotations_provable() {
 
 #[test]
 fn fbip_failure_fixture_stays_non_provable() {
-    let src = std::fs::read_to_string("examples/compiler_errors/fbip_fail_nonfip_call.flx")
+    let src = std::fs::read_to_string("tests/programs/compiler_errors/fbip_fail_nonfip_call.flx")
         .expect("fixture should exist");
     let (program, types, interner) = parse_and_infer(&src);
     let mut core = lower_program_ast(&program, &types);
@@ -955,8 +955,8 @@ fn fbip_failure_fixture_stays_non_provable() {
 
 #[test]
 fn bench_reuse_fixture_my_map_shows_borrowed_recursion_and_plain_reuse() {
-    let src =
-        std::fs::read_to_string("examples/aether/bench_reuse.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/bench_reuse.flx")
+        .expect("fixture should exist");
     let core = lowered_core(src);
     let my_map = core
         .defs
@@ -1015,9 +1015,9 @@ fn bench_reuse_fixture_my_map_shows_borrowed_recursion_and_plain_reuse() {
 
 #[test]
 fn bench_reuse_ab_control_fixtures_differ_only_in_intended_reuse_profile() {
-    let enabled_src = std::fs::read_to_string("examples/aether/bench_reuse_enabled.flx")
+    let enabled_src = std::fs::read_to_string("tests/programs/aether/bench_reuse_enabled.flx")
         .expect("enabled fixture should exist");
-    let blocked_src = std::fs::read_to_string("examples/aether/bench_reuse_blocked.flx")
+    let blocked_src = std::fs::read_to_string("tests/programs/aether/bench_reuse_blocked.flx")
         .expect("blocked fixture should exist");
 
     let enabled_core = lowered_core(&enabled_src);
@@ -1221,8 +1221,8 @@ fn maintained_using_list_module_fixture_still_emits_reuse_sites() {
 
 #[test]
 fn verify_aether_fixture_claimed_fast_paths_match_current_core_shape() {
-    let src =
-        std::fs::read_to_string("examples/aether/verify_aether.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/verify_aether.flx")
+        .expect("fixture should exist");
     let core = lowered_core(src);
 
     let set_black = core
@@ -1292,7 +1292,7 @@ fn verify_aether_fixture_claimed_fast_paths_match_current_core_shape() {
 
 #[test]
 fn hof_recursive_suite_fixture_claims_match_current_core_shape() {
-    let src = std::fs::read_to_string("examples/aether/hof_recursive_suite.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/hof_recursive_suite.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
 
@@ -1345,7 +1345,7 @@ fn hof_recursive_suite_fixture_claims_match_current_core_shape() {
         "borrowed-only higher-order traversal should stay non-reusing"
     );
 
-    let warnings = compile_fixture_warnings("examples/aether/hof_recursive_suite.flx");
+    let warnings = compile_fixture_warnings("tests/programs/aether/hof_recursive_suite.flx");
     assert!(warnings.iter().any(|d| {
         d.message().is_some_and(|m| {
             m.contains("@fip on `option_chain`") && m.contains("indirect or opaque callee `f`")
@@ -1355,8 +1355,8 @@ fn hof_recursive_suite_fixture_claims_match_current_core_shape() {
 
 #[test]
 fn tree_updates_fixture_claims_match_current_core_shape() {
-    let src =
-        std::fs::read_to_string("examples/aether/tree_updates.flx").expect("fixture should exist");
+    let src = std::fs::read_to_string("tests/programs/aether/tree_updates.flx")
+        .expect("fixture should exist");
     let core = lowered_core(src);
     let exprs = core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).collect::<Vec<_>>();
 
@@ -1408,7 +1408,7 @@ fn tree_updates_fixture_claims_match_current_core_shape() {
 
 #[test]
 fn queue_workload_fixture_claims_match_current_core_shape() {
-    let src = std::fs::read_to_string("examples/aether/queue_workload.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/queue_workload.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let exprs = core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).collect::<Vec<_>>();
@@ -1435,7 +1435,7 @@ fn queue_workload_fixture_claims_match_current_core_shape() {
 
 #[test]
 fn forwarded_wrapper_fixture_rewrites_only_the_inner_child() {
-    let src = std::fs::read_to_string("examples/aether/forwarded_wrapper_reuse.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/forwarded_wrapper_reuse.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let exprs = core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).collect::<Vec<_>>();
@@ -1459,7 +1459,7 @@ fn forwarded_wrapper_fixture_rewrites_only_the_inner_child() {
 /// path builds the cons a second time and gives `acc` away twice.
 #[test]
 fn a_forwarded_child_is_built_once() {
-    let src = std::fs::read_to_string("examples/aether/forwarded_wrapper_reuse.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/forwarded_wrapper_reuse.flx")
         .expect("fixture should exist");
     let (core, interner) = lowered_core_and_interner(src);
     let def = core
@@ -1488,7 +1488,7 @@ fn a_forwarded_child_is_built_once() {
 
 #[test]
 fn opt_corpus_positive_fixture_claims_match_current_core_shape() {
-    let src = std::fs::read_to_string("examples/aether/opt_corpus_positive.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/opt_corpus_positive.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let exprs = core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).collect::<Vec<_>>();
@@ -1534,7 +1534,7 @@ fn opt_corpus_positive_fixture_claims_match_current_core_shape() {
 
 #[test]
 fn opt_corpus_negative_fixture_stays_conservative_on_intended_shapes() {
-    let src = std::fs::read_to_string("examples/aether/opt_corpus_negative.flx")
+    let src = std::fs::read_to_string("tests/programs/aether/opt_corpus_negative.flx")
         .expect("fixture should exist");
     let core = lowered_core(src);
     let exprs = core.defs.iter().flat_map(|def| collect_core_exprs(&def.expr)).collect::<Vec<_>>();
@@ -1562,7 +1562,7 @@ fn opt_corpus_negative_fixture_stays_conservative_on_intended_shapes() {
 
 #[test]
 fn fbip_success_cases_fixture_stays_provable() {
-    let warnings = compile_fixture_warnings("examples/aether/fbip_success_cases.flx");
+    let warnings = compile_fixture_warnings("tests/programs/aether/fbip_success_cases.flx");
     assert_eq!(warnings.len(), 3, "expected current Stage 3 FBIP warning set");
     assert!(warnings.iter().any(|d| {
         d.message().is_some_and(|m| {
@@ -1588,7 +1588,7 @@ fn fbip_success_cases_fixture_stays_provable() {
 
 #[test]
 fn fbip_failure_cases_fixture_reports_expected_warning_mix() {
-    let warnings = compile_fixture_warnings("examples/aether/fbip_failure_cases.flx");
+    let warnings = compile_fixture_warnings("tests/programs/aether/fbip_failure_cases.flx");
     assert!(warnings.iter().any(|d| {
         d.message().is_some_and(|m| {
             m.contains("@fip on `fail_indirect`") && m.contains("indirect or opaque callee `f`")

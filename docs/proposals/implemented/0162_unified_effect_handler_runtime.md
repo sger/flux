@@ -139,7 +139,7 @@ handle {
 }
 ```
 
-Detection: static analysis in [`src/aether/tail_resumptive.rs`](../../src/aether/tail_resumptive.rs) (already exists for the `is_direct` flag).
+Detection: static analysis in [`src/aether/tail_resumptive.rs`](../../../src/aether/tail_resumptive.rs) (already exists for the `is_direct` flag).
 
 **Compilation.**
 - Tail-resumptive handlers emit an **evidence record** (`Rc<RefCell<Vec<Value>>>`
@@ -150,9 +150,9 @@ Detection: static analysis in [`src/aether/tail_resumptive.rs`](../../src/aether
 - `resume` becomes a return.
 
 **Files affected.**
-- [`src/core/passes/evidence.rs`](../../src/core/passes/evidence.rs) — extend the existing evidence pass.
-- [`src/bytecode/vm/mod.rs`](../../src/bytecode/vm/mod.rs) — new opcode `OpPerformEvidence` (direct call with evidence parameter).
-- [`runtime/c/effects.c`](../../runtime/c/effects.c) — mirror in C.
+- [`src/core/passes/evidence.rs`](../../../src/core/passes/evidence.rs) — extend the existing evidence pass.
+- `src/bytecode/vm/mod.rs` — new opcode `OpPerformEvidence` (direct call with evidence parameter).
+- [`runtime/c/effects.c`](../../../runtime/c/effects.c) — mirror in C.
 
 **Validation.**
 - `tests/effect_evidence_tests.rs` — new integration test family.
@@ -180,9 +180,9 @@ matching so `Counter` can specialize too if it fits the pattern).
   the environment pointer. Zero overhead beyond the argument pass.
 
 **Files affected.**
-- [`src/aether/tail_resumptive.rs`](../../src/aether/tail_resumptive.rs) — add pattern-shape detection alongside existing tail detection.
-- [`src/core/passes/evidence.rs`](../../src/core/passes/evidence.rs) — specialization path for State/Reader shapes.
-- [`src/lir/lower.rs`](../../src/lir/lower.rs) and [`src/bytecode/compiler/expression.rs`](../../src/bytecode/compiler/expression.rs) — emit direct pointer ops for recognized patterns.
+- [`src/aether/tail_resumptive.rs`](../../../src/aether/tail_resumptive.rs) — add pattern-shape detection alongside existing tail detection.
+- [`src/core/passes/evidence.rs`](../../../src/core/passes/evidence.rs) — specialization path for State/Reader shapes.
+- [`src/lir/lower.rs`](../../../src/lir/lower.rs) and `src/bytecode/compiler/expression.rs` — emit direct pointer ops for recognized patterns.
 
 **Validation.**
 - `tests/effect_monomorphic_tests.rs` — assert that `State<Int>` in a tight
@@ -230,13 +230,13 @@ YieldState     { yielding, marker, clause, conts[] }
 **Migration.**
 - Phase 1 and Phase 2 remain the fast paths for recognized shapes.
 - Phase 3 covers every handler that didn't qualify.
-- The old VM handler implementation ([`src/bytecode/vm/dispatch.rs` perform/handle paths](../../src/bytecode/vm/dispatch.rs)) and the setjmp/longjmp C path are removed.
+- The old VM handler implementation (`src/bytecode/vm/dispatch.rs` perform/handle paths) and the setjmp/longjmp C path are removed.
 
 **Files affected.**
-- [`src/bytecode/vm/dispatch.rs`](../../src/bytecode/vm/dispatch.rs) — rewrite `OpPerform`/`OpHandle` paths.
-- [`runtime/c/effects.c`](../../runtime/c/effects.c) — complete rewrite; new `flux_yield`, `flux_compose_conts`, `flux_install_evidence`.
-- [`src/llvm/codegen/effects.rs`](../../src/llvm/codegen/) — emit function-return yield checks.
-- [`runtime/c/flux_rt.h`](../../runtime/c/flux_rt.h) — expose the shared `EvidenceVector`, `YieldState` types.
+- `src/bytecode/vm/dispatch.rs` — rewrite `OpPerform`/`OpHandle` paths.
+- [`runtime/c/effects.c`](../../../runtime/c/effects.c) — complete rewrite; new `flux_yield`, `flux_compose_conts`, `flux_install_evidence`.
+- [`src/llvm/codegen/effects.rs`](../../../src/llvm/codegen) — emit function-return yield checks.
+- [`runtime/c/flux_rt.h`](../../../runtime/c/flux_rt.h) — expose the shared `EvidenceVector`, `YieldState` types.
 
 **Validation.**
 - **Parity-by-construction test.** `tests/effect_runtime_parity_tests.rs` —

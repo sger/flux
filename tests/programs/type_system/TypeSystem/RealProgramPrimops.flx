@@ -1,0 +1,29 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// root: tests/programs/type_system
+
+import Flow.Array as Array
+import Flow.Map as Map
+
+module TypeSystem.RealProgramPrimops {
+    public fn norm_sum(a: Int, b: Int) -> Int {
+        abs(a) + abs(b)
+    }
+
+    public fn string_len(s: String) -> Int {
+        len(s)
+    }
+
+    public fn top_two(xs: Array<Int>) -> Array<Int> {
+        Array.slice(Array.reverse(Array.sort(xs)), 0, 2)
+    }
+
+    public fn lookup_score(m: Map<String, Int>, key: String) -> Option<Int> {
+        Map.get(m, key)
+    }
+
+    public fn emit_label(n: Int) -> Int with IO {
+        print("n=" + to_string(n))
+        n
+    }
+}

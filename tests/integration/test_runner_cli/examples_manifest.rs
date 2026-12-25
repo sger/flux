@@ -86,23 +86,18 @@ fn assert_example_error_strict(path: &str, roots: &[&str], expected_code: &str) 
 // --- Smoke tests ---
 
 #[test]
-fn example_aoc_day05_part1() {
-    assert_example_ok("examples/aoc/2024/day05_part1_test.flx", &["lib", "examples/aoc/2024"]);
-}
-
-#[test]
 fn example_contextual_boundary_ok_99() {
     assert_example_ok(
-        "examples/type_system/99_contextual_boundary_effect_module_ok.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/99_contextual_boundary_effect_module_ok.flx",
+        &["tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_contextual_boundary_e425_189() {
     assert_example_error_strict(
-        "examples/type_system/failing/189_contextual_boundary_unresolved_strict_e425.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/failing/189_contextual_boundary_unresolved_strict_e425.flx",
+        &["tests/programs/type_system"],
         "E425",
     );
 }
@@ -110,8 +105,8 @@ fn example_contextual_boundary_e425_189() {
 #[test]
 fn example_contextual_boundary_e300_190() {
     assert_example_error(
-        "examples/type_system/failing/190_contextual_boundary_arg_runtime_e300.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/failing/190_contextual_boundary_arg_runtime_e300.flx",
+        &["tests/programs/type_system"],
         "E300",
     );
 }
@@ -119,8 +114,8 @@ fn example_contextual_boundary_e300_190() {
 #[test]
 fn example_contextual_effect_e400_191() {
     assert_example_error(
-        "examples/type_system/failing/191_contextual_effect_missing_module_call_e400.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/failing/191_contextual_effect_missing_module_call_e400.flx",
+        &["tests/programs/type_system"],
         "E400",
     );
 }
@@ -134,18 +129,26 @@ fn example_flow_wrapper() {
 
 #[test]
 fn example_parser_perform_missing_dot_173() {
-    assert_example_error("examples/type_system/failing/173_perform_missing_dot.flx", &[], "E034");
+    assert_example_error(
+        "tests/programs/type_system/failing/173_perform_missing_dot.flx",
+        &[],
+        "E034",
+    );
 }
 
 #[test]
 fn example_parser_handle_missing_lbrace_174() {
-    assert_example_error("examples/type_system/failing/174_handle_missing_lbrace.flx", &[], "E034");
+    assert_example_error(
+        "tests/programs/type_system/failing/174_handle_missing_lbrace.flx",
+        &[],
+        "E034",
+    );
 }
 
 #[test]
 fn example_parser_handle_missing_arrow_175() {
     assert_example_error(
-        "examples/type_system/failing/175_handle_arm_missing_arrow.flx",
+        "tests/programs/type_system/failing/175_handle_arm_missing_arrow.flx",
         &[],
         "E034",
     );
@@ -154,7 +157,7 @@ fn example_parser_handle_missing_arrow_175() {
 #[test]
 fn example_parser_module_missing_brace_177() {
     assert_example_error(
-        "examples/type_system/failing/177_module_missing_open_brace.flx",
+        "tests/programs/type_system/failing/177_module_missing_open_brace.flx",
         &[],
         "E034",
     );
@@ -165,28 +168,28 @@ fn example_parser_module_missing_brace_177() {
 #[test]
 fn example_strict_public_checked_60() {
     assert_example_ok_strict(
-        "examples/type_system/60_strict_module_public_checked.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/60_strict_module_public_checked.flx",
+        &["tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_strict_private_allowed_61() {
     assert_example_ok_strict(
-        "examples/type_system/61_strict_module_private_unannotated_allowed.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/61_strict_module_private_unannotated_allowed.flx",
+        &["tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_effect_row_order_ok_100() {
-    assert_example_ok("examples/type_system/100_effect_row_order_equivalence_ok.flx", &[]);
+    assert_example_ok("tests/programs/type_system/100_effect_row_order_equivalence_ok.flx", &[]);
 }
 
 #[test]
 fn example_effect_row_multi_missing_e400_194() {
     assert_example_error(
-        "examples/type_system/failing/194_effect_row_multi_missing_deterministic_e400.flx",
+        "tests/programs/type_system/failing/194_effect_row_multi_missing_deterministic_e400.flx",
         &[],
         "E400",
     );
@@ -194,23 +197,29 @@ fn example_effect_row_multi_missing_e400_194() {
 
 #[test]
 fn example_effect_row_subtract_ok_101() {
-    assert_example_ok("examples/type_system/101_effect_row_subtract_concrete_ok.flx", &[]);
+    assert_example_ok("tests/programs/type_system/101_effect_row_subtract_concrete_ok.flx", &[]);
 }
 
 #[test]
 fn example_effect_row_subtract_var_ok_102() {
-    assert_example_ok("examples/type_system/102_effect_row_subtract_var_satisfied_ok.flx", &[]);
+    assert_example_ok(
+        "tests/programs/type_system/102_effect_row_subtract_var_satisfied_ok.flx",
+        &[],
+    );
 }
 
 #[test]
 fn example_effect_row_multivar_ok_103() {
-    assert_example_ok("examples/type_system/103_effect_row_multivar_disambiguated_ok.flx", &[]);
+    assert_example_ok(
+        "tests/programs/type_system/103_effect_row_multivar_disambiguated_ok.flx",
+        &[],
+    );
 }
 
 #[test]
 fn example_effect_row_invalid_subtract_reports_e421_195_ki140() {
     assert_example_error_instead_of_e300(
-        "examples/type_system/failing/195_effect_row_invalid_subtract_e421.flx",
+        "tests/programs/type_system/failing/195_effect_row_invalid_subtract_e421.flx",
         "E421",
     );
 }
@@ -218,7 +227,7 @@ fn example_effect_row_invalid_subtract_reports_e421_195_ki140() {
 #[test]
 fn example_effect_row_unresolved_single_e419_196() {
     assert_example_error(
-        "examples/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx",
+        "tests/programs/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx",
         &[],
         "E419",
     );
@@ -230,7 +239,7 @@ fn example_effect_row_unresolved_multi_e304_197() {
     // site when a single `with` clause mixes distinct row variables, which
     // supersedes the downstream E420 this fixture historically produced.
     assert_example_error(
-        "examples/type_system/failing/197_effect_row_subtract_unresolved_multi_e304.flx",
+        "tests/programs/type_system/failing/197_effect_row_subtract_unresolved_multi_e304.flx",
         &[],
         "E304",
     );
@@ -239,7 +248,7 @@ fn example_effect_row_unresolved_multi_e304_197() {
 #[test]
 fn example_effect_row_subset_unsatisfied_reports_e422_198_ki140() {
     assert_example_error_instead_of_e300(
-        "examples/type_system/failing/198_effect_row_subset_unsatisfied_e422.flx",
+        "tests/programs/type_system/failing/198_effect_row_subset_unsatisfied_e422.flx",
         "E422",
     );
 }
@@ -247,7 +256,7 @@ fn example_effect_row_subset_unsatisfied_reports_e422_198_ki140() {
 #[test]
 fn example_effect_row_subset_sorted_reports_e422_199_ki140() {
     assert_example_error_instead_of_e300(
-        "examples/type_system/failing/199_effect_row_subset_ordered_missing_e422.flx",
+        "tests/programs/type_system/failing/199_effect_row_subset_ordered_missing_e422.flx",
         "E422",
     );
 }
@@ -257,7 +266,7 @@ fn example_callback_effect_mismatch_shows_the_callbacks_type_201_ki140() {
     // The callback's effects don't fit, and no effect-row check names a more
     // specific error, so the E300 stays. It must show the real parameter
     // types, not the bare effect rows dressed up as `() -> Unit with …`.
-    let path = "examples/type_system/failing/201_base_hof_callback_effect_missing_e400.flx";
+    let path = "tests/programs/type_system/failing/201_base_hof_callback_effect_missing_e400.flx";
     let output = run_flux(&["--no-cache", workspace_root().join(path).to_str().unwrap()]);
     let text = combined_output(&output);
     assert!(text.contains("parameter 2 has type `(Int) -> Unit with"), "output:\n{text}");
@@ -266,18 +275,21 @@ fn example_callback_effect_mismatch_shows_the_callbacks_type_201_ki140() {
 
 #[test]
 fn example_effect_row_absent_ordering_ok_104() {
-    assert_example_ok("examples/type_system/104_effect_row_absent_ordering_linked_ok.flx", &[]);
+    assert_example_ok(
+        "tests/programs/type_system/104_effect_row_absent_ordering_linked_ok.flx",
+        &[],
+    );
 }
 
 #[test]
 fn example_base_hof_effect_row_ok_105() {
-    assert_example_ok("examples/type_system/105_base_hof_callback_effect_row_ok.flx", &[]);
+    assert_example_ok("tests/programs/type_system/105_base_hof_callback_effect_row_ok.flx", &[]);
 }
 
 #[test]
 fn example_effect_row_absent_ordering_violation_e421_200() {
     assert_example_error(
-        "examples/type_system/failing/200_effect_row_absent_ordering_linked_violation_e421.flx",
+        "tests/programs/type_system/failing/200_effect_row_absent_ordering_linked_violation_e421.flx",
         &[],
         "E421",
     );
@@ -286,7 +298,7 @@ fn example_effect_row_absent_ordering_violation_e421_200() {
 #[test]
 fn example_base_hof_effect_missing_e400_201() {
     assert_example_error(
-        "examples/type_system/failing/201_base_hof_callback_effect_missing_e400.flx",
+        "tests/programs/type_system/failing/201_base_hof_callback_effect_missing_e400.flx",
         &[],
         "E300",
     );
@@ -295,8 +307,8 @@ fn example_base_hof_effect_missing_e400_201() {
 #[test]
 fn example_runtime_boundary_list_e300_187() {
     assert_example_error(
-        "examples/type_system/failing/187_runtime_list_boundary_e300.flx",
-        &["examples/type_system"],
+        "tests/programs/type_system/failing/187_runtime_list_boundary_e300.flx",
+        &["tests/programs/type_system"],
         "E300",
     );
 }
@@ -306,40 +318,40 @@ fn example_runtime_boundary_list_e300_187() {
 #[test]
 fn example_real_program_domain() {
     assert_example_ok(
-        "examples/type_system/67_real_program_domain_module_test.flx",
-        &["lib", "examples/type_system"],
+        "tests/programs/type_system/67_real_program_domain_module_test.flx",
+        &["lib", "tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_real_program_effects() {
     assert_example_ok(
-        "examples/type_system/68_real_program_effects_module_test.flx",
-        &["lib", "examples/type_system"],
+        "tests/programs/type_system/68_real_program_effects_module_test.flx",
+        &["lib", "tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_real_program_public_api() {
     assert_example_ok(
-        "examples/type_system/69_real_program_public_api_test.flx",
-        &["lib", "examples/type_system"],
+        "tests/programs/type_system/69_real_program_public_api_test.flx",
+        &["lib", "tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_real_program_primops() {
     assert_example_ok(
-        "examples/type_system/70_real_program_primops_module_test.flx",
-        &["lib", "examples/type_system"],
+        "tests/programs/type_system/70_real_program_primops_module_test.flx",
+        &["lib", "tests/programs/type_system"],
     );
 }
 
 #[test]
 fn example_real_program_base_interop() {
     assert_example_ok(
-        "examples/type_system/71_real_program_base_interop_module_test.flx",
-        &["lib", "examples/type_system"],
+        "tests/programs/type_system/71_real_program_base_interop_module_test.flx",
+        &["lib", "tests/programs/type_system"],
     );
 }
 

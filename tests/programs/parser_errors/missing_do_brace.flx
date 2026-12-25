@@ -1,0 +1,29 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/missing_do_brace.flx
+// error[E034]: Missing Do Block
+//
+// This `do` block needs to start with `{`.
+//
+//   tests/programs/parser_errors/missing_do_brace.flx:26:9
+//    |
+// 26 |         let x = 1
+//    |         ^^^
+//    |         --- This looks like the `do` block body
+//
+// Help:
+//   Try adding `{` after `do`.
+// parity-expected-stderr-end
+// expect: compile_error
+
+// Missing `{` in do block.
+//
+// Expected: contextual error about do block syntax.
+
+fn main() -> Unit {
+    do
+        let x = 1 //~ E034
+        print(x)
+}
+

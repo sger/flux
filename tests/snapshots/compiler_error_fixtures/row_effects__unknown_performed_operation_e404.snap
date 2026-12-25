@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/row_effects/unknown_performed_operation_e404.flx
+Fixture: tests/programs/compiler_errors/row_effects/unknown_performed_operation_e404.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E404]: Unknown Effect Operation
 
 Effect `Console` has no declared operation `read`.
 
-  examples/compiler_errors/row_effects/unknown_performed_operation_e404.flx:8:5
+  tests/programs/compiler_errors/row_effects/unknown_performed_operation_e404.flx:8:5
   |
 8 |     perform Console.read("x")
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^

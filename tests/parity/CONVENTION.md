@@ -159,7 +159,7 @@ relative to the folder) applies to that file only. Use it where a header line
 would move line numbers that snapshots or `// dbg:` scripts depend on:
 
 ```
-# examples/diagnostics/parity.dir
+# tests/programs/diagnostics/parity.dir
 expect: any
 ```
 

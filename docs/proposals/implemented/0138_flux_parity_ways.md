@@ -127,7 +127,7 @@ And for release/CI:
 ```bash
 cargo run -- parity-check tests/parity
 cargo run -- parity-check examples/basics
-cargo run -- parity-check examples/primop
+cargo run -- parity-check tests/programs/primop
 ```
 
 ### How parity failures should be debugged
@@ -320,10 +320,10 @@ These are the most valuable fixtures because they are small, fast, and diagnosti
 Use existing directories:
 
 - `examples/basics`
-- `examples/primop`
-- `examples/runtime_errors`
-- `examples/namespaces`
-- `examples/type_system`
+- `tests/programs/primop`
+- `tests/programs/runtime_errors`
+- `tests/programs/namespaces`
+- `tests/programs/type_system`
 
 These provide integration coverage and broad semantic pressure.
 
@@ -347,7 +347,7 @@ Require parity on:
 
 - `tests/parity`
 - `examples/basics`
-- `examples/primop`
+- `tests/programs/primop`
 
 for ways:
 

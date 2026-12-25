@@ -46,7 +46,7 @@ started on an earlier branch that no longer exists, so it is redone here.
 2. **One commit per numbered step.** A behavioural fix never shares a commit
    with a refactor, so a regression bisects to one step.
 3. **Pin before fixing.** Every fix starts with a failing test, or a fixture
-   under `examples/generics/failing/…`. When the fix lands, the fixture moves to
+   under `tests/programs/generics/failing/…`. When the fix lands, the fixture moves to
    `working/accepts/`. The fixture move is the progress record.
 4. **No new re-derivation.** New code must not work out an instance from types.
    It reads `EvidenceMap`, or it fails loudly. "Pick the first candidate" and
@@ -71,7 +71,7 @@ started on an earlier branch that no longer exists, so it is redone here.
      `vm,llvm,vm_cached,vm_strict,llvm_strict`.
 10. **Docs close each phase.** Tick this file's checkboxes, and update the
     affected [known_issues.md](../known_issues.md) entries and the
-    `examples/generics/README.md` capability map.
+    `tests/programs/generics/README.md` capability map.
 
 ---
 
@@ -255,7 +255,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
   **Done 2026-09-24.** `close_definition_scope` no longer drops `Generalized`
   predicates. `entailed_by_givens` runs first in `classify_constraint` and
   answers each one with `FromGiven` and an empty path.
-  - Across the stdlib, `examples/guide` and `examples/type_classes`, this adds
+  - Across the stdlib, `examples/guide` and `tests/programs/type_classes`, this adds
     **2,514** such answers.
   - Every class-related suite passes, including the compile snapshot of every
     example, so no diagnostic changed.
@@ -323,7 +323,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
   `differ`, `unbuildable`, `reference`, `operator` (expected: operators lower
   to primitives), `unreached` or `mismatched`.
 
-  First run, on `examples/type_classes/contextual_dictionary.flx` and the
+  First run, on `tests/programs/type_classes/contextual_dictionary.flx` and the
   stdlib it loads:
   - **A class-method call is keyed at the call, not the callee.** This first
     looked like `ExprId` drift: inference recorded `my_eq(x, y)` at 34:4 as
@@ -672,7 +672,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
 |---|---|---|---|
 | [KI-073](../known_issues.md#ki-073) | `"42"` | `"42"` | **Fixed** by `22f1002c`. `syntax_tour` passes parity. |
 | [KI-071](../known_issues.md#ki-071) | `true` | `true` | **Does not reproduce.** No crash, and both backends agree. |
-| [KI-076](../known_issues.md#ki-076) | E1000 | `9` | **LLVM only.** The VM still fails; see the KI. |
+| [KI-076](../known_issues_resolved.md#ki-076) | E1000 | `9` | **LLVM only.** The VM still fails; see the KI. |
 
 KI-076's evidence is right on the VM too: the `<=` in `bigger` is a
 `MethodCall` answered from `bigger`'s own `Ord` parameter. The VM calls the

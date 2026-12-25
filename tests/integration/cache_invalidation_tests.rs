@@ -232,7 +232,7 @@ fn private_helper_added_preserves_interface_fingerprint() {
 }
 
 /// A cache entry written by one build of the compiler must not be reused by a
-/// different build of the same version — see `docs/known_issues.md#ki-079`.
+/// different build of the same version — see KI-079.
 ///
 /// `FLUX_BUILD_ID` stands in for the executable fingerprint the compiler
 /// normally derives from its own binary: a test cannot rebuild the compiler,

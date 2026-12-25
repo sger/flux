@@ -108,7 +108,7 @@ Lambdas are not generalized in either compiler.
 **Verdict.** Was the largest divergence; now half closed. The arity test
 matches GHC. What is left is constrained generalization, which is blocked on
 evidence passing rather than on anything about the MR.
-[KI-083](../known_issues.md#ki-083), named here as the blocker when this was
+[KI-083](../known_issues_resolved.md#ki-083), named here as the blocker when this was
 written, is fixed.
 
 ## 2. Solving
@@ -257,8 +257,7 @@ everything is known. A definition whose type shares a variable with an
 undischarged one therefore has to stay monomorphic, or the receiver inside the
 callee ends up determined by nothing — which is exactly what
 `shares_var_with_pending_field_predicate` withholds generalization for, and
-what cost four `examples/aoc/2024/day06*` programs when G5's rule was first
-written without it.
+what broke four example programs when G5's rule was first written without it.
 
 So the two designs reach the same answer for direct access and diverge on
 *forwarders*. GHC quantifies the constraint and passes it along; Flux pins the
@@ -345,7 +344,7 @@ A cost, not a correctness issue.
 | field access | `HasField`, built-in, solved in the fixpoint | predicate since 0184, discharged in a post-pass | converted; **not quantifiable**, see §4 |
 | tuple projection | ordinary typing | predicate since 0185 stage 5 | converted |
 | signature ambiguity | `checkAmbiguity` | `AMBIGUOUS_TYPE_VARIABLE` | match |
-| inferred ambiguity | reported with origin | stuck, then panics at run time | gap (R6d/E2); pinned by `examples/generics/failing/runtime/e2_*` |
+| inferred ambiguity | reported with origin | stuck, then panics at run time | gap (R6d/E2); pinned by `tests/programs/generics/failing/runtime/e2_*` |
 | overlap | specificity + pragmas | prohibited | sound simplification |
 | fundeps | yes; `x r -> a` carries `HasField` | no | absent — but load-bearing in GHC's §4, which is why Flux pins instead |
 | dictionaries | data con, SC fields first | tuple, SC slots first | match |

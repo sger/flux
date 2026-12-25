@@ -25,7 +25,7 @@ fn dump_debug_info(example: &str, extra: &[&str]) -> String {
         .current_dir(workspace_root())
         .args(scratch.cache_args())
         .args(extra)
-        .arg(workspace_root().join("examples").join(example))
+        .arg(workspace_root().join(example))
         .arg("--dump-debug-info")
         .env("NO_COLOR", "1")
         .output()
@@ -64,37 +64,45 @@ fn assert_dump_snapshot(name: &str, example: &str, extra: &[&str]) {
 
 #[test]
 fn dump_plain_functions() {
-    assert_dump_snapshot("plain_functions", "guide/factorial.flx", &[]);
+    assert_dump_snapshot("plain_functions", "examples/guide/factorial.flx", &[]);
 }
 
 #[test]
 fn dump_lambdas_and_closures() {
-    assert_dump_snapshot("lambdas_and_closures", "functions/closure.flx", &[]);
+    assert_dump_snapshot("lambdas_and_closures", "examples/functions/closure.flx", &[]);
 }
 
 #[test]
 fn dump_named_field_data_and_record_patterns() {
-    assert_dump_snapshot("record_patterns", "guide/record_patterns.flx", &[]);
+    assert_dump_snapshot("record_patterns", "examples/guide/record_patterns.flx", &[]);
 }
 
 #[test]
 fn dump_effect_and_handler() {
-    assert_dump_snapshot("effect_handler", "effects/07_custom_effect_handler.flx", &[]);
+    assert_dump_snapshot("effect_handler", "examples/effects/07_custom_effect_handler.flx", &[]);
 }
 
 #[test]
 fn dump_marks_dictionaries_artificial() {
-    assert_dump_snapshot("contextual_dictionary", "type_classes/contextual_dictionary.flx", &[]);
+    assert_dump_snapshot(
+        "contextual_dictionary",
+        "tests/programs/type_classes/contextual_dictionary.flx",
+        &[],
+    );
 }
 
 #[test]
 fn dump_pattern_binders() {
-    assert_dump_snapshot("list_patterns", "patterns/list_patterns.flx", &[]);
+    assert_dump_snapshot("list_patterns", "examples/patterns/list_patterns.flx", &[]);
 }
 
 #[test]
 fn dump_gives_each_module_its_own_file() {
-    assert_dump_snapshot("two_modules", "imports/test_import_math.flx", &["--root", "examples"]);
+    assert_dump_snapshot(
+        "two_modules",
+        "tests/programs/imports/test_import_math.flx",
+        &["--root", "tests/programs"],
+    );
 }
 
 #[test]
@@ -102,8 +110,8 @@ fn dump_gives_each_module_its_own_file() {
 fn native_dump_matches_vm_dump() {
     // Both backends build the model from the same Core, before their own
     // lowering, so they must agree.
-    let vm = dump_debug_info("functions/closure.flx", &[]);
-    let native = dump_debug_info("functions/closure.flx", &["--native"]);
+    let vm = dump_debug_info("examples/functions/closure.flx", &[]);
+    let native = dump_debug_info("examples/functions/closure.flx", &["--native"]);
     assert_eq!(vm, native);
 }
 

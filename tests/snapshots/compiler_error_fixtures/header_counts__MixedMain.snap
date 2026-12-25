@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/header_counts/MixedMain.flx
+Fixture: tests/programs/compiler_errors/header_counts/MixedMain.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ Warning[W201]: Cross-Module Constructor Access
 
 Direct constructor access `SomeInt` from module `MixedBroken` bypasses module API boundaries.
 
-  examples/compiler_errors/header_counts/MixedMain.flx:6:14
+  tests/programs/compiler_errors/header_counts/MixedMain.flx:6:14
   |
 6 |     let _x = MixedBroken.SomeInt(1)
   |              ^^^^^^^^^^^^^^^^^^^^^^
@@ -22,7 +22,7 @@ error[E300]: Annotation Type Mismatch
 
 The value of `value` does not match its type annotation.
 
-  examples/compiler_errors/header_counts/MixedMain.flx:7:22
+  tests/programs/compiler_errors/header_counts/MixedMain.flx:7:22
   |
 7 |     let value: Int = "oops"
   |                      ^^^^^^

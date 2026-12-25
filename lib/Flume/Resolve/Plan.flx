@@ -71,7 +71,7 @@ module Flume.Resolve.Plan {
     /// requirement)` pairs rather than the manifest itself. `Flume.Manifest`
     /// and `Flume.Resolve` both export a type named `Dep`, and an import
     /// cannot rename what it exposes, so a signature here can name at most one
-    /// of them — see docs/known_issues.md#ki-023. Splitting the manifest is
+    /// of them — see KI-023. Splitting the manifest is
     /// the caller's job either way, since only it knows which dependency kinds
     /// belong in the build graph.
     public fn root_deps(requirements: List<(String, String)>) -> Result<List<Dep>, String> {
@@ -110,7 +110,7 @@ module Flume.Resolve.Plan {
     /// Callers therefore never have to name `Flume.Resolve.Dep`, which they
     /// often cannot — a module that also handles manifests already has a `Dep`
     /// in scope, and an import cannot rename what it exposes. See
-    /// docs/known_issues.md#ki-023.
+    /// KI-023.
     public fn plan(
         requirements: List<(String, String)>,
         available: List<Published>,
@@ -268,7 +268,7 @@ module Flume.Resolve.Plan {
 
     /// Explicit recursion rather than `List.map`: the reader needs
     /// `available`, and a lambda cannot carry the enclosing effect row — see
-    /// docs/known_issues.md#ki-029.
+    /// KI-029.
     fn collect_entries(
         picks: List<Pick>,
         available: List<Published>,

@@ -4,7 +4,7 @@
 - Proposal PR:
 - Flux Issue:
 - Depends on: 0104 (Flux Core IR), 0119 (Typed LLVM Codegen), 0134 (Shared Low-Level IR), 0153 (Decouple Aether from Core IR), 0156 (Static Typing Completion Roadmap)
-- Delivery notes: `CoreType::Dynamic` removed from [src/core/mod.rs](../../src/core/mod.rs) (explicit `Var` / polymorphic / `Adt` forms in place); `IrType::Dynamic` removed from [src/cfg/mod.rs](../../src/cfg/mod.rs) (replaced by `Tagged` per Track 3 Option A). Execution recorded in [Proposal 0158](0158_core_semantic_types_and_backend_rep_split_execution.md).
+- Delivery notes: `CoreType::Dynamic` removed from [src/core/mod.rs](../../../src/core/mod.rs) (explicit `Var` / polymorphic / `Adt` forms in place); `IrType::Dynamic` removed from [src/cfg/mod.rs](../../../src/cfg/mod.rs) (replaced by `Tagged` per Track 3 Option A). Execution recorded in [Proposal 0158](0158_core_semantic_types_and_backend_rep_split_execution.md).
 
 # Proposal 0157: Explicit Core Types and Runtime Representation Split
 
@@ -78,11 +78,11 @@ This conflation has three concrete costs:
 
 Representative remaining sites:
 
-- `CoreType::Dynamic` in [src/core/mod.rs](src/core/mod.rs:99)
-- `IrType::Dynamic` in [src/cfg/mod.rs](src/cfg/mod.rs:274)
-- function result fallback in [src/core/to_ir/fn_ctx.rs](src/core/to_ir/fn_ctx.rs:159)
-- case join parameters in [src/core/to_ir/case.rs](src/core/to_ir/case.rs:28)
-- closure captures and handler parameters in [src/core/to_ir/closure.rs](src/core/to_ir/closure.rs:207)
+- `CoreType::Dynamic` in [src/core/mod.rs](../../../src/core/mod.rs)
+- `IrType::Dynamic` in [src/cfg/mod.rs](../../../src/cfg/mod.rs)
+- function result fallback in [src/core/to_ir/fn_ctx.rs](../../../src/core/to_ir/fn_ctx.rs)
+- case join parameters in [src/core/to_ir/case.rs](../../../src/core/to_ir/case.rs)
+- closure captures and handler parameters in [src/core/to_ir/closure.rs](../../../src/core/to_ir/closure.rs)
 
 These are no longer “gradual typing” in the `Any` sense, but they are still signs that semantic typing and runtime representation have not been fully separated.
 
@@ -384,9 +384,9 @@ Phase the implementation in this order:
 
 Files:
 
-- [src/core/mod.rs](src/core/mod.rs:1)
-- [src/core/display.rs](src/core/display.rs:1)
-- [src/core/lower_ast/mod.rs](src/core/lower_ast/mod.rs:1)
+- [src/core/mod.rs](../../../src/core/mod.rs)
+- [src/core/display.rs](../../../src/core/display.rs)
+- [src/core/lower_ast/mod.rs](../../../src/core/lower_ast/mod.rs)
 
 Deliverables:
 
@@ -413,11 +413,11 @@ Deliverables:
 
 Files:
 
-- [src/cfg/mod.rs](src/cfg/mod.rs:1)
-- [src/core/to_ir/mod.rs](src/core/to_ir/mod.rs:1)
-- [src/core/to_ir/fn_ctx.rs](src/core/to_ir/fn_ctx.rs:1)
-- [src/core/to_ir/case.rs](src/core/to_ir/case.rs:1)
-- [src/core/to_ir/closure.rs](src/core/to_ir/closure.rs:1)
+- [src/cfg/mod.rs](../../../src/cfg/mod.rs)
+- [src/core/to_ir/mod.rs](../../../src/core/to_ir/mod.rs)
+- [src/core/to_ir/fn_ctx.rs](../../../src/core/to_ir/fn_ctx.rs)
+- [src/core/to_ir/case.rs](../../../src/core/to_ir/case.rs)
+- [src/core/to_ir/closure.rs](../../../src/core/to_ir/closure.rs)
 
 Deliverables:
 

@@ -1,6 +1,0 @@
-// expect: compile_error
-// root: examples/diagnostics
-
-import ModuleGraph.ModuleGraphCycleA //~ E021
-
-ModuleGraph.ModuleGraphCycleA.value();

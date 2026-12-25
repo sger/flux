@@ -111,7 +111,7 @@ The technical details below consolidate implementation, validation, and policy n
 
 ### References
 
-- [Compiler Architecture](../architecture/compiler_architecture.md)
+- [Compiler Architecture](../../internals/compiler_architecture.md)
 - [Symbol Interning Proposal](0005_symbol_interning.md)
 - Rust API Guidelines: [Module Organization](https://rust-lang.github.io/api-guidelines/organization.html)
 

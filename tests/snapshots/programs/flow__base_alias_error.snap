@@ -1,0 +1,20 @@
+---
+source: tests/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/flow/base_alias_error.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E012]: Unknown Module Member
+
+Module `Flow` has no member named `len`.
+
+  tests/programs/flow/base_alias_error.flx:10:11
+   |
+10 |     print(Core.len([1, 2, 3]))
+   |           ^^^^^^^^
+
+Hint:
+  Check the module's public members or import the correct module.
+== stdout ==
+<not executed>

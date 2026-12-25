@@ -81,7 +81,7 @@ bidirectional checking** (Proposal 0159):
   - annotation-gated predeclaration — only fully-annotated module members
     are predeclared. Unannotated helpers are **not** predeclared to avoid
     the cross-caller polymorphism collapse documented in
-    [proposal_0159_investigation.md](proposal_0159_investigation.md).
+    [proposal 0159](../proposals/implemented/0159_signature_directed_checking_and_skolemisation.md).
 - Let-polymorphism:
   - infer value type,
   - `generalize` over env-free vars,
@@ -235,7 +235,7 @@ Compiler/HM integration tests:
 - `tests/integration/compiler_rules_tests/`
 
 Parity and fixture coverage:
-- `examples/type_system/failing/`
+- `tests/programs/type_system/failing/`
 
 ## Practical Workflow for HM Changes
 
@@ -339,8 +339,8 @@ When adding a new expression form or statement that needs type-checked behavior:
    - Avoid re-deriving the type in the compiler — always consume the `ExprTypeMap` result.
 
 3. **Add a fixture**:
-   - Passing case in `examples/type_system/`.
-   - Failing case in `examples/type_system/failing/`.
+   - Passing case in `tests/programs/type_system/`.
+   - Failing case in `tests/programs/type_system/failing/`.
 
 4. **Run targeted tests**:
    ```bash

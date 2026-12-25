@@ -1,7 +1,7 @@
-//! `docs/known_issues.md`, read for the census: which KIs are open, and which
-//! fixture files each entry cites.
+//! `docs/known_issues.md` and `docs/known_issues_resolved.md`: which KIs are
+//! open, and which fixture files each entry cites.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs, path::Path};
 
 /// One `### KI-nnn — title` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +22,17 @@ pub struct KnownIssues {
 }
 
 impl KnownIssues {
+    /// The entries of both files. The resolved file keeps its entries under a
+    /// `## Resolved` heading, which is what marks them resolved here.
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let mut text = String::new();
+        for file in ["docs/known_issues.md", "docs/known_issues_resolved.md"] {
+            text += &fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?;
+            text.push('\n');
+        }
+        Ok(Self::parse(&text))
+    }
+
     pub fn parse(text: &str) -> Self {
         let issues = parse_issues(text);
         let mut by_file: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -109,12 +120,23 @@ pub fn ki_in(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn both_files_are_read_and_no_number_is_in_both() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let known = KnownIssues::load(root).unwrap();
+        assert!(!known.get("KI-010").unwrap().open, "it is in the resolved file");
+        assert!(known.issues.iter().any(|issue| issue.open));
+        let ids: std::collections::BTreeSet<&str> =
+            known.issues.iter().map(|issue| issue.id.as_str()).collect();
+        assert_eq!(ids.len(), known.issues.len(), "a KI number is used twice");
+    }
+
     const DOC: &str = "\
 # Known issues
 ## Open
 ### KI-102 — Effects leak under --no-cache
 **Severity:** Medium · **Area:** VM
-Fixture: `examples/type_classes/console_logger_example.flx` and
+Fixture: `tests/programs/type_classes/console_logger_example.flx` and
 tests/parity/foo.flx:12, and [c](../examples/c.flx).
 ### KI-011 — Old bug — FIXED 2026-01-02
 See examples/a.flx.
@@ -133,7 +155,7 @@ Was in ./examples/b.flx
         assert_eq!(
             ki102.files,
             [
-                "examples/type_classes/console_logger_example.flx",
+                "tests/programs/type_classes/console_logger_example.flx",
                 "tests/parity/foo.flx",
                 "examples/c.flx"
             ]

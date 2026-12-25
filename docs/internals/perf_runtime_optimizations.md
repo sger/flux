@@ -15,10 +15,7 @@ Scope: VM/runtime hot-path tuning driven by AoC Day 1 profiling.
 
 - Pre-parse rotations into integer deltas once (`Lx -> -x`, `Rx -> +x`).
 - Removed repeated `substring/trim/parse_int` from inner solve loop.
-- Files:
-  - `examples/io/aoc_day1.flx`
-  - `examples/io/aoc_day1_timed.flx`
-  - `examples/io/aoc_day1_profile.flx`
+- The programs have since been removed from the repository.
 
 ### 2) Stack pre-growth
 
@@ -67,10 +64,6 @@ Scope: VM/runtime hot-path tuning driven by AoC Day 1 profiling.
 
 - VM test suite slice:
   - `cargo test -q runtime::vm -- --nocapture`
-- AoC correctness:
-  - `cargo run --quiet -- examples/io/aoc_day1.flx` -> `1118`
-- Profile benchmark command:
-  - `hyperfine -N --warmup 5 --runs 30 './target/release/flux examples/io/aoc_day1_profile.flx'`
 
 ## Observed Performance Direction
 
@@ -80,9 +73,7 @@ Scope: VM/runtime hot-path tuning driven by AoC Day 1 profiling.
 
 ## Recommended Regression Workflow
 
-1. Save baseline after stable run:
-   - `cargo bench --bench aoc_day1_bench -- --save-baseline perf-optimized`
-2. Compare after each runtime change:
-   - `cargo bench --bench aoc_day1_bench -- --baseline perf-optimized`
-3. Compare with the other languages on the benchmark suite:
-   - `cargo xtask bench core --runs 30 --warmup 5`
+Compare with the baseline and the other languages on the benchmark suite after
+each runtime change:
+
+- `cargo xtask bench core --runs 30 --warmup 5`

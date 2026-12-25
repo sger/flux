@@ -1,0 +1,43 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/139_match_scrutinee_constraint_no_propagation_mixed_family.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E004]: Undefined Variable
+
+I can't find a value named `mystery_value`.
+
+  tests/programs/type_system/failing/139_match_scrutinee_constraint_no_propagation_mixed_family.flx:8:13
+  |
+8 |     let x = mystery_value
+  |             ^^^^^^^^^^^^^
+
+Hint:
+  Define it first: let mystery_value = ...;
+
+
+error[E056]: Wrong Number Of Arguments
+
+The `add` function takes 2 arguments, but 1 were provided.
+
+  tests/programs/type_system/failing/139_match_scrutinee_constraint_no_propagation_mixed_family.flx:14:14
+   |
+ 5 | fn add(a: Int, b: Int) -> Int { a + b }
+   | ----------------------------- `add` is defined with 2 parameters
+ 6 | 
+ 7 | fn main() -> Unit {
+... |
+12 |         _ -> 0,
+13 |     }
+14 |     let _z = add(1)
+   |              ^^^^^^
+   |              ------ 1 arguments provided here, expected 2
+
+Help:
+  Add 1 missing argument(s), for example: `add(arg1, arg2)`.
+
+Found 2 errors.
+== stdout ==
+<not executed>

@@ -1,0 +1,25 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/18_handle_incomplete_operation_set.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E402]: Missing Effect Handler Arm
+
+Handler for `Console` is missing operations: read.
+
+  tests/programs/type_system/failing/18_handle_incomplete_operation_set.flx:12:1
+   |
+12 | fn main() with Console {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   | ---------------------- handled expression
+
+Hint:
+  Add 1 arm(s) to the handle block:
+
+    read(resume) -> resume(/* : String */ todo!())
+
+Tip: `resume(())` consumes the operation and discards its effect; use it when the handler only cares about observing the call.
+== stdout ==
+<not executed>

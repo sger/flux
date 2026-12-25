@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectOpTypo.flx
+Fixture: tests/programs/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectOpTypo.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E404]: Unknown Effect Operation
 
 Effect `Console` has no declared operation `prnit`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectOpTypo.flx:8:5
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/UnknownEffectOpTypo.flx:8:5
   |
 8 |     perform Console.prnit("x")
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^

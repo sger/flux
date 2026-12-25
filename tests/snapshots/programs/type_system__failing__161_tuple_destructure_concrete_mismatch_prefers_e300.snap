@@ -1,0 +1,28 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/161_tuple_destructure_concrete_mismatch_prefers_e300.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Type Mismatch
+
+I found a type mismatch.
+
+  tests/programs/type_system/failing/161_tuple_destructure_concrete_mismatch_prefers_e300.flx:6:18
+  |
+6 |     let (a, b) = 1
+  |                  ^
+  |                  - this expression has type `Int`
+
+  |                  - destructure source type is known at compile time
+
+Note:
+  expected type: (_, _)
+  found type: Int
+
+Help:
+  These two types are not compatible.
+  destructure source does not match pattern shape
+== stdout ==
+<not executed>

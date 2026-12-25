@@ -15,8 +15,8 @@ This proposal defines the scope and delivery model for Multi-line String Literal
 [motivation]: #motivation
 
 Flux strings cannot span multiple lines. The lexer terminates any string at the first
-newline character ([strings.rs:149](../../src/syntax/lexer/strings.rs)): Flux strings cannot span multiple lines. The lexer terminates any string at the first
-newline character ([strings.rs:149](../../src/syntax/lexer/strings.rs)):
+newline character ([strings.rs:149](../../../src/syntax/lexer/strings.rs)): Flux strings cannot span multiple lines. The lexer terminates any string at the first
+newline character ([strings.rs:149](../../../src/syntax/lexer/strings.rs)):
 
 ## Guide-level explanation
 [guide-level-explanation]: #guide-level-explanation

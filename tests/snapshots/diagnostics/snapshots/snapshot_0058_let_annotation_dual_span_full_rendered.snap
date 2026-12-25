@@ -6,7 +6,7 @@ error[E300]: Annotation Type Mismatch
 
 The value of `x` does not match its type annotation.
 
-  examples/type_system/failing/106_let_annotation_int_string.flx:6:18
+  tests/programs/type_system/failing/106_let_annotation_int_string.flx:6:18
   |
 6 |     let x: Int = "hello"
   |                  ^^^^^^^

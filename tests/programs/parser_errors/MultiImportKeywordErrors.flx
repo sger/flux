@@ -1,0 +1,127 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 7 errors • tests/programs/parser_errors/MultiImportKeywordErrors.flx
+// error[E034]: Missing Import Path
+//
+// This import needs a module path after `import`.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:118:5
+//     |
+// 118 |     import
+//     |     ^^^^^^
+//
+// Hint:
+//   Import statements use `import Module.Name`.
+//
+// Note:
+//   while parsing module `MultiImportKeywordErrors`
+//
+//
+// error[E034]: Missing Import Alias
+//
+// This import alias needs a name after `as`.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:119:17
+//     |
+// 119 |     import Demo as
+//     |                 ^^
+//
+// Hint:
+//   Import aliases use `import Module as Alias`.
+//
+// Note:
+//   while parsing module `MultiImportKeywordErrors`
+//
+//
+// error[E034]: Missing Import Except List
+//
+// Expected `[` after `except` in import.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:120:27
+//     |
+// 120 |     import Foo.Bar except x, y ]
+//     |                           ^
+//
+// Hint:
+//   Import exclusions use `import Module except [Name1, Name2]`.
+//
+// Note:
+//   while parsing module `MultiImportKeywordErrors`
+//
+//
+// error[E030]: Unknown Keyword
+//
+// Unknown keyword `def`. Flux uses `fn` for function declarations.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:122:5
+//     |
+// 122 |     def greet(name) { name }
+//     |     ^^^
+//
+// Hint:
+//   Did you mean `fn`?
+//
+// Note:
+//   while parsing module `MultiImportKeywordErrors`
+//
+//
+// error[E034]: Missing Hash Colon
+//
+// This hash entry needs `:` between the key and value.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:122:28
+//     |
+// 122 |     def greet(name) { name }
+//     |                            ^
+//
+// Hint:
+//   Hash literals use `{key: value, ...}`.
+//
+// Note:
+//   while parsing module `MultiImportKeywordErrors`
+//
+//
+// error[E030]: Unknown Keyword
+//
+// Unknown keyword `var`. Flux uses `let` for bindings.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:123:5
+//     |
+// 123 |     var count = 1
+//     |     ^^^
+//
+// Hint:
+//   Did you mean `let`?
+//
+// Note:
+//   while parsing module `MultiImportKeywordErrors`
+//
+//
+// error[E034]: Unexpected Token
+//
+// `end` is not a keyword in Flux. Use `}` to close blocks.
+//
+//   tests/programs/parser_errors/MultiImportKeywordErrors.flx:125:5
+//     |
+// 125 |     end
+//     |     ^^^
+//
+// Hint:
+//   Replace `end` with `}`.
+//
+// Found 7 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+module MultiImportKeywordErrors {
+    import //~ E034
+    import Demo as //~ E034
+    import Foo.Bar except x, y ] //~ E034
+
+    def greet(name) { name } //~ E030 E034
+    var count = 1 //~ E030
+    switch count { 0 -> 1 }
+    end //~ E034
+}
+

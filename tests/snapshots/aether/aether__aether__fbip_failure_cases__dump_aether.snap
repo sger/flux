@@ -4319,13 +4319,13 @@ lam() ->
 [17 of 19] Compiling  String
 [18 of 19] Compiling  FbipImportedSupport
 [19 of 19] Compiling  fbip_failure_cases
-• 3 warnings • examples/aether/fbip_failure_cases.flx
+• 3 warnings • tests/programs/aether/fbip_failure_cases.flx
 Warning: FBIP Contract Not Proven
 
 @fip on `fail_indirect` analysis result NotProvable:
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 
-  examples/aether/fbip_failure_cases.flx:16:6
+  tests/programs/aether/fbip_failure_cases.flx:16:6
    |
 16 | @fip fn fail_indirect(f, x) {
    |      ^^^^^^^^^^^^^^^^^^^^^^
@@ -4336,7 +4336,7 @@ Warning: FBIP Contract Not Proven
 @fip on `fail_imported` analysis result NotProvable:
 - calls indirect or opaque callee `Imported.imported_inc` whose FBIP behavior is unknown
 
-  examples/aether/fbip_failure_cases.flx:21:6
+  tests/programs/aether/fbip_failure_cases.flx:21:6
    |
 21 | @fip fn fail_imported(x: Int) -> Int {
    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -4347,7 +4347,7 @@ Warning: FBIP Contract Not Proven
 @fip on `fail_fresh` analysis result Fbip { bound: 1 }:
 - fresh heap allocation remains on at least one path
 
-  examples/aether/fbip_failure_cases.flx:26:6
+  tests/programs/aether/fbip_failure_cases.flx:26:6
    |
 26 | @fip fn fail_fresh(x: Int) {
    |      ^^^^^^^^^^^^^^^^^^^^^

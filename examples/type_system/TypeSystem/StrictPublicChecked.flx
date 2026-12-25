@@ -1,9 +1,0 @@
-// parity-expected-stdout-begin
-// parity-expected-stdout-end
-// root: examples/type_system
-
-module TypeSystem.StrictPublicChecked {
-    public fn inc(x: Int) -> Int {
-        x + 1
-    }
-}

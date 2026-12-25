@@ -9,7 +9,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/verify_aether.flx:20:6
+  tests/programs/aether/verify_aether.flx:20:6
    |
 20 | @fip fn my_map(xs, f) {
    |      ^^^^^^^^^^^^^^^^
@@ -22,7 +22,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/verify_aether.flx:28:6
+  tests/programs/aether/verify_aether.flx:28:6
    |
 28 | @fip fn option_map(opt, f) {
    |      ^^^^^^^^^^^^^^^^^^^^^
@@ -31,7 +31,7 @@ Found 2 warnings.
 
 
 ── Aether Trace ──
-file: <workspace>/examples/aether/verify_aether.flx
+file: <workspace>/tests/programs/aether/verify_aether.flx
 backend: vm
 pipeline: AST -> Core -> CFG -> bytecode -> VM
 cache: disabled

@@ -1,0 +1,9 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// root: tests/programs/type_system
+
+module TypeSystem.BoundaryUnknown {
+    public fn dynamic_string() {
+        "oops"
+    }
+}

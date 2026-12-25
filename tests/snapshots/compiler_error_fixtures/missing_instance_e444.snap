@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/missing_instance_e444.flx
+Fixture: tests/programs/compiler_errors/missing_instance_e444.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E444]: No Type Class Instance
 
 No instance for `Sizeable<String>`.
 
-  examples/compiler_errors/missing_instance_e444.flx:21:11
+  tests/programs/compiler_errors/missing_instance_e444.flx:21:11
    |
 21 |     print(size("hello"))
    |           ^^^^^^^^^^^^^

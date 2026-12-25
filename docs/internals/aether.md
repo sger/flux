@@ -46,7 +46,7 @@ still need an efficient memory-management strategy.
 
 Aether exists to give Flux:
 
-- one coherent ownership/runtime story across VM, JIT, and LLVM
+- one coherent ownership/runtime story across the VM and LLVM backends
 - compile-time control over reference-count churn
 - zero-allocation functional updates when uniqueness makes them safe
 - a shared RC-backend place to reason about memory-management behavior
@@ -306,7 +306,7 @@ Bounded forms like `fip(n)` / `fbip(n)` are intentionally deferred.
 executing the program. Best starting point for inspecting what Aether decided.
 
 ```bash
-cargo run -- --dump-aether examples/aether/borrow_calls.flx
+cargo run -- --dump-aether tests/programs/aether/borrow_calls.flx
 ```
 
 **`--trace-aether`** — same report, but continues into the backend and runs
@@ -314,13 +314,13 @@ the program. Report goes to stderr before program output. Lets you verify
 Aether decisions and correct output together.
 
 ```bash
-cargo run -- --trace-aether examples/aether/borrow_calls.flx
+cargo run -- --trace-aether tests/programs/aether/borrow_calls.flx
 ```
 
 Combine with `--stats` to see timing alongside the report:
 
 ```bash
-cargo run -- --trace-aether --stats examples/aether/borrow_calls.flx
+cargo run -- --trace-aether --stats tests/programs/aether/borrow_calls.flx
 ```
 
 Note: `--trace-aether` is incompatible with `--dump-core` and `--dump-aether`.
@@ -331,7 +331,7 @@ exit. Shows the actual `Dup`, `Drop`, `Reuse`, `AetherCall`, and
 `DropSpecialized` nodes that were inserted.
 
 ```bash
-cargo run -- --dump-core examples/aether/borrow_calls.flx
+cargo run -- --dump-core tests/programs/aether/borrow_calls.flx
 ```
 
 **`--dump-core=debug`** — Core before Aether, with each binder's id and type:
@@ -340,19 +340,19 @@ is `x#12: ?`. ` @Box` and the like follow a type that doesn't give the
 binder's representation.
 
 ```bash
-cargo run -- --dump-core=debug examples/aether/borrow_calls.flx
+cargo run -- --dump-core=debug tests/programs/aether/borrow_calls.flx
 ```
 
 **`scripts/release/bench_aether.sh`** — opt-in release workload runner that
-prints Aether totals separately from VM/JIT/LLVM timing data.
+prints Aether totals separately from VM and LLVM timing data.
 
 ### Reading the report
 
-Example output for `examples/aether/borrow_calls.flx`:
+Example output for `tests/programs/aether/borrow_calls.flx`:
 
 ```
 ── Aether Trace ──
-file: examples/aether/borrow_calls.flx
+file: tests/programs/aether/borrow_calls.flx
 backend: vm
 pipeline: AST -> Core -> CFG -> bytecode -> VM
 cache: disabled
@@ -478,4 +478,4 @@ The shortest accurate description is:
 > Aether is Flux's compile-time ownership and reuse pipeline. It inserts
 > explicit duplication and drop behavior in Core, recognizes legal in-place
 > reuse opportunities, verifies the transformed program, and provides the
-> semantic basis for `@fip` / `@fbip` across VM, JIT, and LLVM.
+> semantic basis for `@fip` / `@fbip` across the VM and LLVM backends.

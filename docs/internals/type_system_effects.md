@@ -13,7 +13,6 @@ Supporting documents:
 - Base function HM signature tightening: `docs/proposals/implemented/0074_base_signature_tightening.md` ✓
 - Closure evidence and parity checklist: `docs/proposals/0043_pure_flux_checklist.md`
 - Effect row system internal spec: `docs/internals/effect_row_system.md`
-- Base HM signature registry: `docs/internals/base_hm_signatures.md`
 
 ## 1. Purpose and Scope
 
@@ -42,7 +41,7 @@ Truth sources for this baseline:
 
 - Compiler paths in `src/compiler/mod.rs` and `src/compiler/expression.rs`.
 - Type core in `src/types/*`.
-- Fixtures in `examples/type_system/` and `examples/type_system/failing/`.
+- Fixtures in `tests/programs/type_system/` and `tests/programs/type_system/failing/`.
 - Roadmap orchestration/sequencing in:
   `docs/proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md`.
 
@@ -202,12 +201,12 @@ Current fixtures exercise:
 
 See:
 
-- `examples/type_system/21_effect_polymorphism_with_e.flx`
-- `examples/type_system/30_effect_poly_hof_nested_ok.flx`
-- `examples/type_system/33_effect_row_subtract_surface_syntax.flx`
-- `examples/type_system/100_effect_row_order_equivalence_ok.flx`
+- `tests/programs/type_system/21_effect_polymorphism_with_e.flx`
+- `tests/programs/type_system/30_effect_poly_hof_nested_ok.flx`
+- `tests/programs/type_system/33_effect_row_subtract_surface_syntax.flx`
+- `tests/programs/type_system/100_effect_row_order_equivalence_ok.flx`
 
-Row-variable fixtures: `examples/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx` through `200_*`.
+Row-variable fixtures: `tests/programs/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx` through `200_*`.
 
 See `docs/internals/effect_row_system.md` for the full constraint solver reference.
 
@@ -395,14 +394,14 @@ Effects are validated at two points:
 Notes:
 
 - Runtime unhandled-effect diagnostics remain fallback only for non-static paths.
-- VM/JIT parity is measured as tuple equality: code + title + primary label.
+- The VM and native backends must report the same code, title and primary label.
 
 ## 6. Fixture Evidence Matrix
 
 Canonical fixture references:
 
-- passing: `examples/type_system/README.md`
-- failing: `examples/type_system/failing/README.md`
+- passing: `tests/programs/type_system/README.md`
+- failing: `tests/programs/type_system/failing/README.md`
 
 | Rule area | Passing fixtures | Failing fixtures |
 |---|---|---|
@@ -415,14 +414,14 @@ Canonical fixture references:
 
 Module-qualified fixtures must run with:
 
-- `--root examples/type_system`
+- `--root tests/programs/type_system`
 
 ## 7. Known Limitations and Non-Goals
 
 Current limitations:
 
 - Advanced row-constraint expressiveness remains limited vs full research-grade systems.
-- Strict/public function-typed boundaries are runtime-enforced for closure/jit-closure callback values when contract metadata is present.
+- Strict/public function-typed boundaries are runtime-enforced for closure callback values when contract metadata is present.
 - In strict mode, unresolved generic runtime boundary checks are rejected (`E425`) to avoid silent skips.
 - HM expression typing uses a strict-path authority for typed validation.
   Typed validators must not use runtime-boundary compatibility inference.
@@ -448,83 +447,20 @@ Tracked separately:
 - `docs/proposals/0026_concurrency_model.md`
 - `docs/proposals/implemented/0045_gc.md`.
 
-## 8. v0.0.4 Release Gate Checklist (Type + Effects)
-
-Required command pack:
-
-```bash
-cargo fmt --all -- --check
-cargo check --all --all-features
-cargo test --all --all-features purity_vm_jit_parity_snapshots
-```
-
-Targeted fixture validation (VM):
-
-```bash
-cargo run -- --no-cache examples/type_system/22_handle_discharges_effect.flx
-cargo run -- --no-cache examples/type_system/30_effect_poly_hof_nested_ok.flx
-cargo run -- --no-cache examples/type_system/29_main_handles_custom_effect.flx
-cargo run -- --no-cache --strict examples/type_system/failing/53_strict_public_effectful_missing_with.flx
-```
-
-Targeted fixture validation (JIT):
-
-```bash
-cargo run --features jit -- --no-cache examples/type_system/22_handle_discharges_effect.flx --jit
-cargo run --features jit -- --no-cache examples/type_system/30_effect_poly_hof_nested_ok.flx --jit
-cargo run --features jit -- --no-cache examples/type_system/29_main_handles_custom_effect.flx --jit
-cargo run --features jit -- --no-cache --strict examples/type_system/failing/53_strict_public_effectful_missing_with.flx --jit
-```
-
-Acceptance criteria:
-
-- parity suite green,
-- no VM/JIT mismatch on purity-critical diagnostics,
-- no known fixture regression in A-G matrices from `043`.
-
-Snapshot governance:
-
-- intentional parity changes must update snapshots with review:
-  - `INSTA_UPDATE=always cargo test --all --all-features purity_vm_jit_parity_snapshots`
-
-## 9. Base Function HM Signatures (0074)
-
-All 83 base functions have declarative `BaseHmSignature` entries in `src/runtime/base/helpers.rs` (`signature_for_id`). These are lowered to `Scheme` values via `scheme_for_signature_id` and installed in the `TypeEnv` before HM inference, enabling precise type checking at builtin call sites.
-
-| Helper | Type |
-|--------|------|
-| `t_any()` | `Any` |
-| `t_int()` | `Int` |
-| `t_bool()` | `Bool` |
-| `t_string()` | `String` |
-| `t_array(T)` | `Array<T>` |
-| `t_list(T)` | `List<T>` |
-| `t_map(K, V)` | `Map<K, V>` |
-| `t_tuple(elements)` | `(T1, T2, ...)` |
-| `t_option(T)` | `Option<T>` |
-| `t_var("a")` | `TypeVar("a")` — polymorphic |
-| `t_fun(params, ret, effects)` | `fn(...) -> T with e` |
-
-`sig_with_row_params(type_params, row_params, params, ret, effects)` is the constructor for polymorphic signatures. Row params (`row_params: Vec<&'static str>`) are allocated as fresh `TypeVarId`s and stored in `InferEffectRow::tail`.
-
-Deferred builtins (still `Any`): `abs`, `min`, `max`, `sum`, `product`, `concat`, `list` — require type classes (proposal 0053) or union types for correct overload resolution.
-
-See `docs/internals/base_hm_signatures.md` for the full signature reference.
-
-## 10. Contributor Update Rules
+## 8. Contributor Update Rules
 
 When type/effect semantics change:
 
 1. Update this document (`docs/internals/type_system_effects.md`).
 2. Add/update passing and failing fixtures in:
-   - `examples/type_system/`
-   - `examples/type_system/failing/`
+   - `tests/programs/type_system/`
+   - `tests/programs/type_system/failing/`
 3. Update example READMEs:
-   - `examples/type_system/README.md`
-   - `examples/type_system/failing/README.md`
-4. Re-run VM/JIT targeted checks and parity suite.
-5. If a base function signature changes, update `src/runtime/base/helpers.rs` `signature_for_id` and `docs/internals/base_hm_signatures.md`.
-6. If effect row solver behavior changes, update `docs/internals/effect_row_system.md` and the fixture matrix there.
-7. Update proposal docs only as needed:
+   - `tests/programs/type_system/README.md`
+   - `tests/programs/type_system/failing/README.md`
+4. Compare the two backends:
+   `cargo run --features llvm -- parity-check tests/programs/type_system --ways vm,llvm`.
+5. If effect row solver behavior changes, update `docs/internals/effect_row_system.md` and the fixture matrix there.
+6. Update proposal docs only as needed:
    - `043` for checklist/milestone status changes,
    - `032` when historical semantics narrative needs alignment notes.

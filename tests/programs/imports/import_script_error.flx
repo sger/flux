@@ -1,0 +1,6 @@
+// root: tests/programs
+// expect: compile_error
+
+import Errors.ScriptOnly //~ E018
+
+ScriptOnly;
