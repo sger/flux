@@ -1,0 +1,26 @@
+// parity: vm, llvm, vm_cached, llvm_cached
+// bug: KI-342. A private type's fields can't be read outside its module, but
+//      its values can still be passed around, and matched without reading one.
+// parity-expected-stdout-begin
+// "c"
+// Circle("c", 4)
+// "green"
+// "pair"
+// 8
+// 2
+// parity-expected-stdout-end
+
+import PrivateTypes.Shapes as Shapes
+
+// The same name as a private type of `Shapes`.
+data Box { Box { size: Int } }
+
+fn main() with IO {
+    let c = Shapes.circle()
+    print(Shapes.label(c))
+    print(Shapes.grown(c))
+    match Shapes.light() { Red -> print("red"), Green -> print("green") }
+    match Shapes.pair() { Pair(_, _) -> print("pair") }
+    print(Shapes.point().px)
+    print((Box { size: 2 }).size)
+}
