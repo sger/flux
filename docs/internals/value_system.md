@@ -1,114 +1,56 @@
 # Value System
 
-> Source: `src/runtime/value.rs`
+> Source: `src/runtime/value.rs` and `src/runtime/nanbox.rs`
 
-All runtime values in Flux are represented by the `Value` enum. Understanding its variants and memory model is essential for working on the VM, Base functions, JIT, and GC.
+The VM represents every runtime value with the `Value` enum. Native code doesn't use it: it has its
+own representation in the C runtime (`runtime/c/`), described in
+[`compiler_architecture.md`](compiler_architecture.md).
 
-## Value Variants
+## Variants
 
-```rust
-enum Value {
-    // Primitives (stack-allocated, no heap)
-    Uninit,              // Internal VM sentinel — never exposed to user code
-    Integer(i64),
-    Float(f64),
-    Boolean(bool),
-    String(Rc<str>),     // Immutable, shared
-    None,                // Empty list AND the None option value
-    EmptyList,           // Alias — both None and EmptyList represent empty cons list
+| Variant | Holds |
+|---|---|
+| `Integer`, `Float`, `Boolean` | The number or boolean itself |
+| `String(Rc<String>)` | A string |
+| `Unit` | `()` |
+| `None`, `Some(Rc<Value>)` | An option |
+| `Left(Rc<Value>)`, `Right(Rc<Value>)` | An either |
+| `EmptyList`, `Cons(Rc<ConsCell>)` | A list |
+| `Array(Rc<Vec<Value>>)`, `Tuple(Rc<Vec<Value>>)` | An array or a tuple |
+| `HashMap(Rc<HamtNode>)` | A map, as a persistent hash trie (`src/runtime/hamt.rs`) |
+| `Adt(Rc<AdtValue>)`, `AdtUnit(Rc<String>)` | A value of a `data` type, with or without fields |
+| `Function(Arc<CompiledFunction>)`, `Closure(Rc<Closure>)` | A function, and a function with its captured values |
+| `Continuation(Rc<RefCell<Continuation>>)` | The rest of a computation, captured by `perform` |
 
-    // Option / Either constructors (keywords, not library functions)
-    Some(Rc<Value>),
-    Left(Rc<Value>),
-    Right(Rc<Value>),
+A Flux program never sees the other four:
 
-    // Control flow sentinel
-    ReturnValue(Rc<Value>),  // Wraps the return value of a block; unwrapped by the VM
+- `Uninit` fills a stack slot that has no value yet. Reading one is a VM bug.
+- `ReturnValue` carries a value out of a function that returns early. The VM unwraps it.
+- `HandlerDescriptor` and `PerformDescriptor` are constants the compiler makes for `handle` and
+  `perform`.
 
-    // Collections
-    Array(Rc<Vec<Value>>),   // Rc-backed; NOT GC-managed
-    Tuple(Rc<Vec<Value>>),   // Fixed-size, heterogeneous; NOT GC-managed
-    Gc(GcHandle),            // GC-managed: cons cells and HAMT maps
+## Memory
 
-    // Functions
-    Function(Arc<CompiledFunction>), // Named function (bytecode)
-    Closure(Rc<Closure>),            // Function + captured free variables
-    BaseFunction(u8),                // Index into BASE_FUNCTIONS array
-    JitClosure(Rc<JitClosure>),      // JIT-compiled function (feature-gated)
-}
-```
+Every value on the heap is reference counted, so copying a `Value` costs the same whatever its size.
+There is no garbage collector. Compiled functions use `Arc` instead of `Rc`, because worker threads
+share them.
 
-## Memory Model
+Values can't form cycles, which reference counting would never free: Flux has no mutation, so a value
+can only point at values made before it.
 
-### Rc for Sharing
+An update can change a value in place when nothing else holds it. Aether decides where that is
+allowed ([`aether.md`](aether.md)).
 
-Most heap values use `Rc` for cheap cloning — cloning a `Value` is O(1) regardless of size. Compiled function bytecode is immutable and uses `Arc` so VM worker state can share it safely. This works safely because of the **no-cycle invariant**.
+The VM's stack stores each value in 8 bytes. A float is stored as it is. Small integers,
+booleans and pointers to everything else are packed into the unused bits of a floating-point NaN. The top of `nanbox.rs`
+describes the bits.
 
-### No-Cycle Invariant
+## Methods
 
-Values must form a **DAG (directed acyclic graph)**, never cyclic graphs. Cycles would cause `Rc` to leak memory. The language enforces this through immutability — there is no mutation, so you cannot wire two values to point at each other after creation.
-
-The only exception is the GC heap, which uses mark-and-sweep rather than reference counting precisely because structural sharing in HAMT and cons lists could otherwise complicate ownership.
-
-### Rc vs GC Collections
-
-| Collection | Variant | Memory | Sharing |
-|-----------|---------|--------|---------|
-| Array | `Array(Rc<Vec<Value>>)` | Rc | Clone-on-write style |
-| Tuple | `Tuple(Rc<Vec<Value>>)` | Rc | Immutable, shared |
-| Cons list | `Gc(GcHandle)` | GC heap | Structural (O(1) prepend) |
-| Hash map | `Gc(GcHandle)` | GC heap | Structural (HAMT) |
-
-Arrays and tuples do **not** go through the GC — they live on the Rc heap. The GC heap is only for persistent data structures that require structural sharing.
-
-## Key Methods
-
-### `type_name() -> &'static str`
-
-Returns the canonical type label used by `type_of()` and error messages:
-
-| Variant | `type_name()` |
-|---------|--------------|
-| `Integer` | `"Int"` |
-| `Float` | `"Float"` |
-| `Boolean` | `"Bool"` |
-| `String` | `"String"` |
-| `None` | `"None"` |
-| `Some(_)` | `"Some"` |
-| `Array` | `"Array"` |
-| `Tuple` | `"Tuple"` |
-| `Gc` | `"List"` or `"Map"` (resolved at runtime) |
-| `Function` / `Closure` | `"Function"` |
-| `BaseFunction` | `"BaseFunction"` |
-
-### `is_truthy() -> bool`
-
-Only two values are falsy: `Boolean(false)` and `None` (/ `EmptyList`). Everything else — including `0`, `""`, empty arrays — is truthy.
-
-### `to_hash_key() -> Option<HashKey>`
-
-Only `Integer`, `Boolean`, and `String` values can be used as hash map keys. Returns `None` for all other types, which triggers a `KEY_NOT_HASHABLE` runtime error.
-
-### `to_string_value() -> String`
-
-Used in string interpolation (`"#{expr}"`). Unlike `Display`, strings are returned without surrounding quotes.
-
-## Displaying GC Values
-
-`Display` for `Value::Gc` prints `<gc@N>` because it has no access to the heap:
-
-```rust
-// Wrong: prints <gc@42>
-println!("{}", value);
-
-// Correct: prints [1, 2, 3]
-use crate::runtime::base::list_ops;
-println!("{}", list_ops::format_value(&value, ctx));
-```
-
-Always use `format_value()` when rendering cons lists or maps in user-visible output.
-
-## Uninit and ReturnValue Sentinels
-
-- **`Uninit`** — placed on the stack for locals that haven't been assigned yet. Accessing an `Uninit` value is a VM internal error, not a user-visible one.
-- **`ReturnValue(v)`** — wraps a value returned from a block via `return`. The VM unwraps it when propagating through frames. Users never see this variant.
+- **`type_name()`** gives the name that error messages use, such as `"Int"`, `"List"` or `"Map"`.
+- **`is_truthy()`** is false for `false`, `None`, the empty list and `Uninit`, and true for
+  everything else, `0` and `""` included.
+- **`to_hash_key()`** returns a key for an integer, a boolean or a string, and `None` for anything
+  else. Using another value as a map key is the runtime error `KEY_NOT_HASHABLE`.
+- **`to_string_value()`** gives the text for string interpolation (`"#{expr}"`). A string has no
+  quotes there. `Display`, which `print` uses for values inside a list or a tuple, adds them.

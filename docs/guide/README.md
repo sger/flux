@@ -38,11 +38,11 @@ cargo run -- --no-cache --strict examples/guide_type_system/09_strict_public_api
 cargo run -- --no-cache examples/guide_type_system/11_match_non_exhaustive_fail.flx
 ```
 
-JIT spot-check:
+The same on the native backend (needs LLVM):
 
 ```bash
-cargo run --features jit -- --no-cache examples/guide_type_system/04_with_io_and_with_time.flx --jit
-cargo run --features jit -- --no-cache --root examples/guide_type_system examples/guide_type_system/12_real_pipeline_demo.flx --jit
+cargo native --no-cache examples/guide_type_system/04_with_io_and_with_time.flx
+cargo native --no-cache --root examples/guide_type_system examples/guide_type_system/12_real_pipeline_demo.flx
 ```
 
 Module note:

@@ -22,10 +22,10 @@ Run (VM):
 cargo run -- --no-cache --root examples/guide_type_system examples/guide_type_system/12_real_pipeline_demo.flx
 ```
 
-Run (JIT):
+Run (native):
 
 ```bash
-cargo run --features jit -- --no-cache --root examples/guide_type_system examples/guide_type_system/12_real_pipeline_demo.flx --jit
+cargo native --no-cache --root examples/guide_type_system examples/guide_type_system/12_real_pipeline_demo.flx
 ```
 
 ## Debugging failures by code

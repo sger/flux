@@ -44,10 +44,10 @@ cp -r target/criterion perf_logs/compiler-criterion-${ts}
 
 ## Validation Notes
 
-Compiler micro-optimizations in v0.0.4 must preserve diagnostics behavior.
+Compiler optimizations must preserve diagnostics behavior.
 Run parity and release checks after benchmarked changes:
 
 ```bash
-cargo test --all --all-features purity_vm_jit_parity_snapshots
-cargo test --all --all-features --test runtime_vm_jit_parity_release
+cargo test-all
+cargo run --features llvm -- parity-check tests/parity --ways vm,llvm
 ```

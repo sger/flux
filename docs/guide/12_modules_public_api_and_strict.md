@@ -25,11 +25,11 @@ cargo run -- --no-cache --root examples/guide_type_system examples/guide_type_sy
 cargo run -- --no-cache --strict --root examples/guide_type_system examples/guide_type_system/08_strict_public_api_ok.flx
 ```
 
-Run (JIT):
+Run (native):
 
 ```bash
-cargo run --features jit -- --no-cache --root examples/guide_type_system examples/guide_type_system/07_module_public_factories.flx --jit
-cargo run --features jit -- --no-cache --strict --root examples/guide_type_system examples/guide_type_system/08_strict_public_api_ok.flx --jit
+cargo native --no-cache --root examples/guide_type_system examples/guide_type_system/07_module_public_factories.flx
+cargo native --no-cache --strict --root examples/guide_type_system examples/guide_type_system/08_strict_public_api_ok.flx
 ```
 
 ## Strict failure example
