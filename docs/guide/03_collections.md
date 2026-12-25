@@ -40,7 +40,7 @@ print(sum(nums))                           // 23
 print(range(1, 5))                         // [|1, 2, 3, 4|]
 ```
 
-> See [`examples/guide/arrays_basic.flx`](../../examples/guide/arrays_basic.flx) and [`examples/guide/array_base_functions.flx`](../../examples/guide/array_base_functions.flx).
+> See [`examples/guide/arrays_basic.flx`](../../examples/guide/arrays_basic.flx) and [`examples/guide/array_builtins.flx`](../../examples/guide/array_builtins.flx).
 
 ## Cons Lists
 
@@ -117,7 +117,7 @@ print(h["a"])   // Some(1)
 print(h["z"])   // None
 ```
 
-> See [`examples/guide/hash_basic.flx`](../../examples/guide/hash_basic.flx) and [`examples/guide/hash_base_functions.flx`](../../examples/guide/hash_base_functions.flx).
+> See [`examples/guide/hash_basic.flx`](../../examples/guide/hash_basic.flx) and [`examples/guide/hash_builtins.flx`](../../examples/guide/hash_builtins.flx).
 
 ## Tuples
 
