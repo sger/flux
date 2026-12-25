@@ -1782,6 +1782,8 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
                 | CorePrimOp::Upper
                 | CorePrimOp::Lower
                 | CorePrimOp::Replace
+                // @KI-347: a new string on every call.
+                | CorePrimOp::TypeOf
                 // A new `Some` (`flux_wrap_some`), or `None`, an immediate.
                 | CorePrimOp::SafeDiv
                 | CorePrimOp::SafeMod
