@@ -1,0 +1,30 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: KI-346. A function that takes a list apart and returns a Float has a
+//       copy that consumes the list. Given a list something else still holds,
+//       the copy calls the original, and natively boxed the raw result it got
+//       back and never released the box, one per call. The heap way counts
+//       them.
+// parity-expected-stdout-begin
+// 6.5
+// 6.5
+// 13
+// parity-expected-stdout-end
+
+fn total(xs: List<Float>, acc: Float) -> Float {
+    match xs {
+        [h | t] -> total(t, acc + h),
+        _ -> acc,
+    }
+}
+
+fn numbers(n: Int) -> List<Float> {
+    if n == 0 { [] } else { [2.0 | numbers(n - 1)] }
+}
+
+fn main() with IO {
+    let held = numbers(3)
+    print(total([0.5 | held], 0.0))
+    print(total([0.5, 2.0, 4.0], 0.0))
+    print(total(held, 7.0))
+}

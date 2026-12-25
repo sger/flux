@@ -1,0 +1,22 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-348. `min` and `max` of two Ints compared them as Floats on the
+//       VM and gave back the Float's value, so an Int past 2^53 came back
+//       changed.
+// parity-expected-stdout-begin
+// 9007199254740993
+// 9007199254740993
+// -9007199254740993
+// 4611686018427387903
+// 9223372036854775806
+// 2.5
+// parity-expected-stdout-end
+
+fn main() with IO {
+    print(max(9007199254740993, 1))
+    print(min(9007199254740993, 9007199254740995))
+    print(min(-9007199254740993, 0))
+    print(max(4611686018427387902, 4611686018427387903))
+    print(min(9223372036854775807, 9223372036854775806))
+    print(max(1.5, 2.5))
+}
