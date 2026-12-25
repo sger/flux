@@ -1126,6 +1126,15 @@ fn lower_with_clone_names(
         preloaded_registry,
     );
     workers::own_raw_params(&mut semantic_core, &mut borrow_registry, &worker_map);
+    // A raw result boxed into a uniform temporary would be unboxed again
+    // and the box never released: a Float's is a heap cell.
+    // @KI-346: known before the clones are planned, since a clone's shared
+    // path holds its original's result.
+    for (binder, abi) in &worker_map {
+        if let Some(kind) = abi.raw_result {
+            borrow_registry.raw_results.insert(*binder, (abi.raw_params.len(), kind.rep()));
+        }
+    }
     // Clones first: planning the originals chooses among them.
     let mut clones = match (clone_names, interner) {
         (Some(names), Some(interner)) => {
@@ -1133,14 +1142,7 @@ fn lower_with_clone_names(
         }
         _ => Vec::new(),
     };
-    // A raw result boxed into a uniform temporary would be unboxed again
-    // and the box never released: a Float's is a heap cell. A clone gives
-    // what its original gives.
-    for (binder, abi) in &worker_map {
-        if let Some(kind) = abi.raw_result {
-            borrow_registry.raw_results.insert(*binder, (abi.raw_params.len(), kind.rep()));
-        }
-    }
+    // A clone gives what its original gives.
     for clone in &clones {
         if let Some(&result) =
             clone.owned_clone_of.and_then(|of| borrow_registry.raw_results.get(&of))
