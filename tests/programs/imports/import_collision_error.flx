@@ -1,0 +1,7 @@
+// root: tests/programs
+// expect: compile_error
+
+  fn main() {
+    let Math = 1;
+    import Modules.Math //~ E017
+  }

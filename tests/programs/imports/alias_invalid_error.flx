@@ -1,0 +1,6 @@
+// root: tests/programs
+// expect: compile_error
+
+import Modules.Data.MyFile as myfile //~ E026
+
+print(Modules.Data.MyFile.value());

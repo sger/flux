@@ -7,7 +7,7 @@ This document describes the current module system behavior in Flux.
 ### Module file
 
 ```flux
-// examples/Modules/Analytics/Rules.flx
+// tests/programs/Modules/Analytics/Rules.flx
 module Modules.Analytics.Rules {
     let PASSING_SCORE = 60
 
@@ -20,7 +20,7 @@ module Modules.Analytics.Rules {
 ### Script that imports the module
 
 ```flux
-// examples/Modules/advanced_map_filter_fold_pipeline.flx
+// tests/programs/Modules/advanced_map_filter_fold_pipeline.flx
 import Modules.Analytics.Rules as Rules
 
 print(Rules.passing_score())
@@ -29,7 +29,7 @@ print(Rules.passing_score())
 Run it from repo root:
 
 ```bash
-cargo run -- --root examples examples/Modules/advanced_map_filter_fold_pipeline.flx
+cargo run -- --root tests/programs tests/programs/Modules/advanced_map_filter_fold_pipeline.flx
 ```
 
 ## Core Concepts
@@ -75,8 +75,8 @@ CLI options:
 Examples:
 
 ```bash
-cargo run -- --root examples examples/Modules/advanced_map_filter_fold_pipeline.flx
-cargo run -- --root examples --roots-only examples/Modules/advanced_map_filter_fold_pipeline.flx
+cargo run -- --root tests/programs tests/programs/Modules/advanced_map_filter_fold_pipeline.flx
+cargo run -- --root tests/programs --roots-only tests/programs/Modules/advanced_map_filter_fold_pipeline.flx
 ```
 
 ## What a Module File May Contain
@@ -358,7 +358,7 @@ This prevents conflicting instances across modules and keeps the `.fxc` cache so
 
 ## Recommended Structure
 
-- Put reusable code in module files under a root like `examples/Modules/...` or `src/...`.
+- Put reusable code in module files under a root like `tests/programs/Modules/...` or `src/...`.
 - Keep import list at the top of every file.
 - Use aliases for long module paths.
 - Use `_name` for internal helpers.

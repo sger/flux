@@ -2,7 +2,7 @@
 //
 // Forward references work for:
 // - Top-level functions (shown below)
-// - Functions within modules (see examples/Modules/Math.flx)
+// - Functions within modules (see tests/programs/Modules/Math.flx)
 
 // Function that uses another function defined later
 fn main() with IO, Time {

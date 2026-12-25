@@ -230,7 +230,7 @@ data
 - [x] ✅ Works with module functions via MemberAccess (DONE)
 - [x] ✅ Unit tests - 10 comprehensive tests (DONE)
 - [x] ✅ Example file: `examples/basics/pipe_operator.flx` (DONE)
-- [x] ✅ Module example: `examples/Modules/pipe_with_modules.flx` (DONE)
+- [x] ✅ Module example: `tests/programs/Modules/pipe_with_modules.flx` (DONE)
 
 **🎉 Milestone 2 Complete!**
 

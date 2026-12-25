@@ -1,7 +1,0 @@
-// root: examples
-// expect: compile_error
-
-  fn main() {
-    import Modules.Math //~ E017
-    print(Math.square(5)); //~ E012
-  }
