@@ -4487,7 +4487,7 @@ lam() ->
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
 [18 of 18] Compiling  bench_reuse
-• 1 warning • examples/aether/bench_reuse.flx
+• 1 warning • tests/programs/aether/bench_reuse.flx
 Warning: FBIP Contract Not Proven
 
 @fip on `my_map` analysis result NotProvable:
@@ -4495,7 +4495,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/bench_reuse.flx:28:6
+  tests/programs/aether/bench_reuse.flx:28:6
    |
 28 | @fip fn my_map(xs, f) {
    |      ^^^^^^^^^^^^^^^^

@@ -4373,7 +4373,7 @@ lam() ->
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
 [18 of 18] Compiling  hof_recursive_suite
-• 2 warnings • examples/aether/hof_recursive_suite.flx
+• 2 warnings • tests/programs/aether/hof_recursive_suite.flx
 Warning: FBIP Contract Not Proven
 
 @fip on `map_reuse` analysis result NotProvable:
@@ -4381,7 +4381,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/hof_recursive_suite.flx:15:6
+  tests/programs/aether/hof_recursive_suite.flx:15:6
    |
 15 | @fip fn map_reuse(xs, f) {
    |      ^^^^^^^^^^^^^^^^^^^
@@ -4394,7 +4394,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/hof_recursive_suite.flx:31:6
+  tests/programs/aether/hof_recursive_suite.flx:31:6
    |
 31 | @fip fn option_chain(opt, f) {
    |      ^^^^^^^^^^^^^^^^^^^^^^^

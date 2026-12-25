@@ -269,13 +269,13 @@ fn assert_trace_snapshot_file_first(rel: &str, args: &[&str], mode: &str) {
 
 #[test]
 fn snapshot_verify_aether_dump_core() {
-    assert_cli_snapshot("examples/aether/verify_aether.flx", &["--dump-core"], "dump_core");
+    assert_cli_snapshot("tests/programs/aether/verify_aether.flx", &["--dump-core"], "dump_core");
 }
 
 #[test]
 fn snapshot_verify_aether_dump_core_debug() {
     assert_cli_snapshot(
-        "examples/aether/verify_aether.flx",
+        "tests/programs/aether/verify_aether.flx",
         &["--dump-core=debug"],
         "dump_core_debug",
     );
@@ -283,12 +283,16 @@ fn snapshot_verify_aether_dump_core_debug() {
 
 #[test]
 fn snapshot_verify_aether_dump_aether() {
-    assert_cli_snapshot("examples/aether/verify_aether.flx", &["--dump-aether"], "dump_aether");
+    assert_cli_snapshot(
+        "tests/programs/aether/verify_aether.flx",
+        &["--dump-aether"],
+        "dump_aether",
+    );
 }
 
 #[test]
 fn snapshot_bench_reuse_dump_aether() {
-    assert_cli_snapshot("examples/aether/bench_reuse.flx", &["--dump-aether"], "dump_aether");
+    assert_cli_snapshot("tests/programs/aether/bench_reuse.flx", &["--dump-aether"], "dump_aether");
 }
 
 /// The counts line of `name`'s section in an Aether dump, or `None` when the
@@ -302,7 +306,7 @@ fn aether_counts(dump: &str, name: &str) -> Option<String> {
 
 #[test]
 fn raw_int_and_bool_values_are_not_reference_counted() {
-    let file = program_path("examples/aether/scalar_rc.flx");
+    let file = program_path("tests/programs/aether/scalar_rc.flx");
     let dump = run_flux(&["--dump-aether", file.to_str().unwrap()]);
     // Arithmetic, comparisons and call results stay raw or Bool: nothing to
     // copy or release.
@@ -324,7 +328,7 @@ fn raw_int_and_bool_values_are_not_reference_counted() {
 
 #[test]
 fn an_int_call_result_with_a_computed_argument_is_not_counted_ki256() {
-    let file = program_path("examples/aether/scalar_rc.flx");
+    let file = program_path("tests/programs/aether/scalar_rc.flx");
     let dump = run_flux(&["--dump-aether", file.to_str().unwrap()]);
     // `fib(n - 1) + fib(n - 2)`: each call's argument is computed first, and
     // its result is read raw by the add, so the unbox consumes it. With
@@ -337,7 +341,7 @@ fn an_int_call_result_with_a_computed_argument_is_not_counted_ki256() {
 #[test]
 fn snapshot_bench_reuse_enabled_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/bench_reuse_enabled.flx",
+        "tests/programs/aether/bench_reuse_enabled.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -346,7 +350,7 @@ fn snapshot_bench_reuse_enabled_dump_aether() {
 #[test]
 fn snapshot_bench_reuse_blocked_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/bench_reuse_blocked.flx",
+        "tests/programs/aether/bench_reuse_blocked.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -355,7 +359,7 @@ fn snapshot_bench_reuse_blocked_dump_aether() {
 #[test]
 fn snapshot_hof_recursive_suite_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/hof_recursive_suite.flx",
+        "tests/programs/aether/hof_recursive_suite.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -364,7 +368,7 @@ fn snapshot_hof_recursive_suite_dump_aether() {
 #[test]
 fn snapshot_tree_updates_dump_core_debug() {
     assert_cli_snapshot(
-        "examples/aether/tree_updates.flx",
+        "tests/programs/aether/tree_updates.flx",
         &["--dump-core=debug"],
         "dump_core_debug",
     );
@@ -373,7 +377,7 @@ fn snapshot_tree_updates_dump_core_debug() {
 #[test]
 fn snapshot_queue_workload_dump_core_debug() {
     assert_cli_snapshot(
-        "examples/aether/queue_workload.flx",
+        "tests/programs/aether/queue_workload.flx",
         &["--dump-core=debug"],
         "dump_core_debug",
     );
@@ -382,7 +386,7 @@ fn snapshot_queue_workload_dump_core_debug() {
 #[test]
 fn snapshot_forwarded_wrapper_reuse_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/forwarded_wrapper_reuse.flx",
+        "tests/programs/aether/forwarded_wrapper_reuse.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -391,7 +395,7 @@ fn snapshot_forwarded_wrapper_reuse_dump_aether() {
 #[test]
 fn snapshot_opt_corpus_positive_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/opt_corpus_positive.flx",
+        "tests/programs/aether/opt_corpus_positive.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -400,7 +404,7 @@ fn snapshot_opt_corpus_positive_dump_aether() {
 #[test]
 fn snapshot_opt_corpus_negative_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/opt_corpus_negative.flx",
+        "tests/programs/aether/opt_corpus_negative.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -409,7 +413,7 @@ fn snapshot_opt_corpus_negative_dump_aether() {
 #[test]
 fn snapshot_fbip_success_cases_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/fbip_success_cases.flx",
+        "tests/programs/aether/fbip_success_cases.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -418,7 +422,7 @@ fn snapshot_fbip_success_cases_dump_aether() {
 #[test]
 fn snapshot_fbip_failure_cases_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/fbip_failure_cases.flx",
+        "tests/programs/aether/fbip_failure_cases.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -426,17 +430,21 @@ fn snapshot_fbip_failure_cases_dump_aether() {
 
 #[test]
 fn snapshot_borrow_calls_dump_core() {
-    assert_cli_snapshot("examples/aether/borrow_calls.flx", &["--dump-core"], "dump_core");
+    assert_cli_snapshot("tests/programs/aether/borrow_calls.flx", &["--dump-core"], "dump_core");
 }
 
 #[test]
 fn snapshot_class_borrow_calls_dump_core() {
-    assert_cli_snapshot("examples/aether/class_borrow_calls.flx", &["--dump-core"], "dump_core");
+    assert_cli_snapshot(
+        "tests/programs/aether/class_borrow_calls.flx",
+        &["--dump-core"],
+        "dump_core",
+    );
 }
 
 #[test]
 fn snapshot_polymorphic_core_types_dump_core_debug() {
-    let file = program_path("examples/aether/polymorphic_core_types.flx");
+    let file = program_path("tests/programs/aether/polymorphic_core_types.flx");
     let transcript = run_flux(&["--dump-core=debug", file.to_str().unwrap()]);
     let focused = transcript
         .lines()
@@ -463,7 +471,7 @@ fn snapshot_polymorphic_core_types_dump_core_debug() {
 #[test]
 fn snapshot_class_borrow_calls_dump_aether() {
     assert_cli_snapshot(
-        "examples/aether/class_borrow_calls.flx",
+        "tests/programs/aether/class_borrow_calls.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -472,7 +480,7 @@ fn snapshot_class_borrow_calls_dump_aether() {
 #[test]
 fn snapshot_reuse_specialization_dump_core_debug() {
     assert_cli_snapshot(
-        "examples/aether/reuse_specialization.flx",
+        "tests/programs/aether/reuse_specialization.flx",
         &["--dump-core=debug"],
         "dump_core_debug",
     );
@@ -481,7 +489,7 @@ fn snapshot_reuse_specialization_dump_core_debug() {
 #[test]
 fn snapshot_drop_spec_branchy_dump_core_debug() {
     assert_cli_snapshot(
-        "examples/aether/drop_spec_branchy.flx",
+        "tests/programs/aether/drop_spec_branchy.flx",
         &["--dump-core=debug"],
         "dump_core_debug",
     );
@@ -490,7 +498,7 @@ fn snapshot_drop_spec_branchy_dump_core_debug() {
 #[test]
 fn snapshot_drop_spec_recursive_dump_core_debug() {
     assert_cli_snapshot(
-        "examples/aether/drop_spec_recursive.flx",
+        "tests/programs/aether/drop_spec_recursive.flx",
         &["--dump-core=debug"],
         "dump_core_debug",
     );
@@ -500,7 +508,7 @@ fn snapshot_drop_spec_recursive_dump_core_debug() {
 fn snapshot_fbip_failure_dump_aether() {
     assert_cli_snapshot_named(
         "tests/programs/compiler_errors/fbip_fail_nonfip_call.flx",
-        "examples/aether/fbip_fail_nonfip_call.flx",
+        "tests/programs/aether/fbip_fail_nonfip_call.flx",
         &["--dump-aether"],
         "dump_aether",
     );
@@ -509,7 +517,7 @@ fn snapshot_fbip_failure_dump_aether() {
 #[test]
 fn snapshot_verify_aether_trace_aether_vm() {
     assert_trace_snapshot(
-        "examples/aether/verify_aether.flx",
+        "tests/programs/aether/verify_aether.flx",
         &["--trace-aether"],
         "trace_aether_vm",
     );
@@ -519,7 +527,7 @@ fn snapshot_verify_aether_trace_aether_vm() {
 #[test]
 fn snapshot_verify_aether_trace_aether_native() {
     assert_trace_snapshot_file_first(
-        "examples/aether/verify_aether.flx",
+        "tests/programs/aether/verify_aether.flx",
         &["--native", "--trace-aether"],
         "trace_aether_llvm",
     );
@@ -527,7 +535,7 @@ fn snapshot_verify_aether_trace_aether_native() {
 
 #[test]
 fn trace_aether_emits_report_on_stderr_and_program_output_on_stdout() {
-    let file = program_path("examples/aether/verify_aether.flx");
+    let file = program_path("tests/programs/aether/verify_aether.flx");
     let (stdout, stderr) = run_flux_trace(&["--trace-aether", file.to_str().unwrap()]);
     assert!(stderr.contains("── Aether Trace ──"), "stderr was:\n{stderr}");
     assert!(stderr.contains("Aether Ownership Report"), "stderr was:\n{stderr}");
@@ -546,7 +554,7 @@ fn trace_aether_emits_report_on_stderr_and_program_output_on_stdout() {
 #[cfg(feature = "llvm")]
 #[test]
 fn native_trace_aether_emits_report_on_stderr_and_program_output_on_stdout() {
-    let file = program_path("examples/aether/verify_aether.flx");
+    let file = program_path("tests/programs/aether/verify_aether.flx");
     let (stdout, stderr) = run_flux_trace(&[file.to_str().unwrap(), "--native", "--trace-aether"]);
     assert!(stderr.contains("── Aether Trace ──"), "stderr was:\n{stderr}");
     assert!(stderr.contains("Aether Ownership Report"), "stderr was:\n{stderr}");
@@ -564,7 +572,7 @@ fn native_trace_aether_emits_report_on_stderr_and_program_output_on_stdout() {
 
 #[test]
 fn dump_aether_and_trace_aether_share_report_content() {
-    let file = program_path("examples/aether/verify_aether.flx");
+    let file = program_path("tests/programs/aether/verify_aether.flx");
 
     let dump = run_flux(&["--dump-aether", file.to_str().unwrap()]);
     let (_stdout, stderr) = run_flux_trace(&["--trace-aether", file.to_str().unwrap()]);
@@ -598,7 +606,7 @@ fn dump_aether_and_trace_aether_share_report_content() {
 #[cfg(feature = "llvm")]
 #[test]
 fn dump_aether_and_native_trace_aether_share_report_content() {
-    let file = program_path("examples/aether/verify_aether.flx");
+    let file = program_path("tests/programs/aether/verify_aether.flx");
 
     let dump = run_flux(&["--dump-aether", file.to_str().unwrap()]);
     let (_stdout, stderr) = run_flux_trace(&[file.to_str().unwrap(), "--native", "--trace-aether"]);

@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/aether/fbip_failure_cases.flx
+Fixture: tests/programs/aether/opt_corpus_positive.flx
 == compile ==
 ok
 == diagnostics ==
