@@ -3613,7 +3613,7 @@ an `Abort` effect at the first zero, whose clause returns without resuming. That
 through the 1000 frames above.
 
 Natively, each `handle` whose clause doesn't resume leaves stack behind, so about a
-million turns crash ([KI-230](../docs/known_issues.md#ki-230)); the suite's 100,000 run.
+million turns crash ([KI-230](../docs/known_issues_resolved.md#ki-230)); the suite's 100,000 run.
 
 Sources:
 
