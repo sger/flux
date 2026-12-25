@@ -29,7 +29,7 @@ resumed only once. So step 2 pays off whatever the prototype shows.
 ## Motivation
 [motivation]: #motivation
 
-The full-size benchmark runs of 2026-12-10 (macos-aarch64, `65361bfb`):
+The full-size benchmark runs of 2026-12-10 (macos-aarch64, `4ef8fc03`):
 
 | Program | Flux native | OCaml 5.5.2 | Koka 3.2.9 |
 |---|---|---|---|

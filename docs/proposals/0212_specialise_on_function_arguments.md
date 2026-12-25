@@ -26,7 +26,7 @@ any top-level function.
 [motivation]: #motivation
 
 Three of Phase 3's four benchmarks pass a closure or a dictionary down a
-recursion. Natively with `-O`, after KI-262's fix (`6a616ff4`), on an Apple
+recursion. Natively with `-O`, after KI-262's fix (`d181df39`), on an Apple
 M5 Pro, 2026-12-12, the best of three runs:
 
 | Program | Flux | Copy written by hand | Koka 3.2.9 | OCaml 5.5.2 | Rust |

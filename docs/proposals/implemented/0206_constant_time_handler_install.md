@@ -179,8 +179,8 @@ arms, parent: EvidenceVector }`.
 ### As built
 [as-built]: #as-built
 
-On `draft/ki246`, from `bench/effects` (`a05e5e6e`): the proposal
-(`bdadfeb6`), the tests (`968de4a8`), the fix (`e0414a97`). The design is
+On `draft/ki246`, from `bench/effects` (`3d58a1b0`): the proposal
+(`02396ab0`), the tests (`712f23ad`), the fix (`43f90492`). The design is
 as written above, with these differences:
 
 - `rc.c` keeps its own copies of the handler, parent and state offsets,

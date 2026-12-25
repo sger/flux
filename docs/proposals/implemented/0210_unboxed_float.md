@@ -31,7 +31,7 @@ Allocations per step fall from 440 to 40 with S1, and to 10 with S2.
 ## Motivation
 [motivation]: #motivation
 
-nbody is the Perf Gaps page's floats finding. At `f8035ec1`, natively with
+nbody is the Perf Gaps page's floats finding. At `cb9862e7`, natively with
 `-O` at 250,000 steps:
 - Flux retires 18.07 G instructions in 534 ms.
 - Rust retires 0.08 G in 5.7 ms.
@@ -448,12 +448,12 @@ S2's gate takes S1's run as its base.
 [s1-as-built]: #s1-as-built
 
 On `bench/perf-gaps`, these commits:
-- the tests (`dbf25aa4`);
-- the primops (`1a0a3aaa`);
-- raw kinds (`26e81166`);
-- LIR (`e29bf6e9`), and the continuation fix (`9f495f2d`);
-- boxing (`f1a7e558`), and the lldb test's line (`2eb904f6`);
-- workers (`9d2c82ee`).
+- the tests (`8c58e4c0`);
+- the primops (`e614deb5`);
+- raw kinds (`ed659951`);
+- LIR (`022935b6`), and the continuation fix (`131fa22d`);
+- boxing (`8b43a9a0`), and the lldb test's line (`ec618b38`);
+- workers (`f5f13f91`).
 
 The design is as written above, with these differences:
 
@@ -482,7 +482,7 @@ The design is as written above, with these differences:
     corrupt a Float. `YieldCont.boxed` now carries the kind, and a Float
     goes through `BoxFloat` and `UnboxFloat`.
   - `flux_make_closure` retains each capture, so the yield drops the box
-    it made (`9f495f2d`). A multi-shot continuation on `llvm_heap` showed
+    it made (`131fa22d`). A multi-shot continuation on `llvm_heap` showed
     the leak.
 - **The invoke split.** `split_at_invoke` copied a call's result with
   `add`, which is invalid for `double`. A double result is copied with a
@@ -537,11 +537,11 @@ warmups and 10 runs:
 [s2-as-built]: #s2-as-built
 
 On `bench/perf-gaps`, these commits:
-- the tests (`0df33fe5`);
-- the table of raw fields (`b6817aa0`);
-- the runtime's readers and lldb (`fcfa5d81`);
-- LIR and the emitter (`549f23d9`);
-- boxing and `JsonFloat` (`d11a9020`).
+- the tests (`005228e8`);
+- the table of raw fields (`86d5178c`);
+- the runtime's readers and lldb (`282310bb`);
+- LIR and the emitter (`f6109a1a`);
+- boxing and `JsonFloat` (`48b14fb4`).
 
 The design is as written above, with these differences:
 

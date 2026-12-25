@@ -24,7 +24,7 @@ described and not proposed.
 ## Motivation
 [motivation]: #motivation
 
-After Perf Gaps T11 (KI-256 part a, `4b3a6d83`), an Int call result is no
+After Perf Gaps T11 (KI-256 part a, `02bcdeaa`), an Int call result is no
 longer dropped, and fib's IR has no `invoke`. What is left is the tagging.
 `benchmarks/flux/fibonacci_recursive.flx` at 42, natively with `-O`, still
 retires 10.36 G instructions in about 0.70 s; Rust's port retires 7.55 G in
@@ -59,7 +59,7 @@ attributes Flux actually emits, the prototype took each program's own
 module from a real `-O` build, rewrote one function by hand, compiled it
 with `cc -c -x ir -O2` as the pipeline does, and linked it with the
 captured link line. Relinking the unmodified module reproduces the build
-within 0.01% of instructions. Measured on an Apple M5 Pro at `c9188feb`,
+within 0.01% of instructions. Measured on an Apple M5 Pro at `ac0b71e6`,
 hyperfine `-N`, 2 warmups and 10 runs (`.verify/perfgap/workers/`):
 
 | Program | Variant | Wall, mean | Instructions | Cycles |
@@ -98,11 +98,11 @@ not slower. The prototype meets both.
 Proposal 0140's Phase 10 emitted a raw copy `flux_X$w` of every function
 whose parameters and result were Int, from an emitter "worker mode" in
 which every value was raw and nothing was counted. Only another worker
-called one and no wrapper did, so no program ran them, and `eea071ca`
+called one and no wrapper did, so no program ran them, and `e6e6d090`
 removed them: "a raw calling convention that callers use comes with the
 raw-Int work (KI-039)". That work since made `IntRep` binders raw words
-inside a function (`2a6cfe0b`) and added `LirFunction.raw_ints` for "a raw
-parameter or a raw call result" (`aecca487`, `src/lir/mod.rs:547`). So far
+inside a function (`38ab1827`) and added `LirFunction.raw_ints` for "a raw
+parameter or a raw call result" (`b6b5598f`, `src/lir/mod.rs:547`). So far
 it holds only lowering's own raw temporaries (`mark_raw`,
 `src/lir/lower.rs:3196`); no parameter or call result is raw. The LIR verifier already requires a raw argument
 where the callee's parameter is raw (`src/lir/verify.rs:675-695`). This
@@ -313,8 +313,8 @@ that consumes the box is the caller's.
 ### As built
 [as-built]: #as-built
 
-On `bench/perf-gaps`: the prior art (`c223d107`), the tests (`e0dddeaa`),
-choosing workers (`e4df4508`), boxing (`07a7c38b`) and LIR (`8cce5bcd`).
+On `bench/perf-gaps`: the prior art (`0a2682cc`), the tests (`b642cf78`),
+choosing workers (`a15d6db1`), boxing (`5a70fd9e`) and LIR (`7c5ba58c`).
 The design is as written above, with these differences:
 
 - A function can't suspend only if no function it calls can either.
