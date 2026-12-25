@@ -512,18 +512,21 @@ impl Compiler {
         let normalized = self.file_path.replace('\\', "/");
         let path = normalized.as_str();
 
+        // Where a program sits in either corpus: `primop/a.flx`.
+        let in_corpus =
+            path.strip_prefix("examples/").or_else(|| path.strip_prefix("tests/programs/"));
+
         if path.contains("lib/Flow/")
-            || path.starts_with("examples/primop/")
-            || path.starts_with("examples/runtime_errors/primop_")
+            || in_corpus.is_some_and(|rel| {
+                rel.starts_with("primop/") || rel.starts_with("runtime_errors/primop_")
+            })
             || path == "tests/flux/primops_all.flx"
             || path.starts_with("tests/parity/primop_")
         {
             return LegacyHelperSurfacePolicy::Allow;
         }
 
-        if (path.starts_with("examples/") && path != "examples/test.flx")
-            || (path.starts_with("tests/flux/") && path != "tests/flux/primops_all.flx")
-        {
+        if in_corpus.is_some_and(|rel| rel != "test.flx") || path.starts_with("tests/flux/") {
             return LegacyHelperSurfacePolicy::Error;
         }
 
