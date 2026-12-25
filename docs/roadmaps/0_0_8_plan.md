@@ -672,7 +672,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
 |---|---|---|---|
 | [KI-073](../known_issues.md#ki-073) | `"42"` | `"42"` | **Fixed** by `22f1002c`. `syntax_tour` passes parity. |
 | [KI-071](../known_issues.md#ki-071) | `true` | `true` | **Does not reproduce.** No crash, and both backends agree. |
-| [KI-076](../known_issues.md#ki-076) | E1000 | `9` | **LLVM only.** The VM still fails; see the KI. |
+| [KI-076](../known_issues_resolved.md#ki-076) | E1000 | `9` | **LLVM only.** The VM still fails; see the KI. |
 
 KI-076's evidence is right on the VM too: the `<=` in `bigger` is a
 `MethodCall` answered from `bigger`'s own `Ord` parameter. The VM calls the

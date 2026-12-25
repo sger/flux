@@ -15,7 +15,7 @@
 // is written so the class method and the user's function disagree.
 //
 // KI-065 fixed the sibling-member case at symbol resolution; this is the same
-// collision at the dispatch sites. See docs/known_issues.md#ki-085.
+// collision at the dispatch sites. See KI-085.
 //
 // Expected: [a|b] false 7 <Color>
 

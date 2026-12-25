@@ -639,7 +639,7 @@ fn collect_type_expr_named_symbols(ty: &TypeExpr, symbols: &mut HashSet<Identifi
             // The effect row is part of the type. A parameter used only there —
             // the `e` in `alias Handler<a, e> = (a) -> a with <Async | e>` — is
             // used, and skipping the row reported it as phantom.
-            // See `docs/known_issues.md#ki-092`.
+            // See KI-092.
             for effect in effects {
                 collect_effect_expr_named_symbols(effect, symbols);
             }
@@ -678,7 +678,7 @@ fn specialize_type_expr_for_instance(
 /// its method under a qualified name (for example,
 /// `Flow.Json.__tc_Encode_Int_encode`). An importer must ask the linker for
 /// that qualified symbol while retaining the bare name locally for the VM
-/// alias (see docs/known_issues.md#ki-051).
+/// alias (see KI-051).
 ///
 /// Returns `None` for a built-in or legacy top-level instance (empty module
 /// path).
@@ -730,7 +730,7 @@ fn preload_imported_instance_schemes(
         // and leave the bare name a local definition for
         // `emit_instance_method_aliases` to fill at load time. Marking the
         // bare name imported instead asks the linker for a global that no
-        // module defines (see docs/known_issues.md#ki-051).
+        // module defines (see KI-051).
         match qualifying_instance_module(instance_def, interner) {
             Some(module) => {
                 let qualified = interner.intern_join(module, mangled_sym);
@@ -1153,7 +1153,7 @@ pub struct Compiler {
     /// A unit's own definition shadows an import of the same name, so this is
     /// what stops an imported contract being applied to it — see
     /// `lookup_unqualified_runtime_contract` and
-    /// `docs/known_issues.md#ki-091`.
+    /// KI-091.
     pub(super) unit_function_names: HashSet<Symbol>,
     pub(super) import_aliases: HashMap<Symbol, Symbol>,
     pub(super) imported_module_exclusions: HashMap<Symbol, HashSet<Symbol>>,
@@ -1337,7 +1337,7 @@ pub struct Compiler {
     /// These survive across compiles, so collection seeds `class_surface` from
     /// this rather than from an empty table. Only the dependency-AST recovery
     /// path contributes: a class rebuilt from a cached `.flxi` interface has
-    /// method types but no bodies (see `docs/known_issues.md#ki-086`).
+    /// method types but no bodies (see KI-086).
     imported_class_surface: crate::types::class_surface::ClassSurface,
     /// Imported `public instance` entries reconstructed from preloaded module interfaces.
     imported_public_instances: Vec<crate::types::class_env::InstanceDef>,
@@ -1376,7 +1376,7 @@ pub struct Compiler {
     /// per-method stub carry `Span::default()`, a parsed declaration does not.
     /// The mirror of `LowerCtx::user_function_names`; the two must agree or the
     /// VM and the Core-driven backends dispatch a bare call differently.
-    /// See docs/known_issues.md#ki-085.
+    /// See KI-085.
     pub(super) user_function_names: HashSet<Symbol>,
     repl_mode: bool,
     /// Accumulated top-level binding schemes from previously-compiled REPL
@@ -1514,7 +1514,7 @@ impl Compiler {
                     // Left silent, the method is treated as file-scoped while
                     // its siblings stay in the module, and an importer's
                     // qualified reference dangles until the linker reports it
-                    // (docs/known_issues.md#ki-051).
+                    // (KI-051).
                     None => debug_assert!(
                         false,
                         "generated instance method `{mangled}` was never interned"
@@ -1729,7 +1729,7 @@ impl Compiler {
             // would be correct only for as long as that partition happened to
             // hold the highest ID, and getting it wrong reuses an ID — which
             // is how the element call in a contextual instance picked up
-            // another expression's inferred type (docs/known_issues.md#ki-051).
+            // another expression's inferred type (KI-051).
             let mut alias_seed_statements = program.statements.clone();
             alias_seed_statements.extend(generated.iter().cloned());
             let mut alias_ids = ExprIdGen::resuming_past_statements(&alias_seed_statements);
@@ -2428,7 +2428,7 @@ impl Compiler {
                     // may be module-qualified (`Flow.Json.__tc_Encode_Int_encode`)
                     // since that is the form the defining module exports, so
                     // test the last path segment rather than the whole name
-                    // (see docs/known_issues.md#ki-051).
+                    // (see KI-051).
                     !self.interner.try_resolve(*name).is_some_and(|resolved| {
                         let last_segment =
                             resolved.rsplit_once('.').map_or(resolved, |(_, suffix)| suffix);
@@ -2790,7 +2790,7 @@ impl Compiler {
     /// at the start of each compile. Without this promotion an effect declared
     /// in one module and used in another fails under `flux --test` with
     /// E405/E407 while compiling and running correctly — see
-    /// docs/known_issues.md#ki-028.
+    /// KI-028.
     ///
     /// This is the same promotion the REPL performs between lines, for the same
     /// reason; call it *after* compiling each module.
@@ -3962,7 +3962,7 @@ impl Compiler {
                     // annotation: `fn consume(s: () -> Int with Async)` keeps
                     // `Async` as a single atom otherwise, while the argument's
                     // own contract is decomposed, and the row solver reports
-                    // the two as disjoint (E422). See docs/known_issues.md#ki-094.
+                    // the two as disjoint (E422). See KI-094.
                     let expand = |ty: &TypeExpr| {
                         let mut ty = ty.clone();
                         crate::ast::expand_effect_aliases::expand_type_effect_aliases(
@@ -6128,7 +6128,7 @@ impl Compiler {
             // rewritten to its expansion in Phase 1d, but this validation runs
             // during collection — before that — so without this the alias is
             // reported unknown and the expansion never gets the chance.
-            // See `docs/known_issues.md#ki-094`.
+            // See KI-094.
             || self.transparent_type_aliases.contains_key(&name)
     }
 
@@ -6267,7 +6267,7 @@ impl Compiler {
         // contract does not describe this call. Without this, `fn helper` inside
         // a function is checked against the top-level `helper`'s signature — an
         // `E300` whose two halves disagree, or an `E1000` at run time.
-        // See `docs/known_issues.md#ki-088`.
+        // See KI-088.
         if self.symbol_table.is_bound_in_inner_scope(function_name) {
             return None;
         }
@@ -6295,7 +6295,7 @@ impl Compiler {
         // A name this unit defines is not an imported one, whatever a module it
         // imports happens to call its own function. Without this, `fn sum(a, b)`
         // is checked against `Flow.List.sum`'s `List<Int> -> Int` contract and
-        // every call to it is an `E300` — see `docs/known_issues.md#ki-091`.
+        // every call to it is an `E300` — see KI-091.
         if self.unit_function_names.contains(&function_name) {
             return None;
         }
@@ -6369,7 +6369,7 @@ impl Compiler {
             // A name the program binds is a value, not a module qualifier —
             // `let Math = { .. }` then `Math.square(5)` means the binding, not
             // `Flow.Math`. Modules are not entered in the symbol table, so a hit
-            // here is always a real binding. See `docs/known_issues.md#ki-093`.
+            // here is always a real binding. See KI-093.
             if self.symbol_table.is_bound(*name) {
                 return None;
             }

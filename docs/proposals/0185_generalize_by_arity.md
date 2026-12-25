@@ -55,7 +55,7 @@ whole-program scope today; with the rule fixed, **0**.
 
 **The fix was blocked by a run-time bug that predates it.** A top-level `let`
 calling any constrained function failed with `E1001`
-([KI-083](../known_issues.md#ki-083)) — six lines of annotated Flux reproduced
+([KI-083](../known_issues_resolved.md#ki-083)) — six lines of annotated Flux reproduced
 it. Generalizing by arity does not cause this; it makes nearly every top-level
 helper constrained, so it would have made the bug universal. It had to go
 first, and it has: Stage 1 is shipped.
@@ -313,7 +313,7 @@ exists. And the stage was not the self-contained conversion it reads as: it was
 blocked twice by pre-existing defects in the field-predicate machinery it
 copies, both of which reproduce for *record fields* on the compiler as shipped
 and neither of which any stdlib or test code had hit —
-[KI-095](../known_issues.md#ki-095) and [KI-096](../known_issues.md#ki-096).
+[KI-095](../known_issues_resolved.md#ki-095) and [KI-096](../known_issues_resolved.md#ki-096).
 Tuple projection is common where named-field access through a match arm or a
 recursive sibling is not, so this stage found them immediately. Three further
 fixes followed, recorded in the E1 entry of

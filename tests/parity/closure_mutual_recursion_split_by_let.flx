@@ -5,7 +5,7 @@
 // independently and the earlier one's call to the later was out of scope.
 // The VM reported `E1001 ... (got Uninit)` at run time; the native backend
 // failed the same way, so both agreed and parity did not catch it.
-// See docs/known_issues.md#ki-087.
+// See KI-087.
 // parity-expected-stdout-begin
 // false
 // true

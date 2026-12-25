@@ -192,7 +192,7 @@ fn extract_core_def(transcript: &str, def_name: &str) -> String {
 ///
 /// A despecialised program compiles, runs and returns the right answer, so no
 /// test, parity sweep or compile snapshot in this repo can see it
-/// (docs/known_issues.md#ki-098). This is the only gate that can. All of
+/// (KI-098). This is the only gate that can. All of
 /// 0.0.8's B-track is about specialisation, so the baseline has to exist
 /// *before* that work lands, or there is nothing to measure it against.
 fn assert_core_def_snapshot(rel: &str, def_name: &str, mode: &str) {

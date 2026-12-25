@@ -169,7 +169,7 @@ fn a_locked_version_survives_a_newer_publication() {
 }
 
 /// Deleting the lockfile re-resolves. This is the direction the roots cache
-/// originally got wrong — see docs/known_issues.md#ki-024.
+/// originally got wrong — see KI-024.
 #[test]
 fn deleting_the_lockfile_re_resolves() {
     let fixture = Fixture::new("pkg-registry-relock");

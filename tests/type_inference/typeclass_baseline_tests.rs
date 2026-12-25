@@ -1093,7 +1093,7 @@ fn main() with IO {
 /// whenever the scrutinee was not *fully* concrete, and `List<a>` inside
 /// `fn f<a: C>(..)` is not — so `h` lost its connection to `a` and the `C<h>`
 /// obligation could not be matched against the `C<a>` the signature grants
-/// (docs/known_issues.md#ki-080). Only the head constructor decides a pattern
+/// (KI-080). Only the head constructor decides a pattern
 /// family, so `List<a>` settles it as well as `List<Int>` does.
 #[test]
 fn a_pattern_variable_keeps_the_scrutinees_element_type() {
@@ -1158,7 +1158,7 @@ fn main() with IO {
 /// the instance's context — at variables nothing ever binds, because the
 /// instantiated signature is never unified with the call's arguments. The
 /// result was one permanently unsolvable predicate per class-method call
-/// (docs/known_issues.md#ki-081). The obligation is carried by the method-call
+/// (KI-081). The obligation is carried by the method-call
 /// predicate instead, whose evidence checks the same context, which is what
 /// this test pins: the valid call compiles, the one whose context cannot be
 /// met does not.

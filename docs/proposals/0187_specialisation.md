@@ -138,5 +138,5 @@ commit says where. Stage 1 is the work.
   neither yet.
 - **What stays polymorphic.** A function passed as a value has no single
   instantiation to specialise on — see
-  [KI-090](../known_issues.md#ki-090) — so the dictionary-passing path has to
+  [KI-090](../known_issues_resolved.md#ki-090) — so the dictionary-passing path has to
   remain as the fallback, not be replaced.

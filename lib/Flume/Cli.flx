@@ -638,7 +638,7 @@ module Flume.Cli {
         }
     }
 
-    /// Returned through a parameter — see docs/known_issues.md#ki-022.
+    /// Returned through a parameter — see KI-022.
     fn keep(path: String) -> Result<String, String> {
         Ok(path)
     }
