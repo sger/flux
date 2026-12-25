@@ -144,7 +144,7 @@ implements the same check for semver requirements but is not yet called.
 One defect was found and fixed in the process: the Phase 1 roots cache
 fingerprinted manifests only, so once resolution depended on `flux.lock` the
 cache replayed stale resolutions
-([KI-024](../../known_issues.md#ki-024)). `CACHE_EPOCH` is now 21.
+([KI-024](../../known_issues_resolved.md#ki-024)). `CACHE_EPOCH` is now 21.
 
 ### What Phase 3 shipped
 
@@ -173,9 +173,9 @@ and builds an extracted clean checkout. The final HTTPS upload intentionally
 fails with the documented KI-035 message until the registry transport exists.
 
 Three language limitations were hit and documented rather than worked around
-silently: [KI-011](../../known_issues.md#ki-011) (extended — the defect is
+silently: [KI-011](../../known_issues_resolved.md#ki-011) (extended — the defect is
 invisible under `flux run` and appears only under `--test`),
-[KI-022](../../known_issues.md#ki-022), and
+[KI-022](../../known_issues_resolved.md#ki-022), and
 [KI-023](../../known_issues.md#ki-023).
 
 ## Motivation
@@ -1374,7 +1374,7 @@ if the Phase 2 resolver's error quality proves inadequate.
 
 1. ~~Store garbage collection: LRU by access time, explicit `flux clean --store`, or
    both.~~ Explicit `flux clean --store` shipped; automatic LRU remains open in
-   [KI-042](../../known_issues.md#ki-042).
+   [KI-042](../../known_issues_resolved.md#ki-042).
 2. Whether Phase 2's `target/flux/` dependency builds should be migrated into the
    store or left as a fallback.
 3. ~~Exact archive format and what it excludes (`target/`, VCS metadata, editor

@@ -191,7 +191,7 @@ module Flume.Schema.Index {
 
     /// Explicit recursion rather than `List.map`: the reader needs `name` and
     /// `version`, and a lambda cannot carry the enclosing effect row — see
-    /// docs/known_issues.md#ki-029.
+    /// KI-029.
     fn read_dep_items(
         items: Array<Json>,
         name: String,

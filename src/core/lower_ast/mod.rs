@@ -334,7 +334,7 @@ pub(super) struct AstLowerer<'a> {
     /// per-method stub, which carry `Span::default()` where a parsed
     /// declaration carries a real one. Used to keep a bare call to a name the
     /// program itself defines from being rewritten into a class-method
-    /// dispatch; see docs/known_issues.md#ki-085.
+    /// dispatch; see KI-085.
     pub(super) user_function_names: std::collections::HashSet<Identifier>,
     /// The definitions with evidence parameters whose bodies are being
     /// lowered, innermost last. A call to one of them that raised no

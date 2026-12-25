@@ -515,7 +515,7 @@ module Flume.Build.Graph {
     /// because resolution reaches `Flume.Source.Git`, which performs `Console`
     /// while fetching: run here that effect reaches the runtime handler, and
     /// called in-process from another module it aborts unhandled
-    /// (docs/known_issues.md#ki-036).
+    /// (KI-036).
     public fn main() with IO {
         let args = Env.args()
         if has_flag(args, "--update") {

@@ -18,7 +18,7 @@ module Flow.Semigroup {
 
     /// Unconstrained, so it does receive the dictionaries it needs — a
     /// *constrained* function inside a `module` block would not
-    /// (docs/known_issues.md#ki-061). Concatenation needs no element
+    /// (KI-061). Concatenation needs no element
     /// evidence, so there is nothing to thread.
     fn append_lists<a>(xs: List<a>, ys: List<a>) -> List<a> {
         match xs {

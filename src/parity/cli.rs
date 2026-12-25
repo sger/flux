@@ -1440,7 +1440,7 @@ fn judge(
         // both fail the same way their outputs match and `details` is empty, so
         // the fixture would pass without the program ever running — the one
         // thing a parity fixture exists to prove. See
-        // `docs/known_issues.md#ki-062`.
+        // KI-062.
         Verdict::ExpectedOutputMismatch {
             expected: ExitKind::Success.to_string(),
             actual: format!("{}: {}", failed.way, failed.exit_kind),
@@ -3414,7 +3414,7 @@ fn collect_fixtures_recursive(path: &Path, include_all: bool, files: &mut Vec<Pa
 ///   something an actual fixture imports (`ImportedCtor/Shapes.flx` is imported
 ///   by `imported_constructor_types.flx`). Sweeping one in used to be invisible
 ///   because a fixture that failed to compile still passed; see
-///   `docs/known_issues.md#ki-062`.
+///   KI-062.
 ///
 /// Only applies to a directory sweep. A file named explicitly on the command
 /// line is always run, so a support module can still be inspected on purpose.

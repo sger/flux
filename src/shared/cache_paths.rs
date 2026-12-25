@@ -24,7 +24,7 @@ pub const CACHE_FORMAT: u16 = 145;
 /// and without `--features llvm` — produce different compilers that would
 /// otherwise share cache entries, so a module compiled by an earlier build is
 /// reused verbatim and the current compiler's diagnostics are never reported
-/// (see `docs/known_issues.md#ki-079`).
+/// (see KI-079).
 ///
 /// The fingerprint is the executable's path, length and modification time,
 /// which is stable for a given build and changes whenever Cargo relinks. The

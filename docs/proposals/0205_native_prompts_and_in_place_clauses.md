@@ -501,7 +501,7 @@ machine at these sizes.
   longer holds it. `a_handler_arm_shows_the_frames_it_suspended_and_the_handlers`
   fails for this on `bench/effects` too. The VM's debugger lists its
   handler frames instead, which still hold it. Filed as
-  [KI-245](../known_issues.md#ki-245).
+  [KI-245](../known_issues_resolved.md#ki-245).
 - **A flag per operation,** not per handle, so one clause that can't run
   in place doesn't keep its handle's others at the prompt.
 - **Core's tail-resumptive rule** (`core/passes/tail_resumptive.rs`)
@@ -591,7 +591,7 @@ Each failed natively before the fix, with 60 and a trap, 43, a SIGSEGV, 2
 - the parity corpus: 230 of 234 pass, with no mismatches and no leaks; the
   four skips are older than S2;
 - the native debugger suite, one thread: 156 of 157, the failure S1 has
-  too, now [KI-245](../known_issues.md#ki-245). `owned_clones`'s continuation now takes 10 blocks, not 11: the
+  too, now [KI-245](../known_issues_resolved.md#ki-245). `owned_clones`'s continuation now takes 10 blocks, not 11: the
   frames array is gone;
 - `cargo test --all --all-features`, one thread: 4,713 pass, every target
   and the DAP tests; the one failure is the debugger test above;

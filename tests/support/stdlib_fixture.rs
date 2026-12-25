@@ -31,7 +31,7 @@ pub use scratch::workspace_root;
 /// Each call gets its own cache directory. `--no-cache` alone is not enough
 /// for `--native`: the native backend also writes shared build artifacts under
 /// the cache root, and concurrent test binaries were clobbering each other's
-/// (KI-010 in `docs/known_issues.md`).
+/// (KI-010).
 #[allow(dead_code)]
 pub fn run_fixture(fixture: &str, native: bool) -> (String, bool) {
     let path = workspace_root().join("tests").join("flux").join(fixture);

@@ -793,7 +793,7 @@ impl<'a> InferCtx<'a> {
         // `instance Eq<a> => Eq<List<a>>` — instantiated at variables nothing
         // ever binds, which made them unsolvable by construction and left one
         // undischarged predicate per class-method call
-        // (docs/known_issues.md#ki-081). The obligation itself is not lost:
+        // (KI-081). The obligation itself is not lost:
         // the method-call predicate resolves against that same instance, and
         // `solve_instance_evidence` checks its context as part of the evidence
         // it builds.

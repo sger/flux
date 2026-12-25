@@ -17,10 +17,10 @@ import Flume.Source.Store as Store
 ///
 /// Flux cannot fetch these itself: `Flow.Http` speaks no TLS, so no HTTPS host
 /// — GitHub and GitLab included — is reachable from inside the language
-/// ([docs/known_issues.md#ki-035](../../docs/known_issues.md)). Shelling out to
+/// (KI-035). Shelling out to
 /// `git` borrows TLS, authentication, and the whole transport from a program
 /// that already has them, and it keeps archive bytes out of Flux, where
-/// `String`-based I/O could not carry them ([#ki-006]).
+/// `String`-based I/O could not carry them (KI-006).
 ///
 /// A checkout is keyed by **resolved commit**, not by the ref that named it:
 ///
