@@ -2703,9 +2703,9 @@ mod tests {
 
     #[test]
     fn an_error_in_another_file_matches_an_annotation_naming_that_file() {
-        let stderr = rendered("E1000", "examples/generics/Mod.flx", 32);
+        let stderr = rendered("E1000", "tests/programs/generics/Mod.flx", 32);
         let runs = vec![result(Way::Vm, ExitKind::RuntimeError, "", &stderr)];
-        let fixture = Path::new("/repo/examples/generics/a.flx");
+        let fixture = Path::new("/repo/tests/programs/generics/a.flx");
         let expect = |line| vec![("Mod.flx".to_string(), line, "E1000".to_string())];
         assert!(collect_diagnostic_location_details(&runs, &[], &expect(32), fixture).is_empty());
 
@@ -2714,7 +2714,7 @@ mod tests {
             panic!("expected one location detail, got {details:?}");
         };
         assert_eq!(missing, &["Mod.flx:31: E1000"]);
-        assert_eq!(unexpected, &["examples/generics/Mod.flx:32: E1000"]);
+        assert_eq!(unexpected, &["tests/programs/generics/Mod.flx:32: E1000"]);
     }
 
     #[test]

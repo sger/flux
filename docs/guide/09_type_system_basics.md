@@ -196,7 +196,7 @@ without a signature; that half is 0.0.8 work.
 
 User-defined generic ADTs use the same syntax (see [Chapter 13](13_match_exhaustiveness_and_adts.md)).
 
-`examples/generics/` is a worked map of what the generic surface supports and
+`tests/programs/generics/` is a worked map of what the generic surface supports and
 what it does not, with each gap labelled by its owner.
 
 ---

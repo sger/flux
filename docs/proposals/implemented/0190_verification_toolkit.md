@@ -76,7 +76,7 @@ A survey of other compilers' checks added three more (§13–§15):
 
    With `--base`, each sweep is compared with the base tag's (`xtask/src/compare.rs`).
 4. Three `flux parity-check` runs (`src/parity/`):
-   - `vm,vm_cached,vm_strict,llvm` over `tests/programs/type_classes`, `examples/generics`,
+   - `vm,vm_cached,vm_strict,llvm` over `tests/programs/type_classes`, `tests/programs/generics`,
      `tests/flux` and `tests/parity`
    - `llvm,llvm_g` over `examples/guide`
    - `vm_debug,llvm_debug` over `tests/parity_debug`
@@ -1297,7 +1297,7 @@ the IR rather than seen later as wrong output.
   default, and the reducer has both ways, so a check that fails makes its
   way differ from the opt way and reduces like a mismatch.
 - **What the first run found (2026-11-22).** Checked: `tests/parity`,
-  `tests/programs/type_classes`, `examples/generics`, `tests/flux` and
+  `tests/programs/type_classes`, `tests/programs/generics`, `tests/flux` and
   `examples/aether` under `vm_opt,vm_verify,llvm_opt,llvm_verify`, plus every
   one of those files natively with `--verify-each` by hand. Result: 334
   fixtures, 0 mismatches and no compiler bug. What the first runs did turn

@@ -344,7 +344,7 @@ A cost, not a correctness issue.
 | field access | `HasField`, built-in, solved in the fixpoint | predicate since 0184, discharged in a post-pass | converted; **not quantifiable**, see §4 |
 | tuple projection | ordinary typing | predicate since 0185 stage 5 | converted |
 | signature ambiguity | `checkAmbiguity` | `AMBIGUOUS_TYPE_VARIABLE` | match |
-| inferred ambiguity | reported with origin | stuck, then panics at run time | gap (R6d/E2); pinned by `examples/generics/failing/runtime/e2_*` |
+| inferred ambiguity | reported with origin | stuck, then panics at run time | gap (R6d/E2); pinned by `tests/programs/generics/failing/runtime/e2_*` |
 | overlap | specificity + pragmas | prohibited | sound simplification |
 | fundeps | yes; `x r -> a` carries `HasField` | no | absent — but load-bearing in GHC's §4, which is why Flux pins instead |
 | dictionaries | data con, SC fields first | tuple, SC slots first | match |
