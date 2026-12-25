@@ -68,6 +68,68 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-345 — A private type's values can be built outside its module
+
+**Severity:** Medium (a value can break a rule that its module is meant to keep) · **Area:** constructor visibility · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
+
+```flux
+// Lib.flx
+module Lib {
+    data Pair { Pair(Int, Int) }
+}
+
+// main.flx
+import Lib
+fn main() with IO { print(Pair(1, 2)) }
+```
+
+This prints `Pair(1, 2)`. `Lib.Pair(1, 2)` also compiles, with the warning W201, and
+prints the same on the VM (natively it hits [KI-103](#ki-103)). A private type's constructors should be invisible outside its module
+([0151](proposals/implemented/0151_module_scoped_type_classes.md)), and
+[0198](proposals/0198_opaque_types_and_total_stdlib.md) plans to close the same gap for
+`exposing (..)`.
+
+A pattern can name a private constructor too, as long as it reads no field:
+`match Lib.pair() { Pair(_, _) -> … }` compiles. Whether that stays allowed should be
+decided with the fix.
+
+A field read of a value built this way gives E490, "cannot tell which type this is",
+because inference doesn't know the constructor.
+
+**Workaround:** none needed; use the module's public functions.
+
+### KI-344 — Natively, a public type's fields can't be read in a file that doesn't import its module
+
+**Severity:** Medium (a loud failure, but only when the program runs) · **Area:** native module compilation (`build_module_compiler`, `src/driver/module_compile.rs`) · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
+
+```flux
+// Lib.flx
+module Lib {
+    public data Point { Point { px: Int } }
+    public fn point() -> Point { Point { px: 8 } }
+}
+
+// Mid.flx
+import Lib
+module Mid {
+    public fn pub() { Lib.point() }
+}
+
+// main.flx
+import Mid
+fn main() with IO { print(Mid.pub().px) }
+```
+
+The VM prints 8. Natively the program compiles, then stops with `error[E1009]: unwrap
+called on None`. `match Mid.pub() { Point { px } -> print(px) }` prints 8 on the VM and
+is E081, unknown constructor, natively.
+
+The native build gives each module its own compiler, which learns only the types of the
+modules that the file imports by name. The VM uses one compiler for the whole program, so
+it knows every type.
+
+**Workaround:** import the module that declares the type.
+
 ### KI-343 — On the VM, an interpolated `Left` or `Right` prints `{}` for its value
 
 **Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (09680290, `vm`; native at 41f6a9a5) · **From:** checking `docs/internals/value_system.md` against the code
@@ -93,51 +155,6 @@ The fix also has to choose the quotes. Natively, a string inside `Right` is
 quoted and one inside `Some` isn't.
 
 **Workaround:** `"#{to_string(l)}"`.
-
-### KI-342 — Reading a field of another module's private type is an internal error
-
-**Severity:** Medium (loud, and `public data` works around it) · **Area:** field access and constructor patterns in type inference (`resolve_named_field_access`, `src/ast/type_infer/expression/named_fields.rs`) · **Verified:** 2026-12-25 (09680290, on the VM, with and without a cache) · **From:** running a command in `docs/internals/modules.md`
-
-```flux
-// Lib.flx
-module Lib {
-    data Circle { Circle { label: String, radius: Int } }
-    public fn mk() -> Circle { Circle { label: "c", radius: 3 } }
-}
-
-// main.flx
-import Lib
-fn main() with IO {
-    let c = Lib.mk()
-    print(c.label)
-}
-```
-
-```
-error[E998]: Core Lint Failure
-  [UntypedBinder] in `main` binder CoreBinderId(1) (`6`) has no type
-```
-
-A module's interface carries only its public types
-(`preloaded_adt_data_statements`, `src/compiler/mod.rs`), so inference in
-`main.flx` doesn't know that `Circle` has fields. The field's type is left as a
-hole, and the check of Core's types stops the compile.
-
-The same cause gives other errors, none of which say that the type is private:
-
-| Program | Error |
-|---|---|
-| `match Lib.mk() { Circle { label, radius } -> … }` | `E998` |
-| `fn get(c) { c.label }`, called with a `Circle` | `E490`, can't tell which type it is, though it names `Circle` |
-| `{ ...Lib.mk(), radius: 4 }` | `E464`, the type has no named fields |
-
-Passing the value around, printing it and giving it back to `Lib` all work.
-
-Private means the fields are hidden too, so each of these should be an ordinary
-error that says `Circle` is private to `Lib`.
-
-**Workaround:** declare the type `public data`, or read the field through a
-public function of its module.
 
 ### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
 

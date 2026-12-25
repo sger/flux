@@ -6,6 +6,59 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-342 — Reading a field of another module's private type is an internal error — FIXED 2026-12-25
+
+**Severity:** Medium (loud, and `public data` works around it) · **Area:** field access and constructor patterns in type inference (`resolve_named_field_access`, `src/ast/type_infer/expression/named_fields.rs`) · **Verified:** 2026-12-25 (09680290, on the VM, with and without a cache); **verified fixed** 2026-12-25 (`vm`, `llvm`, `vm_cached` and `llvm_cached`) · **From:** running a command in `docs/internals/modules.md`
+
+```flux
+// Lib.flx
+module Lib {
+    data Circle { Circle { label: String, radius: Int } }
+    public fn mk() -> Circle { Circle { label: "c", radius: 3 } }
+}
+
+// main.flx
+import Lib
+fn main() with IO {
+    let c = Lib.mk()
+    print(c.label)
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [UntypedBinder] in `main` binder CoreBinderId(1) (`6`) has no type
+```
+
+A module's interface carries only its public types
+(`preloaded_adt_data_statements`, `src/compiler/mod.rs`), so inference in
+`main.flx` doesn't know that `Circle` has fields. The field's type is left as a
+hole, and the check of Core's types stops the compile.
+
+The same cause gives other errors, none of which say that the type is private:
+
+| Program | Error |
+|---|---|
+| `match Lib.mk() { Circle { label, radius } -> … }` | `E998` |
+| `fn get(c) { c.label }`, called with a `Circle` | `E490`, can't tell which type it is, though it names `Circle` |
+| `{ ...Lib.mk(), radius: 4 }` | `E464`, the type has no named fields |
+
+Passing the value around, printing it and giving it back to `Lib` all work.
+
+**Fixed** by telling inference which types the other modules keep private. Reading a field
+of one, updating it with `{ ...c, … }` or reading a field in a pattern is now
+`E011 PRIVATE MEMBER`, and the message names the type and its module. That includes a value
+that came through a module in between. A pattern that reads no field, such as `Pair(_, _)`,
+still compiles ([KI-345](known_issues.md#ki-345)).
+
+The code is in `src/ast/type_infer/private_types.rs`, with calls from
+`expression/access.rs`, `expression/named_fields.rs`, `expression/patterns.rs` and `mod.rs`
+beside it. `note_private_types` (`src/compiler/mod.rs`) collects the types.
+
+Pinned by `tests/parity/import_private_type_field_ki342.flx`,
+`tests/parity/import_private_type_passed_around_ki342.flx` and
+`reading_a_field_of_an_imported_private_type_is_e011` in `src/compiler/compiler_test.rs`.
+
 ### KI-109 — Natively, an array read from a tuple was used after it was freed — FIXED 2026-10-21
 
 **Severity:** High (a crash or a silent wrong answer) · **Area:** Aether, tuple fields · **Verified:** 2026-10-17; **verified fixed** 2026-12-25 (`vm`, `vm_opt`, `llvm`, `llvm_opt` and `llvm_heap`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
