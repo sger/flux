@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: examples/runtime_errors/division_by_zero_int.flx
+Fixture: tests/programs/runtime_errors/division_by_zero_int.flx
 == vm ==
 status: 1
 stdout:
@@ -26,12 +26,12 @@ stderr:
 [17 of 18] Compiling  String
 [18 of 18] Compiling  division_by_zero_int
 [cfg→vm] Running via CFG → bytecode VM backend...
-• 1 error • examples/runtime_errors/division_by_zero_int.flx
+• 1 error • tests/programs/runtime_errors/division_by_zero_int.flx
 error[E1008]: Division By Zero
 
 Cannot divide by zero.
 
-  examples/runtime_errors/division_by_zero_int.flx:2:19
+  tests/programs/runtime_errors/division_by_zero_int.flx:2:19
   |
 2 |     let ignored = 42 / 0
   |                   ^^^^^^
@@ -40,5 +40,5 @@ Hint:
   Check divisor is non-zero before division.
 
 Stack trace:
-  at main (examples/runtime_errors/division_by_zero_int.flx:2:19)
+  at main (tests/programs/runtime_errors/division_by_zero_int.flx:2:19)
   at <main>

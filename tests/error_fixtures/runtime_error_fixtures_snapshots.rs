@@ -138,7 +138,7 @@ fn snapshot_runtime_dir(fixtures_rel: &str, snapshot_dir: &str) {
 
 #[test]
 fn runtime_error_fixtures_snapshot() {
-    snapshot_runtime_dir("examples/runtime_errors", "../snapshots/runtime_error_fixtures");
+    snapshot_runtime_dir("tests/programs/runtime_errors", "../snapshots/runtime_error_fixtures");
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn runtime_boundary_errors_caught_at_compile_time() {
     let (status, _stdout, vm_stderr) = run_flux_file(
         workspace_root,
         flux_bin,
-        "examples/runtime_errors/boundary_arg_string_into_int.flx",
+        "tests/programs/runtime_errors/boundary_arg_string_into_int.flx",
         false,
     );
 

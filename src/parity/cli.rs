@@ -2296,10 +2296,10 @@ mod tests {
     #[test]
     fn a_dotted_module_is_rooted_above_its_folders() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let file = root.join("examples/runtime_errors/RuntimeErrors/BoundaryUnknown.flx");
-        assert_eq!(module_root(&file), Some(root.join("examples/runtime_errors")));
+        let file = root.join("tests/programs/runtime_errors/RuntimeErrors/BoundaryUnknown.flx");
+        assert_eq!(module_root(&file), Some(root.join("tests/programs/runtime_errors")));
         // A one-part name is already relative to its own folder.
-        let file = root.join("examples/runtime_errors/RuntimeErrors/ExposingRuntimeTarget.flx");
+        let file = root.join("tests/programs/runtime_errors/RuntimeErrors/ExposingRuntimeTarget.flx");
         assert_eq!(module_root(&file), None);
     }
 

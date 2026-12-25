@@ -191,7 +191,7 @@ phase that changes one is a parity bug between them.
 - `main` and `test_*` get a default `Exn` handler, installed the way 0165
   installs the IO handlers (`src/ast/route_effectful_primops.rs`). It prints the
   error and stops, as today, so runtime error snapshots
-  (`examples/runtime_errors/`) do not change.
+  (`tests/programs/runtime_errors/`) do not change.
 - Add `Exn` to the allowed set in `validate_main_root_effect_discharge`
   (`src/compiler/mod.rs:5676`).
 

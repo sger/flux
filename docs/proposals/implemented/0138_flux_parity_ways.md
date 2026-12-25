@@ -321,7 +321,7 @@ Use existing directories:
 
 - `examples/basics`
 - `examples/primop`
-- `examples/runtime_errors`
+- `tests/programs/runtime_errors`
 - `examples/namespaces`
 - `tests/programs/type_system`
 

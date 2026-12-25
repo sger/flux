@@ -1486,7 +1486,7 @@ the host's core count, and `census-skip:` for fixtures another harness drives.
 
 **Fixture hygiene.** The first census will report files whose headers are
 missing or wrong. They are fixed in their headers, not filed: `expect:
-runtime_error` and codes for `examples/runtime_errors`, the prose `// Expected
+runtime_error` and codes for `tests/programs/runtime_errors`, the prose `// Expected
 Error:` lines in `tests/programs/diagnostics` turned into `expect-error` headers, and
 `requires: network` or `stdin` on the fixtures that need them. Every remaining
 failure is a bug and gets a KI.
