@@ -2,81 +2,50 @@
 
 > Source: `src/syntax/linter.rs`
 
-The Flux linter performs static analysis over the AST and emits `Diagnostic` warnings. It runs as a separate pass after parsing.
-
-## Running the Linter
+`flux lint` parses one file and prints warnings about its style and structure. It doesn't check
+types.
 
 ```bash
-cargo run -- lint examples/basics/variables.flx
+cargo run -- lint examples/guide/variables.flx
 ```
 
-Returns exit code `0` if no warnings, `1` if any warnings are found.
+Warnings don't change the exit code: it is 0 even when there are some.
 
-## What the Linter Checks
+## The warnings
 
-### Complexity Thresholds
+| Code | Warns about |
+|---|---|
+| `W001` | a variable that is never used |
+| `W002` | a parameter that is never used |
+| `W003` | an import that is never used |
+| `W004` | a name that hides one from an outer scope |
+| `W005` | a function name that isn't `snake_case` |
+| `W006` | a module name in an import that isn't `UpperCamelCase` |
+| `W007` | a function that is never called |
+| `W008` | code after a `return` |
+| `W009` | a function longer than 50 lines |
+| `W010` | a function with more than 5 parameters |
+| `W011` | a function with a cyclomatic complexity above 10 |
+| `W012` | a function nested more than 4 levels deep |
+| `W013` | `+` between effects in a `with` clause where `,` is meant |
 
-| Check | Threshold | Warning |
-|-------|-----------|---------|
-| Function length | > 50 lines | Function is too long |
-| Parameter count | > 5 parameters | Too many parameters |
-| Cyclomatic complexity | > 10 | Function is too complex |
-| Nesting depth | > 4 levels | Nesting is too deep |
+A name that starts with `_` never gets `W001`, `W002`, `W003` or `W007`.
 
-Cyclomatic complexity is computed by counting decision points (`if`, `match` arms, `&&`, `||`) within a function body.
+`src/ast/complexity.rs` works out the numbers for `W011` and `W012`. Complexity starts at 1. Each `if`
+adds 1, and each `match` adds its number of arms minus 1. Each `if` or `match` inside another adds a
+level of nesting.
 
-### Binding and Variable Checks
+## How it works
 
-- **Unused bindings** — `let x = ...` where `x` is never referenced. Suppressed for names starting with `_`.
-- **Shadowing** — A binding that shadows an outer binding of the same name (warning, not error).
-- **Unused parameters** — Function parameters that are never used in the body.
+`Linter` is an AST [visitor](visitor_pattern_guide.md). It keeps a stack of scopes. Each scope maps a
+name to where it was defined and whether it has been used. When a scope ends, the names that weren't
+used become warnings.
 
-### Code Quality
+`Linter::new(file, interner).lint(&program)` returns the warnings as `Diagnostic`s, which are printed
+the same way as compiler errors.
 
-- **Dead code** — Expressions whose results are discarded in statement position (e.g., `1 + 2` as a standalone statement).
-- **Redundant expressions** — Identity operations or no-ops detectable statically.
+## Adding a warning
 
-## Linter Struct
-
-```rust
-pub struct Linter<'a> {
-    scopes: Vec<HashMap<Symbol, BindingInfo>>,  // scope stack for binding tracking
-    warnings: Vec<Diagnostic>,                  // collected warnings
-    file: Option<String>,                       // current file path for spans
-    interner: &'a Interner,                     // for resolving symbol names
-}
-```
-
-The linter walks the AST using a scope stack, pushing a new scope on entering a block and popping on exit.
-
-## Entry Point
-
-```rust
-pub fn lint(program: &Program, interner: &Interner, file: Option<String>) -> Vec<Diagnostic>
-```
-
-Returns a list of warning diagnostics. These are rendered via the same diagnostics pipeline as compiler errors.
-
-## Adding a New Lint Rule
-
-1. Identify the AST node type to check (expression, statement, or function declaration).
-2. In the appropriate `visit_*` method of `Linter`, add the check and push to `self.warnings`:
-
-```rust
-fn visit_function(&mut self, func: &FunctionDecl) {
-    let param_count = func.params.len();
-    if param_count > MAX_FUNCTION_PARAMS {
-        self.warnings.push(
-            diagnostic_for(&compiler_errors::SOME_WARNING)
-                .with_span(func.span)
-                .with_message(format!(
-                    "function has {} parameters (max {})",
-                    param_count, MAX_FUNCTION_PARAMS
-                ))
-        );
-    }
-    // ... continue walking
-}
-```
-
-3. If it's a new warning category, add an error code constant in `compiler_errors.rs` and register it in `registry.rs`.
+1. Take the next free `W` code.
+2. Do the check in the `visit_*` method for the node, and report it with `push_warning`.
+3. Add a test, and a row to the table above.

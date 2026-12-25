@@ -81,7 +81,7 @@ bidirectional checking** (Proposal 0159):
   - annotation-gated predeclaration — only fully-annotated module members
     are predeclared. Unannotated helpers are **not** predeclared to avoid
     the cross-caller polymorphism collapse documented in
-    [proposal_0159_investigation.md](proposal_0159_investigation.md).
+    [proposal 0159](../proposals/implemented/0159_signature_directed_checking_and_skolemisation.md).
 - Let-polymorphism:
   - infer value type,
   - `generalize` over env-free vars,

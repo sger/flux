@@ -1,77 +1,54 @@
-# Module Graph (Imports, Cycles, Determinism)
+# Module graph
 
-This document outlines the module graph design for Flux: how imports are modeled, how cycles are detected, and how deterministic ordering is enforced.
+> Source: `src/syntax/module_graph/`
 
-## Goals
+Before it compiles a program, Flux finds every module the program imports, directly or not, and works
+out the order to compile them in. [`modules.md`](modules.md) describes modules as a Flux programmer
+sees them. This page covers how the compiler builds the graph.
 
-- Deterministic compilation and execution order for identical inputs.
-- Early, clear errors for import cycles.
-- A graph representation that supports incremental builds later.
+## The graph
 
-## Graph Model
+- A node (`ModuleNode`) is one file. Its `ModuleId` is the file's absolute path with links resolved,
+  so the same file reached by two paths is one module.
+- An edge (`ImportEdge`) is one `import`. It keeps the position of the import, for error messages.
 
-- Node: a module, identified by a normalized `ModuleId`.
-- Edge: `module -> import` for each direct import.
+`ModuleGraph::build_with_prelude` starts from the entry file, parses each file it finds, and follows
+the imports. A file's imports are sorted by `ModuleId`, so the same program always gives the same
+order.
 
-## Module Declarations (Script vs Module)
+The result, `GraphBuildResult`, always holds whatever could be built, with the errors found on the
+way:
 
-- A file without a `module ...` declaration is a **script** (entry-only, not importable).
-- A file with a `module ...` declaration is a **module file** (importable).
-- Module files may only contain imports and a single module declaration.
-- Module declarations must be top-level (no nested or inline modules).
-- Module files must use the exact UpperCamelCase filename that matches the final module segment.
-- Parser errors are reported before module-path validation, so syntax issues can appear before path mismatch diagnostics.
+- `failed_modules` lists the files that didn't parse or aren't valid modules. They are skipped,
+  along with the modules that import them, and the rest is still checked.
+- `graph_failed` means that an import wasn't found or that the imports form a cycle. Compilation stops
+  there.
 
-## Qualified Access
+## Finding a module
 
-- Dotted module names are real namespaces; use the full name for access (e.g., `Modules.Data.List.value()`).
-- Imports may use aliases: `import Modules.Data.List as L` (aliases follow module naming rules).
-- Qualified access requires an explicit import in the same file.
-- Aliased imports replace the original qualifier (use `L.value()`, not `Modules.Data.List.value()`).
-- Import resolution fails if the same module appears in multiple roots (duplicate module error).
-- Cyclic imports are a hard error detected at compile time.
+`import A.B.C` is looked up as `A/B/C.flx` under each module root (`ModuleRoot`). A root is one of
+these:
 
-### ModuleId normalization
+- **Unscoped:** it can satisfy any import. This is what `--root` adds.
+- **Scoped to a package:** it only satisfies imports that start with the package's name. Two packages
+  can therefore each have a module called `Json`.
 
-- Resolve to an absolute path (canonicalized).
-- Use a stable, normalized module name (no relative segments).
-- Reject or normalize duplicates (same file via different paths).
+Finding the same module under two roots is an error (`E027`), since either could be meant.
 
-## Deterministic Order
+## Checking a file
 
-- Parse imports in source order, then normalize to `ModuleId`.
-- Sort normalized imports by their stable ID (e.g., canonical path).
-- Traverse in stable order when building the graph and producing output.
+- A file with a `module` declaration is a module. A file without one is a script, which can be run
+  but not imported.
+- A file holds at most one module.
+- The module's name must match its path, or the error is `E024`.
 
-## Module Roots
+A file's syntax errors are reported before these.
 
-- Import resolution searches configured module roots (e.g., `src/` and the entry file directory).
-- Dotted module names map to nested directories under these roots.
+## Order and cycles
 
-## Cycle Detection
+`topo_order` in `module_order.rs` does a depth-first search and gives each module a place after
+everything it imports. If the search comes back to a module it hasn't finished, the imports form a
+cycle. The error is `E021`, and it shows the whole cycle and points to an import in it.
 
-DFS with color marks:
-
-- `White`: unvisited
-- `Gray`: visiting (on recursion stack)
-- `Black`: done
-
-If a `Gray` node is encountered, a cycle exists. Report the cycle path from the stack.
-
-## Topological Order
-
-- After building the graph, perform a topological sort.
-- If a cycle is detected, abort and emit a single cycle error with the path.
-- Output order must be stable given the same inputs.
-
-## Error Format
-
-- Error code: `E035`
-- Message: `import cycle detected: A -> B -> C -> A`
-- Attach: full module paths for each entry, plus import site span if available.
-
-## Future Hooks
-
-- Cache graph + topo order for incremental builds.
-- Track per-module hashes for rebuild decisions.
-- Support parallel compilation once dependencies are explicit.
+`topo_levels` groups the modules into levels. A module only imports from earlier levels, so the
+modules in one level don't depend on each other. Both backends compile them in parallel.
