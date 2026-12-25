@@ -123,9 +123,9 @@ The tests use `lsp_server::Connection::memory()` to drive the server in-process 
 
 - [src/main.rs](src/main.rs) — stdio transport setup, initialize handshake, tracing.
 - [src/server.rs](src/server.rs) — event loop and request dispatcher.
-- [src/document.rs](src/document.rs) — `DocumentStore` keyed by `Uri`; holds the lazy `Prelude`.
+- src/document.rs — `DocumentStore` keyed by `Uri`; holds the lazy `Prelude`.
 - [src/snapshot.rs](src/snapshot.rs) — per-buffer parsed AST + inference result, rebuilt synchronously on every change.
-- [src/hover_index.rs](src/hover_index.rs) — position → innermost `HoverTarget` (expression / decl / effect / type).
+- src/hover_index.rs — position → innermost `HoverTarget` (expression / decl / effect / type).
 - [src/symbol_index.rs](src/symbol_index.rs) — top-level identifier → definition span, for go-to-definition and completion.
 - [src/prelude.rs](src/prelude.rs) — lazy `Flow.Primops` loader.
 - [src/convert.rs](src/convert.rs) — Flux `Span`/`Position`/`Severity` ↔ `lsp_types` equivalents.
