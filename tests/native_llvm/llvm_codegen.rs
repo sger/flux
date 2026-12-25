@@ -253,7 +253,7 @@ fn main() with IO {
     let count = |op: &str| wrapper.lines().filter(|line| line.contains(op)).count();
     assert_eq!(count("@flux_unbox_int_move("), 1, "the wrapper doesn't unbox once:\n{wrapper}");
     assert_eq!(count("@flux_fibonacci$w("), 1, "the wrapper doesn't call the worker:\n{wrapper}");
-    assert_eq!(count("shl i64"), 1, "the wrapper doesn't retag once:\n{wrapper}");
+    assert_eq!(count("@flux_box_int("), 1, "the wrapper doesn't box once:\n{wrapper}");
 }
 
 // @KI-259: a callee that yields returns the sentinel (10), so the caller tests
@@ -346,10 +346,11 @@ fn factorial(n, acc) {
     );
 }
 
-/// Until native code boxes big Ints (KI-039), `BoxInt` is the tag. An unbox
-/// reads either form, and one that releases its word lets a box go.
+/// An Int is boxed and unboxed by helpers that take either form, and an
+/// unbox that is given its word releases it. A word that was boxed here is
+/// known to hold an Int, so its release is the cheaper one (KI-039).
 #[test]
-fn boxing_instructions_emit_the_tag_and_untag() {
+fn boxing_instructions_call_the_int_box_helpers() {
     let mut program = LirProgram::new();
     program.push_function(LirFunction {
         name: "rebox".to_string(),
@@ -363,12 +364,15 @@ fn boxing_instructions_emit_the_tag_and_untag() {
             instrs: vec![
                 LirInstr::UnboxInt { dst: LirVar(1), val: LirVar(0), release: true },
                 LirInstr::BoxInt { dst: LirVar(2), raw: LirVar(1) },
+                LirInstr::Copy { dst: LirVar(3), src: LirVar(0) },
+                LirInstr::Drop { val: LirVar(2) },
+                LirInstr::Drop { val: LirVar(3) },
             ],
-            terminator: LirTerminator::Return(LirVar(2)),
+            terminator: LirTerminator::Return(LirVar(1)),
             locs: Vec::new(),
             term_loc: Default::default(),
         }],
-        next_var: 3,
+        next_var: 4,
         capture_vars: Vec::new(),
         param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
@@ -381,15 +385,16 @@ fn boxing_instructions_emit_the_tag_and_untag() {
     let rebox = llvm_function_text(&ll, "flux_rebox");
     let unbox = "%v1 = call fastcc i64 @flux_unbox_int_move(i64 %v0)";
     assert!(rebox.contains(unbox), "{rebox}");
-    assert!(rebox.contains("shl i64 %v1, 1"), "{rebox}");
-    assert!(rebox.contains("%v2 = or i64"), "{rebox}");
+    assert!(rebox.contains("%v2 = call fastcc i64 @flux_box_int(i64 %v1)"), "{rebox}");
+    assert!(rebox.contains("call fastcc void @flux_drop_int(i64 %v2)"), "{rebox}");
+    assert!(rebox.contains("call fastcc void @flux_drop_inline(i64 %v3)"), "{rebox}");
 }
 
 /// `LirConst::Int` is a raw word, emitted as the number itself. A
-/// `BigInt` literal keeps the truncated tagged word until big Ints are
-/// boxed (KI-039).
+/// `BigInt` literal is a static box, which making and releasing cost
+/// nothing (KI-039).
 #[test]
-fn an_int_constant_is_raw_and_a_big_int_keeps_its_tagged_word() {
+fn an_int_constant_is_raw_and_a_big_int_is_a_static_box() {
     let big = 1i64 << 62;
     let mut program = LirProgram::new();
     program.push_function(LirFunction {
@@ -421,8 +426,10 @@ fn an_int_constant_is_raw_and_a_big_int_keeps_its_tagged_word() {
     let ll = emit_llvm_ir(&program);
     let consts = llvm_function_text(&ll, "flux_consts");
     assert!(consts.contains("add i64 5, 0"), "{consts}");
-    let tagged = (big << 1) | 1;
-    assert!(consts.contains(&format!("add i64 {tagged}, 0")), "{consts}");
+    assert!(consts.contains("@flux.int.0"), "{consts}");
+    let object = ll.lines().find(|line| line.starts_with("@flux.int.0 =")).expect("the box");
+    assert!(object.contains("constant") && object.contains("i8 246"), "{object}");
+    assert!(object.contains(&format!("i64 {big}")), "{object}");
 }
 
 /// A walk that takes each cell apart (KI-164's `nodes`, binarytrees'

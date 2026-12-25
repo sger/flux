@@ -4893,7 +4893,7 @@ impl<'a> FnLower<'a> {
     }
 
     /// Lower typed integer binary op. On raw words it is the operation
-    /// alone; where Ints are tagged words, untag → compute → retag.
+    /// alone; where Ints are uniform words, unbox → compute → box.
     fn lower_int_binop(
         &mut self,
         int_op: LirIntOp,
@@ -4905,8 +4905,9 @@ impl<'a> FnLower<'a> {
         } else {
             let a_raw = self.fresh_var();
             let b_raw = self.fresh_var();
-            self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
-            self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+            // @KI-039: either word may be a box.
+            self.emit(LirInstr::UnboxInt { dst: a_raw, val: args[0], release: false });
+            self.emit(LirInstr::UnboxInt { dst: b_raw, val: args[1], release: false });
             (a_raw, b_raw)
         };
 
@@ -4930,20 +4931,21 @@ impl<'a> FnLower<'a> {
         }
 
         let dst = self.fresh_var();
-        self.emit(LirInstr::TagInt { dst, raw: result_raw });
+        self.emit(LirInstr::BoxInt { dst, raw: result_raw });
         dst
     }
 
-    /// Lower typed integer comparison: compare the raw words (untagging
-    /// them first where Ints are tagged), and tag the result as a Bool.
+    /// Lower typed integer comparison: compare the raw words (unboxing
+    /// them first where Ints are uniform), and tag the result as a Bool.
     fn lower_int_cmp(&mut self, cmp_op: CmpOp, args: &[LirVar]) -> LirVar {
         let (a_raw, b_raw) = if self.raw_ints_enabled {
             (self.as_raw(args[0], RawKind::Int), self.as_raw(args[1], RawKind::Int))
         } else {
             let a_raw = self.fresh_var();
             let b_raw = self.fresh_var();
-            self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
-            self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+            // @KI-039: either word may be a box.
+            self.emit(LirInstr::UnboxInt { dst: a_raw, val: args[0], release: false });
+            self.emit(LirInstr::UnboxInt { dst: b_raw, val: args[1], release: false });
             (a_raw, b_raw)
         };
 
