@@ -1,5 +1,5 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
 // expect: success
-// skip-way: llvm, llvm_opt: KI-039 native code keeps an Int in 63 bits
 // bug: KI-040. `MIN / -1` is MIN and `MIN % -1` is 0, as Int wraps. The VM
 //       panicked in Rust on both, and so did the compiler when a constant
 //       folder saw them as literals (`/` and `%` panic on those operands in

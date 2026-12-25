@@ -1,0 +1,15 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-039. JSON numbers outside 63 bits decode to boxed Ints natively
+//       and encode back unchanged. They were cut to 63 bits.
+// parity-expected-stdout-begin
+// "[4611686018427387904,-9223372036854775808,-3]"
+// 9223372036854775807
+// parity-expected-stdout-end
+
+import Flow.Json as Json
+
+fn main() with IO {
+    print(Json.stringify(Json.parse("[4611686018427387904, -9223372036854775808, -3]")))
+    print(Json.result_or(Json.as_int(Json.parse("9223372036854775807"), "$"), -1))
+}
