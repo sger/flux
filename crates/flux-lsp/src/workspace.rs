@@ -546,7 +546,7 @@ impl Workspace {
     /// Flux resolves `import A.B.C` to `<root>/A/B/C.flx` for each search
     /// root. A workspace folder is rarely the directory that *directly*
     /// holds the `A/` package: a project's modules often sit in a subtree
-    /// (`examples/type_classes/ClassMatchableEffects/...`). So the workspace
+    /// (`tests/programs/type_classes/ClassMatchableEffects/...`). So the workspace
     /// roots alone are not enough — the entry's own ancestor directories are
     /// added too, from its parent up to (and including) the enclosing
     /// workspace root. Whichever ancestor actually holds the package

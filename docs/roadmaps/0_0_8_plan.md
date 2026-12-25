@@ -255,7 +255,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
   **Done 2026-09-24.** `close_definition_scope` no longer drops `Generalized`
   predicates. `entailed_by_givens` runs first in `classify_constraint` and
   answers each one with `FromGiven` and an empty path.
-  - Across the stdlib, `examples/guide` and `examples/type_classes`, this adds
+  - Across the stdlib, `examples/guide` and `tests/programs/type_classes`, this adds
     **2,514** such answers.
   - Every class-related suite passes, including the compile snapshot of every
     example, so no diagnostic changed.
@@ -323,7 +323,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
   `differ`, `unbuildable`, `reference`, `operator` (expected: operators lower
   to primitives), `unreached` or `mismatched`.
 
-  First run, on `examples/type_classes/contextual_dictionary.flx` and the
+  First run, on `tests/programs/type_classes/contextual_dictionary.flx` and the
   stdlib it loads:
   - **A class-method call is keyed at the call, not the callee.** This first
     looked like `ExprId` drift: inference recorded `my_eq(x, y)` at 34:4 as

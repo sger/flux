@@ -75,8 +75,8 @@ fn main() -> Unit with Console {
 #[test]
 fn qualified_class_method_calls_still_dispatch_to_their_instances() {
     for example in [
-        "examples/type_classes/eq_auditlog_example.flx",
-        "examples/type_classes/class_matchable_effects.flx",
+        "tests/programs/type_classes/eq_auditlog_example.flx",
+        "tests/programs/type_classes/class_matchable_effects.flx",
     ] {
         let path = workspace_root().join(example);
         if !path.exists() {

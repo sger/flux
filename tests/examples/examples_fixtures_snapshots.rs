@@ -168,11 +168,6 @@ fn examples_tests() {
 }
 
 #[test]
-fn examples_type_classes() {
-    run_subdir("type_classes");
-}
-
-#[test]
 fn examples_type_inference() {
     run_subdir("type_inference");
 }

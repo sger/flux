@@ -15,7 +15,7 @@ documents the dictionary calling convention and the compiler's data flow.
 them answers "what can I write?", which is what this file is for.
 
 **Every example below was run.** The supported forms are collected into one
-program, [`examples/type_classes/syntax_tour.flx`](../../examples/type_classes/syntax_tour.flx),
+program, [`tests/programs/type_classes/syntax_tour.flx`](../../tests/programs/type_classes/syntax_tour.flx),
 which is this document's executable half — if a form stops working, the tour
 stops printing. The rejected forms were each confirmed to fail, and the error
 code shown is the one actually produced.

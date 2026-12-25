@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_classes/associated_type_interface_roundtrip.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E421]: Unknown Member in Exposing
+
+`first_of` is not defined in module `AssociatedTypeAcrossModules.Collect`.
+
+  tests/programs/type_classes/associated_type_interface_roundtrip.flx:19:1
+   |
+19 | import AssociatedTypeAcrossModules.Collect exposing (first_of)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Hint:
+  Check the public members of `AssociatedTypeAcrossModules.Collect` or remove `first_of` from the exposing list.
+== stdout ==
+<not executed>

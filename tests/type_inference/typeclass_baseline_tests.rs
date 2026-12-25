@@ -1,7 +1,7 @@
 //! Baseline contract for the currently supported Flux typeclass surface.
 //!
 //! Each behavior is represented by a descriptive Flux fixture under
-//! `examples/type_classes/`. This keeps the roadmap executable:
+//! `tests/programs/type_classes/`. This keeps the roadmap executable:
 //! the Rust assertions validate compiler metadata and the fixtures validate
 //! Flux runtime behavior and diagnostics.
 
@@ -18,7 +18,7 @@ use crate::support::primop_parity as parity;
 use parity::workspace_root;
 
 fn fixture_path(name: &str) -> std::path::PathBuf {
-    workspace_root().join("examples/type_classes").join(name)
+    workspace_root().join("tests/programs/type_classes").join(name)
 }
 
 struct FixtureOutput {

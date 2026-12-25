@@ -3,7 +3,7 @@
 /// `pure` takes an argument, but nothing about that argument says which
 /// structure to lift it into — `pure(1)` is a `List<Int>` or an `Option<Int>`
 /// depending on the type the result is required to have. See
-/// `examples/type_classes/return_directed_pure.flx`.
+/// `tests/programs/type_classes/return_directed_pure.flx`.
 ///
 /// Not part of the class prelude; import it explicitly.
 /// (Proposal 0179 Stage 8.)

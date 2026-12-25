@@ -1,6 +1,6 @@
 # Chapter 21 — Type Classes
 
-> Worked examples: [`examples/type_classes/`](../../examples/type_classes/) — every fixture below is compiled and run by the test suite, and most are parity-checked across VM and LLVM.
+> Worked examples: [`tests/programs/type_classes/`](../../tests/programs/type_classes/) — every fixture below is compiled and run by the test suite, and most are parity-checked across VM and LLVM.
 
 ## Learning Goals
 
@@ -136,11 +136,11 @@ fn both<a: Ord>(x: a, y: a) -> String {
 
 `eq` is not an `Ord` method. It is reached through the `Eq` evidence carried in
 the `Ord` dictionary — one dictionary, two classes' methods. See
-[`eq_ord.flx`](../../examples/type_classes/eq_ord.flx).
+[`eq_ord.flx`](../../tests/programs/type_classes/eq_ord.flx).
 
 Superclasses chain. `Monad` requires `Applicative`, which requires `Functor`,
 so a `Monad`-constrained function reaches all three:
-[`functor_applicative_monad.flx`](../../examples/type_classes/functor_applicative_monad.flx).
+[`functor_applicative_monad.flx`](../../tests/programs/type_classes/functor_applicative_monad.flx).
 
 An instance names its superclass evidence:
 
@@ -180,8 +180,8 @@ let s: String = mempty()       // ""
 
 `pure` is the same shape with an argument that does not help — `pure(1)` is a
 `List<Int>` or an `Option<Int>` depending on context. See
-[`mempty_result_dispatch.flx`](../../examples/type_classes/mempty_result_dispatch.flx)
-and [`return_directed_pure.flx`](../../examples/type_classes/return_directed_pure.flx).
+[`mempty_result_dispatch.flx`](../../tests/programs/type_classes/mempty_result_dispatch.flx)
+and [`return_directed_pure.flx`](../../tests/programs/type_classes/return_directed_pure.flx).
 
 **Through a dictionary.** Inside a constrained function the type is not known
 yet, so the method is fetched from the dictionary the caller passed.
@@ -219,7 +219,7 @@ fn main() with IO {
 
 The `IO` propagates to the caller — it is not swallowed, and `main` must
 declare it. See
-[`effectful_fmap.flx`](../../examples/type_classes/effectful_fmap.flx).
+[`effectful_fmap.flx`](../../tests/programs/type_classes/effectful_fmap.flx).
 
 ## Failure patterns
 

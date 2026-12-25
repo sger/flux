@@ -723,7 +723,7 @@ declaration, which has them solved, as it did for a nested function already.
 
 ### KI-313 — A dictionary's superclass slot can hold a dictionary for another type — FIXED 2026-12-23
 
-**Severity:** High (natively a wrong number, with no error) · **Area:** Type classes / `src/core/passes/dict_elaborate.rs`, `src/compiler/passes/codegen.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `examples/type_classes`
+**Severity:** High (natively a wrong number, with no error) · **Area:** Type classes / `src/core/passes/dict_elaborate.rs`, `src/compiler/passes/codegen.rs` · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** the typed Core lint of proposal 0213, on `tests/programs/type_classes`
 
 ```flux
 class Base<a> { fn base(x: a) -> Int }
@@ -7720,7 +7720,7 @@ through a table keyed by head name that no user type could enter. `neq` inlines
 the comparison rather than calling `eq(__x0, __x1)`, since that call is on the
 head type and reintroduces the same self-reference.
 
-Covered by `examples/type_classes/derived_parameterized_eq.flx`, which pins
+Covered by `tests/programs/type_classes/derived_parameterized_eq.flx`, which pins
 positional, nullary, named-field and nested (`Box<Box<Int>>`) variants, both
 by name and through an `Eq`-constrained function, on VM and native.
 
@@ -8126,7 +8126,7 @@ check is narrow — it applies only when the resolved symbol is a *global*, the
 name is one this compiler generated a stub for, and the enclosing module has a
 member of that name — so locals still shadow both, as before.
 
-Regression coverage: `examples/type_classes/module_member_shadows_stub.flx`.
+Regression coverage: `tests/programs/type_classes/module_member_shadows_stub.flx`.
 
 Related: [KI-063](#ki-063) is the same collision at declaration time rather
 than at a call site.
@@ -8277,7 +8277,7 @@ required to have, taken from the enclosing return type or `let` binder:
   the matching dictionary through `context_dictionary_symbol`, which already
   knew how to tell `__dict_C` from `__dict_C_1`.
 
-`examples/type_classes/result_directed_two_dictionaries.flx` locks both
+`tests/programs/type_classes/result_directed_two_dictionaries.flx` locks both
 directions, including the one that would pass by accident under the old
 last-candidate fallback.
 
@@ -9079,7 +9079,7 @@ and stubs with `Span::default()`. A **qualified** call still dispatches: it
 names the class outright. The fix also closes the pre-existing `eq` / `compare` /
 `show` / `add(Int, Int)` cases.
 
-Regression coverage: `examples/type_classes/user_function_shadows_class_method.flx`,
+Regression coverage: `tests/programs/type_classes/user_function_shadows_class_method.flx`,
 where the user's function and the class method disagree on every line.
 
 Related: [KI-065](#ki-065) is the same collision at symbol resolution, and its
@@ -9094,7 +9094,7 @@ been compiled, so a top-level initializer — which runs at module load time —
 read a `__dict_*` slot still holding `None`. They are now stored before the
 first statement that can run, and again at the end so an instance declared
 below a value definition is still complete. Pinned by
-`examples/type_classes/toplevel_constrained_call.flx`.
+`tests/programs/type_classes/toplevel_constrained_call.flx`.
 
 A top-level `let` whose initializer calls a function with a class bound fails at
 run time. No generalization is involved — this reproduces on the current
@@ -9404,7 +9404,7 @@ names `__dict_Base_List<a>` without applying its context.
 
 The context-free spelling works — an instance that omits the `=>` context
 altogether has its superclass slot filled from the plain dictionary of the
-superclass instance, which `examples/type_classes/superclass_evidence_without_context.flx`
+superclass instance, which `tests/programs/type_classes/superclass_evidence_without_context.flx`
 locks. Only the contextual case is broken.
 
 ### KI-015 — A class whose variable appears only in the return position cannot dispatch — FIXED
@@ -9436,7 +9436,7 @@ Verified 2026-09-02 on both backends: the repro above prints `4`; two instances
 distinguished only by the expected result select correctly through a return type
 *and* through a `let` annotation; and a polymorphic forwarder
 `fn read_any<a: Parse>(t: String) -> Result<a, String>` resolves at its call
-site. `examples/type_classes/result_directed_resolution.flx` locks the shape.
+site. `tests/programs/type_classes/result_directed_resolution.flx` locks the shape.
 
 [KI-058](#ki-058) later extended the annotation channel to an annotation naming
 the enclosing signature's own rigid parameter, which had converted to a nominal
