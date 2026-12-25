@@ -4,7 +4,7 @@
 //    parameter. Write the instance by hand."
 //
 // Proposal 0179. A head with one type parameter derives fine — see
-// `examples/type_classes/derived_parameterized_eq.flx`. Two parameters give
+// `tests/programs/type_classes/derived_parameterized_eq.flx`. Two parameters give
 // the instance two context constraints of the same class, and the generated
 // body compares fields bound by a `case` pattern. Core's dictionary selection
 // picks between same-class dictionaries by the argument's type, which a

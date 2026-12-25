@@ -86,7 +86,7 @@ fn dump_effect_and_handler() {
 fn dump_marks_dictionaries_artificial() {
     assert_dump_snapshot(
         "contextual_dictionary",
-        "examples/type_classes/contextual_dictionary.flx",
+        "tests/programs/type_classes/contextual_dictionary.flx",
         &[],
     );
 }
