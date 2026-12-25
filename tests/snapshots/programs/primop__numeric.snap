@@ -1,7 +1,7 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/primop/arith_and_compare.flx
+Fixture: tests/programs/primop/numeric.flx
 == compile ==
 ok
 == diagnostics ==

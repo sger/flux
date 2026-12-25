@@ -2993,7 +2993,7 @@ and only the declared type is wrong.
 `benchmarks/flux/qsort.flx` used `array_get` this way. Its checksum came out
 as `114980667603374` natively, against `3569966470400` from the Python
 version. It now reads through `Flow.Array.get` and `unwrap_or` instead
-(900ed8f0). The only other user is `examples/primop/arrays.flx`, which only
+(900ed8f0). The only other user is `tests/programs/primop/arrays.flx`, which only
 prints the result.
 
 Open question: which signature is meant. `-> Option<a>` matches what the
