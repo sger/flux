@@ -1,17 +1,26 @@
-//! The end of typed Core (proposal 0213, Phase 2).
+//! The end of typed Core (proposal 0213).
 //!
-//! Lowering's output says which types each polymorphic value is used at. The
-//! passes can't keep that up to date yet, so it goes as soon as the typed lint
-//! has read it, and they see the Core they saw before there were types.
+//! Lowering's output says which types each polymorphic value is used at, and
+//! the passes keep that up to date. No code runs for it, so it goes when they
+//! are done, before Aether.
 
-use super::{CoreExpr, CoreLit, CoreProgram};
-use crate::diagnostics::position::Span;
+use super::{CoreExpr, CoreProgram, passes::lint::LintFlags};
 
 /// Replaces each `TyLam`, `TyApp` and `Typed` in `program` with the
 /// expression inside it. Binders keep their types.
 pub fn erase_types(program: &mut CoreProgram) {
     for def in &mut program.defs {
         erase(&mut def.expr);
+    }
+    program.lint = LintFlags::default();
+}
+
+impl CoreProgram {
+    /// A copy of this program without its types ([`erase_types`]).
+    pub fn erased(&self) -> CoreProgram {
+        let mut copy = self.clone();
+        erase_types(&mut copy);
+        copy
     }
 }
 
@@ -20,8 +29,7 @@ fn erase(expr: &mut CoreExpr) {
     | CoreExpr::TyApp { expr: inner, .. }
     | CoreExpr::Typed { expr: inner, .. } = expr
     {
-        let placeholder = CoreExpr::Lit(CoreLit::Unit, Span::default());
-        *expr = std::mem::replace(inner, placeholder);
+        *expr = std::mem::replace(inner, CoreExpr::placeholder());
     }
     for child in expr.children_mut() {
         erase(child);
@@ -33,6 +41,7 @@ mod tests {
     use super::*;
     use crate::{
         core::{CoreBinder, CoreBinderId, CoreDef, CoreType},
+        diagnostics::position::Span,
         syntax::symbol::Symbol,
         types::kind::Kind,
     };

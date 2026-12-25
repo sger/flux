@@ -13,18 +13,24 @@ use crate::shared::opt_bisect;
 use super::{
     helpers::{bind_pattern, map_children, returns_from_frame},
     keep,
+    type_layers::{part_of, split_types},
 };
 
 pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
     match expr {
         CoreExpr::App { func, args, span } => {
             let func = beta_reduce(*func);
-            let args: Vec<_> = args.into_iter().map(beta_reduce).collect();
+            let args = args.into_iter().map(|arg| part_of(&func, beta_reduce(arg)));
+            let args: Vec<_> = args.collect();
+            let (func, types) = split_types(func);
             if let CoreExpr::Lam { params, param_types, result_ty, body, span: lambda } = func {
                 // @KI-335: once applied, the lambda's `return` would leave the
                 // function around the call.
                 let returns = args.len() >= params.len() && returns_from_frame(&body);
+                // `type_beta` has applied a lambda's own type arguments, and
+                // one without any can't be called.
                 if returns
+                    || types.bind_types()
                     || params.iter().any(|param| keep::keeps(param.id))
                     || !opt_bisect::allow("beta", || {
                         format!(
@@ -40,13 +46,13 @@ pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
                     // of its lines as there. A bisected run past its limit
                     // (0190 §13) keeps the call the same way.
                     CoreExpr::App {
-                        func: Box::new(CoreExpr::Lam {
+                        func: Box::new(types.around(CoreExpr::Lam {
                             params,
                             param_types,
                             result_ty,
                             body,
                             span: lambda,
-                        }),
+                        })),
                         args,
                         span,
                     }
@@ -80,7 +86,7 @@ pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
                     beta_reduce(CoreExpr::App { func: Box::new(body), args: extra_args, span })
                 }
             } else {
-                CoreExpr::App { func: Box::new(func), args, span }
+                CoreExpr::App { func: Box::new(types.around(func)), args, span }
             }
         }
         CoreExpr::Lam { .. }
@@ -92,7 +98,10 @@ pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
         | CoreExpr::PrimOp { .. }
         | CoreExpr::Return { .. }
         | CoreExpr::Perform { .. }
-        | CoreExpr::Handle { .. } => map_children(expr, beta_reduce),
+        | CoreExpr::Handle { .. }
+        | CoreExpr::TyLam { .. }
+        | CoreExpr::TyApp { .. }
+        | CoreExpr::Typed { .. } => map_children(expr, beta_reduce),
         // Atoms are already in normal form.
         other => other,
     }

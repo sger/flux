@@ -14,7 +14,11 @@
 /// (`lib/Flow/*.flx`) using explicit builtin names where needed.
 use std::collections::HashMap;
 
-use crate::core::{CoreBinderId, CoreExpr, CorePrimOp, CoreProgram, CoreTopLevelItem};
+use super::type_layers::part_of;
+use crate::core::{
+    AssocTable, CoreBinderId, CoreExpr, CorePrimOp, CoreProgram, CoreTopLevelItem, CoreType,
+    TypeComparison, TypeId, TypeTable,
+};
 use crate::syntax::interner::Interner;
 
 /// Map from (function name, arity) → CorePrimOp variant.
@@ -174,27 +178,29 @@ fn builtin_primop_table() -> HashMap<(&'static str, usize), CorePrimOp> {
 
 /// Run the primop promotion pass on a `CoreProgram`.
 pub fn promote_builtins(program: &mut CoreProgram, interner: &Interner) {
-    let table = builtin_primop_table();
     // Build a map from binder ID → def arity so we can detect arity
     // mismatches (e.g., call to `concat(a, b)` with binder pointing to
     // `Flow.List.concat` which has arity 1). In such cases the call can't
     // be to that def, so primop promotion is safe.
-    let def_arities: HashMap<crate::core::CoreBinderId, usize> = program
+    let def_arities: HashMap<CoreBinderId, usize> = program
         .defs
         .iter()
-        .filter_map(|def| {
-            if let CoreExpr::Lam { params, .. } = &def.expr {
-                Some((def.binder.id, params.len()))
-            } else {
-                None
-            }
+        .filter_map(|def| match def.expr.untyped() {
+            CoreExpr::Lam { params, .. } => Some((def.binder.id, params.len())),
+            _ => None,
         })
         .collect();
-    let binder_qualified_names = build_qualified_names(program, interner);
-    let sentinel = CoreExpr::Lit(crate::core::CoreLit::Unit, Default::default());
+    let mut promoter = Promoter {
+        table: builtin_primop_table(),
+        interner,
+        def_arities,
+        binder_qualified_names: build_qualified_names(program, interner),
+        types: &mut program.types,
+        assocs: &program.assocs,
+        primitives: &mut program.primitives,
+    };
     for def in &mut program.defs {
-        let e = std::mem::replace(&mut def.expr, sentinel.clone());
-        def.expr = promote_expr(e, &table, interner, &def_arities, &binder_qualified_names);
+        promoter.promote(&mut def.expr);
     }
 }
 
@@ -260,261 +266,108 @@ fn is_conflicting_prelude_binding(
     false
 }
 
-/// Recursively walk a `CoreExpr`, promoting eligible `App` nodes.
-fn promote_expr(
-    expr: CoreExpr,
-    table: &HashMap<(&str, usize), CorePrimOp>,
-    interner: &Interner,
-    def_arities: &HashMap<crate::core::CoreBinderId, usize>,
-    binder_qualified_names: &HashMap<CoreBinderId, String>,
-) -> CoreExpr {
-    match expr {
-        CoreExpr::App { func, args, span } => {
-            if let CoreExpr::Var { var, .. } = func.as_ref() {
-                let name_str = interner.try_resolve(var.name);
-                if name_str == Some("list") && var.binder.is_none() {
-                    let promoted_args: Vec<CoreExpr> = args
-                        .into_iter()
-                        .map(|a| {
-                            promote_expr(a, table, interner, def_arities, binder_qualified_names)
-                        })
-                        .collect();
-                    return CoreExpr::PrimOp {
-                        op: CorePrimOp::MakeList,
-                        args: promoted_args,
-                        span,
-                    };
-                }
-                let name_matches_primop =
-                    name_str.and_then(|resolved| table.get(&(resolved, args.len()))).is_some();
-                // Promote if:
-                // 1. No binder (truly unbound — classic case), OR
-                // 2. Binder exists but points to a top-level def with a
-                //    *different* arity than the call site. This happens in
-                //    merged programs (--native) where `except` prevents
-                //    unqualified access but binder resolution still assigns
-                //    the module function's binder. E.g., `concat(a, b)`
-                //    with arity 2 gets binder for `Flow.List.concat` (arity 1).
-                // 3. Binder exists but is a known conflicting prelude symbol.
-                //    `delete/2` is the current same-arity case: merged native
-                //    programs may bind bare `delete` to `Flow.List.delete`,
-                //    but the surface builtin should still promote to HamtDelete.
-                let is_promotable = name_matches_primop
-                    && (var.binder.is_none()
-                        || var.binder.is_some_and(|bid| {
-                            def_arities.get(&bid).is_some_and(|&def_arity| def_arity != args.len())
-                                || is_conflicting_prelude_binding(
-                                    name_str.unwrap_or_default(),
-                                    args.len(),
-                                    binder_qualified_names.get(&bid).map(String::as_str),
-                                )
-                        }));
-                if is_promotable {
-                    let name_str = interner.resolve(var.name);
-                    let op = table[&(name_str, args.len())];
-                    let promoted_args: Vec<CoreExpr> = args
-                        .into_iter()
-                        .map(|a| {
-                            promote_expr(a, table, interner, def_arities, binder_qualified_names)
-                        })
-                        .collect();
-                    return CoreExpr::PrimOp { op, args: promoted_args, span };
-                }
-            }
-            CoreExpr::App {
-                func: Box::new(promote_expr(
-                    *func,
-                    table,
-                    interner,
-                    def_arities,
-                    binder_qualified_names,
-                )),
-                args: args
-                    .into_iter()
-                    .map(|a| promote_expr(a, table, interner, def_arities, binder_qualified_names))
-                    .collect(),
-                span,
-            }
+struct Promoter<'a> {
+    table: HashMap<(&'static str, usize), CorePrimOp>,
+    interner: &'a Interner,
+    def_arities: HashMap<CoreBinderId, usize>,
+    binder_qualified_names: HashMap<CoreBinderId, String>,
+    types: &'a mut TypeTable,
+    assocs: &'a AssocTable,
+    primitives: &'a mut HashMap<CorePrimOp, Option<CoreType>>,
+}
+
+impl Promoter<'_> {
+    /// Recursively walk a `CoreExpr`, promoting eligible `App` nodes.
+    fn promote(&mut self, expr: &mut CoreExpr) {
+        for child in expr.children_mut() {
+            self.promote(child);
         }
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
-            params,
-            param_types,
-            result_ty,
-            body: Box::new(promote_expr(
-                *body,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            span,
-        },
-        CoreExpr::Let { var, rhs, body, span } => CoreExpr::Let {
-            var,
-            rhs: Box::new(promote_expr(*rhs, table, interner, def_arities, binder_qualified_names)),
-            body: Box::new(promote_expr(
-                *body,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            span,
-        },
-        CoreExpr::LetRec { var, rhs, body, span } => CoreExpr::LetRec {
-            var,
-            rhs: Box::new(promote_expr(*rhs, table, interner, def_arities, binder_qualified_names)),
-            body: Box::new(promote_expr(
-                *body,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            span,
-        },
-        CoreExpr::LetRecGroup { bindings, body, span } => CoreExpr::LetRecGroup {
-            bindings: bindings
-                .into_iter()
-                .map(|(b, rhs)| {
-                    (
-                        b,
-                        Box::new(promote_expr(
-                            *rhs,
-                            table,
-                            interner,
-                            def_arities,
-                            binder_qualified_names,
-                        )),
-                    )
-                })
-                .collect(),
-            body: Box::new(promote_expr(
-                *body,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            span,
-        },
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => CoreExpr::Case {
-            scrutinee: Box::new(promote_expr(
-                *scrutinee,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            alts: alts
-                .into_iter()
-                .map(|alt| crate::core::CoreAlt {
-                    rhs: promote_expr(
-                        alt.rhs,
-                        table,
-                        interner,
-                        def_arities,
-                        binder_qualified_names,
-                    ),
-                    guard: alt.guard.map(|g| {
-                        promote_expr(g, table, interner, def_arities, binder_qualified_names)
-                    }),
-                    ..alt
-                })
-                .collect(),
-            join_ty,
-            span,
-        },
-        CoreExpr::Con { tag, fields, span } => CoreExpr::Con {
-            tag,
-            fields: fields
-                .into_iter()
-                .map(|f| promote_expr(f, table, interner, def_arities, binder_qualified_names))
-                .collect(),
-            span,
-        },
-        CoreExpr::PrimOp { op, args, span } => CoreExpr::PrimOp {
-            op,
-            args: args
-                .into_iter()
-                .map(|a| promote_expr(a, table, interner, def_arities, binder_qualified_names))
-                .collect(),
-            span,
-        },
-        CoreExpr::TyLam { expr, .. }
-        | CoreExpr::TyApp { expr, .. }
-        | CoreExpr::Typed { expr, .. } => {
-            promote_expr(*expr, table, interner, def_arities, binder_qualified_names)
+        let CoreExpr::App { func, args, span } = expr else {
+            return;
+        };
+        let Some(op) = self.primitive(func, args.len()) else {
+            return;
+        };
+        let args = std::mem::take(args).into_iter().map(|arg| part_of(func, arg)).collect();
+        let promoted = CoreExpr::PrimOp { op, args, span: *span };
+        // The callee's type goes with it, so what the call returns is
+        // recorded on the operation.
+        let result = self.called_type(func).and_then(|ty| match self.types.get(ty) {
+            CoreType::Function(_, _, result) => Some(result.as_ref().clone()),
+            _ => None,
+        });
+        let (func, span) = (std::mem::replace(func.as_mut(), CoreExpr::placeholder()), *span);
+        *expr = match result {
+            Some(result) => {
+                self.record_signature(op, &func);
+                let ty = self.types.intern(result);
+                CoreExpr::Typed { expr: Box::new(promoted), ty, span }
+            }
+            None => promoted,
+        };
+    }
+
+    /// The primitive a call of `func` with `arity` arguments is.
+    fn primitive(&self, func: &CoreExpr, arity: usize) -> Option<CorePrimOp> {
+        let CoreExpr::Var { var, .. } = func.untyped() else {
+            return None;
+        };
+        let name = self.interner.try_resolve(var.name)?;
+        if name == "list" && var.binder.is_none() {
+            return Some(CorePrimOp::MakeList);
         }
-        CoreExpr::Return { value, span } => CoreExpr::Return {
-            value: Box::new(promote_expr(
-                *value,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            span,
-        },
-        CoreExpr::Perform { effect, operation, args, span } => CoreExpr::Perform {
-            effect,
-            operation,
-            args: args
-                .into_iter()
-                .map(|a| promote_expr(a, table, interner, def_arities, binder_qualified_names))
-                .collect(),
-            span,
-        },
-        CoreExpr::Handle { body, effect, parameter, handlers, span } => CoreExpr::Handle {
-            body: Box::new(promote_expr(
-                *body,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            effect,
-            parameter: parameter.map(|p| {
-                Box::new(promote_expr(*p, table, interner, def_arities, binder_qualified_names))
-            }),
-            handlers: handlers
-                .into_iter()
-                .map(|h| crate::core::CoreHandler {
-                    body: promote_expr(
-                        h.body,
-                        table,
-                        interner,
-                        def_arities,
-                        binder_qualified_names,
-                    ),
-                    ..h
-                })
-                .collect(),
-            span,
-        },
-        // Leaf nodes
-        CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => expr,
-        CoreExpr::MemberAccess { object, member, span } => CoreExpr::MemberAccess {
-            object: Box::new(promote_expr(
-                *object,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            member,
-            span,
-        },
-        CoreExpr::TupleField { object, index, span } => CoreExpr::TupleField {
-            object: Box::new(promote_expr(
-                *object,
-                table,
-                interner,
-                def_arities,
-                binder_qualified_names,
-            )),
-            index,
-            span,
-        },
+        let op = self.table.get(&(name, arity))?;
+        // Promote if:
+        // 1. No binder (truly unbound — classic case), OR
+        // 2. Binder exists but points to a top-level def with a
+        //    *different* arity than the call site. This happens in
+        //    merged programs (--native) where `except` prevents
+        //    unqualified access but binder resolution still assigns
+        //    the module function's binder. E.g., `concat(a, b)`
+        //    with arity 2 gets binder for `Flow.List.concat` (arity 1).
+        // 3. Binder exists but is a known conflicting prelude symbol.
+        //    `delete/2` is the current same-arity case: merged native
+        //    programs may bind bare `delete` to `Flow.List.delete`,
+        //    but the surface builtin should still promote to HamtDelete.
+        let is_promotable = var.binder.is_none_or(|id| {
+            self.def_arities.get(&id).is_some_and(|&def_arity| def_arity != arity)
+                || is_conflicting_prelude_binding(
+                    name,
+                    arity,
+                    self.binder_qualified_names.get(&id).map(String::as_str),
+                )
+        });
+        is_promotable.then_some(*op)
+    }
+
+    /// The type `func` is called at, when Core records it.
+    fn called_type(&self, func: &CoreExpr) -> Option<TypeId> {
+        match func {
+            CoreExpr::Typed { ty, .. } => Some(*ty),
+            _ => None,
+        }
+    }
+
+    /// Remembers the type `func`, now the primitive `op`, was declared with,
+    /// so the lint can still check the operation's arguments. Two functions
+    /// of one name may be this primitive, and then their types must agree.
+    fn record_signature(&mut self, op: CorePrimOp, func: &CoreExpr) {
+        let declared = match func {
+            CoreExpr::Typed { expr, .. } => match expr.as_ref() {
+                CoreExpr::TyApp { expr, .. } => self.called_type(expr),
+                _ => self.called_type(func),
+            },
+            _ => None,
+        };
+        let Some(declared) = declared.map(|ty| self.types.get(ty)) else {
+            return;
+        };
+        let known = self.primitives.entry(op).or_insert_with(|| Some(declared.clone()));
+        let agrees = known
+            .as_ref()
+            .is_some_and(|known| TypeComparison::new(self.assocs, &|_| true).same(known, declared));
+        if !agrees {
+            *known = None;
+        }
     }
 }

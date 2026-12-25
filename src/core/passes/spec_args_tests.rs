@@ -9,14 +9,28 @@ use crate::{
 };
 
 fn core_of(source: &str, optimize: bool) -> String {
+    dump_of(source, optimize, CoreDisplayMode::Readable)
+}
+
+/// The Core `source` compiles to, whose types the lint checks after each pass.
+fn dump_of(source: &str, optimize: bool, mode: CoreDisplayMode) -> String {
     let mut parser = Parser::new(Lexer::new(source));
     let program = parser.parse_program();
     assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
     let mut compiler = Compiler::new_with_interner("<test>", parser.take_interner());
-    compiler.compile_with_opts(&program, optimize, false).expect("the program compiles");
-    compiler
-        .dump_core_with_opts(&program, optimize, CoreDisplayMode::Readable)
-        .expect("the Core dump succeeds")
+    crate::shared::verify_each::with_enabled(|| {
+        compiler.compile_with_opts(&program, optimize, false).expect("the program compiles");
+    });
+    compiler.dump_core_with_opts(&program, optimize, mode).expect("the Core dump succeeds")
+}
+
+/// The type of the definition `name` in the optimised program.
+fn type_of(source: &str, name: &str) -> String {
+    let core = dump_of(source, true, CoreDisplayMode::Debug);
+    let header = format!("letrec {name} : ");
+    let line = core.lines().find_map(|line| line.strip_prefix(&header));
+    let line = line.unwrap_or_else(|| panic!("no definition `{name}` in:\n{core}"));
+    line.trim_end_matches(" =").to_string()
 }
 
 /// The printed definition of `name`, up to the next one.
@@ -172,6 +186,62 @@ fn nothing_is_copied_without_optimisation() {
     let source = format!("{LOOKUP}\nfn run(i, xs) {{ lookup(xs, \\(x) -> x + i == 0) }}\n");
     let core = core_of(&source, false);
     assert!(!core.contains("lookup$s"), "no copy is made:\n{core}");
+}
+
+// ── The types of a copy ──────────────────────────────────────────────────
+
+const MAP: &str = r#"
+fn map_all<a, b>(xs: List<a>, f: (a) -> b) -> List<b> {
+    match xs {
+        [x | rest] -> [f(x) | map_all(rest, f)],
+        _ -> [],
+    }
+}
+"#;
+
+#[test]
+fn a_copy_is_polymorphic_in_the_type_variables_its_lambda_names() {
+    let source = format!(
+        "{MAP}\nfn tag<k, v>(xs: List<v>, key: k) -> List<(k, v)> {{ map_all(xs, \\x -> (key, x)) }}\n"
+    );
+    assert_eq!(type_of(&source, "map_all$s1"), "forall a, b. (List<a>, b) -> List<(b, a)>");
+}
+
+#[test]
+fn a_copy_for_a_polymorphic_function_is_shared_at_every_type() {
+    let source = format!(
+        "{MAP}
+fn pair<c>(x: c) -> (c, c) {{ (x, x) }}
+fn ints(xs: List<Int>) -> List<(Int, Int)> {{ map_all(xs, pair) }}
+fn strings(xs: List<String>) -> List<(String, String)> {{ map_all(xs, pair) }}
+"
+    );
+    assert_eq!(type_of(&source, "map_all$s1"), "forall a. (List<a>) -> List<(a, a)>");
+    let core = core_of(&source, true);
+    assert!(def_of(&core, "map_all$s2").is_none(), "one copy is enough:\n{core}");
+}
+
+#[test]
+fn a_type_parameter_the_argument_does_not_fix_stays_one() {
+    let source = r#"
+fn count<a, c>(xs: List<a>, extra: c, n: Int, f: (a) -> Int) -> (Int, c) {
+    match xs {
+        [x | rest] -> count(rest, extra, n + f(x), f),
+        _ -> (n, extra),
+    }
+}
+fn double(x: Int) -> Int { x + x }
+fn run(xs: List<Int>) -> (Int, String) { count(xs, "s", 0, double) }
+fn run_float(xs: List<Int>) -> (Int, Float) { count(xs, 1.5, 0, double) }
+"#;
+    assert_eq!(type_of(source, "count$s1"), "forall a. (List<Int>, a, Int) -> (Int, a)");
+}
+
+#[test]
+fn a_copy_for_a_dictionary_has_the_type_it_is_for() {
+    let source =
+        format!("{LESS}\nfn lists(xs: List<List<Int>>) -> Int {{ count_below(xs, [3], 0) }}\n");
+    assert_eq!(type_of(&source, "count_below$s1"), "(List<List<Int>>, List<Int>, Int) -> Int");
 }
 
 // ── S2: a known dictionary ────────────────────────────────────────────────

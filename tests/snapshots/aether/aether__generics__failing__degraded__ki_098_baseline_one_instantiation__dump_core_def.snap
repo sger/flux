@@ -5,7 +5,7 @@ letrec copy_head : (List<Int>) -> List<Int> =
 λxs#N: List<Int>.
     case xs#N of
       ::(h#N: Int, t#N: List<Int>) →
-        let %tN: ? @Box = ::(h#N, t#N)
+        let %tN: List<Int> = ::(h#N, t#N)
         ::(h#N, #N[synthetic]#N)
       _ →
         []

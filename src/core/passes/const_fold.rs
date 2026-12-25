@@ -53,7 +53,8 @@ fn fold_primop(
 ) -> Option<CoreExpr> {
     use CoreLit::{Bool, Float, Int};
     use CorePrimOp::*;
-    Some(match (op, args) {
+    let values: Vec<&CoreExpr> = args.iter().map(CoreExpr::untyped).collect();
+    Some(match (op, values.as_slice()) {
         // @KI-040: a folded Int means what it means at run time: it wraps,
         // and MIN / -1 is MIN.
         (IAdd | Add, [CoreExpr::Lit(Int(a), _), CoreExpr::Lit(Int(b), _)]) => {
