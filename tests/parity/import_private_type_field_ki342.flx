@@ -1,0 +1,23 @@
+// parity: vm, llvm, vm_cached, llvm_cached
+// expect: compile_error
+// bug: KI-342. Reading a field of another module's private type was an
+//      internal error (E998), or one that didn't say the type is private.
+
+import PrivateTypes.Shapes as Shapes
+import PrivateTypes.Through as Through
+
+fn known_later(c) { c.label } //~ E011
+
+fn main() with IO {
+    let c = Shapes.circle()
+    print(c.label) //~ E011
+    print(Shapes.circle().radius + 1) //~ E011
+    print(known_later(c))
+    print(Shapes.boxed().item) //~ E011
+    print(Shapes.mark().x) //~ E011
+    print({ ...c, radius: 4 }) //~ E011
+    print(Through.circle().label) //~ E011
+    match c { Circle { label, radius } -> print(label) } //~ E011
+    match Shapes.pair() { Pair(a, _) -> print(a) } //~ E011
+    match Some(c) { Some(Circle { label, ... }) -> print(label), None -> print("none") } //~ E011
+}

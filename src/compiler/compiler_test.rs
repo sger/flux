@@ -3241,6 +3241,46 @@ fn main() {
     compiler.compile(&program).expect("every method call raised its predicate");
 }
 
+/// KI-342: a dependency's private type has fields the importer can't read.
+/// Inference used to know nothing of the type and leave the read untyped.
+#[test]
+fn reading_a_field_of_an_imported_private_type_is_e011() {
+    let (dependency, interner) = parse_program(
+        r#"
+module Lib {
+    data Circle { Circle { label: String } }
+    public fn mk() -> Circle { Circle { label: "c" } }
+}
+"#,
+    );
+    let mut interner = interner;
+    let mut messages = Vec::new();
+    for body in [
+        "Lib.mk().label",
+        "{ ...Lib.mk(), label: \"d\" }",
+        "match Lib.mk() { Circle { label } -> label }",
+    ] {
+        let (program, parsed) = parse_program_with_interner(
+            &format!("import Lib\nfn main() {{\n let r = {body}\n 1 }}"),
+            interner,
+        );
+        let mut compiler = Compiler::new_with_interner("<test>", parsed);
+        compiler.compile(&dependency).expect("the dependency compiles");
+        compiler.preload_dependency_program(&dependency);
+        let errors = compiler.compile(&program).expect_err("the field is private");
+        let codes: Vec<_> = errors.iter().filter_map(|error| error.code()).collect();
+        assert_eq!(codes, ["E011"], "{body}: {errors:?}");
+        messages.push(errors[0].message().unwrap_or_default().to_string());
+        interner = compiler.interner.clone();
+    }
+    for message in messages {
+        assert!(
+            message.contains("`Circle`") && message.contains("private to `Lib`"),
+            "the message names the type and its module: {message}"
+        );
+    }
+}
+
 /// A compile that returns early from inside a function's scope must not leave
 /// that scope open for the next unit: the compiler is shared across modules,
 /// and the next file's first `import` would then be inside a function (E017).
