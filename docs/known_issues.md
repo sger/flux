@@ -3381,7 +3381,7 @@ holds for:
 **Severity:** Medium · **Area:** Native backend, calls · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
-// examples/runtime_errors/indirect_call_wrong_arity.flx
+// tests/programs/runtime_errors/indirect_call_wrong_arity.flx
 fn add(a, b) { a + b }
 fn main() {
     let f = add

@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: examples/runtime_errors/boundary_return_string_as_int.flx
+Fixture: tests/programs/runtime_errors/boundary_return_string_as_int.flx
 == vm ==
 status: 1
 stdout:
@@ -25,12 +25,12 @@ stderr:
 [16 of 19] Compiling  Show
 [17 of 19] Compiling  String
 [18 of 19] Compiling  BoundaryUnknown
-• 1 error • examples/runtime_errors/boundary_return_string_as_int.flx
+• 1 error • tests/programs/runtime_errors/boundary_return_string_as_int.flx
 error[E300]: Return Type Mismatch
 
 The body of `bad` does not match its declared return type.
 
-  examples/runtime_errors/boundary_return_string_as_int.flx:4:5
+  tests/programs/runtime_errors/boundary_return_string_as_int.flx:4:5
   |
 3 | fn bad() -> Int {
   |             --- `bad` was declared to return `Int`
