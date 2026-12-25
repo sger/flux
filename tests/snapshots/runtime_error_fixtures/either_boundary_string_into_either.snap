@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: examples/runtime_errors/either_boundary_string_into_either.flx
+Fixture: tests/programs/runtime_errors/either_boundary_string_into_either.flx
 == vm ==
 status: 1
 stdout:
@@ -25,12 +25,12 @@ stderr:
 [16 of 19] Compiling  Show
 [17 of 19] Compiling  String
 [18 of 19] Compiling  BoundaryUnknown
-• 1 error, 1 warning • examples/runtime_errors/either_boundary_string_into_either.flx
+• 1 error, 1 warning • tests/programs/runtime_errors/either_boundary_string_into_either.flx
 Warning: Redundant Match Arm
 
 this arm is unreachable — earlier arms already cover it
 
-  examples/runtime_errors/either_boundary_string_into_either.flx:7:9
+  tests/programs/runtime_errors/either_boundary_string_into_either.flx:7:9
   |
 7 |         _ -> 0
   |         ^^^^^^
@@ -40,7 +40,7 @@ error[E300]: Argument Type Mismatch
 
 I found the wrong type in the 1st argument to `unwrap_or_zero`.
 
-  examples/runtime_errors/either_boundary_string_into_either.flx:12:16
+  tests/programs/runtime_errors/either_boundary_string_into_either.flx:12:16
    |
  3 | fn unwrap_or_zero(input: Either<String, Int>) -> Int {
    | ---------------------------------------------------- `unwrap_or_zero` expects `Either<String, Int>` as the 1st parameter

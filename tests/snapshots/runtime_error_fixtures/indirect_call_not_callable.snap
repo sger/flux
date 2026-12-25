@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: examples/runtime_errors/indirect_call_not_callable.flx
+Fixture: tests/programs/runtime_errors/indirect_call_not_callable.flx
 == vm ==
 status: 1
 stdout:
@@ -24,12 +24,12 @@ stderr:
 [15 of 18] Compiling  Semigroup
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
-• 1 error • examples/runtime_errors/indirect_call_not_callable.flx
+• 1 error • tests/programs/runtime_errors/indirect_call_not_callable.flx
 error[E300]: Argument Type Mismatch
 
 I found the wrong type in the 1st argument to `f`.
 
-  examples/runtime_errors/indirect_call_not_callable.flx:3:19
+  tests/programs/runtime_errors/indirect_call_not_callable.flx:3:19
   |
 3 |     let ignored = f(2)
   |                   ^^^^
