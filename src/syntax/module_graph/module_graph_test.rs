@@ -107,12 +107,13 @@ fn validate_file_kind_module_path_mismatch_uses_stable_display_path() {
     let mut interner = Interner::new();
     let diagnostics_sym = interner.intern("Diagnostics.IceDemo");
     let cwd = std::env::current_dir().unwrap().to_string_lossy().replace('\\', "/");
-    let path_str =
-        if let Some(rest) = format!("{cwd}/tests/programs/diagnostics/ice_demo.flx").strip_prefix('/') {
-            format!("//?/{rest}")
-        } else {
-            format!("//?/{cwd}/tests/programs/diagnostics/ice_demo.flx")
-        };
+    let path_str = if let Some(rest) =
+        format!("{cwd}/tests/programs/diagnostics/ice_demo.flx").strip_prefix('/')
+    {
+        format!("//?/{rest}")
+    } else {
+        format!("//?/{cwd}/tests/programs/diagnostics/ice_demo.flx")
+    };
     let path_buf = PathBuf::from(path_str);
 
     let program = Program {
@@ -302,8 +303,10 @@ fn import_cycle_diagnostic_uses_stable_paths_and_import_span() {
     };
 
     let entry_path = make_verbatim("tests/programs/diagnostics/module_cycle_error.flx");
-    let module_a_path = make_verbatim("tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleA.flx");
-    let module_b_path = make_verbatim("tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx");
+    let module_a_path =
+        make_verbatim("tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleA.flx");
+    let module_b_path =
+        make_verbatim("tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx");
     let entry = ModuleId(entry_path.clone());
     let module_a = ModuleId(module_a_path.clone());
     let module_b = ModuleId(module_b_path.clone());

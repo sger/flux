@@ -589,10 +589,7 @@ fn malformed_declaration_fixtures_keep_followup_main_when_recoverable() {
             "malformed_effect_op_list",
             include_str!("../programs/parser_errors/malformed_effect_op_list.flx"),
         ),
-        (
-            "broken_import_alias",
-            include_str!("../programs/parser_errors/broken_import_alias.flx"),
-        ),
+        ("broken_import_alias", include_str!("../programs/parser_errors/broken_import_alias.flx")),
     ];
 
     for (name, input) in cases {

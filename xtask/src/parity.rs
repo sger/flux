@@ -540,7 +540,8 @@ mod tests {
 
     #[test]
     fn a_skipped_way_names_its_way_and_ki() {
-        let line = r"SKIP_WAY tests/programs/type_classes\c.flx vm_opt: KI-102 the example's own effect";
+        let line =
+            r"SKIP_WAY tests/programs/type_classes\c.flx vm_opt: KI-102 the example's own effect";
         assert_eq!(
             skip_way_line(Paint::plain(), line),
             "    SKIP WAY tests/programs/type_classes/c.flx vm_opt KI-102 the example's own effect"
