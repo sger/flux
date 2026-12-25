@@ -125,7 +125,7 @@ Entry point: `solve_row_constraints(constraints) -> Vec<Diagnostic>`.
 
 ## 7. Effect Rows on Type Class Methods (Proposal 0151, Phase 4)
 
-> **Proposal:** [0151](../proposals/0151_module_scoped_type_classes.md) — Phase 4 (Effects on instance methods)
+> **Proposal:** [0151](../proposals/implemented/0151_module_scoped_type_classes.md) — Phase 4 (Effects on instance methods)
 
 Type class methods participate in the effect row system. Two features were added in Phase 4:
 
@@ -217,8 +217,6 @@ Id::Map => sig_with_row_params(
 ```
 
 This makes `map(xs, io_fn)` propagate the `IO` effect of `io_fn` through `map` to the call site.
-
-See `docs/internals/base_hm_signatures.md` for the full signature reference.
 
 ---
 

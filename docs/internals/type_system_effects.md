@@ -13,7 +13,6 @@ Supporting documents:
 - Base function HM signature tightening: `docs/proposals/implemented/0074_base_signature_tightening.md` ✓
 - Closure evidence and parity checklist: `docs/proposals/0043_pure_flux_checklist.md`
 - Effect row system internal spec: `docs/internals/effect_row_system.md`
-- Base HM signature registry: `docs/internals/base_hm_signatures.md`
 
 ## 1. Purpose and Scope
 
@@ -509,8 +508,6 @@ All 83 base functions have declarative `BaseHmSignature` entries in `src/runtime
 
 Deferred builtins (still `Any`): `abs`, `min`, `max`, `sum`, `product`, `concat`, `list` — require type classes (proposal 0053) or union types for correct overload resolution.
 
-See `docs/internals/base_hm_signatures.md` for the full signature reference.
-
 ## 10. Contributor Update Rules
 
 When type/effect semantics change:
@@ -523,8 +520,7 @@ When type/effect semantics change:
    - `examples/type_system/README.md`
    - `examples/type_system/failing/README.md`
 4. Re-run VM/JIT targeted checks and parity suite.
-5. If a base function signature changes, update `src/runtime/base/helpers.rs` `signature_for_id` and `docs/internals/base_hm_signatures.md`.
-6. If effect row solver behavior changes, update `docs/internals/effect_row_system.md` and the fixture matrix there.
-7. Update proposal docs only as needed:
+5. If effect row solver behavior changes, update `docs/internals/effect_row_system.md` and the fixture matrix there.
+6. Update proposal docs only as needed:
    - `043` for checklist/milestone status changes,
    - `032` when historical semantics narrative needs alignment notes.
