@@ -17,6 +17,11 @@ fn programs_generics() {
 }
 
 #[test]
+fn programs_primop() {
+    run_subdir("primop");
+}
+
+#[test]
 fn programs_strict_types() {
     run_subdir("strict_types");
 }
