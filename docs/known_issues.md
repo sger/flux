@@ -7646,7 +7646,7 @@ The suite runs `rec_evenodd` and `rec_ack` at sizes far below sandmark's
 (`xtask/src/bench/table.rs`).
 
 **Fixed 2026-12-04** on `draft/ki246`, as [proposal
-0206](proposals/0206_constant_time_handler_install.md#as-built). Evidence is
+0206](proposals/implemented/0206_constant_time_handler_install.md#as-built). Evidence is
 a list: a non-empty evidence value points at its newest entry, and the
 entry's `parent`, the evidence it was installed over, is the rest. An
 install allocates one entry of six words and dups its parent, and copies
@@ -11578,7 +11578,7 @@ and an ADT constructor — which names exactly one declaration — always keeps 
 shared scrutinee and reports.
 
 Regression coverage: `infer_constructor_pattern_*` in
-[type_inference_tests.rs](../tests/type_inference/type_inference_tests.rs) and
+type_inference_tests.rs and
 [`examples/compiler_errors/constructor_pattern_wrong_adt_e300.flx`](../examples/compiler_errors/constructor_pattern_wrong_adt_e300.flx).
 
 **Follow-up not taken here:** the diagnostic underlines the whole `match` rather
@@ -11595,7 +11595,7 @@ underlying OS operation to finish safely.
 
 Verified with the VM/native `tests/parity/fs_async.flx` fixture, synchronous
 filesystem regression tests, native async runtime tests, and the configured
-filesystem-pool path. See [`changes/2026-08-26-flow-fs-async.md`](../changes/2026-08-26-flow-fs-async.md).
+filesystem-pool path.
 
 ### KI-022 — Forwarding an imported constructor's payload failed strict types — FIXED 2026-08-25
 
@@ -11910,7 +11910,7 @@ constructors, Aether-only ownership nodes survive CFG lowering, and tuple
 matching applies the existing pointer/sentinel guard before extraction. The
 Flume TOML and manifest fixtures now run through VM/native parity assertions.
 
-See the [native-backend debugging guide](debugging-native-backend.md), which
+See the [native-backend debugging guide](debugging_native_backend.md), which
 uses KI-013 as a worked example.
 
 ### KI-018 — Recursive rebuild mutates a list still held by the caller — FIXED 2026-08-24
