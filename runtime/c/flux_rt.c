@@ -3800,7 +3800,8 @@ void flux_set_global(int64_t idx, int64_t val) {
  * Named with _val suffix to avoid collision with the static inline
  * helpers (flux_is_int, flux_is_ptr) from flux_rt.h. */
 int64_t flux_is_int_val(int64_t val) {
-    return flux_make_bool(val & 1);
+    /* @KI-039: a BIGINT box is an Int too. */
+    return flux_make_bool(flux_is_int(val));
 }
 
 int64_t flux_is_float_val(int64_t val) {

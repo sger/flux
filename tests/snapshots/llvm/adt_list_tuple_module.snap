@@ -140,6 +140,33 @@ done:
   ret void
 }
 
+define internal fastcc i64 @flux_unbox_int(i64 %val) alwaysinline uwtable {
+entry:
+  %is_inline = trunc i64 %val to i1
+  br i1 %is_inline, label %inline, label %boxed
+inline:
+  %raw = ashr i64 %val, 1
+  ret i64 %raw
+boxed:
+  %ptr = inttoptr i64 %val to ptr
+  %held = load i64, ptr %ptr, align 8
+  ret i64 %held
+}
+
+define internal fastcc i64 @flux_unbox_int_move(i64 %val) alwaysinline uwtable {
+entry:
+  %is_inline = trunc i64 %val to i1
+  br i1 %is_inline, label %inline, label %boxed
+inline:
+  %raw = ashr i64 %val, 1
+  ret i64 %raw
+boxed:
+  %ptr = inttoptr i64 %val to ptr
+  %held = load i64, ptr %ptr, align 8
+  call ccc void @flux_drop(i64 %val)
+  ret i64 %held
+}
+
 define internal fastcc ptr @flux_drop_reuse(i64 %val, i32 %size) alwaysinline uwtable {
 entry:
   %is_ptr = call fastcc i1 @flux_is_ptr(i64 %val)

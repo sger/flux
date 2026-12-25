@@ -251,7 +251,7 @@ fn main() with IO {
     assert!(!worker.contains("@flux_fibonacci("), "the worker calls the tagged wrapper:\n{worker}");
     let wrapper = defined_function(ll, "flux_fibonacci");
     let count = |op: &str| wrapper.lines().filter(|line| line.contains(op)).count();
-    assert_eq!(count("ashr i64"), 1, "the wrapper doesn't untag once:\n{wrapper}");
+    assert_eq!(count("@flux_unbox_int_move("), 1, "the wrapper doesn't unbox once:\n{wrapper}");
     assert_eq!(count("@flux_fibonacci$w("), 1, "the wrapper doesn't call the worker:\n{wrapper}");
     assert_eq!(count("shl i64"), 1, "the wrapper doesn't retag once:\n{wrapper}");
 }
@@ -346,8 +346,8 @@ fn factorial(n, acc) {
     );
 }
 
-/// Until native code boxes big Ints (KI-039), `UnboxInt` is the untag
-/// shift and `BoxInt` the tag, whether or not the unbox releases its word.
+/// Until native code boxes big Ints (KI-039), `BoxInt` is the tag. An unbox
+/// reads either form, and one that releases its word lets a box go.
 #[test]
 fn boxing_instructions_emit_the_tag_and_untag() {
     let mut program = LirProgram::new();
@@ -379,10 +379,10 @@ fn boxing_instructions_emit_the_tag_and_untag() {
     });
     let ll = emit_llvm_ir(&program);
     let rebox = llvm_function_text(&ll, "flux_rebox");
-    assert!(rebox.contains("%v1 = ashr i64 %v0, 1"), "{rebox}");
+    let unbox = "%v1 = call fastcc i64 @flux_unbox_int_move(i64 %v0)";
+    assert!(rebox.contains(unbox), "{rebox}");
     assert!(rebox.contains("shl i64 %v1, 1"), "{rebox}");
     assert!(rebox.contains("%v2 = or i64"), "{rebox}");
-    assert!(!rebox.contains("call"), "{rebox}");
 }
 
 /// `LirConst::Int` is a raw word, emitted as the number itself. A
