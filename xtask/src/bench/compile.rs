@@ -83,8 +83,8 @@ pub fn run(root: &Path, options: &Options) -> Result<bool, String> {
         if let Some(dir) = baseline_path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        fs::copy(root.join(&results_file), &baseline_path)
-            .map_err(|e| format!("{baseline_file}: {e}"))?;
+        let trimmed = hyperfine::trim(&super::read(&root.join(&results_file))?)?;
+        fs::write(&baseline_path, trimmed).map_err(|e| format!("{baseline_file}: {e}"))?;
         println!("Saved baseline: {baseline_file}");
     }
     Ok(true)

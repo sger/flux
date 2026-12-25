@@ -178,7 +178,8 @@ fn run_one(
 
     if options.save_baseline {
         fs::create_dir_all(root.join(&baseline_dir)).map_err(|e| format!("{baseline_dir}: {e}"))?;
-        fs::copy(root.join(&results_file), root.join(&baseline_file))
+        let trimmed = hyperfine::trim(&read(&root.join(&results_file))?)?;
+        fs::write(root.join(&baseline_file), trimmed)
             .map_err(|e| format!("{baseline_file}: {e}"))?;
         if metrics_file.is_file() {
             fs::copy(&metrics_file, root.join(&baseline_metrics_file))
