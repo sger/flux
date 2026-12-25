@@ -1,7 +1,7 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/strict_types/typed_closures.flx
+Fixture: tests/programs/strict_types/typed_recursion.flx
 == compile ==
 ok
 == diagnostics ==
