@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/missing_tuple_pattern_comma.flx
+Fixture: tests/programs/parser_errors/missing_tuple_pattern_comma.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E034]: Unexpected Token
 
 Expected `,` in tuple pattern.
 
-  examples/parser_errors/missing_tuple_pattern_comma.flx:3:12
+  tests/programs/parser_errors/missing_tuple_pattern_comma.flx:3:12
   |
 3 |         (a b) -> a,
   |            ^
@@ -25,7 +25,7 @@ error[E034]: Unexpected Token
 
 Tuple patterns require a comma, for example `(x, y)`.
 
-  examples/parser_errors/missing_tuple_pattern_comma.flx:3:12
+  tests/programs/parser_errors/missing_tuple_pattern_comma.flx:3:12
   |
 3 |         (a b) -> a,
   |            ^
@@ -38,7 +38,7 @@ error[E031]: Expected Expression
 
 Expected expression, found `->`.
 
-  examples/parser_errors/missing_tuple_pattern_comma.flx:3:15
+  tests/programs/parser_errors/missing_tuple_pattern_comma.flx:3:15
   |
 3 |         (a b) -> a,
   |               ^^

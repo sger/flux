@@ -1,0 +1,25 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/implicit_row_var_in_with_clause.flx
+// error[E034]: Unexpected Token
+//
+// Implicit row variables are no longer supported in `with` clauses.
+//
+//   tests/programs/parser_errors/implicit_row_var_in_with_clause.flx:22:23
+//    |
+// 22 | fn main() -> Int with e {
+//    |                       ^
+//
+// Hint:
+//   Rewrite using an explicit tail variable: `with |e`.
+//
+// Note:
+//   while parsing function `main`
+// parity-expected-stderr-end
+// expect: compile_error
+
+fn main() -> Int with e { //~ E034
+    1
+}
+

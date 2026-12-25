@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/MultiModuleErrorsMain.flx
+Fixture: tests/programs/parser_errors/MultiModuleErrorsMain.flx
 == compile ==
 failed (module)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E034]: Missing Type Annotation Colon
 
 Missing `:` in function parameter type annotation. Write it as `name: Type`.
 
-  examples/parser_errors/MultiAnnotationErrors.flx:74:23
+  tests/programs/parser_errors/MultiAnnotationErrors.flx:74:23
    |
 74 |     fn bad_param(name String) -> String { name }
    |                       ^^^^^^
@@ -22,7 +22,7 @@ error[E034]: Missing Return Type Arrow
 
 Missing `->` before function return type. Write it as `fn name(...) -> Type`.
 
-  examples/parser_errors/MultiAnnotationErrors.flx:75:27
+  tests/programs/parser_errors/MultiAnnotationErrors.flx:75:27
    |
 75 |     fn bad_return(x: Int) String { x }
    |                           ^^^^^^
@@ -35,7 +35,7 @@ error[E034]: Missing Type Annotation Colon
 
 Missing `:` in let binding type annotation. Write it as `value: Type`.
 
-  examples/parser_errors/MultiAnnotationErrors.flx:78:19
+  tests/programs/parser_errors/MultiAnnotationErrors.flx:78:19
    |
 78 |         let value Int = 1
    |                   ^^^
@@ -48,7 +48,7 @@ error[E034]: Missing Type Annotation Colon
 
 Missing `:` in function parameter type annotation. Write it as `x: Type`.
 
-  examples/parser_errors/MultiAnnotationErrors.flx:79:21
+  tests/programs/parser_errors/MultiAnnotationErrors.flx:79:21
    |
 79 |         let f = /(x Int, y String) -> x
    |                     ^^^
@@ -61,7 +61,7 @@ error[E034]: Missing Type Annotation Colon
 
 Missing `:` in function parameter type annotation. Write it as `y: Type`.
 
-  examples/parser_errors/MultiAnnotationErrors.flx:79:28
+  tests/programs/parser_errors/MultiAnnotationErrors.flx:79:28
    |
 79 |         let f = /(x Int, y String) -> x
    |                            ^^^^^^
@@ -74,7 +74,7 @@ error[E034]: Missing If Body
 
 This `if` branch needs to start with `{`.
 
-  examples/parser_errors/MultiControlFlowErrors.flx:94:20
+  tests/programs/parser_errors/MultiControlFlowErrors.flx:94:20
    |
 94 |         let a = if true 1
    |                    ^^^^
@@ -91,7 +91,7 @@ error[E034]: Missing Else Body
 
 This `else` branch needs to start with `{`.
 
-  examples/parser_errors/MultiControlFlowErrors.flx:95:32
+  tests/programs/parser_errors/MultiControlFlowErrors.flx:95:32
    |
 95 |         let b = if false { 0 } else 1
    |                                ^^^^
@@ -108,7 +108,7 @@ error[E034]: Missing Match Arm Arrow
 
 I was expecting `->` in this match arm, but I found a string literal.
 
-  examples/parser_errors/MultiControlFlowErrors.flx:96:29
+  tests/programs/parser_errors/MultiControlFlowErrors.flx:96:29
    |
 96 |         let c = match 1 { 0 "zero", 1 -> "one" }
    |                             ^^^^^^
@@ -124,7 +124,7 @@ error[E034]: Missing Handle Arm Arrow
 
 Expected `->` in handle arm.
 
-  examples/parser_errors/MultiControlFlowErrors.flx:97:50
+  tests/programs/parser_errors/MultiControlFlowErrors.flx:97:50
    |
 97 |         let d = 1 handle IO { print(resume, msg) print(msg) }
    |                                                  ^^^^^
@@ -140,7 +140,7 @@ error[E034]: Missing Lambda Arrow
 
 I was expecting `->` after the lambda parameters, but I found an identifier.
 
-  examples/parser_errors/MultiControlFlowErrors.flx:98:18
+  tests/programs/parser_errors/MultiControlFlowErrors.flx:98:18
    |
 98 |         let f = /x x + 1
    |                  ^
@@ -157,7 +157,7 @@ error[E034]: Unexpected Closing Delimiter
 
 Unexpected `}` outside of a block.
 
-  examples/parser_errors/MultiControlFlowErrors.flx:100:1
+  tests/programs/parser_errors/MultiControlFlowErrors.flx:100:1
     |
 100 | }
     | ^
@@ -167,7 +167,7 @@ error[E034]: Missing Constructor Field Separator
 
 I was expecting `,` or `)` between constructor fields, but I found an identifier.
 
-  examples/parser_errors/MultiDeclarationErrors.flx:63:18
+  tests/programs/parser_errors/MultiDeclarationErrors.flx:63:18
    |
 63 |         Pair(Int String),
    |                  ^^^^^^
@@ -180,7 +180,7 @@ error[E034]: Invalid Data Constructor
 
 I was expecting a constructor name in this `data` declaration, but I found an integer literal.
 
-  examples/parser_errors/MultiDeclarationErrors.flx:64:9
+  tests/programs/parser_errors/MultiDeclarationErrors.flx:64:9
    |
 64 |         123
    |         ^^^
@@ -193,7 +193,7 @@ error[E034]: Missing Effect Operation Colon
 
 Missing `:` in effect operation signature. Write it as `op: Type -> Return`.
 
-  examples/parser_errors/MultiDeclarationErrors.flx:68:15
+  tests/programs/parser_errors/MultiDeclarationErrors.flx:68:15
    |
 68 |         print String -> Unit
    |               ^^^^^^
@@ -206,7 +206,7 @@ error[E034]: Unexpected Token
 
 Expected `:` after effect operation name.
 
-  examples/parser_errors/MultiDeclarationErrors.flx:69:28
+  tests/programs/parser_errors/MultiDeclarationErrors.flx:69:28
    |
 69 |         log: String String -> Unit
    |                            ^^
@@ -222,7 +222,7 @@ error[E034]: Missing Constructor Field Separator
 
 I was expecting `,` or `)` between constructor fields, but I found an identifier.
 
-  examples/parser_errors/MultiDeclarationErrors.flx:73:26
+  tests/programs/parser_errors/MultiDeclarationErrors.flx:73:26
    |
 73 |     type Result = Ok(Int String) | Err(String)
    |                          ^^^^^^
@@ -235,7 +235,7 @@ error[E034]: Missing Closing Delimiter
 
 Expected `)` to close this tuple literal.
 
-  examples/parser_errors/MultiDelimiterErrors.flx:93:25
+  tests/programs/parser_errors/MultiDelimiterErrors.flx:93:25
    |
 93 |         let pair = (1, 2]
    |                         ^
@@ -251,7 +251,7 @@ error[E076]: Missing Closing Delimiter
 
 Expected a closing `]` to match this opening `[`.
 
-  examples/parser_errors/MultiDelimiterErrors.flx:94:18
+  tests/programs/parser_errors/MultiDelimiterErrors.flx:94:18
    |
 94 |         let xs = [1, 2, 3
    |                  ^
@@ -260,7 +260,7 @@ Note:
   while parsing module `MultiDelimiterErrors` > function `delimiters`
 
 note: Expected `]` before this token.
-  examples/parser_errors/MultiDelimiterErrors.flx:95:9
+  tests/programs/parser_errors/MultiDelimiterErrors.flx:95:9
    |
 95 |         let h = { "a" 1 }
    |         ^^^
@@ -270,7 +270,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/MultiDelimiterErrors.flx:95:23
+  tests/programs/parser_errors/MultiDelimiterErrors.flx:95:23
    |
 95 |         let h = { "a" 1 }
    |                       ^
@@ -286,7 +286,7 @@ error[E073]: Missing Comma
 
 Missing comma between arguments.
 
-  examples/parser_errors/MultiDelimiterErrors.flx:96:23
+  tests/programs/parser_errors/MultiDelimiterErrors.flx:96:23
    |
 96 |         let r = add(1 2)
    |                       ^
@@ -302,7 +302,7 @@ error[E034]: Missing Closing Delimiter
 
 Expected `)` to close this grouped expression.
 
-  examples/parser_errors/MultiDelimiterErrors.flx:97:23
+  tests/programs/parser_errors/MultiDelimiterErrors.flx:97:23
    |
 97 |         let g = (1 + 2]
    |                       ^
@@ -318,7 +318,7 @@ error[E034]: Missing Import Path
 
 This import needs a module path after `import`.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:118:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:118:5
     |
 118 |     import
     |     ^^^^^^
@@ -334,7 +334,7 @@ error[E034]: Missing Import Alias
 
 This import alias needs a name after `as`.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:119:17
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:119:17
     |
 119 |     import Demo as
     |                 ^^
@@ -350,7 +350,7 @@ error[E034]: Missing Import Except List
 
 Expected `[` after `except` in import.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:120:27
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:120:27
     |
 120 |     import Foo.Bar except x, y ]
     |                           ^
@@ -366,7 +366,7 @@ error[E030]: Unknown Keyword
 
 Unknown keyword `def`. Flux uses `fn` for function declarations.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:122:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:122:5
     |
 122 |     def greet(name) { name }
     |     ^^^
@@ -382,7 +382,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:122:28
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:122:28
     |
 122 |     def greet(name) { name }
     |                            ^
@@ -398,7 +398,7 @@ error[E030]: Unknown Keyword
 
 Unknown keyword `var`. Flux uses `let` for bindings.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:123:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:123:5
     |
 123 |     var count = 1
     |     ^^^
@@ -414,7 +414,7 @@ error[E034]: Unexpected Token
 
 `end` is not a keyword in Flux. Use `}` to close blocks.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:125:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:125:5
     |
 125 |     end
     |     ^^^
@@ -425,7 +425,7 @@ Hint:
 
 Note: Module Skipped
 
-I skipped module `examples/parser_errors/MultiModuleErrorsMain.flx` because its dependency `MultiAnnotationErrors` already has errors.
+I skipped module `tests/programs/parser_errors/MultiModuleErrorsMain.flx` because its dependency `MultiAnnotationErrors` already has errors.
 
 Found 28 errors and 1 note across 6 modules.
 == stdout ==

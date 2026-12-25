@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/stray_top_level_else.flx
+Fixture: tests/programs/parser_errors/stray_top_level_else.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E031]: Expected Expression
 
 Expected expression, found `else`.
 
-  examples/parser_errors/stray_top_level_else.flx:1:1
+  tests/programs/parser_errors/stray_top_level_else.flx:1:1
   |
 1 | else
   | ^^^^
@@ -19,7 +19,7 @@ error[E031]: Expected Expression
 
 Expected expression, found `->`.
 
-  examples/parser_errors/stray_top_level_else.flx:2:11
+  tests/programs/parser_errors/stray_top_level_else.flx:2:11
   |
 2 | fn main() -> Unit {}
   |           ^^

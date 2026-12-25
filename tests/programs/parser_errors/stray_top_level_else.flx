@@ -1,0 +1,30 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 2 errors • tests/programs/parser_errors/stray_top_level_else.flx
+// error[E031]: Expected Expression
+//
+// Expected expression, found `else`.
+//
+//   tests/programs/parser_errors/stray_top_level_else.flx:28:1
+//    |
+// 28 | else
+//    | ^^^^
+//
+//
+// error[E031]: Expected Expression
+//
+// Expected expression, found `->`.
+//
+//   tests/programs/parser_errors/stray_top_level_else.flx:29:11
+//    |
+// 29 | fn main() -> Unit {}
+//    |           ^^
+//
+// Found 2 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+else //~ E031
+fn main() -> Unit {} //~ E031
+

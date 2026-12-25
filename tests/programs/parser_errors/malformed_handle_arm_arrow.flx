@@ -1,0 +1,26 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/malformed_handle_arm_arrow.flx
+// error[E034]: Missing Handle Arm Arrow
+//
+// Expected `->` in handle arm.
+//
+//   tests/programs/parser_errors/malformed_handle_arm_arrow.flx:24:47
+//    |
+// 24 |     let _x = 1 handle IO { print(resume, msg) print(msg) }
+//    |                                               ^^^^^
+//
+// Hint:
+//   Handle arms use `op(resume, arg1, ...) -> body`.
+//
+// Note:
+//   while parsing function `main` > `handle` expression
+//   Suppressed 1 cascading parser diagnostic(s) likely caused by an earlier syntax error.
+// parity-expected-stderr-end
+// expect: compile_error
+
+fn main() -> Unit {
+    let _x = 1 handle IO { print(resume, msg) print(msg) } //~ E034
+}
+

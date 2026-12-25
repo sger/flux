@@ -1,0 +1,21 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/missing_import_except_bracket.flx
+// error[E034]: Missing Import Except List
+//
+// Expected `[` after `except` in import.
+//
+//   tests/programs/parser_errors/missing_import_except_bracket.flx:19:23
+//    |
+// 19 | import Foo.Bar except x, y ]
+//    |                       ^
+//
+// Hint:
+//   Import exclusions use `import Module except [Name1, Name2]`.
+// parity-expected-stderr-end
+// expect: compile_error
+
+import Foo.Bar except x, y ] //~ E034
+let after = 1
+

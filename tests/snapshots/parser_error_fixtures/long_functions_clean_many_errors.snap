@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/long_functions_clean_many_errors.flx
+Fixture: tests/programs/parser_errors/long_functions_clean_many_errors.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:2:22
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:2:22
   |
 2 |     let hash = { "a" 1 }
   |                      ^
@@ -25,7 +25,7 @@ error[E073]: Missing Comma
 
 Missing comma between arguments.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:3:20
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:3:20
   |
 3 |     let _r = add(1 2)
   |                    ^
@@ -41,7 +41,7 @@ error[E034]: Missing Else Body
 
 This `else` branch needs to start with `{`.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:4:35
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:4:35
   |
 4 |     let _label = if true { "ok" } else "bad"
   |                                   ^^^^
@@ -58,7 +58,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:5:22
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:5:22
   |
 5 |     let more = { "c" 3 }
   |                      ^
@@ -74,7 +74,7 @@ error[E073]: Missing Comma
 
 Missing comma between arguments.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:6:23
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:6:23
   |
 6 |     let _next = add(3 4)
   |                       ^
@@ -90,7 +90,7 @@ error[E034]: Missing Else Body
 
 This `else` branch needs to start with `{`.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:7:37
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:7:37
   |
 7 |     let again = if false { "left" } else "right"
   |                                     ^^^^
@@ -107,7 +107,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:11:22
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:11:22
    |
 11 |     let info = { "b" 2 }
    |                      ^
@@ -123,7 +123,7 @@ error[E073]: Missing Comma
 
 Missing comma between arguments.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:12:28
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:12:28
    |
 12 |     let _s = greet("Alice" "Bob")
    |                            ^^^^^
@@ -139,7 +139,7 @@ error[E034]: Missing Else Body
 
 This `else` branch needs to start with `{`.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:13:39
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:13:39
    |
 13 |     let _branch = if false { "left" } else "right"
    |                                       ^^^^
@@ -156,7 +156,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:14:27
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:14:27
    |
 14 |     let more_data = { "d" 4 }
    |                           ^
@@ -172,7 +172,7 @@ error[E073]: Missing Comma
 
 Missing comma between arguments.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:15:31
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:15:31
    |
 15 |     let _call = greet("Carol" "Dave")
    |                               ^^^^^^
@@ -188,7 +188,7 @@ error[E034]: Missing Else Body
 
 This `else` branch needs to start with `{`.
 
-  examples/parser_errors/long_functions_clean_many_errors.flx:16:41
+  tests/programs/parser_errors/long_functions_clean_many_errors.flx:16:41
    |
 16 |     let final_branch = if true { "up" } else "down"
    |                                         ^^^^
