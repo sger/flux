@@ -35,6 +35,12 @@ pub struct ImportedNativeSymbol {
     /// effect performed in another module miscompiled: the caller ran on with
     /// the sentinel in hand and dereferenced it (KI-034).
     pub can_suspend: bool,
+    /// True when a raw worker may call this import: its declared effect row
+    /// is empty and closed, and it takes no function. This asks for more than
+    /// `can_suspend` being false, since a program can handle `Console` or
+    /// `Clock` itself, and a worker has no uniform result to yield through.
+    // @KI-256: part b, raw workers for functions that call an import.
+    pub is_pure: bool,
 }
 
 #[derive(Debug, Clone)]

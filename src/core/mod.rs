@@ -1972,7 +1972,7 @@ impl CorePrimOp {
 
     /// Whether the primop surely returns to its caller without yielding:
     /// arithmetic, float math, comparisons, bit operations, the Int and
-    /// Float boxes and `Panic`.
+    /// Float boxes, a tuple and `Panic`.
     /// A raw Int worker (proposal 0209) may call only these, since natively
     /// a yield comes back as a sentinel in the uniform result word. The list
     /// is short on purpose: a primop left off it only costs a worker.
@@ -2051,6 +2051,7 @@ impl CorePrimOp {
                 | Self::BoxFloat
                 | Self::UnboxFloat
                 | Self::UnboxFloatMove
+                | Self::MakeTuple
                 | Self::Panic
         )
     }

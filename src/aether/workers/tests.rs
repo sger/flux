@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
-use super::{WorkerAbi, worker_call};
+use super::{PureImports, WorkerAbi, worker_call};
 use crate::compiler::Compiler;
-use crate::core::{CoreBinderId, CoreExpr, CorePrimOp, CoreProgram};
+use crate::core::{CoreBinderId, CoreExpr, CorePrimOp, CoreProgram, CoreVarRef};
 use crate::syntax::{lexer::Lexer, parser::Parser};
 
 /// The workers a native plan of `src` picks, by function name, as
@@ -52,14 +52,24 @@ fn chosen_after(
     src: &str,
     edit: impl FnOnce(&mut CoreProgram, &Compiler),
 ) -> BTreeMap<String, (Vec<bool>, bool)> {
-    let (aether, compiler) = native_plan(src);
+    chosen_with(src, &PureImports::new(), |core, compiler| edit(core, compiler))
+}
+
+/// As `chosen_after`, with `imports` as the imported functions a worker may
+/// call.
+fn chosen_with(
+    src: &str,
+    imports: &PureImports,
+    edit: impl FnOnce(&mut CoreProgram, &mut Compiler),
+) -> BTreeMap<String, (Vec<bool>, bool)> {
+    let (aether, mut compiler) = native_plan(src);
     let mut core = aether.core;
     assert!(
-        !super::choose(&core, &compiler.interner, &Default::default()).is_empty(),
+        !super::choose(&core, &compiler.interner, imports, &Default::default()).is_empty(),
         "nothing to rule out"
     );
-    edit(&mut core, &compiler);
-    let chosen = super::choose(&core, &compiler.interner, &Default::default());
+    edit(&mut core, &mut compiler);
+    let chosen = super::choose(&core, &compiler.interner, imports, &Default::default());
     named(&core, &chosen, &compiler)
 }
 
@@ -183,6 +193,92 @@ fn a_call_to_another_module_rules_a_function_out() {
     assert!(!chosen.contains_key("fib"), "{chosen:?}");
 }
 
+const CALLS_NEXT: &str = r#"
+fn next(n: Int) -> Int { n + 1 }
+fn climb(n: Int, top: Int) -> Int { if n < top { climb(next(n), top) } else { n } }
+fn main() with IO { print(climb(1, 9)) }
+"#;
+
+/// The workers of `CALLS_NEXT` when `next` is an import, called as
+/// `Steps.next`, or as `next` alone if `bare`.
+fn chosen_importing_next(imports: &PureImports, bare: bool) -> BTreeMap<String, (Vec<bool>, bool)> {
+    chosen_with(CALLS_NEXT, imports, |core, compiler| {
+        let next = core
+            .defs
+            .iter()
+            .position(|def| compiler.interner.resolve(def.name) == "next")
+            .expect("next");
+        let next = core.defs.remove(next);
+        let object = compiler.interner.intern("Steps");
+        for def in &mut core.defs {
+            edit_callees(&mut def.expr, &mut |callee| {
+                let CoreExpr::Var { var, span } = callee else { return };
+                if var.binder != Some(next.binder.id) {
+                    return;
+                }
+                let (name, span) = (var.name, *span);
+                let import = |name| CoreExpr::Var { var: CoreVarRef::unresolved(name), span };
+                *callee = if bare {
+                    import(name)
+                } else {
+                    CoreExpr::MemberAccess { object: Box::new(import(object)), member: name, span }
+                };
+            });
+        }
+    })
+}
+
+#[test]
+fn a_call_to_a_pure_import_keeps_a_worker() {
+    let qualified = PureImports::from([("Steps.next".to_string(), 1)]);
+    let climb = Some(&(vec![true, true], true));
+    assert_eq!(chosen_importing_next(&qualified, false).get("climb"), climb);
+    let exposed = PureImports::from([("next".to_string(), 1)]);
+    assert_eq!(chosen_importing_next(&exposed, true).get("climb"), climb);
+}
+
+#[test]
+fn an_import_that_may_yield_or_is_not_fully_applied_rules_a_function_out() {
+    let none = PureImports::new();
+    assert_eq!(chosen_importing_next(&none, false).get("climb"), None);
+    assert_eq!(chosen_importing_next(&none, true).get("climb"), None);
+    // One argument to a function of two gives a closure, and to a function of
+    // none calls what it returns.
+    for arity in [0, 2] {
+        let other = PureImports::from([("Steps.next".to_string(), arity)]);
+        assert_eq!(chosen_importing_next(&other, false).get("climb"), None);
+    }
+}
+
+#[test]
+fn a_function_of_the_program_hides_an_import_of_its_name() {
+    // Lowering calls the program's own `next`, which can yield here.
+    let exposed = PureImports::from([("next".to_string(), 1)]);
+    let chosen = chosen_with(CALLS_NEXT, &exposed, |core, compiler| {
+        for def in &mut core.defs {
+            if compiler.interner.resolve(def.name) == "next" {
+                set_primops(&mut def.expr, CorePrimOp::EventWait);
+            }
+            edit_callees(&mut def.expr, &mut |callee| {
+                if let CoreExpr::Var { var, .. } = callee {
+                    var.binder =
+                        var.binder.filter(|_| compiler.interner.resolve(var.name) != "next");
+                }
+            });
+        }
+    });
+    assert_eq!(chosen.get("climb"), None);
+}
+
+#[test]
+fn a_function_that_returns_a_tuple_is_a_worker() {
+    let src = r#"
+fn split(n: Int, low: Int) -> (Int, Int) { if n > 9 { split(n - 10, low + 1) } else { (low, n) } }
+fn main() with IO { let (a, b) = split(42, 0); print(a + b) }
+"#;
+    assert_eq!(abi(src, "split"), Some((vec![true, true], false)));
+}
+
 #[test]
 fn a_call_to_a_function_that_can_yield_rules_a_function_out() {
     // @KI-256: `Flow.Event.sync_id` calls the intrinsic `event_wait_id`,
@@ -220,29 +316,32 @@ fn set_primops(expr: &mut CoreExpr, to: CorePrimOp) {
 }
 
 fn rebind_calls(expr: &mut CoreExpr, from: CoreBinderId, to: CoreBinderId) {
-    if let CoreExpr::App { func, .. } = expr
-        && let CoreExpr::Var { var, .. } = func.as_mut()
-        && var.binder == Some(from)
-    {
-        var.binder = Some(to);
-    }
+    edit_callees(expr, &mut |callee| {
+        if let CoreExpr::Var { var, .. } = callee
+            && var.binder == Some(from)
+        {
+            var.binder = Some(to);
+        }
+    });
+}
+
+/// Calls `edit` on the callee of every call in `expr`.
+fn edit_callees(expr: &mut CoreExpr, edit: &mut impl FnMut(&mut CoreExpr)) {
     match expr {
-        CoreExpr::Lam { body, .. } => rebind_calls(body, from, to),
+        CoreExpr::Lam { body, .. } => edit_callees(body, edit),
         CoreExpr::App { func, args, .. } => {
-            rebind_calls(func, from, to);
-            args.iter_mut().for_each(|arg| rebind_calls(arg, from, to));
+            edit(func);
+            args.iter_mut().for_each(|arg| edit_callees(arg, edit));
         }
         CoreExpr::Let { rhs, body, .. } => {
-            rebind_calls(rhs, from, to);
-            rebind_calls(body, from, to);
+            edit_callees(rhs, edit);
+            edit_callees(body, edit);
         }
         CoreExpr::Case { scrutinee, alts, .. } => {
-            rebind_calls(scrutinee, from, to);
-            alts.iter_mut().for_each(|alt| rebind_calls(&mut alt.rhs, from, to));
+            edit_callees(scrutinee, edit);
+            alts.iter_mut().for_each(|alt| edit_callees(&mut alt.rhs, edit));
         }
-        CoreExpr::PrimOp { args, .. } => {
-            args.iter_mut().for_each(|arg| rebind_calls(arg, from, to))
-        }
+        CoreExpr::PrimOp { args, .. } => args.iter_mut().for_each(|arg| edit_callees(arg, edit)),
         _ => {}
     }
 }

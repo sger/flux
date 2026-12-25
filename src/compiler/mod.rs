@@ -1299,6 +1299,9 @@ pub struct Compiler {
     /// Whether plans give functions raw Int workers (proposal 0209). Only a
     /// native plan does: the VM's unboxes are copies.
     raw_int_workers: bool,
+    /// The imported functions a raw worker may call, for a module compiled by
+    /// itself. Empty for a merged program, which has no imports left.
+    native_pure_imports: crate::aether::workers::PureImports,
     /// One entry per module this compiler lowered while `debug_level` was
     /// enabled, in lowering order.
     debug_infos: Vec<crate::debuginfo::ProgramDebugInfo>,
@@ -1914,6 +1917,7 @@ impl Compiler {
             debug_level: crate::debuginfo::DebugLevel::None,
             owned_clone_names: HashMap::new(),
             raw_int_workers: false,
+            native_pure_imports: Default::default(),
             debug_infos: Vec::new(),
             left_debug_tables: None,
             pipe_sites: debug_sites::PipeSites::default(),
@@ -2195,7 +2199,7 @@ impl Compiler {
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
-            self.raw_int_workers,
+            self.raw_int_workers.then_some(&self.native_pure_imports),
             Some(&self.native_constructor_raw),
         )?;
         if crate::aether::verify::contract_gate() {
@@ -3014,6 +3018,7 @@ impl Compiler {
                         .copied()
                         .unwrap_or(false),
                     can_suspend: self.native_scheme_can_suspend(scheme),
+                    is_pure: self.native_scheme_is_pure(scheme),
                 }
             });
         }
@@ -3037,6 +3042,7 @@ impl Compiler {
                             .copied()
                             .unwrap_or(false),
                         can_suspend: self.native_scheme_can_suspend(scheme),
+                        is_pure: self.native_scheme_is_pure(scheme),
                     },
                 );
             }
@@ -3053,6 +3059,7 @@ impl Compiler {
                             arity: method.arity,
                             is_value: false,
                             can_suspend: true,
+                            is_pure: false,
                         }
                     });
                 }
@@ -3085,6 +3092,7 @@ impl Compiler {
                                 .copied()
                                 .unwrap_or(false),
                             can_suspend: self.native_scheme_can_suspend(scheme),
+                            is_pure: self.native_scheme_is_pure(scheme),
                         },
                     );
                 }
@@ -3112,6 +3120,7 @@ impl Compiler {
                                         .copied()
                                         .unwrap_or(false),
                                     can_suspend: self.native_scheme_can_suspend(scheme),
+                                    is_pure: self.native_scheme_is_pure(scheme),
                                 },
                             );
                         }
@@ -3132,6 +3141,7 @@ impl Compiler {
                                     arity: method.arity,
                                     is_value: false,
                                     can_suspend: true,
+                                    is_pure: false,
                                 }
                             });
                         }
@@ -3158,6 +3168,7 @@ impl Compiler {
                                         .copied()
                                         .unwrap_or(false),
                                     can_suspend: self.native_scheme_can_suspend(scheme),
+                                    is_pure: self.native_scheme_is_pure(scheme),
                                 },
                             );
                         }
@@ -3179,6 +3190,7 @@ impl Compiler {
                                         arity: method.arity,
                                         is_value: false,
                                         can_suspend: true,
+                                        is_pure: false,
                                     }
                                 });
                             }
@@ -3204,6 +3216,7 @@ impl Compiler {
                     arity: self.native_function_arity(scheme),
                     is_value: false,
                     can_suspend: self.native_scheme_can_suspend(scheme),
+                    is_pure: self.native_scheme_is_pure(scheme),
                 }
             });
         }
@@ -4148,6 +4161,17 @@ impl Compiler {
                 )
             )
         })
+    }
+
+    /// Whether a function with this scheme performs nothing, whatever it is
+    /// given: see [`crate::lir::lower::ImportedNativeSymbol::is_pure`].
+    fn native_scheme_is_pure(&self, scheme: &Scheme) -> bool {
+        let InferType::Fun(params, _, effects) = &scheme.infer_type else {
+            return false;
+        };
+        effects.tail().is_none()
+            && effects.concrete().is_empty()
+            && !params.iter().any(|param| matches!(param, InferType::Fun(..)))
     }
 
     fn build_preloaded_hm_member_schemes(
@@ -6684,6 +6708,8 @@ impl Compiler {
         self.intern_owned_clone_names(&effective_program.statements);
         // @KI-256: part b. A native module gives functions raw Int workers.
         self.raw_int_workers = true;
+        let extern_symbols = self.build_native_extern_symbols(&effective_program);
+        self.native_pure_imports = crate::aether::workers::pure_imports(&extern_symbols);
         let aether = self.lower_aether_from_program(
             &effective_program,
             optimize,
@@ -6695,7 +6721,6 @@ impl Compiler {
             self.record_debug_info(core);
         }
 
-        let extern_symbols = self.build_native_extern_symbols(&effective_program);
         let has_named_main = effective_program.statements.iter().any(|statement| {
             matches!(
                 statement,
