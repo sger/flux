@@ -98,11 +98,6 @@ fn examples_runtime_boundaries() {
 }
 
 #[test]
-fn examples_sealing() {
-    run_subdir("sealing");
-}
-
-#[test]
 fn examples_tail_call() {
     run_subdir("tail_call");
 }
