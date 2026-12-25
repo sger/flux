@@ -87,14 +87,12 @@ fn factorial(n, acc) {
 "#,
     );
 
-    assert!(rendered.contains("@flux_factorial"), "expected flux_factorial in output");
+    let factorial = llvm_function_text(&rendered, "flux_factorial");
+    assert!(factorial.contains(" = sub i64 "), "expected subtraction:\n{factorial}");
+    assert!(factorial.contains(" = mul i64 "), "expected multiplication:\n{factorial}");
     assert!(
-        rendered.contains("flux_isub") || rendered.contains("flux_sub"),
-        "expected subtraction"
-    );
-    assert!(
-        rendered.contains("flux_imul") || rendered.contains("flux_mul"),
-        "expected multiplication"
+        factorial.contains("tail call fastcc i64 @flux_factorial("),
+        "expected a tail call to itself:\n{factorial}"
     );
 }
 
@@ -108,8 +106,13 @@ fn fibonacci(n) {
 "#,
     );
 
-    assert!(rendered.contains("@flux_fibonacci"), "expected flux_fibonacci in output");
-    assert!(rendered.contains("flux_iadd") || rendered.contains("flux_add"), "expected addition");
+    let fibonacci = llvm_function_text(&rendered, "flux_fibonacci");
+    assert_eq!(
+        fibonacci.matches("call fastcc i64 @flux_fibonacci(").count(),
+        2,
+        "expected two calls to itself:\n{fibonacci}"
+    );
+    assert!(fibonacci.contains(" = add i64 %"), "expected addition:\n{fibonacci}");
 }
 
 #[test]

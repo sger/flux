@@ -20,10 +20,6 @@ target datalayout = "e-m:e-p:64:64-i64:64-n8:16:32:64-S128"
 
 @flux_heap = external thread_local(initialexec) global [35 x ptr]
 
-@flux_idiv.div_zero_msg = private constant [16 x i8] [i8 68, i8 105, i8 118, i8 105, i8 115, i8 105, i8 111, i8 110, i8 32, i8 98, i8 121, i8 32, i8 122, i8 101, i8 114, i8 111]
-
-@flux_imod.div_zero_msg = private constant [16 x i8] [i8 68, i8 105, i8 118, i8 105, i8 115, i8 105, i8 111, i8 110, i8 32, i8 98, i8 121, i8 32, i8 122, i8 101, i8 114, i8 111]
-
 declare ccc void @flux_dup(i64) nounwind
 
 declare ccc void @flux_drop(i64) nounwind
@@ -46,28 +42,11 @@ declare ccc ptr @flux_bump_alloc_slow_filled(i32, i32, i32) nounwind
 
 declare ccc void @llvm.memset.p0.i64(ptr, i8, i64, i1) nocallback nounwind
 
-declare ccc void @flux_panic(i64) nounwind
-
-declare ccc i64 @flux_string_new(ptr, i32) nounwind
-
 declare ccc void @flux_panic_division_by_zero_at(i64, i64) noreturn cold
 
 declare ccc i64 @flux_box_float_rt(double) nounwind
 
 declare ccc double @flux_unbox_float_rt(i64) nounwind
-
-define internal fastcc i64 @flux_tag_int(i64 %raw) alwaysinline uwtable {
-entry:
-  %shifted = shl i64 %raw, 1
-  %tagged = or i64 %shifted, 1
-  ret i64 %tagged
-}
-
-define internal fastcc i64 @flux_untag_int(i64 %val) alwaysinline uwtable {
-entry:
-  %raw = ashr i64 %val, 1
-  ret i64 %raw
-}
 
 define internal fastcc i1 @flux_is_ptr(i64 %val) alwaysinline uwtable {
 entry:
@@ -355,65 +334,6 @@ slow:
   ret ptr %slow_ptr
 }
 
-define internal fastcc i64 @flux_iadd(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %result_raw = add i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_isub(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %result_raw = sub i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_imul(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %result_raw = mul i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_idiv(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %is_zero = icmp eq i64 %b_raw, 0
-  br i1 %is_zero, label %panic, label %safe
-panic:
-  %msg = call ccc i64 @flux_string_new(ptr @flux_idiv.div_zero_msg, i32 16)
-  call ccc void @flux_panic(i64 %msg)
-  unreachable
-safe:
-  %result_raw = sdiv i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_imod(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %is_zero = icmp eq i64 %b_raw, 0
-  br i1 %is_zero, label %panic, label %safe
-panic:
-  %msg = call ccc i64 @flux_string_new(ptr @flux_imod.div_zero_msg, i32 16)
-  call ccc void @flux_panic(i64 %msg)
-  unreachable
-safe:
-  %result_raw = srem i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
 define internal fastcc i64 @flux_idiv_at(i64 %a, i64 %b, i64 %line, i64 %column) alwaysinline uwtable {
 entry:
   %is_zero = icmp eq i64 %b, 0
@@ -441,14 +361,6 @@ safe:
   %is_minus_one = icmp eq i64 %b, -1
   %divisor = select i1 %is_minus_one, i64 1, i64 %b
   %result = srem i64 %a, %divisor
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_ineg(i64 %a) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %neg = sub i64 0, %a_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %neg)
   ret i64 %result
 }
 
@@ -488,23 +400,6 @@ entry:
   ret i64 %result
 }
 
-define internal fastcc i64 @flux_fmod(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_f = call ccc double @flux_unbox_float_rt(i64 %a)
-  %b_f = call ccc double @flux_unbox_float_rt(i64 %b)
-  %result_f = frem double %a_f, %b_f
-  %result = call ccc i64 @flux_box_float_rt(double %result_f)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_fneg(i64 %a) alwaysinline uwtable {
-entry:
-  %a_f = call ccc double @flux_unbox_float_rt(i64 %a)
-  %neg = fsub double 0.0, %a_f
-  %result = call ccc i64 @flux_box_float_rt(double %neg)
-  ret i64 %result
-}
-
 define internal fastcc i64 @flux_not(i64 %a) alwaysinline uwtable {
 entry:
   %is_false = icmp eq i64 %a, 2
@@ -534,76 +429,4 @@ entry:
   %combined = or i1 %a_is_true, %b_is_true
   %result = select i1 %combined, i64 4, i64 2
   ret i64 %result
-}
-
-define internal fastcc i64 @flux_add(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_iadd(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fadd(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_sub(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_isub(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fsub(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_mul(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_imul(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fmul(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_div(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_idiv(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fdiv(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_mod(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_imod(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fmod(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_neg(i64 %a) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_ineg(i64 %a)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fneg(i64 %a)
-  ret i64 %float_result
 }

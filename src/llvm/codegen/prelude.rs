@@ -45,8 +45,6 @@ pub fn flux_prelude_symbol(name: &str) -> GlobalId {
 
 pub fn emit_prelude(module: &mut LlvmModule) {
     emit_ptrtag_constants(module);
-    emit_tag_int(module);
-    emit_untag_int(module);
     emit_is_ptr(module);
     emit_dup(module);
     emit_drop(module);
@@ -84,67 +82,6 @@ fn emit_ptrtag_constants(module: &mut LlvmModule) {
             attrs: vec![],
         });
     }
-}
-
-fn emit_tag_int(module: &mut LlvmModule) {
-    let name = "flux_tag_int";
-    if has_function(module, name) {
-        return;
-    }
-    // Pointer-tag int: (raw << 1) | 1
-    module.functions.push(LlvmFunction {
-        linkage: Linkage::Internal,
-        name: flux_prelude_symbol(name),
-        sig: unary_i64_sig(),
-        params: vec![LlvmLocal("raw".into())],
-        attrs: helper_attrs(),
-        blocks: vec![LlvmBlock {
-            label: LabelId("entry".into()),
-            instrs: vec![
-                LlvmInstr::Binary {
-                    dst: LlvmLocal("shifted".into()),
-                    op: LlvmValueKind::Shl,
-                    ty: LlvmType::i64(),
-                    lhs: local("raw"),
-                    rhs: const_i64_operand(1),
-                },
-                LlvmInstr::Binary {
-                    dst: LlvmLocal("tagged".into()),
-                    op: LlvmValueKind::Or,
-                    ty: LlvmType::i64(),
-                    lhs: local("shifted"),
-                    rhs: const_i64_operand(1),
-                },
-            ],
-            term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("tagged") },
-        }],
-    });
-}
-
-fn emit_untag_int(module: &mut LlvmModule) {
-    let name = "flux_untag_int";
-    if has_function(module, name) {
-        return;
-    }
-    // Pointer-tag untag int: val >> 1 (arithmetic shift preserves sign)
-    module.functions.push(LlvmFunction {
-        linkage: Linkage::Internal,
-        name: flux_prelude_symbol(name),
-        sig: unary_i64_sig(),
-        params: vec![LlvmLocal("val".into())],
-        attrs: helper_attrs(),
-        blocks: vec![LlvmBlock {
-            label: LabelId("entry".into()),
-            instrs: vec![LlvmInstr::Binary {
-                dst: LlvmLocal("raw".into()),
-                op: LlvmValueKind::AShr,
-                ty: LlvmType::i64(),
-                lhs: local("val"),
-                rhs: const_i64_operand(1),
-            }],
-            term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("raw") },
-        }],
-    });
 }
 
 pub(super) fn emit_is_ptr(module: &mut LlvmModule) {
@@ -1875,19 +1812,11 @@ mod tests {
     }
 
     #[test]
-    fn emits_tag_int_and_untag_int_helpers() {
+    fn emits_the_tag_constants() {
         let mut module = LlvmModule::new();
         emit_prelude(&mut module);
         let rendered = render_module(&module);
         assert!(rendered.contains("@flux.ptrtag.none = private constant i64 0"));
-        assert!(
-            rendered.contains("define internal fastcc i64 @flux_tag_int(i64 %raw) alwaysinline")
-        );
-        // Pointer-tag: shl + or 1
-        assert!(rendered.contains("%shifted = shl i64 %raw, 1"));
-        assert!(rendered.contains("%tagged = or i64 %shifted, 1"));
-        // Untag: ashr by 1
-        assert!(rendered.contains("%raw = ashr i64 %val, 1"));
     }
 
     /// An inline Int is shifted, a box is loaded, and only the unbox that is
