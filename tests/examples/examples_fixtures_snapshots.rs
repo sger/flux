@@ -143,11 +143,6 @@ fn examples_sealing() {
 }
 
 #[test]
-fn examples_strict_types() {
-    run_subdir("strict_types");
-}
-
-#[test]
 fn examples_tail_call() {
     run_subdir("tail_call");
 }

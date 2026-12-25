@@ -17,6 +17,11 @@ fn programs_generics() {
 }
 
 #[test]
+fn programs_strict_types() {
+    run_subdir("strict_types");
+}
+
+#[test]
 fn programs_type_classes() {
     run_subdir("type_classes");
 }
