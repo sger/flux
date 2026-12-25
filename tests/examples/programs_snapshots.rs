@@ -17,6 +17,11 @@ fn programs_diagnostics() {
 }
 
 #[test]
+fn programs_flow() {
+    run_subdir("flow");
+}
+
+#[test]
 fn programs_generics() {
     run_subdir("generics");
 }

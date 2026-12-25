@@ -1,18 +1,18 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/flow/base_alias_error.flx
+Fixture: tests/programs/flow/base_duplicate_except_error.flx
 == compile ==
 failed (compile)
 == diagnostics ==
 error[E012]: Unknown Module Member
 
-Module `Flow` has no member named `len`.
+Module `Flow` has no member named `print`.
 
-  examples/flow/base_alias_error.flx:10:11
+  tests/programs/flow/base_duplicate_except_error.flx:10:5
    |
-10 |     print(Core.len([1, 2, 3]))
-   |           ^^^^^^^^
+10 |     Flow.print("unreachable")
+   |     ^^^^^^^^^^
 
 Hint:
   Check the module's public members or import the correct module.
