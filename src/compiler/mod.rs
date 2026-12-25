@@ -1207,6 +1207,8 @@ pub struct Compiler {
     /// so `import M exposing (..)` can pull public ADT type names (and their
     /// constructors) into scope alongside functions.
     pub(super) module_adt_visibility: HashMap<(Symbol, Symbol), bool>,
+    /// The private types of the other modules, for inference to name.
+    pub(super) private_types: crate::ast::type_infer::PrivateTypes,
     pub(super) native_constructor_tags: HashMap<Symbol, i32>,
     pub(super) next_native_constructor_tag: i32,
     /// How many trailing Float fields each constructor's native cell stores
@@ -1872,6 +1874,7 @@ impl Compiler {
             module_member_is_value: HashMap::new(),
             module_adt_constructors: HashMap::new(),
             module_adt_visibility: HashMap::new(),
+            private_types: Default::default(),
             native_constructor_tags: HashMap::new(),
             next_native_constructor_tag: 5,
             native_constructor_raw: HashMap::new(),
@@ -2843,6 +2846,7 @@ impl Compiler {
         self.preload_ctor_types_from_program(program);
         self.collect_module_function_visibility(program);
         self.collect_module_adt_constructors(program);
+        self.note_private_types(program);
         // Register dep ADT types so cross-module type references in function
         // signatures (e.g. `s: Flow.Async.Scope`) pass the unknown-type check.
         for statement in &program.statements {
@@ -3809,6 +3813,15 @@ impl Compiler {
         }
     }
 
+    /// Record `program`'s private types, so that a read of one's field from
+    /// another module is reported as that.
+    ///
+    /// @KI-342: a value can come through a module in between, so this takes
+    /// every module of the build, not only the ones imported by name.
+    pub fn note_private_types(&mut self, program: &Program) {
+        self.private_types.record(program, &self.interner);
+    }
+
     fn collect_module_adt_constructors(&mut self, program: &Program) {
         for statement in &program.statements {
             self.collect_module_adt_constructors_from_statement(statement, None);
@@ -4393,6 +4406,7 @@ impl Compiler {
             preloaded_effect_op_signatures: self.effect_op_signatures.clone(),
             effect_row_aliases: self.effect_row_aliases.clone(),
             preloaded_adt_data: self.preloaded_adt_data_statements(),
+            private_types: self.private_types.clone(),
         }
     }
 

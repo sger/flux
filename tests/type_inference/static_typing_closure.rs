@@ -72,6 +72,7 @@ fn infer_scheme(source: &str, name: &str) -> (String, String) {
             effect_row_aliases: HashMap::new(),
             class_env: Some(class_env),
             preloaded_adt_data: Vec::new(),
+            private_types: Default::default(),
         },
     );
     let sym = interner.lookup(name).unwrap_or_else(|| panic!("name `{name}` was never interned"));
