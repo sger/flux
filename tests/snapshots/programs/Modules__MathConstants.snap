@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/Modules/MathConstants.flx
+== compile ==
+failed (module)
+== diagnostics ==
+error[E024]: Module Path Mismatch
+
+Module name `Modules.MathConstants` doesn't match file path `tests/programs/Modules/MathConstants.flx`.
+
+  tests/programs/Modules/MathConstants.flx:6:1
+  |
+6 | module Modules.MathConstants {
+  | ^
+
+Hint:
+  Rename the module or move the file to match.
+== stdout ==
+<not executed>

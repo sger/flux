@@ -4185,7 +4185,7 @@ leak: 1 block still live at exit
 The exit code is 3. Each read leaves one block: two calls through `m.square`
 leave 2, and a function that reads `m.f` on each of 10 turns leaves 10. Seen
 in `tests/parity/import_member_access.flx` and
-`examples/namespaces/namespace_member_access_ok.flx`. The VM prints the same.
+`tests/programs/namespaces/namespace_member_access_ok.flx`. The VM prints the same.
 
 **The cause.** A record literal is a map, and LIR lowers a read of one of its
 members to `HamtGet` and then `Unwrap`: `flux_hamt_get_option` returns a new

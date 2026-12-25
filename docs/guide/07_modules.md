@@ -1,13 +1,13 @@
 # Chapter 7 — Modules
 
-> Full examples: [`examples/Modules/`](../../examples/Modules/), [`examples/imports/`](../../examples/imports/), [`examples/guide/using_modules.flx`](../../examples/guide/using_modules.flx)
+> Full examples: [`tests/programs/Modules/`](../../tests/programs/Modules/), [`tests/programs/imports/`](../../tests/programs/imports/), [`examples/guide/using_modules.flx`](../../examples/guide/using_modules.flx)
 
 ## Declaring a Module
 
 A module groups related functions under a qualified namespace. Module names must be PascalCase and must match the file path.
 
 ```flux
-// File: examples/Modules/Math.flx
+// File: tests/programs/Modules/Math.flx
 module Modules.Math {
     public fn square(x) { x * x }
     public fn cube(x)   { x * square(x) }
@@ -29,7 +29,7 @@ module Modules.Math {
 }
 ```
 
-> See [`examples/Modules/Math.flx`](../../examples/Modules/Math.flx).
+> See [`tests/programs/Modules/Math.flx`](../../tests/programs/Modules/Math.flx).
 
 ## Importing a Module
 
@@ -49,7 +49,7 @@ print(M.square(5))  // 25
 print(M.cube(3))    // 27
 ```
 
-> See [`examples/imports/alias_import_script.flx`](../../examples/imports/alias_import_script.flx).
+> See [`tests/programs/imports/alias_import_script.flx`](../../tests/programs/imports/alias_import_script.flx).
 
 ## Module Search Roots
 
@@ -68,7 +68,7 @@ cargo run -- --root examples --root lib examples/guide/using_list_module.flx
 A module can span multiple files or group utilities logically:
 
 ```flux
-// examples/Modules/StringUtils.flx
+// tests/programs/Modules/StringUtils.flx
 module Modules.StringUtils {
     public fn capitalize(s) {
         upper(substring(s, 0, 1)) + substring(s, 1, len(s))

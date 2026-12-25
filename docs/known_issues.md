@@ -3439,7 +3439,7 @@ llvm linker failed: cc failed (exit 1): Undefined symbols for architecture arm64
 ```
 
 The VM compiles and exits 0. The same holds for `lib/Flume/Build/Graph.flx`.
-A single module without `main` (`examples/Modules/TestSupport/Math.flx`)
+A single module without `main` (`tests/programs/Modules/TestSupport/Math.flx`)
 links, so the difference is in how the multi-module native build emits the
 entry point.
 

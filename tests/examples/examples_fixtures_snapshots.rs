@@ -38,11 +38,6 @@ fn examples_module_graph() {
 }
 
 #[test]
-fn examples_modules() {
-    run_subdir("Modules");
-}
-
-#[test]
 fn examples_aether() {
     run_subdir("aether");
 }
@@ -93,18 +88,8 @@ fn examples_http() {
 }
 
 #[test]
-fn examples_imports() {
-    run_subdir("imports");
-}
-
-#[test]
 fn examples_io() {
     run_subdir("io");
-}
-
-#[test]
-fn examples_namespaces() {
-    run_subdir("namespaces");
 }
 
 #[test]

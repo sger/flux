@@ -17,6 +17,21 @@ fn programs_generics() {
 }
 
 #[test]
+fn programs_imports() {
+    run_subdir("imports");
+}
+
+#[test]
+fn programs_modules() {
+    run_subdir("Modules");
+}
+
+#[test]
+fn programs_namespaces() {
+    run_subdir("namespaces");
+}
+
+#[test]
 fn programs_primop() {
     run_subdir("primop");
 }

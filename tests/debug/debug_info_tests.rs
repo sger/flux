@@ -100,8 +100,8 @@ fn dump_pattern_binders() {
 fn dump_gives_each_module_its_own_file() {
     assert_dump_snapshot(
         "two_modules",
-        "examples/imports/test_import_math.flx",
-        &["--root", "examples"],
+        "tests/programs/imports/test_import_math.flx",
+        &["--root", "tests/programs"],
     );
 }
 
