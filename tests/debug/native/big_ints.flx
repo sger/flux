@@ -1,0 +1,11 @@
+// Ints past 63 bits, raw in a variable and boxed in a parameter and a list.
+fn show_ints(xs: List<Int>, n: Int) -> Int with Console {
+    let double = n * 2
+    print(double)
+    len(xs) + n
+}
+
+fn main() with IO {
+    let big = 4611686018427387904
+    print(show_ints([big, 3, -big - 1], big))
+}
