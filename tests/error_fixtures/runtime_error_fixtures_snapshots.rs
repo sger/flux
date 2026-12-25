@@ -143,7 +143,10 @@ fn runtime_error_fixtures_snapshot() {
 
 #[test]
 fn generics_runtime_fixtures_snapshot() {
-    snapshot_runtime_dir("tests/programs/generics/failing/runtime", "../snapshots/generics_runtime");
+    snapshot_runtime_dir(
+        "tests/programs/generics/failing/runtime",
+        "../snapshots/generics_runtime",
+    );
 }
 
 /// The type checker now catches boundary argument mismatches at compile time

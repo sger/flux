@@ -420,13 +420,10 @@ fn stage_filtering_suppresses_effects_but_all_errors_preserves_them() {
     );
     write_file(
         &root.join("EffectBroken.flx"),
-        include_str!(
-            "../programs/compiler_errors/adversarial/stage_all_errors/EffectBroken.flx"
-        ),
+        include_str!("../programs/compiler_errors/adversarial/stage_all_errors/EffectBroken.flx"),
     );
     let entry = root.join("Main.flx");
-    let source =
-        include_str!("../programs/compiler_errors/adversarial/stage_all_errors/Main.flx");
+    let source = include_str!("../programs/compiler_errors/adversarial/stage_all_errors/Main.flx");
     write_file(&entry, source);
 
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);
@@ -458,9 +455,7 @@ fn common_dev_mistakes_graph_reports_broad_compiler_errors() {
     );
     write_file(
         &root.join("HiddenApi.flx"),
-        include_str!(
-            "../programs/compiler_errors/adversarial/common_dev_mistakes/HiddenApi.flx"
-        ),
+        include_str!("../programs/compiler_errors/adversarial/common_dev_mistakes/HiddenApi.flx"),
     );
     write_file(
         &root.join("MissingPublicAccess.flx"),
@@ -506,9 +501,7 @@ fn common_dev_mistakes_graph_reports_broad_compiler_errors() {
     );
     write_file(
         &root.join("WrongArity.flx"),
-        include_str!(
-            "../programs/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx"
-        ),
+        include_str!("../programs/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx"),
     );
 
     let entry = root.join("Main.flx");
