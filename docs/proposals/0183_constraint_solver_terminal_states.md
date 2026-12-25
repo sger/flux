@@ -86,7 +86,7 @@ Four hypotheses are already ruled out; see
 
 **2. Fix [KI-082](../known_issues_resolved.md#ki-082) — a generalized function masks an
 arity error.** `add(1, 2, 3)` reports `E430` instead of `E056`. Diagnostic
-quality, not correctness, but `examples/diagnostics/hint_demos/function_arg_mismatch.flx`
+quality, not correctness, but `tests/programs/diagnostics/hint_demos/function_arg_mismatch.flx`
 exists to demonstrate `E056`, so R7 cannot be green without it.
 
 **3. Land R6a — generalize unannotated definitions.** The patch is written and
