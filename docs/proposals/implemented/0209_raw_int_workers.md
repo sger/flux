@@ -438,6 +438,11 @@ Read from the compilers' sources (GHC at `853d113a7f`; paths relative to
 ## Future possibilities
 [future-possibilities]: #future-possibilities
 
+- **Since KI-039:** Ints natively have all 64 bits, so nothing is truncated
+  at a wrapper or a uniform position any more. A call of another module's
+  function no longer rules a worker out when its type says it is pure: no
+  effects, no function among its parameters, and called with exactly its
+  arguments. The import itself is still called with uniform words.
 - **S2: cross-module workers.** An importer can't work out from a scheme
   whether a function qualifies, since that depends on its body. It would
   need a field in the module interface beside `borrow_signatures`, and so
