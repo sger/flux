@@ -9,7 +9,14 @@ doesn't parse it.
 cargo run -- fmt examples/guide/variables.flx
 ```
 
-This rewrites the file. `cargo fmt` is a different tool, which formats the compiler's own Rust code.
+This rewrites the file. With `--check`, it leaves the file alone and fails if the file isn't
+formatted:
+
+```bash
+cargo run -- fmt --check examples/guide/variables.flx
+```
+
+`cargo fmt` is a different tool, which formats the compiler's own Rust code.
 
 ## How it works
 
