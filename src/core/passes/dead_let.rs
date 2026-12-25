@@ -34,7 +34,10 @@ pub fn elim_dead_let(expr: CoreExpr) -> CoreExpr {
         | CoreExpr::Case { .. }
         | CoreExpr::Con { .. }
         | CoreExpr::PrimOp { .. }
-        | CoreExpr::Return { .. } => map_children(expr, elim_dead_let),
+        | CoreExpr::Return { .. }
+        | CoreExpr::TyLam { .. }
+        | CoreExpr::TyApp { .. }
+        | CoreExpr::Typed { .. } => map_children(expr, elim_dead_let),
         other => other,
     }
 }

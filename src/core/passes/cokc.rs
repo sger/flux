@@ -48,7 +48,10 @@ pub fn case_of_known_constructor(expr: CoreExpr) -> CoreExpr {
         | CoreExpr::PrimOp { .. }
         | CoreExpr::Return { .. }
         | CoreExpr::Perform { .. }
-        | CoreExpr::Handle { .. } => map_children(expr, case_of_known_constructor),
+        | CoreExpr::Handle { .. }
+        | CoreExpr::TyLam { .. }
+        | CoreExpr::TyApp { .. }
+        | CoreExpr::Typed { .. } => map_children(expr, case_of_known_constructor),
         other => other,
     }
 }

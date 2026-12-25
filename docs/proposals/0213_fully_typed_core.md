@@ -665,6 +665,55 @@ Gate: the value rules are clean after every pass, for the corpus and fuzz.
 - 3.7 The lint runs after every pass under `--verify-each`; measure whether
   it can stay on by default at the stage points.
 
+Outcome, 2026-12-24 on `feat/typed-core-p3`: 3.1 to 3.7 are done and the gate
+passed. With `FLUX_VERIFY_EACH=1` the test suite passes, the corpus has no typed
+lint failure, and fuzz seeds 1 and 2, and seed 1 with classes, values and
+effects, have none either. What Phase 3 decided:
+
+- **Types are erased after the last Core pass**, at the end of `normalize`, so
+  Aether and both backends still see Core without `TyLam`, `TyApp` and `Typed`.
+- **A pass looks through the type nodes** for the shape it wants
+  (`CoreExpr::untyped`, `src/core/passes/type_layers.rs`) and puts them back
+  around what it builds. They count as nothing in `expr_size`, so no inlining
+  limit moved.
+- **An accepted mismatch is marked on its expression** before the first pass,
+  as a `Typed` of an unknown type. Phase 2 found it by its place in the source,
+  which a pass that copies code would repeat. The exemptions are the same four.
+- **A type variable must stay under the `TyLam` that binds it.** Phase 2 lets a
+  variable nothing binds match any type, which hid a pass that forgot to
+  substitute one. The lint now remembers which variables a definition bound
+  before the pass (`src/core/passes/lint/type_scope.rs`).
+- **A binder's type stays an `Option` in Rust.** Aether makes binders after the
+  erasure, with a representation and no type. The lint requires one of every
+  binder the Core passes make, and `core_untyped_binders` now counts the Core
+  given to Aether, not Aether's output.
+- **A copy `spec_args` makes for a function or a dictionary has the most general
+  type its argument allows**, since calls at different types share the copy
+  (`src/core/passes/type_unify.rs`). It is polymorphic in the rest.
+- **3.4 needed no work in `dict_elaborate`**, whose dictionaries Phase 2 typed.
+  What was left is in `spec_args`, which selects methods from them.
+- **An operation's evidence keeps the handler's `resume` binder**, at the type
+  `(r) -> r`, where 3.5 planned a fresh one. Only one of the two is ever in
+  scope.
+- **ANF's temporaries get their representation from their type**, so a call that
+  returns a Float now binds a raw Float. `scalar_result_reps` went with
+  `type_call_results`.
+- **The type rules stay on at the stage points in every compile**: after
+  lowering, after each round of simplification and after normalization.
+  `--verify-each` adds a check after each pass.
+- **What it costs**, in instructions on 14 programs compiled to bytecode against
+  `main`: keeping the types adds 2.4 to 4.6%, and 3.6 to 6.9% with `-O`. Running
+  the type rules after simplification and after normalization adds 0.4 to 1.2%
+  more. The compiler allocates 12.7% more over the parity corpus, about 10% per
+  program and 15% with `-O`. The programs it makes are level with `main`'s: the
+  VM runs the same instructions and allocations, and the native benchmarks are
+  within 0.5% or better.
+
+KI-339 was found here, by reading a pass and not by the lint: natively, a clause
+that calls `resume` before its last act could lose the rest of the clause.
+The lint found KI-340, where inference accepted a call of `list` at any type, and
+KI-341, which is open: a function generalised over the type of a helper it calls.
+
 #### Phase 4: effect rows checked as limits (M)
 
 Gate: the effect rules are clean after every pass, for the corpus and fuzz,
@@ -754,8 +803,6 @@ compiling), and `cargo xtask verify`.
 
 - Should a binder keep `rep` before Aether at all, or should passes call
   `rep_of(ty)` when they need it?
-- Is the typed lint cheap enough to stay on in normal compiles at the stage
-  points, as the structural lint is today?
 - May the optimiser drop an unused call to a pure function that might not
   terminate? Rows don't track non-termination.
 - Should `Panic` become an ordinary row label, so declared rows say when a
