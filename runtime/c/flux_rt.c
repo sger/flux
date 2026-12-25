@@ -273,6 +273,11 @@ static void flux_out_printf(const char *fmt, ...) {
     va_end(args);
 }
 
+static void flux_print_double(double d) {
+    char buf[FLUX_DOUBLE_TEXT_MAX];
+    flux_out_write(buf, (size_t)flux_format_double(d, buf));
+}
+
 /* Internal: print a value without trailing newline. */
 static void flux_print_value(int64_t val) {
     /* Integer: LSB = 1 */
@@ -318,7 +323,7 @@ static void flux_print_value(int64_t val) {
         uint8_t obj = flux_obj_tag(ptr);
         if (obj == FLUX_OBJ_FLOAT) {
             double d = flux_unbox_float(val);
-            flux_out_printf("%.15g", d);
+            flux_print_double(d);
         } else if (obj == FLUX_OBJ_STRING) {
             /* String: { obj_tag, _pad[3], len, data[] } */
             uint32_t len = *(uint32_t *)((char *)ptr + 4);
@@ -418,7 +423,7 @@ static void flux_print_value(int64_t val) {
                     for (int32_t i = 0; i < field_count; i++) {
                         if (i > 0) flux_out_printf(", ");
                         if (flux_adt_field_is_raw(ptr, i)) {
-                            flux_out_printf("%.15g", flux_raw_float(fields[i]));
+                            flux_print_double(flux_raw_float(fields[i]));
                         } else {
                             flux_print_value(fields[i]);
                         }

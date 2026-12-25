@@ -837,6 +837,9 @@ int64_t flux_string_length(int64_t s);
 int64_t flux_int_to_string(int64_t n);
 int64_t flux_float_to_string(int64_t f);
 int64_t flux_double_to_string(double d);
+/* The longest text of a double is 327 bytes, a small one with 17 digits. */
+#define FLUX_DOUBLE_TEXT_MAX 336
+int flux_format_double(double d, char *out);
 int64_t flux_string_to_int(int64_t s);
 int     flux_string_eq(int64_t a, int64_t b);
 
