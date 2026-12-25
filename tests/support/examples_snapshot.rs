@@ -304,8 +304,8 @@ fn collect_roots(
 ) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> =
         header_roots.iter().map(|root| workspace_root.join(root)).collect();
-    if fixture_rel.starts_with("examples/runtime_boundaries/RuntimeBoundaries/") {
-        roots.push(workspace_root.join("examples/runtime_boundaries"));
+    if fixture_rel.starts_with("tests/programs/runtime_boundaries/RuntimeBoundaries/") {
+        roots.push(workspace_root.join("tests/programs/runtime_boundaries"));
     }
     if let Some(parent) = fixture.parent() {
         roots.push(parent.to_path_buf());

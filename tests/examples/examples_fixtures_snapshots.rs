@@ -93,11 +93,6 @@ fn examples_performance() {
 }
 
 #[test]
-fn examples_runtime_boundaries() {
-    run_subdir("runtime_boundaries");
-}
-
-#[test]
 fn examples_tail_call() {
     run_subdir("tail_call");
 }
@@ -105,9 +100,4 @@ fn examples_tail_call() {
 #[test]
 fn examples_tests() {
     run_subdir("tests");
-}
-
-#[test]
-fn examples_type_inference() {
-    run_subdir("type_inference");
 }
