@@ -1,0 +1,32 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/missing_class_method_name.flx
+// error[E034]: Missing Method Name
+//
+// Expected method name after `fn` in class declaration.
+//
+//   tests/programs/parser_errors/missing_class_method_name.flx:26:8
+//    |
+// 26 |     fn (x: a) -> Int
+//    |        ^
+//
+// Hint:
+//   Class methods use `fn name(x: a, y: a) -> ReturnType`.
+// parity-expected-stderr-end
+// expect: compile_error
+
+// Missing method name after `fn` in class declaration.
+//
+// Expected: E034 Missing Method Name
+//   "Expected method name after `fn` in class declaration."
+//   Help: "Class methods use `fn name(x: a, y: a) -> ReturnType`."
+
+class Sizeable<a> {
+    fn (x: a) -> Int //~ E034
+}
+
+fn main() {
+    42
+}
+

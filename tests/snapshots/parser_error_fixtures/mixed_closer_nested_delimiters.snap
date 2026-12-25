@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/mixed_closer_nested_delimiters.flx
+Fixture: tests/programs/parser_errors/mixed_closer_nested_delimiters.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E076]: Missing Closing Delimiter
 
 Expected a closing `]` to match this opening `[`.
 
-  examples/parser_errors/mixed_closer_nested_delimiters.flx:2:17
+  tests/programs/parser_errors/mixed_closer_nested_delimiters.flx:2:17
   |
 2 |     let value = [add(1, 2}]
   |                 ^
@@ -18,7 +18,7 @@ Note:
   while parsing function `main`
 
 note: Expected `]` before this token.
-  examples/parser_errors/mixed_closer_nested_delimiters.flx:2:26
+  tests/programs/parser_errors/mixed_closer_nested_delimiters.flx:2:26
   |
 2 |     let value = [add(1, 2}]
   |                          ^
@@ -28,7 +28,7 @@ error[E076]: Missing Closing Delimiter
 
 Expected a closing `)` to match this opening `(`.
 
-  examples/parser_errors/mixed_closer_nested_delimiters.flx:2:21
+  tests/programs/parser_errors/mixed_closer_nested_delimiters.flx:2:21
   |
 2 |     let value = [add(1, 2}]
   |                     ^
@@ -37,7 +37,7 @@ Note:
   while parsing function `main`
 
 note: Expected `)` before this token.
-  examples/parser_errors/mixed_closer_nested_delimiters.flx:2:26
+  tests/programs/parser_errors/mixed_closer_nested_delimiters.flx:2:26
   |
 2 |     let value = [add(1, 2}]
   |                          ^

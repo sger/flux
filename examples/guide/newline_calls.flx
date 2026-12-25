@@ -3,8 +3,8 @@
 // own lines never need `;` between them.
 //
 // Programs that this rule rejects are in
-//   examples/parser_errors/newline_paren_in_call_args.flx
-//   examples/parser_errors/newline_brace_after_constructor.flx
+//   tests/programs/parser_errors/newline_paren_in_call_args.flx
+//   tests/programs/parser_errors/newline_brace_after_constructor.flx
 //   examples/compiler_errors/newline_minus_continues_e300.flx
 //   examples/compiler_errors/newline_same_line_call_e300.flx
 // parity-expected-stdout-begin

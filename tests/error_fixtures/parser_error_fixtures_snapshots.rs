@@ -10,7 +10,7 @@ fn parser_error_fixtures_snapshot() {
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let cases = examples_snapshot::run_fixture_dir_snapshots_stripping_parity_metadata(
         workspace_root,
-        "examples/parser_errors",
+        "tests/programs/parser_errors",
     )
     .unwrap_or_else(|e| panic!("{e}"));
 

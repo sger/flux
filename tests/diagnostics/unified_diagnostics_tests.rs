@@ -268,7 +268,7 @@ fn parser_example_max_error_cap_enforcement() {
     let root = root_scratch.path().to_path_buf();
     let entry = root.join("Main.flx");
     let source =
-        include_str!("../../examples/parser_errors/max_errors_many_functions_missing_brace.flx");
+        include_str!("../programs/parser_errors/max_errors_many_functions_missing_brace.flx");
     write_file(&entry, source);
 
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);
