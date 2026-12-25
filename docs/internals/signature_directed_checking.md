@@ -108,7 +108,7 @@ parameter annotated + return type annotated). Used in:
   helpers are *not* pre-declared, because `Scheme::mono(fresh_var)` with
   empty `forall` would cross-pollinate type parameters across distinct
   callers. See
-  [proposal_0159_investigation.md](proposal_0159_investigation.md) for
+  [proposal 0159](../proposals/implemented/0159_signature_directed_checking_and_skolemisation.md) for
   the worked example (`sort_by` + `merge_sort_by` in `Flow.List`).
 
 Each recursive call-site instantiates the declared scheme at fresh
@@ -186,6 +186,6 @@ Production code:
 
 Fixtures:
 
-- [examples/compiler_errors/rigid_var_escape_e305.flx](../../examples/compiler_errors/rigid_var_escape_e305.flx)
-- [examples/compiler_errors/invalid_type_annotation_e423.flx](../../examples/compiler_errors/invalid_type_annotation_e423.flx)
-- [examples/compiler_errors/invalid_effect_row_e034.flx](../../examples/compiler_errors/invalid_effect_row_e034.flx)
+- [tests/programs/compiler_errors/rigid_var_escape_e305.flx](../../tests/programs/compiler_errors/rigid_var_escape_e305.flx)
+- [tests/programs/compiler_errors/invalid_type_annotation_e423.flx](../../tests/programs/compiler_errors/invalid_type_annotation_e423.flx)
+- [tests/programs/compiler_errors/invalid_effect_row_e034.flx](../../tests/programs/compiler_errors/invalid_effect_row_e034.flx)

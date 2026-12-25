@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/Modules/StringUtils.flx
+== compile ==
+failed (module)
+== diagnostics ==
+error[E024]: Module Path Mismatch
+
+Module name `Modules.StringUtils` doesn't match file path `tests/programs/Modules/StringUtils.flx`.
+
+  tests/programs/Modules/StringUtils.flx:3:1
+  |
+3 | module Modules.StringUtils {
+  | ^
+
+Hint:
+  Rename the module or move the file to match.
+== stdout ==
+<not executed>

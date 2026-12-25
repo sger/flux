@@ -1,4 +1,4 @@
-// Behavioural coverage for the generics corpus in examples/generics/working/.
+// Behavioural coverage for the generics corpus in tests/programs/generics/working/.
 //
 // The examples themselves are pinned by a compile-only snapshot, which proves
 // they are *accepted*. This fixture proves they are accepted for the right
@@ -6,7 +6,7 @@
 // value at each — and `assert_backends_agree` proves the VM and the native
 // backend agree about it.
 //
-// Rule for this file: nothing from examples/generics/failing/ is mirrored
+// Rule for this file: nothing from tests/programs/generics/failing/ is mirrored
 // here. The gaps that segfault or diverge natively (KI-071, KI-073) live under
 // failing/, so keeping them out makes the native leg safe by construction
 // rather than by an exclusion list this harness has no way to express.

@@ -1,5 +1,5 @@
 // Regression tests: a `fn` name can be shadowed, and the shadowing definition
-// is the one that runs. See docs/known_issues.md#ki-088.
+// is the one that runs. See KI-088.
 //
 // KI-088 decided that `fn` names shadow the way `let` names do. Flux had no
 // documented shadowing rule and three mutually inconsistent behaviours, so this

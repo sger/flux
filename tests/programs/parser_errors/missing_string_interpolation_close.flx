@@ -1,0 +1,51 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 3 errors • tests/programs/parser_errors/missing_string_interpolation_close.flx
+// error[E034]: Missing Closing Delimiter
+//
+// Expected `}` to close string interpolation.
+//
+//   tests/programs/parser_errors/missing_string_interpolation_close.flx:49:24
+//    |
+// 49 |     print("Hello #{name")
+//    |                        ^^
+//
+// Hint:
+//   Interpolation segments use `#{expr}` inside strings.
+//
+//
+// error[E071]: Unterminated String
+//
+// String literal is missing closing quote.
+//
+//   tests/programs/parser_errors/missing_string_interpolation_close.flx:49:24
+//    |
+// 49 |     print("Hello #{name")
+//    |                        ^^
+//
+// Hint:
+//   Add a closing " at the end of the string.
+//
+//
+// error[E071]: Unterminated String
+//
+// String literal is missing closing quote.
+//
+//   tests/programs/parser_errors/missing_string_interpolation_close.flx:50:2
+//    |
+// 50 | }
+//    |  ^
+//
+// Hint:
+//   Add a closing " at the end of the string.
+//
+// Found 3 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+fn main() with IO {
+    let name = "Flux" //~vv E071
+    print("Hello #{name")
+}
+//~^^ E034 E071

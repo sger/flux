@@ -1,0 +1,35 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/imports/import_in_function_error.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E017]: Import Scope
+
+Import statements must be at the top of the file.
+
+  tests/programs/imports/import_in_function_error.flx:5:5
+  |
+5 |     import Modules.Math
+  |     ^^^^^^^^^^^^^^^^^^^
+
+Hint:
+  Move all import statements before any other declarations.
+
+
+error[E013]: Module Not Imported
+
+Module `Math` is not imported.
+
+  tests/programs/imports/import_in_function_error.flx:6:11
+  |
+6 |     print(Math.square(5));
+  |           ^^^^^^^^^^^
+
+Hint:
+  Add an import statement at the top of your file: `import Math`. You can also use an alias: `import {} as ShorterName`. Remember: imports must be at the top, before any other code.
+
+Found 2 errors.
+== stdout ==
+<not executed>

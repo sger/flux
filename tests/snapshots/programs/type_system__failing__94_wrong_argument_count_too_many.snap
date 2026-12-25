@@ -1,0 +1,27 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/94_wrong_argument_count_too_many.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E056]: Wrong Number Of Arguments
+
+The `add` function takes 2 arguments, but 3 were provided.
+
+  tests/programs/type_system/failing/94_wrong_argument_count_too_many.flx:11:14
+   |
+ 6 | fn add(a: Int, b: Int) -> Int {
+   | ----------------------------- `add` is defined with 2 parameters
+ 7 |     a + b
+ 8 | }
+ 9 | 
+10 | fn main() -> Unit {
+11 |     let _x = add(1, 2, 3)
+   |              ^^^^^^^^^^^^
+   |              ------------ 3 arguments provided here, expected 2
+
+Help:
+  Remove 1 extra argument(s), for example: `add(arg1, arg2)`.
+== stdout ==
+<not executed>

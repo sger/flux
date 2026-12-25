@@ -23,7 +23,7 @@
 //! That produced failures that moved between runs and looked unrelated: a
 //! `missing global mapping for local index N` escaping from the module linker,
 //! or a native fixture emitting nothing so the harness could not parse a
-//! summary. Both are recorded as KI-010 in `docs/known_issues.md`.
+//! summary. Both are recorded as KI-010.
 //!
 //! `Scratch` gives each test its own directory and its own cache root, so two
 //! tests cannot collide however they are scheduled.

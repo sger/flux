@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/header_counts/WarningMain.flx
+Fixture: tests/programs/compiler_errors/header_counts/WarningMain.flx
 == compile ==
 ok
 == diagnostics ==
@@ -9,7 +9,7 @@ Warning[W201]: Cross-Module Constructor Access
 
 Direct constructor access `SomeInt` from module `WarningOnly` bypasses module API boundaries.
 
-  examples/compiler_errors/header_counts/WarningMain.flx:6:14
+  tests/programs/compiler_errors/header_counts/WarningMain.flx:6:14
   |
 6 |     let _x = WarningOnly.SomeInt(1)
   |              ^^^^^^^^^^^^^^^^^^^^^^

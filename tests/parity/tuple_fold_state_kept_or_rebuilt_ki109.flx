@@ -1,0 +1,22 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: natively a fold whose step reads an array from its state tuple, and then
+//      gives back either that same tuple or a new one, used the array after it
+//      was freed. It takes many steps to show.
+// parity-expected-stdout-begin
+// 3000000
+// parity-expected-stdout-end
+
+import Flow.Array as Array
+
+fn main() with IO {
+    fn first(state) { state.0 }
+
+    fn step(state, k) {
+        let xs = first(state)
+        if k % 3 == 0 { state } else { (Array.push(xs, k), k) }
+    }
+
+    let end = fold(range(0, 3000), ([||], 0), \(state, k) -> step(state, k))
+    print(Array.sum(first(end)))
+}

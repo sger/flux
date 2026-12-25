@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/newline_same_line_call_e300.flx
+Fixture: tests/programs/compiler_errors/newline_same_line_call_e300.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E300]: Return Type Mismatch
 
 The body of `f` does not match its declared return type.
 
-  examples/compiler_errors/newline_same_line_call_e300.flx:7:22
+  tests/programs/compiler_errors/newline_same_line_call_e300.flx:7:22
   |
 7 | fn f() -> (Int, Int) { //~ E300
   |                      ^^^^^^^^^^
@@ -36,7 +36,7 @@ error[E300]: Argument Type Mismatch
 
 I found the wrong type in the 1st argument to this function.
 
-  examples/compiler_errors/newline_same_line_call_e300.flx:8:13
+  tests/programs/compiler_errors/newline_same_line_call_e300.flx:8:13
   |
 8 |     let a = 5 (a, a)
   |             ^^^^^^^^
@@ -58,7 +58,7 @@ error[E004]: Undefined Variable
 
 I can't find a value named `a`.
 
-  examples/compiler_errors/newline_same_line_call_e300.flx:8:16
+  tests/programs/compiler_errors/newline_same_line_call_e300.flx:8:16
   |
 8 |     let a = 5 (a, a)
   |                ^

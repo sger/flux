@@ -114,7 +114,7 @@ fn main() -> Unit {
 #[test]
 fn hm_fixture_134_if_concrete_branch_mismatch_reports_contextual_message() {
     let source =
-        include_str!("../../../examples/type_system/failing/134_if_concrete_branch_mismatch.flx");
+        include_str!("../../programs/type_system/failing/134_if_concrete_branch_mismatch.flx");
     let rendered = compile_err_rendered(source);
     assert!(
         rendered.contains("The branches of this `if` expression do not agree on a type."),
@@ -126,7 +126,7 @@ fn hm_fixture_134_if_concrete_branch_mismatch_reports_contextual_message() {
 #[test]
 fn hm_fixture_135_if_unresolved_branch_suppresses_contextual_message() {
     let source =
-        include_str!("../../../examples/type_system/failing/135_if_any_branch_suppressed.flx");
+        include_str!("../../programs/type_system/failing/135_if_any_branch_suppressed.flx");
     let rendered = compile_err_rendered(source);
     assert!(
         !rendered.contains("The branches of this `if` expression do not agree on a type."),
@@ -143,7 +143,7 @@ fn hm_fixture_135_if_unresolved_branch_suppresses_contextual_message() {
 #[test]
 fn hm_fixture_136_tuple_projection_uses_precise_hm_type() {
     let source = include_str!(
-        "../../../examples/type_system/failing/136_tuple_projection_precise_mismatch.flx"
+        "../../programs/type_system/failing/136_tuple_projection_precise_mismatch.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 136, got:\n{}", rendered);
@@ -164,7 +164,7 @@ fn hm_fixture_136_tuple_projection_uses_precise_hm_type() {
 #[test]
 fn hm_fixture_137_tuple_projection_unresolved_behavior_is_stable() {
     let source = include_str!(
-        "../../../examples/type_system/failing/137_tuple_projection_unresolved_path_unchanged.flx"
+        "../../programs/type_system/failing/137_tuple_projection_unresolved_path_unchanged.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(
@@ -182,7 +182,7 @@ fn hm_fixture_137_tuple_projection_unresolved_behavior_is_stable() {
 #[test]
 fn hm_fixture_138_match_scrutinee_constraint_propagates() {
     let source = include_str!(
-        "../../../examples/type_system/failing/138_match_scrutinee_constraint_propagates.flx"
+        "../../programs/type_system/failing/138_match_scrutinee_constraint_propagates.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 138, got:\n{}", rendered);
@@ -198,7 +198,7 @@ fn hm_fixture_138_match_scrutinee_constraint_propagates() {
 #[test]
 fn hm_fixture_139_match_scrutinee_constraint_mixed_family_no_propagation() {
     let source = include_str!(
-        "../../../examples/type_system/failing/139_match_scrutinee_constraint_no_propagation_mixed_family.flx"
+        "../../programs/type_system/failing/139_match_scrutinee_constraint_no_propagation_mixed_family.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -215,8 +215,7 @@ fn hm_fixture_139_match_scrutinee_constraint_mixed_family_no_propagation() {
 
 #[test]
 fn hm_fixture_142_bool_missing_true_emits_e015() {
-    let source =
-        include_str!("../../../examples/type_system/failing/142_match_bool_missing_true.flx");
+    let source = include_str!("../../programs/type_system/failing/142_match_bool_missing_true.flx");
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E015]"), "expected E015 for fixture 142, got:\n{}", rendered);
     assert!(
@@ -229,7 +228,7 @@ fn hm_fixture_142_bool_missing_true_emits_e015() {
 #[test]
 fn hm_fixture_143_bool_missing_false_emits_e015() {
     let source =
-        include_str!("../../../examples/type_system/failing/143_match_bool_missing_false.flx");
+        include_str!("../../programs/type_system/failing/143_match_bool_missing_false.flx");
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E015]"), "expected E015 for fixture 143, got:\n{}", rendered);
     assert!(
@@ -242,7 +241,7 @@ fn hm_fixture_143_bool_missing_false_emits_e015() {
 #[test]
 fn hm_fixture_144_guarded_wildcard_only_targeted_message() {
     let source = include_str!(
-        "../../../examples/type_system/failing/144_guarded_wildcard_only_non_exhaustive_targeted.flx"
+        "../../programs/type_system/failing/144_guarded_wildcard_only_non_exhaustive_targeted.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E015]"), "expected E015 for fixture 144, got:\n{}", rendered);
@@ -256,7 +255,7 @@ fn hm_fixture_144_guarded_wildcard_only_targeted_message() {
 #[test]
 fn hm_fixture_151_array_literal_concrete_conflict_prefers_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/151_array_literal_concrete_conflict_prefers_e300.flx"
+        "../../programs/type_system/failing/151_array_literal_concrete_conflict_prefers_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 151, got:\n{}", rendered);
@@ -270,7 +269,7 @@ fn hm_fixture_151_array_literal_concrete_conflict_prefers_e300() {
 #[test]
 fn hm_fixture_152_array_literal_callarg_conflict_prefers_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/152_array_literal_callarg_conflict_prefers_e300.flx"
+        "../../programs/type_system/failing/152_array_literal_callarg_conflict_prefers_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 152, got:\n{}", rendered);
@@ -284,7 +283,7 @@ fn hm_fixture_152_array_literal_callarg_conflict_prefers_e300() {
 #[test]
 fn hm_fixture_153_match_branch_conflict_prefers_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/153_match_branch_conflict_prefers_e300.flx"
+        "../../programs/type_system/failing/153_match_branch_conflict_prefers_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 153, got:\n{}", rendered);
@@ -293,7 +292,7 @@ fn hm_fixture_153_match_branch_conflict_prefers_e300() {
 #[test]
 fn hm_fixture_154_unresolved_projection_reports_undefined_name_first() {
     let source =
-        include_str!("../../../examples/type_system/failing/154_unresolved_projection_e004.flx");
+        include_str!("../../programs/type_system/failing/154_unresolved_projection_e004.flx");
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E004]"), "expected E004 for fixture 154, got:\n{}", rendered);
 }
@@ -301,7 +300,7 @@ fn hm_fixture_154_unresolved_projection_reports_undefined_name_first() {
 #[test]
 fn hm_fixture_155_unresolved_member_access_reports_undefined_name_first() {
     let source =
-        include_str!("../../../examples/type_system/failing/155_unresolved_member_access_e004.flx");
+        include_str!("../../programs/type_system/failing/155_unresolved_member_access_e004.flx");
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E004]"), "expected E004 for fixture 155, got:\n{}", rendered);
 }
@@ -309,7 +308,7 @@ fn hm_fixture_155_unresolved_member_access_reports_undefined_name_first() {
 #[test]
 fn hm_fixture_156_unresolved_call_arg_reports_undefined_name_first() {
     let source =
-        include_str!("../../../examples/type_system/failing/156_unresolved_call_arg_e004.flx");
+        include_str!("../../programs/type_system/failing/156_unresolved_call_arg_e004.flx");
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E004]"), "expected E004 for fixture 156, got:\n{}", rendered);
     assert!(
@@ -322,7 +321,7 @@ fn hm_fixture_156_unresolved_call_arg_reports_undefined_name_first() {
 #[test]
 fn hm_fixture_146_constructor_pattern_arity_some_too_many() {
     let source = include_str!(
-        "../../../examples/type_system/failing/146_constructor_pattern_arity_some_too_many.flx"
+        "../../programs/type_system/failing/146_constructor_pattern_arity_some_too_many.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E085]"), "expected E085 for fixture 146, got:\n{}", rendered);
@@ -331,7 +330,7 @@ fn hm_fixture_146_constructor_pattern_arity_some_too_many() {
 #[test]
 fn hm_fixture_147_constructor_pattern_arity_none_too_many() {
     let source = include_str!(
-        "../../../examples/type_system/failing/147_constructor_pattern_arity_none_too_many.flx"
+        "../../programs/type_system/failing/147_constructor_pattern_arity_none_too_many.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E085]"), "expected E085 for fixture 147, got:\n{}", rendered);
@@ -340,7 +339,7 @@ fn hm_fixture_147_constructor_pattern_arity_none_too_many() {
 #[test]
 fn hm_fixture_148_constructor_pattern_arity_left_too_many() {
     let source = include_str!(
-        "../../../examples/type_system/failing/148_constructor_pattern_arity_left_too_many.flx"
+        "../../programs/type_system/failing/148_constructor_pattern_arity_left_too_many.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E085]"), "expected E085 for fixture 148, got:\n{}", rendered);
@@ -430,8 +429,7 @@ fn annotated_line(source: &str) -> usize {
 
 #[test]
 fn hm_fixture_131_call_arg_primary_label_is_argument_subspan() {
-    let source =
-        include_str!("../../../examples/type_system/failing/131_call_arg_span_precision.flx");
+    let source = include_str!("../../programs/type_system/failing/131_call_arg_span_precision.flx");
     let diagnostics = compile_err_diagnostics(source);
     let diag = diagnostics
         .iter()
@@ -489,9 +487,8 @@ fn main() -> Unit {
 
 #[test]
 fn hm_fixture_132_let_annotation_primary_label_is_initializer_subspan() {
-    let source = include_str!(
-        "../../../examples/type_system/failing/132_let_initializer_span_precision.flx"
-    );
+    let source =
+        include_str!("../../programs/type_system/failing/132_let_initializer_span_precision.flx");
     let diagnostics = compile_err_diagnostics(source);
     let diag = diagnostics
         .iter()
@@ -535,9 +532,8 @@ fn main() -> Unit { add() }
 
 #[test]
 fn hm_fixture_133_if_primary_label_is_else_value_subspan() {
-    let source = include_str!(
-        "../../../examples/type_system/failing/133_if_branch_value_span_precision.flx"
-    );
+    let source =
+        include_str!("../../programs/type_system/failing/133_if_branch_value_span_precision.flx");
     let diagnostics = compile_err_diagnostics(source);
     let diag = diagnostics
         .iter()

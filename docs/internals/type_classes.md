@@ -71,7 +71,7 @@ into the consuming compiler's `ClassEnv` before inference and lowering.
 | Superclasses | Parser, class collection, `ClassEnv::validate_superclass_obligations` | Class environment, dictionary layout, dispatch | `ClassDef.superclasses`, `ClassDef.superclass_class_ids`, `DictSlot::Superclass` | Stage 5: obligations are checked against the whole program transitively (E445), cycles are rejected (E477), and dictionaries carry evidence in leading slots so inherited methods dispatch on both backends. |
 | Kinds | `types::kind`, `types::kind_check`, constructors, inference types | Compiler diagnostics and interface consumers | `Kind::Type` and `Kind::Arrow` | Stage 1 validates known constructors, contextual applications, instance heads, constraints, and class-parameter conflicts. Unknown imported constructors remain open at the interface boundary. |
 | Associated types | Parser, class collection, `types::assoc_type` | Inference and interfaces | `AssociatedTypeDecl`, `AssociatedTypeEquation`, `InferType::Assoc` | Stage 6: declarations and equations are collected and validated (E479–E484), applications reduce through `normalize_associated_types` or stay stuck, and both cross the module interface. |
-| Deriving | ADT/class collection and dispatch generation | Runtime method calls | Structural built-in deriving for current supported classes | Stage 7: a clause is accepted only when every method of the class can be given a *usable* body, and rejected with E486 otherwise. A supported clause on a monomorphic head yields methods callable by name and a dictionary a constrained function can project them out of. `Eq` over `List` and `Option` resolves to a real contextual instance rather than a solver-only answer. A parameterized derived head still fails ([KI-059](../known_issues.md#ki-059)). |
+| Deriving | ADT/class collection and dispatch generation | Runtime method calls | Structural built-in deriving for current supported classes | Stage 7: a clause is accepted only when every method of the class can be given a *usable* body, and rejected with E486 otherwise. A supported clause on a monomorphic head yields methods callable by name and a dictionary a constrained function can project them out of. `Eq` over `List` and `Option` resolves to a real contextual instance rather than a solver-only answer. A parameterized derived head still fails ([KI-059](../known_issues_resolved.md#ki-059)). |
 | Interfaces | `compiler::module_interface` | Importing compiler and cache validation | Public class/instance entries, structured predicates, kind metadata, associated types, and fingerprints | `parameter_kinds`, `head_kinds`, and associated-type metadata are serialized with defaults for old interfaces and included in fingerprints. |
 
 ## Dictionary calling convention
@@ -335,7 +335,7 @@ against (E419), so both go through `flat_map`.
 
 `Either` has **no** `Functor`/`Applicative`/`Monad` instance. Its head would be
 partially applied (`Either<l>`), which does not survive a module boundary — see
-[KI-064](../known_issues.md#ki-064). `Eq` and `Ord` over `Either` are
+[KI-064](../known_issues_resolved.md#ki-064). `Eq` and `Ord` over `Either` are
 unaffected; that evidence is structural.
 
 ## What `deriving` accepts
@@ -371,7 +371,7 @@ instances out of range without a marker field on `InstanceDef`.
 
 `Ord` and `Num` become derivable again once their generated bodies compare
 constructors structurally rather than delegating to a primop;
-`examples/compiler_errors/underivable_ord_e486.flx` records that, so the
+`tests/programs/compiler_errors/underivable_ord_e486.flx` records that, so the
 restriction is not undone by someone reading only the table above.
 
 ### Structural predicates and their evidence
@@ -424,7 +424,7 @@ fixtures and tests so later stages can change one contract at a time.
 
 ## Stage 1 test contract
 
-Baseline fixtures live in `examples/type_classes/` and use
+Baseline fixtures live in `tests/programs/type_classes/` and use
 descriptive behavior names. They are loaded by the dedicated Rust contract
 tests and the typeclass parity fixture rather than by the broad example
 snapshot suite.

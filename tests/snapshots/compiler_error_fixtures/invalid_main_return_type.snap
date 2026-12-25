@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/invalid_main_return_type.flx
+Fixture: tests/programs/compiler_errors/invalid_main_return_type.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E412]: Invalid Main Return Type
 
 `fn main` must return `Unit` (or omit return type).
 
-  examples/compiler_errors/invalid_main_return_type.flx:3:14
+  tests/programs/compiler_errors/invalid_main_return_type.flx:3:14
   |
 3 | fn main() -> Int {
   |              ^^^

@@ -1,0 +1,22 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/broken_import_alias.flx
+// error[E034]: Missing Import Alias
+//
+// This import alias needs a name after `as`.
+//
+//   tests/programs/parser_errors/broken_import_alias.flx:19:13
+//    |
+// 19 | import Demo as
+//    |             ^^
+//
+// Hint:
+//   Import aliases use `import Module as Alias`.
+// parity-expected-stderr-end
+// expect: compile_error
+
+import Demo as //~ E034
+
+fn main() -> Unit {}
+

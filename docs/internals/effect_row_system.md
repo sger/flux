@@ -125,7 +125,7 @@ Entry point: `solve_row_constraints(constraints) -> Vec<Diagnostic>`.
 
 ## 7. Effect Rows on Type Class Methods (Proposal 0151, Phase 4)
 
-> **Proposal:** [0151](../proposals/0151_module_scoped_type_classes.md) — Phase 4 (Effects on instance methods)
+> **Proposal:** [0151](../proposals/implemented/0151_module_scoped_type_classes.md) — Phase 4 (Effects on instance methods)
 
 Type class methods participate in the effect row system. Two features were added in Phase 4:
 
@@ -201,28 +201,7 @@ The row variable `e` is instantiated freshly at each call site and unifies with 
 
 ---
 
-## 8. Base Function Row Signatures
-
-All 77 base functions with higher-order parameters declare `row_params` in their `BaseHmSignature`. For example:
-
-```rust
-// map: forall e. (Any, (Any -> Any with |e)) -> Any with |e
-Id::Map => sig_with_row_params(
-    vec![],   // no type params
-    vec!["e"],  // row param e
-    vec![t_any(), t_fun(vec![t_any()], t_any(), row(vec![], Some("e")))],
-    t_any(),
-    row(vec![], Some("e")),
-),
-```
-
-This makes `map(xs, io_fn)` propagate the `IO` effect of `io_fn` through `map` to the call site.
-
-See `docs/internals/base_hm_signatures.md` for the full signature reference.
-
----
-
-## 9. Fixture Evidence
+## 8. Fixture Evidence
 
 **Passing (constraint correctness):**
 - `100_effect_row_order_equivalence_ok.flx` — concrete ordering is non-semantic
@@ -242,17 +221,17 @@ See `docs/internals/base_hm_signatures.md` for the full signature reference.
 
 ---
 
-## 10. Contributor Rules
+## 9. Contributor Rules
 
 When changing effect row semantics:
 
 1. Update this document.
-2. Add/update fixtures in `examples/type_system/` and `examples/type_system/failing/`.
+2. Add/update fixtures in `tests/programs/type_system/` and `tests/programs/type_system/failing/`.
 3. If `EffectExpr` or `InferEffectRow` changes, update the constraint solver and `from_effect_expr`.
 4. Run:
    ```bash
    cargo test --test type_inference type_inference_tests::
    cargo test --test integration compiler_rules_tests::
-   cargo test --all --all-features purity_vm_jit_parity_snapshots
+   cargo run --features llvm -- parity-check tests/programs/type_system --ways vm,llvm
    ```
-5. Verify VM/JIT parity for any new diagnostic codes.
+5. Check that the VM and native backends report the same codes for any new diagnostic.

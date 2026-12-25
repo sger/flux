@@ -1,9 +1,0 @@
-// expect: compile_error
-
-// Run with: cargo run -- examples/ModuleGraph/ConstFloatDivideByZero.flx
-// Expected: compiler error for float division by zero during const eval.
-
-module ModuleGraph.ConstFloatDivideByZero { //~ E024
-    let crash = 1.0 / 0.0;
-    fn value() { crash; }
-}

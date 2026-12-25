@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/122_hash_missing_close_brace.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing Closing Delimiter
+
+Expected `}` to close hash literal.
+
+  tests/programs/type_system/failing/122_hash_missing_close_brace.flx:6:1
+  |
+6 | let after = 3
+  | ^^^
+
+Hint:
+  Hash literals use `{key: value, ...}` and must end with `}`.
+== stdout ==
+<not executed>

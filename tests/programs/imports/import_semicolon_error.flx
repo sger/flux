@@ -1,0 +1,8 @@
+// root: tests/programs
+// expect: compile_error
+
+import Modules.Math; //~ E031
+
+  fn main() {
+    print(Math.square(5));
+  }

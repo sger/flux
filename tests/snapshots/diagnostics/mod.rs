@@ -120,8 +120,8 @@ fn snapshot_colorized_output() {
 fn snapshot_0058_call_arg_named_fn_full_rendered() {
     let (_lock, _guard) = diagnostics_env::with_no_color(Some("1"));
 
-    let file_path = "examples/type_system/failing/110_call_arg_named_fn.flx";
-    let source = include_str!("../../../examples/type_system/failing/110_call_arg_named_fn.flx");
+    let file_path = "tests/programs/type_system/failing/110_call_arg_named_fn.flx";
+    let source = include_str!("../../programs/type_system/failing/110_call_arg_named_fn.flx");
 
     let output = render_fixture_diagnostic(
         file_path,
@@ -137,9 +137,9 @@ fn snapshot_0058_call_arg_named_fn_full_rendered() {
 fn snapshot_0058_let_annotation_dual_span_full_rendered() {
     let (_lock, _guard) = diagnostics_env::with_no_color(Some("1"));
 
-    let file_path = "examples/type_system/failing/106_let_annotation_int_string.flx";
+    let file_path = "tests/programs/type_system/failing/106_let_annotation_int_string.flx";
     let source =
-        include_str!("../../../examples/type_system/failing/106_let_annotation_int_string.flx");
+        include_str!("../../programs/type_system/failing/106_let_annotation_int_string.flx");
 
     let output =
         render_fixture_diagnostic(file_path, source, "E300", "does not match its type annotation");
@@ -151,9 +151,9 @@ fn snapshot_0058_let_annotation_dual_span_full_rendered() {
 fn snapshot_0058_return_mismatch_dual_span_full_rendered() {
     let (_lock, _guard) = diagnostics_env::with_no_color(Some("1"));
 
-    let file_path = "examples/type_system/failing/108_fun_return_string_vs_int.flx";
+    let file_path = "tests/programs/type_system/failing/108_fun_return_string_vs_int.flx";
     let source =
-        include_str!("../../../examples/type_system/failing/108_fun_return_string_vs_int.flx");
+        include_str!("../../programs/type_system/failing/108_fun_return_string_vs_int.flx");
 
     let output = render_fixture_diagnostic(
         file_path,

@@ -38,9 +38,9 @@ Current and near-future pressure points:
 
 - typed AST and explicit typing artifacts ([0046](0046_typed_ast_hm_architecture.md))
 - compiler phase modularization ([0044](0044_compiler_phase_pipeline_refactor.md))
-- actor concurrency ([0065](0065_actor_effect_stdlib.md),
-  [0066](0066_thread_per_actor_handler.md))
-- evidence-passing handlers ([0072](0072_evidence_passing_handlers.md))
+- actor concurrency ([0065](../superseded/0065_actor_effect_stdlib.md),
+  [0066](../superseded/0066_thread_per_actor_handler.md))
+- evidence-passing handlers ([0072](../superseded/0072_evidence_passing_handlers.md))
 - Aether ownership/reuse ([0084](0084_aether_memory_model.md))
 - type-informed optimization ([0077](0077_type_informed_optimization.md))
 
@@ -280,7 +280,7 @@ Bytecode remains:
 - stack-machine-oriented
 
 The Core IR is not a replacement for bytecode tooling such as
-[0023](0023_bytecode_decode_passes.md).
+[0023](../superseded/0023_bytecode_decode_passes.md).
 Instead, it changes where semantic lowering happens:
 
 ```text
@@ -332,7 +332,7 @@ This validator should be runnable independently in tests and debug tooling.
 ### Debug/tooling interaction
 
 The Core IR should become inspectable through future tooling, especially
-[0076](0076_debug_toolkit.md).
+[0076](../0076_debug_toolkit.md).
 
 Recommended future commands:
 

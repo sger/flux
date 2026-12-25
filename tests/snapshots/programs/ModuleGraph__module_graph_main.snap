@@ -1,0 +1,37 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/ModuleGraph/module_graph_main.flx
+== compile ==
+failed (module)
+== diagnostics ==
+error[E018]: Import Not Found
+
+Cannot find module `ModuleGraph.ModuleGraphA` to import.
+
+  tests/programs/ModuleGraph/module_graph_main.flx:3:1
+  |
+3 | import ModuleGraph.ModuleGraphA
+  | ^
+
+Hint:
+  Check that: 1) The module file exists (e.g., `ModuleGraph.ModuleGraphA.flx`), 2) The file is in a module root directory (current dir or ./src by default), 3) The module path matches the file structure (e.g., `Foo.Bar` → `Foo/Bar.flx`). Use `--root` flag to add more search paths.
+  Looked for module `ModuleGraph.ModuleGraphA` under roots: tests/programs/ModuleGraph, src, lib (imported from tests/programs/ModuleGraph/module_graph_main.flx).
+
+
+error[E018]: Import Not Found
+
+Cannot find module `ModuleGraph.ModuleGraphB` to import.
+
+  tests/programs/ModuleGraph/module_graph_main.flx:4:1
+  |
+4 | import ModuleGraph.ModuleGraphB
+  | ^
+
+Hint:
+  Check that: 1) The module file exists (e.g., `ModuleGraph.ModuleGraphB.flx`), 2) The file is in a module root directory (current dir or ./src by default), 3) The module path matches the file structure (e.g., `Foo.Bar` → `Foo/Bar.flx`). Use `--root` flag to add more search paths.
+  Looked for module `ModuleGraph.ModuleGraphB` under roots: tests/programs/ModuleGraph, src, lib (imported from tests/programs/ModuleGraph/module_graph_main.flx).
+
+Found 2 errors.
+== stdout ==
+<not executed>

@@ -119,7 +119,7 @@ fn main() { print(bump(build(5000))) }   // allocates a fresh cell per element
 ```
 
 **Observed after F2:**
-- Aether's own totals over `examples/aether/bench_reuse.flx`: reuses 17 → 15,
+- Aether's own totals over `tests/programs/aether/bench_reuse.flx`: reuses 17 → 15,
   fresh allocations 26 → 32.
 - The lldb reference count of a list inside an owned callee reads one
   higher than the program's own references (`native_debug_tests::lldb_counts_references`
@@ -266,7 +266,7 @@ every step can only add references, so at worst it leaks.
   over:
   - `tests/native_llvm/debug_heap/*`;
   - `examples/guide` (59 programs);
-  - `examples/aether`;
+  - `tests/programs/aether`;
   - the F3-0 fixtures.
 - **Verifier:** `FLUX_AETHER_VERIFY=1` throughout.
 - **Step-specific checks:**

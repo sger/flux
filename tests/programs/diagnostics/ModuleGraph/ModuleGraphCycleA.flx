@@ -1,0 +1,10 @@
+// expect: compile_error
+// root: tests/programs/diagnostics
+
+import ModuleGraph.ModuleGraphCycleB //~ E021
+
+module ModuleGraph.ModuleGraphCycleA {
+  fn value() {
+    1;
+  }
+}

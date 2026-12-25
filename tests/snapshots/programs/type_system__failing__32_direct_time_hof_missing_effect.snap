@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/32_direct_time_hof_missing_effect.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E004]: Undefined Variable
+
+I can't find a value named `time`.
+
+  tests/programs/type_system/failing/32_direct_time_hof_missing_effect.flx:22:5
+   |
+22 |     time(/() -> 1)
+   |     ^^^^
+
+Hint:
+  Define it first: let time = ...;
+== stdout ==
+<not executed>

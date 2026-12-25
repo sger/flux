@@ -1,0 +1,28 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/type_system/failing/61_strict_generic_unresolved_boundary.flx
+// error[E425]: Unresolved Boundary Type
+//
+// Strict mode cannot enforce runtime boundary check for unresolved expression type in function return expression.
+//
+//   tests/programs/type_system/failing/61_strict_generic_unresolved_boundary.flx:23:5
+//    |
+// 23 |     x
+//    |     ^
+//    |     - expression type is unresolved in strict mode
+//
+// Hint:
+//   Use concrete types (or additional annotations) so HM can resolve this expression.
+// parity-expected-stderr-end
+// parity: vm_strict, llvm_strict
+// expect: compile_error
+
+// E425: strict mode rejects unresolved generic runtime boundary checks.
+public fn id<T>(x: T) -> T {
+    x //~ E425
+}
+
+fn main() -> Unit {
+    let _ = id(1)
+}

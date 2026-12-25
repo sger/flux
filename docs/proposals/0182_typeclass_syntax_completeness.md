@@ -13,7 +13,7 @@ Still reproducing, each pinned by a file in the generics capability map:
 
 | gap | code | pin |
 |---|---|---|
-| more than one superclass, `class (Eq<a>, Show<a>) => Ord<a>` | `E034` | `examples/generics/failing/compile/grammar_0182_multiple_superclasses.flx` |
+| more than one superclass, `class (Eq<a>, Show<a>) => Ord<a>` | `E034` | `tests/programs/generics/failing/compile/grammar_0182_multiple_superclasses.flx` |
 | a lowercase class name used in `where` | `E034` | `.../ki_074_lowercase_class_in_where.flx` |
 | `<a: C>` on a multi-parameter class | `E489`, `E444` | `.../ki_075_inline_bound_multiparam_class.flx` |
 
@@ -145,7 +145,7 @@ well defined.
 More seriously, this widens a surface that already has open soundness bugs.
 [KI-071](../known_issues.md#ki-071) (an instance method capturing a module-level
 function, with a native SIGSEGV) and
-[KI-076](../known_issues.md#ki-076) (operators not dispatching inside a module)
+[KI-076](../known_issues_resolved.md#ki-076) (operators not dispatching inside a module)
 are both live. Adding syntax over them makes the existing defects reachable from
 more programs.
 

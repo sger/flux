@@ -47,7 +47,7 @@ E421 (invalid subtraction), E422 (unsatisfied subset).
 
 **What is NOT yet done (at time of writing — now resolved):**
 
-1. ~~Full stdlib migration to explicit `|e` row-tail style everywhere~~ — completed: `is_effect_variable` removed, all `examples/type_system/` fixtures migrated to `|e`, `lib/FTest.flx` had no row variables to migrate.
+1. ~~Full stdlib migration to explicit `|e` row-tail style everywhere~~ — completed: `is_effect_variable` removed, all `tests/programs/type_system/` fixtures migrated to `|e`, `lib/FTest.flx` had no row variables to migrate.
 
 ## Motivation
 

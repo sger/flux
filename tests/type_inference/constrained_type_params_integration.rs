@@ -118,7 +118,7 @@ fn main() {
 /// therefore go through the driver as well; they used a bare `Compiler` only
 /// while `Num<Int>` was non-contextual, since a plain dictionary is emitted as
 /// a tuple of external references that compiles without those references
-/// resolving. See docs/known_issues.md#ki-084.
+/// resolving. See KI-084.
 #[test]
 fn generic_ord_operator_compiles_without_strict_types() {
     let scratch = Scratch::new("constrained-type-params");

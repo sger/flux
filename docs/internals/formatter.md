@@ -2,46 +2,39 @@
 
 > Source: `src/syntax/formatter.rs`
 
-The Flux formatter normalizes source code indentation. It operates on raw source text rather than the AST.
-
-## Running the Formatter
+`flux fmt` fixes the indentation of a Flux file. It works on the text of the file, line by line, and
+doesn't parse it.
 
 ```bash
-# Format in place
-cargo run -- fmt examples/basics/variables.flx
-
-# Check only (exit 1 if formatting is needed, no changes written)
-cargo run -- fmt --check examples/basics/variables.flx
+cargo run -- fmt examples/guide/variables.flx
 ```
 
-Also available via `cargo fmt --all` for the Rust codebase itself (separate from the Flux formatter).
+This rewrites the file. With `--check`, it leaves the file alone and fails if the file isn't
+formatted:
 
-## How It Works
-
-The formatter processes source line-by-line:
-
-1. **Count leading close delimiters** — `}`, `]`, `)` at the start of a line decrease indent before the line is emitted.
-2. **Emit the line** at the current indent level.
-3. **Compute brace delta** — count net `{`/`[`/`(` vs `}`/`]`/`)` on the line (skipping string contents and comments) to determine indent change for the next line.
-
-```rust
-pub fn format_source(source: &str) -> String
+```bash
+cargo run -- fmt --check examples/guide/variables.flx
 ```
 
-Constants:
-- `INDENT = "    "` — 4 spaces per level.
+`cargo fmt` is a different tool, which formats the compiler's own Rust code.
 
-## Scope of the Formatter
+## How it works
 
-The formatter currently handles **indentation only**. It does not:
-- Reformat long lines
-- Normalize spacing around operators
-- Add or remove blank lines
-- Sort imports
-- Rewrite expressions
+`format_source` handles one line at a time:
 
-This is intentional — the formatter is deliberately minimal to avoid surprising rewrites.
+1. It counts the closing delimiters at the start of the line (`}`, `)`, `]` and `|]`) and reduces the
+   indentation by that many levels.
+2. It writes the line at the current level. A level is 4 spaces.
+3. It counts the delimiters the line opens and closes, skipping strings and `//` comments, to find
+   the level of the next line.
 
-## Extending the Formatter
+Block comments are copied as they are, except for spaces at the end of a line.
 
-For changes that go beyond indentation (e.g., operator spacing), the formatter would need to be rebuilt on top of the AST rather than raw text. The AST has span information (`Span { start, end }`) that maps back to source positions, which would enable a proper pretty-printer.
+It also removes blank lines that come before a closing delimiter, and blank lines at the end of the
+file.
+
+## What it doesn't do
+
+It doesn't break long lines, change the spacing around operators, sort imports or rewrite
+expressions. Any of those would need a formatter that works on the AST, which records the source
+position of each node.

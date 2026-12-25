@@ -4404,7 +4404,7 @@ lam() ->
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
 [18 of 18] Compiling  bench_reuse_blocked
-• 1 warning • examples/aether/bench_reuse_blocked.flx
+• 1 warning • tests/programs/aether/bench_reuse_blocked.flx
 Warning: FBIP Contract Not Proven
 
 @fip on `map_blocked` analysis result NotProvable:
@@ -4412,7 +4412,7 @@ Warning: FBIP Contract Not Proven
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 - control-flow join loses a precise allocation bound across paths
 
-  examples/aether/bench_reuse_blocked.flx:29:6
+  tests/programs/aether/bench_reuse_blocked.flx:29:6
    |
 29 | @fip fn map_blocked(xs, f) {
    |      ^^^^^^^^^^^^^^^^^^^^^

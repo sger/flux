@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/fbip_fail_nonfip_call.flx
+Fixture: tests/programs/compiler_errors/fbip_fail_nonfip_call.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -10,7 +10,7 @@ error[E999]: FBIP Contract Failed
 @fbip on `bounded` analysis result NotProvable:
 - calls indirect or opaque callee `f` whose FBIP behavior is unknown
 
-  examples/compiler_errors/fbip_fail_nonfip_call.flx:12:7
+  tests/programs/compiler_errors/fbip_fail_nonfip_call.flx:12:7
    |
 12 | @fbip fn bounded(f, x) {
    |       ^^^^^^^^^^^^^^^^

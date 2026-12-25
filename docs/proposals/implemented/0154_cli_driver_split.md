@@ -548,7 +548,7 @@ The following suites should stay green during the refactor:
 - `cargo test --test aether_cli_snapshots`
 - `cargo test --test examples_fixtures_snapshots`
 - `cargo test --test backend_representation_runtime_tests`
-- `cargo run -- parity-check examples/runtime_errors`
+- `cargo run -- parity-check tests/programs/runtime_errors`
 - `cargo run -- parity-check examples/basics`
 
 ### 5. Architecture checks

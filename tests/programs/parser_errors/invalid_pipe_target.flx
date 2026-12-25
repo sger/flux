@@ -1,0 +1,22 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/invalid_pipe_target.flx
+// error[E040]: Pipe Target Error
+//
+// Pipe operator expects a function or function call.
+//
+//   tests/programs/parser_errors/invalid_pipe_target.flx:20:10
+//    |
+// 20 |     1 |> 2
+//    |          ^
+//
+// Hint:
+//   Use `value |> func` or `value |> func(arg)`
+// parity-expected-stderr-end
+// expect: compile_error
+
+fn main() -> Int {
+    1 |> 2 //~ E040
+}
+

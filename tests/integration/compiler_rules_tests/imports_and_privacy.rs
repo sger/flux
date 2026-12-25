@@ -178,7 +178,7 @@ fn direct_array_len_is_rejected_in_normal_example_files() {
 #[test]
 fn primop_example_fixtures_still_allow_legacy_helper_spellings() {
     let warnings = compile_ok_with_warnings_in(
-        "examples/primop/demo.flx",
+        "tests/programs/primop/demo.flx",
         "fn main() { array_len([|1, 2, 3|]) }",
         false,
     );
@@ -190,6 +190,24 @@ fn primop_example_fixtures_still_allow_legacy_helper_spellings() {
             .map(|d| (d.title().to_string(), d.message().unwrap_or("").to_string()))
             .collect::<Vec<_>>()
     );
+}
+
+/// The programs under `tests/programs/` came from `examples/`, and their
+/// recorded output depends on the same rules.
+#[test]
+fn programs_under_tests_follow_the_rules_for_examples() {
+    let source = "fn main() { array_len([|1, 2, 3|]) }";
+    for allowed in ["tests/programs/primop/a.flx", "tests/programs/runtime_errors/primop_a.flx"] {
+        let warnings = compile_ok_with_warnings_in(allowed, source, false);
+        assert!(!warnings.iter().any(|d| d.code() == Some("W034")), "{allowed} warns");
+    }
+
+    let mut parser = Parser::new(Lexer::new(source));
+    let program = parser.parse_program();
+    let interner = parser.take_interner();
+    let mut compiler = Compiler::new_with_interner("tests/programs/type_system/a.flx", interner);
+    let errors = compiler.compile(&program).expect_err("a legacy helper is an error there");
+    assert!(errors.iter().any(|d| d.code() == Some("E034")), "{errors:?}");
 }
 
 #[test]

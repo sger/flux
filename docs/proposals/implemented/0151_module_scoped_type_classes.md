@@ -5,7 +5,7 @@
 - Depends on: Proposal 0145, Proposal 0150
 - Status: Implemented (2026-04-18) — language feature delivered end-to-end; stdlib migration and hard-deprecation window are follow-ons
 - Date: 2026-04-09
-- Delivery notes: 39 tests passing in [`tests/module_scoped_classes_tests.rs`](../../tests/module_scoped_classes_tests.rs). Phases 1–8 (parsing, ClassId refactor, member collection, orphan rule, visibility enforcement, qualified lookup, dispatch, Core lowering) all shipped. Diagnostics E455 (orphan), E456 (ambiguous short-name constraint), E457 (coverage), E458 live in [`src/diagnostics/compiler_errors.rs`](../../src/diagnostics/compiler_errors.rs). `ClassDef.module_path` + `class_id` identity refactor landed in [`src/types/class_env.rs`](../../src/types/class_env.rs). End-to-end runs: imported public class + downstream public instance executes under both VM and LLVM. Qualified calls via alias (`Foo.method()`) and dotted form both work. Open follow-ons (not blocking closure): stdlib migration of Flow modules to module-scoped classes; hard-deprecation window for global classes; `.flxi` interface-file integration spot-check.
+- Delivery notes: 39 tests passing in `tests/module_scoped_classes_tests.rs`. Phases 1–8 (parsing, ClassId refactor, member collection, orphan rule, visibility enforcement, qualified lookup, dispatch, Core lowering) all shipped. Diagnostics E455 (orphan), E456 (ambiguous short-name constraint), E457 (coverage), E458 live in [`src/diagnostics/compiler_errors.rs`](../../../src/diagnostics/compiler_errors.rs). `ClassDef.module_path` + `class_id` identity refactor landed in [`src/types/class_env.rs`](../../../src/types/class_env.rs). End-to-end runs: imported public class + downstream public instance executes under both VM and LLVM. Qualified calls via alias (`Foo.method()`) and dotted form both work. Open follow-ons (not blocking closure): stdlib migration of Flow modules to module-scoped classes; hard-deprecation window for global classes; `.flxi` interface-file integration spot-check.
 
 ## Summary
 
@@ -557,7 +557,7 @@ Legal combinations:
 
 ### 13. `deriving` clauses on `data`
 
-Flux supports `deriving (Eq, Ord, Show, ...)` on `data` (see [examples/strict_types/type_class_deriving.flx](examples/strict_types/type_class_deriving.flx)). Under 0151, `deriving` generates **an instance owned by the module that contains the `data` declaration**, which is always orphan-rule compliant by construction (the type's owning module and the instance's owning module are the same).
+Flux supports `deriving (Eq, Ord, Show, ...)` on `data` (see [tests/programs/strict_types/type_class_deriving.flx](../../../tests/programs/strict_types/type_class_deriving.flx)). Under 0151, `deriving` generates **an instance owned by the module that contains the `data` declaration**, which is always orphan-rule compliant by construction (the type's owning module and the instance's owning module are the same).
 
 ```flux
 module Flow.Color {
@@ -632,8 +632,8 @@ Two classes with the same short name in different modules are distinct. Class co
 
 Implementation:
 
-- [src/types/class_env.rs:67-73](src/types/class_env.rs#L67-L73) `ClassEnv.classes` becomes `HashMap<ClassId, ClassDef>`.
-- [src/types/class_env.rs:53-60](src/types/class_env.rs#L53-L60) `InstanceDef.class_name: Identifier` becomes `class_id: ClassId`.
+- [src/types/class_env.rs:67-73](../../../src/types/class_env.rs#L67-L73) `ClassEnv.classes` becomes `HashMap<ClassId, ClassDef>`.
+- [src/types/class_env.rs:53-60](../../../src/types/class_env.rs#L53-L60) `InstanceDef.class_name: Identifier` becomes `class_id: ClassId`.
 - `ClassConstraint` likewise references `ClassId`.
 - Superclass references are stored as fully-resolved `ClassId`, so a downstream module that imports only `Flow.Ord` can still check the `Flow.Eq.Eq` superclass without importing `Flow.Eq` directly.
 
@@ -1056,7 +1056,7 @@ This is just standard HM effect row inference; 0151 makes it work at class metho
 
 ### Interaction with `IO`, `Handler`, and named effect handlers
 
-When a class method's inferred row includes a named effect like `<Reader[Config]>`, the caller must have that effect in scope, same as any function call. Class methods do not bypass effect checking. The `try_resolve_class_call` path in [src/core/lower_ast/mod.rs](src/core/lower_ast/mod.rs) must be extended to unify the resolved instance's row with the call site's row and surface the usual E3xx row-mismatch diagnostics on failure.
+When a class method's inferred row includes a named effect like `<Reader[Config]>`, the caller must have that effect in scope, same as any function call. Class methods do not bypass effect checking. The `try_resolve_class_call` path in [src/core/lower_ast/mod.rs](../../../src/core/lower_ast/mod.rs) must be extended to unify the resolved instance's row with the call site's row and surface the usual E3xx row-mismatch diagnostics on failure.
 
 ### Diagnostic summary for effects
 
@@ -1072,7 +1072,7 @@ Flux's Aether pass (`src/aether/`) performs Perceus-style reference-counting: bo
 
 ### Pipeline position
 
-Aether runs **after** dictionary elaboration and Core simplification. Concretely, the order in [src/core/passes/mod.rs](src/core/passes/mod.rs) is:
+Aether runs **after** dictionary elaboration and Core simplification. Concretely, the order in [src/core/passes/mod.rs](../../../src/core/passes/mod.rs) is:
 
 1. Stage 0.5 — `elaborate_dictionaries()` (dict construction, method calls → `TupleField`)
 2. Stages 1–2 — Core simplification (beta, case-of-case, inline_lets, ...)
@@ -1087,21 +1087,21 @@ Neither form is special to Aether. Mangled instance methods are ordinary `CoreDe
 
 ### Borrow inference over mangled methods
 
-The borrow registry in [src/aether/borrow_infer.rs:186-250](src/aether/borrow_infer.rs#L186-L250) infers parameter modes (Owned / Borrowed) by analyzing function bodies and iterating to a fixed point across SCCs. Mangled instance functions participate like any other function. Empirical evidence: the existing snapshot [tests/snapshots/aether/aether__aether__borrow_calls__dump_core.snap](tests/snapshots/aether/aether__aether__borrow_calls__dump_core.snap) shows `__tc_Semigroup_String_append` inferred as `aether_call[borrowed, borrowed] string_concat(...)` with no class-specific handling.
+The borrow registry in [src/aether/borrow_infer.rs:186-250](../../../src/aether/borrow_infer.rs#L186-L250) infers parameter modes (Owned / Borrowed) by analyzing function bodies and iterating to a fixed point across SCCs. Mangled instance functions participate like any other function. Empirical evidence: the existing snapshot [tests/snapshots/aether/aether__aether__borrow_calls__dump_core.snap](../../../tests/snapshots/aether/aether__aether__borrow_calls__dump_core.snap) shows `__tc_Semigroup_String_append` inferred as `aether_call[borrowed, borrowed] string_concat(...)` with no class-specific handling.
 
 0151's only requirement: **the borrow registry must see every mangled `__tc_*` method, including those generated for private classes and private instances.** Today this works by accident — `class_dispatch::generate_from_statements` injects every dispatch function regardless of visibility. Under 0151 we formalize it:
 
 > **Invariant A (Aether visibility):** Private classes and private instances still emit their mangled `__tc_*` functions into `CoreProgram.defs`. Visibility is enforced at *resolution* (who can write the call), not at *lowering* (who emits the body). The borrow registry is populated from `CoreProgram.defs`, so all class methods have inferred modes regardless of public/private status.
 
-Without this invariant, a caller-site `TupleField(dict, idx)` pointing at a private method would fall into the `BorrowCallee::Unknown` branch at [src/aether/borrow_infer.rs:287-290](src/aether/borrow_infer.rs#L287-L290) and conservatively mark every argument as `Owned`, forcing spurious `dup`s and losing the zero-alloc fast path.
+Without this invariant, a caller-site `TupleField(dict, idx)` pointing at a private method would fall into the `BorrowCallee::Unknown` branch at [src/aether/borrow_infer.rs:287-290](../../../src/aether/borrow_infer.rs#L287-L290) and conservatively mark every argument as `Owned`, forcing spurious `dup`s and losing the zero-alloc fast path.
 
 ### Dictionary tuples and dup/drop
 
-Dictionaries are built by [src/core/passes/dict_elaborate.rs:136-140](src/core/passes/dict_elaborate.rs#L136-L140) as `MakeTuple(Var(__tc_*), ...)`. They are global constants — never modified, only read. Aether must treat dictionary globals as **borrowed on access**: a `TupleField(dict, idx)` read must not emit `dup` on `dict`, because `dict` is never consumed.
+Dictionaries are built by [src/core/passes/dict_elaborate.rs:136-140](../../../src/core/passes/dict_elaborate.rs#L136-L140) as `MakeTuple(Var(__tc_*), ...)`. They are global constants — never modified, only read. Aether must treat dictionary globals as **borrowed on access**: a `TupleField(dict, idx)` read must not emit `dup` on `dict`, because `dict` is never consumed.
 
 > **Invariant B (dictionary borrow):** `CoreDef`s whose body is a `MakeTuple` of function references and whose name begins with `__dict_` are tagged `BorrowMode::Borrowed` for all their read sites. Dup/drop insertion skips them.
 
-This matches the existing behavior at [src/aether/insert.rs:80-87](src/aether/insert.rs#L80-L87) but makes it an explicit named invariant so future refactors can't silently regress it.
+This matches the existing behavior at [src/aether/insert.rs:80-87](../../../src/aether/insert.rs#L80-L87) but makes it an explicit named invariant so future refactors can't silently regress it.
 
 ### dup/drop on class method arguments
 
@@ -1143,10 +1143,10 @@ Flux does not currently have `fip` / `fbip` annotations (Koka-style fully-in-pla
 
 Concrete work items:
 
-1. **[src/aether/borrow_infer.rs](src/aether/borrow_infer.rs)** — add `meet_mode` precomputation for class methods, consumed by indirect calls.
-2. **[src/aether/borrow_infer.rs](src/aether/borrow_infer.rs)** — thread `ClassId` into the borrow registry so visibility-suppressed methods stay discoverable by their mangled name.
-3. **[src/core/passes/dict_elaborate.rs](src/core/passes/dict_elaborate.rs)** — tag generated `__dict_*` defs with a `BorrowMode::Borrowed` hint that Aether reads (Invariant B).
-4. **[src/types/class_env.rs](src/types/class_env.rs)** — record visibility on `ClassDef` and `InstanceDef`, but do *not* gate code generation on it (Invariant A).
+1. **[src/aether/borrow_infer.rs](../../../src/aether/borrow_infer.rs)** — add `meet_mode` precomputation for class methods, consumed by indirect calls.
+2. **[src/aether/borrow_infer.rs](../../../src/aether/borrow_infer.rs)** — thread `ClassId` into the borrow registry so visibility-suppressed methods stay discoverable by their mangled name.
+3. **[src/core/passes/dict_elaborate.rs](../../../src/core/passes/dict_elaborate.rs)** — tag generated `__dict_*` defs with a `BorrowMode::Borrowed` hint that Aether reads (Invariant B).
+4. **[src/types/class_env.rs](../../../src/types/class_env.rs)** — record visibility on `ClassDef` and `InstanceDef`, but do *not* gate code generation on it (Invariant A).
 
 No changes required to drop specialization, dup/drop fusion, or reuse insertion — they operate on post-inference ANF and are oblivious to where the borrow modes came from.
 
@@ -1240,7 +1240,7 @@ Phases 3, 4, and 5 are independent of each other after phase 2, so they can proc
 **Spike 0.1 — `ClassMethod` effect row capacity.**
 
 - Question: does the existing `ClassMethod` struct (inside `Statement::Class`) already carry an effect row field analogous to `Statement::Function.effects`? If yes, Phase 4 obstacle #1 is free. If no, Phase 4 must add the field and thread it through parsing and inference.
-- Action: read [src/syntax/type_class.rs](src/syntax/type_class.rs) and [src/syntax/parser/statement.rs](src/syntax/parser/statement.rs) `parse_class_method` (line 1394). Look for `effects: Vec<EffectExpr>` or equivalent.
+- Action: read [src/syntax/type_class.rs](../../../src/syntax/type_class.rs) and [src/syntax/parser/statement.rs](../../../src/syntax/parser/statement.rs) `parse_class_method` (line 1394). Look for `effects: Vec<EffectExpr>` or equivalent.
 - Decision gate: **green** = field exists, no extra work. **yellow** = field missing but AST trivially extensible. **red** = structural refactor required (unlikely).
 - Time budget: 30 minutes.
 
@@ -1253,7 +1253,7 @@ Phases 3, 4, and 5 are independent of each other after phase 2, so they can proc
 
 **Spike 0.3 — Effect row unification on per-instance pinning.**
 
-- Question: can Flux's existing unifier at [src/types/unify.rs](src/types/unify.rs) attach a concrete effect row (e.g. `<IO>`) to a row variable that was introduced at class-declaration time? This is the load-bearing mechanic for the novel `instance ... with <row>` syntax in §Effects. If the unifier can't do this, we need a different surface syntax.
+- Question: can Flux's existing unifier at [src/types/unify.rs](../../../src/types/unify.rs) attach a concrete effect row (e.g. `<IO>`) to a row variable that was introduced at class-declaration time? This is the load-bearing mechanic for the novel `instance ... with <row>` syntax in §Effects. If the unifier can't do this, we need a different surface syntax.
 - Action: write a throwaway test in `tests/` that constructs a synthetic class method with a row variable `e`, then attempts to unify it against a concrete row `<IO>` via `ClassEnv::resolve_instance_with_subst` or the lower-level unify entry point. Observe whether the substitution sticks and whether downstream `TypeSubst::apply` propagates it.
 - Decision gate: **green** = unification succeeds and the substitution propagates. **yellow** = unification succeeds but needs manual substitution threading. **red** = row variables at method sites are second-class and can't be pinned; Phase 4 needs redesign.
 - Time budget: 2-3 hours (most of the Phase 0 budget).
@@ -1272,8 +1272,8 @@ Phase 0 was executed and resolved all three spikes. Summary below; each spike's 
 
 **Spike 0.1 — `ClassMethod` effect row capacity: RED.**
 
-- `ClassMethod` at [src/syntax/type_class.rs:27-38](src/syntax/type_class.rs#L27-L38) has no `effects` field. Only `name`, `type_params`, `params`, `param_types`, `return_type`, `default_body`, `span`.
-- `parse_class_method` at [src/syntax/parser/statement.rs:1394-1500](src/syntax/parser/statement.rs#L1394-L1500) has no grammar for `with <row>` — after the return type it jumps straight to the optional default body.
+- `ClassMethod` at [src/syntax/type_class.rs:27-38](../../../src/syntax/type_class.rs#L27-L38) has no `effects` field. Only `name`, `type_params`, `params`, `param_types`, `return_type`, `default_body`, `span`.
+- `parse_class_method` at [src/syntax/parser/statement.rs:1394-1500](../../../src/syntax/parser/statement.rs#L1394-L1500) has no grammar for `with <row>` — after the return type it jumps straight to the optional default body.
 - **Impact on Phase 4:** the AST and parser work to add effect rows to class methods is **not free**. Add to Phase 4's scope: one new field on `ClassMethod`, one new field on `InstanceMethod` (for pinning), grammar extensions to `parse_class_method` and `parse_instance_statement`.
 - **Mitigation:** the AST change is mechanical and small (~50 lines). No design redesign required. Phase 4 risk remains *medium-high* but for a different reason — the type-system-invasive work is the constraint solver integration, not the AST.
 
@@ -1290,10 +1290,10 @@ Phase 0 was executed and resolved all three spikes. Summary below; each spike's 
 
 **Spike 0.3 — Effect row unification on per-instance pinning: GREEN.**
 
-- [src/types/unify.rs:312-371](src/types/unify.rs#L312-L371) already implements `unify_effect_rows` with full Rémy-style row unification: closed↔closed, open↔closed (tail absorbs the difference), open↔open (introduces residual row variable).
-- [src/types/infer_effect_row.rs:27-30](src/types/infer_effect_row.rs#L27-L30) represents rows as `{ concrete: HashSet<Identifier>, tail: Option<TypeVarId> }` — exactly the Rémy representation needed for pinning.
-- Function types already carry effect rows via `InferType::Fun(params, ret, effects)` at [src/types/unify.rs:123](src/types/unify.rs#L123).
-- The existing test `unify_fun_types_with_open_effect_row_binds_tail` at [src/types/unify.rs:756-771](src/types/unify.rs#L756-L771) **is literally the instance-pinning scenario**: an open-row function unifies against a closed-row function by binding the tail variable to the difference.
+- [src/types/unify.rs:312-371](../../../src/types/unify.rs#L312-L371) already implements `unify_effect_rows` with full Rémy-style row unification: closed↔closed, open↔closed (tail absorbs the difference), open↔open (introduces residual row variable).
+- [src/types/infer_effect_row.rs:27-30](../../../src/types/infer_effect_row.rs#L27-L30) represents rows as `{ concrete: HashSet<Identifier>, tail: Option<TypeVarId> }` — exactly the Rémy representation needed for pinning.
+- Function types already carry effect rows via `InferType::Fun(params, ret, effects)` at [src/types/unify.rs:123](../../../src/types/unify.rs#L123).
+- The existing test `unify_fun_types_with_open_effect_row_binds_tail` at [src/types/unify.rs:756-771](../../../src/types/unify.rs#L756-L771) **is literally the instance-pinning scenario**: an open-row function unifies against a closed-row function by binding the tail variable to the difference.
 - **Impact on Phase 4:** the novel `instance ... with <row>` syntax is backed by machinery that already exists and is already tested. No unifier work, no subst-propagation work. Phase 4's risk drops from *medium-high* to *medium* — all remaining risk is in the constraint generator and call-site row threading, not in unification.
 - **Mitigation:** none needed; the green signal is decisive.
 
@@ -1339,13 +1339,13 @@ dictionary elaboration, interface remapping, and both backends.
 - Top-level legacy `class` / `instance` still works unchanged. ✅
 
 **Files touched.**
-- [src/syntax/parser/statement.rs](src/syntax/parser/statement.rs) — accept `class` / `instance` with optional `public` inside module bodies.
-- [src/ast/statement.rs](src/ast/statement.rs) — add `visibility: Visibility` to `Statement::Class` and `Statement::Instance`.
-- [src/types/class_env.rs](src/types/class_env.rs) — `ClassId = (ModulePath, Identifier)`, `HashMap<ClassId, ClassDef>`, `InstanceDef.class_id`.
-- [src/types/class_dispatch.rs](src/types/class_dispatch.rs) — mangled name generation uses the new symbol encoding.
-- [src/types/mangle.rs](src/types/mangle.rs) — **new module**: the encoding rules from §Symbol Encoding, with inline unit tests.
-- [src/core/lower_ast/mod.rs](src/core/lower_ast/mod.rs) — `try_resolve_class_call` handles `ModuleAlias.method(...)` forms.
-- [src/syntax/module_graph.rs](src/syntax/module_graph.rs) — module-body imports as distinct scopes from file-level imports.
+- [src/syntax/parser/statement.rs](../../../src/syntax/parser/statement.rs) — accept `class` / `instance` with optional `public` inside module bodies.
+- src/ast/statement.rs — add `visibility: Visibility` to `Statement::Class` and `Statement::Instance`.
+- [src/types/class_env.rs](../../../src/types/class_env.rs) — `ClassId = (ModulePath, Identifier)`, `HashMap<ClassId, ClassDef>`, `InstanceDef.class_id`.
+- [src/types/class_dispatch.rs](../../../src/types/class_dispatch.rs) — mangled name generation uses the new symbol encoding.
+- src/types/mangle.rs — **new module**: the encoding rules from §Symbol Encoding, with inline unit tests.
+- [src/core/lower_ast/mod.rs](../../../src/core/lower_ast/mod.rs) — `try_resolve_class_call` handles `ModuleAlias.method(...)` forms.
+- src/syntax/module_graph.rs — module-body imports as distinct scopes from file-level imports.
 
 **Error codes introduced.** None yet (enforcement comes in phase 2).
 
@@ -1382,12 +1382,12 @@ dictionary elaboration, interface remapping, and both backends.
 - ✅ **`deriving` clauses on `data` generate instances in the data's own module (trivially orphan-compliant) using the new `ClassId`.** *(orphan-walker exemption verified 2026-04-09)*
 
 **Files touched.**
-- [src/types/class_env.rs](src/types/class_env.rs) — orphan rule walker, visibility fields enforced on lookups.
-- [src/types/module_interface.rs](src/types/module_interface.rs) — `.flxi` schema extended for classes and instances.
-- [src/bytecode/compiler/](src/bytecode/compiler/) — `.fxc` hash inputs include the class/instance table.
-- [src/ast/type_infer/class_solver.rs](src/ast/type_infer/class_solver.rs) — ambiguity diagnostic `E448`.
-- [src/types/class_dispatch.rs](src/types/class_dispatch.rs) — `deriving` emits under the new `ClassId` and respects ADT visibility.
-- [src/diagnostics/](src/diagnostics/) — `E449`, `E450`, `E451`, `E455`, `E456`.
+- [src/types/class_env.rs](../../../src/types/class_env.rs) — orphan rule walker, visibility fields enforced on lookups.
+- [src/types/module_interface.rs](../../../src/types/module_interface.rs) — `.flxi` schema extended for classes and instances.
+- src/bytecode/compiler/ — `.fxc` hash inputs include the class/instance table.
+- src/ast/type_infer/class_solver.rs — ambiguity diagnostic `E448`.
+- [src/types/class_dispatch.rs](../../../src/types/class_dispatch.rs) — `deriving` emits under the new `ClassId` and respects ADT visibility.
+- [src/diagnostics/](../../../src/diagnostics) — `E449`, `E450`, `E451`, `E455`, `E456`.
 
 **Error codes introduced.** `E449`, `E450`, `E451`, `E455`, `E456`.
 
@@ -1421,11 +1421,11 @@ dictionary elaboration, interface remapping, and both backends.
 **Deferred to a follow-up.** A bare `fold` call falling back to "type-directed instance resolution, not the legacy global" — i.e. having an explicit `exposing` clause **suppress** a legacy top-level `fold` and route through dictionary dispatch instead. This is the only Phase 3 bullet that requires a behavior change to existing name resolution priority and is held back until stdlib migration (Phase 6) can adjust the legacy globals at the same time. The collision diagnostics (E457/E458) make the current behavior safe in the meantime: if the user creates an ambiguous setup the compiler tells them to disambiguate explicitly.
 
 **Files touched.**
-- [src/diagnostics/compiler_errors.rs](src/diagnostics/compiler_errors.rs) — `EXPOSING_LOCAL_COLLISION` (E457), `IMPORT_NAME_COLLISION_FILE_VS_MODULE` (E458).
-- [src/diagnostics/registry.rs](src/diagnostics/registry.rs) — register both, route to `ModuleSystem` category.
-- [src/bytecode/compiler/passes/import_validation.rs](src/bytecode/compiler/passes/import_validation.rs) — *new*. Walks file-level and module-body imports, builds local name sets and exposed-name maps, fires E457/E458.
-- [src/bytecode/compiler/passes/collection.rs](src/bytecode/compiler/passes/collection.rs) — invokes the new pass after `collect_class_declarations`.
-- [src/bytecode/compiler/passes/mod.rs](src/bytecode/compiler/passes/mod.rs) — declares the new pass module.
+- [src/diagnostics/compiler_errors.rs](../../../src/diagnostics/compiler_errors.rs) — `EXPOSING_LOCAL_COLLISION` (E457), `IMPORT_NAME_COLLISION_FILE_VS_MODULE` (E458).
+- [src/diagnostics/registry.rs](../../../src/diagnostics/registry.rs) — register both, route to `ModuleSystem` category.
+- src/bytecode/compiler/passes/import_validation.rs — *new*. Walks file-level and module-body imports, builds local name sets and exposed-name maps, fires E457/E458.
+- src/bytecode/compiler/passes/collection.rs — invokes the new pass after `collect_class_declarations`.
+- src/bytecode/compiler/passes/mod.rs — declares the new pass module.
 
 **Error codes introduced.** `E457`, `E458`.
 
@@ -1445,7 +1445,7 @@ dictionary elaboration, interface remapping, and both backends.
 | Sub-commit | Description | Status |
 |---|---|---|
 | **Pre-phase spike** | Three parallel investigations (Flux effect system audit, Koka effect-on-class semantics, Haskell mtl/polysemy patterns). Conclusion: existing effect-row grammar is sufficient, no new syntax required. | ✅ done 2026-04-09 |
-| **Phase 4a-prereq** | Whitelist `Statement::EffectDecl` in the module-body validator at [src/bytecode/compiler/statement.rs:1685](src/bytecode/compiler/statement.rs#L1685). Lets `effect Foo { ... }` declarations live inside `module { ... }` blocks. | ✅ done 2026-04-09 (1-line change + 3 integration tests, all green) |
+| **Phase 4a-prereq** | Whitelist `Statement::EffectDecl` in the module-body validator at src/bytecode/compiler/statement.rs:1685. Lets `effect Foo { ... }` declarations live inside `module { ... }` blocks. | ✅ done 2026-04-09 (1-line change + 3 integration tests, all green) |
 | **Phase 4a** | `ClassMethod.effects` + `InstanceMethod.effects` AST fields, 2 `parse_effect_list()` calls, `MethodSig.effects`, Phase 1b mangling-pass field assignment, Rule 1 walker (E452). | ✅ done 2026-04-10 |
 | **Phase 4b** | `try_resolve_class_call` propagates the resolved instance's effect row into the caller's ambient row. | ✅ done 2026-04-10 |
 | **Phase 4c** | Row-polymorphic class methods (`with \|e`) end-to-end. | ✅ done 2026-04-10 |
@@ -1458,19 +1458,19 @@ dictionary elaboration, interface remapping, and both backends.
 
 #### The seven real Flux effect forms (Phase 4 reuses *all* of them verbatim)
 
-Defined by `EffectExpr` in [src/syntax/effect_expr.rs](src/syntax/effect_expr.rs) and parsed by `parse_effect_list()` in [src/syntax/parser/helpers.rs:730](src/syntax/parser/helpers.rs#L730):
+Defined by `EffectExpr` in [src/syntax/effect_expr.rs](../../../src/syntax/effect_expr.rs) and parsed by `parse_effect_list()` in [src/syntax/parser/helpers.rs:730](../../../src/syntax/parser/helpers.rs#L730):
 
 | # | Form | Meaning | Where it appears today |
 |---|---|---|---|
 | 1 | (omit `with`) | Pure — closed empty row | `fn add(x, y) { x + y }` |
-| 2 | `with IO` | Single concrete effect | [lib/Flow/IO.flx](lib/Flow/IO.flx) |
-| 3 | `with IO, Time` | Multiple concrete (comma-separated) | [examples/aoc/2024/day03.flx](examples/aoc/2024/day03.flx) |
-| 4 | `with IO + Time` | Multiple concrete (`+` operator, equivalent to comma) | [examples/type_system/32_effect_poly_mixed_io_time_ok.flx](examples/type_system/32_effect_poly_mixed_io_time_ok.flx) |
-| 5 | `with \|e` | Row-polymorphic — named row tail variable | [examples/guide_type_system/06_hof_with_e_compose.flx](examples/guide_type_system/06_hof_with_e_compose.flx) |
-| 6 | `with IO \| e` | Lower bound — concrete labels followed by row tail | [examples/type_system/32_effect_poly_mixed_io_time_ok.flx](examples/type_system/32_effect_poly_mixed_io_time_ok.flx) |
-| 7 | `with \|e - IO` | Row subtraction — "any row that excludes IO" | [examples/type_system/102_effect_row_subtract_var_satisfied_ok.flx](examples/type_system/102_effect_row_subtract_var_satisfied_ok.flx) |
+| 2 | `with IO` | Single concrete effect | [lib/Flow/IO.flx](../../../lib/Flow/IO.flx) |
+| 3 | `with IO, Time` | Multiple concrete (comma-separated) | examples/aoc/2024/day03.flx |
+| 4 | `with IO + Time` | Multiple concrete (`+` operator, equivalent to comma) | [tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx](../../../tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx) |
+| 5 | `with \|e` | Row-polymorphic — named row tail variable | [examples/guide_type_system/06_hof_with_e_compose.flx](../../../examples/guide_type_system/06_hof_with_e_compose.flx) |
+| 6 | `with IO \| e` | Lower bound — concrete labels followed by row tail | [tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx](../../../tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx) |
+| 7 | `with \|e - IO` | Row subtraction — "any row that excludes IO" | [tests/programs/type_system/102_effect_row_subtract_var_satisfied_ok.flx](../../../tests/programs/type_system/102_effect_row_subtract_var_satisfied_ok.flx) |
 
-`unify_effect_rows` in [src/types/unify.rs:312](src/types/unify.rs#L312) already implements Rémy-style row unification across all seven forms. **No new tokens, no new keywords, no new AST variants.**
+`unify_effect_rows` in [src/types/unify.rs:312](../../../src/types/unify.rs#L312) already implements Rémy-style row unification across all seven forms. **No new tokens, no new keywords, no new AST variants.**
 
 #### Semantic model — the class declaration is a *floor*, not a ceiling
 
@@ -1513,7 +1513,7 @@ The class's declared row is a **floor**, not a ceiling. Consequences:
 
 #### Phase 4a prerequisite — whitelist `effect` declarations in module bodies
 
-The module-body validator at [src/bytecode/compiler/statement.rs:1685](src/bytecode/compiler/statement.rs#L1685) currently allows `Function`, `Let`, `Data`, `Class`, `Instance`, and `Import` inside `module { ... }` blocks but **does not** allow `Statement::EffectDecl`. This means `effect Console { print: String -> () }` declared inside a `module` block is rejected with `INVALID_MODULE_CONTENT`.
+The module-body validator at src/bytecode/compiler/statement.rs:1685 currently allows `Function`, `Let`, `Data`, `Class`, `Instance`, and `Import` inside `module { ... }` blocks but **does not** allow `Statement::EffectDecl`. This means `effect Console { print: String -> () }` declared inside a `module` block is rejected with `INVALID_MODULE_CONTENT`.
 
 The four worked examples below all live in module form, and several of them put `effect` declarations inside their own modules (e.g. `module Flow.Console { effect Console { ... } }`). For those examples to parse, the module-body whitelist must learn one new arm:
 
@@ -1525,7 +1525,7 @@ This is a **1-line change** following the same pattern as Phase 1's whitelist ex
 
 #### Module-scoped effect names — known limitation, deferred
 
-Effects in Flux today are a **global namespace**: `EffectExpr::Named { name: Identifier }` ([src/syntax/effect_expr.rs:12](src/syntax/effect_expr.rs#L12)) stores a single bare identifier with no module path. Two modules cannot both declare `effect Console` without colliding on the bare name `Console` — analogous to the pre-Phase-1 problem with classes that ClassId resolved.
+Effects in Flux today are a **global namespace**: `EffectExpr::Named { name: Identifier }` ([src/syntax/effect_expr.rs:12](../../../src/syntax/effect_expr.rs#L12)) stores a single bare identifier with no module path. Two modules cannot both declare `effect Console` without colliding on the bare name `Console` — analogous to the pre-Phase-1 problem with classes that ClassId resolved.
 
 This is **not a Phase 4 blocker**. The four examples use distinct effect names (`Console`, `Clock`, `AuditLog`, etc.) and reference them by bare name from any module, exactly as effects work today. The only thing that's *new* is that the `effect` declaration itself can live inside a `module { ... }` block (per the prereq above).
 
@@ -1533,14 +1533,14 @@ A full fix — module-scoped effect identity (`EffectId = (ModulePath, Identifie
 
 #### Files touched
 
-- **[src/bytecode/compiler/statement.rs](src/bytecode/compiler/statement.rs)** — *Phase 4a-prereq*: 1-line whitelist for `Statement::EffectDecl` in the module-body validator.
-- [src/syntax/type_class.rs](src/syntax/type_class.rs) — `ClassMethod.effects: Vec<EffectExpr>` and `InstanceMethod.effects: Vec<EffectExpr>`. Same field type as `Statement::Function.effects` already has.
-- [src/syntax/parser/statement.rs](src/syntax/parser/statement.rs) — call `parse_effect_list()` after a class-method return type and after an instance-method parameter list. One-line additions in two places.
-- [src/types/class_env.rs](src/types/class_env.rs) — `MethodSig.effects`, propagated from `ClassMethod`. New `enforce_class_method_effect_floor` walker fires `E452` when Rule 1 is violated.
-- [src/types/class_dispatch.rs](src/types/class_dispatch.rs) — Phase 1b mangling pass now carries `instance_method.effects` into the synthesized top-level `Statement::Function.effects` instead of the current hardcoded `vec![]`. **One field assignment.**
-- [src/ast/type_infer/expression/calls.rs](src/ast/type_infer/expression/calls.rs) — `try_resolve_class_call` looks up the *resolved instance's* mangled scheme in `cached_member_schemes`, extracts the `Fun(_, _, effect_row)`, and unifies that row into the caller's ambient row. Same code path as `infer_call` for regular `Fun(...)` callees.
-- [src/types/module_interface.rs](src/types/module_interface.rs) — populate the `pinned_row_placeholder` field on `PublicClassEntry` / `PublicInstanceEntry` (added in Phase 2 specifically to absorb Phase 4 rows without a cache format bump).
-- [src/diagnostics/](src/diagnostics/) — `E452`.
+- **src/bytecode/compiler/statement.rs** — *Phase 4a-prereq*: 1-line whitelist for `Statement::EffectDecl` in the module-body validator.
+- [src/syntax/type_class.rs](../../../src/syntax/type_class.rs) — `ClassMethod.effects: Vec<EffectExpr>` and `InstanceMethod.effects: Vec<EffectExpr>`. Same field type as `Statement::Function.effects` already has.
+- [src/syntax/parser/statement.rs](../../../src/syntax/parser/statement.rs) — call `parse_effect_list()` after a class-method return type and after an instance-method parameter list. One-line additions in two places.
+- [src/types/class_env.rs](../../../src/types/class_env.rs) — `MethodSig.effects`, propagated from `ClassMethod`. New `enforce_class_method_effect_floor` walker fires `E452` when Rule 1 is violated.
+- [src/types/class_dispatch.rs](../../../src/types/class_dispatch.rs) — Phase 1b mangling pass now carries `instance_method.effects` into the synthesized top-level `Statement::Function.effects` instead of the current hardcoded `vec![]`. **One field assignment.**
+- [src/ast/type_infer/expression/calls.rs](../../../src/ast/type_infer/expression/calls.rs) — `try_resolve_class_call` looks up the *resolved instance's* mangled scheme in `cached_member_schemes`, extracts the `Fun(_, _, effect_row)`, and unifies that row into the caller's ambient row. Same code path as `infer_call` for regular `Fun(...)` callees.
+- [src/types/module_interface.rs](../../../src/types/module_interface.rs) — populate the `pinned_row_placeholder` field on `PublicClassEntry` / `PublicInstanceEntry` (added in Phase 2 specifically to absorb Phase 4 rows without a cache format bump).
+- [src/diagnostics/](../../../src/diagnostics) — `E452`.
 
 #### Complete Phase 4 surface area
 
@@ -1575,7 +1575,7 @@ Every piece, where it comes from, what's new vs. what already exists. This makes
 
 #### Tests required
 
-Each of the four worked examples below becomes an integration test in [tests/module_scoped_classes_tests.rs](tests/module_scoped_classes_tests.rs), invoked through `compile_source` and asserted against expected diagnostics. Plus:
+Each of the four worked examples below becomes an integration test in tests/module_scoped_classes_tests.rs, invoked through `compile_source` and asserted against expected diagnostics. Plus:
 
 - `Eq<UserId>` with `fn eq(a, b) with AuditLog { perform AuditLog.record(...); ... }` — **valid**: class row `<>` ⊆ instance row `<AuditLog>`. Caller of `Eq.eq(u1, u2)` gains `AuditLog`.
 - `Eq<UserId>` with `fn eq(a, b) { perform AuditLog.record(...); ... }` (no `with` clause) — rejected by Rule 2 (body has effects, declaration is pure). Standard function-effect-mismatch diagnostic.
@@ -1607,7 +1607,7 @@ All four examples use Flux's existing effect-system syntax (`effect` / `perform`
 //
 // User-defined effect, class method that declares it, instance that
 // performs it, caller that handles it. Same effect/perform/handle
-// pattern as examples/type_system/22_handle_discharges_effect.flx,
+// pattern as tests/programs/type_system/22_handle_discharges_effect.flx,
 // but with the effectful function moved into a class.
 
 module Flow.Console {
@@ -1871,11 +1871,11 @@ fn main() with IO {
 - No regression in the Aether benchmark group (`cargo bench --bench aether`).
 
 **Files touched.**
-- [src/aether/borrow_infer.rs](src/aether/borrow_infer.rs) — `meet_mode` precomputation, `ClassId`-aware registry lookup.
-- [src/core/passes/dict_elaborate.rs](src/core/passes/dict_elaborate.rs) — tag generated `__dict_*` defs with borrow hint.
-- [src/types/class_env.rs](src/types/class_env.rs) — expose `instances_for(ClassId)` to the borrow inference pass.
-- [tests/aether_cli_snapshots.rs](tests/aether_cli_snapshots.rs) — new snapshots for user-defined classes.
-- [examples/aether/](examples/aether/) — new `class_borrow_calls.flx` fixture.
+- [src/aether/borrow_infer.rs](../../../src/aether/borrow_infer.rs) — `meet_mode` precomputation, `ClassId`-aware registry lookup.
+- [src/core/passes/dict_elaborate.rs](../../../src/core/passes/dict_elaborate.rs) — tag generated `__dict_*` defs with borrow hint.
+- [src/types/class_env.rs](../../../src/types/class_env.rs) — expose `instances_for(ClassId)` to the borrow inference pass.
+- tests/aether_cli_snapshots.rs — new snapshots for user-defined classes.
+- [tests/programs/aether/](../../../tests/programs/aether) — new `class_borrow_calls.flx` fixture.
 
 **Error codes introduced.** None.
 
@@ -1903,10 +1903,10 @@ fn main() with IO {
 - Benchmark sweep shows no perf regression (`scripts/bench/bench.sh all`).
 
 **Files touched.**
-- [lib/Flow/](lib/Flow/) — every `.flx` / `.flxi` pair for the listed modules.
-- [src/runtime/base/](src/runtime/base/) — built-in class registrations updated to the new `ClassId` form.
-- [src/main.rs](src/main.rs) `inject_flow_prelude()` — confirm the prelude injection still works with module-scoped stdlib.
-- [src/syntax/parser/statement.rs](src/syntax/parser/statement.rs) — emit deprecation warning for legacy top-level `class` / `instance`.
+- [lib/Flow/](../../../lib/Flow) — every `.flx` / `.flxi` pair for the listed modules.
+- src/runtime/base/ — built-in class registrations updated to the new `ClassId` form.
+- [src/main.rs](../../../src/main.rs) `inject_flow_prelude()` — confirm the prelude injection still works with module-scoped stdlib.
+- [src/syntax/parser/statement.rs](../../../src/syntax/parser/statement.rs) — emit deprecation warning for legacy top-level `class` / `instance`.
 
 **Error codes introduced.** None (warning only).
 
@@ -1927,8 +1927,8 @@ fn main() with IO {
 **Landed when.** One release after phase 6 lands. Top-level `class` / `instance` outside a `module` block is rejected at parse time with a helpful "wrap this in a `module ... { ... }` block" diagnostic.
 
 **Files touched.**
-- [src/syntax/parser/statement.rs](src/syntax/parser/statement.rs) — reject the legacy form.
-- [src/ast/statement.rs](src/ast/statement.rs) — remove the top-level branches.
+- [src/syntax/parser/statement.rs](../../../src/syntax/parser/statement.rs) — reject the legacy form.
+- src/ast/statement.rs — remove the top-level branches.
 - Any remaining top-level `class` / `instance` in `lib/`, `examples/`, or `tests/` — migrate.
 
 **Error codes introduced.** None (reuses existing E-codes with an updated message).
@@ -1962,11 +1962,11 @@ Each row is a release-shippable checkpoint. If scheduling pressure forces a cut,
 
 ## Test Plan
 
-The test plan is organized by compiler subsystem and phase, matching the layout of [tests/](tests/). Every new diagnostic (`E447`–`E454`) must have at least one positive test (diagnostic fires) and one negative test (diagnostic does not fire on a look-alike).
+The test plan is organized by compiler subsystem and phase, matching the layout of [tests/](../../../tests). Every new diagnostic (`E447`–`E454`) must have at least one positive test (diagnostic fires) and one negative test (diagnostic does not fire on a look-alike).
 
 ### Parser / validation
 
-Location: [tests/parser_tests.rs](tests/parser_tests.rs), snapshot fixtures under [tests/fixtures/](tests/fixtures/).
+Location: tests/parser_tests.rs, snapshot fixtures under [tests/fixtures/](../../../tests/fixtures).
 
 - Module body accepts `public class`, `class`, `public instance`, `instance`.
 - Module body accepts a mix of `public class`, `public instance`, `public fn`, `public type`, and private variants in any order.
@@ -2008,7 +2008,7 @@ Location: [tests/parser_tests.rs](tests/parser_tests.rs), snapshot fixtures unde
 
 ### Effects on instance methods
 
-Location: new file [tests/class_effects_tests.rs](tests/class_effects_tests.rs), fixtures under [tests/fixtures/class_effects/](tests/fixtures/class_effects/).
+Location: new file tests/class_effects_tests.rs, fixtures under tests/fixtures/class_effects/.
 
 Positive:
 
@@ -2027,7 +2027,7 @@ Negative:
 
 ### Aether / Perceus interaction
 
-Location: new file [tests/class_aether_tests.rs](tests/class_aether_tests.rs), snapshots under [tests/snapshots/aether/](tests/snapshots/aether/).
+Location: new file tests/class_aether_tests.rs, snapshots under [tests/snapshots/aether/](../../../tests/snapshots/aether).
 
 Invariant A — visibility does not hide mangled methods from the borrow registry:
 
@@ -2044,11 +2044,11 @@ Invariant C — polymorphic meet:
 
 Snapshot-only regression:
 
-- User-defined `class Sum<a> { fn add(x: a, y: a) -> a }` with `instance Sum<Int>` and `instance Sum<Float>`, exercised inside [examples/aether/](examples/aether/) alongside `borrow_calls.flx`. Add `class_borrow_calls.flx` and assert the Aether dump matches the snapshot. This fills the existing gap identified in the Aether investigation (current tests only cover built-in classes).
+- User-defined `class Sum<a> { fn add(x: a, y: a) -> a }` with `instance Sum<Int>` and `instance Sum<Float>`, exercised inside [tests/programs/aether/](../../../tests/programs/aether) alongside `borrow_calls.flx`. Add `class_borrow_calls.flx` and assert the Aether dump matches the snapshot. This fills the existing gap identified in the Aether investigation (current tests only cover built-in classes).
 
 ### Symbol encoding / mangling
 
-Location: new module [src/types/mangle.rs](src/types/mangle.rs) with inline `#[cfg(test)] mod tests { ... }`.
+Location: new module src/types/mangle.rs with inline `#[cfg(test)] mod tests { ... }`.
 
 Covers the ten normative test cases from §Symbol Encoding, plus:
 
@@ -2059,7 +2059,7 @@ Covers the ten normative test cases from §Symbol Encoding, plus:
 
 ### Unit tests for new ClassEnv data structures
 
-Location: [src/types/class_env.rs](src/types/class_env.rs) `#[cfg(test)] mod tests { ... }`.
+Location: [src/types/class_env.rs](../../../src/types/class_env.rs) `#[cfg(test)] mod tests { ... }`.
 
 - `ClassId` equality and hashing: same short name in two modules → distinct keys, distinct entries.
 - `ClassEnv::collect_from_statements` on a program with a private class: `ClassDef.visibility == Private`, class is not in the exported member set.
@@ -2070,7 +2070,7 @@ Location: [src/types/class_env.rs](src/types/class_env.rs) `#[cfg(test)] mod tes
 
 ### Interface file round-trip
 
-Location: new file [tests/class_flxi_tests.rs](tests/class_flxi_tests.rs).
+Location: new file tests/class_flxi_tests.rs.
 
 - Write a module with a `public class`, a `public instance`, a private class, and a private instance. Serialize to `.flxi`. Parse the `.flxi`. Assert:
   - Public class present with correct `ClassId`, superclasses, method sigs, default-method flags, and row annotations.
@@ -2082,7 +2082,7 @@ Location: new file [tests/class_flxi_tests.rs](tests/class_flxi_tests.rs).
 
 ### Mixed module body integration
 
-Location: new fixture [examples/classes/mixed_module_body.flx](examples/classes/mixed_module_body.flx), driven from [tests/examples_snapshot_tests.rs](tests/examples_snapshot_tests.rs).
+Location: new fixture examples/classes/mixed_module_body.flx, driven from tests/examples_snapshot_tests.rs.
 
 - Compile the canonical mixed example from §6a (class + instances + types + functions + private helpers in one module). Assert:
   - The program compiles, runs, and produces expected output on both VM and LLVM backends (parity check).

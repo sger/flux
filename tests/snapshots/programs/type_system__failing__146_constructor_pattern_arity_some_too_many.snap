@@ -1,0 +1,41 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/146_constructor_pattern_arity_some_too_many.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E015]: Non-Exhaustive Match
+
+Match is not exhaustive: 1 missing pattern.
+
+  tests/programs/type_system/failing/146_constructor_pattern_arity_some_too_many.flx:11:14
+   |
+11 |     let _y = match x { //~ E015
+   |              ^^^^^^^^^^^^^^^^^^
+12 |         BoxI(a, b) -> a, //~ E085
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+13 |         EmptyI -> 0,
+   | ^^^^^^^^^^^^^^^^^^^^
+14 |     }
+   | ^^^^^
+
+Hint:
+  Add the missing pattern(s) or an unguarded `_ -> ...` catch-all.
+
+
+error[E085]: Constructor Pattern Arity Mismatch
+
+Constructor pattern `BoxI` expects 1 argument(s) but got 2.
+
+  tests/programs/type_system/failing/146_constructor_pattern_arity_some_too_many.flx:12:9
+   |
+12 |         BoxI(a, b) -> a,
+   |         ^^^^^^^^^^
+
+Hint:
+  Check the constructor's declared pattern field count.
+
+Found 2 errors.
+== stdout ==
+<not executed>

@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/exposing/exposing_private_member.flx
+Fixture: tests/programs/compiler_errors/exposing/exposing_private_member.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E420]: Private Member in Exposing
 
 Cannot expose `secret` because it is not a public member of `ExposingTarget`.
 
-  examples/compiler_errors/exposing/exposing_private_member.flx:3:1
+  tests/programs/compiler_errors/exposing/exposing_private_member.flx:3:1
   |
 3 | import ExposingTarget exposing (secret)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -22,7 +22,7 @@ error[E004]: Undefined Variable
 
 I can't find a value named `secret`.
 
-  examples/compiler_errors/exposing/exposing_private_member.flx:6:11
+  tests/programs/compiler_errors/exposing/exposing_private_member.flx:6:11
   |
 6 |     print(secret())
   |           ^^^^^^

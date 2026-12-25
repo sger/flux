@@ -1,0 +1,39 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 2 errors • tests/programs/parser_errors/modules_all_files_broken/BrokenEffect.flx
+// error[E034]: Missing Effect Operation Colon
+//
+// Missing `:` in effect operation signature. Write it as `op: Type -> Return`.
+//
+//   tests/programs/parser_errors/modules_all_files_broken/BrokenEffect.flx:36:15
+//    |
+// 36 |         print String -> Unit,,
+//    |               ^^^^^^
+//
+// Note:
+//   while parsing module `BrokenEffect` > effect `Console`
+//
+//
+// error[E034]: Invalid Effect Operation
+//
+// I was expecting an operation name in this `effect` declaration, but I found `,`.
+//
+//   tests/programs/parser_errors/modules_all_files_broken/BrokenEffect.flx:36:30
+//    |
+// 36 |         print String -> Unit,,
+//    |                              ^
+//
+// Note:
+//   while parsing module `BrokenEffect` > effect `Console`
+//
+// Found 2 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+module BrokenEffect {
+    effect Console {
+        print String -> Unit,, //~ E034 E034
+    }
+}
+

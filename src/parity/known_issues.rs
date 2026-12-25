@@ -1,8 +1,9 @@
 //! Which KIs in `docs/known_issues.md` are open, so a skip can be held to an
 //! open one (proposal 0190 §8).
 //!
-//! `xtask/src/census/known_issues.rs` reads the same file with the same rule;
-//! it lives in another crate, so the rule is repeated here.
+//! Resolved entries are in `docs/known_issues_resolved.md`, which isn't read:
+//! a KI that isn't in the open file isn't open. `xtask/src/census/known_issues.rs`
+//! has the same rule; it lives in another crate, so it is repeated here.
 
 use std::collections::BTreeSet;
 

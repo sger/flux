@@ -972,10 +972,10 @@ mod tests {
 
     #[test]
     fn fixtures_with_the_same_name_get_different_caches() {
-        let a = cache_name(Path::new("examples/Modules/Math.flx"));
+        let a = cache_name(Path::new("tests/programs/Modules/Math.flx"));
         let b = cache_name(Path::new("tests/fixtures/modules/Math.flx"));
         assert_ne!(a, b);
-        assert_eq!(a, "examples__Modules__Math.flx");
-        assert_eq!(cache_name(Path::new("./examples/Modules/Math.flx")), a);
+        assert_eq!(a, "tests__programs__Modules__Math.flx");
+        assert_eq!(cache_name(Path::new("./tests/programs/Modules/Math.flx")), a);
     }
 }

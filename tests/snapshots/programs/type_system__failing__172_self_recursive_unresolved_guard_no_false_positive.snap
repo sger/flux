@@ -1,0 +1,35 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/172_self_recursive_unresolved_guard_no_false_positive.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E430]: Could Not Infer Concrete Type
+
+Could not determine a concrete type for `loop_unknown` at the public function signature. Inferred type: `(Int) -> _`.
+
+  tests/programs/type_system/failing/172_self_recursive_unresolved_guard_no_false_positive.flx:5:1
+  |
+5 | fn loop_unknown(n) {
+  | ^^^^^^^^^^^^^^^^^^
+
+Hint:
+  Add a type annotation: e.g. `fn loop_unknown(x: Int, y: Int): Int`
+
+
+error[E004]: Undefined Variable
+
+I can't find a value named `mystery_value`.
+
+  tests/programs/type_system/failing/172_self_recursive_unresolved_guard_no_false_positive.flx:7:9
+  |
+7 |         mystery_value
+  |         ^^^^^^^^^^^^^
+
+Hint:
+  Define it first: let mystery_value = ...;
+
+Found 2 errors.
+== stdout ==
+<not executed>

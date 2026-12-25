@@ -1,0 +1,34 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 1 error • tests/programs/parser_errors/missing_paren.flx
+// error[E076]: Missing Closing Delimiter
+//
+// Expected a closing `)` to match this opening `(`.
+//
+//   tests/programs/parser_errors/missing_paren.flx:31:13
+//    |
+// 31 |     let x = (1 + 2
+//    |             ^
+//
+// Note:
+//   while parsing function `main`
+//
+// note: Expected `)` before this token.
+//   tests/programs/parser_errors/missing_paren.flx:32:5
+//    |
+// 32 |     print(x)
+//    |     ^^^^^
+// parity-expected-stderr-end
+// expect: compile_error
+
+// Missing `)` in grouped expression.
+//
+// Expected: E076 UNCLOSED DELIMITER
+//   "Expected a closing `)` to match this opening `(`."
+
+fn main() -> Unit {
+    let x = (1 + 2 //~ E076
+    print(x)
+}
+

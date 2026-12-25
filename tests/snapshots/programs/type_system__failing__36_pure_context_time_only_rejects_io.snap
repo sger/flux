@@ -1,0 +1,21 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/36_pure_context_time_only_rejects_io.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E400]: Missing Ambient Effect
+
+Call to `print` requires effect `Console` in this function signature.
+
+  tests/programs/type_system/failing/36_pure_context_time_only_rejects_io.flx:8:5
+  |
+8 |     print("tick")
+  |     ^^^^^^^^^^^^^
+  |     ------------- effectful call occurs here
+
+Hint:
+  Add `with Console` to the enclosing function.
+== stdout ==
+<not executed>

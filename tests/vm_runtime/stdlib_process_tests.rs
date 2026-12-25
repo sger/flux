@@ -19,7 +19,7 @@ use stdlib_fixture::assert_backends_agree;
 /// Write a fixture into a scratch dir unique to this process, and return both
 /// the path and the guard that removes the dir on drop. The name alone is not
 /// unique: concurrent test binaries writing the same literal filename into one
-/// shared directory clobbered each other (KI-010 in docs/known_issues.md).
+/// shared directory clobbered each other (KI-010).
 fn scratch_file(name: &str, source: &str) -> (Scratch, PathBuf) {
     let scratch = Scratch::new(name.trim_end_matches(".flx"));
     let file = scratch.write(name, source);

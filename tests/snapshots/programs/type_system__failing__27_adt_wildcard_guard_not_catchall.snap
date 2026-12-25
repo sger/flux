@@ -1,0 +1,24 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/27_adt_wildcard_guard_not_catchall.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E015]: Non-Exhaustive Match
+
+Match is not exhaustive: 2 missing patterns.
+
+  tests/programs/type_system/failing/27_adt_wildcard_guard_not_catchall.flx:13:5
+   |
+13 |     match c { //~ E015
+   |     ^^^^^^^^^^^^^^^^^^
+14 |         _ if true -> 1,
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+15 |     }
+   | ^^^^^
+
+Hint:
+  Add the missing pattern(s) or an unguarded `_ -> ...` catch-all.
+== stdout ==
+<not executed>

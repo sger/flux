@@ -125,7 +125,7 @@ impl SymbolTable {
     /// The outermost table holds the unit's own top-level definitions, so a hit
     /// there is the definition a contract describes. A hit anywhere inner is
     /// something shadowing it, and the contract does not apply — see
-    /// `docs/known_issues.md#ki-088`.
+    /// KI-088.
     pub fn is_bound_in_inner_scope(&self, name: Symbol) -> bool {
         match &self.outer {
             None => false,
@@ -163,7 +163,7 @@ impl SymbolTable {
     /// `exists_in_current_scope` start answering true for a name this scope
     /// never bound. `collect_consumable_param_uses` did exactly that and cost
     /// a spurious `E001` on every `let` shadowing an enclosing function's name
-    /// (docs/known_issues.md#ki-088).
+    /// (KI-088).
     pub fn lookup(&self, name: Symbol) -> Option<Binding> {
         match self.store.get(&name) {
             Some(symbol) => Some(symbol.clone()),

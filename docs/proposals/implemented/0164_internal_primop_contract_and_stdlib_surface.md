@@ -25,7 +25,7 @@ This proposal does **not** remove primops. It narrows and clarifies their role.
 
 ### Current state
 
-Flux already has a unified primop enum in [src/core/mod.rs](src/core/mod.rs:423), and both maintained backend families lower from Core through explicit primop handling.
+Flux already has a unified primop enum in [src/core/mod.rs](../../../src/core/mod.rs), and both maintained backend families lower from Core through explicit primop handling.
 
 However, `CorePrimOp` currently mixes several different kinds of operation:
 
@@ -154,9 +154,9 @@ Public code should prefer module-owned APIs rather than direct builtin-style nam
 
 Existing stdlib modules already point in this direction:
 
-- `Flow.Array` in [lib/Flow/Array.flx](lib/Flow/Array.flx)
-- `Flow.Map` in [lib/Flow/Map.flx](lib/Flow/Map.flx)
-- `Flow.String` in [lib/Flow/String.flx](lib/Flow/String.flx)
+- `Flow.Array` in [lib/Flow/Array.flx](../../../lib/Flow/Array.flx)
+- `Flow.Map` in [lib/Flow/Map.flx](../../../lib/Flow/Map.flx)
+- `Flow.String` in [lib/Flow/String.flx](../../../lib/Flow/String.flx)
 
 Target public usage:
 

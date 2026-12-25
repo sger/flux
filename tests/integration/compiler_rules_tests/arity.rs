@@ -89,8 +89,7 @@ fn main() -> Unit {
 
 #[test]
 fn pass2_multi_error_continuation_reports_independent_errors_in_order() {
-    let source =
-        include_str!("../../../examples/type_system/failing/99_multi_error_continuation.flx");
+    let source = include_str!("../../programs/type_system/failing/99_multi_error_continuation.flx");
     let rendered = compile_err_rendered(source);
 
     let e002_idx = rendered
@@ -110,7 +109,7 @@ fn pass2_multi_error_continuation_reports_independent_errors_in_order() {
 #[test]
 fn hm_fixture_161_tuple_destructure_concrete_mismatch_prefers_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/161_tuple_destructure_concrete_mismatch_prefers_e300.flx"
+        "../../programs/type_system/failing/161_tuple_destructure_concrete_mismatch_prefers_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 161, got:\n{}", rendered);
@@ -124,7 +123,7 @@ fn hm_fixture_161_tuple_destructure_concrete_mismatch_prefers_e300() {
 #[test]
 fn hm_fixture_162_tuple_destructure_unresolved_strict_e425() {
     let source = include_str!(
-        "../../../examples/type_system/failing/162_tuple_destructure_unresolved_e004.flx"
+        "../../programs/type_system/failing/162_tuple_destructure_unresolved_e004.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(
@@ -137,7 +136,7 @@ fn hm_fixture_162_tuple_destructure_unresolved_strict_e425() {
 #[test]
 fn hm_fixture_163_match_concrete_disagreement_prefers_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/163_match_concrete_disagreement_prefers_e300.flx"
+        "../../programs/type_system/failing/163_match_concrete_disagreement_prefers_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 163, got:\n{}", rendered);
@@ -146,7 +145,7 @@ fn hm_fixture_163_match_concrete_disagreement_prefers_e300() {
 #[test]
 fn hm_fixture_164_match_unresolved_arm_stays_suppressed() {
     let source = include_str!(
-        "../../../examples/type_system/failing/164_match_unresolved_arm_stays_suppressed.flx"
+        "../../programs/type_system/failing/164_match_unresolved_arm_stays_suppressed.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -159,7 +158,7 @@ fn hm_fixture_164_match_unresolved_arm_stays_suppressed() {
 #[test]
 fn hm_fixture_165_self_recursive_precision_prefers_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/165_self_recursive_precision_prefers_e300.flx"
+        "../../programs/type_system/failing/165_self_recursive_precision_prefers_e300.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 165, got:\n{}", rendered);
@@ -168,7 +167,7 @@ fn hm_fixture_165_self_recursive_precision_prefers_e300() {
 #[test]
 fn hm_fixture_166_self_recursive_guard_stable_unresolved() {
     let source = include_str!(
-        "../../../examples/type_system/failing/166_self_recursive_guard_stable_unresolved.flx"
+        "../../programs/type_system/failing/166_self_recursive_guard_stable_unresolved.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(
@@ -186,7 +185,7 @@ fn hm_fixture_166_self_recursive_guard_stable_unresolved() {
 #[test]
 fn hm_fixture_167_tuple_destructure_ordered_concrete_conflict_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/167_tuple_destructure_ordered_concrete_conflict_e300.flx"
+        "../../programs/type_system/failing/167_tuple_destructure_ordered_concrete_conflict_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 167, got:\n{}", rendered);
@@ -200,7 +199,7 @@ fn hm_fixture_167_tuple_destructure_ordered_concrete_conflict_e300() {
 #[test]
 fn hm_fixture_168_tuple_destructure_unresolved_guard_strict_e425() {
     let source = include_str!(
-        "../../../examples/type_system/failing/168_tuple_destructure_unresolved_guard_e004.flx"
+        "../../programs/type_system/failing/168_tuple_destructure_unresolved_guard_e004.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(
@@ -213,9 +212,9 @@ fn hm_fixture_168_tuple_destructure_unresolved_guard_strict_e425() {
 #[test]
 fn unresolved_name_fixtures_report_e004_even_in_strict_modes() {
     let unresolved_name_fixtures = [
-        include_str!("../../../examples/type_system/failing/154_unresolved_projection_e004.flx"),
-        include_str!("../../../examples/type_system/failing/155_unresolved_member_access_e004.flx"),
-        include_str!("../../../examples/type_system/failing/156_unresolved_call_arg_e004.flx"),
+        include_str!("../../programs/type_system/failing/154_unresolved_projection_e004.flx"),
+        include_str!("../../programs/type_system/failing/155_unresolved_member_access_e004.flx"),
+        include_str!("../../programs/type_system/failing/156_unresolved_call_arg_e004.flx"),
     ];
 
     for source in unresolved_name_fixtures {
@@ -239,10 +238,10 @@ fn unresolved_name_fixtures_report_e004_even_in_strict_modes() {
 fn strict_only_hm_boundary_fixtures_still_report_e425_in_strict_modes() {
     let strict_boundary_fixtures = [
         include_str!(
-            "../../../examples/type_system/failing/162_tuple_destructure_unresolved_e004.flx"
+            "../../programs/type_system/failing/162_tuple_destructure_unresolved_e004.flx"
         ),
         include_str!(
-            "../../../examples/type_system/failing/168_tuple_destructure_unresolved_guard_e004.flx"
+            "../../programs/type_system/failing/168_tuple_destructure_unresolved_guard_e004.flx"
         ),
     ];
 
@@ -266,7 +265,7 @@ fn strict_only_hm_boundary_fixtures_still_report_e425_in_strict_modes() {
 #[test]
 fn hm_fixture_169_match_disagreement_first_arm_unresolved_still_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/169_match_disagreement_first_arm_unresolved_still_e300.flx"
+        "../../programs/type_system/failing/169_match_disagreement_first_arm_unresolved_still_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 169, got:\n{}", rendered);
@@ -280,7 +279,7 @@ fn hm_fixture_169_match_disagreement_first_arm_unresolved_still_e300() {
 #[test]
 fn hm_fixture_170_match_disagreement_all_concrete_ordering_invariant_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/170_match_disagreement_all_concrete_ordering_invariant_e300.flx"
+        "../../programs/type_system/failing/170_match_disagreement_all_concrete_ordering_invariant_e300.flx"
     );
     let rendered = compile_err_strict_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 170, got:\n{}", rendered);
@@ -289,7 +288,7 @@ fn hm_fixture_170_match_disagreement_all_concrete_ordering_invariant_e300() {
 #[test]
 fn hm_fixture_171_self_recursive_refinement_concrete_chain_e300() {
     let source = include_str!(
-        "../../../examples/type_system/failing/171_self_recursive_refinement_concrete_chain_e300.flx"
+        "../../programs/type_system/failing/171_self_recursive_refinement_concrete_chain_e300.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 171, got:\n{}", rendered);
@@ -298,7 +297,7 @@ fn hm_fixture_171_self_recursive_refinement_concrete_chain_e300() {
 #[test]
 fn hm_fixture_172_self_recursive_unresolved_guard_no_false_positive() {
     let source = include_str!(
-        "../../../examples/type_system/failing/172_self_recursive_unresolved_guard_no_false_positive.flx"
+        "../../programs/type_system/failing/172_self_recursive_unresolved_guard_no_false_positive.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(

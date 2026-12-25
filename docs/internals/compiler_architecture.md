@@ -466,8 +466,6 @@ When debugging semantics, `--dump-core` is the first canonical surface.
 
 ## Notes on Historical/Non-Canonical Paths
 
-- The repo still contains documentation that mentions a Cranelift JIT backend,
-  but there is no `src/jit/` tree in the current codebase.
 - The current implemented native path is the LIR -> LLVM backend.
 - `src/shared_ir/` should be treated as backend support code, not as a
   semantic or optimization stage.

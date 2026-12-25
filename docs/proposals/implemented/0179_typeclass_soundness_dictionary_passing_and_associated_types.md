@@ -1,9 +1,9 @@
 - Feature Name: Typeclass Soundness and Extension Roadmap
 - Start Date: 2026-08-29
-- Status: Draft
+- Status: Implemented
 - Proposal PR:
 - Flux Issue:
-- Depends on: [0145](implemented/0145_type_classes.md), [0146](implemented/0146_type_class_hardening.md), [0147](implemented/0147_constrained_type_params_and_instance_contexts.md), [0150](implemented/0150_hkt_instance_resolution.md), [0151](implemented/0151_module_scoped_type_classes.md), [0168](implemented/0168_hkt_polymorphic_dispatch_completion.md)
+- Depends on: [0145](0145_type_classes.md), [0146](0146_type_class_hardening.md), [0147](0147_constrained_type_params_and_instance_contexts.md), [0150](0150_hkt_instance_resolution.md), [0151](0151_module_scoped_type_classes.md), [0168](0168_hkt_polymorphic_dispatch_completion.md)
 
 # Proposal 0179: Typeclass Soundness and Extension Roadmap
 
@@ -93,7 +93,7 @@ structural checks can make different decisions for the same class obligation.
 | Superclasses | **Done (Stage 5).** Obligations are checked once the whole environment is collected and matched structurally, cycles are rejected (E477), and dictionaries lead with one evidence slot per declared superclass. | — |
 | Kinds | `Kind` and constructor kinds exist, but there is no checking pass; parameterized ADTs and invalid HKT heads can be accepted. | Add a kind environment and validate type applications, class parameters, instance heads, predicates, and associated types before solving. |
 | Associated types | **Done (Stage 6).** Declarations and equations are parsed, collected, and validated; applications reduce through `normalize_associated_types` or stay stuck; both cross the module interface. | — |
-| Deriving | **Done (Stage 7).** A clause that cannot produce usable methods is rejected with E486; supported clauses on a monomorphic head produce callable methods and a dictionary a constrained function can project them out of; `Eq` over `List` and `Option` resolves to a real instance instead of a solver-only answer, and a parameterized head (`data Box<a> { Box(a) } deriving (Eq)`) derives a structural body that routes each field through the context dictionary ([KI-059](../../known_issues.md#ki-059), fixed). | Multi-parameter heads are rejected with E486 rather than derived; revisit if a use case appears. |
+| Deriving | **Done (Stage 7).** A clause that cannot produce usable methods is rejected with E486; supported clauses on a monomorphic head produce callable methods and a dictionary a constrained function can project them out of; `Eq` over `List` and `Option` resolves to a real instance instead of a solver-only answer, and a parameterized head (`data Box<a> { Box(a) } deriving (Eq)`) derives a structural body that routes each field through the context dictionary ([KI-059](../../known_issues_resolved.md#ki-059), fixed). | Multi-parameter heads are rejected with E486 rather than derived; revisit if a use case appears. |
 | Interfaces and cache | New class metadata must be present on both cold and warm compilation paths; dictionary layout changes can make cached artifacts stale. | Version and fingerprint predicate, kind, superclass, associated-type, and dictionary-layout metadata; add cold/warm tests. |
 | Tests | Existing coverage often checks compilation or Core text, not execution of polymorphic calls. | Require a Flux example and Rust test for every implementation item, plus VM/LLVM parity for supported runtime behavior. |
 
@@ -159,7 +159,7 @@ The pre-phase produces:
 1. `docs/internals/type_classes.md` describing the current Flux data-flow and
    calling convention.
 2. A Flux `.flx` example for every discovered obstacle under
-   `examples/type_classes/`, with expected output or diagnostic.
+   `tests/programs/type_classes/`, with expected output or diagnostic.
 3. A short blocker list in the Stage 0 pull request, with the smallest
    independently testable fix for each blocker.
 
@@ -214,19 +214,19 @@ fn main() with IO { print(same(20, 20)) }
 - Replace lossy scheme constraints with complete structured predicates. A
   predicate keeps its full type arguments through inference, generalization,
   instantiation, dictionary resolution, Core lowering, and interface metadata.
-  The executable contract is `examples/type_classes/structured_predicate.flx`.
+  The executable contract is `tests/programs/type_classes/structured_predicate.flx`.
 - Add contextual kind checking for constructors, class parameters, instance
   heads, and constraint arguments. Valid higher-kinded use is covered by
-  `examples/type_classes/kind_valid.flx` and
-  `examples/type_classes/hkt_instance_positive.flx`.
+  `tests/programs/type_classes/kind_valid.flx` and
+  `tests/programs/type_classes/hkt_instance_positive.flx`.
 - Keep invalid applications and mismatched predicates as stable diagnostics:
-  `examples/compiler_errors/kind_invalid_ctor_arity_e472.flx`,
+  `tests/programs/compiler_errors/kind_invalid_ctor_arity_e472.flx`,
   `kind_invalid_underapplied_e472.flx`,
   `kind_invalid_instance_head_e473.flx`,
   `kind_invalid_constraint_e474.flx`, and
   `kind_invalid_class_param_conflict_e475.flx`.
 - Preserve public class and instance metadata across interface serialization
-  and reload, covered by `examples/type_classes/interface_roundtrip.flx`.
+  and reload, covered by `tests/programs/type_classes/interface_roundtrip.flx`.
 - Share structural predicate matching between AST and Core dictionary
   resolution so both lowering paths bind the same type variables.
 
@@ -552,7 +552,7 @@ not at first: the generated body was `__x0 == __x1`, and on a `Box<a>` operand
 that demands the instance's own dictionary. `deriving (Eq)` on a head with a
 context now synthesizes a structural match instead, comparing each field with
 `eq` so every element routes through the context dictionary the constructor is
-handed ([KI-059](../../known_issues.md#ki-059), fixed 2026-09-02;
+handed ([KI-059](../../known_issues_resolved.md#ki-059), fixed 2026-09-02;
 `derived_parameterized_eq.flx`). A head with more than one type parameter is
 rejected with E486 rather than derived — selection cannot tell `Eq<a>` from
 `Eq<b>` when both are still variables.
@@ -571,7 +571,7 @@ rejected with E486 rather than derived — selection cannot tell `Eq<a>` from
   `either_instances.flx`. This was blocked at first — the head did not survive
   a module boundary — and the cause turned out to be a parser defect introduced
   by this stage's own zero-parameter-method fix, not the partial application;
-  see [KI-064](../../known_issues.md#ki-064). `Eq` and `Ord` over `Either` remain
+  see [KI-064](../../known_issues_resolved.md#ki-064). `Eq` and `Ord` over `Either` remain
   structural evidence rather than instances, since that instance head would
   need one context constraint per parameter and only one is allowed.
 
@@ -590,7 +590,7 @@ blocked the stage rather than being incidental:
 - a class method whose parameter carried an effect row silently lost its
   return type, because the parser mistook that type's own closing paren for
   the parameter list's — this was introduced by the fix above, and it is what
-  actually blocked `Either` ([KI-064](../../known_issues.md#ki-064));
+  actually blocked `Either` ([KI-064](../../known_issues_resolved.md#ki-064));
 - an operator whose class was absent emitted no obligation and no diagnostic
   (now **E487**);
 - a superclass obligation was checked before imported instances were merged,
@@ -600,12 +600,12 @@ blocked the stage rather than being incidental:
   class's own parameters out of scope;
 - a program could not declare a function named after a class method, because
   the generated dispatch stub claimed the name first
-  ([KI-063](../../known_issues.md#ki-063));
+  ([KI-063](../../known_issues_resolved.md#ki-063));
 - that stub also shadowed a module's own same-named function
-  ([KI-065](../../known_issues.md#ki-065)), while its *absence* broke a unit
-  compiled without the prelude ([KI-066](../../known_issues.md#ki-066));
+  ([KI-065](../../known_issues_resolved.md#ki-065)), while its *absence* broke a unit
+  compiled without the prelude ([KI-066](../../known_issues_resolved.md#ki-066));
 - a bound naming a class the program itself declares was reported ambiguous
-  against the prelude's ([KI-067](../../known_issues.md#ki-067)).
+  against the prelude's ([KI-067](../../known_issues_resolved.md#ki-067)).
 
 Example syntax:
 
@@ -628,7 +628,7 @@ cache-sensitive examples exercise cold and warm compilation paths. Examples
 are part of the feature contract and must be referenced by a Rust test or the
 parity runner so they cannot silently become stale.
 
-The default location is `examples/type_classes/`, using descriptive filenames.
+The default location is `tests/programs/type_classes/`, using descriptive filenames.
 A fixture may be mirrored into `tests/parity/` or `tests/fixtures/` when an
 existing harness requires that location.
 

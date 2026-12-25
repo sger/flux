@@ -9,8 +9,8 @@ fn fixture_path(name: &str) -> PathBuf {
     workspace_root().join("tests").join("flux").join(name)
 }
 
-fn example_path(rel: &str) -> PathBuf {
-    workspace_root().join("examples").join(rel)
+fn program_path(rel: &str) -> PathBuf {
+    workspace_root().join(rel)
 }
 
 fn run_flux(args: &[&str]) -> Output {

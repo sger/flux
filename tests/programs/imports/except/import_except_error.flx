@@ -1,0 +1,10 @@
+// root: tests/programs/imports/except
+// expect: compile_error
+
+// Run with:
+// cargo run -- --root tests/programs/imports/except tests/programs/imports/except/import_except_error.flx
+// Expected: E012 UNKNOWN MODULE MEMBER for `Lib.drop`.
+
+import Lib except [drop]
+
+Lib.drop(); //~ E012 E430

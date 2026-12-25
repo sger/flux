@@ -1,0 +1,44 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/201_base_hof_callback_effect_missing_e400.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Parameter Type Mismatch
+
+Parameter 2 has the wrong type.
+
+  tests/programs/type_system/failing/201_base_hof_callback_effect_missing_e400.flx:14:5
+   |
+14 |     each([1, 2, 3], noisy_log)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     -------------------------- parameter 2 has type `(Int) -> Unit with Console, FileSystem, Stdin, Env, Process`
+
+   |     -------------------------- this type mismatch is reported here
+
+Note:
+  expected parameter type: (Int) -> Unit
+  found parameter type: (Int) -> Unit with Console, FileSystem, Stdin, Env, Process
+  the conflicting types meet at this expression
+
+Help:
+  Change parameter 2 to use `(Int) -> Unit` consistently.
+
+
+error[E400]: Missing Effect
+
+requires effect `Console` but the enclosing context does not provide it
+
+  tests/programs/type_system/failing/201_base_hof_callback_effect_missing_e400.flx:14:5
+   |
+14 |     each([1, 2, 3], noisy_log)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     -------------------------- requires `Console`
+
+Hint:
+  annotate the enclosing function with `with Console`
+
+Found 2 errors.
+== stdout ==
+<not executed>

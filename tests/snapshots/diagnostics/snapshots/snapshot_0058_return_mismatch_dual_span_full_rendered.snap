@@ -6,7 +6,7 @@ error[E300]: Return Type Mismatch
 
 The body of `bad` does not match its declared return type.
 
-  examples/type_system/failing/108_fun_return_string_vs_int.flx:59:5
+  tests/programs/type_system/failing/108_fun_return_string_vs_int.flx:59:5
    |
 58 | fn bad() -> Int {
    |             --- `bad` was declared to return `Int`

@@ -1,0 +1,24 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/117_if_missing_brace.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing If Body
+
+This `if` branch needs to start with `{`.
+
+  tests/programs/type_system/failing/117_if_missing_brace.flx:6:8
+  |
+6 |     if true 1 else 2
+  |        ^^^^
+  |        ---- this `if` branch starts here
+
+Note:
+  while parsing function `main` > `if` expression
+
+Help:
+  Try adding `{` after the `if` condition.
+== stdout ==
+<not executed>

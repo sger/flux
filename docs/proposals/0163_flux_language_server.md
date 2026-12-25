@@ -1,6 +1,6 @@
 - Feature Name: Flux Language Server (LSP)
 - Start Date: 2026-04-18
-- Status: Draft
+- Status: Partially Implemented (`crates/flux-lsp`)
 - Proposal PR:
 - Flux Issue:
 - Depends on: [0127](implemented/0127_type_inference_ghc_parity.md) (Type Inference Completion), [0155](implemented/0155_core_ir_parity_simplification.md) (Core IR Parity), [0160](implemented/0160_static_typing_hardening_closure.md) (Static Typing Hardening)

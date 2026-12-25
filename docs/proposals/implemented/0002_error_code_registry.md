@@ -370,7 +370,7 @@ The technical details below consolidate implementation, validation, and policy n
 
 ### References
 
-- [v0.0.3 Roadmap](../versions/roadmap_v0.0.3.md) - M1 milestone
+- [v0.0.3 Roadmap](../../roadmaps/archive/roadmap_v0.0.3.md) - M1 milestone
 - Current implementation: `src/syntax/error_codes.rs`
 - Error formatting: `src/syntax/diagnostic.rs`
 

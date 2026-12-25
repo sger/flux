@@ -1,0 +1,53 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 2 errors • tests/programs/parser_errors/missing_class_name.flx
+// error[E034]: Missing Class Name
+//
+// Expected class name or constraint after `class`.
+//
+//   tests/programs/parser_errors/missing_class_name.flx:46:7
+//    |
+// 46 | class {
+//    |       ^
+//
+// Hint:
+//   Class declarations use `class Name<a> { ... }`.
+//
+//
+// error[E034]: Missing Function Body
+//
+// This function body needs to start with `{`.
+//
+//   tests/programs/parser_errors/missing_class_name.flx:48:1
+//    |
+// 47 |     fn size(x: a) -> Int
+//    |     - `size` starts here
+// 48 | }
+//    | ^
+//    | - This looks like the function body
+//
+// Note:
+//   while parsing function `size`
+//
+// Help:
+//   Try adding `{` after the function signature.
+//
+// Found 2 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+// Missing class name after `class` keyword.
+//
+// Expected: E034 Missing Class Name
+//   "Expected class name or constraint after `class`."
+//   Help: "Class declarations use `class Name<a> { ... }`."
+
+class { //~ E034
+    fn size(x: a) -> Int
+} //~ E034
+
+fn main() {
+    42
+}
+

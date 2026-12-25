@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/Modules/Main.flx
+== compile ==
+failed (module)
+== diagnostics ==
+error[E024]: Module Path Mismatch
+
+Module name `Modules.Main` doesn't match file path `tests/programs/Modules/Main.flx`.
+
+  tests/programs/Modules/Main.flx:5:1
+  |
+5 | module Modules.Main {
+  | ^
+
+Hint:
+  Rename the module or move the file to match.
+== stdout ==
+<not executed>

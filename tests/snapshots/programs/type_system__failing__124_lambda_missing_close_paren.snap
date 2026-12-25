@@ -1,0 +1,36 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/124_lambda_missing_close_paren.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing Closing Delimiter
+
+Expected `)` to close lambda parameter list.
+
+  tests/programs/type_system/failing/124_lambda_missing_close_paren.flx:35:18
+   |
+35 | let add = /(x, y -> x + y
+   |                  ^^
+
+Hint:
+  Use `/(x, y) -> expr` for parenthesized lambda parameters.
+
+
+error[E034]: Missing Lambda Arrow
+
+I was expecting `->` after the lambda parameters, but I found the end of the file.
+
+  tests/programs/type_system/failing/124_lambda_missing_close_paren.flx:37:1
+   |
+
+Note:
+  while parsing lambda expression
+
+Help:
+  Use `/x -> expr` or `/(x, y) -> expr`.
+
+Found 2 errors.
+== stdout ==
+<not executed>

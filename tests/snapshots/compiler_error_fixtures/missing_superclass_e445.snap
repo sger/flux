@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/missing_superclass_e445.flx
+Fixture: tests/programs/compiler_errors/missing_superclass_e445.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E445]: Missing Superclass Instance
 
 No instance for `Sizeable<Int>` (required by `Measurable<Int>`).
 
-  examples/compiler_errors/missing_superclass_e445.flx:24:1
+  tests/programs/compiler_errors/missing_superclass_e445.flx:24:1
    |
 24 | instance Measurable<Int> { //~ E445
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

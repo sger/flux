@@ -416,7 +416,7 @@ impl<'a> StrictTypeValidator<'a> {
     /// `instantiated_expr_vars` (the reference is not a call-site
     /// instantiation). Without the `fallback_vars` guard, every such
     /// self/mutual reference is flagged — which broke the aether CLI
-    /// snapshots for all of `examples/aether/*`.
+    /// snapshots for all of `tests/programs/aether/*`.
     ///
     /// Keeping `fallback_vars` as a gating condition preserves the
     /// proposal's stated semantic question ("does a concrete boundary

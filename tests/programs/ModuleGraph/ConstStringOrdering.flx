@@ -1,0 +1,8 @@
+// expect: compile_error
+
+// Run with: cargo run -- tests/programs/ModuleGraph/const_string_ordering_main.flx
+// Expected: compile-time evaluation succeeds with true.
+module ModuleGraph.ConstStringOrdering { //~ E024
+    let ordered = "b" > "a";
+    fn value() { ordered; }
+}

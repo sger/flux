@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: examples/runtime_errors/division_by_zero_variable.flx
+Fixture: tests/programs/runtime_errors/division_by_zero_variable.flx
 == vm ==
 status: 0
 stdout:

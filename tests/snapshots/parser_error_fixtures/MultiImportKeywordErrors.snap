@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/parser_error_fixtures_snapshots.rs
 ---
-Fixture: examples/parser_errors/MultiImportKeywordErrors.flx
+Fixture: tests/programs/parser_errors/MultiImportKeywordErrors.flx
 == compile ==
 failed (parse)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E034]: Missing Import Path
 
 This import needs a module path after `import`.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:2:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:2:5
   |
 2 |     import
   |     ^^^^^^
@@ -25,7 +25,7 @@ error[E034]: Missing Import Alias
 
 This import alias needs a name after `as`.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:3:17
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:3:17
   |
 3 |     import Demo as
   |                 ^^
@@ -41,7 +41,7 @@ error[E034]: Missing Import Except List
 
 Expected `[` after `except` in import.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:4:27
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:4:27
   |
 4 |     import Foo.Bar except x, y ]
   |                           ^
@@ -57,7 +57,7 @@ error[E030]: Unknown Keyword
 
 Unknown keyword `def`. Flux uses `fn` for function declarations.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:6:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:6:5
   |
 6 |     def greet(name) { name }
   |     ^^^
@@ -73,7 +73,7 @@ error[E034]: Missing Hash Colon
 
 This hash entry needs `:` between the key and value.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:6:28
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:6:28
   |
 6 |     def greet(name) { name }
   |                            ^
@@ -89,7 +89,7 @@ error[E030]: Unknown Keyword
 
 Unknown keyword `var`. Flux uses `let` for bindings.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:7:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:7:5
   |
 7 |     var count = 1
   |     ^^^
@@ -105,7 +105,7 @@ error[E034]: Unexpected Token
 
 `end` is not a keyword in Flux. Use `}` to close blocks.
 
-  examples/parser_errors/MultiImportKeywordErrors.flx:9:5
+  tests/programs/parser_errors/MultiImportKeywordErrors.flx:9:5
   |
 9 |     end
   |     ^^^

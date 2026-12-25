@@ -21,7 +21,7 @@ Run:
 
 ```bash
 cargo run -- --no-cache examples/guide_type_system/10_adt_type_sugar_and_match_ok.flx
-cargo run --features jit -- --no-cache examples/guide_type_system/10_adt_type_sugar_and_match_ok.flx --jit
+cargo native --no-cache examples/guide_type_system/10_adt_type_sugar_and_match_ok.flx
 ```
 
 ## Non-exhaustive example

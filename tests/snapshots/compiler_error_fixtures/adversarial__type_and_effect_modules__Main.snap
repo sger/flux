@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/adversarial/type_and_effect_modules/Main.flx
+Fixture: tests/programs/compiler_errors/adversarial/type_and_effect_modules/Main.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E400]: Missing Ambient Effect
 
 Call to `print` requires effect `Console` in this function signature.
 
-  examples/compiler_errors/adversarial/type_and_effect_modules/EffectBroken.flx:5:9
+  tests/programs/compiler_errors/adversarial/type_and_effect_modules/EffectBroken.flx:5:9
   |
 5 |         print("hi")
   |         ^^^^^^^^^^^
@@ -21,14 +21,14 @@ Hint:
 
 Note: Module Skipped
 
-I skipped module `examples/compiler_errors/adversarial/type_and_effect_modules/Main.flx` because its dependency `EffectBroken` already has errors.
+I skipped module `tests/programs/compiler_errors/adversarial/type_and_effect_modules/Main.flx` because its dependency `EffectBroken` already has errors.
 
 
 error[E300]: Annotation Type Mismatch
 
 The value of `value` does not match its type annotation.
 
-  examples/compiler_errors/adversarial/type_and_effect_modules/TypeBroken.flx:5:26
+  tests/programs/compiler_errors/adversarial/type_and_effect_modules/TypeBroken.flx:5:26
   |
 5 |         let value: Int = "oops"
   |                          ^^^^^^
