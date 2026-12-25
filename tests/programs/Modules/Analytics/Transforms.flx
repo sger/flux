@@ -8,11 +8,11 @@ module Modules.Analytics.Transforms { //~ E024
     let SHOUT_PREFIX = "["
     let SHOUT_SUFFIX = "]"
 
-    data Test {
+    public data Test {
         Test { label: String }
     }
 
-    data Circle {
+    public data Circle {
         Circle { label: String, radius: Int, test: Test }
     }
 
