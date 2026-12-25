@@ -189,7 +189,7 @@ In `analyze_expr_aether`:
 - Each diagnostic carries a primary span on the offending constructor, call,
   closure or duplicate use, and a note pointing at the `@fip`. Today the span is
   the whole def.
-- Migrate `examples/compiler_errors/fbip_fail_nonfip_call.flx` from `//~ E999` to
+- Migrate `tests/programs/compiler_errors/fbip_fail_nonfip_call.flx` from `//~ E999` to
   the new code, and its snapshot.
 - The message text is new diagnostic text: the maintainer writes it.
 

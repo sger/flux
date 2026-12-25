@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/named_field_not_on_type_e463.flx
+Fixture: tests/programs/compiler_errors/named_field_not_on_type_e463.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E430]: Could Not Infer Concrete Type
 
 Could not determine a concrete type for `main` at the public function signature. Inferred type: `() -> _`.
 
-  examples/compiler_errors/named_field_not_on_type_e463.flx:10:1
+  tests/programs/compiler_errors/named_field_not_on_type_e463.flx:10:1
    |
 10 | fn main() {
    | ^^^^^^^^^
@@ -22,7 +22,7 @@ error[E463]: Field Not On Type
 
 Type `Point` has no field `z`.
 
-  examples/compiler_errors/named_field_not_on_type_e463.flx:12:5
+  tests/programs/compiler_errors/named_field_not_on_type_e463.flx:12:5
    |
 12 |     p.z
    |     ^^^

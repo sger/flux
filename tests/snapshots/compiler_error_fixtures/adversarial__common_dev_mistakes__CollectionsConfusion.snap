@@ -1,7 +1,7 @@
 ---
 source: tests/error_fixtures/compiler_error_fixtures_snapshots.rs
 ---
-Fixture: examples/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx
+Fixture: tests/programs/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx
 == compile ==
 failed (compile)
 == diagnostics ==
@@ -9,7 +9,7 @@ error[E300]: Argument Type Mismatch
 
 I found the wrong type in the 1st argument to `sum`.
 
-  examples/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx:9:13
+  tests/programs/compiler_errors/adversarial/common_dev_mistakes/CollectionsConfusion.flx:9:13
   |
 9 |         sum([|1, 2, 3|])
   |             ^^^^^^^^^^^

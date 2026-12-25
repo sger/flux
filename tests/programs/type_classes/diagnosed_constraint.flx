@@ -7,7 +7,7 @@
 // discharged rather than reported.
 //
 // The genuine error case — a predicate with no instance — is
-// `examples/compiler_errors/missing_instance_e444.flx`, which asserts E444
+// `tests/programs/compiler_errors/missing_instance_e444.flx`, which asserts E444
 // rather than executing.
 //
 // Expected output:
