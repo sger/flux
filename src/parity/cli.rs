@@ -2299,7 +2299,8 @@ mod tests {
         let file = root.join("tests/programs/runtime_errors/RuntimeErrors/BoundaryUnknown.flx");
         assert_eq!(module_root(&file), Some(root.join("tests/programs/runtime_errors")));
         // A one-part name is already relative to its own folder.
-        let file = root.join("tests/programs/runtime_errors/RuntimeErrors/ExposingRuntimeTarget.flx");
+        let file =
+            root.join("tests/programs/runtime_errors/RuntimeErrors/ExposingRuntimeTarget.flx");
         assert_eq!(module_root(&file), None);
     }
 
