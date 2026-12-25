@@ -200,9 +200,9 @@ the strict path skipped it entirely — and it exempts callees nobody writes,
 dictionary constructors and generated instance methods, whose arities are
 elaboration's own business.
 
-Exit — met: `examples/diagnostics/hint_demos/function_arg_mismatch.flx` reports
+Exit — met: `tests/programs/diagnostics/hint_demos/function_arg_mismatch.flx` reports
 `E056` both with and without the Stage 3 rule; sweep neutral. Pinned by
-`examples/diagnostics/hint_demos/constrained_arg_mismatch.flx`, which
+`tests/programs/diagnostics/hint_demos/constrained_arg_mismatch.flx`, which
 reproduces the bug without generalization and so fails on the unfixed
 compiler.
 

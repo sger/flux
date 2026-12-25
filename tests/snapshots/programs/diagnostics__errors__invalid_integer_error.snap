@@ -1,0 +1,17 @@
+---
+source: tests/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/diagnostics/errors/invalid_integer_error.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E032]: Invalid Integer
+
+Could not parse `99999999999999999999999999999999999999999999999999` as an integer.
+
+  tests/programs/diagnostics/errors/invalid_integer_error.flx:2:9
+  |
+2 | let x = 99999999999999999999999999999999999999999999999999;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+== stdout ==
+<not executed>

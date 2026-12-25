@@ -58,11 +58,6 @@ fn examples_benchmarks() {
 }
 
 #[test]
-fn examples_diagnostics() {
-    run_subdir("diagnostics");
-}
-
-#[test]
 fn examples_effects() {
     run_subdir("effects");
 }

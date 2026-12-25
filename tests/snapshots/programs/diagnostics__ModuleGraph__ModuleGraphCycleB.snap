@@ -1,0 +1,21 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx
+== compile ==
+failed (module)
+== diagnostics ==
+error[E021]: Import Cycle
+
+Circular import detected: tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx -> tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleA.flx -> tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx.
+
+  tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx:4:1
+  |
+4 | import ModuleGraph.ModuleGraphCycleA
+  | ^
+  | - this import participates in the cycle
+
+Hint:
+  Reorganize your modules to break the circular dependency.
+== stdout ==
+<not executed>

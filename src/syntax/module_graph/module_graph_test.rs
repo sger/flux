@@ -108,10 +108,10 @@ fn validate_file_kind_module_path_mismatch_uses_stable_display_path() {
     let diagnostics_sym = interner.intern("Diagnostics.IceDemo");
     let cwd = std::env::current_dir().unwrap().to_string_lossy().replace('\\', "/");
     let path_str =
-        if let Some(rest) = format!("{cwd}/examples/diagnostics/ice_demo.flx").strip_prefix('/') {
+        if let Some(rest) = format!("{cwd}/tests/programs/diagnostics/ice_demo.flx").strip_prefix('/') {
             format!("//?/{rest}")
         } else {
-            format!("//?/{cwd}/examples/diagnostics/ice_demo.flx")
+            format!("//?/{cwd}/tests/programs/diagnostics/ice_demo.flx")
         };
     let path_buf = PathBuf::from(path_str);
 
@@ -127,10 +127,10 @@ fn validate_file_kind_module_path_mismatch_uses_stable_display_path() {
 
     let roots = vec![
         PathBuf::from(
-            if let Some(rest) = format!("{cwd}/examples/diagnostics").strip_prefix('/') {
+            if let Some(rest) = format!("{cwd}/tests/programs/diagnostics").strip_prefix('/') {
                 format!("//?/{rest}")
             } else {
-                format!("//?/{cwd}/examples/diagnostics")
+                format!("//?/{cwd}/tests/programs/diagnostics")
             },
         ),
         PathBuf::from(if let Some(rest) = format!("{cwd}/src").strip_prefix('/') {
@@ -148,7 +148,7 @@ fn validate_file_kind_module_path_mismatch_uses_stable_display_path() {
     let rendered = err[0].render(None, None);
 
     assert!(rendered.contains(
-        "Module name `Diagnostics.IceDemo` doesn't match file path `examples/diagnostics/ice_demo.flx`."
+        "Module name `Diagnostics.IceDemo` doesn't match file path `tests/programs/diagnostics/ice_demo.flx`."
     ));
 }
 
@@ -301,9 +301,9 @@ fn import_cycle_diagnostic_uses_stable_paths_and_import_span() {
         }
     };
 
-    let entry_path = make_verbatim("examples/diagnostics/module_cycle_error.flx");
-    let module_a_path = make_verbatim("examples/diagnostics/ModuleGraph/ModuleGraphCycleA.flx");
-    let module_b_path = make_verbatim("examples/diagnostics/ModuleGraph/ModuleGraphCycleB.flx");
+    let entry_path = make_verbatim("tests/programs/diagnostics/module_cycle_error.flx");
+    let module_a_path = make_verbatim("tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleA.flx");
+    let module_b_path = make_verbatim("tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx");
     let entry = ModuleId(entry_path.clone());
     let module_a = ModuleId(module_a_path.clone());
     let module_b = ModuleId(module_b_path.clone());
@@ -363,10 +363,10 @@ fn import_cycle_diagnostic_uses_stable_paths_and_import_span() {
     );
 
     assert!(rendered.contains(
-        "Circular import detected: examples/diagnostics/ModuleGraph/ModuleGraphCycleA.flx -> examples/diagnostics/ModuleGraph/ModuleGraphCycleB.flx -> examples/diagnostics/ModuleGraph/ModuleGraphCycleA.flx."
+        "Circular import detected: tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleA.flx -> tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleB.flx -> tests/programs/diagnostics/ModuleGraph/ModuleGraphCycleA.flx."
     ));
     assert!(!rendered.contains(r"\\?\"));
-    assert!(rendered.contains("examples/diagnostics/module_cycle_error.flx:1:1"));
+    assert!(rendered.contains("tests/programs/diagnostics/module_cycle_error.flx:1:1"));
     assert!(rendered.contains("1 | import ModuleGraph.ModuleGraphCycleA"));
     assert!(rendered.contains("this import participates in the cycle"));
 }
@@ -454,9 +454,9 @@ fn resolve_imports_missing_module_hint_uses_stable_display_paths() {
         }
     };
 
-    let source_path = make_verbatim("examples/diagnostics/module_cycle_error.flx");
+    let source_path = make_verbatim("tests/programs/diagnostics/module_cycle_error.flx");
     let roots = vec![
-        ModuleRoot::unscoped(make_verbatim("examples/diagnostics")),
+        ModuleRoot::unscoped(make_verbatim("tests/programs/diagnostics")),
         ModuleRoot::unscoped(make_verbatim("src")),
     ];
 
@@ -464,7 +464,7 @@ fn resolve_imports_missing_module_hint_uses_stable_display_paths() {
     let rendered = err[0].render(None, None);
 
     assert!(rendered.contains(
-        "Looked for module `ModuleGraph.Missing` under roots: examples/diagnostics, src (imported from examples/diagnostics/module_cycle_error.flx)."
+        "Looked for module `ModuleGraph.Missing` under roots: tests/programs/diagnostics, src (imported from tests/programs/diagnostics/module_cycle_error.flx)."
     ));
 }
 
