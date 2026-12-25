@@ -519,7 +519,7 @@ Runs alongside the others; none of it is optional for a release.
       the compiler depends on it, so an untracked file is a defensible answer —
       but note the corollary: it is not reviewed, and it will drift again with
       no gate to catch it.
-- [x] **F9. `examples/generics/` — the capability map.** Done 2026-09-11. 48
+- [x] **F9. `tests/programs/generics/` — the capability map.** Done 2026-09-11. 48
       programs organised by what the compiler does with them: `working/accepts`
       (compiles, runs, right answer), `working/rejects` (correctly rejected —
       the diagnostic is the feature), `failing/compile` and `failing/runtime`.
@@ -958,7 +958,7 @@ Ranked by severity; complete as of this writing.
       `E1000: wrong number of arguments: want=3, got=2` at the `x <= y`.
       `want=3` is `lte(dict, x, y)`, so the operator does now reach the
       dictionary-passing method — it arrives without the dictionary. Pinned by
-      `examples/generics/failing/runtime/ki_076_operator_in_module.flx`.
+      `tests/programs/generics/failing/runtime/ki_076_operator_in_module.flx`.
 - [ ] **D4. [KI-086](../known_issues.md#ki-086)** — a class declared inside a
       `module` loses its default method bodies. Two symptoms: a runtime
       `E1009 panic: No instance of Greet.greet` cross-module (this item said
@@ -970,7 +970,7 @@ Ranked by severity; complete as of this writing.
       — but had not been recorded as a reproduction condition. It is both a
       workaround and the reason the runtime half cannot be pinned in F9's
       corpus, whose runtime harness passes that flag; the `E004` half is pinned
-      instead, at `examples/generics/failing/compile/Ki086Greet.flx`.
+      instead, at `tests/programs/generics/failing/compile/Ki086Greet.flx`.
 - [ ] **D5. [KI-090](../known_issues_resolved.md#ki-090)** — a constrained function
       passed as a value loses its dictionary. Tracked as **C7**; listed here so
       the High count is honest. Closure-conversion work, not generics work.
@@ -985,7 +985,7 @@ Ranked by severity; complete as of this writing.
       dispatches at `Tree<Int>`. The fixing change was not identified — this
       came out of building the generics corpus (F9), not a deliberate fix — so
       the entry is marked fixed-by-verification and pinned by
-      `examples/generics/working/accepts/data_contextual_instance_recursive_head.flx`.
+      `tests/programs/generics/working/accepts/data_contextual_instance_recursive_head.flx`.
       Its "no workaround" line was the misleading part and is retracted.
 
 

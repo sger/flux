@@ -46,7 +46,7 @@ started on an earlier branch that no longer exists, so it is redone here.
 2. **One commit per numbered step.** A behavioural fix never shares a commit
    with a refactor, so a regression bisects to one step.
 3. **Pin before fixing.** Every fix starts with a failing test, or a fixture
-   under `examples/generics/failing/…`. When the fix lands, the fixture moves to
+   under `tests/programs/generics/failing/…`. When the fix lands, the fixture moves to
    `working/accepts/`. The fixture move is the progress record.
 4. **No new re-derivation.** New code must not work out an instance from types.
    It reads `EvidenceMap`, or it fails loudly. "Pick the first candidate" and
@@ -71,7 +71,7 @@ started on an earlier branch that no longer exists, so it is redone here.
      `vm,llvm,vm_cached,vm_strict,llvm_strict`.
 10. **Docs close each phase.** Tick this file's checkboxes, and update the
     affected [known_issues.md](../known_issues.md) entries and the
-    `examples/generics/README.md` capability map.
+    `tests/programs/generics/README.md` capability map.
 
 ---
 

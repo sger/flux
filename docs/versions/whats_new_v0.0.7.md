@@ -64,7 +64,7 @@ Alongside it:
 - **Binding groups are inferred in dependency order**, not source order, so mutually recursive definitions type the same way regardless of how they're arranged in the file.
 - **Specialisation** — a generalized definition whose call sites all agree on one concrete type is lowered under that substitution, so generalizing a function doesn't cost the representation Aether needs to prove in-place reuse.
 - `FLUX_DBG_EVIDENCE` dumps the solver's evidence per call site.
-- `examples/generics/` — 48 snapshot-pinned programs organised by what the compiler actually does with each one.
+- `tests/programs/generics/` — 48 snapshot-pinned programs organised by what the compiler actually does with each one.
 
 **What is not in this release:** a *constrained* definition still needs a signature. `fn double(x) { x + x }` raises `Num` and stays monomorphic without one. That is 0.0.8's work, and it needs the evidence translation underneath it.
 

@@ -4458,8 +4458,8 @@ sugar reaches only one — rather than suggesting an impossible declaration.
 > but it is worth stating as a reproduction condition, because it is also a
 > usable workaround and it makes the defect invisible to any harness that
 > passes the flag. `generics_runtime_fixtures_snapshot` does, which is why
-> `examples/generics/` pins **failure 2** (the compile-time `E004`, in
-> [`failing/compile/Ki086Greet.flx`](../examples/generics/failing/compile/Ki086Greet.flx))
+> `tests/programs/generics/` pins **failure 2** (the compile-time `E004`, in
+> [`failing/compile/Ki086Greet.flx`](../tests/programs/generics/failing/compile/Ki086Greet.flx))
 > and deliberately does not file failure 1: a snapshot there would pin the bug
 > not reproducing.
 

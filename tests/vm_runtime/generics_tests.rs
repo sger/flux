@@ -1,6 +1,6 @@
 //! Integration driver for the `tests/flux/generics.flx` fixture.
 //!
-//! The generics corpus in `examples/generics/working/` is pinned by a
+//! The generics corpus in `tests/programs/generics/working/` is pinned by a
 //! compile-only snapshot, which proves those programs are accepted. The
 //! behavioural coverage lives in the Flux fixture: it proves a generic
 //! definition used at two types produces the right value at each, and that the

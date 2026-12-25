@@ -327,7 +327,7 @@ error, "a predicate it raised (Num) has no answer that can be built".
 > than "cannot compare", which was a missing dispatch entirely, so anyone
 > working from the description below should re-derive it. The control still
 > holds: the identical program at the top level of a script prints `9`.
-> Reproduced by `examples/generics/failing/runtime/ki_076_operator_in_module.flx`,
+> Reproduced by `tests/programs/generics/failing/runtime/ki_076_operator_in_module.flx`,
 > which is snapshot-pinned, so the next change of symptom shows up as a diff.
 >
 > **Re-measured 2026-10-13: native now runs; the VM does not.** Since 0.0.8's
@@ -7795,11 +7795,11 @@ own dictionary as a value.
 misleading thing in this file: it told anyone who needed `Eq` on a recursive
 parameterized ADT that they were blocked, for a shape that works. `deriving
 (Eq)` over a parameterized head also works — see
-`examples/generics/working/accepts/data_named_fields_deriving_eq.flx`.
+`tests/programs/generics/working/accepts/data_named_fields_deriving_eq.flx`.
 
 The fixing change was not identified; this was found by re-testing while
-building `examples/generics/`. Pinned by
-`examples/generics/working/accepts/data_contextual_instance_recursive_head.flx`.
+building `tests/programs/generics/`. Pinned by
+`tests/programs/generics/working/accepts/data_contextual_instance_recursive_head.flx`.
 
 **Workaround (obsolete, kept for older trees):** none for a recursive
 parameterized head. A recursive *monomorphic* ADT is unaffected, since its
@@ -9515,11 +9515,11 @@ parameters and the `Err` arm unifies against `Result<Bool, String>`, which is
 what this entry said should happen and did not.
 
 The fixing change was not identified. This was found by re-testing every gap
-while building `examples/generics/`, not by a deliberate fix, so the date above
+while building `tests/programs/generics/`, not by a deliberate fix, so the date above
 is when it was verified fixed rather than when it was fixed. The workaround and
 the `--test`-only visibility note above are kept for anyone reading an older
 tree. Pinned by
-`examples/generics/working/accepts/data_result_err_rewrap.flx`, so a regression
+`tests/programs/generics/working/accepts/data_result_err_rewrap.flx`, so a regression
 is a snapshot diff rather than a rediscovery.
 
 ### KI-070 — A lambda's parameter or return annotation cannot name an enclosing rigid type parameter — FIXED, verified 2026-09-11
@@ -9570,8 +9570,8 @@ could not be used at two instantiations — so the annotation is reaching the
 enclosing signature's rigid variable.
 
 The fixing change was not identified; this was found by re-testing while
-building `examples/generics/`. Pinned by
-`examples/generics/working/accepts/annot_lambda_names_rigid_param.flx`.
+building `tests/programs/generics/`. Pinned by
+`tests/programs/generics/working/accepts/annot_lambda_names_rigid_param.flx`.
 
 ### KI-095 — A field predicate whose receiver is bound by a match arm is never determined — FIXED 2026-09-09
 

@@ -131,7 +131,7 @@ fixture fails at run time in `Ki076Ord.flx`, a module it imports:
 ```text
 error[E1000]: wrong number of arguments: want=3, got=2
 
-  examples/generics/failing/runtime/Ki076Ord.flx:32:12
+  tests/programs/generics/failing/runtime/Ki076Ord.flx:32:12
 ```
 
 The fixture names the file and line instead, on a line of its own:

@@ -73,11 +73,6 @@ fn examples_functions() {
 }
 
 #[test]
-fn examples_generics() {
-    run_subdir("generics");
-}
-
-#[test]
 fn examples_guide() {
     run_subdir("guide");
 }
