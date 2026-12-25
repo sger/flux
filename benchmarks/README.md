@@ -278,7 +278,7 @@ To profile a program outside `benchmarks/`, run samply on the same build:
 
 ```bash
 cargo build --profile profiling --features llvm --bin flux
-samply record target/profiling/flux examples/io/aoc_day1.flx
+samply record target/profiling/flux path/to/program.flx
 ```
 
 ## Compile time

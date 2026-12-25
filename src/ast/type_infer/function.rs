@@ -762,8 +762,8 @@ impl<'a> InferCtx<'a> {
     /// quantifies that variable, so every call instantiates a fresh copy and the
     /// pinned receiver inside the callee is determined by nothing. It is the
     /// disconnect of `docs/known_issues.md#ki-095` and `#ki-096` arriving by a
-    /// third route, and it cost four `examples/aoc/2024/day06*` programs when
-    /// the rule was first written without this test.
+    /// third route, and it broke four example programs when the rule was first
+    /// written without this test.
     ///
     /// Pinning already covers the definition that owns the predicate. This
     /// covers everyone the receiver passes through on its way there.

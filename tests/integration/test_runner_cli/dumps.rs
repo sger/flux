@@ -287,27 +287,68 @@ fn main() with IO {
     );
 }
 
+/// Local functions that capture `limits` and call each other, run from a fold
+/// over a list long enough to overflow the stack if a call isn't a loop.
 #[cfg(feature = "llvm")]
 #[test]
-fn test_native_aoc_2025_day2_haskell_style_no_longer_crashes() {
+fn test_native_capturing_local_functions_fold_a_large_list() {
     if !cli_supports_flag("--native") {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
 
-    let file = example_path("aoc/2025/aoc_day2_haskell_style.flx");
+    let (_files, file) = write_temp_flux_file(
+        "native_capturing_local_functions",
+        r#"
+import Flow.Map as Map
+
+fn main() with IO {
+    let limits = (10, 99999)
+
+    fn digits(n) { if n < 10 { 1 } else { 1 + digits(n / 10) } }
+
+    fn power(exp) { if exp <= 0 { 1 } else { 10 * power(exp - 1) } }
+
+    fn doubled(seed) { seed * power(digits(seed)) + seed }
+
+    fn in_limits(id, bounds) {
+        let (low, high) = bounds
+        id >= low && id <= high
+    }
+
+    fn add(state, id) {
+        let seen = state.1
+        if !in_limits(id, limits) || Map.has(seen, id) {
+            state
+        } else {
+            (state.0 + id, Map.set(seen, id, true))
+        }
+    }
+
+    fn pass(times, state) {
+        if times == 0 {
+            state
+        } else {
+            let next = fold(range(1, 100000), state, \(acc, seed) -> do { add(acc, doubled(seed)) })
+            pass(times - 1, next)
+        }
+    }
+
+    let found = pass(2, (0, {}))
+    print(found.0)
+    print(len(Map.keys(found.1)))
+}
+"#,
+    );
+
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
+    assert!(output.status.success(), "expected native success, output:\n{text}");
+    let printed: Vec<&str> = text.lines().map(str::trim).collect();
     assert!(
-        output.status.success(),
-        "expected native success for aoc_day2_haskell_style, output:\n{}",
-        text
-    );
-    assert!(
-        text.contains("54234399924\n70187097315") || text.contains("54234399924\r\n70187097315"),
-        "expected native day2 output, output:\n{}",
-        text
+        printed.windows(2).any(|pair| pair == ["495900", "99"]),
+        "expected the sum and the count, output:\n{text}"
     );
 }
 
@@ -348,34 +389,6 @@ fn test_native_aether_bench_reuse_blocked_prints_head_value() {
     assert!(
         text.contains("\"blocked: result head = 101\""),
         "expected mapped head output on native backend, output:\n{}",
-        text
-    );
-}
-
-#[cfg(feature = "llvm")]
-#[test]
-fn test_native_day06_multimodule_adt_program_links_and_runs() {
-    if !cli_supports_flag("--native") {
-        eprintln!("skipping native CLI test: binary does not advertise --native");
-        return;
-    }
-    let file = example_path("aoc/2024/day06.flx");
-    let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
-    let text = combined_output(&output);
-
-    assert!(
-        output.status.success(),
-        "expected native success for day06 example, output:\n{}",
-        text
-    );
-    assert!(
-        text.contains("Part A:"),
-        "expected Part A output from native day06 example, output:\n{}",
-        text
-    );
-    assert!(
-        text.contains("Part B:"),
-        "expected Part B output from native day06 example, output:\n{}",
         text
     );
 }
