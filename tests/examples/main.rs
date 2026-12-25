@@ -4,3 +4,4 @@
 mod support;
 
 mod examples_fixtures_snapshots;
+mod programs_snapshots;

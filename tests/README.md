@@ -24,8 +24,9 @@ tests/
 ├── flume/            Manifests, locks, resolution, packages and projects
 ├── replay/           Recording a run and replaying it on either backend
 ├── integration/      Modules, flow prelude, compiler rules, CLI test runner
-├── examples/         Snapshots of the programs under examples/
+├── examples/         Snapshots of the programs under examples/ and programs/
 ├── fixtures/         Flux source fixtures grouped by topic
+├── programs/         Programs whose compile result is snapshotted, by topic
 ├── parity/           Programs both backends must run the same; see CONVENTION.md
 ├── parity_debug/     Scripted debugger sessions the VM and lldb must agree on
 ├── flux/             Flux test files run with `flux --test`

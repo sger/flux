@@ -1,0 +1,27 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/09_compile_typed_call_return_mismatch.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Annotation Type Mismatch
+
+The value of `n` does not match its type annotation.
+
+  tests/programs/type_system/failing/09_compile_typed_call_return_mismatch.flx:9:14
+  |
+9 | let n: Int = make_label()
+  |              ^^^^^^^^^^^^
+  |              ------------ this value has type `String`
+
+  |        --- but `n` was annotated as `Int`
+
+Note:
+  annotated type: Int
+  value type: String
+
+Help:
+  Change `n` to a `Int` value or update the annotation.
+== stdout ==
+<not executed>

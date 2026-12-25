@@ -295,9 +295,8 @@ fn effect_example_max_error_cap_enforcement() {
     let root_scratch = Scratch::new("effect_example_cap");
     let root = root_scratch.path().to_path_buf();
     let entry = root.join("Main.flx");
-    let source = include_str!(
-        "../../examples/type_system/failing/205_effect_max_errors_many_missing_io.flx"
-    );
+    let source =
+        include_str!("../programs/type_system/failing/205_effect_max_errors_many_missing_io.flx");
     write_file(&entry, source);
 
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);
@@ -341,7 +340,7 @@ fn pass2_multi_error_continuation_ordering() {
     let root_scratch = Scratch::new("pass2_multi_error_continuation");
     let root = root_scratch.path().to_path_buf();
     let entry = root.join("Main.flx");
-    let source = include_str!("../../examples/type_system/failing/99_multi_error_continuation.flx");
+    let source = include_str!("../programs/type_system/failing/99_multi_error_continuation.flx");
     write_file(&entry, source);
 
     let (diags, rendered) = run_unified_pipeline(&entry, source, &[root], DEFAULT_MAX_ERRORS);

@@ -427,7 +427,7 @@ fn test_dangling_member_access_error_count_stays_bounded() {
 #[test]
 fn test_malformed_signature_missing_tuple_close_suppresses_redundant_parameter_followups() {
     let lexer = Lexer::new(include_str!(
-        "../../../examples/type_system/failing/184_type_expr_missing_close_paren.flx"
+        "../../programs/type_system/failing/184_type_expr_missing_close_paren.flx"
     ));
     let mut parser = Parser::new(lexer);
     let _program = parser.parse_program();

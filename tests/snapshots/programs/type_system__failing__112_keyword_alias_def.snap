@@ -1,0 +1,32 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/112_keyword_alias_def.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E030]: Unknown Keyword
+
+Unknown keyword `def`. Flux uses `fn` for function declarations.
+
+  tests/programs/type_system/failing/112_keyword_alias_def.flx:5:1
+  |
+5 | def add(a: Int, b: Int) -> Int {
+  | ^^^
+
+Hint:
+  Did you mean `fn`?
+
+
+error[E031]: Expected Expression
+
+Expected expression, found `->`.
+
+  tests/programs/type_system/failing/112_keyword_alias_def.flx:5:25
+  |
+5 | def add(a: Int, b: Int) -> Int {
+  |                         ^^
+
+Found 2 errors.
+== stdout ==
+<not executed>

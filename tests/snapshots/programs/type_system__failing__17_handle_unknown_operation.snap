@@ -1,0 +1,21 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/17_handle_unknown_operation.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E401]: Unknown Effect Operation
+
+Handler for `Console` includes unknown operation `read`.
+
+  tests/programs/type_system/failing/17_handle_unknown_operation.flx:13:9
+   |
+13 |         read(resume) -> resume("x")
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         --------------------------- unknown operation arm
+
+Hint:
+  Add this operation to the effect declaration or remove the arm.
+== stdout ==
+<not executed>

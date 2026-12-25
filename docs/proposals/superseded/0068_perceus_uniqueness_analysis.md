@@ -387,7 +387,7 @@ Controlled by `--perceus` CLI flag (off by default until proposal 0069 is comple
 cargo build
 
 # Run analysis on a test file and dump ownership annotations (new subcommand)
-cargo run -- analyze-ownership examples/type_system/my_program.flx
+cargo run -- analyze-ownership tests/programs/type_system/my_program.flx
 
 # Run all uniqueness analysis tests
 cargo test --test uniqueness_tests

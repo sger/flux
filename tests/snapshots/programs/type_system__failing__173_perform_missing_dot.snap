@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/173_perform_missing_dot.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing Effect Operation Separator
+
+This `perform` expression needs `.` between the effect and operation.
+
+  tests/programs/type_system/failing/173_perform_missing_dot.flx:5:20
+  |
+5 | let x = perform IO print("hi")
+  |                    ^^^^^
+
+Hint:
+  Perform expressions use `perform Effect.op(args...)`.
+== stdout ==
+<not executed>

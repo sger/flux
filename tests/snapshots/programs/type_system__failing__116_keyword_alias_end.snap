@@ -1,0 +1,20 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/116_keyword_alias_end.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Unexpected Token
+
+`end` is not a keyword in Flux. Use `}` to close blocks.
+
+  tests/programs/type_system/failing/116_keyword_alias_end.flx:7:1
+  |
+7 | end
+  | ^^^
+
+Hint:
+  Replace `end` with `}`.
+== stdout ==
+<not executed>

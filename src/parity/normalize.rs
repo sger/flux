@@ -516,8 +516,8 @@ b12(v3):
     #[test]
     fn normalizes_relative_project_path_prefixes() {
         assert_eq!(
-            normalize("error at ./examples/type_system/foo.flx"),
-            "error at examples/type_system/foo.flx"
+            normalize("error at ./tests/programs/type_system/foo.flx"),
+            "error at tests/programs/type_system/foo.flx"
         );
     }
 

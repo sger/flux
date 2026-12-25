@@ -84,13 +84,13 @@ add("x", 2) //~ E300
 ```
 
 Today the same fixture,
-[`examples/type_system/failing/01_compile_type_mismatch.flx`](../../../examples/type_system/failing/01_compile_type_mismatch.flx),
+[`tests/programs/type_system/failing/01_compile_type_mismatch.flx`](../../../tests/programs/type_system/failing/01_compile_type_mismatch.flx),
 spends 31 lines on a header and a copy of the rendered error before its
 first line of code. With the annotation, the header keeps only
 `// expect: compile_error`.
 
 `parity-check` reads the location the error is rendered with,
-`examples/type_system/failing/01_compile_type_mismatch.flx:38:5`, and checks
+`tests/programs/type_system/failing/01_compile_type_mismatch.flx:38:5`, and checks
 that line 38 carries `//~ E300`. The column is not checked.
 
 ### When the line itself can't hold the comment

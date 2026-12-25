@@ -1,0 +1,64 @@
+// parity-expected-stdout-begin
+// parity-expected-stdout-end
+// parity-expected-stderr-begin
+// • 2 errors • tests/programs/type_system/failing/109_fun_return_bool_vs_unit.flx
+// error[E300]: Return Type Mismatch
+//
+// The body of `bad_bool` does not match its declared return type.
+//
+//   tests/programs/type_system/failing/109_fun_return_bool_vs_unit.flx:59:5
+//    |
+// 58 | fn bad_bool() -> Bool {
+//    |                  ---- `bad_bool` was declared to return `Bool`
+// 59 |     0
+//    |     ^
+//    |     - this expression has type `Int`
+//    |
+// help: Change return type to `Int`
+//    |
+// 58 | fn bad_bool() -> Int {
+//    |                  ~~~
+//
+// Note:
+//   declared return type: Bool
+//   body type: Int
+//
+// Help:
+//   Booleans are not numeric in Flux. Use `true` or `false` here.
+//
+//
+// error[E300]: Return Type Mismatch
+//
+// The body of `main` does not match its declared return type.
+//
+//   tests/programs/type_system/failing/109_fun_return_bool_vs_unit.flx:63:5
+//    |
+// 62 | fn main() -> Unit {
+//    |              ---- `main` was declared to return `Unit`
+// 63 |     bad_bool()
+//    |     ^^^^^^^^^^
+//    |     ---------- this expression has type `Bool`
+//    |
+// help: Change return type to `Bool`
+//    |
+// 62 | fn main() -> Bool {
+//    |              ~~~~
+//
+// Note:
+//   declared return type: Unit
+//   body type: Bool
+//
+// Help:
+//   Return a `Unit` value from `main` or change its annotation.
+//
+// Found 2 errors.
+// parity-expected-stderr-end
+// expect: compile_error
+
+fn bad_bool() -> Bool {
+    0 //~ E300
+}
+
+fn main() -> Unit {
+    bad_bool() //~ E300
+}

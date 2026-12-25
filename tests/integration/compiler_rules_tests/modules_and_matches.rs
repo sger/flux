@@ -254,7 +254,7 @@ fn match_tuple_without_catchall_is_conservatively_non_exhaustive() {
 #[test]
 fn match_tuple_without_catchall_reports_tuple_conservative_message() {
     let rendered = compile_err_rendered(include_str!(
-        "../../../examples/type_system/failing/157_match_tuple_missing_catchall_general.flx"
+        "../../programs/type_system/failing/157_match_tuple_missing_catchall_general.flx"
     ));
     assert!(
         rendered.contains("error[E015]"),
@@ -271,7 +271,7 @@ fn match_tuple_without_catchall_reports_tuple_conservative_message() {
 #[test]
 fn match_tuple_guarded_only_is_non_exhaustive() {
     let rendered = compile_err_rendered(include_str!(
-        "../../../examples/type_system/failing/158_match_tuple_guarded_only_non_exhaustive.flx"
+        "../../programs/type_system/failing/158_match_tuple_guarded_only_non_exhaustive.flx"
     ));
     assert!(
         rendered.contains("error[E015]"),
@@ -292,7 +292,7 @@ fn nested_tuple_mixed_shape_reports_non_exhaustive() {
     // The matrix coverage checker emits E015 for all non-exhaustive
     // matches — there's no longer a separate ADT-specific code.
     let rendered = compile_err_rendered(include_str!(
-        "../../../examples/type_system/failing/159_match_nested_tuple_mixed_shape_non_exhaustive.flx"
+        "../../programs/type_system/failing/159_match_nested_tuple_mixed_shape_non_exhaustive.flx"
     ));
     assert!(
         rendered.contains("error[E015]"),
@@ -310,7 +310,7 @@ fn nested_tuple_mixed_shape_reports_non_exhaustive() {
 fn nested_tuple_with_catchall_compiles() {
     compile_ok_in(
         "test.flx",
-        include_str!("../../../examples/type_system/98_match_nested_tuple_with_catchall_ok.flx"),
+        include_str!("../../programs/type_system/98_match_nested_tuple_with_catchall_ok.flx"),
     );
 }
 

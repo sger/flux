@@ -1,0 +1,34 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/02_runtime_boundary_arg_violation.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Argument Type Mismatch
+
+I found the wrong type in the 1st argument to `typed_add`.
+
+  tests/programs/type_system/failing/02_runtime_boundary_arg_violation.flx:16:11
+   |
+ 9 | fn typed_add(a: Int, b: Int) -> Int {
+   | ----------------------------------- `typed_add` expects `Int` as the 1st parameter
+10 |     a + b
+11 | }
+... |
+14 | 
+15 | 
+16 | typed_add(dynamic, 1)
+   |           ^^^^^^^
+   |           ------- this argument has type `String`
+
+Note:
+  expected argument type: Int
+  found argument type: String
+  the actual argument type is inferred from this expression
+  the expected argument type comes from the function signature
+
+Help:
+  Pass a `Int` value as the 1st argument.
+== stdout ==
+<not executed>

@@ -62,7 +62,7 @@ fn test_syntax_comprehensions() {
 
 #[test]
 fn dump_core_prints_core_ir_and_exits_before_execution() {
-    let file = example_path("guide/arithmetic.flx");
+    let file = program_path("examples/guide/arithmetic.flx");
     let output = run_flux(&["--dump-core", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -93,7 +93,7 @@ fn dump_core_prints_core_ir_and_exits_before_execution() {
 
 #[test]
 fn dump_core_debug_preserves_raw_identity_details() {
-    let file = example_path("guide/arithmetic.flx");
+    let file = program_path("examples/guide/arithmetic.flx");
     let output = run_flux(&["--dump-core=debug", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -127,7 +127,7 @@ fn dump_core_debug_preserves_raw_identity_details() {
 
 #[test]
 fn dump_cfg_prints_cfg_ir_and_exits_before_execution() {
-    let file = example_path("guide/arithmetic.flx");
+    let file = program_path("examples/guide/arithmetic.flx");
     let output = run_flux(&["--dump-cfg", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -143,7 +143,7 @@ fn dump_cfg_prints_cfg_ir_and_exits_before_execution() {
 
 #[test]
 fn dump_core_debug_excludes_aether_stats() {
-    let file = example_path("aether/verify_aether.flx");
+    let file = program_path("examples/aether/verify_aether.flx");
     let output = run_flux(&["--dump-core=debug", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -162,7 +162,7 @@ fn dump_core_debug_excludes_aether_stats() {
 
 #[test]
 fn dump_core_debug_shows_explicit_polymorphism_without_dynamic() {
-    let file = example_path("aether/polymorphic_core_types.flx");
+    let file = program_path("examples/aether/polymorphic_core_types.flx");
     let output = run_flux(&["--dump-core=debug", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -191,7 +191,7 @@ fn test_native_aether_queue_workload_matches_vm_totals() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = example_path("aether/queue_workload.flx");
+    let file = program_path("examples/aether/queue_workload.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
@@ -214,7 +214,7 @@ fn test_native_aether_queue_workload_matches_vm_totals() {
 
 #[test]
 fn test_aether_bench_reuse_enabled_prints_head_value() {
-    let file = example_path("aether/bench_reuse_enabled.flx");
+    let file = program_path("examples/aether/bench_reuse_enabled.flx");
     let output = run_flux(&["--no-cache", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -237,7 +237,7 @@ fn test_native_aether_bench_reuse_enabled_prints_head_value() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = example_path("aether/bench_reuse_enabled.flx");
+    let file = program_path("examples/aether/bench_reuse_enabled.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
@@ -354,7 +354,7 @@ fn main() with IO {
 
 #[test]
 fn test_aether_bench_reuse_blocked_prints_head_value() {
-    let file = example_path("aether/bench_reuse_blocked.flx");
+    let file = program_path("examples/aether/bench_reuse_blocked.flx");
     let output = run_flux(&["--no-cache", file.to_str().unwrap()]);
     let text = combined_output(&output);
 
@@ -377,7 +377,7 @@ fn test_native_aether_bench_reuse_blocked_prints_head_value() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = example_path("aether/bench_reuse_blocked.flx");
+    let file = program_path("examples/aether/bench_reuse_blocked.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
@@ -400,7 +400,7 @@ fn test_native_using_modules_program_links_without_user_adts() {
         eprintln!("skipping native CLI test: binary does not advertise --native");
         return;
     }
-    let file = example_path("guide/using_modules.flx");
+    let file = program_path("examples/guide/using_modules.flx");
     let output = run_flux(&[file.to_str().unwrap(), "--native", "--no-cache"]);
     let text = combined_output(&output);
 
@@ -422,7 +422,7 @@ fn test_native_using_modules_program_links_without_user_adts() {
 /// type errors appear.
 #[test]
 fn an_entry_parse_failure_skips_only_the_entry_with_or_without_all_errors() {
-    let file = example_path("type_system/failing/210_stage_all_errors_flag.flx");
+    let file = program_path("tests/programs/type_system/failing/210_stage_all_errors_flag.flx");
 
     for args in [&["--no-cache", "--strict"][..], &["--no-cache", "--all-errors"][..]] {
         let mut args = args.to_vec();
@@ -481,7 +481,7 @@ fn test_mode_parse_errors_exit_early_even_with_all_errors() {
 
 #[test]
 fn all_errors_flag_reveals_effect_diagnostics_after_type_errors() {
-    let file = example_path("compiler_errors/adversarial/stage_all_errors/Main.flx");
+    let file = program_path("examples/compiler_errors/adversarial/stage_all_errors/Main.flx");
 
     let default_output = run_flux(&["--no-cache", "--strict", file.to_str().unwrap()]);
     let default_text = combined_output(&default_output);
