@@ -1,0 +1,44 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-265. A Float printed natively with 15 digits and an exponent, so
+//       two Floats could print the same. Both backends print the fewest
+//       digits that read back as the same Float, and never an exponent.
+// parity-expected-stdout-begin
+// 0.30000000000000004
+// 100000000000000000000
+// 0.0000001
+// 1.2345678901234567
+// NaN
+// inf
+// -inf
+// -0
+// 3
+// 123456.75
+// 562949953421312.3
+// "s=0.30000000000000004"
+// "1234567890123456"
+// [0.30000000000000004, 2.5]
+// Point(0.30000000000000004, 100000000000000000000)
+// "Point(0.30000000000000004, 100000000000000000000)"
+// parity-expected-stdout-end
+
+data Point { Point(Float, Float) }
+
+fn main() with IO {
+    print(0.1 + 0.2)
+    print(1.0e20)
+    print(1.0e-7)
+    print(1.2345678901234567)
+    print(0.0 / 0.0)
+    print(1.0 / 0.0)
+    print(-1.0 / 0.0)
+    print(-0.0)
+    print(3.0)
+    print(123456.75)
+    print(562949953421312.25)
+    print("s=#{0.1 + 0.2}")
+    print(to_string(1234567890123456.0))
+    print([0.1 + 0.2, 2.5])
+    print(Point(0.1 + 0.2, 1.0e20))
+    print("#{Point(0.1 + 0.2, 1.0e20)}")
+}

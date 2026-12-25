@@ -1,0 +1,48 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-349. Natively `parse_int` took the digits it could and ignored the
+//       rest, stopped at the largest Int, read "" as 0, and gave None for
+//       text with no digits, which arithmetic then read as an Int. The VM
+//       stops the program, and so must native code.
+// parity-expected-stdout-begin
+// 9223372036854775807
+// -9223372036854775808
+// 42
+// 0
+// 7
+// "error parse_int: could not parse '9223372036854775808' as Int"
+// "error parse_int: could not parse '-9223372036854775809' as Int"
+// "error parse_int: could not parse '99999999999999999999999999999999999999999999999999999999999999999999' as Int"
+// "error parse_int: could not parse '12x' as Int"
+// "error parse_int: could not parse '1 2' as Int"
+// "error parse_int: could not parse '3.0' as Int"
+// "error parse_int: could not parse 'abc' as Int"
+// "error parse_int: could not parse '-' as Int"
+// "error parse_int: could not parse ' ' as Int"
+// "error parse_int: could not parse '' as Int"
+// parity-expected-stdout-end
+
+import Flow.Assert as Assert
+
+fn outcome(text: String) -> String {
+    let result = Assert.try_catch(fn() { parse_int(text) + 1 })
+    result.0 + " " + result.1
+}
+
+fn main() with IO {
+    print(parse_int("9223372036854775807"))
+    print(parse_int("-9223372036854775808"))
+    print(parse_int(" \t+42\n"))
+    print(parse_int("-0"))
+    print(parse_int("007"))
+    print(outcome("9223372036854775808"))
+    print(outcome("-9223372036854775809"))
+    print(outcome("99999999999999999999999999999999999999999999999999999999999999999999"))
+    print(outcome("12x"))
+    print(outcome("1 2"))
+    print(outcome("3.0"))
+    print(outcome("abc"))
+    print(outcome("-"))
+    print(outcome(" "))
+    print(outcome(""))
+}
