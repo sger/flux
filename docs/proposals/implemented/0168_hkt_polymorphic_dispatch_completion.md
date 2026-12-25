@@ -3,7 +3,7 @@
 - Status: Implemented (2026-04-22)
 - Proposal PR:
 - Flux Issue:
-- Depends on: [0145](../0145_type_class_dispatch.md), [0146](../0146_type_class_dispatch_runtime.md), [0147](../0147_dictionary_elaboration.md), [0150](../0150_constructor_headed_instance_resolution.md)
+- Depends on: [0145](0145_type_classes.md), [0146](0146_type_class_hardening.md), [0147](0147_constrained_type_params_and_instance_contexts.md), [0150](0150_hkt_instance_resolution.md)
 
 # Proposal 0168: HKT Polymorphic Dispatch Completion
 

@@ -1,6 +1,6 @@
 - Feature Name: OS capabilities for tooling (`Flow.Fs`, `Flow.Path`, `Flow.Crypto`, `Flow.Env`, recoverable I/O)
 - Start Date: 2026-08-21
-- Status: Draft
+- Status: Implemented
 - Proposal PR:
 - Flux Issue:
 - Required by: [0177_package_manager.md](0177_package_manager.md) — a Flux-written package manager is blocked on every capability here
@@ -60,7 +60,7 @@ error[E1009]: read_file failed for '/tmp/nope.txt': No such file or directory (o
 ```
 
 The primop is classified under `FileSystem` only
-([../../src/syntax/builtin_effects.rs:142](../../src/syntax/builtin_effects.rs#L142)),
+([../../src/syntax/builtin_effects.rs:142](../../../src/syntax/builtin_effects.rs#L142)),
 with no failure effect, so there is nothing to handle and nothing to match on.
 Any program that must *probe* the filesystem — every build tool, every
 configuration loader, every CLI — is unwritable.
@@ -95,7 +95,7 @@ Two findings from that spike shape this plan:
    half-add a primop and discover it at runtime.
 
 The native backend is the one place where care is needed — each primop also needs
-a C implementation in [`runtime/c/flux_rt.c`](../../runtime/c/flux_rt.c) for
+a C implementation in [`runtime/c/flux_rt.c`](../../../runtime/c/flux_rt.c) for
 VM/native parity, and the existing `flux_read_file` shows the pattern (including
 its `flux_panic` error path, which item 1 below revises).
 
@@ -173,7 +173,7 @@ strings into a compatibility surface.
 
 **Mechanism:** the VM returns `Ok(Value::Adt(...))` for both the success and
 failure cases rather than `Err(String)`, exactly as `vm_http_parse_url` does
-([../../src/vm/core_dispatch.rs:4475](../../src/vm/core_dispatch.rs#L4475)). The
+([../../src/vm/core_dispatch.rs:4475](../../../src/vm/core_dispatch.rs#L4475)). The
 C runtime's equivalents return the same tagged shape instead of calling
 `flux_panic`.
 
@@ -277,7 +277,7 @@ Env.home_dir() -> Option<String>            with Env
 
 This introduces a new fine-grained effect label, `Env`, coarsening to `IO`
 alongside `Console`, `FileSystem`, and `Stdin`
-([../../src/syntax/builtin_effects.rs:160](../../src/syntax/builtin_effects.rs#L160)).
+([../../src/syntax/builtin_effects.rs:160](../../../src/syntax/builtin_effects.rs#L160)).
 Reading the environment is genuinely a capability — it is ambient input that
 makes a function non-deterministic — and it should be visible in signatures for
 the same reason `FileSystem` is.

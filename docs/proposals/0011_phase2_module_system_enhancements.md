@@ -188,7 +188,7 @@ The technical details below consolidate implementation, validation, and policy n
 - **In Scope (Phase 2):** **Priority 1 (HIGH) - Core Language Features:** 1. ✅ Selective imports (`import Foo { bar, baz }`) 2. ✅ Re-exports (`export { bar } from Foo`) 3. ✅ Explicit visibility (`pub fn`...
 - **Out of Scope:** - ❌ Remote package registry (defer to Phase 4) - ❌ Semantic versioning / dependency resolution - ❌ Module hot reloading - ❌ FFI / external modules - ❌ Module macros / code gener...
 - **Current Behavior:** // Must use qualified access for everything Math.square(5); Math.cube(10); ```
-- **Implementation:** **1a. Update AST** ([src/syntax/statement.rs](src/syntax/statement.rs)) ```rust #[derive(Debug, Clone, PartialEq)] pub enum ImportSpecifier { /// Import entire module: `import M...
+- **Implementation:** **1a. Update AST** ([src/syntax/statement.rs](../../src/syntax/statement.rs)) ```rust #[derive(Debug, Clone, PartialEq)] pub enum ImportSpecifier { /// Import entire module: `import M...
 
 ### Detailed specification (migrated legacy content)
 
@@ -274,8 +274,7 @@ The technical details below consolidate implementation, validation, and policy n
 
 ### References
 
-- [Module Graph Documentation](../architecture/module_graph.md)
-- [Language Design](../language/language_design.md)
+- [Module Graph Documentation](../internals/module_graph.md)
 - [Stdlib Proposal](0003_stdlib_proposal.md)
 - [Phase 1 Module Split](implemented/0006_phase1_module_split_plan.md)
 

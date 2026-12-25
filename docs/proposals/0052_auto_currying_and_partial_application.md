@@ -4,7 +4,7 @@
 - Status: Not Implemented
 - Proposal PR:
 - Flux Issue:
-- Closes: Lane D of [0063 True FP Completion Program](0063_true_fp_completion_program.md) (together with already-implemented [0145 Type Classes](0145_type_classes.md))
+- Closes: Lane D of [0063 True FP Completion Program](0063_true_fp_completion_program.md) (together with already-implemented [0145 Type Classes](implemented/0145_type_classes.md))
 
 # Proposal 0052: Auto-Currying and Placeholder Partial Application
 
