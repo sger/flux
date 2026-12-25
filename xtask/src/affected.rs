@@ -771,21 +771,21 @@ mod tests {
 
     #[test]
     fn an_example_selects_its_directorys_test_function() {
-        let selection = select(&["tests/programs/ModuleGraph/main.flx"]);
+        let selection = select(&["examples/guide_async/main.flx"]);
         assert_eq!(
             filters(&selection),
             [
-                "(binary_id(=flux::examples_fixtures_snapshots) & test(/(^|::)examples_module_graph$/))"
+                "(binary_id(=flux::examples_fixtures_snapshots) & test(/(^|::)examples_guide_async$/))"
             ]
         );
     }
 
     #[test]
     fn a_program_under_tests_selects_its_directorys_test_function() {
-        let selection = select(&["tests/programs/type_system/main.flx"]);
+        let selection = select(&["tests/programs/ModuleGraph/main.flx"]);
         assert_eq!(
             filters(&selection),
-            ["(binary_id(=flux::programs_snapshots) & test(/(^|::)programs_type_system$/))"]
+            ["(binary_id(=flux::programs_snapshots) & test(/(^|::)programs_module_graph$/))"]
         );
     }
 
