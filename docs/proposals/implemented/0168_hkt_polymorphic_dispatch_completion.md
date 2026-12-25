@@ -20,7 +20,7 @@ Landed 2026-04-22. Two thin wiring changes closed the remaining panic-stub path 
 | Criterion | Status |
 |-----------|--------|
 | constructor-headed polymorphic class calls no longer fall through to panic when valid evidence exists | met |
-| existing monomorphic direct dispatch remains unchanged | met (existing `examples/strict_types/type_class_functor.flx` still prints `[2, 4, 6]`) |
+| existing monomorphic direct dispatch remains unchanged | met (existing `tests/programs/strict_types/type_class_functor.flx` still prints `[2, 4, 6]`) |
 | existing dictionary elaboration cases remain green | met (all `constrained_type_params_integration` tests pass) |
 | parity tests cover at least one HKT-shaped polymorphic dispatch scenario that previously failed | met (`hkt_constrained_polymorphic_call_elaborates_dictionary` added to `tests/type_inference/constrained_type_params_integration.rs`) |
 

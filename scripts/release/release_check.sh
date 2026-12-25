@@ -28,7 +28,7 @@ PARITY_FOLDERS=(
   examples/{optimizations,patterns,performance,roots,runtime_boundaries}
   examples/{sealing,tail_call,tests,type_inference}
   examples/primop
-  examples/strict_types
+  tests/programs/strict_types
   # Only the working subtree of the generics capability map. `tests/programs/generics`
   # as a whole cannot go here: `failing/` is fail-on-purpose by construction,
   # the same reason parser_errors and runtime_errors are excluded above.

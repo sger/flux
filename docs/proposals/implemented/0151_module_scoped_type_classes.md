@@ -557,7 +557,7 @@ Legal combinations:
 
 ### 13. `deriving` clauses on `data`
 
-Flux supports `deriving (Eq, Ord, Show, ...)` on `data` (see [examples/strict_types/type_class_deriving.flx](../../../examples/strict_types/type_class_deriving.flx)). Under 0151, `deriving` generates **an instance owned by the module that contains the `data` declaration**, which is always orphan-rule compliant by construction (the type's owning module and the instance's owning module are the same).
+Flux supports `deriving (Eq, Ord, Show, ...)` on `data` (see [tests/programs/strict_types/type_class_deriving.flx](../../../tests/programs/strict_types/type_class_deriving.flx)). Under 0151, `deriving` generates **an instance owned by the module that contains the `data` declaration**, which is always orphan-rule compliant by construction (the type's owning module and the instance's owning module are the same).
 
 ```flux
 module Flow.Color {
