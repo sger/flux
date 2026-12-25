@@ -1,15 +1,15 @@
 ---
 source: tests/examples_fixtures_snapshots.rs
 ---
-Fixture: examples/roots/root_a/Dup/Mod.flx
+Fixture: tests/programs/roots/root_b/Dup/Mod.flx
 == compile ==
 failed (module)
 == diagnostics ==
 error[E024]: Module Path Mismatch
 
-Module name `Dup.Mod` doesn't match file path `examples/roots/root_a/Dup/Mod.flx`.
+Module name `Dup.Mod` doesn't match file path `tests/programs/roots/root_b/Dup/Mod.flx`.
 
-  examples/roots/root_a/Dup/Mod.flx:1:1
+  tests/programs/roots/root_b/Dup/Mod.flx:1:1
   |
 1 | module Dup.Mod {
   | ^

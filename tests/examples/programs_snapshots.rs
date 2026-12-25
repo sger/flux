@@ -27,6 +27,11 @@ fn programs_imports() {
 }
 
 #[test]
+fn programs_module_graph() {
+    run_subdir("ModuleGraph");
+}
+
+#[test]
 fn programs_modules() {
     run_subdir("Modules");
 }
@@ -39,6 +44,11 @@ fn programs_namespaces() {
 #[test]
 fn programs_primop() {
     run_subdir("primop");
+}
+
+#[test]
+fn programs_roots() {
+    run_subdir("roots");
 }
 
 #[test]
