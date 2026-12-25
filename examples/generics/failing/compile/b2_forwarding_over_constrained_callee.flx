@@ -10,7 +10,7 @@
 //
 // The exclusion is deliberate rather than incidental. Generalizing a
 // forwarding helper was tried and produced `E491` in four
-// examples/aoc/2024/day06* programs, where the helper forwarded a value whose
+// example programs, since removed, where the helper forwarded a value whose
 // field the callee projected — so the receiver reached the callee unpinned.
 //
 // Adding the annotation `fn forward<a: Num>(x: a) -> a` fixes this file today.

@@ -50,11 +50,6 @@ fn examples_aether() {
 }
 
 #[test]
-fn examples_aoc() {
-    run_subdir(Path::new(env!("CARGO_MANIFEST_DIR")), "aoc");
-}
-
-#[test]
 fn examples_async() {
     run_subdir(Path::new(env!("CARGO_MANIFEST_DIR")), "async");
 }
