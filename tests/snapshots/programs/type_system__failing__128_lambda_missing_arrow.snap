@@ -1,0 +1,24 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/128_lambda_missing_arrow.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Missing Lambda Arrow
+
+I was expecting `->` after the lambda parameters, but I found an identifier.
+
+  tests/programs/type_system/failing/128_lambda_missing_arrow.flx:23:10
+   |
+23 | let f = /x x + 1
+   |          ^
+   |          - this lambda parameter list ends here
+
+Note:
+  while parsing lambda expression
+
+Help:
+  Use `/x -> expr` or `/(x, y) -> expr`.
+== stdout ==
+<not executed>

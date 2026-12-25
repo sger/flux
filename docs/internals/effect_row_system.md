@@ -245,7 +245,7 @@ This makes `map(xs, io_fn)` propagate the `IO` effect of `io_fn` through `map` t
 When changing effect row semantics:
 
 1. Update this document.
-2. Add/update fixtures in `examples/type_system/` and `examples/type_system/failing/`.
+2. Add/update fixtures in `tests/programs/type_system/` and `tests/programs/type_system/failing/`.
 3. If `EffectExpr` or `InferEffectRow` changes, update the constraint solver and `from_effect_expr`.
 4. Run:
    ```bash

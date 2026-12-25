@@ -993,14 +993,14 @@ check. A variable, an `HktApp` and an associated type still leave the
 mismatch undecided.
 
 One example existed only because of this:
-`examples/type_system/failing/192_perform_arg_unresolved_strict_e425.flx`.
+`tests/programs/type_system/failing/192_perform_arg_unresolved_strict_e425.flx`.
 Its one E425 came from `main`'s `None` against `Unit`, and the unresolved
 perform argument it was named for is now inferred, so it was removed. Two
 more, `79_hm_module_generic_call_mismatch.flx` and
 `206_hm_stage2_generic_module_arg_mismatch.flx` in the same folder, ended a
 `main` declared `-> Unit` in `None`, and end in `()` now. A program that
 ends a `-> Unit` function in `None` gets E300, and `()` is the change. In
-strict mode, `examples/type_system/failing/74_hm_index_non_indexable_compile_mismatch.flx`
+strict mode, `tests/programs/type_system/failing/74_hm_index_non_indexable_compile_mismatch.flx`
 gets an E300 beside its E425, since `x[0]` is an `Option` and `bad` returns
 `Int`. The tests are `return_type_head_mismatch_ki308.flx` and
 `return_type_head_ok_ki308.flx` in `tests/parity/`, and one in

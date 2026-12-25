@@ -176,24 +176,20 @@ fn t17_contextual_e034_regression_guard_exact_messages() {
     let cases = [
         Case {
             name: "perform_missing_dot",
-            input: include_str!(
-                "../../../examples/type_system/failing/173_perform_missing_dot.flx"
-            ),
+            input: include_str!("../../programs/type_system/failing/173_perform_missing_dot.flx"),
             expected_message: "This `perform` expression needs `.` between the effect and operation.",
             expected_hint: "Perform expressions use `perform Effect.op(args...)`.",
         },
         Case {
             name: "handle_missing_lbrace",
-            input: include_str!(
-                "../../../examples/type_system/failing/174_handle_missing_lbrace.flx"
-            ),
+            input: include_str!("../../programs/type_system/failing/174_handle_missing_lbrace.flx"),
             expected_message: "Expected `{` to begin `handle` arms.",
             expected_hint: "Handle expressions use `expr handle Effect { ... }`.",
         },
         Case {
             name: "handle_arm_missing_arrow",
             input: include_str!(
-                "../../../examples/type_system/failing/175_handle_arm_missing_arrow.flx"
+                "../../programs/type_system/failing/175_handle_arm_missing_arrow.flx"
             ),
             expected_message: "Expected `->` in handle arm.",
             expected_hint: "Handle arms use `op(resume, arg1, ...) -> body`.",

@@ -1,0 +1,26 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/84_match_tuple_gap_no_fallback.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E015]: Non-Exhaustive Match
+
+Match is not exhaustive: 1 missing pattern.
+
+  tests/programs/type_system/failing/84_match_tuple_gap_no_fallback.flx:8:1
+   |
+ 8 | match t { //~ E015
+   | ^^^^^^^^^^^^^^^^^^
+ 9 |     (1, true) -> 1,
+   | ^^^^^^^^^^^^^^^^^^^
+10 |     (2, false) -> 2
+   | ^^^^^^^^^^^^^^^^^^^
+11 | };
+   | ^
+
+Hint:
+  Add the missing pattern(s) or an unguarded `_ -> ...` catch-all.
+== stdout ==
+<not executed>

@@ -1,0 +1,36 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Wrong Number Of Arguments
+
+I am applying a function to too many arguments.
+
+  tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx:15:14
+   |
+15 |     let _f = if true { //~ E300
+   |              ^^^^^^^^^^^^^^^^^^
+16 |         one_arg
+   | ^^^^^^^^^^^^^^^
+   |         ------- this branch established the expected type
+17 |     } else {
+   | ^^^^^^^^^^^^
+18 |         two_args
+   | ^^^^^^^^^^^^^^^^
+   |         -------- this branch conflicts with that type
+19 |     }
+   | ^^^^^
+
+Note:
+  this function takes: 1 argument(s)
+  but this call passes: 2 argument(s)
+  the `then` branch fixes the type expected from the whole `if`
+  the `else` branch produces the competing type
+
+Help:
+  Remove 1 extra argument(s).
+== stdout ==
+<not executed>

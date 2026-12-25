@@ -259,7 +259,7 @@ fn type_annotation_recovery_fixture_keeps_followup_statements() {
 
 #[test]
 fn unterminated_string_recovery_fixture_keeps_followup_statement() {
-    let input = include_str!("../../examples/type_system/failing/100_unclosed_string_recovery.flx");
+    let input = include_str!("../programs/type_system/failing/100_unclosed_string_recovery.flx");
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("unterminated-string recovery fixture should not panic");
 
@@ -647,30 +647,30 @@ fn t1_named_delimiter_fixtures_keep_followup_statement_when_recoverable() {
     let cases = [
         (
             "hash_close",
-            include_str!("../../examples/type_system/failing/122_hash_missing_close_brace.flx"),
+            include_str!("../programs/type_system/failing/122_hash_missing_close_brace.flx"),
             true,
         ),
         (
             "array_close",
-            include_str!("../../examples/type_system/failing/123_array_missing_close_bracket.flx"),
+            include_str!("../programs/type_system/failing/123_array_missing_close_bracket.flx"),
             true,
         ),
         (
             "lambda_close_paren",
-            include_str!("../../examples/type_system/failing/124_lambda_missing_close_paren.flx"),
+            include_str!("../programs/type_system/failing/124_lambda_missing_close_paren.flx"),
             false,
         ),
         (
             "interpolation_close",
             include_str!(
-                "../../examples/type_system/failing/125_string_interpolation_missing_close_brace.flx"
+                "../programs/type_system/failing/125_string_interpolation_missing_close_brace.flx"
             ),
             true,
         ),
         (
             "comprehension_close",
             include_str!(
-                "../../examples/type_system/failing/126_list_comprehension_missing_close_bracket.flx"
+                "../programs/type_system/failing/126_list_comprehension_missing_close_bracket.flx"
             ),
             true,
         ),
@@ -697,11 +697,11 @@ fn t2_arrow_fixtures_emit_contextual_e034_and_recover() {
     let cases = [
         (
             "match_missing_arrow",
-            include_str!("../../examples/type_system/failing/127_match_missing_arrow.flx"),
+            include_str!("../programs/type_system/failing/127_match_missing_arrow.flx"),
         ),
         (
             "lambda_missing_arrow",
-            include_str!("../../examples/type_system/failing/128_lambda_missing_arrow.flx"),
+            include_str!("../programs/type_system/failing/128_lambda_missing_arrow.flx"),
         ),
     ];
 
@@ -728,7 +728,7 @@ fn t2_arrow_fixtures_emit_contextual_e034_and_recover() {
 #[test]
 fn t3_orphan_constructor_fixture_emits_contextual_e034_and_recovers() {
     let input = include_str!(
-        "../../examples/type_system/failing/129_orphan_constructor_pattern_statement.flx"
+        "../programs/type_system/failing/129_orphan_constructor_pattern_statement.flx"
     );
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("T3 fixture parse should not panic");
@@ -748,7 +748,7 @@ fn t3_orphan_constructor_fixture_emits_contextual_e034_and_recovers() {
 
 #[test]
 fn t4_do_missing_brace_fixture_emits_contextual_e034_and_recovers() {
-    let input = include_str!("../../examples/type_system/failing/130_do_missing_brace.flx");
+    let input = include_str!("../programs/type_system/failing/130_do_missing_brace.flx");
     let (program, diagnostics, interner) =
         parse_no_panic(input).expect("T4 fixture parse should not panic");
     assert!(
@@ -768,35 +768,33 @@ fn t15_broad_contextual_expect_peek_fixtures_emit_e034_and_recover() {
     let cases = [
         (
             "perform_missing_dot",
-            include_str!("../../examples/type_system/failing/173_perform_missing_dot.flx"),
+            include_str!("../programs/type_system/failing/173_perform_missing_dot.flx"),
         ),
         (
             "handle_missing_lbrace",
-            include_str!("../../examples/type_system/failing/174_handle_missing_lbrace.flx"),
+            include_str!("../programs/type_system/failing/174_handle_missing_lbrace.flx"),
         ),
         (
             "handle_arm_missing_arrow",
-            include_str!("../../examples/type_system/failing/175_handle_arm_missing_arrow.flx"),
+            include_str!("../programs/type_system/failing/175_handle_arm_missing_arrow.flx"),
         ),
         (
             "match_missing_open_brace",
-            include_str!("../../examples/type_system/failing/176_match_missing_open_brace.flx"),
+            include_str!("../programs/type_system/failing/176_match_missing_open_brace.flx"),
         ),
         (
             "import_except_missing_open_bracket",
             include_str!(
-                "../../examples/type_system/failing/178_import_except_missing_open_bracket.flx"
+                "../programs/type_system/failing/178_import_except_missing_open_bracket.flx"
             ),
         ),
         (
             "hash_missing_colon",
-            include_str!("../../examples/type_system/failing/183_hash_missing_colon.flx"),
+            include_str!("../programs/type_system/failing/183_hash_missing_colon.flx"),
         ),
         (
             "type_expr_missing_close_paren",
-            include_str!(
-                "../../examples/type_system/failing/184_type_expr_missing_close_paren.flx"
-            ),
+            include_str!("../programs/type_system/failing/184_type_expr_missing_close_paren.flx"),
         ),
     ];
 

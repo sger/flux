@@ -1465,10 +1465,10 @@ Defined by `EffectExpr` in [src/syntax/effect_expr.rs](../../../src/syntax/effec
 | 1 | (omit `with`) | Pure — closed empty row | `fn add(x, y) { x + y }` |
 | 2 | `with IO` | Single concrete effect | [lib/Flow/IO.flx](../../../lib/Flow/IO.flx) |
 | 3 | `with IO, Time` | Multiple concrete (comma-separated) | examples/aoc/2024/day03.flx |
-| 4 | `with IO + Time` | Multiple concrete (`+` operator, equivalent to comma) | [examples/type_system/32_effect_poly_mixed_io_time_ok.flx](../../../examples/type_system/32_effect_poly_mixed_io_time_ok.flx) |
+| 4 | `with IO + Time` | Multiple concrete (`+` operator, equivalent to comma) | [tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx](../../../tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx) |
 | 5 | `with \|e` | Row-polymorphic — named row tail variable | [examples/guide_type_system/06_hof_with_e_compose.flx](../../../examples/guide_type_system/06_hof_with_e_compose.flx) |
-| 6 | `with IO \| e` | Lower bound — concrete labels followed by row tail | [examples/type_system/32_effect_poly_mixed_io_time_ok.flx](../../../examples/type_system/32_effect_poly_mixed_io_time_ok.flx) |
-| 7 | `with \|e - IO` | Row subtraction — "any row that excludes IO" | [examples/type_system/102_effect_row_subtract_var_satisfied_ok.flx](../../../examples/type_system/102_effect_row_subtract_var_satisfied_ok.flx) |
+| 6 | `with IO \| e` | Lower bound — concrete labels followed by row tail | [tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx](../../../tests/programs/type_system/32_effect_poly_mixed_io_time_ok.flx) |
+| 7 | `with \|e - IO` | Row subtraction — "any row that excludes IO" | [tests/programs/type_system/102_effect_row_subtract_var_satisfied_ok.flx](../../../tests/programs/type_system/102_effect_row_subtract_var_satisfied_ok.flx) |
 
 `unify_effect_rows` in [src/types/unify.rs:312](../../../src/types/unify.rs#L312) already implements Rémy-style row unification across all seven forms. **No new tokens, no new keywords, no new AST variants.**
 
@@ -1607,7 +1607,7 @@ All four examples use Flux's existing effect-system syntax (`effect` / `perform`
 //
 // User-defined effect, class method that declares it, instance that
 // performs it, caller that handles it. Same effect/perform/handle
-// pattern as examples/type_system/22_handle_discharges_effect.flx,
+// pattern as tests/programs/type_system/22_handle_discharges_effect.flx,
 // but with the effectful function moved into a class.
 
 module Flow.Console {

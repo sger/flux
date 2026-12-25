@@ -1,0 +1,35 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/174_handle_missing_lbrace.flx
+== compile ==
+failed (parse)
+== diagnostics ==
+error[E034]: Unexpected Token
+
+Expected `{` to begin `handle` arms.
+
+  tests/programs/type_system/failing/174_handle_missing_lbrace.flx:23:21
+   |
+23 | let x = 1 handle IO print(resume, msg) -> resume(msg)
+   |                     ^^^^^
+
+Hint:
+  Handle expressions use `expr handle Effect { ... }`.
+
+Note:
+  while parsing `handle` expression
+
+
+error[E031]: Expected Expression
+
+Expected expression, found `->`.
+
+  tests/programs/type_system/failing/174_handle_missing_lbrace.flx:23:40
+   |
+23 | let x = 1 handle IO print(resume, msg) -> resume(msg)
+   |                                        ^^
+
+Found 2 errors.
+== stdout ==
+<not executed>

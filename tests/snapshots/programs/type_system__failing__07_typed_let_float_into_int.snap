@@ -1,0 +1,71 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/07_typed_let_float_into_int.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E300]: Annotation Type Mismatch
+
+The value of `answer` does not match its type annotation.
+
+  tests/programs/type_system/failing/07_typed_let_float_into_int.flx:5:19
+  |
+5 | let answer: Int = 42.5
+  |                   ^^^^
+  |                   ---- this value has type `Float`
+
+  |             --- but `answer` was annotated as `Int`
+
+Note:
+  annotated type: Int
+  value type: Float
+
+Help:
+  Try `to_int(...)` if truncating a `Float` to an `Int` is intended.
+
+
+error[E413]: Top-Level Effect
+
+Effectful operation is not allowed at top level (requires: Console).
+
+  tests/programs/type_system/failing/07_typed_let_float_into_int.flx:18:1
+   |
+18 | print("#{label}: #{add(answer, 8)}")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | ------------------------------------ top-level effectful expression
+
+Hint:
+  Move this code into `fn main() with ... { ... }`.
+
+
+error[E414]: Missing Main Function
+
+Effectful program is missing `fn main` root effect handler.
+
+  tests/programs/type_system/failing/07_typed_let_float_into_int.flx:18:1
+   |
+18 | print("#{label}: #{add(answer, 8)}")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | ------------------------------------ effectful top-level execution
+
+Hint:
+  Define `fn main() with ... { ... }` and move execution there.
+
+
+error[E413]: Top-Level Effect
+
+Effectful operation is not allowed at top level (requires: Console).
+
+  tests/programs/type_system/failing/07_typed_let_float_into_int.flx:19:1
+   |
+19 | print(distance_tag(point))
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | -------------------------- top-level effectful expression
+
+Hint:
+  Move this code into `fn main() with ... { ... }`.
+
+Found 4 errors.
+== stdout ==
+<not executed>

@@ -1,0 +1,56 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/16_inferred_effect_missing_on_typed_caller.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E413]: Top-Level Effect
+
+Effectful operation is not allowed at top level (requires: Clock).
+
+  tests/programs/type_system/failing/16_inferred_effect_missing_on_typed_caller.flx:16:1
+   |
+16 | typed_time_only()
+   | ^^^^^^^^^^^^^^^^^
+   | ----------------- top-level effectful expression
+
+Hint:
+  Move this code into `fn main() with ... { ... }`.
+
+
+error[E414]: Missing Main Function
+
+Effectful program is missing `fn main` root effect handler.
+
+  tests/programs/type_system/failing/16_inferred_effect_missing_on_typed_caller.flx:16:1
+   |
+16 | typed_time_only()
+   | ^^^^^^^^^^^^^^^^^
+   | ----------------- effectful top-level execution
+
+Hint:
+  Define `fn main() with ... { ... }` and move execution there.
+
+
+error[E400]: Missing Effect
+
+requires effect `Clock` but the enclosing context does not provide it
+
+  tests/programs/type_system/failing/16_inferred_effect_missing_on_typed_caller.flx:16:1
+   |
+16 | typed_time_only()
+   | ^^^^^^^^^^^^^^^^^
+   | ----------------- requires `Clock`
+
+Hint:
+  annotate the enclosing function with `with Clock`
+
+
+Note: Downstream Errors Suppressed
+
+I hid 1 later-stage diagnostic (1 effect) because earlier errors make them less reliable. Fix the earlier errors first, or use `--all-errors` to see everything.
+
+Found 3 errors.
+== stdout ==
+<not executed>

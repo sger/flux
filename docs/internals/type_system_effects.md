@@ -41,7 +41,7 @@ Truth sources for this baseline:
 
 - Compiler paths in `src/compiler/mod.rs` and `src/compiler/expression.rs`.
 - Type core in `src/types/*`.
-- Fixtures in `examples/type_system/` and `examples/type_system/failing/`.
+- Fixtures in `tests/programs/type_system/` and `tests/programs/type_system/failing/`.
 - Roadmap orchestration/sequencing in:
   `docs/proposals/implemented/0054_0_0_4_hm_adt_exhaustiveness_critical_path.md`.
 
@@ -201,12 +201,12 @@ Current fixtures exercise:
 
 See:
 
-- `examples/type_system/21_effect_polymorphism_with_e.flx`
-- `examples/type_system/30_effect_poly_hof_nested_ok.flx`
-- `examples/type_system/33_effect_row_subtract_surface_syntax.flx`
-- `examples/type_system/100_effect_row_order_equivalence_ok.flx`
+- `tests/programs/type_system/21_effect_polymorphism_with_e.flx`
+- `tests/programs/type_system/30_effect_poly_hof_nested_ok.flx`
+- `tests/programs/type_system/33_effect_row_subtract_surface_syntax.flx`
+- `tests/programs/type_system/100_effect_row_order_equivalence_ok.flx`
 
-Row-variable fixtures: `examples/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx` through `200_*`.
+Row-variable fixtures: `tests/programs/type_system/failing/196_effect_row_subtract_unresolved_single_e419.flx` through `200_*`.
 
 See `docs/internals/effect_row_system.md` for the full constraint solver reference.
 
@@ -400,8 +400,8 @@ Notes:
 
 Canonical fixture references:
 
-- passing: `examples/type_system/README.md`
-- failing: `examples/type_system/failing/README.md`
+- passing: `tests/programs/type_system/README.md`
+- failing: `tests/programs/type_system/failing/README.md`
 
 | Rule area | Passing fixtures | Failing fixtures |
 |---|---|---|
@@ -414,7 +414,7 @@ Canonical fixture references:
 
 Module-qualified fixtures must run with:
 
-- `--root examples/type_system`
+- `--root tests/programs/type_system`
 
 ## 7. Known Limitations and Non-Goals
 
@@ -460,19 +460,19 @@ cargo test --all --all-features purity_vm_jit_parity_snapshots
 Targeted fixture validation (VM):
 
 ```bash
-cargo run -- --no-cache examples/type_system/22_handle_discharges_effect.flx
-cargo run -- --no-cache examples/type_system/30_effect_poly_hof_nested_ok.flx
-cargo run -- --no-cache examples/type_system/29_main_handles_custom_effect.flx
-cargo run -- --no-cache --strict examples/type_system/failing/53_strict_public_effectful_missing_with.flx
+cargo run -- --no-cache tests/programs/type_system/22_handle_discharges_effect.flx
+cargo run -- --no-cache tests/programs/type_system/30_effect_poly_hof_nested_ok.flx
+cargo run -- --no-cache tests/programs/type_system/29_main_handles_custom_effect.flx
+cargo run -- --no-cache --strict tests/programs/type_system/failing/53_strict_public_effectful_missing_with.flx
 ```
 
 Targeted fixture validation (JIT):
 
 ```bash
-cargo run --features jit -- --no-cache examples/type_system/22_handle_discharges_effect.flx --jit
-cargo run --features jit -- --no-cache examples/type_system/30_effect_poly_hof_nested_ok.flx --jit
-cargo run --features jit -- --no-cache examples/type_system/29_main_handles_custom_effect.flx --jit
-cargo run --features jit -- --no-cache --strict examples/type_system/failing/53_strict_public_effectful_missing_with.flx --jit
+cargo run --features jit -- --no-cache tests/programs/type_system/22_handle_discharges_effect.flx --jit
+cargo run --features jit -- --no-cache tests/programs/type_system/30_effect_poly_hof_nested_ok.flx --jit
+cargo run --features jit -- --no-cache tests/programs/type_system/29_main_handles_custom_effect.flx --jit
+cargo run --features jit -- --no-cache --strict tests/programs/type_system/failing/53_strict_public_effectful_missing_with.flx --jit
 ```
 
 Acceptance criteria:
@@ -514,11 +514,11 @@ When type/effect semantics change:
 
 1. Update this document (`docs/internals/type_system_effects.md`).
 2. Add/update passing and failing fixtures in:
-   - `examples/type_system/`
-   - `examples/type_system/failing/`
+   - `tests/programs/type_system/`
+   - `tests/programs/type_system/failing/`
 3. Update example READMEs:
-   - `examples/type_system/README.md`
-   - `examples/type_system/failing/README.md`
+   - `tests/programs/type_system/README.md`
+   - `tests/programs/type_system/failing/README.md`
 4. Re-run VM/JIT targeted checks and parity suite.
 5. If effect row solver behavior changes, update `docs/internals/effect_row_system.md` and the fixture matrix there.
 6. Update proposal docs only as needed:

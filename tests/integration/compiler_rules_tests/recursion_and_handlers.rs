@@ -33,7 +33,7 @@ fn self_recursion_still_works() {
 #[test]
 fn hm_fixture_140_recursive_self_reference_refines_type() {
     let source = include_str!(
-        "../../../examples/type_system/failing/140_recursive_self_reference_return_precision.flx"
+        "../../programs/type_system/failing/140_recursive_self_reference_return_precision.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(rendered.contains("error[E300]"), "expected E300 for fixture 140, got:\n{}", rendered);
@@ -49,7 +49,7 @@ fn hm_fixture_140_recursive_self_reference_refines_type() {
 #[test]
 fn hm_fixture_141_recursive_self_reference_guard_no_regression() {
     let source = include_str!(
-        "../../../examples/type_system/failing/141_recursive_self_reference_negative_guard.flx"
+        "../../programs/type_system/failing/141_recursive_self_reference_negative_guard.flx"
     );
     let rendered = compile_err_rendered(source);
     assert!(

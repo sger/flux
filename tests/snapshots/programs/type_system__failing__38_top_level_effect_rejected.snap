@@ -1,0 +1,37 @@
+---
+source: tests/examples/examples_fixtures_snapshots.rs
+---
+Fixture: tests/programs/type_system/failing/38_top_level_effect_rejected.flx
+== compile ==
+failed (compile)
+== diagnostics ==
+error[E413]: Top-Level Effect
+
+Effectful operation is not allowed at top level (requires: Console).
+
+  tests/programs/type_system/failing/38_top_level_effect_rejected.flx:7:1
+  |
+7 | print("top-level effect")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
+  | ------------------------- top-level effectful expression
+
+Hint:
+  Move this code into `fn main() with ... { ... }`.
+
+
+error[E414]: Missing Main Function
+
+Effectful program is missing `fn main` root effect handler.
+
+  tests/programs/type_system/failing/38_top_level_effect_rejected.flx:7:1
+  |
+7 | print("top-level effect")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
+  | ------------------------- effectful top-level execution
+
+Hint:
+  Define `fn main() with ... { ... }` and move execution there.
+
+Found 2 errors.
+== stdout ==
+<not executed>
