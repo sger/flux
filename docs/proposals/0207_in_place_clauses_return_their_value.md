@@ -196,7 +196,7 @@ countdown's instructions without raising another program's:
   never run, so S1 has none; making the VM run a handle with a state in
   place is a separate change (KI-248 is a bug in what it does now).
 - **Measured** (`-O`, the full sizes, instructions retired, against
-  `bench/effects` at 58d45c23): countdown 13.60 G → 11.08 G, counter
+  `bench/effects` at 5e50ace0): countdown 13.60 G → 11.08 G, counter
   13.64 G → 11.12 G, iterator 14.06 G → 11.58 G, handler_sieve 6.10 G →
   4.74 G, tree_explore 5.80 G → 5.59 G; the other fourteen within 0.02%,
   rec_evenodd 0.4% lower.
@@ -214,10 +214,10 @@ against the one before:
 
 | Step | Commit | countdown, a perform | Also |
 |---|---|---:|---|
-| Before | 72efb89c | 229.5 | |
-| The clause's entry called directly | 5a9d98d0 | 210.5 | handler_sieve −10%, parsing_dollars −5% |
-| Counts changed in place | 3755f7a7 | 197.9 | handler_sieve −6.5%, parsing_dollars −1.7% |
-| One context read, no stack protector | 7c8b44e5 | 178.0 | handler_sieve −12.6%, parsing_dollars −5.7% |
+| Before | 6e1d9ed4 | 229.5 | |
+| The clause's entry called directly | cee796e7 | 210.5 | handler_sieve −10%, parsing_dollars −5% |
+| Counts changed in place | be775313 | 197.9 | handler_sieve −6.5%, parsing_dollars −1.7% |
+| One context read, no stack protector | a9fdc730 | 178.0 | handler_sieve −12.6%, parsing_dollars −5.7% |
 
 - **The entry, directly.** Closure entries use the C convention
   (`src/llvm/codegen/closure.rs`), so `perform_in_place` reads the clause's

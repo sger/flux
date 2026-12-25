@@ -31,14 +31,14 @@ example program that stopped with "index operator not supported: Object", since
 the freed array's memory held another value by the time it was indexed. A small
 input worked, which hid that the cause was memory and not indexing.
 
-**Fixed** by cd6d3f56, which copies a tuple's field before an owned use of it.
-Its parent, 404476c4, still fails on both this program and the original one.
+**Fixed** by 1ee791c9, which copies a tuple's field before an owned use of it.
+Its parent, de5d648d, still fails on both this program and the original one.
 
 Pinned by `tests/parity/tuple_fold_state_kept_or_rebuilt_ki109.flx`.
 
 ### KI-340 — A call of `list` is accepted at any type — FIXED 2026-12-24
 
-**Severity:** High (natively a wrong answer, with no compile error) · **Area:** `infer_call_unresolved_callee` (`src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-24 (`main` at 25334f5b, `vm` and `llvm`); **verified fixed** 2026-12-24 · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+**Severity:** High (natively a wrong answer, with no compile error) · **Area:** `infer_call_unresolved_callee` (`src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-24 (`main` at 045e9367, `vm` and `llvm`); **verified fixed** 2026-12-24 · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
 
 ```flux
 fn main() with IO {
@@ -61,7 +61,7 @@ is, so the program above is an E300, and so is `list(1, "a")`. A binding named
 
 ### KI-339 — Natively, a clause that calls `resume` before its last act runs as if that call gave back its argument — FIXED 2026-12-24
 
-**Severity:** High (silent wrong output) · **Area:** `is_arm_tail_resumptive` (`src/core/passes/tail_resumptive.rs`) · **Verified:** 2026-12-24 (also `main` at 25334f5b); **verified fixed** 2026-12-24 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 3, typing the evidence pass
+**Severity:** High (silent wrong output) · **Area:** `is_arm_tail_resumptive` (`src/core/passes/tail_resumptive.rs`) · **Verified:** 2026-12-24 (also `main` at 045e9367); **verified fixed** 2026-12-24 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 3, typing the evidence pass
 
 ```flux
 (perform Ask.ask(3) * 10) handle Ask {
@@ -101,7 +101,7 @@ way's Core, and the standard library's alone is about 65 KB. One mismatch in
 
 ### KI-337 — Natively, the code after a call that may suspend forgets that a constructor's Float fields are raw — FIXED 2026-12-23
 
-**Severity:** Medium (`--verify-each` refuses the program with E997; no wrong output seen) · **Area:** `carried_raw_words` (`src/lir/cont_split.rs`) · **Verified:** 2026-12-23 (also `main` at 7c2d87ba); **verified fixed** 2026-12-23 (`llvm`, `llvm_opt`, `llvm_verify` and `llvm_heap`) · **From:** proposal 0213's Phase 2, `FLUX_VERIFY_EACH=1 cargo test-all`
+**Severity:** Medium (`--verify-each` refuses the program with E997; no wrong output seen) · **Area:** `carried_raw_words` (`src/lir/cont_split.rs`) · **Verified:** 2026-12-23 (also `main` at 8b54e7ee); **verified fixed** 2026-12-23 (`llvm`, `llvm_opt`, `llvm_verify` and `llvm_heap`) · **From:** proposal 0213's Phase 2, `FLUX_VERIFY_EACH=1 cargo test-all`
 
 The code after a call that may suspend is copied into a function of its own, a
 continuation, with the list of the raw words it defines. The list had block
@@ -115,7 +115,7 @@ a continuation that matched one held a raw word it took for a uniform one.
 
 ### KI-336 — Natively, a function `with IO` doesn't expect its callback to suspend on a file operation — FIXED 2026-12-23
 
-**Severity:** High (silent wrong output) · **Area:** `effect_expr_can_suspend` (`src/lir/lower.rs`), and the aliases it is given · **Verified:** 2026-12-23 (`main` at 7c2d87ba); **verified fixed** 2026-12-23 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 2, looking into [KI-337](#ki-337)
+**Severity:** High (silent wrong output) · **Area:** `effect_expr_can_suspend` (`src/lir/lower.rs`), and the aliases it is given · **Verified:** 2026-12-23 (`main` at 8b54e7ee); **verified fixed** 2026-12-23 (`vm`, `llvm` and `llvm_opt`) · **From:** proposal 0213's Phase 2, looking into [KI-337](#ki-337)
 
 ```flux
 fn twice(path: String, f: (String) -> Int with IO) -> Int with IO {
@@ -139,7 +139,7 @@ and eleven benchmarks retire the same instructions to within 0.14%.
 
 ### KI-189 — On the VM, a record update on a record type from another module gives back the record unchanged — FIXED 2026-12-23
 
-**Severity:** High (silent wrong output) · **Area:** VM, records, modules · **Verified:** 2026-11-11 (f3e8e651); **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, cases 40 and 166)
+**Severity:** High (silent wrong output) · **Area:** VM, records, modules · **Verified:** 2026-11-11 (d08667d0); **verified fixed** 2026-12-23 (`vm`, `vm_cached`, `llvm` and `llvm_cached`) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, cases 40 and 166)
 
 `M1.flx`:
 
@@ -373,7 +373,7 @@ because `Version` cannot be sorted generically — with `List.sort_by`.
 dictionary of a class with a superclass filled the superclass's slot and left
 out the instance's own context dictionaries, so `Ord<V>`'s `lte` arrived one
 argument short, as the 2026-10-13 note suspected. The program fails at
-3937370d and prints `9` at 0b00ffe5, the fix. `--strict` still refuses it with
+17a17f5b and prints `9` at 26377f5f, the fix. `--strict` still refuses it with
 E425, as it does the same function at the top level: it can't check the return
 of a function whose result is a type parameter.
 `tests/parity/operator_in_module_ki076.flx` covers it.
@@ -569,7 +569,7 @@ function declared to return `Int` whose body is `!x` is now E300.
 
 ### KI-190 — On the VM, a function declared to return a function stops with E1004 when its body is an unannotated lambda — FIXED 2026-12-23
 
-**Severity:** Medium (loud failure; annotating the lambda's parameter works around it) · **Area:** VM, runtime boundary checks · **Verified:** 2026-11-11 (f3e8e651); **verified fixed** 2026-12-23 · **From:** 0201 (writing its parity fixture)
+**Severity:** Medium (loud failure; annotating the lambda's parameter works around it) · **Area:** VM, runtime boundary checks · **Verified:** 2026-11-11 (d08667d0); **verified fixed** 2026-12-23 · **From:** 0201 (writing its parity fixture)
 
 ```flux
 fn curried(a: Int) -> (Int) -> Int { \b -> a + b }
@@ -605,12 +605,12 @@ too. `fn constant<a, b>(x: a) -> ((b) -> a) { \(y: b) -> x }`, called as
 Calling the result straight away, `curried(1)(2)`, stops the same way on the
 VM. Natively it printed a closure until KI-183 was fixed.
 
-2026-12-04 (d45ad0b6): the example stops with E1004 only with `--no-cache`.
+2026-12-04 (a4b0dd6f): the example stops with E1004 only with `--no-cache`.
 A default run prints `3`, even the first one, which writes the cache. Koka's
 `mstate` benchmark hit it the same way, in `action`'s `\(s) -> c`, and
 annotates the parameter (`benchmarks/flux/mstate.flx`).
 
-2026-12-10 (bba60509): a lambda passed as an argument stops the same way, again
+2026-12-10 (bd623d68): a lambda passed as an argument stops the same way, again
 only on the VM with `--no-cache`. `rep` here declares no types at all:
 
 ```flux
@@ -634,7 +634,7 @@ which gives more functions a known type and so more of these checks.
 
 ### KI-228 — On the VM, `resume` passed to a parameter annotated with a function type fails the runtime type check — FIXED 2026-12-23
 
-**Severity:** Low (loud; leaving the parameter unannotated works) · **Area:** VM runtime boundary checks (`src/runtime/runtime_type.rs`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292); **verified fixed** 2026-12-23 · **From:** writing the effects benchmarks (effect-handlers-bench's nqueens)
+**Severity:** Low (loud; leaving the parameter unannotated works) · **Area:** VM runtime boundary checks (`src/runtime/runtime_type.rs`) · **Verified:** 2026-11-25 (169e7b9a, and `main` at 246f4814); **verified fixed** 2026-12-23 · **From:** writing the effects benchmarks (effect-handlers-bench's nqueens)
 
 ```flux
 effect Ask {
@@ -878,7 +878,7 @@ drift, and filed rather than fixed because it is unrelated to that branch.
 spellings point at the same defect in how `result_ty` is chosen for a value
 binding.
 
-**Fixed 2026-10-07** by `8f8f1470`, which wasn't made for this entry. A dump
+**Fixed 2026-10-07** by `e052f219`, which wasn't made for this entry. A dump
 merges the program with its modules, and their expression ids overlapped, so
 `pi`'s type was read from another module's expression. Each module's ids are now
 shifted past the last one's. Six snapshots in `tests/snapshots/aether/` have
@@ -886,7 +886,7 @@ shifted past the last one's. Six snapshots in `tests/snapshots/aether/` have
 
 ### KI-193 — Natively, a TCP operation that fails resumes its fiber with `None` instead of failing it — FIXED 2026-12-23
 
-**Severity:** High (a `String` is `None`, and the program prints it with no error) · **Area:** native runtime, async I/O (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-11 (5cd4870b), on Windows, with the program below; **verified fixed** 2026-12-23 (`fix/ki193`), on macOS · **From:** Windows CI, where `native_http_server_tests::native_http_shutdown_now_closes_active_connection` failed on both tries
+**Severity:** High (a `String` is `None`, and the program prints it with no error) · **Area:** native runtime, async I/O (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-11 (638f4054), on Windows, with the program below; **verified fixed** 2026-12-23 (`fix/ki193`), on macOS · **From:** Windows CI, where `native_http_server_tests::native_http_shutdown_now_closes_active_connection` failed on both tries
 
 ```flux
 import Flow.Async exposing (..)
@@ -943,7 +943,7 @@ fixed sleeps (client connects at 50 ms, shutdown at 100 ms) can let the close
 come while the request is still unread. Windows then resets the connection,
 the client's read fails, and the program printed `None` on both tries. That
 reading of the timing is not confirmed. The VM twin of this test orders its
-steps with channels (4f110103); the native one still uses sleeps, and moving
+steps with channels (5237f48c); the native one still uses sleeps, and moving
 it to channels alone would hide this bug.
 
 It failed CI again on 2026-12-23 (PR #96): `None` on the first try, and a
@@ -964,7 +964,7 @@ Windows resets the connection; that run hasn't been reproduced.
 
 ### KI-308 — A declared return type isn't checked while the body's type has an unsolved variable: `fn f() -> Int { None }` compiles — FIXED 2026-12-22
 
-**Severity:** High (a wrong answer, silently, natively) · **Area:** `check_return_annotation` and `is_certain_mismatch` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-22 (`fix/ki229-ki242-ki307`, and `main` at `f97003f6`); **verified fixed** 2026-12-22 (`fix/ki229-ki242-ki307`) · **From:** the corpus check of [KI-307](#ki-307)'s fix
+**Severity:** High (a wrong answer, silently, natively) · **Area:** `check_return_annotation` and `is_certain_mismatch` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-22 (`fix/ki229-ki242-ki307`, and `main` at `5b61b135`); **verified fixed** 2026-12-22 (`fix/ki229-ki242-ki307`) · **From:** the corpus check of [KI-307](#ki-307)'s fix
 
 ```flux
 fn f() -> Int { None }
@@ -1008,7 +1008,7 @@ gets an E300 beside its E425, since `x[0]` is an `Option` and `bad` returns
 
 ### KI-307 — A unit value prints `None`, because at run time it is Option's `None` — FIXED 2026-12-22
 
-**Severity:** High (a wrong answer, silently: natively a map loses a unit value) · **Area:** the unit value on both backends: `Value::None` on the VM (`src/runtime/value.rs`, `src/vm/`), `FLUX_NONE` natively (`runtime/c/`, `src/lir/`) · **Verified:** 2026-12-22 (`main` at `f97003f6`) · **From:** planning the fix of [KI-229](#ki-229) and [KI-242](#ki-242)
+**Severity:** High (a wrong answer, silently: natively a map loses a unit value) · **Area:** the unit value on both backends: `Value::None` on the VM (`src/runtime/value.rs`, `src/vm/`), `FLUX_NONE` natively (`runtime/c/`, `src/lir/`) · **Verified:** 2026-12-22 (`main` at `5b61b135`) · **From:** planning the fix of [KI-229](#ki-229) and [KI-242](#ki-242)
 
 ```flux
 import Flow.Map as Map
@@ -1057,7 +1057,7 @@ return `()` now. Fixture:
 
 ### KI-242 — A clause that doesn't resume can't give back unit: E300, "expected type: Unit, found type: ()" — FIXED 2026-12-22
 
-**Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
+**Severity:** Medium (loud; a non-unit type works) · **Area:** type inference of handler clauses, the two spellings of unit · **Verified:** 2026-11-26 (f485c6da, and `main` at 246f4814) · **From:** writing the parsing_dollars benchmark
 
 ```flux
 effect Stop {
@@ -1102,7 +1102,7 @@ clause can give back `()` to a handle of type `Unit`, and
 
 ### KI-229 — A function annotated `-> ()` is rejected, even when its body is `()` — FIXED 2026-12-22
 
-**Severity:** Low (loud; leaving the return type out works) · **Area:** type annotations, the unit type · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks
+**Severity:** Low (loud; leaving the return type out works) · **Area:** type annotations, the unit type · **Verified:** 2026-11-25 (169e7b9a, and `main` at 246f4814) · **From:** writing the effects benchmarks
 
 ```flux
 fn nothing() -> () { () }
@@ -1143,7 +1143,7 @@ Tests: `unit_type_ki229.flx` in `tests/parity/`, and
 
 ### KI-305 — An `if` with no `else` has its branch's type, but its value is `()` when the condition is false — FIXED 2026-12-21
 
-**Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively); **verified fixed** 2026-12-21 (`fix/ki183-ki304-ki305`) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
+**Severity:** High (natively a wrong answer for an Int and a crash for a Float) · **Area:** inference, `infer_if_expression` (`src/ast/type_infer/expression/control_flow.rs`) and the checked `if` in `expression/checked.rs` · **Verified:** 2026-12-21 (`main` at `4dc73690` on the VM, and `feat/typed-core-p1` on the VM and natively); **verified fixed** 2026-12-21 (`fix/ki183-ki304-ki305`) · **From:** `FLUX_VERIFY_EACH=1 cargo test-all` in proposal 0213's Phase 1
 
 ```flux
 fn f(n: Int) -> Int {
@@ -1188,7 +1188,7 @@ A branch whose type isn't known has to be `Unit`, so
 
 ### KI-304 — A function may return a value that isn't of its declared type when a declared type parameter is involved — FIXED 2026-12-21
 
-**Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `20c04ca4` on the VM, and `feat/typed-core-p1` on the VM and natively); **verified fixed** 2026-12-21 (`fix/ki183-ki304-ki305`) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
+**Severity:** High (natively a wrong answer, with a pointer read as an Int) · **Area:** inference, `check_return_annotation` and `is_settled` (`src/ast/type_infer/function.rs`) · **Verified:** 2026-12-21 (`main` at `4dc73690` on the VM, and `feat/typed-core-p1` on the VM and natively); **verified fixed** 2026-12-21 (`fix/ki183-ki304-ki305`) · **From:** proposal 0213's Phase 1, reading the types `--dump-core=debug` now prints
 
 ```flux
 fn swap<a, b>(x: a, y: b) -> (a, b) { (y, x) }
@@ -1244,7 +1244,7 @@ changed so that it still shows only its own error. The tests are
 
 ### KI-183 — Natively, `f(a)(b)` gives back the closure `f(a)` returns, without calling it — FIXED 2026-12-21
 
-**Severity:** High (silent wrong output natively; a closure in an `Int`) · **Area:** Core, native calls · **Verified:** 2026-11-10 (ab7801a3); **verified fixed** 2026-12-21 (`fix/ki183`) · **From:** 0190 S17b (`cargo xtask fuzz reduce` drifted onto it from the exit plant, 3 of 3 reductions)
+**Severity:** High (silent wrong output natively; a closure in an `Int`) · **Area:** Core, native calls · **Verified:** 2026-11-10 (89ba0d17); **verified fixed** 2026-12-21 (`fix/ki183`) · **From:** 0190 S17b (`cargo xtask fuzz reduce` drifted onto it from the exit plant, 3 of 3 reductions)
 
 ```flux
 fn adder(n: Int) -> (Int) -> Int { \(x: Int) -> (x + n) }
@@ -1367,13 +1367,13 @@ emit for them changes. Test:
 
 ### KI-287 — Natively with `--leak-check`, `collection_alloc_chunk_refill` takes 20 s, where it takes 0.014 s without it — FIXED 2026-12-20
 
-**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`) · **Verified:** 2026-12-12 (bdfc1fd5), and the same with 8a02c12c; **verified fixed** 2026-12-20 (`feat/typed-core`), 19.7 s and passing on `llvm_heap` · **From:** a full parity run for proposal 0212 S1
+**Severity:** Low (the debug heap only; no wrong answer) · **Area:** the native debug heap (`--leak-check`, `runtime/c/`) · **Verified:** 2026-12-12 (a5626d8f), and the same with 1845fb6b; **verified fixed** 2026-12-20 (`feat/typed-core`), 19.7 s and passing on `llvm_heap` · **From:** a full parity run for proposal 0212 S1
 
 `tests/parity/collection_alloc_chunk_refill.flx` keeps a tree of several MB
 alive while it builds and frees trees of about 0.5 MB many times. Built with
 `--native --leak-check`, it prints the right three lines in 19.7 to 20.2 s on
 an Apple M5 Pro. Built with `--native` alone it takes 0.014 s, and the VM
-takes 0.66 s. The compilers at bdfc1fd5 and 8a02c12c give the same times, so
+takes 0.66 s. The compilers at a5626d8f and 1845fb6b give the same times, so
 the change came before them.
 
 Parity gave a way 20 s (`DEFAULT_TIMEOUT_SECS` in `src/parity/runner.rs`),
@@ -1475,7 +1475,7 @@ Test: `free_port_gives_each_call_in_a_process_its_own_port_ki300` in
 
 ### KI-262 — Natively, `flux_call_closure` saves six register pairs before it tests for an exact call — FIXED 2026-12-11
 
-**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at 7c8b44e5 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
+**Severity:** Low (a constant cost on every call through the closure trampoline) · **Area:** the trampoline compiled code emits for a closure call (`emit_call_closure` in `src/llvm/codegen/closure.rs`) · **Verified:** 2026-12-07, at a9fdc730 with `-O` on an Apple M5 Pro, by disassembly and `sample` · **From:** Perf Gaps task T7 (proposal 0207 S2)
 
 `flux_call_closure` takes a closure, an argument array and a count. When
 the count is the closure's remaining arity, the common case, all it does is
@@ -1529,7 +1529,7 @@ from 0.43 s (0.829×). The handler benchmarks that resume or install most retire
 
 ### KI-285 — An argument with an effect runs once per read of the parameter, or never, when the call is reduced — FIXED 2026-12-11
 
-**Severity:** High (silent: an effect repeated, dropped or out of order, with no error) · **Area:** beta reduction in Core (`src/core/passes/beta.rs`) · **Verified:** 2026-12-11 (9e42bbf2) · **From:** the `pyth` benchmark, whose `size(4000)` ran at every step
+**Severity:** High (silent: an effect repeated, dropped or out of order, with no error) · **Area:** beta reduction in Core (`src/core/passes/beta.rs`) · **Verified:** 2026-12-11 (24bbe3f9) · **From:** the `pyth` benchmark, whose `size(4000)` ran at every step
 
 ```flux
 fn noisy(x: Int) -> Int with Console {
@@ -1563,7 +1563,7 @@ and `beta_substitutes_a_pure_argument`.
 
 ### KI-284 — The compiler crashes when an operation takes a variable that is read again later — FIXED 2026-12-10
 
-**Severity:** Medium (loud: the compiler panics; moving the operation into a named function works around it, though `-O` can inline that function back) · **Area:** lowering of Core's operations to CFG (`src/core/to_ir/primop.rs`) · **Verified:** 2026-12-10 (bba60509), and as far back as 08643f5d · **From:** writing Koka's `pyth` benchmark
+**Severity:** Medium (loud: the compiler panics; moving the operation into a named function works around it, though `-O` can inline that function back) · **Area:** lowering of Core's operations to CFG (`src/core/to_ir/primop.rs`) · **Verified:** 2026-12-10 (bd623d68), and as far back as e1f1a90b · **From:** writing Koka's `pyth` benchmark
 
 ```flux
 fn ap(x, f) { f(x) }
@@ -1596,7 +1596,7 @@ special cases for collections and arrays are gone. Regression fixtures:
 
 ### KI-250 — The VM compiles about two functions in three through its AST compiler, because every `if` or `match` keeps a function off the CFG path — FIXED 2026-12-10
 
-**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (7a67d0e5), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
+**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-05 (f29307af), with a temporary probe on the choice · **From:** KI-249, whose bug was only on the AST path
 
 ```flux
 fn with_binding(x: Option<Int>) -> Int {
@@ -1692,7 +1692,7 @@ Tests: those ending in `_ki250` in `src/compiler/compiler_test.rs`,
 
 ### KI-235 — On the VM, a tail call to another function that releases a value first keeps a frame, so a loop through two functions overflows the stack — FIXED 2026-12-10
 
-**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (b125141e, and `main` at 64005292) · **From:** fixing KI-234
+**Severity:** Medium (a crash on a long loop; one function calling itself works) · **Area:** VM backend, tail calls (Aether → `cfg/` → `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-11-26 (dece3a75, and `main` at 246f4814) · **From:** fixing KI-234
 
 ```flux
 fn walk(n: Int, a: Int) -> Int {
@@ -1728,7 +1728,7 @@ every way.
 
 ### KI-275 — A name bound again in a nested block is E001 or accepted, depending on which of the VM's compilers takes the function — FIXED 2026-12-10
 
-**Severity:** Medium (a correct program is rejected; another name is the workaround) · **Area:** block scopes in the VM's AST compiler (`compile_if_expression` in `src/compiler/expression.rs`), which reports errors for both backends · **Verified:** 2026-12-10, at b6fa800a, on both backends · **From:** Perf Gaps task T17, listing the errors [KI-250](#ki-250)'s fix could lose
+**Severity:** Medium (a correct program is rejected; another name is the workaround) · **Area:** block scopes in the VM's AST compiler (`compile_if_expression` in `src/compiler/expression.rs`), which reports errors for both backends · **Verified:** 2026-12-10, at 03cdec01, on both backends · **From:** Perf Gaps task T17, listing the errors [KI-250](#ki-250)'s fix could lose
 
 | In a function | Result |
 |---|---|
@@ -1749,7 +1749,7 @@ Tests: `nested_block_reuses_a_name_ki275` and
 
 ### KI-274 — On the VM, the value of `let b = b + a` reads an empty slot instead of the `b` it shadows — FIXED 2026-12-10
 
-**Severity:** High (a correct program stops at run time; another name is the workaround) · **Area:** `Statement::Let` in the VM's AST compiler (`src/compiler/statement.rs`) · **Verified:** 2026-12-10, at b6fa800a · **From:** [KI-275](#ki-275)
+**Severity:** High (a correct program stops at run time; another name is the workaround) · **Area:** `Statement::Let` in the VM's AST compiler (`src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 03cdec01 · **From:** [KI-275](#ki-275)
 
 ```flux
 fn g(a: Int) -> Int {
@@ -1774,7 +1774,7 @@ such a lambda works on both backends, and still does. Test:
 
 ### KI-273 — A function that calls one with a class constraint compiles with a name bound twice, an assignment or a missing argument — FIXED 2026-12-10
 
-**Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8db52a30, on both backends · **From:** fixing [KI-271](#ki-271)
+**Severity:** High (a wrong program is accepted, and natively computes with an argument that was never passed) · **Area:** the choice between the CFG path and the AST compiler (`requires_ir_only` in `compile_function_statement`, `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at 8c4e3e08, on both backends · **From:** fixing [KI-271](#ki-271)
 
 ```flux
 fn same<t: Eq>(x: t, y: t) -> Bool { x == y }
@@ -1820,7 +1820,7 @@ newly rejected, with or without `--strict`. Tests:
 
 ### KI-271 — A call inside an operand, a tuple, a `return` or an instance method isn't held to the function's declared effects — FIXED 2026-12-10
 
-**Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at cd19a439, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** the checks before the CFG path (`quick_validate_function_body` in `src/compiler/statement.rs`) · **Verified:** 2026-12-10, at e0a71844, on both backends · **From:** Perf Gaps task T17, checking what [KI-250](#ki-250)'s fix could break
 
 ```flux
 fn noisy() -> Int with IO { print("x"); 1 }
@@ -1878,7 +1878,7 @@ instructions. Tests: `effect_undeclared_in_an_operand_ki271`,
 
 ### KI-261 — `Array.update`, `push` and `concat` copy the whole array even when it is unique, on both backends, and `Array.get` allocates a `Some` — FIXED 2026-12-10
 
-**Severity:** Medium (a loop that changes or builds an array is quadratic; rewriting it as a list is the workaround) · **Area:** the array primops natively (`runtime/c/array.c`, the borrow modes in `CorePrimOp::takes_arg`, `src/core/mod.rs`) and on the VM (`src/vm/core_dispatch.rs`, the intrinsic wrapper in `src/compiler/statement.rs`, local loads in `src/compiler/`) · **Verified:** 2026-12-09, at acf8c694, with `--debug-heap` natively and `--metrics` on the VM · **From:** Perf Gaps task T15
+**Severity:** Medium (a loop that changes or builds an array is quadratic; rewriting it as a list is the workaround) · **Area:** the array primops natively (`runtime/c/array.c`, the borrow modes in `CorePrimOp::takes_arg`, `src/core/mod.rs`) and on the VM (`src/vm/core_dispatch.rs`, the intrinsic wrapper in `src/compiler/statement.rs`, local loads in `src/compiler/`) · **Verified:** 2026-12-09, at 4a0815e7, with `--debug-heap` natively and `--metrics` on the VM · **From:** Perf Gaps task T15
 
 An array is persistent, and every change builds a new one, even when the
 old one has no other reference and dies at the call:
@@ -1977,7 +1977,7 @@ Two costs remain:
 
 ### KI-257 — Natively, Perceus reuse misses before a recursive call, so an rbtree insert allocates every node on its path again — FIXED 2026-12-09
 
-**Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (allocations per insert grow with the tree's depth) · **Area:** reuse in Aether (`src/aether/reuse.rs`, `reuse_spec.rs`, `drop_spec.rs`) and its lowering (`src/lir/lower.rs`, the reuse path) · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 ```flux
 fn ins(tree: Tree, kx: Int, vx: Bool) -> Tree {
@@ -2052,7 +2052,7 @@ shared paths, and an arm that tests `[]`, on every way with `llvm_heap`.
 
 ### KI-256 — Natively, an Int call result is dropped as if it could be a heap value, and Ints stay tagged across direct calls, so `fibonacci(42)` takes 2.5 times Rust's time — FIXED 2026-12-08
 
-**Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (a constant cost on Int recursion) · **Area:** Int boxing in Aether (`src/aether/explicit_boxing/`, `src/aether/insert.rs`) and direct calls in the native backend (`src/lir/`) · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 ```flux
 fn fibonacci(n: Int) -> Int {
@@ -2139,7 +2139,7 @@ workers (S2) and Bool and Float positions (S3) are not done.
 
 ### KI-258 — Natively, an abort builds a closure for every frame it unwinds, which the clause then discards — FIXED 2026-12-08
 
-**Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (a constant cost per unwound frame) · **Area:** the yield path natively (`flux_yield_extend` in `runtime/c/effects.c`, the yield blocks in `src/lir/emit_llvm.rs`) and the handle's classification (`src/aether/tail_resumptive.rs`) · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 ```flux
 effect Abort {
@@ -2219,7 +2219,7 @@ it passes to `EvvInsert`, and its yield blocks have no final branch, so
 lldb still shows the frames under a clause that doesn't resume
 (`tests/parity_debug/effect_discard.flx`).
 
-With `-O`, against the same programs at 7dfba6b7: product_early costs 11.6
+With `-O`, against the same programs at 4647a729: product_early costs 11.6
 instructions a frame over its direct-style twin, from 225 (23.14 G to
 1.78 G instructions; 1.03 s to 0.50 s), against 28 for OCaml 5. The
 debug-heap test counts no block allocated per 1,000 frames, from 1,143.
@@ -2236,7 +2236,7 @@ this fix either.
 
 ### KI-230 — Natively, each `handle` whose clause doesn't resume leaves stack behind, and about a million of them overflow it — FIXED 2026-12-08
 
-**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (6463f738, and `main` at 64005292) · **From:** sizing the product_early benchmark
+**Severity:** Medium (a crash after many aborts; nothing leaks on the heap) · **Area:** native effects runtime, aborting clauses · **Verified:** 2026-11-25 (efc9d8eb, and `main` at 246f4814) · **From:** sizing the product_early benchmark
 
 ```flux
 import Flow.Env as Env
@@ -2281,16 +2281,16 @@ effect-handlers-bench's product_early runs one such `handle` per turn. It
 crashes the same way at 1,000,000 turns, and runs at its suite size of
 100,000.
 
-**Fixed by 2026-12-08.** Retested at 567087fa with `--native -O
+**Fixed by 2026-12-08.** Retested at d6ba9edb with `--native -O
 --emit-binary`: 1,000,000 and 4,000,000 turns print `n` and exit 0, at
-2 MB peak RSS. It already ran so at f38e3d26, before KI-258's fix, so an
+2 MB peak RSS. It already ran so at e71a9f29, before KI-258's fix, so an
 earlier change on the Perf Gaps branch fixed it; which one was not
 bisected. KI-258's fix changed the path such a `handle` takes, and the
 program still runs.
 
 ### KI-259 — Natively, compiled code calls `flux_is_yielding` after every call that may yield, where a perform compares its result with the sentinel — FIXED 2026-12-08
 
-**Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (a call and a thread-local read after every call that may yield) · **Area:** the yield check after a call (`emit_yield_check_after_call`, and its caller for an ordinary call at `src/lir/emit_llvm.rs:3292`), `flux_is_yielding` (`runtime/c/effects.c`) · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 In a program with yield sites, a call that may yield is followed by a call
 to `flux_is_yielding`, which reads the thread's context (on macOS through
@@ -2353,7 +2353,7 @@ nqueens_choice, triples, rec_fib, countdown and parsing_dollars within
 
 ### KI-255 — Natively on macOS, every runtime entry read thread-local state through `_tlv_get_addr`, several times per perform or install — FIXED 2026-12-07
 
-**Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (a constant cost on every runtime call, on macOS) · **Area:** the native runtime's thread-local state (`flux_thread_ctx` in `runtime/c/effects.c`, `flux_heap` in `runtime/c/rc.c`), and the entries that read it: `flux_perform`, `perform_in_place`, `flux_in_place_set_state`, `flux_evv_get`, `flux_evv_set`, `flux_fresh_marker`, `flux_yield_prompt`, `flux_is_yielding`, `flux_gc_alloc_header` · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 On ELF, `flux_heap` is declared `initial-exec`, so a read is an offset from
 the thread pointer. Mach-O has no such model: every read of
@@ -2410,7 +2410,7 @@ async, channel, fiber and scope fixtures pass on `llvm` and `llvm_heap`.
 
 ### KI-254 — Natively, every runtime allocation zeroed its block, even when the caller wrote every word next — FIXED 2026-12-07
 
-**Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (a constant cost on every allocation the runtime makes) · **Area:** the native runtime's allocator (`init_block` and `flux_gc_alloc_header` in `runtime/c/rc.c`), and the runtime allocations that fill their blocks: Float boxes (`runtime/c/flux_rt.c`), evidence nodes and frame closures (`runtime/c/effects.c`), array copies (`runtime/c/array.c`) · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 Every block the runtime allocates goes through `flux_gc_alloc_header`,
 then `take_block`, then `init_block`, which clears the payload with
@@ -2459,7 +2459,7 @@ to 18% and 27% to 16%. The examples pass on `vm`, `llvm` and `llvm_heap`.
 
 ### KI-253 — Natively, `flux_drop` saved six register pairs before it tested for an immediate, so a drop that did nothing cost about 17 instructions — FIXED 2026-12-06
 
-**Severity:** Low (a constant cost on every runtime drop) · **Area:** the native runtime's reference counts (`flux_drop` in `runtime/c/rc.c`, and its callers in `runtime/c/effects.c`, `array.c` and `flux_rt.c`) · **Verified:** 2026-12-05, at 836da40e with `-O` on an Apple M5 Pro; the code is unchanged at 0cef10c4 · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
+**Severity:** Low (a constant cost on every runtime drop) · **Area:** the native runtime's reference counts (`flux_drop` in `runtime/c/rc.c`, and its callers in `runtime/c/effects.c`, `array.c` and `flux_rt.c`) · **Verified:** 2026-12-05, at aed4f4c7 with `-O` on an Apple M5 Pro; the code is unchanged at 589dadee · **From:** profiling the benchmark suite against Koka and OCaml 5 after Phase 2
 
 Built with `-O`, `flux_drop` starts like this (`otool -tvV` on any native
 program):
@@ -2519,7 +2519,7 @@ time unchanged. The native parity examples pass on `vm`, `llvm` and
 
 ### KI-251 — On Windows, a prompt whose delimiting clause's yield goes on leaks its handle's evidence — FIXED 2026-12-06
 
-**Severity:** Medium (a leak on every such yield; three parity fixtures fail on Windows) · **Area:** native effects runtime, prompts (`flux_yield_prompt` in `runtime/c/effects.c`) · **Verified:** 2026-12-06 (6edd2a71: Windows CI, and macOS with the runtime built as on Windows) · **From:** the CI run of the `bench/effects` pull request
+**Severity:** Medium (a leak on every such yield; three parity fixtures fail on Windows) · **Area:** native effects runtime, prompts (`flux_yield_prompt` in `runtime/c/effects.c`) · **Verified:** 2026-12-06 (348631a8: Windows CI, and macOS with the runtime built as on Windows) · **From:** the CI run of the `bench/effects` pull request
 
 `effect_multishot_through_nested_prompts_ki238.flx`,
 `effect_nontail_resume_then_outer_perform_ki238.flx` and
@@ -2543,7 +2543,7 @@ Reproduced on macOS by building the runtime as on Windows: the five
 releases in `effects.c` changed to `#if 1`. The 14 fixtures that run
 `llvm_heap` then fail in exactly those three, with 7 blocks each.
 
-**Fixed 2026-12-06 (100c3d59).** At the `clause_mode == 0` return,
+**Fixed 2026-12-06 (24e43d60).** At the `clause_mode == 0` return,
 `flux_yield_prompt` releases `own` and sets it to 0, on every platform; on
 POSIX the cleanup then has nothing left to release. The three fixtures have
 no blocks live at exit with the runtime built as on Windows, and the 14
@@ -2552,7 +2552,7 @@ pass on macOS.
 
 ### KI-245 — In lldb, `flux handlers` inside a clause that runs at its prompt doesn't list the clause's own handler — FIXED 2026-12-05
 
-**Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (5c0314be, and `bench/effects` at d9bbf7cb) · **From:** checking proposal 0205's S1 on macOS
+**Severity:** Low (a debugger listing is incomplete) · **Area:** native debugger (`tools/lldb/flux_lldb.py`, `handlers`) · **Verified:** 2026-12-03 (ff51eb23, and `bench/effects` at 98afdb5a) · **From:** checking proposal 0205's S1 on macOS
 
 `tests/debug/native/handlers.flx`, stopped in Flip's clause,
 `flip(resume) -> resume(true) + resume(false)`, at line 25. The VM's
@@ -2571,13 +2571,13 @@ A fix would find the arm's own entry elsewhere: in the prompt's frame
 (`flux_yield_prompt`'s `entry`), or, for an in-place arm, in the
 perform's evidence.
 
-**Fixed 2026-12-05 (b177ae6b).** `handlers` in `tools/lldb/flux_lldb.py`
+**Fixed 2026-12-05 (d9fa951f).** `handlers` in `tools/lldb/flux_lldb.py`
 reads the evidence again when the arm on top isn't in the current one. It
 reads it in the runtime frame that runs the arm: `own` or `own_evv` in
 `flux_yield_prompt`, and `saved_evv` in `perform_in_place`. Then it lists
 from the arm's handler outward, as before. On Ubuntu, with the runtime GCC builds
 at `-O2`, that read found nothing under lldb-18 and the test still failed.
-Since 71470538, when the read finds nothing, `handlers` scans the registers
+Since d339b634, when the read finds nothing, `handlers` scans the registers
 and stack of the frames down to that runtime frame for the evidence entry
 whose parent is the current evidence: the arm runs under the evidence its
 handle was installed over, so that entry is the arm's own. A runtime
@@ -2589,7 +2589,7 @@ handlers whose clause is a table of several operations, as it did before.
 
 ### KI-249 — On the VM, a perform after an inner handle of the same operation ends still reaches that handle's clause, when both clauses only resume — FIXED 2026-12-05
 
-**Severity:** High (silent wrong output on the VM) · **Area:** VM, the AST compiler's evidence locals (`compile_handle` in `src/compiler/expression.rs`, `resolve_evidence_binding` in `src/compiler/mod.rs`) · **Verified:** 2026-12-05 (ae1a6024) · **From:** a program written for KI-247
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, the AST compiler's evidence locals (`compile_handle` in `src/compiler/expression.rs`, `resolve_evidence_binding` in `src/compiler/mod.rs`) · **Verified:** 2026-12-05 (3fcaa013) · **From:** a program written for KI-247
 
 ```flux
 effect Pick {
@@ -2624,7 +2624,7 @@ effect, because the default handlers wrap `main`'s body in direct handles
 of those same names (`wrap_block_with_default_handlers`,
 `src/ast/route_effectful_primops.rs`).
 
-**Fixed 2026-12-05 (25e3aacd).** `compile_handle` names a direct handle's
+**Fixed 2026-12-05 (4bb03868).** `compile_handle` names a direct handle's
 locals `__ev_<Effect>_<Op>#<n>`, with `n` from a counter on the compiler
 (`next_evidence_id` in `src/compiler/mod.rs`), so no other handle defines
 them. The handle's scope already recorded its own symbols, which
@@ -2634,7 +2634,7 @@ then `"done"` on every way.
 
 ### KI-248 — On the VM, a captured clause that performs to a handler at its prompt and then resumes in tail position loses that handler's work after `resume` — FIXED 2026-12-05
 
-**Severity:** High (silent wrong output on the VM) · **Area:** VM, the tail resume of a captured clause (`execute_resume` in `src/vm/function_call.rs`) · **Verified:** 2026-12-04 (58d45c23) · **From:** writing KI-247's examples
+**Severity:** High (silent wrong output on the VM) · **Area:** VM, the tail resume of a captured clause (`execute_resume` in `src/vm/function_call.rs`) · **Verified:** 2026-12-04 (5e50ace0) · **From:** writing KI-247's examples
 
 ```flux
 effect Ask {
@@ -2685,7 +2685,7 @@ clause without a state shows the bug too:
 `tick(resume) -> if never { 0 } else { resume(perform Ask.ask()) }` printed
 `51` for `55` (`effect_captured_tail_resume_after_outer_resume_ki248.flx`).
 
-**Fixed 2026-12-05 (5301042c).** `Count`'s clause runs with its
+**Fixed 2026-12-05 (6aeb29c1).** `Count`'s clause runs with its
 continuation, which holds absolute positions: the frame and stack slot of
 its handler's entry, and each frame's base and return slot. The clause
 performs `Ask`, which captures through it, and `Ask`'s clause resumes before
@@ -2705,7 +2705,7 @@ KI-247's examples and the one without a state run on every way.
 
 ### KI-246 — Installing a handler copies the whole evidence vector, so recursion that installs one per call is quadratic in its depth — FIXED 2026-12-04
 
-**Severity:** Medium (a limitation: sandmark's `rec_eff_` sizes are out of reach) · **Area:** evidence vectors, both backends (`flux_evv_insert` in `runtime/c/effects.c`, `EvidenceVector::insert` in `src/runtime/evidence.rs`) · **Verified:** 2026-12-04 (d45ad0b6) · **From:** adding OCaml sandmark's `rec_eff_` programs to the effects suite
+**Severity:** Medium (a limitation: sandmark's `rec_eff_` sizes are out of reach) · **Area:** evidence vectors, both backends (`flux_evv_insert` in `runtime/c/effects.c`, `EvidenceVector::insert` in `src/runtime/evidence.rs`) · **Verified:** 2026-12-04 (a4b0dd6f) · **From:** adding OCaml sandmark's `rec_eff_` programs to the effects suite
 
 ```flux
 effect E {
@@ -2771,7 +2771,7 @@ On the VM `EvidenceVector` holds an `Rc` of its newest entry, and the `Arc`
 mirror for fiber migration rebuilds the list from its oldest entry, where
 it promoted each entry's parent vector again.
 
-At the suite's full sizes, against `bench/effects` (a05e5e6e) on the same
+At the suite's full sizes, against `bench/effects` (3d58a1b0) on the same
 machine, natively: `rec_evenodd` (20,000) takes 2.0 ms and 3.7 MiB, where
 it took 1.58 s and 2.3 GiB, against 2.5 ms for OCaml 5; `rec_ack`
 (`ack(3, 7)`) 12.4 ms, where it took 1.25 s; `rec_fib` 114 ms (832 ms),
@@ -2800,7 +2800,7 @@ runs `rec_evenodd` and `rec_ack` at the sizes chosen for the copies
 
 ### KI-238 — Natively, a perform to an outer handler from inside a resumed continuation is handled at the innermost prompt, so the outer clause's work after `resume` lands in the wrong place — FIXED 2026-12-03
 
-**Severity:** High (wrong values or a crash) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (9469e0c2) · **From:** fixing KI-227
+**Severity:** High (wrong values or a crash) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (daeb664f) · **From:** fixing KI-227
 
 The program of [KI-237](#ki-237) should print `120`. Native code prints
 `60`. With `resume(10) + 1` in the `Ask` clause both give `32`, by
@@ -2832,7 +2832,7 @@ Neither triples nor tree_explore performs to an outer handler whose clause
 does work after `resume`, so native code gives their expected results.
 
 The same path takes a perform from a clause to the handler outside it,
-which KI-233's fix allows (2026-11-26, 184c35d3). When the outer clause
+which KI-233's fix allows (2026-11-26, 8eba737b). When the outer clause
 doesn't resume, its result becomes the inner handle's, and the code after
 that handle still runs: `effect_clause_forwards_to_an_aborting_outer_ki233.flx`
 should print `7` and prints `1007` natively, so it skips `llvm` and
@@ -2872,7 +2872,7 @@ that performs twice before it resumes.
 
 ### KI-244 — Natively, each perform that a clause forwards to an outer handler leaves C stack behind, so a few hundred thousand overflow it — FIXED 2026-11-26
 
-**Severity:** High (a crash, SIGBUS) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (091a8c70; on `main` at 64005292 a clause can't perform, KI-226 and KI-233) · **From:** writing the handler_sieve benchmark
+**Severity:** High (a crash, SIGBUS) · **Area:** native effects runtime, prompts (`runtime/c/effects.c`, `flux_yield_prompt`) · **Verified:** 2026-11-26 (4dd918e5; on `main` at 246f4814 a clause can't perform, KI-226 and KI-233) · **From:** writing the handler_sieve benchmark
 
 ```flux
 effect Ask {
@@ -2945,7 +2945,7 @@ one that works after its `resume`, still leaves C stack behind, since the
 inner prompt still serves the outer clause inline ([KI-238](#ki-238)). Part B
 of proposal 0205 removes that.
 
-**Rechecked 2026-12-03** (`cd917b1d`): that was wrong for the shape it
+**Rechecked 2026-12-03** (`787a0a77`): that was wrong for the shape it
 names. With `resume(perform Ask.ask()) + 1` as the inner clause, the loop
 above runs natively at 150,000 turns and dies with SIGBUS by 175,000, on
 `fix/ki243-ki244` and on `fix/ki238` alike, and so does the same loop with
@@ -2956,7 +2956,7 @@ after each `resume`, which any implementation must keep; that is
 
 ### KI-243 — A tail-resumptive clause runs under the handlers installed between its handle and the perform — FIXED 2026-11-26
 
-**Severity:** Medium (wrong values, silently, in an uncommon shape; both backends agree) · **Area:** tail-resumptive handlers: the Core evidence pass, `aether::tail_resumptive`, `flux_yield_prompt` (`runtime/c/effects.c`), `OpPerform` (`src/vm/dispatch.rs`) · **Verified:** 2026-11-26 (184c35d3; on `main` at 64005292 a clause can't perform at all, KI-226) · **From:** fixing KI-233
+**Severity:** Medium (wrong values, silently, in an uncommon shape; both backends agree) · **Area:** tail-resumptive handlers: the Core evidence pass, `aether::tail_resumptive`, `flux_yield_prompt` (`runtime/c/effects.c`), `OpPerform` (`src/vm/dispatch.rs`) · **Verified:** 2026-11-26 (8eba737b; on `main` at 246f4814 a clause can't perform at all, KI-226) · **From:** fixing KI-233
 
 ```flux
 effect Ask {
@@ -3037,7 +3037,7 @@ Tests: `effect_clause_runs_in_its_handles_context_ki243.flx` (1, 1, 12, 15);
 
 ### KI-233 — A handler clause runs under its own handler, so a clause that performs its own effect reaches itself — FIXED 2026-11-26
 
-**Severity:** Medium (rejected at compile time with E400 until fixed; handler_sieve can't be written) · **Area:** VM and native effects runtimes (`src/vm/dispatch.rs`, `runtime/c/effects.c`) · **Verified:** 2026-11-26 (3a718d3e with the KI-226 fix applied, before the compile-time rejection) · **From:** fixing KI-226
+**Severity:** Medium (rejected at compile time with E400 until fixed; handler_sieve can't be written) · **Area:** VM and native effects runtimes (`src/vm/dispatch.rs`, `runtime/c/effects.c`) · **Verified:** 2026-11-26 (d4b8adcd with the KI-226 fix applied, before the compile-time rejection) · **From:** fixing KI-226
 
 ```flux
 effect Ask {
@@ -3076,7 +3076,7 @@ Own Effect" (`reaches_own_clause_handler`, `src/compiler/mod.rs`). Fixture:
 `effect_clause_performs_own_effect_ki233.flx`, which expects that error;
 once fixed it should run and print 101.
 
-**Fixed 2026-11-26** (184c35d3). A deep handler's clause runs in its
+**Fixed 2026-11-26** (8eba737b). A deep handler's clause runs in its
 handle's context. Clauses ran in four places, and each needed it:
 
 - The Core evidence pass, `handle_frame`, both backends' tail-resumptive
@@ -3118,7 +3118,7 @@ Fixtures: `effect_clause_performs_own_effect_ki233.flx` (101),
 
 ### KI-241 — Natively, a tail-recursive loop that performs once per turn is quadratic when another handler is installed outside the one it performs to — FIXED 2026-11-26
 
-**Severity:** Medium (correct output; natively far slower than the VM from a few thousand turns) · **Area:** native effects runtime, yield continuations (`runtime/c/effects.c`) · **Verified:** 2026-11-26 (11d08782, and `main` at 64005292) · **From:** writing the parsing_dollars benchmark
+**Severity:** Medium (correct output; natively far slower than the VM from a few thousand turns) · **Area:** native effects runtime, yield continuations (`runtime/c/effects.c`) · **Verified:** 2026-11-26 (f485c6da, and `main` at 246f4814) · **From:** writing the parsing_dollars benchmark
 
 ```flux
 effect Read {
@@ -3167,7 +3167,7 @@ Not yet known: what each turn leaves behind. Memory grows, so something
 is kept per perform, perhaps a continuation or an evidence vector that the
 outer handler's prompt keeps alive. Related to [KI-232](known_issues.md#ki-232).
 
-**Fixed 2026-11-26** (9f58e4e8). The cause was the handler clause, not
+**Fixed 2026-11-26** (3bd20cd3). The cause was the handler clause, not
 the loop. A clause written in a function whose effects may suspend, like
 `inner` above, has its calls marked as ones that can yield. So its
 `resume(1)` got a continuation, `bb1(%r): ret %r`, which only returned the
@@ -3200,7 +3200,7 @@ and `a_call_that_starts_the_chain_keeps_a_continuation_that_only_returns_ki241`
 
 ### KI-236 — Natively, a parameterized handler's state is a copy in each evidence vector, so a `set` made inside a nested `handle` is lost when it returns, and resumes of one continuation share state — FIXED 2026-11-26
 
-**Severity:** High (wrong values, silently) · **Area:** native effects runtime, parameterized handlers (`runtime/c/effects.c`) · **Verified:** 2026-11-26 (9469e0c2; the multi-shot cases also on `main` at 64005292) · **From:** fixing KI-227
+**Severity:** High (wrong values, silently) · **Area:** native effects runtime, parameterized handlers (`runtime/c/effects.c`) · **Verified:** 2026-11-26 (daeb664f; the multi-shot cases also on `main` at 246f4814) · **From:** fixing KI-227
 
 ```flux
 effect St {
@@ -3257,7 +3257,7 @@ by one resume is what the next reads.
 
 Probes: `.verify/ki227/05`, `06` and `08`.
 
-**Fixed 2026-11-26** (686c0399). A parameterized handle's entry holds a
+**Fixed 2026-11-26** (f2f3de30). A parameterized handle's entry holds a
 cell for its state (`FLUX_OBJ_CELL`, one scanned field), made by
 `flux_evv_insert`. The entries copied into the evidence of a handle inside
 it share the cell, so `flux_update_state_for_marker` writes the state every
@@ -3278,7 +3278,7 @@ the cell (`tools/lldb/flux_lldb.py`). Fixture:
 
 ### KI-237 — On the VM, a non-tail `resume` runs its continuation in a nested loop, so a perform there to an outer handler that captures corrupts the frames — FIXED 2026-11-26
 
-**Severity:** High (wrong values or a crash) · **Area:** VM continuations (`src/vm/function_call.rs`, `execute_resume`, `resume_escaped`) · **Verified:** 2026-11-26 (9469e0c2) · **From:** fixing KI-227
+**Severity:** High (wrong values or a crash) · **Area:** VM continuations (`src/vm/function_call.rs`, `execute_resume`, `resume_escaped`) · **Verified:** 2026-11-26 (daeb664f) · **From:** fixing KI-227
 
 ```flux
 effect Choose {
@@ -3332,7 +3332,7 @@ branch of a multi-shot `choose`, and stops this way.
 
 Probes: `.verify/ki227/05`, `07`, `09` and `10`.
 
-**Fixed 2026-11-26** (238558da). Every non-tail resume, and a tail resume
+**Fixed 2026-11-26** (5a155ee6). Every non-tail resume, and a tail resume
 whose handler is gone, now runs the continuation on top of the frame that
 called it (`resume_on_top`, which KI-225's `resume_escaped` became): a copy
 of the handler goes on the handler stack entered at that frame, marked
@@ -3362,7 +3362,7 @@ in the branches (12), an escaping resume reading and setting outer state
 
 ### KI-227 — On the VM, a continuation resumed twice loses a handler installed inside it — FIXED 2026-11-26
 
-**Severity:** High (an "unhandled effect" stop where native code is right) · **Area:** VM continuations, multi-shot resume · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's triples)
+**Severity:** High (an "unhandled effect" stop where native code is right) · **Area:** VM continuations, multi-shot resume · **Verified:** 2026-11-25 (169e7b9a, and `main` at 246f4814) · **From:** writing the effects benchmarks (effect-handlers-bench's triples)
 
 ```flux
 effect Flip {
@@ -3401,7 +3401,7 @@ operation of a stateful handler around the multi-shot one, has another
 cause: [KI-237](#ki-237). Native code is not right there either; see
 [KI-236](#ki-236).
 
-**Fixed 2026-11-26** (876a764e). `execute_resume` installs the evidence the
+**Fixed 2026-11-26** (e36d0021). `execute_resume` installs the evidence the
 continuation was captured with before its frames run, and a non-tail resume
 puts the caller's evidence back after them, as `resume_escaped` does. A
 fiber's continuation carries none and leaves the evidence alone. The
@@ -3413,7 +3413,7 @@ VM). effect-handlers-bench's triples now runs on the VM. Fixture:
 
 ### KI-234 — A recursive tail call that passes on a closure call's result is not a jump, so a loop pulling a stream of closures overflows the stack — FIXED 2026-11-26
 
-**Severity:** Medium (a crash on a long stream; no workaround survives `-O`) · **Area:** Aether, borrow inference (`src/aether/borrow_infer.rs`), both backends · **Verified:** 2026-11-26 (b2f0f766, and `main` at 64005292) · **From:** writing the generator benchmark
+**Severity:** Medium (a crash on a long stream; no workaround survives `-O`) · **Area:** Aether, borrow inference (`src/aether/borrow_infer.rs`), both backends · **Verified:** 2026-11-26 (0b3c57b2, and `main` at 246f4814) · **From:** writing the generator benchmark
 
 ```flux
 import Flow.Env as Env
@@ -3471,7 +3471,7 @@ Calling the closure through `fn force(f: () -> Gen) -> Gen { f() }` makes
 generator sums its stream this way. With `force` and no `-O`, it runs at
 the suite's height of 25 natively in 2 MB.
 
-**Fixed 2026-11-26** (b125141e). `makes_fresh_value` now counts a call by
+**Fixed 2026-11-26** (dece3a75). `makes_fresh_value` now counts a call by
 the rule RC insertion already plans it by (`calls_flux`, `insert.rs`), so
 what a closure returns is fresh. A closure's body is Flux, and it returns
 an owned value even when it ends in a runtime call, so the question above is
@@ -3491,7 +3491,7 @@ that each cell is freed once.
 
 ### KI-225 — A `resume` called after its clause has returned runs without the handler — FIXED 2026-11-26
 
-**Severity:** High (an "unhandled effect" stop where Koka and OCaml run on) · **Area:** effect handlers, both backends · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's generator, Koka's mstate)
+**Severity:** High (an "unhandled effect" stop where Koka and OCaml run on) · **Area:** effect handlers, both backends · **Verified:** 2026-11-25 (169e7b9a, and `main` at 246f4814) · **From:** writing the effects benchmarks (effect-handlers-bench's generator, Koka's mstate)
 
 ```flux
 effect Ask {
@@ -3541,7 +3541,7 @@ closure, but nothing says what handler a later call runs under.
 **Not yet known:** whether this is meant, and so needs a diagnostic, or the
 continuation should carry its handler.
 
-**Fixed 2026-11-26** (12c48493 native, bd46f299 VM), as deep handlers
+**Fixed 2026-11-26** (e8dafdbc native, 55486688 VM), as deep handlers
 behave: a resume called after its clause has returned puts its handler back
 around the continuation. A perform there runs the clause again, and what the
 clause gives is what `resume` returns. Proposal 0199 allows an escaping
@@ -3568,7 +3568,7 @@ by an escaped resume.
 
 ### KI-226 — A handler clause can't perform an effect, even one the enclosing function declares — FIXED 2026-11-26
 
-**Severity:** Medium (rejected with E400; some programs have no workaround) · **Area:** type inference, effect rows of handler clauses · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's parsing_dollars and handler_sieve)
+**Severity:** Medium (rejected with E400; some programs have no workaround) · **Area:** type inference, effect rows of handler clauses · **Verified:** 2026-11-25 (169e7b9a, and `main` at 246f4814) · **From:** writing the effects benchmarks (effect-handlers-bench's parsing_dollars and handler_sieve)
 
 ```flux
 effect Read {
@@ -3605,7 +3605,7 @@ A clause body looks checked against the empty effect row, as a lambda's is
 can sometimes be rewritten so the handled code performs instead. A
 forwarding clause can't.
 
-**Fixed 2026-11-26 (0cdd438f).** The compiler built each clause as a
+**Fixed 2026-11-26 (13892a49).** The compiler built each clause as a
 function with no effects (`compile_handle`, `src/compiler/expression.rs`),
 so its effect check found nothing available. A clause now gets the
 `ambient` row: the enclosing function's effects and those of the handles
@@ -3620,7 +3620,7 @@ Performs Its Own Effect": the runtimes ran a clause under its own handler,
 
 ### KI-231 — Natively, nested non-tail resumes take time that grows with the square of their depth — FIXED 2026-11-25
 
-**Severity:** Medium (correct output; natively slower than the VM from a depth of about 1,000) · **Area:** native effects runtime, continuations · **Verified:** 2026-11-25 (84ea6551, and `main` at 64005292) · **From:** sizing the resume_nontail benchmark
+**Severity:** Medium (correct output; natively slower than the VM from a depth of about 1,000) · **Area:** native effects runtime, continuations · **Verified:** 2026-11-25 (89c4c91c, and `main` at 246f4814) · **From:** sizing the resume_nontail benchmark
 
 `benchmarks/flux/resume_nontail.flx` performs `operator(i)` for `i` from
 `n` down to 1. The clause resumes, then works on the result
@@ -3644,7 +3644,7 @@ the continuation chain each time. Not confirmed in the code.
 
 The benchmark runs at 700 rather than the suite's 10,000.
 
-**Fixed 2026-11-25 (cef10ef0)**, by the change for [KI-232](known_issues.md#ki-232): a call
+**Fixed 2026-11-25 (37cce3c4)**, by the change for [KI-232](known_issues.md#ki-232): a call
 to a function that may yield, whose result is returned, is now a tail call.
 resume_nontail's `loop` calls itself after its perform, the shape KI-232
 describes, so each turn left a frame pending across the performs after it.
@@ -3655,7 +3655,7 @@ at 10,000.
 
 ### KI-224 — Natively, a parameterized handler gives a wrong value once its body has performed more than 8 times — FIXED 2026-11-25
 
-**Severity:** High (a wrong answer, silently) · **Area:** native effects runtime, yield continuations (`runtime/c/`, `flux_yield_extend`) · **Verified:** 2026-11-25 (2b138517, and `main` at 64005292) · **From:** writing the effects benchmarks (effect-handlers-bench's countdown and iterator)
+**Severity:** High (a wrong answer, silently) · **Area:** native effects runtime, yield continuations (`runtime/c/`, `flux_yield_extend`) · **Verified:** 2026-11-25 (169e7b9a, and `main` at 246f4814) · **From:** writing the effects benchmarks (effect-handlers-bench's countdown and iterator)
 
 ```flux
 effect Counter {
@@ -3709,7 +3709,7 @@ The fold now always takes one argument (`runtime/c/effects.c`,
 
 ### KI-223 — Natively, the value a clause resumes with leaks when the `perform` runs in a function the handled expression calls — FIXED 2026-11-25
 
-**Severity:** Medium (a leak each time the clause resumes) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-25 (4c6aaa11), `--native --leak-check` · **From:** the KI-186 fixture's `llvm_heap` way
+**Severity:** Medium (a leak each time the clause resumes) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-25 (1594da02), `--native --leak-check` · **From:** the KI-186 fixture's `llvm_heap` way
 
 ```flux
 effect Ask { ask : () -> String }
@@ -3752,7 +3752,7 @@ the file's contents that way too, which it never did. Tests:
 
 ### KI-222 — Natively, a counted value that a handler clause reads leaks when nothing reads it after the `handle` — FIXED 2026-11-25
 
-**Severity:** Medium (a leak each time the `handle` runs) · **Area:** Aether, drop insertion around `handle` (`src/aether/insert.rs`) · **Verified:** 2026-11-25 (4bd931e0), `--native --leak-check` · **From:** the KI-039 plan's P2.6 fixtures
+**Severity:** Medium (a leak each time the `handle` runs) · **Area:** Aether, drop insertion around `handle` (`src/aether/insert.rs`) · **Verified:** 2026-11-25 (710630e1), `--native --leak-check` · **From:** the KI-039 plan's P2.6 fixtures
 
 ```flux
 effect Ask {
@@ -3780,7 +3780,7 @@ clause reads leaks the same way. When the function reads the value again
 after the `handle`, as in `let k = s + "b"`, then the `handle`, then `r + k`,
 nothing leaks.
 
-**Partly fixed 2026-11-25 (4bd931e0).** The `handle`'s own value leaked too,
+**Partly fixed 2026-11-25 (710630e1).** The `handle`'s own value leaked too,
 whenever it was counted, as in `(perform Ask.ask() + "!") handle Ask { … }`
 returned or bound by a `let`. Drop insertion held it in a temporary and
 copied it before releasing what the body read, although the runtime hands it
@@ -3799,7 +3799,7 @@ and the function releases its reference after the `handle`. Test:
 
 ### KI-186 — A handler clause that reads a value the handled call takes over stops the compiler with E999 — FIXED 2026-11-25
 
-**Severity:** Medium (valid programs refused, with an internal error) · **Area:** Aether, ownership, effect handlers · **Verified:** 2026-11-25 (e30faeb6) · **From:** 0190 S17c (`cargo xtask fuzz --seed 1 --with effects --gen-only`, case 65 of 200)
+**Severity:** Medium (valid programs refused, with an internal error) · **Area:** Aether, ownership, effect handlers · **Verified:** 2026-11-25 (365b3c69) · **From:** 0190 S17c (`cargo xtask fuzz --seed 1 --with effects --gen-only`, case 65 of 200)
 
 ```flux
 effect Eff { op : (Int) -> Int }
@@ -3856,8 +3856,8 @@ through `map` do the same.
 
 Since the KI-039 plan's `explicit_boxing` step an `Int` does it too, where it
 used to print: a `let` bound to a call's `Int` result is a counted word, as a
-`String` is. With `s: Int = seed(n)` and the clause `resume(s + p)`, 116786cb
-prints `21`; e30faeb6 stops with E999 on both backends. `cargo xtask fuzz --seed 2 --with classes,values,effects` hit
+`String` is. With `s: Int = seed(n)` and the clause `resume(s + p)`, c3dafcc3
+prints `21`; 365b3c69 stops with E999 on both backends. `cargo xtask fuzz --seed 2 --with classes,values,effects` hit
 it in case 0 of 50.
 
 The cause is the order Aether gives a `handle`. Both backends make each
@@ -3885,7 +3885,7 @@ seed 1 case 26 and seed 2 case 0 now compile and agree on all six ways.
 
 ### KI-220 — A counted value read by a handler's initial state is released too early — FIXED 2026-11-24
 
-**Severity:** Medium (the compiler stops with E999) · **Area:** Aether Dup/Drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-24 (72574a16) · **From:** the KI-039 plan's `explicit_boxing` step, where a native debug-heap test hit it once Int parameters became counted
+**Severity:** Medium (the compiler stops with E999) · **Area:** Aether Dup/Drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-24 (e86bae16) · **From:** the KI-039 plan's `explicit_boxing` step, where a native debug-heap test hit it once Int parameters became counted
 
 ```flux
 effect Counter {
@@ -3930,7 +3930,7 @@ KI-221 on the VM.
 
 ### KI-219 — The C runtime's Int arithmetic overflows a signed `int64_t`, which C leaves undefined — FIXED 2026-11-23
 
-**Severity:** Low (no Flux program is known to reach it today; every operation can at the KI-039 flip) · **Area:** C runtime arithmetic (`runtime/c/flux_rt.c`) · **Verified:** 2026-11-23 (cf3f863c) · **From:** the KI-039 plan's arithmetic audit
+**Severity:** Low (no Flux program is known to reach it today; every operation can at the KI-039 flip) · **Area:** C runtime arithmetic (`runtime/c/flux_rt.c`) · **Verified:** 2026-11-23 (a14cc654) · **From:** the KI-039 plan's arithmetic audit
 
 `flux_rt_add`, `flux_rt_sub`, `flux_rt_mul`, `flux_rt_div`, `flux_rt_mod`,
 `flux_rt_neg`, their `_loc` forms, `flux_safe_div`, `flux_safe_mod` and
@@ -3968,7 +3968,7 @@ above uses them (`runtime/c/flux_rt.c`). Tests: the cases in
 
 **Severity:** Low · **Area:** native runtime, tests · **Verified:** 2026-10-21 · **From:** [0189](proposals/0189_aether_owned_moves.md) F3-0
 
-`runtime/c/smoke_test.c` still uses the NaN-boxing API that e6efaa38 replaced
+`runtime/c/smoke_test.c` still uses the NaN-boxing API that aa818699 replaced
 with pointer tagging (`flux_is_nanbox`, `flux_nanbox_tag`, `FLUX_TAG_*`,
 `FLUX_PAYLOAD_MASK`), so it no longer compiles. Past that, it would not link
 either: `flux_rt.c` now calls the Rust side (the async, replay and backtrace
@@ -3989,7 +3989,7 @@ became one cargo test per case (`flux_test.h`); the smoke test's cases run as
 
 ### KI-218 — Natively, a shift by 64 or more, or by a negative amount, is undefined — FIXED 2026-11-23
 
-**Severity:** High (a wrong value or a crash with `--optimize`) · **Area:** native code for `bit_shl` and `bit_shr` (`src/lir/emit_llvm.rs`) · **Verified:** 2026-11-23 (641d53c0) · **From:** the KI-039 plan's arithmetic audit
+**Severity:** High (a wrong value or a crash with `--optimize`) · **Area:** native code for `bit_shl` and `bit_shr` (`src/lir/emit_llvm.rs`) · **Verified:** 2026-11-23 (66fb2051) · **From:** the KI-039 plan's arithmetic audit
 
 ```flux
 fn amount(n: Int) -> Int {
@@ -4021,7 +4021,7 @@ by a run-time amount is masked, and
 
 ### KI-217 — A module function takes the type of whatever is last bound to its name — FIXED 2026-11-23
 
-**Severity:** High (a value can go uncounted; natively it may be freed early or leak) · **Area:** Core lowering, function signatures (`src/core/lower_ast/mod.rs`) · **Verified:** 2026-11-23 (8af421b5) · **From:** the raw-Int design for KI-039, which needs `IntRep` to mean a certain Int
+**Severity:** High (a value can go uncounted; natively it may be freed early or leak) · **Area:** Core lowering, function signatures (`src/core/lower_ast/mod.rs`) · **Verified:** 2026-11-23 (3fdfb619) · **From:** the raw-Int design for KI-039, which needs `IntRep` to mean a certain Int
 
 ```flux
 // Twins.flx
@@ -4066,7 +4066,7 @@ Test: `a_module_function_takes_its_own_scheme_not_a_same_named_one_ki217`.
 
 ### KI-216 — A generic function called once at `Int` and also passed as a value gets an `Int` parameter — FIXED 2026-11-23
 
-**Severity:** High (natively a value is freed twice, or leaks) · **Area:** Core lowering, specialisation (proposal 0187, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-11-23 (8f5e4d77) · **From:** the raw-Int design for KI-039, which needs `IntRep` to mean a certain Int
+**Severity:** High (natively a value is freed twice, or leaks) · **Area:** Core lowering, specialisation (proposal 0187, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-11-23 (5538ab40) · **From:** the raw-Int design for KI-039, which needs `IntRep` to mean a certain Int
 
 ```flux
 import Flow.List as List
@@ -4100,7 +4100,7 @@ Tests: `a_function_also_used_as_a_value_is_not_specialised_ki216` and
 
 ### KI-206 — Natively, a fiber woken with an error never released its continuation or effect context — FIXED 2026-11-17
 
-**Severity:** Medium (a leak per failed wait; `timeout_result`, `race`, `both` and `first_of` with a panicking body) · **Area:** native async runtime (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-17 (f81f0827), `--native --leak-check` · **From:** the heap-leak gate (0190 S15), first filed as KI-150 on `heap-leak-gate-renumbered`, never merged
+**Severity:** Medium (a leak per failed wait; `timeout_result`, `race`, `both` and `first_of` with a panicking body) · **Area:** native async runtime (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-17 (f4782d94), `--native --leak-check` · **From:** the heap-leak gate (0190 S15), first filed as KI-150 on `heap-leak-gate-renumbered`, never merged
 
 ```flux
 import Flow.Async exposing (..)
@@ -4166,7 +4166,7 @@ can't be seen from outside.
 
 ### KI-203 — Natively, reading a member of a record literal left an `Option` live — FIXED 2026-11-17
 
-**Severity:** Low (a leak per read) · **Area:** LIR, member access on a map (`src/lir/lower.rs`) · **Verified:** 2026-11-16 (43521fdf), `--native --leak-check` · **From:** the heap-leak gate (0190 S15), first filed as KI-149 on `heap-leak-gate-renumbered`, never merged
+**Severity:** Low (a leak per read) · **Area:** LIR, member access on a map (`src/lir/lower.rs`) · **Verified:** 2026-11-16 (2c1a8b38), `--native --leak-check` · **From:** the heap-leak gate (0190 S15), first filed as KI-149 on `heap-leak-gate-renumbered`, never merged
 
 ```flux
 fn main() {
@@ -4210,7 +4210,7 @@ capturing closure read this way fails natively).
 
 ### KI-201 — Natively, the results of `substring`, `array_push`, `safe_div` and other runtime primops were never released — FIXED 2026-11-16
 
-**Severity:** Medium (a leak per call) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-16 (322baafc), `--native --leak-check` · **From:** the heap-leak gate (0190 S15), first filed as KI-147 on `heap-leak-gate-renumbered`, never merged; its interpolation case was fixed by KI-160
+**Severity:** Medium (a leak per call) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-16 (37f46402), `--native --leak-check` · **From:** the heap-leak gate (0190 S15), first filed as KI-147 on `heap-leak-gate-renumbered`, never merged; its interpolation case was fixed by KI-160
 
 ```flux
 fn main() {
@@ -4280,7 +4280,7 @@ reproducers. 11 Aether snapshots gained the same drops in `Flow.String`
 
 ### KI-199 — Natively, a value read only inside an `if` passed as an argument was never released — FIXED 2026-11-16
 
-**Severity:** Medium (a leak that grows with every call) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-16 (ec0c94ab), `--native --leak-check` · **From:** writing the KI-161 tests, where `print(if h > 1.0 { 0 } else { 1 })` left the product `h` live
+**Severity:** Medium (a leak that grows with every call) · **Area:** Aether, drop insertion (`src/aether/insert.rs`) · **Verified:** 2026-11-16 (f6defef8), `--native --leak-check` · **From:** writing the KI-161 tests, where `print(if h > 1.0 { 0 } else { 1 })` left the product `h` live
 
 ```flux
 fn nums(n: Int) -> List<Int> {
@@ -4352,7 +4352,7 @@ along the way, such as the `if` condition, no longer counts. The three callers
 
 ### KI-200 — Floats: `x + 0.0` and `x * 0.0` were simplified away, giving IEEE-wrong results and dropping the operand's effects — FIXED 2026-11-16
 
-**Severity:** High (silent wrong output; natively an effect never ran) · **Area:** Core simplification (`src/core/passes/algebraic.rs`) · **Verified:** 2026-11-16 (ec0c94ab), on both ways, with and without `-O`, and with `--opt-bisect-limit 0` · **From:** writing the KI-161 tests
+**Severity:** High (silent wrong output; natively an effect never ran) · **Area:** Core simplification (`src/core/passes/algebraic.rs`) · **Verified:** 2026-11-16 (f6defef8), on both ways, with and without `-O`, and with `--opt-bisect-limit 0` · **From:** writing the KI-161 tests
 
 ```flux
 fn neg_zero() -> Float {
@@ -4444,7 +4444,7 @@ still folds `0.0 + -0.0`, now to `+0.0`.
 
 ### KI-161 — Natively, a Float literal used as an operand or argument leaked its box — FIXED 2026-11-16
 
-**Severity:** Medium · **Area:** LLVM emission, Floats · **Verified:** 2026-11-02 (8b79c199) · **From:** the full verify after the Float counting fix (c17e5308), whose new fixture `tests/parity/float_let_shared.flx` was the one file added to heap parity's leak list
+**Severity:** Medium · **Area:** LLVM emission, Floats · **Verified:** 2026-11-02 (afce1a6a) · **From:** the full verify after the Float counting fix (264833ca), whose new fixture `tests/parity/float_let_shared.flx` was the one file added to heap parity's leak list
 
 ```flux
 fn half(x: Float) -> Float {
@@ -4497,7 +4497,7 @@ or tuple whose fields include one is now static too.
 
 ### KI-198 — With Cargo 1.100, the debug adapter tests can't find the flux binary — FIXED 2026-11-13
 
-**Severity:** Medium (20 of the 21 tests fail loudly) · **Area:** the `flux-dap` tests (`crates/flux-dap/tests/dap_tests.rs`, `flux_bin`) · **Verified:** 2026-11-13 (f504f369), on macOS arm64 with cargo 1.100.0 · **From:** `cargo xtask verify cache-format`, whose tests step failed in `-p flux-dap --test dap_tests`
+**Severity:** Medium (20 of the 21 tests fail loudly) · **Area:** the `flux-dap` tests (`crates/flux-dap/tests/dap_tests.rs`, `flux_bin`) · **Verified:** 2026-11-13 (7cda1b01), on macOS arm64 with cargo 1.100.0 · **From:** `cargo xtask verify cache-format`, whose tests step failed in `-p flux-dap --test dap_tests`
 
 Every test that launches a program fails at the launch request:
 
@@ -4530,7 +4530,7 @@ fallback build's `--target-dir` is the parent of that profile directory.
 
 ### KI-197 — Natively, the support object built by one compiler is linked by the next — FIXED 2026-11-12
 
-**Severity:** High (a program can link support code from an older compiler, with no error; not yet seen to change output) · **Area:** build caching, native (`src/driver/pipeline/native/mod.rs`, `compile_native_support_object`) · **Verified:** 2026-11-12 (9fb96b89), by building one program natively under `FLUX_BUILD_ID=build-a`, then `build-b` · **From:** proposal 0204
+**Severity:** High (a program can link support code from an older compiler, with no error; not yet seen to change output) · **Area:** build caching, native (`src/driver/pipeline/native/mod.rs`, `compile_native_support_object`) · **Verified:** 2026-11-12 (7648be83), by building one program natively under `FLUX_BUILD_ID=build-a`, then `build-b` · **From:** proposal 0204
 
 The support object holds the functions every native program links. The
 compiler emits it from an empty LIR program and caches it as
@@ -4555,7 +4555,7 @@ names. Each build leaves its own object in the cache until `flux clean`.
 
 ### KI-196 — With Cargo 1.100, every native build fails to link because the Rust staticlib isn't found — FIXED 2026-11-12
 
-**Severity:** High (no native program builds) · **Area:** native linking (`src/llvm/pipeline.rs`, `discover_rust_staticlib`) · **Verified:** 2026-11-12 (67319093), on macOS arm64 with cargo 1.100.0 (3acc79c0c 2026-11-05) · **From:** proposal 0204 S2, whose test needs a native link
+**Severity:** High (no native program builds) · **Area:** native linking (`src/llvm/pipeline.rs`, `discover_rust_staticlib`) · **Verified:** 2026-11-12 (033f3aee), on macOS arm64 with cargo 1.100.0 (3acc79c0c 2026-11-05) · **From:** proposal 0204 S2, whose test needs a native link
 
 ```sh
 cargo native tests/parity/adt_either_match.flx --no-cache
@@ -4601,7 +4601,7 @@ unchanged. `build.rs` still prunes only `deps/`, so old archives under
 
 ### KI-194 — Natively, a dictionary given to an instance method from another module is never released — FIXED 2026-11-12
 
-**Severity:** Medium · **Area:** Aether, type classes, module interfaces (`src/compiler/module_interface.rs`, `src/compiler/mod.rs`) · **Verified:** 2026-11-12 (c6ba32a0), `--native --debug-heap --leak-check` · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S15, the heap-leak gate (filed there as KI-144 on `feat/heap-leak-gate`, which never merged)
+**Severity:** Medium · **Area:** Aether, type classes, module interfaces (`src/compiler/module_interface.rs`, `src/compiler/mod.rs`) · **Verified:** 2026-11-12 (2256684a), `--native --debug-heap --leak-check` · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S15, the heap-leak gate (filed there as KI-144 on `feat/heap-leak-gate`, which never merged)
 
 ```flux
 import Flow.Monad
@@ -4654,7 +4654,7 @@ fixed first.
 
 ### KI-195 — Natively, a method read out of a superclass dictionary is freed when the dictionary is given away — FIXED 2026-11-12
 
-**Severity:** High (a freed closure is called) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-11-12 (c6ba32a0), `--native --debug-heap` · **From:** fixing KI-194, which made `tests/parity/semigroup_monoid.flx` crash natively
+**Severity:** High (a freed closure is called) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-11-12 (2256684a), `--native --debug-heap` · **From:** fixing KI-194, which made `tests/parity/semigroup_monoid.flx` crash natively
 
 ```flux
 class S<a> {
@@ -4754,7 +4754,7 @@ KI-185's clause tables off the heap.
 
 ### KI-185 — Natively, every operation of an effect ran its handler's first clause — FIXED 2026-11-11
 
-**Severity:** High (silent wrong output natively) · **Area:** Native effects, handler lowering · **Verified:** 2026-11-10 (65b12a39) · **From:** 0190 S17c (a probe of the forms the generator would write)
+**Severity:** High (silent wrong output natively) · **Area:** Native effects, handler lowering · **Verified:** 2026-11-10 (d5ecd0ee) · **From:** 0190 S17c (a probe of the forms the generator would write)
 
 ```flux
 effect E {
@@ -4815,7 +4815,7 @@ caught.
 
 ### KI-188 — On the VM, a handler that runs inside a `Task.spawn` task stopped with `expected HandlerDescriptor constant` — FIXED 2026-11-11
 
-**Severity:** Medium (valid programs stop with an error) · **Area:** VM tasks, effect handlers · **Verified:** 2026-11-11 (f3e8e651) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, 11 programs of 195: cases 7, 38, 39, 63, 76, 81, 108, 114, 138, 158 and 173)
+**Severity:** Medium (valid programs stop with an error) · **Area:** VM tasks, effect handlers · **Verified:** 2026-11-11 (d08667d0) · **From:** the first full-generator hunt (`cargo xtask fuzz --seed 2 --count 200 --with classes,values,effects,async,modules`, 11 programs of 195: cases 7, 38, 39, 63, 76, 81, 108, 114, 138, 158 and 173)
 
 ```flux
 import Flow.Async as Async
@@ -4863,7 +4863,7 @@ instruction in the task's code finds `None` where its descriptor was.
 `promote_value` itself can copy both descriptors (`ArcValue::HandlerDescriptor`,
 `ArcValue::PerformDescriptor`), and `worker_shared_state` uses it for
 constants. It has been like this since the VM first ran tasks on worker
-threads (0ee0cb30, 2026-05-09).
+threads (5f710e72, 2026-05-09).
 
 Fixture: `tests/parity/task_spawn_runs_handler_ki188.flx` (a resuming clause,
 the same through a closure, and a clause that never resumes, each in its own
@@ -4882,7 +4882,7 @@ all four ways.
 
 ### KI-187 — A module file got none of the prelude's imports: natively its calls of `map` or `fold` were undefined — FIXED 2026-11-10
 
-**Severity:** Medium (valid programs refused) · **Area:** Module graph, prelude · **Verified:** 2026-11-10 (99514af2) · **From:** 0190 S17d (`cargo xtask fuzz --seed 1 --with modules`, 7 of the first 10 cases)
+**Severity:** Medium (valid programs refused) · **Area:** Module graph, prelude · **Verified:** 2026-11-10 (208bfe36) · **From:** 0190 S17d (`cargo xtask fuzz --seed 1 --with modules`, 7 of the first 10 cases)
 
 ```flux
 // M1.flx, beside main.flx
@@ -4925,7 +4925,7 @@ The fixture failed on `vm` and `llvm` before this and passes now.
 
 ### KI-175 — A class method or constrained call in an annotated `let`'s `if`, `match` or literal was given its dictionary twice — FIXED 2026-11-09
 
-**Severity:** High (silent wrong output natively; valid programs refused with `E000`) · **Area:** Type inference, dictionary passing · **Verified:** 2026-11-09 (e5af0ad4) · **From:** 0190 S17a (`cargo xtask fuzz --seed 1 --with classes --gen-only`, then `--dump-core`)
+**Severity:** High (silent wrong output natively; valid programs refused with `E000`) · **Area:** Type inference, dictionary passing · **Verified:** 2026-11-09 (c9aa04ef) · **From:** 0190 S17a (`cargo xtask fuzz --seed 1 --with classes --gen-only`, then `--dump-core`)
 
 ```flux
 fn render<a: Show>(x: a) -> String {
@@ -4964,7 +4964,7 @@ twice, which `method_call_from_evidence` (`src/core/lower_ast/emit.rs`) read as
 two dictionaries. A constrained function's callee also recorded it twice, and
 the call passed both dictionaries ahead of its argument. The checked call
 argument and a recursive helper's refine pass had the same double pass, and
-were fixed in 7acdee10 by dropping what the extra pass raised. The annotated
+were fixed in 91d73119 by dropping what the extra pass raised. The annotated
 `let` was the third driver, and was missed.
 
 It was 104 of the first 200 programs with classes, which the fuzz run moved to
@@ -4983,7 +4983,7 @@ constrained call and a tuple, each raising its predicate twice) and
 
 ### KI-116 — On the VM, a variable read by a `let` inside a `do` block was uninitialised afterwards — FIXED 2026-11-09
 
-**Severity:** High · **Area:** VM, ownership · **Verified:** 2026-11-09 (a0cac745) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S7, `cargo xtask rewrite --kind let-wrap`
+**Severity:** High · **Area:** VM, ownership · **Verified:** 2026-11-09 (705bca0c) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S7, `cargo xtask rewrite --kind let-wrap`
 
 ```flux
 fn main() with IO {
@@ -5062,7 +5062,7 @@ took the AST path rather than the CFG one (see [KI-118](known_issues.md#ki-118))
 
 ### KI-173 — Native code returned a call's result when the function returned something else — FIXED 2026-11-09
 
-**Severity:** High · **Area:** native backend, tail calls · **Verified:** 2026-11-09 (bbd1a7dc; also main b2ee86ac) · **From:** 0190 S8 (`cargo xtask fuzz --seed 1`, case 61)
+**Severity:** High · **Area:** native backend, tail calls · **Verified:** 2026-11-09 (1a16d0a2; also main 2a2e18f4) · **From:** 0190 S8 (`cargo xtask fuzz --seed 1`, case 61)
 
 ```flux
 fn f(n: Int) -> Int {
@@ -5106,7 +5106,7 @@ calls deep, pass natively. `tests/parity/tail_call_result_unused_ki173.flx`
 
 ### KI-174 — `--optimize` rejected a valid program whose folded `if true` blocks had different types — FIXED 2026-11-09
 
-**Severity:** Medium · **Area:** Type inference, AST optimization · **Verified:** 2026-11-09 (a0cac745) · **From:** 0190 S8 (`cargo xtask fuzz --seed 1` and `--seed 2`)
+**Severity:** Medium · **Area:** Type inference, AST optimization · **Verified:** 2026-11-09 (705bca0c) · **From:** 0190 S8 (`cargo xtask fuzz --seed 1` and `--seed 2`)
 
 ```flux
 fn f() -> Int {
@@ -5165,7 +5165,7 @@ should reject.
 
 ### KI-172 — A `let` nobody read released a parameter its branch returned, uncounted — FIXED 2026-11-09
 
-**Severity:** High (silent wrong output natively; valid programs refused with `E999`) · **Area:** Aether, dup/drop insertion · **Verified:** 2026-11-09 (d6566f10, and on main at b2ee86ac) · **From:** 0190 S8, `cargo xtask fuzz --seed 1` (8 of its first 200 programs)
+**Severity:** High (silent wrong output natively; valid programs refused with `E999`) · **Area:** Aether, dup/drop insertion · **Verified:** 2026-11-09 (3f15c3a5, and on main at 2a2e18f4) · **From:** 0190 S8, `cargo xtask fuzz --seed 1` (8 of its first 200 programs)
 
 ```flux
 fn takes(s: String, b: Bool) -> Int {
@@ -5182,7 +5182,7 @@ fn lends(s: String, b: Bool) -> Int {
 The plans were `drop s; let unused = case b of true -> s | _ -> "y"; drop unused; 1`
 for `takes`, and `let unused = case … s …; drop unused; Len(s)` for `lends`.
 `takes` read `s` after releasing it and released it twice. Since every build
-checks the plan (5f3e694b, KI-165) it is refused with `E999 Aether Verification
+checks the plan (609213d7, KI-165) it is refused with `E999 Aether Verification
 Failed`; main builds it unchecked, and with a heap string the `llvm_heap` way
 crashes. `lends` passed the checker: `s` was borrowed, and `drop unused` released
 the caller's reference. Called with the last reference, `--native --debug-heap`
@@ -5208,7 +5208,7 @@ through the `case`'s result, which is why `lends` passed it.
 
 ### KI-171 — A match arm that builds two constructors from two cells allocates one and frees the other
 
-**Severity:** Low · **Area:** Aether, reuse · **Verified:** 2026-11-05 (acaa176b) · **From:** measuring what free-a-cell can still gain (0200)
+**Severity:** Low · **Area:** Aether, reuse · **Verified:** 2026-11-05 (f51f8673) · **From:** measuring what free-a-cell can still gain (0200)
 
 `balance1` in `benchmarks/flux/rbtree.flx` rebuilds two nodes from the two it matched:
 
@@ -5242,7 +5242,7 @@ same tree passed as both arguments.
 
 ### KI-163 — Natively, a self tail call that lends a field of a matched owned value to a borrowed parameter is not a jump — FIXED 2026-11-04
 
-**Severity:** Medium · **Area:** Aether, borrow inference, native backend · **Verified:** 2026-11-02 (a822b557) · **From:** timing `benchmarks/flux/binarytrees_fbip.flx` for the binarytrees work, which dies with signal 10 at n=21
+**Severity:** Medium · **Area:** Aether, borrow inference, native backend · **Verified:** 2026-11-02 (3fe2686c) · **From:** timing `benchmarks/flux/binarytrees_fbip.flx` for the binarytrees work, which dies with signal 10 at n=21
 
 ```flux
 type Tree = Node(Tree, Tree) | Tip
@@ -5347,16 +5347,16 @@ the blocking pool. Simpler `run_async` programs
 those paths. On the plain heap the freed block is still readable, which is
 why `llvm` passes. Both fixtures carry `skip-way: llvm_heap KI-122`.
 
-**Fixed** by 6afe53eb, on 2026-10-25, though the entry stayed open until `cargo xtask
-verify` reported the skipped ways passing. Bisecting 331 commits between e73d1c60 and
-f3ab11e3 found it. The extra release was in neither place this entry suspected:
+**Fixed** by 8887475f, on 2026-10-25, though the entry stayed open until `cargo xtask
+verify` reported the skipped ways passing. Bisecting 331 commits between bb717da8 and
+b2a0fba2 found it. The extra release was in neither place this entry suspected:
 `flux_compose_trampoline_closure_entry` (`runtime/c/effects.c`) passed
 `flux_yield_extend` the array's own reference to an outer continuation, which the
 context gave away and the array then released again. That commit adds a `flux_dup` first.
 
-The `flux_dup` alone is the fix. Added to 6afe53eb's parent, it clears the error from
-every fixture below; removed at f3ab11e3, `E1009` comes back on all of them, 3 runs out
-of 3. So the debug heap still detects this, and 6d374da3, which made capture-free
+The `flux_dup` alone is the fix. Added to 8887475f's parent, it clears the error from
+every fixture below; removed at b2a0fba2, `E1009` comes back on all of them, 3 runs out
+of 3. So the debug heap still detects this, and 53c3e969, which made capture-free
 closures static a day later, didn't hide it.
 
 The two fixtures run on the heap way again. `async_capturing_action_ki122.flx` and
@@ -5495,7 +5495,7 @@ unit can hold one of these plans.
 
 ### KI-164 — A unique cell whose arm builds no new cell is released field by field, because Aether cannot free a cell without its fields — FIXED 2026-11-04
 
-**Severity:** Low · **Area:** Aether, drop specialization, reuse · **Verified:** 2026-11-03 (d0a845e4) · **From:** profiling `benchmarks/flux/binarytrees.flx` natively, where the drop walk is 34% of the run
+**Severity:** Low · **Area:** Aether, drop specialization, reuse · **Verified:** 2026-11-03 (0a8ee96a) · **From:** profiling `benchmarks/flux/binarytrees.flx` natively, where the drop walk is 34% of the run
 
 ```flux
 type Tree = Node(Tree, Tree) | Tip
@@ -5553,12 +5553,12 @@ owned where the caller hands over its last reference. Both are in Aether, so
 they need `cargo xtask verify`. Not yet known: whether that inference change
 costs programs that keep the value after the call.
 
-**Fixed** in `src/aether/reuse.rs` (11fa0b28, af23d4de): `AetherExpr::FreeShell`
+**Fixed** in `src/aether/reuse.rs` (4a92d6ac, 87182396): `AetherExpr::FreeShell`
 frees a cell's block without its fields, and a unique path uses it on each path
 that does not reuse the cell, before any call on that path. A `Case` guard, a
 call or an impure primop before the branch keeps the plain release, since past a
 call a multi-shot resume may have copied the cell. Re-verified 2026-11-04 at
-23c02b27: the program above reports `DropSpecs: 1` and `FreeShells: 1`, prints
+91814f0b: the program above reports `DropSpecs: 1` and `FreeShells: 1`, prints
 `1048575` on both backends, and keeps its debug-heap counts
 (`allocs=2097157 frees=2097156 live=1`, the block still live being KI-119's
 tuple). `nodes` at depth 22 went from 77 to 64 ms.
@@ -5570,7 +5570,7 @@ The free itself is still a call to the runtime; 0189's status says why.
 
 ### KI-165 — Natively, a rebuild around a field's own field read it after a unique path released it — FIXED 2026-11-04
 
-**Severity:** High (silent wrong output, or a crash) · **Area:** Aether, reuse · **Verified:** 2026-11-04 (ceaa54c9, and the same at ab5485d7, before 0189 F3-5) · **From:** implementing 0189 F3-5 P1-2b
+**Severity:** High (silent wrong output, or a crash) · **Area:** Aether, reuse · **Verified:** 2026-11-04 (ea4c2e06, and the same at 65b0fa5a, before 0189 F3-5) · **From:** implementing 0189 F3-5 P1-2b
 
 ```flux
 type Item = Wrap(Item) | Leaf(String)
@@ -5614,7 +5614,7 @@ plain build refuses `peel`, `FLUX_AETHER_VERIFY=0` reproduces the output above, 
 
 ### KI-160 — Natively, an interpolated string with more than one part leaked its pieces — FIXED 2026-11-02
 
-**Severity:** Medium · **Area:** LLVM emission, strings · **Verified:** 2026-11-02 (5f30cb65, and the same at bffb591b) · **From:** re-running the native runtime roadmap's leak checks with `--leak-check`
+**Severity:** Medium · **Area:** LLVM emission, strings · **Verified:** 2026-11-02 (3f23e523, and the same at 5ccdd74f) · **From:** re-running the native runtime roadmap's leak checks with `--leak-check`
 
 ```flux
 fn size(i: Int) -> Int {
@@ -5708,7 +5708,7 @@ and replay.
 
 The failure that led here took 0.46 s and passed on every rerun, which fits
 this race; its output was not kept. The same test's timing race (fixed sleeps
-instead of ordering) was fixed in 4f110103, and the other tests in
+instead of ordering) was fixed in 5237f48c, and the other tests in
 `vm_http_server.rs` in the commit after it.
 
 On 2026-10-29 Windows CI hung in
@@ -5849,7 +5849,7 @@ files therefore contain a call that no compiled program makes, which is worth
 knowing before reading one as evidence.
 
 **The fix.** Each module is shifted past the expression ids of the ones
-merged before it. `8f8f1470` did that in `merge_programs`
+merged before it. `e052f219` did that in `merge_programs`
 (`src/driver/pipeline/program.rs`), which the dumps use. `--emit-llvm` and
 `--native --trace-aether` had their own merge, which did not shift, and
 once lowering began checking that a site's evidence was raised by that site,
@@ -6569,7 +6569,7 @@ with and without `--optimize`.
 
 **Severity:** Medium · **Area:** LIR lowering, call guards · **Verified fixed:** 2026-10-20 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S15, the first `--leak-check` runs
 
-`dup_owned_call_args` (`src/lir/lower.rs`, added in 8bee7446 "fix aether
+`dup_owned_call_args` (`src/lir/lower.rs`, added in 9eb0a753 "fix aether
 examples") emits a `dup` of each argument passed `Owned` to a direct call, a
 primop or a constructor. Nothing drops that extra reference: Aether already
 hands the callee the caller's reference. For
@@ -8078,7 +8078,7 @@ Regression coverage:
 `tests/integration/module_scoped_classes_tests.rs` asserts the parse directly,
 and `tests/parity/either_instances.flx` runs the whole chain five ways.
 
-**A third gap, found 2026-10-11** (`f13da20d`). The matcher fix covered
+**A third gap, found 2026-10-11** (`afbf4285`). The matcher fix covered
 instance resolution, not unification. `unify` still could not solve `f<a>`
 against `Either<String, Int>`. A unit compile resolved the calls by matching,
 but re-inferring a merged program (for `--dump-core`) left `fmap`, `pure` and

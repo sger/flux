@@ -200,12 +200,12 @@ The GHC references are from a local checkout at `aefa0c1b90` (2026-08-16).
 [stages]: #stages
 
 - **S1, done 2026-11-12:** §1 and §2. The roots cache test came first
-  (`4534e7e2`), then the fix (`00319db7`), then the rename and the frozen tags
-  (`67319093`).
-- **S2, done 2026-11-12:** §3, as KI-197 (`096ca5f1`). Its native test needed a
+  (`c65f4251`), then the fix (`a29dace3`), then the rename and the frozen tags
+  (`033f3aee`).
+- **S2, done 2026-11-12:** §3, as KI-197 (`47e388ce`). Its native test needed a
   working native link, and that turned out to be KI-196: Cargo 1.100 puts its
   build artifacts in `target/<profile>/build/<package>/<hash>/out/` and has no
-  `deps/`, where the compiler looked for the Rust staticlib (`56e86721`).
+  `deps/`, where the compiler looked for the Rust staticlib (`09195212`).
 - **S3, open:** §4.
 
 Follow-ups from S2, outside this proposal:

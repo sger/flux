@@ -354,9 +354,9 @@ Each stage goes on its own branch: tests first, then the fix, then
 
 ### S1 as built
 
-S1 is on `fix/ki243-ki244`, from `bench/effects` (`d9bbf7cb`), in nine
-commits, `293387f1` to `ffa09727`, and five that the checks on macOS led to,
-`0d6221a5` to `d9a4e265`. It fixes KI-243 on both backends and KI-244
+S1 is on `fix/ki243-ki244`, from `bench/effects` (`98afdb5a`), in nine
+commits, `d5204814` to `e1c64d55`, and five that the checks on macOS led to,
+`d3a01968` to `905a8b79`. It fixes KI-243 on both backends and KI-244
 natively.
 
 **The handle's kind.** One flag per handle, `HandleKind` in
@@ -451,19 +451,19 @@ performs nothing. The first choice in Part A.
   instructions and triples 1.09×. Two thirds of it was the perform's call
   shape, not the kinds: `flux_perform` paid the in-place call's frame and a
   second lookup before it yielded, and every perform then called
-  `flux_is_yielding`. `748041f9` and `d9a4e265` remove both; the table below
+  `flux_is_yielding`. `1db5abc4` and `905a8b79` remove both; the table below
   is after them.
 - **The native debugger.** Two tests failed because of S1. overflow.flx's
   clause, `resume(1)`, now runs in place and suspends nothing, so it does
-  work after `resume` to keep testing a composed continuation (`0d6221a5`).
+  work after `resume` to keep testing a composed continuation (`d3a01968`).
   And in an `InPlacePure` arm, which switches no evidence, lldb's
   `flux handlers` listed the handlers inside the arm's handle; it now lists
-  the arm's own handler and those outside it, as the VM does (`d88bbefe`).
+  the arm's own handler and those outside it, as the VM does (`67f8b507`).
 - **The KI-244 fixture on `llvm_heap`** took 30 s, linearly, past
   `parity-check`'s 20 s, so the debug heap runs it at an eighth of its sizes
-  in a fixture of its own (`e447142d`).
+  in a fixture of its own (`07edda7f`).
 
-**Native timings** of the effects group at full size, against `d9bbf7cb`.
+**Native timings** of the effects group at full size, against `98afdb5a`.
 Windows x86-64 is before the macOS changes; macOS aarch64 is after them,
 with hyperfine's instruction counts, which vary far less than time.
 
@@ -511,7 +511,7 @@ machine at these sizes.
 - **`tail_call_to_another_function_ki235.flx`** skips its VM ways for
   KI-235, but not `vm_cached`, which fails the same way on the base. Done
   with S2: it skips `vm_cached` and `vm_strict`.
-- **Bring in handler_sieve.** Done on `bench/handler-sieve` (`e48a30ca`):
+- **Bring in handler_sieve.** Done on `bench/handler-sieve` (`98b43bb3`):
   at its full size, 20,000, it takes 917 ms natively, 55× its direct-style
   twin, against 572 ms for OCaml 5's handlers, and its peak memory grows
   faster than its handlers (19 MiB at 6,000, 136 MiB at 20,000). The
@@ -519,10 +519,10 @@ machine at these sizes.
 
 ### S2 as built
 
-S2 was built on `fix/ki238`, from `fix/ki243-ki244` (`333db7b6`), and
-fast-forwarded into `fix/ki243-ki244`: the tests in `1216fad8`, the VM in
-`e926b1de`, the runtime and LIR in `5f51d9f2`, the cost in `b29c9949` and
-`5c0314be`, and the tags in `cd917b1d`. It fixes KI-238. A first
+S2 was built on `fix/ki238`, from `fix/ki243-ki244` (`23363600`), and
+fast-forwarded into `fix/ki243-ki244`: the tests in `a128e307`, the VM in
+`37352deb`, the runtime and LIR in `66a0d7dd`, the cost in `4752b3c5` and
+`ff51eb23`, and the tags in `787a0a77`. It fixes KI-238. A first
 `fix/ki238`, built the same way, was never pushed and is lost, with its
 tests (`fea7aefa`) and `.verify/`. This one was rebuilt from this proposal
 and the notes the benchmark roadmap kept of it.
@@ -557,7 +557,7 @@ rebuilt on the evidence of the resume, as the re-entry does natively. So an
 in-place clause reached through an escaped resume switches to the handlers
 around the resume. Before, natively it reached a handler that was gone, and
 the VM found none. A resume over the evidence its handle was installed over
-keeps the captured evidence, Koka's `evv-eq` shortcut (`5c0314be`): without
+keeps the captured evidence, Koka's `evv-eq` shortcut (`ff51eb23`): without
 it, a multi-shot resume allocated new levels each time, 18% more VM
 allocations on the KI-227 fixture.
 
@@ -600,7 +600,7 @@ Each failed natively before the fix, with 60 and a trap, 43, a SIGSEGV, 2
   (171848738).
 
 **Native timings** of the effects group at full size, against S1
-(`333db7b6`), with hyperfine's instruction counts:
+(`23363600`), with hyperfine's instruction counts:
 
 | Benchmark | time | instructions |
 |---|---:|---:|
@@ -616,7 +616,7 @@ Each failed natively before the fix, with 60 and a trap, 43, a SIGSEGV, 2
 | fibonacci_recursive | 1.001× | 1.000× |
 | triples | 1.075× | 1.144× |
 
-Before `b29c9949`, triples took 1.59× S1's instructions and the rest 1.00×.
+Before `4752b3c5`, triples took 1.59× S1's instructions and the rest 1.00×.
 Every flip there crosses Fail's prompt, which wrapped it in a frames
 array, a closure around it and the re-entry. Holding the frames in the
 re-entry gave about 1.26×, and in the composed `resume` 1.14×, which also makes
@@ -624,7 +624,7 @@ the six programs above it faster than S1. triples is accepted at 1.14×
 as Part B's cost; the lost build accepted 1.29×.
 
 **Verified** on macOS aarch64, S1 and S2 together, against a run of
-`bench/effects` (`d9bbf7cb`): `cargo xtask verify s2b --base base
+`bench/effects` (`98afdb5a`): `cargo xtask verify s2b --base base
 --accept-metrics`. Every check passes or fails as the base does, but for
 what S1 and S2 change:
 - behaviour: the KI-243 fixture (`1`, `1` where the base gave `2`, `2`) and
@@ -634,7 +634,7 @@ what S1 and S2 change:
   sweep, `overflow.flx` and the KI-226 fixture, whose clauses S1 classifies;
 - metrics: four counts worse, by 1 or 2 bytecode instructions on the two
   KI-233 fixtures, and 21 better. The first run found the KI-227 fixture's
-  18%, which `5c0314be` removes;
+  18%, which `ff51eb23` removes;
 - the same KI-235 mismatch as the base, on `vm_cached` and `vm_strict`,
   which the fixture now skips; the same two heap mismatches and nine leaking
   files; the same debugger failure.
