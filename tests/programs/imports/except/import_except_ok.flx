@@ -1,0 +1,11 @@
+// root: tests/programs/imports/except
+// expect: compile_error
+
+// Run with:
+// cargo run -- --root tests/programs/imports/except tests/programs/imports/except/import_except_ok.flx
+
+import Lib except [drop]
+
+fn main() with IO, Time {
+    print(Lib.keep()); //~ E011
+}

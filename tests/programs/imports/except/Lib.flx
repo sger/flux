@@ -1,0 +1,11 @@
+// root: tests/programs/imports/except
+
+module Lib {
+  fn keep() {
+    42;
+  }
+
+  fn drop() {
+    7;
+  }
+}
