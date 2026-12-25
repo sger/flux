@@ -2349,7 +2349,7 @@ mod tests {
     #[test]
     fn metric_rows_are_one_per_way_and_count_with_forward_slashes() {
         let mut result = parity_result(vec![]);
-        result.file = PathBuf::from("examples\\aether\\a.flx");
+        result.file = PathBuf::from("tests\\programs\\aether\\a.flx");
         result.metrics = vec![
             (
                 Way::Vm,
