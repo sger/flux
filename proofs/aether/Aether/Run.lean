@@ -87,9 +87,9 @@ def releaseSteps : Nat → Heap → List Loc → Except Fault Heap
 def release (h : Heap) (ls : List Loc) : Except Fault Heap :=
   releaseSteps (ls.length + h.fieldCount) h ls
 
-/-- `Reuse`, as native code lowers it: over a shell it only writes. Elsewhere
-it tests the count, and a unique cell's old fields are released first, because
-the reuse replaced a plain release. -/
+/-- `Reuse`, as native code lowers it: over a shell it only writes. Elsewhere it
+gives up the token as a drop would, because the reuse replaced one, and then
+writes into the block if that freed it. -/
 def reuseCell (h : Heap) (l : Loc) (tag : Tag) (fields : List Loc) :
     Except Fault (Heap × Loc) := do
   match h[l]? with
@@ -98,18 +98,18 @@ def reuseCell (h : Heap) (l : Loc) (tag : Tag) (fields : List Loc) :
     if c.shell then
       if c.fields.length = fields.length then return (h.set l (some new), l)
       else .error .wrongSize
-    else if c.plain then return (h ++ [some new], h.length)
-    else if c.count ≤ 1 then
+    else if c.plain = false ∧ c.count ≤ 1 then
       if c.fields.length = fields.length then
-        let h ← release h c.fields
-        return (h.set l (some new), l)
+        return ((← release h [l]).set l (some new), l)
       else .error .wrongSize
     else
-      return (h.set l (some { c with count := c.count - 1 }) ++ [some new], h.length)
+      let h ← release h [l]
+      return (h ++ [some new], h.length)
   | _ => .error .useAfterFree
 
 /-- `none` for the result is a program that stopped. A `branch` runs both ways, so
-a fault on either is found; only the right one's heap is kept. -/
+a fault on either is found; only the right one's heap is kept. So does a
+`dropSpec` of a value that needs no count, because it has no count to test. -/
 def run (h : Heap) (env : Env) : Expr → Except Fault (Heap × Option Loc)
   | .ret x => do
     let l ← lookup env x
@@ -152,12 +152,19 @@ def run (h : Heap) (env : Env) : Expr → Except Fault (Heap × Option Loc)
   | .freeShell x body => do
     let l ← lookup env x
     match h[l]? with
-    | some (some c) => if c.shell then run (h.set l none) env body else .error .notAShell
+    | some (some c) =>
+      -- No cell was allocated for it, so there is nothing to free.
+      if c.plain then run h env body
+      else if c.shell then run (h.set l none) env body
+      else .error .notAShell
     | _ => .error .doubleFree
   | .dropSpec x unique shared => do
     let l ← lookup env x
     let c ← h.get l
-    if c.count = 1 then run (h.set l (some { c with shell := true })) env unique
+    if c.plain then
+      let _ ← run h env unique
+      run h env shared
+    else if c.count = 1 then run (h.set l (some { c with shell := true })) env unique
     else run h env shared
 
 /-- Runs a whole program, then releases its result as a caller would. -/
