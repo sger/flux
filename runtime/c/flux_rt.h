@@ -840,6 +840,23 @@ int64_t flux_double_to_string(double d);
 /* The longest text of a double is 327 bytes, a small one with 17 digits. */
 #define FLUX_DOUBLE_TEXT_MAX 336
 int flux_format_double(double d, char *out);
+
+/* Text of any length, built up piece by piece. Starts as {0}; the caller
+ * frees `data`, or hands it all to flux_text_finish. Running out of memory
+ * ends the program. */
+typedef struct {
+    char  *data;
+    size_t len;
+    size_t cap;
+} FluxTextBuf;
+void    flux_text_byte(FluxTextBuf *buf, char c);
+void    flux_text_mem(FluxTextBuf *buf, const char *data, size_t len);
+void    flux_text_cstr(FluxTextBuf *buf, const char *text);
+void    flux_text_double(FluxTextBuf *buf, double d);
+int64_t flux_text_finish(FluxTextBuf *buf);
+/* Appends what flux_to_string gives for `val`, which is only read. */
+void    flux_text_value(FluxTextBuf *buf, int64_t val);
+void    flux_text_hamt(FluxTextBuf *buf, int64_t map);
 int64_t flux_string_to_int(int64_t s);
 int     flux_string_eq(int64_t a, int64_t b);
 
@@ -874,7 +891,6 @@ int     flux_hamt_key_ok(int64_t key);
 int64_t flux_hamt_set_literal(int64_t map, int64_t key, int64_t value);
 int64_t flux_hamt_size(int64_t map);
 int     flux_is_hamt(void *ptr);
-int64_t flux_hamt_format(int64_t map);
 
 /* ── Numeric ────────────────────────────────────────────────────────── */
 
