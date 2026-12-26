@@ -1,0 +1,5 @@
+name = "aether"
+defaultTargets = ["Aether"]
+
+[[lean_lib]]
+name = "Aether"
