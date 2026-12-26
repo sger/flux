@@ -227,7 +227,8 @@ The repository is a Cargo workspace with four members:
 - **[`xtask`](xtask/)**: the repository's development commands, run with `cargo xtask`.
 
 The standard library is in [`lib/Flow/`](lib/Flow/) and the C runtime for native programs is
-in [`runtime/c/`](runtime/c/).
+in [`runtime/c/`](runtime/c/). [`proofs/`](proofs/) holds the Lean models, which are not
+part of the Cargo build.
 
 The VS Code extension is in [`editors/vscode/`](editors/vscode/), and its
 [README](editors/vscode/README.md) explains how to install it. To rebuild it, run
@@ -268,6 +269,8 @@ skip commits that only changed formatting.
 - **Before a change merges**, run `cargo xtask verify <tag> --base main`.
   [`docs/internals/verification.md`](docs/internals/verification.md) explains what it checks
   and what to do when a check fails.
+- **Some of the compiler's rules have a Lean model** in [`proofs/`](proofs/README.md). You
+  need it only if you change one of those rules, such as the ones in `src/aether/verify.rs`.
 - **The changelog**, [`CHANGELOG.md`](CHANGELOG.md), is written at release time from the
   descriptions of the merged pull requests.
 - **To debug the compiler itself**, you need a build with full debug information.

@@ -11,14 +11,9 @@ It is not part of the Cargo build or CI, and nothing in Flux depends on it.
 
 ## Running it
 
-Install [elan](https://github.com/leanprover/elan), then:
-
-```sh
-cd proofs/aether
-lake build
-```
-
-`lean-toolchain` pins the Lean version. There are no other dependencies.
+Install Lean as the [guide](../README.md#run-it) describes, then run
+`lake build` in this folder. `lean-toolchain` pins the Lean version. There are
+no other dependencies.
 
 ## Files
 

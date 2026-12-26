@@ -1,0 +1,141 @@
+# Proofs
+
+This folder checks parts of the Flux compiler with [Lean 4](https://lean-lang.org),
+a programming language that can also check mathematical proofs. You don't need
+Lean to build, test or use Flux.
+
+A test checks the inputs someone thought of. A proof covers every input, but
+only for the model it is about. So each project here has a small model of one
+part of the compiler, and the model is only useful while it matches the Rust
+code.
+
+| Project | What it models | Rust code | Proved so far |
+|---|---|---|---|
+| [`aether`](aether/README.md) | When memory is copied, released and reused | `src/aether/verify.rs` | Nothing yet: the examples are checked, the main theorem is still to do |
+
+## Run it
+
+1. Install [elan](https://github.com/leanprover/elan), which manages Lean
+   versions the way `rustup` manages Rust's.
+
+   **macOS**, with Homebrew:
+
+   ```sh
+   brew install elan-init
+   ```
+
+   **Linux**, or macOS without Homebrew:
+
+   ```sh
+   curl https://elan.lean-lang.org/elan-init.sh -sSf | sh
+   ```
+
+   If you use asdf, install elan this way too. asdf's `lean` plugin installs
+   Lean 3, which can't build these projects. elan doesn't need an entry in
+   `.tool-versions`: it reads the version from each project's `lean-toolchain`.
+
+   **Windows**, in Command Prompt, or PowerShell 7.4.1 or later:
+
+   ```
+   curl -O --location https://elan.lean-lang.org/elan-init.ps1
+   powershell -ExecutionPolicy Bypass -f elan-init.ps1
+   del elan-init.ps1
+   ```
+
+   On Linux and Windows, open a new terminal afterwards so that it finds
+   `lake`.
+
+2. Build the project. The first build downloads the Lean version it needs,
+   which takes about 3 GB of disk space.
+
+   ```sh
+   cd proofs/aether
+   lake build
+   ```
+
+`Build completed successfully` means that Lean checked every example and every
+proof. There is no separate test command: a claim that is false doesn't compile.
+
+For editing, use VS Code with the **Lean 4** extension and open the
+`proofs/aether` folder itself. It shows errors, and the state of a proof, as
+you type.
+
+## Read a failure
+
+```
+error: Tactic `decide` proved that the proposition
+  bad fieldDroppedTwice Err.viewDropped Fault.useAfterFree
+is false
+```
+
+Lean worked out the answer, and it isn't what the example claims. To see what
+does happen, add these lines below the example and build again:
+
+```lean
+#eval error? .sound fieldDroppedTwice   -- what the checker says
+#eval fault? fieldDroppedTwice          -- what running it does
+```
+
+A failure means one of three things: the example is wrong, the model is wrong,
+or you have found a real problem. It is a compiler bug only once the Rust code
+does the same thing.
+
+## Add a case
+
+Cases go in `aether/Aether/Examples.lean`, in pairs: a program that must be
+rejected, and a safe version that must still be accepted. The second one shows
+that a rule isn't too strict.
+
+```lean
+/-- `b` is dropped on its own, and again with the pair that holds it. -/
+def fieldDroppedTwice := open2 (drop 4 (drop 2 (con 5 0 [] (ret 5))))
+example : bad fieldDroppedTwice .viewDropped .doubleFree := by decide
+
+/-- The same with a copy first. -/
+def fieldCopiedFirst := open2 (dup 4 (drop 4 (drop 2 (con 5 0 [] (ret 5)))))
+example : check fieldCopiedFirst ∧ clean fieldCopiedFirst := by decide
+```
+
+`open2` builds a pair and matches it, with the pair as variable 2 and its
+fields as 3 and 4. `bad` takes the error the checker must give and the fault
+that running the program must cause.
+
+## When you change the Rust code
+
+If you change a rule in `src/aether/verify.rs`:
+
+1. Make the same change in `aether/Aether/Check.lean`.
+2. Add a rejected and an accepted program for it, and run `lake build`.
+3. Add the same two as unit tests in `verify.rs`. See the rejected one fail
+   before you change the rule.
+4. Compile every Flux file in the repository with the new rule. Unit tests
+   don't show a rule that is too strict; real programs do.
+
+   ```sh
+   cargo build --features llvm
+   cargo xtask sweep --out .verify/my-change --mode cfg --flux target/debug/flux
+   ```
+
+   Look for `E999` in `.verify/my-change/results.tsv`. A file that is newly
+   there means a compiler bug or a rule that is too strict. A few test programs
+   are meant to fail with `E999`.
+
+## Rules for proofs
+
+- No `sorry`, which marks a missing proof, and no new `axiom`.
+- Don't weaken a theorem to make its proof pass.
+- After a main theorem, add `#print axioms <name>`. Its output must not list
+  `sorryAx`.
+- Say exactly what is proved. "The model's checker is sound" is not "the
+  compiler is correct".
+
+## What comes next
+
+1. Export real plans from the compiler and compare the Lean checker's answers
+   with those of `verify.rs`.
+2. Extend the model to cover more of those plans, calls and borrowed parameters
+   first.
+3. Prove that a plan the checker accepts never uses freed memory and never frees
+   it twice.
+4. Model a second part of the compiler: one Core simplification pass, and a
+   proof that it keeps a program's meaning.
