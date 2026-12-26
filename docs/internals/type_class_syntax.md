@@ -270,12 +270,8 @@ module Shapes {
 A module-owned class is mangled with its module's name, so two modules may each
 declare a class of the same name without collision.
 
-**Two traps live here**, both found by converting real code:
+**One trap lives here**, found by converting real code:
 
-- An instance method's name **captures unqualified calls to a module-level
-  function of the same name** ([KI-071](../known_issues.md#ki-071)). Declaring
-  `instance Ord<Version>` inside a module that already has `fn compare` silently
-  rebinds every bare `compare(...)` in that module to the class stub.
 - An operator on a class-constrained type parameter dispatches through the
   dictionary everywhere except **in the standard library's own files**, so
   `List.sort` fails on a user type
