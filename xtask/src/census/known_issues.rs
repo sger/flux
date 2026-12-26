@@ -86,7 +86,8 @@ fn parse_issues(text: &str) -> Vec<Issue> {
             in_entry = false;
             continue;
         }
-        if let Some(heading) = line.strip_prefix("### ")
+        if !in_code
+            && let Some(heading) = line.strip_prefix("### ")
             && heading.starts_with("KI-")
         {
             let id: String =
@@ -218,9 +219,12 @@ Was in ./examples/b.flx
     #[test]
     fn a_heading_ends_an_entry_but_a_comment_in_code_does_not() {
         let known = KnownIssues::parse(
-            "## Open\n### KI-001 — A\nRun:\n```sh\n# build\n## twice\n```\nDone.\n# Resolved known issues\nIntro.\n## Resolved\n### KI-002 — B\n",
+            "## Open\n### KI-001 — A\nRun:\n```sh\n# build\n## twice\n### KI-nnn — title\n```\nDone.\n# Resolved known issues\nIntro.\n## Resolved\n### KI-002 — B\n",
         );
-        assert_eq!(known.issues[0].text, "Run:\n```sh\n# build\n## twice\n```\nDone.");
+        assert_eq!(
+            known.issues[0].text,
+            "Run:\n```sh\n# build\n## twice\n### KI-nnn — title\n```\nDone."
+        );
         assert!(known.issues[0].open && !known.issues[1].open);
     }
 

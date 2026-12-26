@@ -1,13 +1,13 @@
 #!/bin/sh
-# Runs tidy before a commit that changes Rust code, tests/ or Cargo.toml:
-# formatting, then the test layout. Clippy takes minutes, so it runs before a
-# push instead (pre-push).
+# Runs tidy before a commit that changes source code, tests/, Cargo.toml or the
+# known issues: formatting, the test layout, then the entries and their tags in
+# the code. Clippy takes minutes, so it runs before a push instead (pre-push).
 # Enable once per clone with: git config core.hooksPath .githooks
 
 staged=$(git diff --cached --name-only --diff-filter=ACMRD)
 [ -z "$staged" ] && exit 0
 
-if printf '%s\n' "$staged" | grep -Eq '(\.rs$|^tests/|^Cargo\.toml$|^rustfmt\.toml$)'; then
+if printf '%s\n' "$staged" | grep -Eq '(\.(rs|c|h|flx|py)$|^tests/|^docs/known_issues(_resolved)?\.md$|^Cargo\.toml$|^rustfmt\.toml$)'; then
     if ! cargo xtask tidy >&2; then
         echo "pre-commit: tidy found problems (above); fix them or skip once with --no-verify." >&2
         exit 1

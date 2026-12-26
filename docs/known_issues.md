@@ -28,6 +28,40 @@ Numbers are never reused. A resolved entry isn't deleted: it moves to the top of
 to an explanation. A comment in the code gives only the number, not a link,
 because a link would break when the entry moves.
 
+### Writing an entry
+
+Copy this to the top of "Open", with the next free number:
+
+````markdown
+### KI-nnn — What goes wrong, in one line and without a final full stop
+
+**Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line`, `runtime/c/flux_rt.c`) · **Verified:** 2026-01-31 (1a2b3c4d, `vm` and `llvm`) · **From:** fixing KI-nnn
+
+```flux
+fn main() with IO { print(1) }
+```
+
+What the program prints on each backend, what it should print, and the cause.
+
+**Workaround:** if there is one.
+````
+
+`cargo xtask tidy` checks every open entry, and CI and the commit hook run it:
+
+- **The fields** are one paragraph, in this order. `From` may be left out.
+- **Severity** is High, Medium or Low, and High says why in brackets.
+- **Area** names the code: a file, and the function in it when it's known. Each
+  name in backticks must still be in one of the files, so a rename in the code
+  fails `tidy` until the entry is updated. If nobody has found the cause, write
+  `the cause isn't traced`, and for a missing feature `not built yet`. Don't
+  guess: a wrong name sends the reader to the wrong code.
+- **Verified** starts with the date the program was last run.
+- Name functions, not line numbers. A line number soon shows other code.
+
+When an issue is closed, its title ends with the outcome and the date:
+`— FIXED 2026-01-31`, `— DECIDED …`, `— NOT REPRODUCIBLE …` or
+`— DUPLICATE OF KI-nnn …`.
+
 ### Marking the code
 
 Code that a known issue shaped carries the tag `@KI-nnn` in a comment, so
@@ -35,7 +69,10 @@ Code that a known issue shaped carries the tag `@KI-nnn` in a comment, so
 
 ```rust
 // @KI-187: a user module gets the prelude imports the entry file gets.
+// @KI-243, @KI-244: one comment can name several issues.
 ```
+
+`tidy` accepts only this form: the tag, a colon and the reason.
 
 - **A fix** marks the code it changes or adds, at each site. A fix spread over
   several files gets a tag in each.
