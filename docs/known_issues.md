@@ -62,6 +62,32 @@ When an issue is closed, its title ends with the outcome and the date:
 `— FIXED 2026-01-31`, `— DECIDED …`, `— NOT REPRODUCIBLE …` or
 `— DUPLICATE OF KI-nnn …`.
 
+The **Fixed** paragraph also says, in a sentence, why no test had caught the
+problem: "every arity test called a function with written types". That shows where
+the tests or the fuzzer need more.
+
+### Finding the cause
+
+When the cause isn't plain from the first small program, compare several
+explanations before changing the compiler. The first one that sounds right is
+often only where the bug shows.
+
+1. **Shrink the program** until removing anything else makes the problem go away.
+2. **Write down at least three explanations** in `.verify/kinnn/causes.md`. Each
+   names a phase and says what a dump or a small program will show if it is right,
+   and what it will show if it is wrong.
+3. **Test each one** and write the result beside it: confirmed, ruled out or
+   partly right, with the command that showed it. Use the dumps, `--verify-each`
+   and one-line changes to the program before adding prints to the compiler.
+4. **Fix only a confirmed cause.** If none is confirmed, write new explanations
+   from what the tests showed. If the fix doesn't work, the cause was wrong: take
+   the fix out and come back to this step.
+5. **Run the small program and the tests again** after the fix, and remove any
+   prints.
+
+The confirmed cause goes in the entry, with any ruled-out one the next reader would
+also suspect. The notes stay in `.verify/`, which git ignores.
+
 ### Marking the code
 
 Code that a known issue shaped carries the tag `@KI-nnn` in a comment, so
