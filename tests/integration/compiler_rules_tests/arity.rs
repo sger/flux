@@ -87,6 +87,51 @@ fn main() -> Unit {
     );
 }
 
+// It was reported twice: as a type mismatch of the whole call, and as a wrong
+// number of arguments.
+#[test]
+fn a_miscounted_call_that_takes_a_function_is_one_error_ki107() {
+    let rendered = compile_err_rendered(
+        r#"
+fn apply(f: (Int) -> Int, x: Int) -> Int { f(x) }
+fn main() -> Unit {
+    let _x = apply(\n -> n)
+}
+"#,
+    );
+    assert_eq!(rendered.matches("error[").count(), 1, "one error, got:\n{rendered}");
+    assert!(rendered.contains("error[E056]"), "expected E056, got:\n{rendered}");
+}
+
+#[test]
+fn calls_with_the_right_count_are_accepted_ki107() {
+    compile_ok_in(
+        "<unknown>",
+        r#"
+class Size<a> {
+    fn size_of(x: a) -> Int
+    fn both(x: a, y: a) -> Int
+}
+instance Size<Int> {
+    fn size_of(x) { x }
+    fn both(x, y) { x + y }
+}
+fn total<a: Size>(x: a, y: a) -> Int { size_of(x) + both(x, y) }
+fn apply(f, x) { f(x) }
+fn count(n) { if n == 0 { 0 } else { count(n - 1) } }
+fn main() -> Unit {
+    let _none = list()
+    let _three = list(1, 2, 3)
+    let _constrained = total(1, 2)
+    let _piped = 1 |> total(2)
+    let _function = apply(\n -> total(n, n), 1)
+    let _lambda = (\(a, b) -> a + b)(1, 2)
+    let _recursive = count(3)
+}
+"#,
+    );
+}
+
 #[test]
 fn pass2_multi_error_continuation_reports_independent_errors_in_order() {
     let source = include_str!("../../programs/type_system/failing/99_multi_error_continuation.flx");

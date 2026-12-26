@@ -1,0 +1,24 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-107. Only a call of a function whose type has no variables was held
+//      to its number of arguments. Any other compiled: the VM stopped with
+//      E1000, and natively the call ran, dropped the extra arguments or read
+//      missing ones.
+
+fn add(a, b) { a + b }
+fn one(a, b) { 7 }
+
+fn generic_too_many() { add(1, 2, 3) } //~ E056
+fn generic_too_few() { add(1) } //~ E056
+fn unused_parameter() { one(1) } //~ E056
+
+fn through_a_variable() {
+    let f = add
+    f(1) //~ E056
+}
+
+fn through_a_parameter(g) { g(1) + g(1, 2) } //~ E056
+fn recursive(n) { if n == 0 { 0 } else { recursive(n - 1, 2) } } //~ E056
+fn lambda() { (\x -> x)(1, 2) } //~ E056
+
+fn main() with IO { print(generic_too_many()) }

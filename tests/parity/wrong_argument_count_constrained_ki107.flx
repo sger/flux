@@ -1,0 +1,9 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-107. A call that leaves out an argument whose type decides an
+//      instance stopped with an internal error, E000. It has a file of its
+//      own, because that error made the compiler check every other call too.
+
+fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
+
+fn main() with IO { print(same(1)) } //~ E056
