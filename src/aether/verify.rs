@@ -2550,6 +2550,72 @@ mod tests {
         assert!(contract_errors(&plan).contains(&AetherErrorKind::UsedAfterRelease));
     }
 
+    /// The cell still holds `h`, so dropping both releases it twice.
+    #[test]
+    fn a_field_dropped_without_a_copy_is_rejected() {
+        let mut interner = Interner::new();
+        let [xs, h, t] = ["xs", "h", "t"].map(|name| interner.intern(name));
+        let (xs, h, t) = (binder(1, xs), binder(2, h), binder(3, t));
+        let zero = || CoreExpr::Lit(CoreLit::Int(0), s());
+
+        let copied = lam(vec![xs], on_cons(xs, h, t, dup(h, drop_in(h, drop_in(xs, zero())))));
+        assert_eq!(contract_errors(&copied), vec![]);
+
+        let bare = lam(vec![xs], on_cons(xs, h, t, drop_in(h, drop_in(xs, zero()))));
+        assert_ne!(contract_errors(&bare), vec![]);
+    }
+
+    /// Outside a `DropSpecialized`, lowering releases the old fields of a cell
+    /// it writes over, so `h` may be gone once `xs` is reused.
+    #[test]
+    fn a_field_read_after_its_cell_is_reused_needs_a_copy_first() {
+        let mut interner = Interner::new();
+        let [f, xs, a, b] = ["f", "xs", "a", "b"].map(|name| interner.intern(name));
+        let [h, t, ys] = ["h", "t", "ys"].map(|name| interner.intern(name));
+        let (f, xs, a, b) = (binder(1, f), binder(2, xs), binder(3, a), binder(4, b));
+        let (h, t, ys) = (binder(5, h), binder(6, t), binder(7, ys));
+        // `let ys = reuse xs as Cons(a, b) in drop ys in <read>`.
+        let reused_then = |read| CoreExpr::Let {
+            var: ys,
+            rhs: Box::new(reuse(xs, CoreTag::Cons, vec![v(a), v(b)])),
+            body: Box::new(drop_in(ys, read)),
+            span: s(),
+        };
+        let plan = |arm| lam(vec![f, xs, a, b], on_cons(xs, h, t, arm));
+
+        let copied = plan(dup(h, reused_then(give(f, v(h)))));
+        assert_eq!(contract_errors(&copied), vec![]);
+
+        let bare = plan(reused_then(give(f, dup(h, v(h)))));
+        assert!(contract_errors(&bare).contains(&AetherErrorKind::UsedAfterRelease));
+    }
+
+    /// `h` and `h2` name one field, and a unique cell holds one reference to
+    /// it, so only one of them can release it.
+    #[test]
+    fn a_unique_cell_matched_twice_hands_each_field_over_once() {
+        let mut interner = Interner::new();
+        let [xs, h, t, h2, t2] = ["xs", "h", "t", "h2", "t2"].map(|name| interner.intern(name));
+        let (xs, h, t) = (binder(1, xs), binder(2, h), binder(3, t));
+        let (h2, t2) = (binder(4, h2), binder(5, t2));
+        let zero = || CoreExpr::Lit(CoreLit::Int(0), s());
+        let plan = |unique| {
+            let specialized = CoreExpr::DropSpecialized {
+                scrutinee: CoreVarRef::resolved(&xs),
+                unique_body: Box::new(free_shell(xs, unique)),
+                shared_body: Box::new(drop_in(xs, zero())),
+                span: s(),
+            };
+            lam(vec![xs], on_cons(xs, h, t, on_cons(xs, h2, t2, specialized)))
+        };
+
+        let once = plan(drop_in(h2, drop_in(t2, zero())));
+        assert_eq!(contract_errors(&once), vec![]);
+
+        let twice = plan(drop_in(h, drop_in(h2, drop_in(t2, zero()))));
+        assert_ne!(contract_errors(&twice), vec![]);
+    }
+
     /// A top-level function is copied at each use by lowering, so giving its
     /// name away twice gives nothing of the definition's away.
     #[test]
