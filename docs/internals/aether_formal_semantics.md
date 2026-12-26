@@ -6,7 +6,7 @@ It is intentionally narrower than full Flux:
 
 - it covers the current single-threaded Aether Core surface
 - it mirrors the two-layer structure described in Perceus
-- it does not claim mechanized proofs or backend-equivalence proofs
+- it does not claim proofs about the compiler's code or backend-equivalence proofs
 
 For the implementation overview, see:
 - `docs/internals/aether.md`
@@ -29,11 +29,14 @@ Flux currently has:
 - executable Aether transformations
 - an Aether contract verifier
 - regression and parity coverage
+- a Lean model of the ownership rules, with a proof that they are sound
+  (`proofs/aether`)
 
 Flux does **not** currently have:
 
-- a mechanized proof artifact
-- a theorem-level formal proof that matches the Perceus paper
+- a mechanized proof about the compiler's own code
+- proofs of what the Perceus paper proves: that the pass inserting `dup` and
+  `drop` keeps a program's meaning and leaves no garbage
 
 This document exists to bridge that gap. It defines the reduced formal surface
 that future proof work should target first.
@@ -377,20 +380,23 @@ Current status should be described precisely:
   - verifier-enforced local invariants
   - test-backed regression and parity evidence
   - a small Lean model of the ownership rules (`proofs/aether`), whose checker is
-    compared with `src/aether/verify.rs` on the plans the compiler makes. This is
-    testing: no theorem about the model or the compiler is proved
+    compared with `src/aether/verify.rs` on the plans the compiler makes
+  - a machine-checked proof that a plan the model's checker accepts never uses
+    freed memory and never frees it twice. It is about the model. Nothing is
+    proved about `verify.rs` or the compiler
 - **Planned next**
   - reduced written formal semantics for single-threaded Aether
   - named theorem/lemma targets tied to existing verifier obligations
 - **Deferred**
-  - mechanized proof artifact
+  - a mechanized proof about the compiler's own code
+  - a proof that an accepted plan leaks nothing
   - full FBIP completeness proofs
   - actor/concurrency semantics
   - atomic/thread-shared RC proofs
   - backend equivalence proofs
 
-Flux can truthfully claim a proof scaffold is planned once this document and its
-cross-links are in place. Flux cannot yet claim theorem-level proof.
+Flux can truthfully claim that its ownership rules are proved sound in a model.
+It cannot claim that the compiler is proved correct.
 
 ---
 

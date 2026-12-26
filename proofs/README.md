@@ -11,7 +11,7 @@ code.
 
 | Project | What it models | Rust code | Proved so far |
 |---|---|---|---|
-| [`aether`](aether/README.md) | When memory is copied, released and reused | `src/aether/verify.rs` | Nothing yet: the examples are checked and real plans are compared, the main theorem is still to do |
+| [`aether`](aether/README.md) | When memory is copied, released and reused | `src/aether/verify.rs` | A plan that the model's checker accepts never uses freed memory and never frees it twice ([details](aether/README.md#what-is-proved)) |
 
 ## Run it
 
@@ -155,7 +155,10 @@ If you change a rule in `src/aether/verify.rs`:
    Look for `E999` in `.verify/my-change/results.tsv`. A file that is newly
    there means a compiler bug or a rule that is too strict. A few test programs
    are meant to fail with `E999`.
-5. [Compare](#compare-with-the-compiler) the two checkers on real plans:
+5. Mend the proof in `aether/Aether/Sound.lean` if it no longer builds. A rule
+   that got weaker may make the theorem false: look for a program the checker now
+   accepts that faults, and turn it into an example.
+6. [Compare](#compare-with-the-compiler) the two checkers on real plans:
    `cargo xtask ownership`.
 
 If you add a kind of expression or a pattern to Aether, `src/aether/export.rs`
@@ -174,7 +177,7 @@ has to write it too, or skip it with a reason.
 
 1. Extend the model to the functions the comparison skips, those with a handler
    first.
-2. Prove that a plan the checker accepts never uses freed memory and never frees
-   it twice.
+2. Prove that an accepted plan leaves nothing behind. The checker needs a new
+   rule for that first: today it accepts a plan that leaks.
 3. Model a second part of the compiler: one Core simplification pass, and a
    proof that it keeps a program's meaning.
