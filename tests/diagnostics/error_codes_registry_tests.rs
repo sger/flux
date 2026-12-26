@@ -45,7 +45,7 @@ fn wrong_argument_count_constructor_shape() {
     let diag = wrong_argument_count(
         "test.flx".to_string(),
         span(6, 11, 24),
-        "add",
+        Some("add"),
         2,
         3,
         Some(span(1, 4, 7)),

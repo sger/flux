@@ -37,10 +37,9 @@
 //! later), Arrays, Maps and `Either`. Its open KIs: a record's name has a
 //! lowercase letter (KI-180), and no record is built inside an `if`
 //! condition or a `match` scrutinee (KI-181); a Map's key is an `Int` or a
-//! `String` (KI-157); Arrays and Maps are used through their aliases, with
-//! exact arity (KI-146), and an index or `get` gives an `Option`, never
-//! `array_get` (KI-147); a function value is called with exactly its arity
-//! (KI-107), and no recursive helper is one.
+//! `String` (KI-157); Arrays and Maps are used through their aliases, and
+//! an index or `get` gives an `Option`, never `array_get` (KI-147); no
+//! recursive helper is a function value.
 //! A value holding a function is never printed whole, since a closure's
 //! printed form is the backend's own; `main` prints what it gives instead.
 //! Nor are a Map's `keys` or `values`, whose order is the hash's.
@@ -64,7 +63,7 @@
 //! `main` prints, so nothing a fiber does on another worker prints (KI-144);
 //! what fibers send and give is combined in an order that shows, so the output
 //! doesn't depend on scheduling but on that order. Calls go through the
-//! modules' aliases, which check their arity (KI-146). Left out: anything
+//! modules' aliases. Left out: anything
 //! timed (`sleep`, `timeout`, `race`, `select`), `yield_now`, worker counts,
 //! and a user effect inside an async helper.
 //!
@@ -2381,7 +2380,7 @@ impl<'r> Gen<'r> {
         format!("[|{}|]", items.join(", "))
     }
 
-    /// Every Array function through `Array.` (KI-146).
+    /// Every Array function through `Array.`.
     fn arr_expr(&mut self, elem: &Ty, d: u32) -> String {
         match self.rng.below(6) {
             0 | 1 => {
@@ -2431,7 +2430,7 @@ impl<'r> Gen<'r> {
         self.map_literal(key, val, d)
     }
 
-    /// Every Map function through `Map.` (KI-146); never `keys` or
+    /// Every Map function through `Map.`; never `keys` or
     /// `values`, whose order is the hash's.
     fn map_expr(&mut self, key: &Ty, val: &Ty, d: u32) -> String {
         match self.rng.below(5) {
@@ -2470,7 +2469,7 @@ impl<'r> Gen<'r> {
     }
 
     /// A `ty` read out of one of S17b's values: a call of a function
-    /// variable with exactly its arity (KI-107), a record's field, an Array's
+    /// variable with its arity, a record's field, an Array's
     /// or a Map's size, fold, membership or lookup (as an `Option`: never
     /// `array_get`, KI-147), or `either`.
     fn values_expr(&mut self, ty: &Ty, d: u32) -> Option<String> {
@@ -3095,7 +3094,7 @@ mod tests {
                 let key = &text[at + 4..];
                 assert!(key.starts_with("Int,") || key.starts_with("String,"), "case {case}");
             }
-            // KI-147, KI-146: no bare `array_get`, and Arrays and Maps only
+            // KI-147: no bare `array_get`, and Arrays and Maps only
             // through their alias; never the hash-ordered `keys`/`values`.
             assert!(!text.contains("array_get"), "case {case}");
             assert!(!text.contains("Map.keys") && !text.contains("Map.values"), "case {case}");

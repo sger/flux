@@ -211,6 +211,16 @@ impl<'a> InferCtx<'a> {
     fn infer_call_typed_callee(&mut self, spec: CallTypedCalleeSpec<'_>) -> InferType {
         self.constrain_call_effects(spec.fn_effects, &spec.ambient_effect_row, spec.input.span);
 
+        if spec.param_tys.len() != spec.input.arguments.len() {
+            self.report_wrong_argument_count(
+                spec.input,
+                spec.param_tys.len(),
+                spec.fn_name.as_deref(),
+                spec.fn_def_span,
+            );
+            return spec.ret_ty.apply_type_subst(&self.subst);
+        }
+
         let has_higher_order_params = spec
             .param_tys
             .iter()
@@ -228,35 +238,6 @@ impl<'a> InferCtx<'a> {
             );
         }
 
-        if spec.param_tys.len() != spec.input.arguments.len() {
-            if spec.fn_name.as_deref() == Some("resume") {
-                self.errors.push(
-                    Diagnostic::make_error_dynamic(
-                        "E428",
-                        "PARAMETERIZED HANDLER SHAPE ERROR",
-                        crate::diagnostics::ErrorType::Compiler,
-                        format!(
-                            "Handler resume expects {} argument(s), got {}.",
-                            spec.param_tys.len(),
-                            spec.input.arguments.len()
-                        ),
-                        Some(
-                            "Use the resume arity required by the enclosing handler arm."
-                                .to_string(),
-                        ),
-                        self.file_path.clone(),
-                        spec.input.span,
-                    )
-                    .with_primary_label(spec.input.span, "wrong resume arity in handler arm"),
-                );
-            }
-            // @KI-331: a call of a known function is refused later, but one
-            // through a variable compiles and fails when it runs.
-            self.records.accepted_mismatches.insert(spec.input.span);
-            self.body_facts.arity_mismatches.push(self.class_constraints.open_window().simple);
-            return spec.ret_ty.apply_type_subst(&self.subst);
-        }
-
         self.infer_call_fixed_arity_path(
             spec.param_tys,
             spec.input.arguments,
@@ -264,6 +245,58 @@ impl<'a> InferCtx<'a> {
             spec.fn_def_span,
         );
         spec.ret_ty.apply_type_subst(&self.subst)
+    }
+
+    /// Report a call whose argument count differs from its callee's parameters.
+    ///
+    /// Inference is the one place that knows the type of every callee and sees
+    /// the call as it was written, before any dictionary is added to it.
+    fn report_wrong_argument_count(
+        &mut self,
+        input: CallInferInput<'_>,
+        expected: usize,
+        fn_name: Option<&str>,
+        fn_def_span: Option<Span>,
+    ) {
+        let CallInferInput { function, arguments, span } = input;
+        if fn_name == Some("resume") {
+            self.errors.push(
+                Diagnostic::make_error_dynamic(
+                    "E428",
+                    "PARAMETERIZED HANDLER SHAPE ERROR",
+                    crate::diagnostics::ErrorType::Compiler,
+                    format!(
+                        "Handler resume expects {expected} argument(s), got {}.",
+                        arguments.len()
+                    ),
+                    Some("Use the resume arity required by the enclosing handler arm.".to_string()),
+                    self.file_path.clone(),
+                    span,
+                )
+                .with_primary_label(span, "wrong resume arity in handler arm"),
+            );
+        } else if self.body_facts.reported_arity.insert(span) {
+            // @KI-107: two later checks reported it, and missed every callee
+            // whose type has a variable or that an import brings in.
+            let name = match function {
+                Expression::Identifier { name, .. } => Some(self.interner.resolve(*name)),
+                Expression::MemberAccess { member, .. } => Some(self.interner.resolve(*member)),
+                _ => None,
+            };
+            self.errors.push(wrong_argument_count(
+                self.file_path.clone(),
+                span,
+                name,
+                expected,
+                arguments.len(),
+                fn_def_span.filter(|def_span| *def_span != Span::default()),
+            ));
+        }
+        self.body_facts.arity_mismatches.push(self.class_constraints.open_window().simple);
+        // Their own errors and types are still wanted.
+        for argument in arguments {
+            self.infer_expression(argument);
+        }
     }
 
     /// Infer higher-order calls by unifying callee type with an expected function shape.
@@ -514,6 +547,16 @@ impl<'a> InferCtx<'a> {
         fn_def_span: Option<Span>,
         ambient_effect_row: InferEffectRow,
     ) -> InferType {
+        // @KI-107: the first call used to decide the number of parameters, so
+        // a wrong one was accepted and the right ones after it were refused.
+        if let InferType::Var(callee) = fn_ty.apply_type_subst(&self.subst)
+            && let Some(&arity) = self.body_facts.placeholder_arity.get(&callee)
+            && arity != input.arguments.len()
+        {
+            self.report_wrong_argument_count(input, arity, fn_name.as_deref(), fn_def_span);
+            return self.env.alloc_infer_type_var();
+        }
+
         let (arg_tys, ret_ty) = if self.is_builtin_list(input.function) {
             let list = self.infer_list_literal_expression(input.arguments, input.span);
             let InferType::App(_, elem) = &list else { unreachable!("a list literal is a List") };

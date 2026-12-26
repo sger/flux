@@ -101,6 +101,12 @@ The `add` function takes 2 arguments, but 1 were provided.
 
   tests/programs/compiler_errors/adversarial/common_dev_mistakes/WrongArity.flx:9:9
   |
+4 |     fn add(a: Int, b: Int) -> Int {
+  |     ----------------------------- `add` is defined with 2 parameters
+5 |         a + b
+6 |     }
+7 | 
+8 |     fn bad() -> Int {
 9 |         add(1)
   |         ^^^^^^
   |         ------ 1 arguments provided here, expected 2
