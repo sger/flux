@@ -624,8 +624,8 @@ decided:
 - **An exemption is a place in the program, not a rule switched off.** Where
   inference finds a disagreement it can't report, because a type isn't fully
   known, it records the place, and the lint takes that expression as having any
-  type. Each site that records one cites an open KI (KI-179, KI-321, KI-322 and
-  KI-331), which `cargo xtask tidy` checks. No rule is off for any program.
+  type. Each site that records one cites an open KI (KI-179, KI-321 and
+  KI-322), which `cargo xtask tidy` checks. No rule is off for any program.
 - **What is unknown is counted.** `flux --metrics` reports `core_unsolved_types`,
   the comparisons that held only because a type is unknown.
 - **Generated code changed only through the bugs fixed**, since the passes see
@@ -643,7 +643,8 @@ backends compiled. Each was fixed here unless it says open:
 | KI-315, KI-324 | an expression had another one's type; an alias stayed in native's types |
 | KI-317, KI-320, KI-323 | inference accepted arithmetic on `!x`, an array whose elements disagree, and a projection past a tuple's end |
 | KI-332, KI-333, KI-334 | inference dropped a disagreement: a recursive result, a `let` of a nested call, a lambda's `;` and `return` |
-| KI-321, KI-322, KI-331 | open: indexing or projecting an unknown type, and a function value called with the wrong arguments |
+| KI-331 | a function value was called with the wrong number of arguments; fixed with KI-107 |
+| KI-321, KI-322 | open: indexing or projecting an unknown type |
 
 KI-335, a `return` that left the wrong function after `beta_reduce`, was found by
 KI-334's fixture. The lint can't see it: it is a pass's bug, for Phase 3.

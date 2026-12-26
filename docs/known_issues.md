@@ -349,27 +349,6 @@ and is imported later brings a second `flux_main`: "duplicate symbol
 
 **Workaround:** `--no-cache`.
 
-### KI-331 — A function value called with the wrong number of arguments compiles
-
-**Severity:** Medium (loud on the VM; natively see [KI-107](#ki-107)) · **Area:** `infer_call_typed_callee` (`src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** proposal 0213's Phase 2, whose typed lint reported it
-
-```flux
-fn add(a, b) { a + b }
-
-fn main() {
-    let f = add
-    let ignored = f(1)      // VM: E1000, want=2, got=1
-}
-```
-
-A call of a function by its own name with the wrong number of arguments is
-refused with E056, unless the function is generic ([KI-107](#ki-107)). Inference sees the same mismatch here, where `f`'s type is
-a function of two parameters, and says nothing. The typed lint skips such a call,
-since the program would otherwise stop with an internal error.
-
-**Likely fix:** report E056 from inference, for any callee whose type is a
-function.
-
 ### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance
 
 **Severity:** High (a correct program compiles and then fails) · **Area:** operator desugaring for library files (`desugar_changed_program`, `src/compiler/mod.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](known_issues_resolved.md#ki-076)
@@ -1080,7 +1059,7 @@ fixed.
 
 ### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
 
-**Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (0d5d14a2), and as far back as e1f1a90b · **From:** writing the `rbtree_poly` benchmark
+**Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** operators rewritten as method calls (`src/ast/desugar.rs`), and the arity check that ran after it; the cause isn't proven · **Verified:** 2026-12-11 (0d5d14a2), and as far back as e1f1a90b · **From:** writing the `rbtree_poly` benchmark
 
 ```flux
 fn pick<k: Ord>(a: k, b: k, c: Int) -> Int { if a < b { c } else { 0 } }
@@ -1117,6 +1096,12 @@ written in the source has its own id. Which callee reads that record hasn't been
 traced.
 
 `tests/parity/bench_rbtree_poly.flx` covers only `Int` keys because of this.
+
+On 2026-12-26 the program above printed `3` on `vm`, `vm_opt`, `llvm` and
+`llvm_opt`. So did the same function with `==`, and one that calls another bounded
+function that compares. It already did on the VM before the fix of
+[KI-107](known_issues_resolved.md#ki-107), which removed that arity check. The
+entry stays open until a fixture covers it.
 
 ### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
 
@@ -3111,48 +3096,6 @@ primop does and makes `array_get` a second name for `Flow.Array.get`.
 the bare element and fails out of range. Either is a typing change, so the
 fix needs `cargo xtask verify`.
 
-### KI-146 — A function imported unqualified can be called with too many arguments; natively the extras are dropped
-
-**Severity:** High (silent natively: the extra arguments are dropped) · **Area:** type inference, imports, native backend (`check_known_call_arity`, `src/compiler/expression.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** running `benchmarks/flux/qsort.flx` while repairing the benchmark scripts
-
-A call with too many arguments to a function that reached scope unqualified,
-through `exposing` or the auto-injected prelude, is not rejected at compile
-time. The VM stops at run time, and the native binary runs, ignores the extra
-arguments and exits 0:
-
-```flux
-fn main() with IO {
-    let a = reverse([1], [2])
-    print("#{a}")
-}
-```
-
-| Call | VM | Native |
-|---|---|---|
-| `reverse([1], [2])` (prelude) | run-time `E1000: wrong number of arguments: want=1, got=2` | prints `"[1]"` |
-| `concat([\|1\|], [\|2\|])` (prelude) | the same `E1000` | prints `"[]"` |
-| `length([\|1\|], [\|2\|])` after `import Flow.Array exposing (length)` | the same `E1000` | prints `"1"` |
-
-The same call through a module alias (`A.length([|1|], [|2|])` after
-`import Flow.Array as A`), and a call to a one-parameter function the program
-defines itself, both fail at compile time with E056 on both backends. So the
-arity check misses only names that an import brings in unqualified; the
-prelude is one such import (`import Flow.List exposing (..)` and the rest of
-`FLOW_PRELUDE_MODULES`, `src/driver/frontend.rs`).
-
-An annotation makes the type checker see the call, but it reports the wrong
-thing: `let xs: Array<Int> = concat([|1|], [|2|])` gives E300 "this value has
-type `List<_>`" instead of E056.
-
-`benchmarks/flux/qsort.flx` calls bare `concat` on arrays. That has meant
-`Flow.List.concat` since arrays left the prelude (ebfb9420), so the program
-failed with that E300 on both backends. It now calls `Flow.Array.concat`
-(6beb7782), which it needed whatever the fix here: once this is fixed the old
-call is an E056.
-
-Not yet known: whether too few arguments are caught on the same path, and why
-an unqualified import loses the arity that the alias path keeps.
-
 ### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it
 
 **Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
@@ -3483,46 +3426,6 @@ holds for:
 - `tests/programs/type_system/failing/97_hm_fun_return_mismatch_contextual.flx`
 - `tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
 - `tests/programs/type_system/failing/133_if_branch_value_span_precision.flx`
-
-### KI-107 — A generic function can be called with the wrong number of arguments; natively the call runs anyway
-
-**Severity:** High (natively a silent wrong answer, or a crash) · **Area:** type checking (`block_has_call_arity_error`, `src/compiler/statement.rs`), native backend (`lower_call_expr_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (14aaf1dd, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
-
-```flux
-fn add(a, b) { a + b }
-
-fn run() { add(1, 2, 3) }
-
-fn main() with IO { print(run()) }
-```
-
-The VM stops with `E1000`, wrong number of arguments. Natively the program
-prints 3 and exits 0. It should be refused with `E056`. Each program below was
-run six times on each way:
-
-| `run` calls | `vm`, `vm_opt` | `llvm` | `llvm_opt` |
-|---|---|---|---|
-| `add(1, 2, 3)` | `E1000` | prints 3 | prints 3 |
-| `one(1)`, for `fn one(a, b) { 7 }` | `E1000` | prints 7 | prints 7 |
-| `add(1)` | `E1000` | crashes, signal 11 | `E1009` |
-
-A call through a variable (`let f = add`, then `f(1)`) does the same.
-`tests/programs/runtime_errors/indirect_call_wrong_arity.flx`, which throws the
-result away, exited 0 in 15 of 20 native runs and crashed in the other 5.
-
-**Cause.** `block_has_call_arity_error` reads the callee's type with
-`hm_expr_type_strict_path`, which gives no answer for a type that still has
-variables in it, so a call to a generic function isn't checked. With
-`fn second(a: Int, b: Int) -> Int` the same calls get `E056`. The other arity
-check, `check_known_call_arity`, reads the type with `hm_expr_type_any` for this
-reason, but it runs only when a function is compiled from its AST, and this
-first check is what decides that.
-
-Natively the call is then lowered as a direct one, with the arguments it was
-given. In the LLVM, `add(1)` is `flux_add(i64 %v0)` for a function of two
-parameters, so `add` takes its second one from a register nobody set.
-
-[KI-331](#ki-331) shows the call through a variable.
 
 ### KI-110 — Natively, a module file without `main` that imports others fails to link
 
