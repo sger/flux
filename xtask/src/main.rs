@@ -107,6 +107,12 @@
 //! cargo xtask phase <phase>... [--dry-run] [-- <nextest args>]
 //! cargo xtask phase --list
 //!     run the tests for compiler phases (`affected.rs`)
+//! cargo xtask issues sync [--only <KI-nnn>] [--apply]
+//!     copy the open KIs of docs/known_issues.md to GitHub issues: create,
+//!     update and reopen them, and close the issue of a KI that moved to
+//!     the resolved file; only prints the changes without --apply; --only
+//!     takes one KI and prints its issue's text; needs `gh`, signed in
+//!     (`issues.rs`)
 //! cargo xtask bench <benchmark | core | extended | effects | classic | runtime | all> [--runs <n>] [--warmup <n>]
 //!                   [--full] [--save-baseline] [--no-check] [--no-readme]
 //!                   [--report-file <path>] [--no-vm] [--no-native] [--vms] [--no-build]
@@ -144,6 +150,7 @@ mod census;
 mod compare;
 mod fuzz;
 mod gate;
+mod issues;
 mod metrics;
 mod outcome;
 mod ownership;
@@ -181,6 +188,7 @@ const USAGE: &str = "usage:
   cargo xtask scale [--flux <path>] [<test>...]
   cargo xtask affected [<base ref>] [--path <path>]... [--dry-run] [-- <nextest args>]
   cargo xtask phase <phase>... [--dry-run] [-- <nextest args>] | --list
+  cargo xtask issues sync [--only <KI-nnn>] [--apply]
   cargo xtask bench <benchmark | core | extended | effects | classic | runtime | all> [--runs <n>] [--warmup <n>] [--full] [--save-baseline] [--no-check] [--no-readme] [--report-file <path>] [--no-vm] [--no-native] [--vms] [--no-build]
   cargo xtask bench <benchmark> --profile vm|native [--full] [--no-build]
   cargo xtask bench compile [<benchmark | group | all>] [--runs <n>] [--warmup <n>] [--save-baseline] [--report-file <path>] [--no-build]
@@ -462,6 +470,15 @@ fn dispatch(root: &Path, args: &[String]) -> Result<bool, String> {
             };
             args.finish()?;
             bench::run_bench(root, &options)
+        }
+        "issues" => {
+            if !args.flag("sync") {
+                return Err(format!("issues: only `issues sync` exists\n{USAGE}"));
+            }
+            let options =
+                issues::Options { only: args.value("--only")?, apply: args.flag("--apply") };
+            args.finish()?;
+            issues::sync(root, &options)
         }
         "tidy" => {
             args.finish()?;
