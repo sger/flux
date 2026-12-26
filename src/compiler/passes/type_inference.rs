@@ -80,6 +80,11 @@ impl Compiler {
 
         self.has_hm_diagnostics =
             hm_diagnostics.iter().any(|d| d.severity() == crate::diagnostics::Severity::Error);
+        self.miscounted_calls = hm_diagnostics
+            .iter()
+            .filter(|d| d.code() == Some("E056"))
+            .filter_map(|d| d.span())
+            .collect();
 
         // Proposal 0152, Phase 3: desugar named-field AST nodes into their
         // positional equivalents so every downstream phase (AST-fallback

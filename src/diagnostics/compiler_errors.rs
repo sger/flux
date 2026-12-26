@@ -1956,10 +1956,12 @@ pub fn type_unification_error(
 }
 
 /// Create a wrong-argument-count diagnostic (E056).
+///
+/// `fn_name` is `None` for a callee without a name, such as a lambda.
 pub fn wrong_argument_count(
     file: impl Into<Arc<str>>,
     call_span: Span,
-    fn_name: &str,
+    fn_name: Option<&str>,
     expected: usize,
     actual: usize,
     def_span: Option<Span>,
@@ -1970,28 +1972,33 @@ pub fn wrong_argument_count(
         .with_phase(super::types::DiagnosticPhase::TypeInference)
         .with_file(file)
         .with_span(call_span)
-        .with_message(format!(
-            "The `{fn_name}` function takes {expected} arguments, but {actual} were provided."
-        ))
+        .with_message(match fn_name {
+            Some(fn_name) => format!(
+                "The `{fn_name}` function takes {expected} arguments, but {actual} were provided."
+            ),
+            None => format!(
+                "This function takes {expected} argument{}, but {actual} {} provided.",
+                if expected == 1 { "" } else { "s" },
+                if actual == 1 { "was" } else { "were" },
+            ),
+        })
         .with_primary_label(
             call_span,
             format!("{actual} arguments provided here, expected {expected}"),
         );
 
-    let expected_call = format_call_skeleton(fn_name, expected);
+    let example = fn_name
+        .map(|fn_name| format!(", for example: `{}`", format_call_skeleton(fn_name, expected)))
+        .unwrap_or_default();
     if actual > expected {
         let extra = actual - expected;
-        diag = diag.with_help(format!(
-            "Remove {extra} extra argument(s), for example: `{expected_call}`."
-        ));
+        diag = diag.with_help(format!("Remove {extra} extra argument(s){example}."));
     } else if actual < expected {
         let missing = expected - actual;
-        diag = diag.with_help(format!(
-            "Add {missing} missing argument(s), for example: `{expected_call}`."
-        ));
+        diag = diag.with_help(format!("Add {missing} missing argument(s){example}."));
     }
 
-    if let Some(span) = def_span {
+    if let (Some(span), Some(fn_name)) = (def_span, fn_name) {
         diag = diag.with_secondary_label(
             span,
             format!("`{fn_name}` is defined with {expected} parameters"),

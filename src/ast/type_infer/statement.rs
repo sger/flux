@@ -24,6 +24,7 @@ impl<'a> InferCtx<'a> {
                 name,
                 span,
                 type_params,
+                parameters,
                 parameter_types,
                 return_type,
                 effects,
@@ -32,10 +33,7 @@ impl<'a> InferCtx<'a> {
             {
                 let scheme = self
                     .declared_fn_scheme(type_params, parameter_types, return_type, effects)
-                    .unwrap_or_else(|| {
-                        let v = self.env.alloc_infer_type_var();
-                        Scheme::mono(v)
-                    });
+                    .unwrap_or_else(|| self.function_placeholder(parameters.len()));
                 self.env.bind_with_span(*name, scheme, Some(*span));
             }
         }
@@ -79,6 +77,14 @@ impl<'a> InferCtx<'a> {
         self.report_ambiguous_uses(&binding_type, window);
     }
 
+    /// What a function without a complete signature is bound to until its body
+    /// is inferred: a variable, whose number of parameters is kept beside it.
+    fn function_placeholder(&mut self, arity: usize) -> Scheme {
+        let placeholder = self.env.alloc_type_var_id();
+        self.body_facts.placeholder_arity.insert(placeholder, arity);
+        Scheme::mono(InferType::Var(placeholder))
+    }
+
     /// Infer one binding group: every member is bound before any body is
     /// checked.
     ///
@@ -101,6 +107,7 @@ impl<'a> InferCtx<'a> {
                     name,
                     span,
                     type_params,
+                    parameters,
                     parameter_types,
                     return_type,
                     effects,
@@ -114,10 +121,7 @@ impl<'a> InferCtx<'a> {
                 }
                 let scheme = self
                     .declared_fn_scheme(type_params, parameter_types, return_type, effects)
-                    .unwrap_or_else(|| {
-                        let v = self.env.alloc_infer_type_var();
-                        Scheme::mono(v)
-                    });
+                    .unwrap_or_else(|| self.function_placeholder(parameters.len()));
                 self.env.bind_with_span(*name, scheme, Some(*span));
             }
         }
@@ -478,11 +482,11 @@ impl<'a> InferCtx<'a> {
     /// references to the outer definition instead of to it.
     fn predeclare_nested_functions(&mut self, block: &Block) {
         for stmt in &block.statements {
-            if let Statement::Function { name, span, .. } = stmt
+            if let Statement::Function { name, span, parameters, .. } = stmt
                 && !self.env.is_bound_in_current_scope(*name)
             {
-                let v = self.env.alloc_infer_type_var();
-                self.env.bind_with_span(*name, Scheme::mono(v), Some(*span));
+                let placeholder = self.function_placeholder(parameters.len());
+                self.env.bind_with_span(*name, placeholder, Some(*span));
             }
         }
     }
