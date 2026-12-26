@@ -48,6 +48,13 @@ def lentToCall := con 0 0 [] (call 1 [] [0] (drop 0 (ret 1)))
 /-- An Int in a box can be copied and released any number of times. -/
 def plainField := plain 0 (con 1 1 [0] (drop 0 (drop 0 (dup 0 (ret 1)))))
 
+/-- Two boxes hold one Int. The first is taken apart, and then the Int is too,
+which must free nothing: the second box still reads it. -/
+def plainTakenApart := plain 0 (con 1 1 [0] (con 2 1 [0] (matchOn 1 1 [3]
+  (dropSpec 1 (freeShell 1 (dropSpec 3 (freeShell 3 (readSecond 4)) (drop 3 (readSecond 5))))
+    (ret 2)) (ret 2))))
+where readSecond (x : Var) := matchOn 2 1 [x] (dup x (drop 2 (ret x))) stop
+
 def viewCopied := pair (view 3 2 (dup 3 (drop 2 (ret 3))))
 
 def bothBranches := con 0 0 [] (branch (ret 0) (dup 0 (drop 0 (branch (ret 0) stop))))
@@ -59,7 +66,7 @@ def lentCopied := lent (dup 2 (call 3 [2] [] (drop 3 (ret 1))))
 
 def good : List Expr :=
   [copyThenDrop, swapUnique, swapShared, freeShellKeepsField, reuseAfterCopies, copyGiven,
-    lentToCall, plainField, viewCopied, lentCopied]
+    lentToCall, plainField, plainTakenApart, viewCopied, lentCopied]
 
 example : good.all clean = true := by decide
 example : good.all check = true := by decide
