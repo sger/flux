@@ -802,6 +802,9 @@ fn plan_expr(
                     Vec::new()
                 };
 
+                let gives_whole_away = matches!(&pat, crate::core::CorePat::Var(whole)
+                    if rhs_plan.env_before.is_owned(whole.id));
+
                 let mut rhs = rhs_plan.expr;
 
                 let mut env_without_pats = branch_env.clone();
@@ -822,6 +825,7 @@ fn plan_expr(
                     pat_ids,
                     kept_fields,
                     head_drop,
+                    gives_whole_away,
                     owned_views,
                 });
             }
@@ -829,6 +833,12 @@ fn plan_expr(
             let joined = join_branch_envs(
                 &branch_plans.iter().map(|arm| arm.env_without_pats.clone()).collect::<Vec<_>>(),
             );
+            let consumed = scrutinee_var.as_ref().filter(|sv| {
+                scope.get(&sv.id).is_some_and(|binder| binder.rep.needs_rc())
+                    && !scope.views.contains(&sv.id)
+                    && !scope.lent(sv.id, field_parents)
+                    && branch_plans.iter().any(|arm| arm.head_drop || arm.gives_whole_away)
+            });
             let alts = branch_plans
                 .into_iter()
                 .map(
@@ -841,6 +851,7 @@ fn plan_expr(
                          pat_ids,
                          kept_fields,
                          head_drop,
+                         gives_whole_away: _,
                          owned_views,
                      }| {
                         let compensation: Vec<_> = joined
@@ -973,6 +984,14 @@ fn plan_expr(
                 scope,
                 field_parents,
             );
+            // @KI-355: an arm above used the matched value up, so this match
+            // takes its reference and doesn't only read it. Otherwise an
+            // enclosing match never releases the value in its other arms, and
+            // an arm that owns it as a field never copies it.
+            let mut env_before = scrutinee_plan.env_before;
+            if let Some(sv) = consumed {
+                env_before.mark_owned(sv.id);
+            }
 
             AetherPlan {
                 expr: CoreExpr::Case {
@@ -981,7 +1000,7 @@ fn plan_expr(
                     join_ty,
                     span,
                 },
-                env_before: scrutinee_plan.env_before,
+                env_before,
             }
         }
         CoreExpr::Con { tag, fields, span } => {
@@ -1583,6 +1602,8 @@ struct PlannedArm {
     kept_fields: Vec<(CoreBinder, bool)>,
     /// Whether the arm releases the matched cell at its head.
     head_drop: bool,
+    /// Whether the arm names the whole matched value and gives it away.
+    gives_whole_away: bool,
     /// Views of a value this arm releases to balance another arm, planned
     /// as owned: each holds the copy taken above that release.
     owned_views: Vec<CoreBinder>,
