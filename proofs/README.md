@@ -171,10 +171,9 @@ has to write it too, or skip it with a reason.
 
 ## What comes next
 
-1. Close the gaps in `verify.rs` that the model shows.
-2. Extend the model to the functions the comparison skips, those with a handler
+1. Extend the model to the functions the comparison skips, those with a handler
    first.
-3. Prove that a plan the checker accepts never uses freed memory and never frees
+2. Prove that a plan the checker accepts never uses freed memory and never frees
    it twice.
-4. Model a second part of the compiler: one Core simplification pass, and a
+3. Model a second part of the compiler: one Core simplification pass, and a
    proof that it keeps a program's meaning.
