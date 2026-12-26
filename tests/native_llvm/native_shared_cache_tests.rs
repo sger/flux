@@ -332,3 +332,42 @@ fn another_compiler_build_does_not_link_the_cached_support_object_ki197() {
         "build-b linked the support object build-a wrote: {after_b:?}"
     );
 }
+
+/// `Logs` performed the number the first program gave `Log`, which the second
+/// program handled under another number (KI-359).
+#[test]
+fn a_program_handles_an_effect_of_a_shared_module_ki359() {
+    let scratch = Scratch::new("shared-cache-effect");
+    scratch.write(
+        "Logs.flx",
+        r"module Logs {
+    effect Log { emit: String -> Int }
+
+    public fn note(s: String) -> Int with Log { perform Log.emit(s) }
+}
+",
+    );
+    scratch.write(
+        "first.flx",
+        r#"import Logs exposing (..)
+
+fn main() with IO { print(Logs.note("a") handle Log { emit(resume, s) -> resume(1) }) }
+"#,
+    );
+    scratch.write(
+        "second.flx",
+        r#"import Flow.Fs as Fs
+import Logs exposing (..)
+
+type Fruit = Apple | Pear(Int)
+
+fn main() with IO {
+    let fruit = Pear(3)
+    print(fruit)
+    print(Logs.note("a") handle Log { emit(resume, s) -> resume(2) })
+}
+"#,
+    );
+    assert_eq!(run_native(&scratch, "first.flx").trim(), "1");
+    assert_eq!(run_native(&scratch, "second.flx").trim(), "Pear(3)\n2");
+}
