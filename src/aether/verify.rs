@@ -2565,6 +2565,68 @@ mod tests {
         assert_ne!(contract_errors(&bare), vec![]);
     }
 
+    /// `f(x)` hands over the only reference `x` has.
+    #[test]
+    fn a_value_dropped_after_it_was_given_away_is_rejected() {
+        let mut interner = Interner::new();
+        let [f, x, a] = ["f", "x", "a"].map(|name| interner.intern(name));
+        let (f, x, a) = (binder(1, f), binder(2, x), binder(3, a));
+        let given_then_dropped = |arg| {
+            let body = CoreExpr::Let {
+                var: a,
+                rhs: Box::new(give(f, arg)),
+                body: Box::new(drop_in(x, v(a))),
+                span: s(),
+            };
+            lam(vec![f, x], body)
+        };
+        assert_eq!(contract_errors(&given_then_dropped(dup(x, v(x)))), vec![]);
+        assert_ne!(contract_errors(&given_then_dropped(v(x))), vec![]);
+    }
+
+    /// Releasing the cell already released `h`.
+    #[test]
+    fn a_field_dropped_after_its_cell_needs_a_copy() {
+        let mut interner = Interner::new();
+        let [xs, h, t] = ["xs", "h", "t"].map(|name| interner.intern(name));
+        let (xs, h, t) = (binder(1, xs), binder(2, h), binder(3, t));
+        let zero = || CoreExpr::Lit(CoreLit::Int(0), s());
+
+        let copied = lam(vec![xs], on_cons(xs, h, t, dup(h, drop_in(xs, drop_in(h, zero())))));
+        assert_eq!(contract_errors(&copied), vec![]);
+
+        let bare = lam(vec![xs], on_cons(xs, h, t, drop_in(xs, drop_in(h, zero()))));
+        assert_ne!(contract_errors(&bare), vec![]);
+    }
+
+    /// `k` is read out of `t`, whose copy is its last reference once `xs` is
+    /// released, so giving `t` away may free `k`.
+    #[test]
+    fn a_field_of_a_field_is_gone_once_the_last_copy_holding_it_is() {
+        let mut interner = Interner::new();
+        let [f, xs, h, t] = ["f", "xs", "h", "t"].map(|name| interner.intern(name));
+        let [k, rest, a] = ["k", "rest", "a"].map(|name| interner.intern(name));
+        let (f, xs, h, t) = (binder(1, f), binder(2, xs), binder(3, h), binder(4, t));
+        let (k, rest, a) = (binder(5, k), binder(6, rest), binder(7, a));
+        let give_t_then = |read| CoreExpr::Let {
+            var: a,
+            rhs: Box::new(give(f, v(t))),
+            body: Box::new(give(f, read)),
+            span: s(),
+        };
+        // The other arm releases its copy too, so only the first one varies.
+        let plan = |arm| {
+            let zero = CoreExpr::Lit(CoreLit::Int(0), s());
+            let inner = on_con(t, CoreTag::Cons, vec![k, rest], None, arm, drop_in(t, zero));
+            lam(vec![f, xs], on_cons(xs, h, t, dup(t, drop_in(xs, inner))))
+        };
+        assert_eq!(contract_errors(&plan(dup(k, give_t_then(v(k))))), vec![]);
+        assert!(
+            contract_errors(&plan(give_t_then(dup(k, v(k)))))
+                .contains(&AetherErrorKind::UsedAfterRelease)
+        );
+    }
+
     /// Outside a `DropSpecialized`, lowering releases the old fields of a cell
     /// it writes over, so `h` may be gone once `xs` is reused.
     #[test]
