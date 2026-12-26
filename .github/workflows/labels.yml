@@ -1,0 +1,63 @@
+name: Labels
+
+# The "Change Type" boxes of a pull request decide its labels, so nobody sets
+# them by hand.
+#
+# `pull_request_target` gives the token write access on a pull request from a
+# fork too. That is safe only while this workflow never checks out or runs the
+# pull request's code, and never puts its text into a script.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+
+jobs:
+  sync:
+    name: change type
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+
+    steps:
+      - name: Match the labels to the ticked boxes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Read now and not from the event, which is out of date when the
+          # description was edited again while this run waited.
+          boxes=$(gh api "repos/$REPO/pulls/$PR" -q '.body // ""' | tr -d '\r' |
+            awk '/^## /{ on = /^## Change Type/ } on && /^- \[[ xX]\] /')
+          if [ -z "$boxes" ]; then
+            echo "No Change Type boxes in the description: labels left alone."
+            exit 0
+          fi
+          current=$(gh api --paginate "repos/$REPO/issues/$PR/labels" -q '.[].name')
+
+          while IFS='|' read -r box label; do
+            ticked=no
+            has=no
+            if grep -qiE "^- \[x\] $box" <<< "$boxes"; then ticked=yes; fi
+            if grep -qxF "$label" <<< "$current"; then has=yes; fi
+            if [ "$ticked$has" = yesno ]; then
+              echo "+ $label"
+              gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=$label" --silent
+            elif [ "$ticked$has" = noyes ]; then
+              echo "- $label"
+              gh api -X DELETE "repos/$REPO/issues/$PR/labels/$label" --silent
+            fi
+          done <<'BOXES'
+          Feature|feature
+          Bug fix|bug
+          Performance|perf
+          Refactor|refactor
+          Docs|docs
+          Release/Infra|infra
+          BOXES
