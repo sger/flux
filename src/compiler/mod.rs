@@ -7140,6 +7140,17 @@ impl Compiler {
         Ok(out)
     }
 
+    /// Every function's ownership plan, for the Lean checker (`aether::export`).
+    #[allow(clippy::result_large_err)]
+    pub fn dump_aether_plans(
+        &mut self,
+        program: &Program,
+        optimize: bool,
+    ) -> Result<String, Diagnostic> {
+        let aether = self.lower_aether_report_program(program, optimize)?;
+        Ok(crate::aether::export::export_program(&aether, &self.interner))
+    }
+
     /// Dump an Aether-native ownership report showing per-function lowering decisions.
     #[allow(clippy::result_large_err)]
     pub fn dump_aether_report(

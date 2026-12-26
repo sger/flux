@@ -81,6 +81,8 @@ Flags:
   --dump-aether      Show Aether memory model report (per-function reuse/drop stats)
   --dump-aether=debug
                     Show detailed Aether debug report (borrow signatures, call modes, dup/drop, reuse)
+  --dump-aether=plans
+                    Write each function's ownership plan for the Lean checker in proofs/aether
   --native           Compile via Core IR -> LLVM text IR -> native binary (requires LLVM tools)
   --vm               Compile via the bytecode VM, overriding a package profile
   --emit-llvm        Emit LLVM IR text (.ll) to stdout (with --native)
