@@ -28,11 +28,14 @@ pub(crate) fn handle_dumps(request: DumpRequest<'_>) -> bool {
         if request.native {
             request.compiler.enable_owned_clones(request.merged_program);
         }
-        match request.compiler.dump_aether_report(
-            request.merged_program,
-            request.enable_optimize,
-            request.dump_aether == AetherDumpMode::Debug,
-        ) {
+        let (program, optimize) = (request.merged_program, request.enable_optimize);
+        let report = if request.dump_aether == AetherDumpMode::Plans {
+            request.compiler.dump_aether_plans(program, optimize)
+        } else {
+            let debug = request.dump_aether == AetherDumpMode::Debug;
+            request.compiler.dump_aether_report(program, optimize, debug)
+        };
+        match report {
             Ok(report) => println!("{report}"),
             Err(diag) => {
                 emit_diagnostics(DiagnosticRenderRequest {

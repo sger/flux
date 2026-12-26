@@ -17,8 +17,15 @@ inductive Outcome where
   | bothReject
   /-- `verify.rs` reports the view given away, but doesn't stop the build. -/
   | knownView
+  /-- `verify.rs` rejects how the plan is written, and it misuses no memory. -/
+  | shapeRule
   | onlyModelRejects (err : Err)
   | onlyRustRejects
+
+/-- Errors of `verify.rs` about how a plan is written, which this model accepts. -/
+def shapeRules : List String :=
+  ["InvalidAetherCallModes", "InvalidAetherCallGuards", "InvalidFieldMask",
+    "InvalidDropSpecializedScrutinee", "InvalidDropSpecializedUse"]
 
 def compare (rust : String) (views : Nat) (e : Expr) : Outcome :=
   match rust == "ok", error? .sound e with
@@ -27,12 +34,14 @@ def compare (rust : String) (views : Nat) (e : Expr) : Outcome :=
     if 0 < views && (error? { viewConsumed := false } e).isNone then .knownView
     else .onlyModelRejects err
   | false, some _ => .bothReject
-  | false, none => .onlyRustRejects
+  | false, none =>
+    if (rust.splitOn ",").all shapeRules.contains then .shapeRule else .onlyRustRejects
 
 structure Tally where
   accept : Nat := 0
   reject : Nat := 0
   known : Nat := 0
+  shape : Nat := 0
   modelOnly : Nat := 0
   rustOnly : Nat := 0
   unread : Nat := 0
@@ -52,6 +61,7 @@ def Tally.line (t : Tally) (line : String) : IO Tally := do
       | .bothAccept => return { t with accept := t.accept + 1 }
       | .bothReject => return { t with reject := t.reject + 1 }
       | .knownView => return { t with known := t.known + 1 }
+      | .shapeRule => return { t with shape := t.shape + 1 }
       | .onlyModelRejects err =>
         IO.println s!"only the model rejects\t{name}\t{repr err}"
         return { t with modelOnly := t.modelOnly + 1 }
@@ -70,6 +80,7 @@ def main : IO UInt32 := do
   IO.println s!"both accept: {t.accept}"
   IO.println s!"both reject: {t.reject}"
   IO.println s!"a view given away, which verify.rs only reports: {t.known}"
+  IO.println s!"verify.rs rejects only how it is written: {t.shape}"
   IO.println s!"only the model rejects: {t.modelOnly}"
   IO.println s!"only verify.rs rejects: {t.rustOnly}"
   IO.println s!"could not be read: {t.unread}"
