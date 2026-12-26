@@ -166,6 +166,53 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-360 — Natively, undoing an edit runs the program as it was before the undo
+
+**Severity:** High (silent wrong output) · **Area:** native backend, reuse of the linked binary (`should_skip_native_relink`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](#ki-145), while checking when a program is linked again
+
+Run a file natively, edit it, run it, undo the edit and run it again. With
+`fn main() with IO { print(1) }`, then `print(2)`, then `print(1)`:
+
+```
+1
+2
+2
+```
+
+The binary is linked again only when this build compiled an object. After the undo
+every object is in the cache from the first run, so nothing is compiled and the
+binary of the second run is used. The binary's name is the file's name, so two
+programs in different directories with one file name and one cache do the same.
+
+**Workaround:** `--no-cache`.
+
+### KI-359 — Natively, a cached module's effect isn't handled by another program
+
+**Severity:** High (a correct program stops) · **Area:** native backend, module cache (`lower_perform_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the object test of [KI-145](#ki-145), which compares what two programs cache
+
+```flux
+// Logs.flx
+module Logs {
+    effect Log { emit: String -> Int }
+
+    public fn note(s: String) -> Int with Log { perform Log.emit(s) }
+}
+```
+
+Two programs handle `Log` around `Logs.note("a")`. The second also declares a type
+and imports `Flow.Fs`. Built natively after the first into the same cache, it
+stops with `flux_perform: unhandled effect`. On a cold cache, and on the VM, it
+prints its result.
+
+An effect and its operations are known at run time by the numbers of their names in
+the compiler's table of names, which depend on everything the program names. The
+cached `Logs` performs the first program's number and the second program handles
+another one. A number that belongs to another effect would run the wrong handler.
+[KI-025](#ki-025) is the same mistake in the VM's cache.
+
+Repro: `a_program_handles_an_effect_of_a_shared_module_ki359` in
+`tests/native_llvm/native_shared_cache_tests.rs`.
+
 ### KI-358 — Natively, a field read fails when a type in another module shares the constructor's name
 
 **Severity:** High (a correct program compiles and then stops; there is a workaround) · **Area:** native backend, field access across modules; the cause isn't traced · **Verified:** 2026-12-26 (7fb4ad42, `vm`, `vm_opt` and `llvm`) · **From:** the programs for [KI-357](#ki-357)
