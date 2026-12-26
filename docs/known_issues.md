@@ -68,6 +68,25 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-354 — Natively, `read_stdin` reads one line, where the VM reads all the input
+
+**Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line_untaped`, `runtime/c/flux_rt.c`; `read_stdin` maps to it in `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-26 (7abecd7b) · **From:** fixing [KI-352](known_issues_resolved.md#ki-352)
+
+```flux
+fn main() with IO { print(read_stdin()) }
+```
+
+| Input | VM | native |
+|---|---|---|
+| `one` and `two`, a line each | both lines, each with its line break | `"one"` |
+| a line of 5000 characters, then `bb` | 5004 characters | the first 4095 |
+
+Native code reads one line, up to 4095 characters, and drops its line break. A program that
+calls `read_stdin` again gets the next line natively and `""` on the VM.
+
+The fix has to decide what `read_stdin` means. Its name and the VM say all of the input, and
+a program that reads one line at a time would then need an operation of its own.
+
 ### KI-353 — A class instance isn't found in a file that doesn't import the type's module
 
 **Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (0f142ee5, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
@@ -100,25 +119,6 @@ imports by name. That fix added the types and not the instances. Adding them als
 cache to notice a changed instance two modules away, as `types_fingerprint` does for types.
 
 **Workaround:** import the module that declares the type.
-
-### KI-352 — Natively, the text of a value over about 4 KB is cut, or the program crashes
-
-**Severity:** High (a silent wrong answer, or a write past a stack buffer) · **Area:** native value formatting (`flux_to_string` in `runtime/c/flux_rt.c`, `flux_hamt_format` in `runtime/c/hamt.c`) · **Verified:** 2026-12-26 (0f142ee5) · **From:** fixing [KI-343](known_issues_resolved.md#ki-343)
-
-`to_string` and interpolation build the text of a list, array, tuple, map or constructor in a
-buffer of 4096 bytes.
-
-| | VM | native |
-|---|---|---|
-| `len(to_string(Some(s)))`, `s` of 8192 characters | 8200 | 6: `s` is left out |
-| `len(to_string([s]))` | 8196 | 2 |
-| `len(to_string(xs))`, `xs` a list of 1 to 1000 | 4893 | stops with SIGABRT |
-
-An element that doesn't fit is left out with no error. The list printer keeps adding
-separators after that, so its position passes the end of the buffer and it writes there. The
-other printers stop their loop before the end.
-
-`print(xs)` writes the parts straight to the output, and is right.
 
 ### KI-351 — Natively, an Int in a constructor's field is always a uniform word
 

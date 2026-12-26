@@ -6,6 +6,35 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-352 — Natively, the text of a value over about 4 KB is cut, or the program crashes — FIXED 2026-12-26
+
+**Severity:** High (a silent wrong answer, or a write past a stack buffer) · **Area:** native value formatting (`flux_to_string` in `runtime/c/flux_rt.c`, `flux_hamt_format` in `runtime/c/hamt.c`) · **Verified:** 2026-12-26 (0f142ee5) · **From:** fixing [KI-343](known_issues_resolved.md#ki-343)
+
+`to_string` and interpolation build the text of a list, array, tuple, map or constructor in a
+buffer of 4096 bytes.
+
+| | VM | native |
+|---|---|---|
+| `len(to_string(Some(s)))`, `s` of 8192 characters | 8200 | 6: `s` is left out |
+| `len(to_string([s]))` | 8196 | 2 |
+| `len(to_string(xs))`, `xs` a list of 1 to 1000 | 4893 | stops with SIGABRT |
+
+An element that doesn't fit is left out with no error. The list printer keeps adding
+separators after that, so its position passes the end of the buffer and it writes there. The
+other printers stop their loop before the end.
+
+`print` of a map was cut the same way, and never released the text it made. `print` of any
+other value writes the parts straight to the output, and was right.
+
+**Fixed.** Every value appends its text to one buffer that grows (`flux_text_value` in
+`runtime/c/flux_rt.c`, `flux_text_hamt` in `runtime/c/hamt.c`). The buffer is the one the JSON
+writer already had, now shared as `FluxTextBuf`. `print` of a map uses it too, and frees it.
+
+A map's keys are turned into text once and then sorted. Before, each comparison made two
+strings, and the text of a map with 10,000 entries took 3.5 s. It now takes about 0.01 s.
+
+Pinned by `tests/parity/to_string_large_values_ki352.flx` and `runtime/c/tests/text_test.c`.
+
 ### KI-344 — Natively, a public type's fields can't be read in a file that doesn't import its module — FIXED 2026-12-26
 
 **Severity:** Medium (a loud failure, but only when the program runs) · **Area:** native module compilation (`build_module_compiler`, `src/driver/module_compile.rs`) · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
