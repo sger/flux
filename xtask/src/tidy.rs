@@ -2,14 +2,15 @@
 //! way `tests/README.md` says, as rustc's `x test tidy` does, that a
 //! fixture named for an error code expects that code, that every known
 //! flake and every exemption from the typed Core lint cites an open KI, and
-//! that every open KI has a severity. Rules that live only in prose drift;
-//! these fail the build instead.
+//! that known issues and their tags have the right form (`ki_format.rs`).
+//! Rules that live only in prose drift; these fail the build instead.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use crate::affected::{Repo, declared_modules, relative_to};
 use crate::census::{KnownIssues, ki_in};
+use crate::ki_format;
 use crate::verify::cargo;
 
 pub fn run(root: &Path) -> Result<bool, String> {
@@ -40,13 +41,13 @@ pub fn run(root: &Path) -> Result<bool, String> {
     let known = KnownIssues::load(root)?;
     problems.extend(uncited_flakes(&nextest, &known));
     problems.extend(uncited_exemptions(&rust_sources(&root.join("src/ast/type_infer"))?, &known));
-    problems.extend(without_severity(&known));
+    problems.extend(ki_format::problems(root)?);
     for problem in &problems {
         println!("tidy: {problem}");
     }
     if problems.is_empty() {
         println!(
-            "tidy: formatted, tests/ matches tests/README.md, every known flake and typed-lint exemption cites an open KI, and every open KI has a severity"
+            "tidy: formatted, tests/ matches tests/README.md, every known flake and typed-lint exemption cites an open KI, and known issues and their tags are well formed"
         );
     }
     Ok(problems.is_empty())
@@ -317,22 +318,6 @@ fn uncited_flakes(nextest: &str, known: &KnownIssues) -> Vec<String> {
         .collect()
 }
 
-/// `cargo xtask issues sync` labels each open KI's GitHub issue with its
-/// severity, so it refuses to run while one has none.
-pub fn without_severity(known: &KnownIssues) -> Vec<String> {
-    known
-        .issues
-        .iter()
-        .filter(|issue| issue.open && issue.severity.is_none())
-        .map(|issue| {
-            format!(
-                "docs/known_issues.md: {} is open and doesn't start with `**Severity:** High`, `Medium` or `Low`",
-                issue.id
-            )
-        })
-        .collect()
-}
-
 /// Every `.rs` file under `dir`, with its text.
 fn rust_sources(dir: &Path) -> Result<Vec<(String, String)>, String> {
     let error = |e: std::io::Error| format!("{}: {e}", dir.display());
@@ -383,16 +368,6 @@ fn uncited_exemptions(sources: &[(String, String)], known: &KnownIssues) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_open_ki_needs_a_severity_and_a_resolved_one_does_not() {
-        let known = KnownIssues::parse(
-            "## Open\n### KI-001 — A\n\n**Severity:** Low · **Area:** VM\n### KI-002 — B\n\nText.\n## Resolved\n### KI-003 — C\n",
-        );
-        let problems = without_severity(&known);
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("KI-002"), "{problems:?}");
-    }
 
     const README: &str =
         "```\ntests/\n├── support/          Helpers\n└── parity/           Programs\n```\n";

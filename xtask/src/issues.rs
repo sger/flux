@@ -15,7 +15,6 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::census::{Issue, KnownIssues, Severity, ki_in};
-use crate::tidy::without_severity;
 
 pub struct Options {
     /// One KI's number, to look at or change nothing else.
@@ -140,6 +139,22 @@ fn describe(change: &Change) -> String {
         }
         Action::Close(number) => format!("close   #{number} {title}"),
     }
+}
+
+/// An issue's label comes from its KI's severity, so nothing is planned while
+/// an open one has none.
+fn without_severity(known: &KnownIssues) -> Vec<String> {
+    known
+        .issues
+        .iter()
+        .filter(|issue| issue.open && issue.severity.is_none())
+        .map(|issue| {
+            format!(
+                "docs/known_issues.md: {} is open and doesn't start with `**Severity:** High`, `Medium` or `Low`",
+                issue.id
+            )
+        })
+        .collect()
 }
 
 /// The changes that make GitHub match the files, in KI order, or the reasons
@@ -539,6 +554,16 @@ Gone.
         assert_eq!(problems.len(), 3, "{problems:?}");
         let known = KnownIssues::parse("## Open\n### KI-001 — No severity\n");
         assert_eq!(plan(&known, &[], URL).unwrap_err().len(), 1);
+    }
+
+    #[test]
+    fn an_open_ki_needs_a_severity_and_a_resolved_one_does_not() {
+        let known = KnownIssues::parse(
+            "## Open\n### KI-001 — A\n\n**Severity:** Low · **Area:** VM\n### KI-002 — B\n\nText.\n## Resolved\n### KI-003 — C\n",
+        );
+        let problems = without_severity(&known);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("KI-002"), "{problems:?}");
     }
 
     #[test]

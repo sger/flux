@@ -151,6 +151,7 @@ mod compare;
 mod fuzz;
 mod gate;
 mod issues;
+mod ki_format;
 mod metrics;
 mod outcome;
 mod ownership;
