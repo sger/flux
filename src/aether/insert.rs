@@ -4812,6 +4812,60 @@ mod tests {
         assert_contract(&rewritten);
     }
 
+    /// `match xs { [_ | _] -> { let s = redo(xs); .. }, [_ | t] -> { let s =
+    /// redo(t); .. }, _ -> 0 }`, with `redo` a match written out in place that
+    /// builds the cell again. It uses its value up, so the arms that keep `xs`
+    /// release it, and the arm that takes `t` apart copies it first.
+    #[test]
+    fn a_value_matched_again_in_one_arm_is_released_in_the_others_ki355() {
+        let mut interner = Interner::new();
+        let registry = release_registry(&mut interner);
+        let xs = binder(&mut interner, 1, "xs");
+        let [h1, t1, h2, t2] =
+            [(2, "h1"), (3, "t1"), (4, "h2"), (5, "t2")].map(|(n, s)| binder(&mut interner, n, s));
+        let own = interner.intern("own");
+        let arm = |pat, rhs| CoreAlt { pat, guard: None, rhs, span: Span::default() };
+        let mut redo_then_give = |from: u32, value: CoreBinder| {
+            let [h, t, other, s, a] = [(0, "h"), (1, "t"), (2, "other"), (3, "s"), (4, "a")]
+                .map(|(n, name)| binder(&mut interner, from + n, name));
+            let again = CoreExpr::Con {
+                tag: crate::core::CoreTag::Cons,
+                fields: vec![var(h), var(t)],
+                span: Span::default(),
+            };
+            let redo = CoreExpr::Case {
+                scrutinee: Box::new(var(value)),
+                alts: vec![arm(cons(h, t), again), arm(CorePat::Var(other), var(other))],
+                join_ty: None,
+                span: Span::default(),
+            };
+            let zero = CoreExpr::Lit(CoreLit::Int(0), Span::default());
+            let_in(s, redo, let_in(a, call(own, vec![var(s)]), zero))
+        };
+        let again = redo_then_give(10, xs);
+        let field = redo_then_give(20, t2);
+        let expr = lam(
+            vec![xs],
+            CoreExpr::Case {
+                scrutinee: Box::new(var(xs)),
+                alts: vec![
+                    arm(cons(h1, t1), again),
+                    arm(cons(h2, t2), field),
+                    arm(CorePat::Wildcard, CoreExpr::Lit(CoreLit::Int(0), Span::default())),
+                ],
+                join_ty: None,
+                span: Span::default(),
+            },
+        );
+
+        let planned = insert_dup_drop_with_registry(expr, &registry);
+        assert_eq!(dups(first_arm_rhs(&planned, 1), t2), 1, "{planned:?}");
+        for arm in 0..3 {
+            assert_eq!(drops(first_arm_rhs(&planned, arm), xs), 1, "arm {arm}: {planned:?}");
+        }
+        assert_contract(&planned);
+    }
+
     /// `letrec f = fn(n) { n } in let r = f(1) in r`: a local function only
     /// called is released after its call (R1; its per-call self closure is
     /// R5's).

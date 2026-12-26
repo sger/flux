@@ -1,0 +1,92 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-355, a field matched again was changed in place while its cell still held it
+// parity-expected-stdout-begin
+// "R(B(..)B(..))"
+// "B(B(..)B(R(..).))"
+// "R(B(..)B(..))"
+// "B(B(..)B(..))"
+// "B(R(B(..)B(..)).)"
+// "B(B(..)B(..))"
+// parity-expected-stdout-end
+type Color = Red | Black
+type Tree = Leaf | Node(Color, Tree, Int, Tree)
+type Step = Step(Tree, Bool)
+
+fn join(l: Tree, k: Int, r: Tree) -> Tree {
+    match l {
+        Leaf -> Node(Black, l, k, r),
+        Node(_, a, n, b) -> Node(Black, Node(Red, a, n, b), k, r),
+    }
+}
+
+// The first arm takes `l` apart again, and the second takes `rx` apart: each
+// needs a reference of its own, since the caller's tree may still hold both.
+fn step(l: Tree, k: Int, r: Tree) -> Step {
+    match l {
+        Node(Black, _, _, _) ->
+            Step(
+                join(
+                    match l {
+                        Node(_, a, n, b) -> Node(Red, a, n, b),
+                        other -> other,
+                    },
+                    k,
+                    r,
+                ),
+                true,
+            ),
+        Node(Red, lx, kx, rx) ->
+            Step(
+                Node(
+                    Black,
+                    lx,
+                    kx,
+                    join(
+                        match rx {
+                            Node(_, a, n, b) -> Node(Red, a, n, b),
+                            other -> other,
+                        },
+                        k,
+                        r,
+                    ),
+                ),
+                false,
+            ),
+        _ -> Step(Leaf, false),
+    }
+}
+
+fn colors(tree: Tree) -> String {
+    match tree {
+        Leaf -> ".",
+        Node(Red, l, _, r) -> "R(#{colors(l)}#{colors(r)})",
+        Node(Black, l, _, r) -> "B(#{colors(l)}#{colors(r)})",
+    }
+}
+
+fn tree_of(s: Step) -> Tree {
+    match s {
+        Step(t, _) -> t,
+    }
+}
+
+// Recursive, so the nodes are built at run time and are not constants.
+fn node(color: Color, n: Int) -> Tree {
+    if n > 10 { node(color, n - 1) } else { Node(color, Leaf, n, Leaf) }
+}
+
+fn build(color: Color, n: Int) -> Tree {
+    Node(color, node(Black, n), n + 1, node(Black, n + 2))
+}
+
+fn main() with IO {
+    let red = build(Red, 20)
+    print(colors(red))
+    print(colors(tree_of(step(red, 9, Leaf))))
+    print(colors(red))
+    let black = build(Black, 20)
+    print(colors(black))
+    print(colors(tree_of(step(black, 9, Leaf))))
+    print(colors(black))
+}
