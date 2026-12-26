@@ -105,13 +105,114 @@ fn main() with IO {
 }
 
 #[test]
-#[ignore = "KI-145: a cached stdlib object keeps the constructor tags of the program that built it"]
 fn a_program_reads_its_file_after_another_built_the_stdlib() {
     let scratch = Scratch::new("shared-cache");
     scratch.write("first.flx", FIRST);
     scratch.write("second.flx", SECOND);
     run_native(&scratch, "first.flx");
     assert_eq!(run_native(&scratch, "second.flx").trim(), "\"payload\"");
+}
+
+/// Two programs that import different modules compile the ones they share to
+/// the same objects. Whatever differs is a fact about the program, which the
+/// next program to link the object doesn't share (KI-145).
+#[test]
+#[cfg_attr(windows, ignore = "a COFF object carries the time it was made")]
+fn a_module_compiles_to_the_same_object_in_any_program_ki145() {
+    let objects = |name: &str, source: &str| {
+        let scratch = Scratch::new(name);
+        scratch.write("program.flx", source);
+        run_native(&scratch, "program.flx");
+        let mut objects = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(scratch.cache_dir().join("native")).expect("a cache") {
+            let path = entry.expect("an entry").path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".o") && !name.starts_with("program-") {
+                objects.insert(name, std::fs::read(&path).expect("an object"));
+            }
+        }
+        objects
+    };
+    let first = objects("same-object-first", FIRST);
+    let second = objects(
+        "same-object-second",
+        "import Flow.Fs as Fs\nimport Flow.Channel as C\n\ntype Fruit = Apple | Pear(Int)\n\n\
+         fn main() with IO { print(Pear(1)) }\n",
+    );
+    let shared: Vec<&String> = first.keys().filter(|name| second.contains_key(*name)).collect();
+    assert!(shared.iter().any(|name| name.starts_with("Result-")), "{shared:?}");
+    let differ: Vec<&&String> =
+        shared.iter().filter(|name| first[**name] != second[**name]).collect();
+    assert!(differ.is_empty(), "these depend on the program: {differ:?}");
+}
+
+/// The names lived in the first module with a type, here `Flow.Result`. From
+/// the stdlib's archive the linker took the runtime's empty table instead, and
+/// the program printed `[<adt tag=5>, <adt tag=6>(1)]` (KI-356).
+#[test]
+fn a_program_prints_its_own_constructors_beside_a_stdlib_type_ki356() {
+    let scratch = Scratch::new("constructor-names-stdlib");
+    let program = |types: &str, list: &str| {
+        format!(
+            "import Flow.Result as R\n\ntype T = {types}\n\nfn main() with IO {{ print({list}) }}\n"
+        )
+    };
+    scratch.write("first.flx", &program("Apple | Pear(Int)", "[Apple, Pear(1)]"));
+    scratch.write("second.flx", &program("Red | Green(Int)", "[Red, Green(1)]"));
+    assert_eq!(run_native(&scratch, "first.flx").trim(), "[Apple, Pear(1)]");
+    assert_eq!(run_native(&scratch, "second.flx").trim(), "[Red, Green(1)]");
+}
+
+/// As above, with the names in a module of the project, whose object the
+/// linker takes as it is: the second program's names were the first one's
+/// (KI-356).
+#[test]
+fn a_program_prints_its_own_constructors_beside_a_shared_module_ki356() {
+    let scratch = Scratch::new("constructor-names-module");
+    scratch.write("Shared.flx", "module Shared {\n    public data Box { Box(Int) }\n}\n");
+    let program = |types: &str, list: &str| {
+        format!("import Shared\n\ntype T = {types}\n\nfn main() with IO {{ print({list}) }}\n")
+    };
+    scratch.write("first.flx", &program("Apple | Pear(Int)", "[Apple, Pear(1)]"));
+    scratch.write("second.flx", &program("Red | Green(Int)", "[Red, Green(1)]"));
+    assert_eq!(run_native(&scratch, "first.flx").trim(), "[Apple, Pear(1)]");
+    assert_eq!(run_native(&scratch, "second.flx").trim(), "[Red, Green(1)]");
+}
+
+/// `Shapes.Point` stores its Floats raw in `first.flx`. `second.flx` has a
+/// `Point` of Ints, so it reads both as boxed, and reusing the `Shapes` object
+/// of `first.flx` made it follow a Float's bits as a pointer (KI-357).
+#[test]
+fn a_shared_constructor_name_rebuilds_a_module_with_raw_floats_ki357() {
+    let scratch = Scratch::new("raw-floats-clash");
+    scratch.write(
+        "Shapes.flx",
+        r"module Shapes {
+    public data Shape { Point { x: Float, y: Float } }
+
+    public fn make(x: Float) -> Shape { Point { x: x, y: x + 1.0 } }
+}
+",
+    );
+    scratch
+        .write("first.flx", "import Shapes\n\nfn main() with IO { print(Shapes.make(2.5).y) }\n");
+    scratch.write(
+        "second.flx",
+        r"import Shapes
+
+type Cell = Point(Int, Int)
+
+fn total(c: Cell) -> Int { match c { Point(a, b) -> a + b } }
+
+fn main() with IO {
+    print(total(Point(1, 2)))
+    print(Shapes.make(2.5).y)
+}
+",
+    );
+    assert_eq!(run_native(&scratch, "first.flx").trim(), "3.5");
+    assert_eq!(run_native(&scratch, "second.flx").trim(), "3\n3.5");
+    assert_eq!(run_native(&scratch, "first.flx").trim(), "3.5");
 }
 
 /// `main.flx` never imports `Lib`, which declares `Point`. Swapping the fields
