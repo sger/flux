@@ -147,6 +147,9 @@ After that:
 - Commit messages: [`docs/internals/commit_messages.md`](docs/internals/commit_messages.md)
 - Where tests go and how to run them: [`tests/README.md`](tests/README.md)
 - VM/LLVM parity: [`docs/internals/parity.md`](docs/internals/parity.md)
+- Lean models of compiler rules: [`proofs/README.md`](proofs/README.md). If you
+  change a rule in `src/aether/verify.rs`, update its model too, or say in the
+  PR that you didn't.
 - Proposals: [`docs/proposals/0000_index.md`](docs/proposals/0000_index.md) and
   the [template](docs/proposals/0000_template.md)
 - Known issues: [`docs/known_issues.md`](docs/known_issues.md). Code that a
