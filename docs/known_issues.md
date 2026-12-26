@@ -441,7 +441,7 @@ defaulted when `inner` is generalised; not confirmed.
 
 ### KI-322 — `.0` on a value that isn't a tuple compiles
 
-**Severity:** High (natively a wrong value or a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
+**Severity:** High (natively a silent wrong value, or a crash) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
 
 ```flux
 fn main() with IO {
@@ -961,7 +961,7 @@ fasta now builds `alu + alu` once, in `main`, and passes it down.
 
 ### KI-289 — `string_slice` counts characters on the VM and bytes natively, and on the VM it copies the whole string
 
-**Severity:** High (the backends give different answers on non-ASCII text) · **Area:** the `StringSlice` and `Substring` primops: the VM's in `src/vm/core_dispatch.rs`, the C runtime's `flux_string_slice` in `runtime/c/string.c` · **Verified:** 2026-12-19 (69aaadeb) · **From:** writing the k-nucleotide benchmark (Phase 4b)
+**Severity:** High (silent: the backends give different answers on non-ASCII text) · **Area:** the `StringSlice` and `Substring` primops: the VM's in `src/vm/core_dispatch.rs`, the C runtime's `flux_string_slice` in `runtime/c/string.c` · **Verified:** 2026-12-19 (69aaadeb) · **From:** writing the k-nucleotide benchmark (Phase 4b)
 
 ```flux
 import Flow.String as String
@@ -1514,7 +1514,7 @@ case.
 
 ### KI-266 — A value holding a NaN can equal itself, depending on the backend and on sharing
 
-**Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-09, at 8bb94933, on the VM and natively with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
+**Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
 
 ```flux
 data Vec { Vec(Float, Float) } deriving (Eq)
@@ -1782,9 +1782,9 @@ program prints what it did. countdown's samples are now 56%
 open: a perform costs more than OCaml 5's 136 and Koka's 85. The
 trampoline's frame that every other closure call pays is KI-262.
 
-### KI-240 — A `handle` whose expression builds a tuple, list or constructor around an effectful call crashes natively, or fails on the VM
+### KI-240 — On the VM, a handler clause that ends in a `match` binding a name fails after `resume`
 
-**Severity:** High (a crash) · **Area:** handles whose body is not a call, both backends' effects lowering · **Verified:** 2026-11-26 (a0efcf15, and `main` at 246f4814) · **From:** filing KI-239
+**Severity:** Medium (loud, with a workaround) · **Area:** the VM's effects lowering · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** filing KI-239
 
 ```flux
 effect Choose {
@@ -1796,31 +1796,32 @@ fn only_choose() -> Int with Choose {
 }
 
 fn main() with IO {
-    let r = (only_choose(), 0) handle Choose { choose(resume) -> resume(true) }
-    match r { (a, b) -> print(a) }
+    let r = only_choose() handle Choose { choose(resume) -> match resume(true) { p -> p } }
+    print(r)
 }
 ```
 
-It should print `1`. The VM does. The native binary dies with SIGSEGV,
-with and without `-O`.
+It should print `1`, and does natively. The VM stops with `error[E1001]: Not A
+Function`, "Cannot call non-function value (got None)", with and without `-O`.
 
-| Handled expression, clause (`.verify/ki239/`) | VM | Native |
-|---|---|---|
-| `(only_choose(), 0)`, `resume(true)` | 1 | SIGSEGV |
-| `Some(only_choose())`, `resume(true)` | 1 | signal 5 (signal 11 with `-O`) |
-| `[only_choose()]`, `resume(true)` | 1 | signal 5 |
-| `[only_choose()]`, `concat([resume(true), resume(false)])` | 3 | 3 |
-| `(only_choose(), 0)`, `match resume(true) { p -> p }` | `E1001 Not A Function` | 1 |
+| The clause | VM |
+|---|---|
+| `match resume(true) { p -> p }` | `E1001` |
+| `match resume(true) { p -> id_of(p) }` | `E1001` |
+| `match (resume(true), 5) { (p, q) -> p + q }` | `E1001` |
+| `match resume(true) { p -> p + 1 }` | right |
+| `match resume(true) { 1 -> 10, _ -> 20 }` | right |
+| `match 7 { p -> p }` | right |
+| `resume(true) + 10`, `do { let r = resume(true); r }` | right |
 
-Natively it fails when the clause resumes as its last act, and works when
-the clause does something after `resume`; on the VM the other way round.
-A plain call as the handled expression works on both backends with either
-clause, and so does moving the tuple into a function the `handle` calls.
+What the `handle` surrounds makes no difference: a call, a tuple, `Some(…)` and a
+list all fail with the first clause and work with `resume(true)`. Why reading the
+bound name fails isn't known yet.
 
-Not yet known: how each backend lowers a `handle` whose body is not a call.
-The pattern suggests the body's frame: natively the tail-resumptive path
-folds the pending continuations into the perform's caller, and on the VM
-a non-tail resume runs the frames above the handle's entry.
+**Workaround:** bind the result with `let` in a `do` block.
+
+This entry used to say that natively a `handle` around a tuple, a list or a
+constructor crashed. Checked again on 2026-12-26, it doesn't.
 
 ### KI-239 — A call that performs an effect of the enclosing function is rejected with E400 inside a `handle` whose expression isn't a plain call, or is a call with arguments under a clause that performs
 
@@ -2088,42 +2089,32 @@ prelude function of the same name. A class method was not covered.
 
 The fuzz generator names its methods `m<n>`, so it can't produce this.
 
-### KI-179 — Without `--strict`, `[]` is accepted at any type, and natively nothing checks it
+### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it
 
-**Severity:** High (silent wrong output natively) · **Area:** Type inference, runtime boundary checks, native backend · **Verified:** 2026-11-10 (92e2b025) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
+**Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
 
 ```flux
 data D3 { C4, C5(String) }
-
-fn h(x: Int) -> Bool {
-    []
-}
 
 fn k(x: Int, y: D3) -> Bool {
     true
 }
 
 fn main() with IO {
-    print(h(1))
     print(k(1, []))
 }
 ```
 
-Without `--strict` this compiles. A function declared `-> Bool` returns
-`[]`, and `[]` is passed where a `D3` is declared. Each run differs by backend:
+Without `--strict` this compiles, though `[]` is passed where a `D3` is declared:
 - **The VM** stops at run time with `error[E1004]: Type Error`, "a value with
-  the wrong runtime type", from the boundary check it puts at the return and
-  at the argument.
-- **Natively** there's no check. `h(1)` prints `[]` as its `Bool` result, and
-  `k(1, [])` prints `true`.
+  the wrong runtime type", from the boundary check it puts at the argument.
+- **Natively** there's no check, and the program prints `true`.
 
-`--strict` rejects both with `E425 Unresolved Boundary Type` ("cannot enforce
-runtime boundary check for unresolved expression type in function return
-expression", and "… in function contract argument"). So inference leaves `[]`'s
-type unresolved rather than unifying it with the declared type, and the default
-mode turns that into a runtime check. Natively that check isn't emitted. A
-generic or constrained function (`fn f<a: C>(x: a) -> Bool { [] }`) does the
-same.
+`--strict` rejects it with `E425 Unresolved Boundary Type`. So inference leaves
+`[]`'s type unresolved rather than unifying it with the declared type, and the
+default mode turns that into a runtime check. Natively that check isn't emitted.
+
+A returned `[]` had the same problem. It is now an `E300`, in a generic function too.
 
 The fuzz generator writes `[]` only at list types, so its programs don't hit
 this. `cargo xtask fuzz reduce` does: it tries `[]` in place of an
@@ -2251,7 +2242,7 @@ The fuzz generator writes operations of at most one parameter.
 
 ### KI-191 — `flux fmt` indents the lines of a `"""` string, which changes the string
 
-**Severity:** High (formatting changes what a program prints, with no warning) · **Area:** Formatter (`src/syntax/formatter.rs`), LSP formatting · **Verified:** 2026-11-11 (d08667d0) · **From:** 0201 (formatting `examples/guide/newline_calls.flx`)
+**Severity:** High (silent: formatting changes what a program prints) · **Area:** Formatter (`src/syntax/formatter.rs`), LSP formatting · **Verified:** 2026-11-11 (d08667d0) · **From:** 0201 (formatting `examples/guide/newline_calls.flx`)
 
 ```flux
 fn main() with IO {
@@ -2381,38 +2372,6 @@ Making Aether count a member read as fresh needs it to follow LIR's choice
 first: before the map lookup, LIR returns a binder whose name is the
 member's, or an extern symbol, and neither adds a reference.
 
-### KI-205 — Natively, calling a capturing closure stored in a record literal fails with a wrong argument count
-
-**Severity:** High (a program the VM runs fails natively) · **Area:** native backend, closures read from a map · **Verified:** 2026-11-17 (2c1a8b38 and with the KI-203 fix), `--native` · **From:** a probe for KI-204
-
-```flux
-fn main() {
-    let k = 3
-    let m = { "add": fn(x) { x + k } }
-    print(m.add(5))
-}
-```
-
-```text
-$ flux payload_closure.flx --vm
-8
-$ flux payload_closure.flx --native
-error[E1000]: wrong number of arguments: want=2, got=1
-
-  payload_closure.flx:4:11
-```
-
-The exit code is 1. Binding the lambda with `let add = fn(x) { x + k }`
-first and storing `add` fails the same way. A lambda that captures nothing
-works (the KI-203 programs). The cause is not traced yet: `want=2` suggests
-the call reaches the lambda's function with its captured `k` as a parameter
-but without the closure that supplies it.
-
-Re-verified 2026-11-21 (024974a9): the capture is not the cause; the member
-name is. `{ "add": fn(x) { x + 1 } }` with `m.add(5)` fails the same way,
-and `{ "plus": fn(x) { x + k } }` with `m.plus(5)` prints 8 natively. LIR
-resolves `add` as the library's `add` before it looks in the map: KI-208.
-
 ### KI-207 — Natively, a timeout whose timer fires before its sleeping body once left the effect handlers live
 
 **Severity:** Low (one sighting, under load) · **Area:** native async runtime, cancellation (`src/runtime/async/native_abi.rs`) · **Verified:** 2026-11-17 (f7e7ef06), one failure in a full serial `cargo test --all-features --workspace` run · **From:** the KI-206 test
@@ -2459,11 +2418,11 @@ $ flux member_reverse.flx --native
 []
 ```
 
-The exit code is 0. With `"map"` in place of `"reverse"` the native run
-fails with `error[E1000]: wrong number of arguments: want=2, got=1` (exit
-code 1), and with `"add"` the same: that is KI-205. `"square"` and `"plus"`
-work, with or without captured variables. The record's own name doesn't
-matter: `m`, `Lst` and `List` behave alike.
+The exit code is 0. With `"map"` in place of `"reverse"` the native run fails
+with `error[E1000]: wrong number of arguments: want=2, got=1` (exit code 1), and
+with `"add"` the same, which was filed as KI-205. `"square"` and `"plus"` work,
+with or without captured variables. The record's own name doesn't matter: `m`,
+`Lst` and `List` behave alike.
 
 **The cause.** Core and Aether are right: `main` reads `%t487.reverse` from
 the `MakeHash` value and calls what the read returns. LIR goes wrong. Both
@@ -2883,43 +2842,6 @@ Decided (2026-11-02): reject such keys in the types, with a `Hash` class as
 Haskell, Rust, Swift and Lean do, rather than hash them by structure in C as
 OCaml does; see proposal 0194.
 
-### KI-155 — A self tail call with a constructor application as an argument is rejected with a bogus E082
-
-**Severity:** High · **Area:** compiler, tail calls · **Verified:** 2026-10-31 (a016592f) · **From:** writing a `lookup` benchmark for proposal 0193
-
-```flux
-type T = Nl | Cs(Int, T)
-
-fn build(acc: T) -> T {
-    build(Cs(1, acc))
-}
-
-fn main() with IO {
-    print(1)
-}
-```
-
-fails to compile with:
-
-```text
-error[E082]: Constructor Arity Mismatch
-Constructor `Cs` expects 2 argument(s) but got 0.
-```
-
-It fails the same way for any constructor (a one-field `Bx(1)` reports
-"expects 1 argument(s) but got 0"), with or without parameter types, with
-`--no-cache`, and inside an `if` branch, as in the common accumulator shape
-`build(i - 1, Cons(i, acc))`. It compiles when the call is not in tail
-position (`let r = build(Cs(1, acc))` then `r`), or when the constructor is
-bound first (`let next = Cs(1, acc)` then `build(next)`).
-
-"got 0" means the constructor reached the arity check in
-`src/compiler/expression.rs` with its arguments already gone, so something
-that rewrites self tail calls likely takes the call's arguments and leaves the
-nested constructor empty. Not yet known: which pass, and whether a non-self
-tail call is affected. `benchmarks/flux/nqueens.flx` passes a constructor in a
-call that is not a self tail call and compiles.
-
 ### KI-154 — Compiling a module with about 1,000 functions or more takes time that grows with the square of their number
 
 **Severity:** Low · **Area:** CFG passes, compiler performance · **Verified:** 2026-10-31 (a016592f) · **From:** the `many_fns` test of `cargo xtask scale`
@@ -3092,7 +3014,7 @@ is in Aether, so it needs `cargo xtask verify`.
 
 ### KI-147 — The prelude's `array_get` is typed as returning the element, but returns an `Option`
 
-**Severity:** High · **Area:** stdlib, type inference, native backend · **Verified:** 2026-10-30 (6beb7782) · **From:** fixing `benchmarks/flux/qsort.flx` (KI-146)
+**Severity:** High (a silent wrong answer natively) · **Area:** stdlib, type inference, native backend · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** fixing `benchmarks/flux/qsort.flx` (KI-146)
 
 `Flow.Primops` declares `array_get<a>(arr: Array<a>, i: Int) -> a with Div`,
 and the prelude exposes it to every program. It is bound to the same
@@ -3109,7 +3031,8 @@ fn main() with IO, Div {
 ```
 
 On the VM this fails at run time with `E1009: Cannot add Some and Int
-values`. Natively it prints `875514857933` and exits 0. `print(array_get(arr, 1))`
+values`. Natively it prints a wrong number, such as
+`4294967298`, and exits 0. `print(array_get(arr, 1))`
 prints `Some(20)` on both, so the run-time behaviour agrees between backends,
 and only the declared type is wrong.
 
@@ -3127,7 +3050,7 @@ fix needs `cargo xtask verify`.
 
 ### KI-146 — A function imported unqualified can be called with too many arguments; natively the extras are dropped
 
-**Severity:** High · **Area:** type inference, imports, native backend · **Verified:** 2026-10-30 (db201fc2) · **From:** running `benchmarks/flux/qsort.flx` while repairing the benchmark scripts
+**Severity:** High (silent natively: the extra arguments are dropped) · **Area:** type inference, imports, native backend · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** running `benchmarks/flux/qsort.flx` while repairing the benchmark scripts
 
 A call with too many arguments to a function that reached scope unqualified,
 through `exposing` or the auto-injected prelude, is not rejected at compile
@@ -3169,7 +3092,7 @@ an unqualified import loses the arity that the alias path keeps.
 
 ### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it
 
-**Severity:** High · **Area:** native backend, module cache · **Verified:** 2026-10-30 · **From:** seeding each test's cache with a pre-built stdlib
+**Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
 
 Every program in a project shares one cache, and a module's native object
 is reused by its cache key. The object for `Flow.Result` compiles the
@@ -3222,7 +3145,7 @@ answer here.
 
 ### KI-144 — On the VM, a fiber on a second worker cannot perform a builtin effect
 
-**Severity:** High · **Area:** VM runtime, async scheduler, effect handlers · **Verified:** 2026-10-29 · **From:** rewriting the flaky `multiworker_sleep_both_overlaps` test
+**Severity:** Medium (loud, and only with more than one worker) · **Area:** VM runtime, async scheduler, effect handlers · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** rewriting the flaky `multiworker_sleep_both_overlaps` test
 
 With `run_async_with_workers(n)` for `n > 1`, the VM runs fibers on `n - 1`
 extra OS threads (`flux-fiber-worker-{w}`, `src/vm/core_dispatch.rs`). A
@@ -3468,7 +3391,7 @@ the reproduction; the fix there is `import Flow.Result`.
 
 ### KI-105 — `--optimize` hides type errors in branches it folds away
 
-**Severity:** High · **Area:** Type inference, AST optimization · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+**Severity:** High (silent: a program with a type error runs) · **Area:** Type inference, AST optimization · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
 // tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
@@ -3497,7 +3420,6 @@ holds for:
 - `tests/programs/type_system/failing/97_hm_fun_return_mismatch_contextual.flx`
 - `tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
 - `tests/programs/type_system/failing/133_if_branch_value_span_precision.flx`
-- `tests/programs/type_system/failing/135_if_any_branch_suppressed.flx`
 
 ### KI-107 — Natively, calling a function through a variable with too few arguments is not an error
 
@@ -3514,42 +3436,6 @@ fn main() {
 
 `vm`, `vm_opt` and `llvm_opt` stop with `error[E1000]` (wrong number of
 arguments); plain `llvm` exits 0.
-
-### KI-108 — Native async, channel and HTTP programs crash with a signal
-
-**Severity:** High · **Area:** Native backend, async runtime · **Verified:** 2026-11-10 (c84960d9), channel rows only · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
-
-Each runs to completion on `vm` and `vm_opt`; natively it is killed:
-
-| file | `llvm` | `llvm_opt` |
-|---|---|---|
-| `examples/http/hello_http_service.flx` | signal 10 | SIGSEGV |
-| `examples/http/json_echo_service.flx` | crash | crash |
-| `examples/http/parallel_http_fetch.flx` | signal 5 | crash |
-| `examples/http/sse_broadcaster.flx` | signal 10 | crash |
-| `tests/replay/fixtures/async_channels.flx` | signal 5 | SIGSEGV |
-| `tests/debug/vm/async_channel.flx` | SIGSEGV | works |
-| `tests/debug/vm/reverse_async_replayed.flx` | crash | crash |
-| `tests/debug/vm/reverse_channel.flx` | crash | crash |
-| `tests/replay/fixtures/async_events.flx` | timeout | timeout |
-
-```
-$ flux --native --no-cache tests/replay/fixtures/async_channels.flx
-native program terminated by signal 11 (SIGSEGV): invalid memory access
-```
-
-The table is from the census, which runs four files at a time;
-`async_channels.flx` fails the same way run alone, and the others are not yet
-rechecked alone. Some may share a cause with [KI-009](#ki-009).
-
-**Rechecked 2026-11-10 (c84960d9):** the five files that aren't HTTP
-examples (`async_channels.flx`, `async_channel.flx`,
-`reverse_async_replayed.flx`, `reverse_channel.flx`, `async_events.flx`) now
-print what the VM prints on `llvm` and `llvm_opt`, and `async_channels.flx`
-and `async_channel.flx` do so on 10 of 10 runs each. Which commit changed it
-isn't known; [KI-122](known_issues_resolved.md#ki-122)'s fix (8887475f) is the likely one. The HTTP
-examples, which need a server, are not rechecked, so this stays open for them.
-0190 S17d's generated programs send values between fibers over channels.
 
 ### KI-110 — Natively, a module file without `main` that imports others fails to link
 
@@ -3994,7 +3880,7 @@ position. The checker does not see that the wildcards close the space.
 
 ### KI-035 — `Flow.Http` has no TLS, so no HTTPS host is reachable
 
-**Severity:** High · **Area:** `Flow.Http`, runtime · **Verified:** 2026-08-25 · **From:** [0177](proposals/implemented/0177_package_manager.md) Phase 2 fetching
+**Severity:** Medium (a missing feature, reported clearly; another program can do the fetch) · **Area:** `Flow.Http`, runtime · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0177](proposals/implemented/0177_package_manager.md) Phase 2 fetching
 
 `parse_url` ([../src/runtime/http/mod.rs:332](../src/runtime/http/mod.rs#L332))
 rejects any URL that does not begin with `http://`:
