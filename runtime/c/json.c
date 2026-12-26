@@ -24,11 +24,7 @@ typedef struct {
     int32_t json_err_tag;
 } JsonTags;
 
-typedef struct {
-    char *data;
-    size_t len;
-    size_t cap;
-} JsonBuf;
+typedef FluxTextBuf JsonBuf;
 
 typedef struct {
     const char *input;
@@ -75,28 +71,12 @@ static int64_t *json_adt_fields(int64_t value, int32_t *tag_out, int32_t *count_
     return (int64_t *)((char *)ptr + 8);
 }
 
-static void json_buf_reserve(JsonBuf *buf, size_t extra) {
-    if (buf->len + extra <= buf->cap) return;
-    size_t next = buf->cap == 0 ? 64 : buf->cap * 2;
-    while (next < buf->len + extra) next *= 2;
-    char *data = (char *)realloc(buf->data, next);
-    if (!data) {
-        fprintf(stderr, "json buffer out of memory\n");
-        abort();
-    }
-    buf->data = data;
-    buf->cap = next;
-}
-
 static void json_buf_byte(JsonBuf *buf, char c) {
-    json_buf_reserve(buf, 1);
-    buf->data[buf->len++] = c;
+    flux_text_byte(buf, c);
 }
 
 static void json_buf_mem(JsonBuf *buf, const char *data, size_t len) {
-    json_buf_reserve(buf, len);
-    memcpy(buf->data + buf->len, data, len);
-    buf->len += len;
+    flux_text_mem(buf, data, len);
 }
 
 static void json_set_error(JsonParser *p, const char *message) {
@@ -580,7 +560,6 @@ int64_t flux_json_stringify(
     };
     JsonBuf buf = {0};
     json_stringify_value(&buf, tags, value);
-    int64_t out = flux_string_new(buf.data ? buf.data : "", (uint32_t)buf.len);
-    free(buf.data);
+    int64_t out = flux_text_finish(&buf);
     return out;
 }

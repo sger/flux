@@ -215,6 +215,48 @@ int flux_format_double(double d, char *out) {
     return n;
 }
 
+static void flux_text_reserve(FluxTextBuf *buf, size_t extra) {
+    if (buf->len + extra <= buf->cap) return;
+    size_t next = buf->cap == 0 ? 64 : buf->cap * 2;
+    while (next < buf->len + extra) next *= 2;
+    char *data = (char *)realloc(buf->data, next);
+    if (!data) {
+        fprintf(stderr, "text buffer out of memory\n");
+        abort();
+    }
+    buf->data = data;
+    buf->cap = next;
+}
+
+void flux_text_byte(FluxTextBuf *buf, char c) {
+    flux_text_reserve(buf, 1);
+    buf->data[buf->len++] = c;
+}
+
+void flux_text_mem(FluxTextBuf *buf, const char *data, size_t len) {
+    if (len == 0) return;
+    flux_text_reserve(buf, len);
+    memcpy(buf->data + buf->len, data, len);
+    buf->len += len;
+}
+
+void flux_text_cstr(FluxTextBuf *buf, const char *text) {
+    flux_text_mem(buf, text, strlen(text));
+}
+
+void flux_text_double(FluxTextBuf *buf, double d) {
+    flux_text_reserve(buf, FLUX_DOUBLE_TEXT_MAX);
+    buf->len += (size_t)flux_format_double(d, buf->data + buf->len);
+}
+
+/* The text as a Flux string. Frees the buffer. */
+int64_t flux_text_finish(FluxTextBuf *buf) {
+    int64_t text = flux_string_new(buf->data, (uint32_t)buf->len);
+    free(buf->data);
+    *buf = (FluxTextBuf){0};
+    return text;
+}
+
 int64_t flux_double_to_string(double d) {
     char buf[FLUX_DOUBLE_TEXT_MAX];
     return flux_string_new(buf, (uint32_t)flux_format_double(d, buf));

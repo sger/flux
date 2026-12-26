@@ -1,0 +1,39 @@
+// parity: vm, llvm, vm_opt, llvm_opt, vm_cached, llvm_cached, llvm_heap
+// expect: success
+// bug: KI-344. These types come from `TypeThrough.Shapes`, which this file
+//      doesn't import. With each module compiled on its own, a field read
+//      stopped with "unwrap called on None" and a pattern was E081.
+// parity-expected-stdout-begin
+// 8
+// 9
+// 9
+// 4
+// Point(1, 9)
+// 17
+// "dot d"
+// "gap 2.5"
+// parity-expected-stdout-end
+
+import TypeThrough.Middle as Middle
+import TypeThrough.Outer as Outer
+
+fn sum(p) { match p { Point { px, py } -> px + py } }
+
+fn describe(m) -> String {
+    match m {
+        Dot(text) -> "dot #{text}",
+        Gap(size) -> "gap #{size}",
+        Blank -> "blank",
+    }
+}
+
+fn main() with IO {
+    print(Middle.point().px)
+    print(Outer.point().py)
+    print(Outer.height())
+    print(Middle.line().to.py)
+    print({ ...Middle.point(), px: 1 })
+    print(sum(Outer.point()))
+    print(describe(Middle.mark()))
+    print(describe(Middle.gap()))
+}

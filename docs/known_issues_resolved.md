@@ -6,6 +6,117 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-352 — Natively, the text of a value over about 4 KB is cut, or the program crashes — FIXED 2026-12-26
+
+**Severity:** High (a silent wrong answer, or a write past a stack buffer) · **Area:** native value formatting (`flux_to_string` in `runtime/c/flux_rt.c`, `flux_hamt_format` in `runtime/c/hamt.c`) · **Verified:** 2026-12-26 (0f142ee5) · **From:** fixing [KI-343](known_issues_resolved.md#ki-343)
+
+`to_string` and interpolation build the text of a list, array, tuple, map or constructor in a
+buffer of 4096 bytes.
+
+| | VM | native |
+|---|---|---|
+| `len(to_string(Some(s)))`, `s` of 8192 characters | 8200 | 6: `s` is left out |
+| `len(to_string([s]))` | 8196 | 2 |
+| `len(to_string(xs))`, `xs` a list of 1 to 1000 | 4893 | stops with SIGABRT |
+
+An element that doesn't fit is left out with no error. The list printer keeps adding
+separators after that, so its position passes the end of the buffer and it writes there. The
+other printers stop their loop before the end.
+
+`print` of a map was cut the same way, and never released the text it made. `print` of any
+other value writes the parts straight to the output, and was right.
+
+**Fixed.** Every value appends its text to one buffer that grows (`flux_text_value` in
+`runtime/c/flux_rt.c`, `flux_text_hamt` in `runtime/c/hamt.c`). The buffer is the one the JSON
+writer already had, now shared as `FluxTextBuf`. `print` of a map uses it too, and frees it.
+
+A map's keys are turned into text once and then sorted. Before, each comparison made two
+strings, and the text of a map with 10,000 entries took 3.5 s. It now takes about 0.01 s.
+
+Pinned by `tests/parity/to_string_large_values_ki352.flx` and `runtime/c/tests/text_test.c`.
+
+### KI-344 — Natively, a public type's fields can't be read in a file that doesn't import its module — FIXED 2026-12-26
+
+**Severity:** Medium (a loud failure, but only when the program runs) · **Area:** native module compilation (`build_module_compiler`, `src/driver/module_compile.rs`) · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
+
+```flux
+// Lib.flx
+module Lib {
+    public data Point { Point { px: Int } }
+    public fn point() -> Point { Point { px: 8 } }
+}
+
+// Mid.flx
+import Lib
+module Mid {
+    public fn pub() { Lib.point() }
+}
+
+// main.flx
+import Mid
+fn main() with IO { print(Mid.pub().px) }
+```
+
+The VM prints 8. Natively the program compiles, then stops with `error[E1009]: unwrap
+called on None`. `match Mid.pub() { Point { px } -> print(px) }` prints 8 on the VM and
+is E081, unknown constructor, natively.
+
+The VM did the same whenever it used a cache, which is the default. Only `--no-cache` worked:
+it uses one compiler for the whole program, so that compiler knows every type. The other
+builds give each module its own compiler, which learned only the types of the modules that
+the file imports by name. In a library module the same read could also be `E430`.
+
+**Fixed** in two parts:
+
+- A module also learns the public types of the modules its imports reach, however deep
+  (`preload_reachable_types`, `src/compiler/mod.rs`). It gets the types only, so no function
+  comes into scope. A type whose name is also another type's is left out, because types are
+  matched by name alone ([KI-099](known_issues.md#ki-099)) and guessing could read the wrong
+  field. Such a program still fails as above.
+- The cache notices a change to such a type. A cached module is checked against its direct
+  imports only, so moving a field in `Lib` would have left `main` reading another field, with
+  no error. A module's fingerprint now covers every type it can reach
+  (`compute_types_fingerprint`, `src/compiler/module_interface.rs`). Changing a function
+  still rebuilds only the modules that import it.
+
+Class instances have the same problem, which is still open ([KI-353](known_issues.md#ki-353)).
+
+Pinned by `tests/parity/import_type_through_module_ki344.flx`, and by the `_ki344` tests in
+`tests/integration/cache_invalidation_tests.rs`, `tests/native_llvm/native_shared_cache_tests.rs`
+and `src/compiler/compiler_test.rs`.
+
+### KI-343 — On the VM, an interpolated `Left` or `Right` prints `{}` for its value — FIXED 2026-12-26
+
+**Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (09680290, `vm`; native at 41f6a9a5) · **From:** checking `docs/internals/value_system.md` against the code
+
+```flux
+fn main() with IO {
+    let l: Either<Int, String> = Left(1)
+    let r: Either<Int, String> = Right("a")
+    print("#{l}")
+    print("#{Some(r)}")
+}
+```
+
+| | VM | native |
+|---|---|---|
+| `"#{l}"` | `Left({})` | `Left(1)` |
+| `"#{Some(r)}"` | `Some(Right({}))` | `Some(Right("a"))` |
+
+`to_string_value` returns the text `"Left({})"` as it is, where a `format!`
+with the value was meant. `print(l)` and `to_string(l)` are right on both.
+
+**Fixed.** The rule is now the same on both backends: a string on its own has no quotes, and
+any other value reads as `to_string` gives it. So `"#{Right("a")}"` is `Right("a")`, and
+`"#{Some("a")}"` is `Some("a")`, which both backends used to print as `Some(a)`. A constructor
+of your own did the same on the VM only.
+
+`Value::to_string_value` and native `flux_to_string_value` each had their own copy of the
+cases. Both now handle the bare string and leave the rest to the code behind `to_string`.
+
+Pinned by `tests/parity/string_interpolates_constructors_ki343.flx` and `test_to_string_value`
+in `src/runtime/value.rs`.
+
 ### KI-349 — Natively, `parse_int` accepts text that isn't an Int — FIXED 2026-12-25
 
 **Severity:** High (a silent wrong answer) · **Area:** native `parse_int` (`flux_string_to_int`, `runtime/c/string.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** checking what KI-039 changes for Ints that come from text

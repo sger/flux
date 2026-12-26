@@ -435,8 +435,10 @@ static void flux_print_value(int64_t val) {
             }
         } else if (flux_is_hamt(ptr)) {
             /* HAMT (hash map) */
-            int64_t s = flux_hamt_format(val);
-            flux_out_write(flux_string_data(s), flux_string_len(s));
+            FluxTextBuf text = {0};
+            flux_text_hamt(&text, val);
+            flux_out_write(text.data, text.len);
+            free(text.data);
         } else {
             flux_out_printf("<unknown obj=0x%02x>", obj);
         }
@@ -3224,228 +3226,138 @@ int64_t flux_parse_ints(int64_t arr) {
     return result;
 }
 
-int64_t flux_to_string(int64_t val) {
-    /* Integer */
-    if (flux_is_int(val)) return flux_int_to_string(val);
-
-    /* Sentinel values */
-    if (val == FLUX_NONE)       return flux_string_new("None", 4);
-    if (val == FLUX_UNIT)       return flux_string_new("()", 2);
-    if (val == FLUX_TRUE)       return flux_string_new("true", 4);
-    if (val == FLUX_FALSE)      return flux_string_new("false", 5);
-    if (val == FLUX_EMPTY_LIST) return flux_string_new("[]", 2);
-
-    /* Heap pointer */
-    if (flux_is_ptr(val)) {
-        void *ptr = flux_untag_ptr(val);
-        uint8_t obj = flux_obj_tag(ptr);
-
-        if (obj == FLUX_OBJ_FLOAT) {
-            return flux_float_to_string(val);
-        }
-        if (obj == FLUX_OBJ_STRING) {
-            /* Wrap in quotes to match VM's ToString behavior. */
-            const char *sd = flux_string_data(val);
-            uint32_t sl = flux_string_len(val);
-            char tmp[4096];
-            char *buf = (sl + 3 <= sizeof(tmp)) ? tmp : (char *)malloc(sl + 3);
-            buf[0] = '"';
-            memcpy(buf + 1, sd, sl);
-            buf[sl + 1] = '"';
-            int64_t result = flux_string_new(buf, sl + 2);
-            if (buf != tmp) free(buf);
-            return result;
-        }
-        if (obj == FLUX_OBJ_ARRAY) {
-            /* Render array as "[|elem1, elem2, ...|]" */
-            uint32_t len = *(uint32_t *)((char *)ptr + 4);
-            int64_t *elems = (int64_t *)((char *)ptr + 16);
-            char buf[4096];
-            int pos = 0;
-            pos += snprintf(buf + pos, sizeof(buf) - pos, "[|");
-            for (uint32_t i = 0; i < len && pos < (int)sizeof(buf) - 20; i++) {
-                if (i > 0) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
-                int64_t s = flux_to_string(elems[i]);
-                const char *sd = flux_string_data(s);
-                uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) {
-                    memcpy(buf + pos, sd, sl);
-                    pos += sl;
-                }
-                flux_drop(s);
-            }
-            pos += snprintf(buf + pos, sizeof(buf) - pos, "|]");
-            return flux_string_new(buf, (uint32_t)pos);
-        }
-        if (obj == FLUX_OBJ_TUPLE) {
-            uint32_t arity = *(uint32_t *)((char *)ptr + 4);
-            int64_t *elems = (int64_t *)((char *)ptr + 8);
-            char buf[4096];
-            int pos = 0;
-            pos += snprintf(buf + pos, sizeof(buf) - pos, "(");
-            for (uint32_t i = 0; i < arity && pos < (int)sizeof(buf) - 20; i++) {
-                if (i > 0) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
-                int64_t s = flux_to_string(elems[i]);
-                const char *sd = flux_string_data(s);
-                uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) {
-                    memcpy(buf + pos, sd, sl);
-                    pos += sl;
-                }
-                flux_drop(s);
-            }
-            if (arity == 1) pos += snprintf(buf + pos, sizeof(buf) - pos, ",");
-            pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-            return flux_string_new(buf, (uint32_t)pos);
-        }
-        if (obj == FLUX_OBJ_ADT) {
-            int32_t ctor_tag = *(int32_t *)ptr;
-            int32_t field_count = flux_adt_count(ptr);
-            const char *ctor_name = flux_lookup_user_ctor_name(ctor_tag);
-            /* Some/Left/Right/None */
-            if (ctor_tag == 1 && field_count >= 1) {
-                int64_t *fields = (int64_t *)((char *)ptr + 8);
-                char buf[4096]; int pos = 0;
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "Some(");
-                int64_t s = flux_to_string(fields[0]);
-                const char *sd = flux_string_data(s); uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-                flux_drop(s);
-                pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-            if (ctor_tag == 2 && field_count >= 1) {
-                int64_t *fields = (int64_t *)((char *)ptr + 8);
-                char buf[4096]; int pos = 0;
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "Left(");
-                int64_t s = flux_to_string(fields[0]);
-                const char *sd = flux_string_data(s); uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-                flux_drop(s);
-                pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-            if (ctor_tag == 3 && field_count >= 1) {
-                int64_t *fields = (int64_t *)((char *)ptr + 8);
-                char buf[4096]; int pos = 0;
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "Right(");
-                int64_t s = flux_to_string(fields[0]);
-                const char *sd = flux_string_data(s); uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-                flux_drop(s);
-                pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-            if (ctor_tag == 0 && field_count == 0) {
-                return flux_string_new("None", 4);
-            }
-            if (ctor_name) {
-                int64_t *fields = (int64_t *)((char *)ptr + 8);
-                char buf[4096];
-                int pos = 0;
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "%s", ctor_name);
-                if (field_count > 0) {
-                    pos += snprintf(buf + pos, sizeof(buf) - pos, "(");
-                    for (int32_t i = 0; i < field_count && pos < (int)sizeof(buf) - 20; i++) {
-                        if (i > 0) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
-                        int64_t s = flux_adt_field_is_raw(ptr, i)
-                                        ? flux_double_to_string(flux_raw_float(fields[i]))
-                                        : flux_to_string(fields[i]);
-                        const char *sd = flux_string_data(s);
-                        uint32_t sl = flux_string_len(s);
-                        if (pos + sl < sizeof(buf) - 10) {
-                            memcpy(buf + pos, sd, sl);
-                            pos += sl;
-                        }
-                        flux_drop(s);
-                    }
-                    pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-                }
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-            /* Cons list: ctor_tag=4, field_count=2 */
-            if (ctor_tag == 4 && field_count == 2) {
-                char buf[4096];
-                int pos = 0;
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "[");
-                int64_t cur = val;
-                int first_elem = 1;
-                while (flux_is_ptr(cur)) {
-                    void *cp = flux_untag_ptr(cur);
-                    int32_t ct = *(int32_t *)cp;
-                    int32_t fc = flux_adt_count(cp);
-                    if (ct != 4 || fc != 2) break;
-                    int64_t *fields = (int64_t *)((char *)cp + 8);
-                    if (!first_elem) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
-                    first_elem = 0;
-                    int64_t s = flux_to_string(fields[0]);
-                    const char *sd = flux_string_data(s);
-                    uint32_t sl = flux_string_len(s);
-                    if (pos + sl < sizeof(buf) - 10) {
-                        memcpy(buf + pos, sd, sl);
-                        pos += sl;
-                    }
-                    flux_drop(s);
-                    cur = fields[1];
-                }
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "]");
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-        }
-        if (flux_is_hamt(ptr)) {
-            return flux_hamt_format(val);
-        }
+/* Append `count` values, with ", " between them. */
+static void flux_text_values(FluxTextBuf *buf, const int64_t *vals, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (i > 0) flux_text_cstr(buf, ", ");
+        flux_text_value(buf, vals[i]);
     }
-    return flux_string_new("<value>", 7);
 }
 
-int64_t flux_to_string_value(int64_t val) {
-    /* Integer */
-    if (flux_is_int(val)) return flux_int_to_string(val);
+/* Append a constructor and its fields: Name(1, "b"). */
+static void flux_text_adt(FluxTextBuf *buf, void *ptr) {
+    int32_t ctor_tag = *(int32_t *)ptr;
+    int32_t field_count = flux_adt_count(ptr);
+    int64_t *fields = (int64_t *)((char *)ptr + 8);
+    static const char *const wrappers[] = {NULL, "Some(", "Left(", "Right("};
 
-    /* Sentinel values */
-    if (val == FLUX_NONE)       return flux_string_new("None", 4);
-    if (val == FLUX_UNIT)       return flux_string_new("()", 2);
-    if (val == FLUX_TRUE)       return flux_string_new("true", 4);
-    if (val == FLUX_FALSE)      return flux_string_new("false", 5);
-    if (val == FLUX_EMPTY_LIST) return flux_string_new("[]", 2);
-
-    /* Heap pointer */
-    if (flux_is_ptr(val)) {
-        void *ptr = flux_untag_ptr(val);
-        uint8_t obj = flux_obj_tag(ptr);
-
-        if (obj == FLUX_OBJ_FLOAT) {
-            return flux_float_to_string(val);
-        }
-        if (obj == FLUX_OBJ_STRING) {
-            return flux_string_new(flux_string_data(val), flux_string_len(val));
-        }
-        if (obj == FLUX_OBJ_ADT) {
-            int32_t ctor_tag = *(int32_t *)ptr;
-            int32_t field_count = flux_adt_count(ptr);
-            int64_t *fields = (int64_t *)((char *)ptr + 8);
-            char buf[4096];
-            int pos = 0;
-
-            if (ctor_tag == 1 && field_count >= 1) {
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "Some(");
-                int64_t s = flux_to_string_value(fields[0]);
-                const char *sd = flux_string_data(s);
-                uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-                flux_drop(s);
-                pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-            if (ctor_tag == 0 && field_count == 0) {
-                return flux_string_new("None", 4);
-            }
-        }
-
-        return flux_to_string(val);
+    if (ctor_tag >= 1 && ctor_tag <= 3 && field_count >= 1) {
+        flux_text_cstr(buf, wrappers[ctor_tag]);
+        flux_text_value(buf, fields[0]);
+        flux_text_byte(buf, ')');
+        return;
     }
-    return flux_string_new("<value>", 7);
+    if (ctor_tag == 0 && field_count == 0) {
+        flux_text_cstr(buf, "None");
+        return;
+    }
+    const char *ctor_name = flux_lookup_user_ctor_name(ctor_tag);
+    if (ctor_name) {
+        flux_text_cstr(buf, ctor_name);
+        if (field_count == 0) return;
+        flux_text_byte(buf, '(');
+        for (int32_t i = 0; i < field_count; i++) {
+            if (i > 0) flux_text_cstr(buf, ", ");
+            if (flux_adt_field_is_raw(ptr, i)) {
+                flux_text_double(buf, flux_raw_float(fields[i]));
+            } else {
+                flux_text_value(buf, fields[i]);
+            }
+        }
+        flux_text_byte(buf, ')');
+        return;
+    }
+    /* Cons list: ctor_tag=4, field_count=2 */
+    if (ctor_tag == 4 && field_count == 2) {
+        flux_text_byte(buf, '[');
+        flux_text_value(buf, fields[0]);
+        for (int64_t cur = fields[1]; flux_is_ptr(cur);) {
+            void *cell = flux_untag_ptr(cur);
+            if (*(int32_t *)cell != 4 || flux_adt_count(cell) != 2) break;
+            int64_t *pair = (int64_t *)((char *)cell + 8);
+            flux_text_cstr(buf, ", ");
+            flux_text_value(buf, pair[0]);
+            cur = pair[1];
+        }
+        flux_text_byte(buf, ']');
+        return;
+    }
+    flux_text_cstr(buf, "<value>");
+}
+
+/* @KI-352: each kind of value had its own 4096-byte buffer, which cut long
+ * text and which a long list wrote past. They all append to one that grows. */
+void flux_text_value(FluxTextBuf *buf, int64_t val) {
+    if (flux_is_int(val)) {
+        char digits[32];
+        int n = snprintf(digits, sizeof(digits), "%lld", (long long)flux_untag_int(val));
+        flux_text_mem(buf, digits, (size_t)n);
+        return;
+    }
+    switch (val) {
+    case FLUX_NONE:       flux_text_cstr(buf, "None"); return;
+    case FLUX_UNIT:       flux_text_cstr(buf, "()"); return;
+    case FLUX_TRUE:       flux_text_cstr(buf, "true"); return;
+    case FLUX_FALSE:      flux_text_cstr(buf, "false"); return;
+    case FLUX_EMPTY_LIST: flux_text_cstr(buf, "[]"); return;
+    default: break;
+    }
+    if (!flux_is_ptr(val)) {
+        flux_text_cstr(buf, "<value>");
+        return;
+    }
+
+    void *ptr = flux_untag_ptr(val);
+    switch (flux_obj_tag(ptr)) {
+    case FLUX_OBJ_FLOAT:
+        flux_text_double(buf, flux_unbox_float(val));
+        return;
+    case FLUX_OBJ_STRING:
+        /* Quoted, as the VM writes it. */
+        flux_text_byte(buf, '"');
+        flux_text_mem(buf, flux_string_data(val), flux_string_len(val));
+        flux_text_byte(buf, '"');
+        return;
+    case FLUX_OBJ_ARRAY:
+        flux_text_cstr(buf, "[|");
+        flux_text_values(buf, (int64_t *)((char *)ptr + 16), *(uint32_t *)((char *)ptr + 4));
+        flux_text_cstr(buf, "|]");
+        return;
+    case FLUX_OBJ_TUPLE: {
+        uint32_t arity = *(uint32_t *)((char *)ptr + 4);
+        flux_text_byte(buf, '(');
+        flux_text_values(buf, (int64_t *)((char *)ptr + 8), arity);
+        if (arity == 1) flux_text_byte(buf, ',');
+        flux_text_byte(buf, ')');
+        return;
+    }
+    case FLUX_OBJ_ADT:
+        flux_text_adt(buf, ptr);
+        return;
+    default:
+        if (flux_is_hamt(ptr)) {
+            flux_text_hamt(buf, val);
+        } else {
+            flux_text_cstr(buf, "<value>");
+        }
+    }
+}
+
+int64_t flux_to_string(int64_t val) {
+    if (flux_is_int(val)) return flux_int_to_string(val);
+    FluxTextBuf buf = {0};
+    flux_text_value(&buf, val);
+    return flux_text_finish(&buf);
+}
+
+/* The text of one interpolated value. Only a string on its own goes without
+ * quotes; `Some("a")` keeps them, as every other constructor does.
+ * @KI-343: this must agree with Value::to_string_value in the VM. */
+int64_t flux_to_string_value(int64_t val) {
+    if (flux_is_ptr(val) && flux_obj_tag(flux_untag_ptr(val)) == FLUX_OBJ_STRING) {
+        return flux_string_new(flux_string_data(val), flux_string_len(val));
+    }
+    return flux_to_string(val);
 }
 
 static int64_t flux_read_lines_untaped(int64_t path) {
@@ -3700,50 +3612,6 @@ int64_t flux_split(int64_t s, int64_t delim) {
 }
 
 /* ── Main entry point wrapper ───────────────────────────────────────── */
-
-/* ── String join ───────────────────────────────────────────────────── */
-
-int64_t flux_join(int64_t list, int64_t sep) {
-    const char *sep_data = flux_string_data(sep);
-    uint32_t sep_len = flux_string_len(sep);
-
-    /* Collect strings from array or cons list. */
-    char buf[8192];
-    int pos = 0;
-    int first = 1;
-
-    int64_t *elems; uint32_t len;
-    if (flux_is_ptr(list)) {
-        void *ptr = flux_untag_ptr(list);
-        if (ptr && flux_obj_tag(ptr) == FLUX_OBJ_ARRAY) {
-            len = *(uint32_t *)((char *)ptr + 4);
-            elems = (int64_t *)((char *)ptr + 16);
-            for (uint32_t i = 0; i < len && pos < (int)sizeof(buf) - 200; i++) {
-                if (!first && sep_len > 0) { memcpy(buf + pos, sep_data, sep_len); pos += sep_len; }
-                first = 0;
-                const char *sd = flux_string_data(elems[i]);
-                uint32_t sl = flux_string_len(elems[i]);
-                if (pos + (int)sl < (int)sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-            }
-            return flux_string_new(buf, (uint32_t)pos);
-        }
-    }
-    /* Cons list. */
-    int64_t cur = list;
-    while (flux_is_ptr(cur) && pos < (int)sizeof(buf) - 200) {
-        void *cp = flux_untag_ptr(cur);
-        int32_t ct = *(int32_t *)cp;
-        if (ct != 4) break;
-        int64_t *fields = (int64_t *)((char *)cp + 8);
-        if (!first && sep_len > 0) { memcpy(buf + pos, sep_data, sep_len); pos += sep_len; }
-        first = 0;
-        const char *sd = flux_string_data(fields[0]);
-        uint32_t sl = flux_string_len(fields[0]);
-        if (pos + (int)sl < (int)sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-        cur = fields[1];
-    }
-    return flux_string_new(buf, (uint32_t)pos);
-}
 
 /* ── String helpers ────────────────────────────────────────────────── */
 

@@ -562,85 +562,52 @@ int flux_is_hamt(void *ptr) {
     return ptr && flux_obj_tag(ptr) == FLUX_OBJ_MAP;
 }
 
-/* Format a HAMT as {"key": value, ...} string. */
-int64_t flux_hamt_format(int64_t map) {
+/* An entry to print: the key's text, owned here, and the value, borrowed. */
+typedef struct {
+    int64_t key_text;
+    int64_t value;
+} HamtTextEntry;
+
+static int hamt_text_entry_cmp(const void *a, const void *b) {
+    int64_t ta = ((const HamtTextEntry *)a)->key_text;
+    int64_t tb = ((const HamtTextEntry *)b)->key_text;
+    uint32_t la = flux_string_len(ta), lb = flux_string_len(tb);
+    int order = memcmp(flux_string_data(ta), flux_string_data(tb), la < lb ? la : lb);
+    return order != 0 ? order : (la > lb) - (la < lb);
+}
+
+/* Append a HAMT as {"key": value, ...}, in the order of the keys' texts, as
+ * the VM prints it. */
+void flux_text_hamt(FluxTextBuf *buf, int64_t map) {
     HamtNode *root = (HamtNode *)flux_untag_ptr(map);
-    if (!root) return flux_string_new("{}", 2);
-    uint32_t size = hamt_size_impl(root);
-    if (size == 0) return flux_string_new("{}", 2);
+    uint32_t size = root ? hamt_size_impl(root) : 0;
+    if (size == 0) {
+        flux_text_cstr(buf, "{}");
+        return;
+    }
 
-    int64_t *keys_arr = (int64_t *)malloc(size * sizeof(int64_t));
-    int64_t *vals_arr = (int64_t *)malloc(size * sizeof(int64_t));
+    int64_t *keys = (int64_t *)malloc(size * sizeof(int64_t));
+    int64_t *vals = (int64_t *)malloc(size * sizeof(int64_t));
+    HamtTextEntry *entries = (HamtTextEntry *)malloc(size * sizeof(HamtTextEntry));
     uint32_t ki = 0, vi = 0;
-    hamt_collect_keys(root, keys_arr, &ki);
-    hamt_collect_values(root, vals_arr, &vi);
-
-    /* Sort key-value pairs by key string for deterministic output. */
-    for (uint32_t i = 1; i < ki; i++) {
-        for (uint32_t j = i; j > 0; j--) {
-            int64_t ks_a = flux_to_string(keys_arr[j - 1]);
-            int64_t ks_b = flux_to_string(keys_arr[j]);
-            const char *sa = flux_string_data(ks_a);
-            uint32_t la = flux_string_len(ks_a);
-            const char *sb = flux_string_data(ks_b);
-            uint32_t lb = flux_string_len(ks_b);
-            uint32_t ml = la < lb ? la : lb;
-            int cmp = memcmp(sa, sb, ml);
-            flux_drop(ks_a);
-            flux_drop(ks_b);
-            if (cmp > 0 || (cmp == 0 && la > lb)) {
-                int64_t tk = keys_arr[j - 1]; keys_arr[j - 1] = keys_arr[j]; keys_arr[j] = tk;
-                int64_t tv = vals_arr[j - 1]; vals_arr[j - 1] = vals_arr[j]; vals_arr[j] = tv;
-            } else {
-                break;
-            }
-        }
+    hamt_collect_keys(root, keys, &ki);
+    hamt_collect_values(root, vals, &vi);
+    for (uint32_t i = 0; i < ki; i++) {
+        entries[i] = (HamtTextEntry){flux_to_string(keys[i]), vals[i]};
     }
+    free(keys);
+    free(vals);
+    qsort(entries, ki, sizeof(HamtTextEntry), hamt_text_entry_cmp);
 
-    char buf[4096];
-    int pos = 0;
-    pos += snprintf(buf + pos, sizeof(buf) - pos, "{");
-    for (uint32_t i = 0; i < ki && pos < (int)sizeof(buf) - 40; i++) {
-        if (i > 0) pos += snprintf(buf + pos, sizeof(buf) - pos, ", ");
-        int64_t key = keys_arr[i];
-        int is_str_key = flux_is_ptr(key) && flux_obj_tag(flux_untag_ptr(key)) == FLUX_OBJ_STRING;
-        const char *kd;
-        uint32_t kl;
-        if (is_str_key) {
-            kd = flux_string_data(key);
-            kl = flux_string_len(key);
-            buf[pos++] = '"';
-            if (pos + kl < sizeof(buf) - 20) { memcpy(buf + pos, kd, kl); pos += kl; }
-            buf[pos++] = '"';
-        } else {
-            int64_t ks = flux_to_string(key);
-            kd = flux_string_data(ks);
-            kl = flux_string_len(ks);
-            if (pos + kl < sizeof(buf) - 20) { memcpy(buf + pos, kd, kl); pos += kl; }
-            flux_drop(ks);
-        }
-        pos += snprintf(buf + pos, sizeof(buf) - pos, ": ");
-        int64_t vval = vals_arr[i];
-        int is_str_val = flux_is_ptr(vval) && flux_obj_tag(flux_untag_ptr(vval)) == FLUX_OBJ_STRING;
-        const char *vd;
-        uint32_t vl;
-        int64_t vs = FLUX_NONE;
-        if (is_str_val) {
-            vd = flux_string_data(vval);
-            vl = flux_string_len(vval);
-            buf[pos++] = '"';
-        } else {
-            vs = flux_to_string(vval);
-            vd = flux_string_data(vs);
-            vl = flux_string_len(vs);
-        }
-        if (pos + vl < sizeof(buf) - 10) { memcpy(buf + pos, vd, vl); pos += vl; }
-        if (is_str_val) buf[pos++] = '"';
-        flux_drop(vs);
+    flux_text_byte(buf, '{');
+    for (uint32_t i = 0; i < ki; i++) {
+        if (i > 0) flux_text_cstr(buf, ", ");
+        int64_t key = entries[i].key_text;
+        flux_text_mem(buf, flux_string_data(key), flux_string_len(key));
+        flux_drop(key);
+        flux_text_cstr(buf, ": ");
+        flux_text_value(buf, entries[i].value);
     }
-    pos += snprintf(buf + pos, sizeof(buf) - pos, "}");
-
-    free(keys_arr);
-    free(vals_arr);
-    return flux_string_new(buf, (uint32_t)pos);
+    flux_text_byte(buf, '}');
+    free(entries);
 }

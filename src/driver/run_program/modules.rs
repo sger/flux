@@ -491,6 +491,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                                     module_name: interface.module_name.clone(),
                                     source_path: dep.target_path.to_string_lossy().to_string(),
                                     interface_fingerprint: interface.interface_fingerprint.clone(),
+                                    types_fingerprint: interface.types_fingerprint.clone(),
                                 }
                             })
                         })

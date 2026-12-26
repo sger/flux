@@ -1,0 +1,10 @@
+module TypeThrough.Shapes {
+    public data Point { Point { px: Int, py: Int } }
+    public data Line { Line { from: Point, to: Point } }
+    public data Mark<a> { Dot(a), Gap(Float), Blank }
+
+    public fn point() -> Point { Point { px: 8, py: 9 } }
+    public fn line() -> Line { Line { from: point(), to: Point { px: 3, py: 4 } } }
+    public fn mark() -> Mark<String> { Dot("d") }
+    public fn gap() -> Mark<String> { Gap(2.5) }
+}

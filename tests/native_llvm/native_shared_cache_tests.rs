@@ -114,6 +114,36 @@ fn a_program_reads_its_file_after_another_built_the_stdlib() {
     assert_eq!(run_native(&scratch, "second.flx").trim(), "\"payload\"");
 }
 
+/// `main.flx` never imports `Lib`, which declares `Point`. Swapping the fields
+/// moves `px`, so reusing main's object would print 9 with no error (KI-344).
+#[test]
+fn a_type_reached_through_a_module_rebuilds_its_reader_ki344() {
+    let scratch = Scratch::new("ki344-type-through-module");
+    let write_lib = |fields: &str| {
+        scratch.write(
+            "Lib.flx",
+            &format!(
+                "module Lib {{\n    public data Point {{ Point {{ {fields} }} }}\n    \
+                 public fn point() -> Point {{ Point {{ px: 8, py: 9 }} }}\n}}\n"
+            ),
+        );
+    };
+    scratch.write("Mid.flx", "import Lib\nmodule Mid { public fn point() { Lib.point() } }\n");
+    scratch.write("main.flx", "import Mid\nfn main() with IO { print(Mid.point().px) }\n");
+    scratch.write("other.flx", "import Mid\nfn main() with IO { print(Mid.point().py) }\n");
+
+    write_lib("px: Int, py: Int");
+    assert_eq!(run_native(&scratch, "main.flx").trim(), "8");
+    write_lib("py: Int, px: Int");
+    assert_eq!(run_native(&scratch, "main.flx").trim(), "8");
+
+    // Another program rebuilds `Lib` and `Mid` first, so `main` finds
+    // them already up to date and has only their fingerprints to go by.
+    write_lib("px: Int, py: Int");
+    assert_eq!(run_native(&scratch, "other.flx").trim(), "9");
+    assert_eq!(run_native(&scratch, "main.flx").trim(), "8");
+}
+
 /// Each scratch's seeded cache is its own copy of the stdlib template, and
 /// the copy keeps the stdlib archive no older than its members, which is
 /// what lets a build trust the archive instead of making it again.
