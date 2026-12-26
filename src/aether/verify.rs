@@ -77,7 +77,8 @@ pub enum AetherDiagnosticKind {
     /// Case arm destructures value and reconstructs same shape — could reuse.
     MissedReuse,
     /// A view (a value read out of something else that holds it, with no
-    /// reference of its own) given away without a copy (0189 rule 3).
+    /// reference of its own) given away without a copy; the contract reports
+    /// it under the same name.
     ViewConsumed,
     /// A guard gives a value away without a copy; the contract reports it
     /// as `GuardConsumes`.
@@ -141,7 +142,8 @@ pub fn verify_def_contract_aether(
         let kind = match diag.kind {
             AetherDiagnosticKind::GuardConsumed => AetherErrorKind::GuardConsumes,
             AetherDiagnosticKind::ClauseCaptureConsumed => AetherErrorKind::ClauseConsumesCapture,
-            AetherDiagnosticKind::MissedReuse | AetherDiagnosticKind::ViewConsumed => return None,
+            AetherDiagnosticKind::ViewConsumed => AetherErrorKind::ViewConsumed,
+            AetherDiagnosticKind::MissedReuse => return None,
         };
         Some(AetherError { kind, message: diag.message })
     }));
@@ -167,9 +169,8 @@ fn borrowed_params(
         .collect()
 }
 
-/// Reports every view of a definition given away without a copy: proposal
-/// 0189's rule 3, which the planner does not meet everywhere yet (0189 F3-2),
-/// so this is a diagnostic to count, not part of the contract.
+/// Reports every view of a definition given away without a copy.
+/// [`verify_def_contract_aether`] makes each one an error.
 pub fn verify_def_views_aether(
     expr: &AetherExpr,
     signature: Option<&super::borrow_infer::BorrowSignature>,
@@ -198,8 +199,12 @@ struct Views {
     locals: HashMap<CoreBinderId, bool>,
     /// The views on this path.
     binders: HashSet<CoreBinderId>,
-    /// Copies made of a view and not yet given away on this path.
+    /// Copies made of a view and not yet given away on this path, under the
+    /// value's first name.
     copies: HashMap<CoreBinderId, usize>,
+    /// The first name of each view bound again under another. A copy belongs
+    /// to the value, so any of its names may give the copy away.
+    names: HashMap<CoreBinderId, CoreBinderId>,
     /// The scrutinee each top-level pattern field was read from.
     parents: HashMap<CoreBinderId, CoreBinderId>,
     /// The values the enclosing guard was lent, and other names for them.
@@ -232,11 +237,24 @@ impl Views {
         inner
     }
 
+    fn first_name(&self, binder: CoreBinderId) -> CoreBinderId {
+        self.names.get(&binder).copied().unwrap_or(binder)
+    }
+
+    /// A release takes a copy of the value too, whichever name it goes by.
+    fn release(&mut self, binder: Option<CoreBinderId>) {
+        if let Some(copies) =
+            binder.and_then(|binder| self.copies.get_mut(&self.first_name(binder)))
+        {
+            *copies = copies.saturating_sub(1);
+        }
+    }
+
     fn give_away(&mut self, binder: CoreBinderId, diags: &mut Vec<AetherDiagnostic>) {
         if !self.binders.contains(&binder) {
             return;
         }
-        match self.copies.get_mut(&binder) {
+        match self.copies.get_mut(&self.first_name(binder)) {
             Some(copies) if *copies > 0 => *copies -= 1,
             _ if self.lent.contains(&binder) => diags.push(AetherDiagnostic {
                 kind: AetherDiagnosticKind::GuardConsumed,
@@ -295,6 +313,9 @@ fn check_views(
                 AetherExpr::Var { var: of, .. }
                     if of.binder.is_some_and(|b| views.binders.contains(&b)) =>
                 {
+                    if let Some(of) = of.binder {
+                        views.names.insert(var.id, views.first_name(of));
+                    }
                     if of.binder.is_some_and(|b| views.lent.contains(&b)) {
                         views.lent.insert(var.id);
                     }
@@ -394,6 +415,9 @@ fn check_views(
             for field in fields {
                 check_views(field, true, views, diags);
             }
+            if let AetherExpr::Reuse { token, .. } = expr {
+                views.release(token.binder);
+            }
         }
         AetherExpr::PrimOp { op, args, .. } => {
             for (index, arg) in args.iter().enumerate() {
@@ -444,11 +468,12 @@ fn check_views(
         }
         AetherExpr::Dup { var, body, .. } => {
             if let Some(binder) = var.binder {
-                *views.copies.entry(binder).or_default() += 1;
+                *views.copies.entry(views.first_name(binder)).or_default() += 1;
             }
             check_views(body, owned, views, diags);
         }
-        AetherExpr::Drop { body, .. } | AetherExpr::FreeShell { body, .. } => {
+        AetherExpr::Drop { var, body, .. } | AetherExpr::FreeShell { var, body, .. } => {
+            views.release(var.binder);
             check_views(body, owned, views, diags)
         }
         AetherExpr::DropSpecialized { scrutinee, unique_body, shared_body, .. } => {
@@ -458,7 +483,7 @@ fn check_views(
             let mut unique = views.clone();
             if let Some(cell) = scrutinee.binder {
                 for (field, _) in views.parents.iter().filter(|(_, p)| **p == cell) {
-                    *unique.copies.entry(*field).or_default() += 1;
+                    *unique.copies.entry(views.first_name(*field)).or_default() += 1;
                 }
             }
             check_views(unique_body, owned, &mut unique, diags);
@@ -2487,7 +2512,7 @@ mod tests {
         let in_cons_arm = |rhs| on_con(xs, CoreTag::Cons, vec![h, t], None, rhs, zero());
 
         // The matched cell becomes the new one.
-        let matched = in_cons_arm(reuse(xs, CoreTag::Cons, vec![v(h), v(t)]));
+        let matched = in_cons_arm(dup(h, dup(t, reuse(xs, CoreTag::Cons, vec![v(h), v(t)]))));
         assert!(contract_errors(&matched).is_empty());
 
         // No arm matched `ys`, so its shape and its release are unknown (M1).
@@ -2550,8 +2575,8 @@ mod tests {
         let copies = guarded(dup(xs, give(f, v(xs))));
         assert!(contract_errors(&copies).is_empty());
 
-        // A field matched inside the guard was never lent to it: giving it
-        // away is the planner's open rule-3 gap, a diagnostic only.
+        // A field matched inside the guard was never lent to it, so it is
+        // an ordinary view.
         let a = binder(5, interner.intern("a"));
         let rest = binder(6, interner.intern("rest"));
         let nested = guarded(on_con(
@@ -2562,8 +2587,7 @@ mod tests {
             give(f, v(a)),
             CoreExpr::Lit(CoreLit::Bool(false), s()),
         ));
-        assert!(contract_errors(&nested).is_empty());
-        assert_eq!(views_consumed(&nested, None), 1);
+        assert_eq!(contract_errors(&nested), vec![AetherErrorKind::ViewConsumed]);
     }
 
     #[test]
@@ -3079,6 +3103,41 @@ mod tests {
         for copied in [field(dup(t, v(t))), capture(dup(xs, v(xs)))] {
             assert_eq!(contract_errors(&copied), vec![], "{copied:?}");
         }
+    }
+
+    /// `case xs of [h | t] -> dup t in let s = t in ..`: the copy is the
+    /// value's, and there is one of it whichever name gives it away.
+    #[test]
+    fn a_copy_of_a_view_may_be_given_away_under_another_name() {
+        let mut interner = Interner::new();
+        let [f, xs, h, t, s2, u] =
+            ["f", "xs", "h", "t", "s", "u"].map(|name| interner.intern(name));
+        let (f, xs, h, t) = (binder(1, f), binder(2, xs), binder(3, h), binder(4, t));
+        let (other, unit) = (binder(5, s2), binder(6, u));
+        let bind = |var, rhs, body| CoreExpr::Let {
+            var,
+            rhs: Box::new(rhs),
+            body: Box::new(body),
+            span: s(),
+        };
+        let in_arm = |rhs| lam(vec![f, xs], on_cons(xs, h, t, rhs));
+        let renamed = |rest| bind(other, v(t), rest);
+
+        let once = in_arm(dup(t, renamed(drop_in(xs, v(other)))));
+        assert_eq!(contract_errors(&once), vec![]);
+        let copied_after = in_arm(renamed(dup(t, give(f, v(other)))));
+        assert_eq!(contract_errors(&copied_after), vec![]);
+
+        let bare = in_arm(renamed(give(f, v(other))));
+        assert!(contract_errors(&bare).contains(&AetherErrorKind::ViewConsumed));
+        // One copy, given away under each name.
+        let twice = in_arm(dup(t, renamed(bind(unit, give(f, v(t)), give(f, v(other))))));
+        assert!(!contract_errors(&twice).is_empty());
+        // The copy is dropped, so nothing is left to give away.
+        let dropped = in_arm(dup(t, renamed(drop_in(t, give(f, v(other))))));
+        assert!(!contract_errors(&dropped).is_empty());
+        let dropped_same = in_arm(dup(t, drop_in(t, give(f, v(t)))));
+        assert!(!contract_errors(&dropped_same).is_empty());
     }
 
     #[test]
