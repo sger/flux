@@ -339,8 +339,9 @@ every step can only add references, so at worst it leaks.
 - **Whether drop specialization should handle arms with a `perform` or a
   lambda,** which it declines today. That would reach more reuse, but isn't
   needed for soundness.
-- **The exact name and placement of the `ViewConsumed` check.** It starts
-  behind `FLUX_AETHER_VERIFY` and becomes fatal once the stdlib is clean.
+- **The exact name and placement of the `ViewConsumed` check.** Resolved: it
+  is part of the contract (`AetherErrorKind::ViewConsumed`), so every build
+  checks it.
 
 ## Future possibilities
 [future]: #future

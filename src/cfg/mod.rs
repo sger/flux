@@ -253,10 +253,6 @@ pub fn lower_core_to_ir(
 
                 if aether_verify {
                     all_diags.extend(crate::aether::verify::verify_diagnostics_aether(&def.expr));
-                    all_diags.extend(crate::aether::verify::verify_def_views_aether(
-                        &def.expr,
-                        def.borrow_signature.as_ref(),
-                    ));
                 }
             }
 

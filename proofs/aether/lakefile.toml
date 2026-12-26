@@ -1,0 +1,9 @@
+name = "aether"
+defaultTargets = ["Aether", "compare"]
+
+[[lean_lib]]
+name = "Aether"
+
+[[lean_exe]]
+name = "compare"
+root = "Compare"

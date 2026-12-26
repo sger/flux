@@ -7009,21 +7009,15 @@ impl Compiler {
         out.push_str("Note: Reuses and FBIP describe the Aether planner. BorrowedCallGuards are native call-site Dup/Drop safeguards; guarded calls may suppress a callee's reuse for those arguments.\n\n");
 
         let mut total = crate::aether::AetherStats::default();
-        // Views given away without a copy are counted only when asked for,
-        // while the planner still leaves many (0189 F3-2).
-        let check_views = std::env::var("FLUX_AETHER_VERIFY").is_ok_and(|v| v == "1");
-        let mut views_consumed = 0;
 
         for def in aether.defs() {
             let stats = crate::aether::collect_stats(&def.expr);
-            let view_diags = if check_views {
-                crate::aether::verify::verify_def_views_aether(
-                    &def.expr,
-                    def.borrow_signature.as_ref(),
-                )
-            } else {
-                Vec::new()
-            };
+            let verify_errors = crate::aether::verify::verify_def_contract_aether(
+                &def.expr,
+                def.borrow_signature.as_ref(),
+            )
+            .err()
+            .unwrap_or_default();
             if stats.dups == 0
                 && stats.drops == 0
                 && stats.reuses == 0
@@ -7032,7 +7026,7 @@ impl Compiler {
                 && stats.handles == 0
                 && stats.guarded_borrowed_args == 0
                 && def.fip.is_none()
-                && view_diags.is_empty()
+                && verify_errors.is_empty()
             {
                 continue;
             }
@@ -7061,15 +7055,7 @@ impl Compiler {
             out.push_str(&format!("  {}\n", stats));
             out.push_str(&format!("  FreshAllocs: {}\n", stats.allocs));
 
-            let verify_errors = crate::aether::verify::verify_def_contract_aether(
-                &def.expr,
-                def.borrow_signature.as_ref(),
-            )
-            .err()
-            .unwrap_or_default();
-            let mut verify_diags = crate::aether::verify::verify_diagnostics_aether(&def.expr);
-            views_consumed += view_diags.len();
-            verify_diags.extend(view_diags);
+            let verify_diags = crate::aether::verify::verify_diagnostics_aether(&def.expr);
             if verify_errors.is_empty() && verify_diags.is_empty() {
                 out.push_str("  verifier: ok\n");
             } else {
@@ -7134,10 +7120,18 @@ impl Compiler {
         }
 
         out.push_str(&format!("\n── Total ──\n  {}\n  FreshAllocs: {}\n", total, total.allocs));
-        if check_views {
-            out.push_str(&format!("  ViewConsumed: {views_consumed}\n"));
-        }
         Ok(out)
+    }
+
+    /// Every function's ownership plan, for the Lean checker (`aether::export`).
+    #[allow(clippy::result_large_err)]
+    pub fn dump_aether_plans(
+        &mut self,
+        program: &Program,
+        optimize: bool,
+    ) -> Result<String, Diagnostic> {
+        let aether = self.lower_aether_report_program(program, optimize)?;
+        Ok(crate::aether::export::export_program(&aether, &self.interner))
     }
 
     /// Dump an Aether-native ownership report showing per-function lowering decisions.

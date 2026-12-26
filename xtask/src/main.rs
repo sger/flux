@@ -82,6 +82,12 @@
 //!     disagreed on it still disagrees on the same way, or the compiler
 //!     still fails on the same way; writes <case>.min.flx beside it, or
 //!     the folder <case>.min/ when its module is still needed
+//! cargo xtask ownership [--ways <w,…>] [--jobs <n>] [<dir|file>…]
+//!     compare the ownership checker, `src/aether/verify.rs`, with its Lean
+//!     model in proofs/aether on every plan the compiler makes for the .flx
+//!     files under examples/, tests/ and lib/ (default vm,vm_opt,llvm,
+//!     llvm_opt); needs Lean, see proofs/README.md; exits 1 when they
+//!     disagree; outputs in .verify/ownership/ (`ownership.rs`)
 //! cargo xtask bisect-opt <fixture> [--way vm_opt|llvm_opt] [--timeout <seconds>]
 //!                        [--flux <path>]
 //!     find the optimizing rewrite that makes the opt way differ from the
@@ -140,6 +146,7 @@ mod fuzz;
 mod gate;
 mod metrics;
 mod outcome;
+mod ownership;
 mod parity;
 mod proc;
 mod rewrite;
@@ -168,6 +175,7 @@ const USAGE: &str = "usage:
   cargo xtask rewrite [--kind reorder|rename|let-wrap|all] [--seed <n>] [--ways <w,...>] [--jobs <n>] [<dir|file>...]
   cargo xtask fuzz [--seed <n>] [--count <n>] [--ways <w,...>] [--jobs <n>] [--gen-only] [--with classes,values,effects,async,modules,order,bigints] [--reruns <n>]
   cargo xtask fuzz reduce <case.flx | case folder> [--ways <w,...>] [--jobs <n>] [--timeout <seconds>]
+  cargo xtask ownership [--ways <w,...>] [--jobs <n>] [<dir|file>...]
   cargo xtask bisect-opt <fixture> [--way vm_opt|llvm_opt] [--timeout <seconds>] [--flux <path>]
   cargo xtask sanitize [--thread] [--ways <w,...>] [<dir>...]
   cargo xtask scale [--flux <path>] [<test>...]
@@ -322,6 +330,11 @@ fn dispatch(root: &Path, args: &[String]) -> Result<bool, String> {
             FuzzCommand::Run(options) => fuzz::run_fuzz(root, &options),
             FuzzCommand::Reduce(options) => fuzz::run_reduce(root, &options),
         },
+        "ownership" => {
+            let options = ownership_options(&mut args)?;
+            args.finish()?;
+            ownership::run_ownership(root, &options)
+        }
         "bisect-opt" => {
             let way = args.value("--way")?.unwrap_or_else(|| "vm_opt".to_string());
             let options = bisect::Options {
@@ -474,6 +487,20 @@ fn rewrite_options(args: &mut Args) -> Result<rewrite::Options, String> {
     };
     if options.paths.is_empty() {
         options.paths = rewrite::DEFAULT_PATHS.map(String::from).to_vec();
+    }
+    Ok(options)
+}
+
+fn ownership_options(args: &mut Args) -> Result<ownership::Options, String> {
+    let ways = args.value("--ways")?.unwrap_or_else(|| ownership::DEFAULT_WAYS.to_string());
+    let mut options = ownership::Options {
+        ways: ownership::Way::parse_list(&ways).map_err(|e| format!("{e}\n{USAGE}"))?,
+        jobs: args.number("--jobs")?.unwrap_or_else(sweep::default_jobs).max(1),
+        // After the options, so their values are not taken as paths.
+        paths: std::iter::from_fn(|| args.positional().transpose()).collect::<Result<_, _>>()?,
+    };
+    if options.paths.is_empty() {
+        options.paths = ownership::DEFAULT_PATHS.map(String::from).to_vec();
     }
     Ok(options)
 }
