@@ -212,12 +212,7 @@ fn draft(issue: &Issue, known: &KnownIssues, url: &str) -> Draft {
     if issue.silent && issue.severity == Some(Severity::High) {
         labels.push(SILENT);
     }
-    let text = full_links(&unwrapped(&issue.text), known, url);
-    let body = format!(
-        "> Copied from [`{}`]({}). Edit it there, because a change to this text is overwritten. Comments are welcome.\n\n{text}",
-        file(issue),
-        entry_url(issue, url),
-    );
+    let body = full_links(&unwrapped(&issue.text), known, url);
     Draft { title: format!("{}: {}", issue.id, issue.title), body, labels }
 }
 
@@ -490,6 +485,7 @@ Gone.
         assert_eq!(draft.title, "KI-354: Natively, `read_stdin` reads one line");
         assert_eq!(draft.labels, [KNOWN_ISSUE, "severity: high", SILENT]);
         assert_eq!(changes[0].draft.labels, [KNOWN_ISSUE, "severity: low"]);
+        assert_eq!(changes[0].draft.body, "**Severity:** Low · **Area:** VM");
     }
 
     #[test]
