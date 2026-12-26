@@ -24,7 +24,7 @@ use crate::store;
 use crate::text::{Paint, StatusLine, strip_ansi};
 use crate::verify::{cargo, flux_binary};
 
-pub use known_issues::{KnownIssues, ki_in};
+pub use known_issues::{Issue, KnownIssues, Severity, ki_in};
 
 pub struct Options {
     pub tag: String,

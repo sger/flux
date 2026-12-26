@@ -1,7 +1,15 @@
 //! `docs/known_issues.md` and `docs/known_issues_resolved.md`: which KIs are
-//! open, and which fixture files each entry cites.
+//! open, how severe each is, and which fixture files each entry cites.
 
 use std::{collections::BTreeMap, fs, path::Path};
+
+/// The first word of an entry's `**Severity:**`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    High,
+    Medium,
+    Low,
+}
 
 /// One `### KI-nnn — title` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +17,13 @@ pub struct Issue {
     pub id: String,
     pub title: String,
     pub open: bool,
+    /// `None` when the entry has no severity line, which only a resolved one
+    /// may lack.
+    pub severity: Option<Severity>,
+    /// Its severity line says that nothing reports the failure.
+    pub silent: bool,
+    /// The entry's Markdown, without its heading.
+    pub text: String,
     /// The `.flx` paths the entry mentions, under `examples/`, `tests/` or
     /// `lib/`.
     pub files: Vec<String>,
@@ -59,9 +74,16 @@ impl KnownIssues {
 fn parse_issues(text: &str) -> Vec<Issue> {
     let mut issues: Vec<Issue> = Vec::new();
     let mut in_resolved = false;
+    let mut in_entry = false;
+    let mut in_code = false;
     for line in text.lines() {
-        if let Some(section) = line.strip_prefix("## ") {
-            in_resolved = section.trim().starts_with("Resolved");
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+        } else if !in_code && (line.starts_with("# ") || line.starts_with("## ")) {
+            if let Some(section) = line.strip_prefix("## ") {
+                in_resolved = section.trim().starts_with("Resolved");
+            }
+            in_entry = false;
             continue;
         }
         if let Some(heading) = line.strip_prefix("### ")
@@ -73,10 +95,21 @@ fn parse_issues(text: &str) -> Vec<Issue> {
             let upper = heading.to_uppercase();
             let resolved =
                 in_resolved || upper.contains("FIXED") || upper.contains("NOT REPRODUCIBLE");
-            issues.push(Issue { id, title, open: !resolved, files: Vec::new() });
+            issues.push(Issue {
+                id,
+                title,
+                open: !resolved,
+                severity: None,
+                silent: false,
+                text: String::new(),
+                files: Vec::new(),
+            });
+            in_entry = true;
             continue;
         }
-        if let Some(issue) = issues.last_mut() {
+        if in_entry && let Some(issue) = issues.last_mut() {
+            issue.text += line;
+            issue.text.push('\n');
             for file in cited_files(line) {
                 if !issue.files.contains(&file) {
                     issue.files.push(file);
@@ -84,7 +117,22 @@ fn parse_issues(text: &str) -> Vec<Issue> {
             }
         }
     }
+    for issue in &mut issues {
+        issue.text = issue.text.trim().trim_end_matches("\n---").trim_end().to_string();
+        (issue.severity, issue.silent) = severity(&issue.text);
+    }
     issues
+}
+
+/// The severity an entry opens with, and whether what follows it, up to the
+/// next field, calls the failure silent.
+fn severity(text: &str) -> (Option<Severity>, bool) {
+    let Some(rest) = text.strip_prefix("**Severity:**") else { return (None, false) };
+    let field = rest.split(" · **").next().unwrap_or_default().trim();
+    let severity = [("High", Severity::High), ("Medium", Severity::Medium), ("Low", Severity::Low)]
+        .into_iter()
+        .find_map(|(word, severity)| field.starts_with(word).then_some(severity));
+    (severity, field.contains("silent"))
 }
 
 /// The corpus paths in `line`: each run of path characters ending in `.flx`
@@ -152,6 +200,9 @@ Was in ./examples/b.flx
         assert_eq!(ids, [("KI-102", true), ("KI-011", false), ("KI-038", false)]);
         let ki102 = known.get("KI-102").expect("parsed");
         assert_eq!(ki102.title, "Effects leak under --no-cache");
+        assert_eq!((ki102.severity, ki102.silent), (Some(Severity::Medium), false));
+        assert!(ki102.text.starts_with("**Severity:** Medium"), "{}", ki102.text);
+        assert!(ki102.text.ends_with("[c](../examples/c.flx)."), "{}", ki102.text);
         assert_eq!(
             ki102.files,
             [
@@ -162,6 +213,24 @@ Was in ./examples/b.flx
         );
         let citing: Vec<&str> = known.citing("examples/b.flx").map(|i| i.id.as_str()).collect();
         assert_eq!(citing, ["KI-038"]);
+    }
+
+    #[test]
+    fn a_heading_ends_an_entry_but_a_comment_in_code_does_not() {
+        let known = KnownIssues::parse(
+            "## Open\n### KI-001 — A\nRun:\n```sh\n# build\n## twice\n```\nDone.\n# Resolved known issues\nIntro.\n## Resolved\n### KI-002 — B\n",
+        );
+        assert_eq!(known.issues[0].text, "Run:\n```sh\n# build\n## twice\n```\nDone.");
+        assert!(known.issues[0].open && !known.issues[1].open);
+    }
+
+    #[test]
+    fn silent_is_read_from_the_severity_alone() {
+        let line = "**Severity:** High (a silent wrong answer) · **Area:** VM";
+        assert_eq!(severity(line), (Some(Severity::High), true));
+        let line = "**Severity:** Low (slower) · **Area:** a silent cast";
+        assert_eq!(severity(line), (Some(Severity::Low), false));
+        assert_eq!(severity("It prints 1."), (None, false));
     }
 
     #[test]
