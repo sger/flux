@@ -190,6 +190,7 @@ fn infer_program_from_source_with_class_env(
             effect_row_aliases: HashMap::new(),
             class_env,
             preloaded_adt_data: Vec::new(),
+            private_types: Default::default(),
         },
     );
     (result, program)

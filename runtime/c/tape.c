@@ -249,15 +249,15 @@ static int64_t rebuild_ok(const FluxTapeOutcome *o, int32_t extra_tag) {
         return replayed_strings(o);
     case FLUX_TAPE_OUT_META: {
         int64_t fields[4];
-        fields[0] = flux_tag_int(o->i0);
-        fields[1] = flux_tag_int(o->i1);
+        fields[0] = flux_make_int(o->i0);
+        fields[1] = flux_make_int(o->i1);
         fields[2] = flux_make_bool(o->b0);
         fields[3] = flux_make_bool(o->b1);
         return flux_io_make_adt(extra_tag, fields, 4);
     }
     case FLUX_TAPE_OUT_PROC: {
         int64_t fields[3];
-        fields[0] = flux_tag_int(o->i0);
+        fields[0] = flux_make_int(o->i0);
         fields[1] = string_of(o->s0, o->n0);
         fields[2] = string_of(o->s1, o->n1);
         return flux_io_make_adt(extra_tag, fields, 3);
@@ -282,7 +282,7 @@ int64_t flux_tape_replay_value(int shape, const FluxIoTags *t, int32_t extra_tag
     case FLUX_TAPE_SH_BOOL:
         return flux_make_bool(o.b0);
     case FLUX_TAPE_SH_INT:
-        return flux_tag_int(o.i0);
+        return flux_make_int(o.i0);
     case FLUX_TAPE_SH_OPT_TEXT:
         if (o.tag == FLUX_TAPE_OUT_SOME) return flux_wrap_some(string_of(o.s0, o.n0));
         return flux_make_none();

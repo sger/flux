@@ -6,6 +6,241 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-349 — Natively, `parse_int` accepts text that isn't an Int — FIXED 2026-12-25
+
+**Severity:** High (a silent wrong answer) · **Area:** native `parse_int` (`flux_string_to_int`, `runtime/c/string.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** checking what KI-039 changes for Ints that come from text
+
+`parse_int(text) + 1` for some texts:
+
+| Text | VM | native |
+|---|---|---|
+| `"9223372036854775808"` | E1009, could not parse | wraps to the smallest Int: `parse_int` gave the largest |
+| `"12x"` | E1009 | `13` |
+| `""` | E1009 | `1` |
+| `"abc"` | E1009 | `1`, and a crash once KI-039 was fixed |
+
+The C function took the digits it could, ignored the rest, and gave the word for `None` when
+there were none. Arithmetic then read that word as an Int.
+
+**Fixed:** native `parse_int` takes what the VM takes, an optional sign and digits with
+whitespace around them, within 64 bits. Anything else stops the program with the VM's message.
+One difference is left: the VM also skips whitespace outside ASCII, such as a no-break space,
+where native code stops.
+
+Pinned by `tests/parity/primop_parse_int_rejects_ki349.flx`.
+
+### KI-348 — On the VM, `min` and `max` of two large Ints give a different Int — FIXED 2026-12-25
+
+**Severity:** High (a silent wrong answer) · **Area:** VM (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-25 (16908f2b) · **From:** the KI-039 fixtures
+
+```flux
+fn main() with IO { print(max(9007199254740993, 1)) }
+```
+
+The VM printed 9007199254740992 and native code 9007199254740993. The VM compared two Ints as
+Floats and turned the Float back into an Int, and a Float holds only 53 bits of one.
+
+**Fixed:** two Ints are compared as Ints.
+
+Pinned by `tests/parity/arith_int_min_max_exact_ki348.flx`.
+
+### KI-347 — Natively, the string `type_of` returns is never released — FIXED 2026-12-25
+
+**Severity:** Low (a leak per call) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-12-25 (16908f2b, `--native --leak-check`) · **From:** the KI-039 fixtures
+
+`print(type_of(3))` left one block. The runtime makes a new string on every call, but `TypeOf`
+was missing from the operations whose result the caller owns.
+
+**Fixed** by adding it to them.
+
+Pinned by `tests/parity/string_type_of_released_ki347.flx`.
+
+### KI-346 — Natively, a function that consumes a shared list and returns a Float leaks a box per call — FIXED 2026-12-25
+
+**Severity:** Low (a leak per call) · **Area:** Aether, consuming clones (`src/aether/owned_clone.rs`) · **Verified:** 2026-12-25 (16908f2b, `--native --leak-check`) · **From:** the KI-039 fixtures
+
+```flux
+fn total(xs: List<Float>, acc: Float) -> Float {
+    match xs {
+        [h | t] -> total(t, acc + h),
+        _ -> acc,
+    }
+}
+```
+
+A function that takes a list apart has a second copy that consumes the list. When something
+else still holds the list, the copy calls the original. That call held the original's raw
+Float as a uniform word, so native code boxed it, read it back and never released the box.
+
+**Fixed:** the call holds the result raw, as other calls of that function do.
+
+Pinned by `tests/parity/float_shared_list_walk_released_ki346.flx`.
+
+### KI-039 — Native integers truncate values that the VM boxes — FIXED 2026-12-25
+
+**Severity:** High · **Area:** VM/native parity · **Verified:** 2026-08-26
+
+The VM nanobox falls back to a heap box for integers outside its inline payload,
+but native `flux_tag_int` has no equivalent fallback. For example, `2^62`
+round-trips on the VM and becomes truncated garbage natively. Reproduce by
+printing that value under both backends.
+
+Since KI-256 part b, an Int that a raw worker takes or returns stays a raw
+word through direct calls, so a value past 63 bits truncates only where it
+reaches a uniform position: a wrapper, a closure, a data field
+(`tests/parity/arith_int_workers.flx` prints the VM's values).
+
+**Fixed.** An Int from -2^62 up to 2^62 stays in the word itself. Any other is a heap box of
+its own, `FLUX_OBJ_BIGINT`, so native code now holds all 64 bits:
+
+- `flux_box_int` and `flux_unbox_int` (`src/llvm/codegen/prelude.rs`) check the range and the
+  form at each place where an Int becomes a word or is read from one. `flux_drop_int` releases
+  such a word.
+- A literal outside that range is a static box (`src/lir/emit_llvm.rs`).
+- The C runtime reads, compares, hashes, prints and does arithmetic on either form
+  (`flux_make_int` and `flux_untag_int` in `runtime/c/flux_rt.h`).
+- The old helpers that cut an Int (`flux_tag_int` in the prelude, `flux_iadd` and the others)
+  are gone.
+
+A box costs an allocation, so loops hold their Ints raw in more places. A function that calls
+another module's pure function gets a raw worker too (KI-256, `pure_imports` in
+`src/aether/workers.rs`). Before that, `qsort` was about 10% slower and `fannkuch_redux` 24%.
+Now, over 19 benchmarks, `nqueens` is 7% slower and `fannkuch_redux` 5%, and the rest are
+within 2% or faster. What is left comes from [KI-350](known_issues.md#ki-350) and
+[KI-351](known_issues.md#ki-351).
+
+Pinned by the `_ki039` fixtures in `tests/parity/`, `runtime/c/tests/bigint_test.c` and
+`tests/native_llvm/native_cross_module_worker_tests.rs`. `cargo xtask fuzz --with bigints`
+generates programs whose Ints cross the limit.
+
+### KI-265 — Natively, a Float prints with 15 significant digits and C's notation, where the VM prints the shortest digits that read back exactly — FIXED 2026-12-25
+
+**Severity:** High (silent: the two backends print different text for the same value) · **Area:** native Float formatting (`flux_print_value` in `runtime/c/flux_rt.c`, `flux_float_to_string` in `runtime/c/string.c`); the VM formats with Rust's `{}` (`src/runtime/value.rs`) · **Verified:** 2026-12-09, at bcfd3a4a, with and without `-O` · **From:** Perf Gaps task T14, writing proposal 0210
+
+```flux
+fn main() with IO {
+    print(0.1 + 0.2)
+    print(1.0e20)
+    print(1.0e-7)
+    print(1.2345678901234567)
+    print(0.0 / 0.0)
+    print("s=#{0.1 + 0.2}")
+}
+```
+
+The VM prints `0.30000000000000004`, `100000000000000000000`, `0.0000001`,
+`1.2345678901234567`, `NaN` and `"s=0.30000000000000004"`. Natively it is
+`0.3`, `1e+20`, `1e-07`, `1.23456789012346`, `nan` and `"s=0.3"`. `inf`,
+`-0` and whole values such as `3` print the same on both.
+
+Native code formats a Float with `%.15g` in both `print` and `to_string`
+(and so interpolation). Fifteen digits don't always identify a double, so
+native output can lose the last digits, and `%g` switches to exponent
+notation where Rust's `Display` never does. The VM's `{}` prints the
+shortest digits that read back as the same double, laid out without an
+exponent, with `NaN` and `inf` spelled Rust's way. A fix gives the runtime
+one formatter that matches it. For example, find the shortest precision
+from 1 to 17 at which `%.*e` reads back exactly with `strtod`, then place
+the digits without an exponent. The JSON encoder's `%.17g`
+(`runtime/c/json.c`) is a separate format and stays as it is. Parity
+fixtures avoid such values today, so no fixture shows it. Examples:
+`.verify/ki265/`.
+
+**Fixed.** `flux_format_double` (`runtime/c/string.c`) writes a double as Rust's `{}` does, and
+`print`, `to_string` and interpolation all use it. On 20 million doubles, with every power of
+two and the subnormals among them, it gave the same text as Rust.
+
+`Json.as_int` reads a whole Float through its text, so natively it gave 9 for
+`9007199254740992.0`. It now gives the number.
+
+Pinned by `tests/parity/float_prints_shortest_digits_ki265.flx` and
+`tests/parity/json_as_int_large_float_ki265.flx`.
+
+### KI-040 — `i64::MIN / -1` is unguarded — FIXED 2026-12-25
+
+**Severity:** High · **Area:** arithmetic · **Verified:** 2026-08-26
+
+The VM integer division path and native `sdiv` both leave the two's-complement
+minimum divided by `-1` unguarded. Reproduce with `(-9223372036854775807 - 1) /
+-1` and compare the backend behavior.
+
+**Fixed.** `MIN / -1` is `MIN` and `MIN % -1` is 0, the wrapped answers, on the VM, natively
+and when the compiler folds a constant (`src/vm/binary_ops.rs`, `src/vm/dispatch.rs`,
+`emit_int_div_at` in `src/llvm/codegen/arith.rs`, `src/core/passes/const_fold.rs`).
+
+Pinned by `tests/parity/arith_int_min_div_neg_one_ki040.flx`.
+
+### KI-038 — VM slow-path arithmetic is unchecked — FIXED 2026-12-25
+
+**Severity:** High · **Area:** VM backend · **Verified:** 2026-08-26
+
+`src/vm/binary_ops.rs` uses plain `+`, `-`, and `*` on its slow path, while
+`src/vm/dispatch.rs` uses wrapping operations on the fast path. With Cargo's
+current `overflow-checks = false` the difference is hidden; enabling checks
+would make integer semantics depend on the emitted opcode shape. Reproduce with
+an integer expression that forces the slow path and compare it with the fast
+path equivalent.
+
+**Fixed.** `Int` is a 64-bit two's-complement integer that wraps on every path. The slow path
+in `src/vm/binary_ops.rs`, negation and `abs` use the wrapping operations of
+`src/shared/int_arith.rs`, as native code does.
+
+Pinned by `tests/parity/arith_int_wraps_on_vm_slow_path_ki038.flx` and the tests in
+`src/vm/binary_ops_test.rs`.
+
+### KI-342 — Reading a field of another module's private type is an internal error — FIXED 2026-12-25
+
+**Severity:** Medium (loud, and `public data` works around it) · **Area:** field access and constructor patterns in type inference (`resolve_named_field_access`, `src/ast/type_infer/expression/named_fields.rs`) · **Verified:** 2026-12-25 (09680290, on the VM, with and without a cache); **verified fixed** 2026-12-25 (`vm`, `llvm`, `vm_cached` and `llvm_cached`) · **From:** running a command in `docs/internals/modules.md`
+
+```flux
+// Lib.flx
+module Lib {
+    data Circle { Circle { label: String, radius: Int } }
+    public fn mk() -> Circle { Circle { label: "c", radius: 3 } }
+}
+
+// main.flx
+import Lib
+fn main() with IO {
+    let c = Lib.mk()
+    print(c.label)
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [UntypedBinder] in `main` binder CoreBinderId(1) (`6`) has no type
+```
+
+A module's interface carries only its public types
+(`preloaded_adt_data_statements`, `src/compiler/mod.rs`), so inference in
+`main.flx` doesn't know that `Circle` has fields. The field's type is left as a
+hole, and the check of Core's types stops the compile.
+
+The same cause gives other errors, none of which say that the type is private:
+
+| Program | Error |
+|---|---|
+| `match Lib.mk() { Circle { label, radius } -> … }` | `E998` |
+| `fn get(c) { c.label }`, called with a `Circle` | `E490`, can't tell which type it is, though it names `Circle` |
+| `{ ...Lib.mk(), radius: 4 }` | `E464`, the type has no named fields |
+
+Passing the value around, printing it and giving it back to `Lib` all work.
+
+**Fixed** by telling inference which types the other modules keep private. Reading a field
+of one, updating it with `{ ...c, … }` or reading a field in a pattern is now
+`E011 PRIVATE MEMBER`, and the message names the type and its module. That includes a value
+that came through a module in between. A pattern that reads no field, such as `Pair(_, _)`,
+still compiles ([KI-345](known_issues.md#ki-345)).
+
+The code is in `src/ast/type_infer/private_types.rs`, with calls from
+`expression/access.rs`, `expression/named_fields.rs`, `expression/patterns.rs` and `mod.rs`
+beside it. `note_private_types` (`src/compiler/mod.rs`) collects the types.
+
+Pinned by `tests/parity/import_private_type_field_ki342.flx`,
+`tests/parity/import_private_type_passed_around_ki342.flx` and
+`reading_a_field_of_an_imported_private_type_is_e011` in `src/compiler/compiler_test.rs`.
+
 ### KI-109 — Natively, an array read from a tuple was used after it was freed — FIXED 2026-10-21
 
 **Severity:** High (a crash or a silent wrong answer) · **Area:** Aether, tuple fields · **Verified:** 2026-10-17; **verified fixed** 2026-12-25 (`vm`, `vm_opt`, `llvm`, `llvm_opt` and `llvm_heap`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1

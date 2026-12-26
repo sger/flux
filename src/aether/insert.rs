@@ -1723,6 +1723,19 @@ fn fresh_result(
 /// of its own: a new object, or an argument counted again.
 fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
     *op == CorePrimOp::Neg
+        // @KI-039: a number, whose box is its own: an Int past 63 bits
+        // natively, or a Float.
+        || matches!(
+            op,
+            CorePrimOp::Sub
+                | CorePrimOp::Mul
+                | CorePrimOp::Div
+                | CorePrimOp::Mod
+                | CorePrimOp::Abs
+                | CorePrimOp::Min
+                | CorePrimOp::Max
+                | CorePrimOp::ParseInt
+        )
         // A new uniform word: an inline Int, or a box of its own.
         || *op == CorePrimOp::BoxInt
         || *op == CorePrimOp::BoxFloat
@@ -1769,6 +1782,8 @@ fn primop_result_is_fresh(op: &CorePrimOp) -> bool {
                 | CorePrimOp::Upper
                 | CorePrimOp::Lower
                 | CorePrimOp::Replace
+                // @KI-347: a new string on every call.
+                | CorePrimOp::TypeOf
                 // A new `Some` (`flux_wrap_some`), or `None`, an immediate.
                 | CorePrimOp::SafeDiv
                 | CorePrimOp::SafeMod
@@ -4165,6 +4180,25 @@ mod tests {
         assert_contract(&rewritten);
     }
 
+    /// `lam(n) -> let r = op(n); let t = len(r); t`: an Int the runtime
+    /// returns may be a box of its own, released after its last read.
+    #[test]
+    fn a_runtime_int_result_is_released_ki039() {
+        use CorePrimOp::*;
+        for op in [Sub, Mul, Div, Mod, Neg, Abs, Min, Max, ParseInt] {
+            let mut interner = Interner::new();
+            let n = CoreBinder::with_rep(CoreBinderId(1), interner.intern("n"), FluxRep::IntRep);
+            let r = binder(&mut interner, 2, "r");
+            let t = CoreBinder::with_rep(CoreBinderId(3), interner.intern("t"), FluxRep::IntRep);
+            let registry = release_registry(&mut interner);
+            let read = call(interner.intern("len"), vec![var(r)]);
+            let body = let_in(r, prim(op, n), let_in(t, read, var(t)));
+            let rewritten = insert_dup_drop_with_registry(lam(vec![n], body), &registry);
+            assert_eq!(drops_of(&rewritten, r.id), 1, "{op:?}: {rewritten:?}");
+            assert!(released_after(&rewritten, r.id, t.id), "{op:?}: {rewritten:?}");
+        }
+    }
+
     /// `let x = g(); let u = case c { true -> return 1, _ -> () }; let t =
     /// len(x); t`. The return leaves before the read, so `x` is released
     /// there too, and the contract does not count that release on the path
@@ -5758,7 +5792,8 @@ mod tests {
         assert_contract(&rewritten);
     }
 
-    /// `let m = Max(h, t)` may be `h` itself, so `h` waits for `m`'s use.
+    /// `let m = op(h)`, the runtime not known to give `m` a reference of its
+    /// own: it may be `h` itself, so `h` waits for `m`'s use.
     #[test]
     fn a_result_that_may_be_an_argument_is_an_alias_of_it() {
         let mut interner = Interner::new();
@@ -5766,8 +5801,8 @@ mod tests {
             .map(|(id, name)| binder(&mut interner, id, name));
         let registry = release_registry(&mut interner);
         let pick = CoreExpr::PrimOp {
-            op: CorePrimOp::Max,
-            args: vec![var(h), var(t)],
+            op: CorePrimOp::TaskBlockingJoin,
+            args: vec![var(h)],
             span: Span::default(),
         };
         let rewritten =

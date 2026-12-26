@@ -45,7 +45,7 @@ Flux uses stable error codes for all diagnostics. Codes are prefixed `E` (error)
 | <a id="e008"></a>`E008` | `INVALID_MODULE_NAME` | Module name does not match file path or naming rules |
 | <a id="e009"></a>`E009` | `MODULE_NAME_CLASH` | Two modules share the same name |
 | <a id="e010"></a>`E010` | `INVALID_MODULE_CONTENT` | Illegal declaration inside a module body |
-| <a id="e011"></a>`E011` | `PRIVATE_MEMBER` | Accessing a non-public module member from outside the module |
+| <a id="e011"></a>`E011` | `PRIVATE_MEMBER` | Accessing a non-public module member, or a field of a private type, from outside the module |
 | <a id="e012"></a>`E012` | `UNKNOWN_MODULE_MEMBER` | Member does not exist on the module |
 | <a id="e013"></a>`E013` | `MODULE_NOT_IMPORTED` | Qualified access to a module that was not imported |
 | <a id="e017"></a>`E017` | `IMPORT_SCOPE` | `import` used inside a function or block (top-level only) |

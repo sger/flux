@@ -1,5 +1,5 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
 // expect: success
-// skip-way: llvm, llvm_opt: KI-039 native code keeps an Int in 63 bits
 // bug: KI-038. `Int` is a 64-bit two's-complement integer, so `+`, `-`, `*`
 //       and negation wrap. The VM's slow paths (a sum of two locals, a sum
 //       with a constant, negation) used plain Rust operators, which panic in

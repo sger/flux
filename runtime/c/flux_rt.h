@@ -21,7 +21,7 @@
  *   12 = Unit
  *
  * Floats are heap-boxed: pointer to { FluxHeader, double }. An Int outside
- * 63 bits will be one too, { FluxHeader, int64_t } (see flux_make_int).
+ * 63 bits is too: { FluxHeader, int64_t } (see flux_make_int).
  */
 
 #ifndef FLUX_RT_H
@@ -108,9 +108,9 @@ void *flux_gc_alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t ob
 #define FLUX_MIN_INLINE_INT  ((int64_t)(-(1LL << 62)))
 
 /* @KI-039: an Int outside 63 bits is a BIGINT box, { FluxHeader, int64_t },
- * and one inside is always inline, so equal Ints have the same form. The
- * runtime reads both forms; nothing makes a box until native code reads
- * one too, when producers switch from flux_tag_int to flux_make_int. */
+ * and one inside is always inline, so a box never holds an Int that fits.
+ * flux_make_int makes either form; flux_tag_int is only for an Int known to
+ * fit, such as a length or an id, and cuts any other. */
 static inline int flux_is_bigint(int64_t val) {
     return flux_is_ptr(val) && flux_obj_tag(flux_untag_ptr(val)) == FLUX_OBJ_BIGINT;
 }
@@ -135,7 +135,7 @@ static inline int64_t flux_untag_int(int64_t val) {
     return val >> 1;
 }
 
-/* The canonical Int for `raw`: inline when it fits 63 bits, else a box. */
+/* The Int for `raw`: inline when it fits 63 bits, else a new box. */
 static inline int64_t flux_make_int(int64_t raw) {
     if (raw >= FLUX_MIN_INLINE_INT && raw <= FLUX_MAX_INLINE_INT) return flux_tag_int(raw);
     void *mem = flux_gc_alloc_header(sizeof(raw), 0, FLUX_OBJ_BIGINT);
@@ -837,6 +837,9 @@ int64_t flux_string_length(int64_t s);
 int64_t flux_int_to_string(int64_t n);
 int64_t flux_float_to_string(int64_t f);
 int64_t flux_double_to_string(double d);
+/* The longest text of a double is 327 bytes, a small one with 17 digits. */
+#define FLUX_DOUBLE_TEXT_MAX 336
+int flux_format_double(double d, char *out);
 int64_t flux_string_to_int(int64_t s);
 int     flux_string_eq(int64_t a, int64_t b);
 

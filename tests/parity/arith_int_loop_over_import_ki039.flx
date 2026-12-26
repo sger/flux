@@ -1,0 +1,51 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: KI-039. A loop that calls another module keeps its Ints as raw words
+//      and boxes them for each call, so an Int outside 63 bits has to survive
+//      the box, the call and the result.
+// parity-expected-stdout-begin
+// [|4611686018427387906, 4611686018427387904, 4611686018427387905|]
+// 4611686018427387906
+// 0
+// -4611686018427387901
+// 7
+// 6
+// parity-expected-stdout-end
+
+import Flow.Array as Array
+
+// The largest element and its index: a tuple result, and `best` raw.
+fn largest(xs: Array<Int>, i: Int, best: Int, at: Int) -> (Int, Int) {
+    if i < Array.length(xs) {
+        let x = Array.get_or(xs, i, 0)
+        if x > best { largest(xs, i + 1, x, i) } else { largest(xs, i + 1, best, at) }
+    } else {
+        (best, at)
+    }
+}
+
+// Each element goes into the array as a fresh box, which the update moves in.
+fn raise(xs: Array<Int>, i: Int, by: Int) -> Array<Int> {
+    if i < Array.length(xs) {
+        raise(Array.update(xs, i, Array.get_or(xs, i, 0) + by), i + 1, by)
+    } else {
+        xs
+    }
+}
+
+fn total(xs: Array<Int>, i: Int, acc: Int) -> Int {
+    if i < 0 { acc } else { total(xs, i - 1, acc + Array.get_or(xs, i, 0)) }
+}
+
+fn main() with IO {
+    let small = [|3, 1, 2|]
+    let big = raise(small, 0, 4611686018427387903)
+    print(big)
+    let (best, at) = largest(big, 0, 0, -1)
+    print(best)
+    print(at)
+    print(total(big, 2, 0))
+    // An index far outside the array, boxed on its way in.
+    print(Array.get_or(big, best, 7))
+    print(total(raise(big, 0, -4611686018427387903), 2, 0))
+}

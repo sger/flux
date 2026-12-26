@@ -1,0 +1,123 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: KI-039. Every place a big Int is held as one word: kept across a
+//       yield, captured by a closure, in and out of a worker, behind a
+//       class method, given to and returned by the runtime's own functions.
+//       Native code cut each to 63 bits. The boxes are also released, which
+//       the heap way checks.
+// parity-expected-stdout-begin
+// 1
+// 5
+// 9223372036854775807
+// [4611686018427387905, -9223372036854775808, 0]
+// -9223372036854775802
+// -4611686018427387904
+// false
+// 9223372036854775807
+// 9223372036854775804
+// 9223372036854775807
+// 4611686018427387904
+// -9223372036854775808
+// 4611686018427387905
+// 4611686018427387905
+// 9223372036854775807
+// 4611686018427387904
+// -4611686018427387904
+// true
+// Some(-4611686018427387904)
+// Some(-4611686018427387903)
+// 4611686018427387905
+// -4611686018427387904
+// parity-expected-stdout-end
+
+import Flow.Async as Async
+import Flow.Channel as Channel
+import Flow.Task exposing (..)
+
+effect Ask {
+    ask: Int -> Int
+}
+
+class Scale<a> {
+    fn scale(x: a, by: a) -> a
+    fn above(x: a, y: a) -> Bool
+}
+
+instance Scale<Int> {
+    fn scale(x, by) { x * by }
+    fn above(x, y) { x > y }
+}
+
+fn scaled<a: Scale>(x: a, by: a) -> a { scale(scale(x, by), by) }
+
+// From a recursive function, so no constant folder sees the values.
+fn pow2(n: Int) -> Int {
+    if n == 0 { 1 } else { 2 * pow2(n - 1) }
+}
+
+// `big` is live across the perform, whose clause may yield.
+fn across(n: Int) -> Int with Ask {
+    let big = pow2(n)
+    let got = perform Ask.ask(big)
+    big - got
+}
+
+fn asked(n: Int) -> Int {
+    across(n) handle Ask {
+        ask(resume, x) -> resume(x - 1),
+    }
+}
+
+fn twice_asked(n: Int) -> Int {
+    across(n) handle Ask {
+        ask(resume, x) -> resume(x) + resume(x - 5),
+    }
+}
+
+fn adder(n: Int) { \(x: Int) -> x + n }
+
+fn total(xs: List<Int>, acc: Int) -> Int {
+    match xs {
+        [h | t] -> total(t, acc + h),
+        _ -> acc,
+    }
+}
+
+fn generic<a: Num>(x: a, y: a) -> a { (x - y) * y }
+
+fn sent() -> Int with Async {
+    let ch = Channel.make(2)
+    Channel.send(ch, pow2(62))
+    Channel.send(ch, pow2(63))
+    match (Channel.recv(ch), Channel.recv(ch)) {
+        (Some(x), Some(y)) -> x + y,
+        _ -> 0,
+    }
+}
+
+fn main() with IO {
+    let big = pow2(62)
+    let low = pow2(63)
+    print(asked(62))
+    print(twice_asked(63))
+    print(adder(big)(big - 1))
+    print(map([1, big, -big], adder(big)))
+    print(total([big, big - 1, 7], 0))
+    print(scaled(3, pow2(31)))
+    print(above(low, big))
+    print(generic(low, 1))
+    print(generic(big, -2))
+    print(abs(low + 1))
+    print(abs(-big))
+    print(min(big, low))
+    print(max(big, big + 1))
+    print(bit_or(big, 1))
+    print(bit_xor(low, -1))
+    print(bit_shl(1, pow2(6) - 2))
+    print(bit_shr(low, 1))
+    print(is_int(big))
+    print(safe_div(low, 2))
+    print(safe_mod(low + 1, big))
+    print(blocking_join(spawn(\() -> big + 1)))
+    print(Async.run_async(sent))
+}

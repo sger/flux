@@ -479,9 +479,9 @@ As built in S6a. The original plan (an untagging `DIExpression` for Ints,
   - `FluxInt`, `FluxBool`: a raw Int or Bool;
   - `FluxWord`: a raw word whose representation lowering did not know.
 
-  Only the unboxed `$w` workers had raw words, and they are no longer
-  emitted, so the compiler emits only `FluxValue` and `FluxCaptured` until
-  raw Ints land (KI-039). `flux_lldb.py` still reads all five.
+  Raw Ints and Floats inside a function and in its `$w` worker are raw
+  words. `flux_lldb.py` reads all five, and prints an Int in its heap box
+  (KI-039) as the number.
   DWARF cannot describe pointer tagging or the sentinels (None=0, False=2,
   True=4, EmptyList=6), so **`tools/lldb/flux_lldb.py` is the main way
   native values are printed**, as planned.

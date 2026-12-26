@@ -701,9 +701,12 @@ fn dropped(instr: &LlvmInstr) -> Option<&LlvmLocal> {
         name.as_str(),
         "flux_drop"
             | "flux_drop_inline"
+            | "flux_drop_int"
             | "flux_drop_reuse"
             | "flux_free_shell"
             | "flux_free_shell_inline"
+            // @KI-039: releases the box it reads.
+            | "flux_unbox_int_move"
     ) {
         return None;
     }

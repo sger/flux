@@ -4,9 +4,9 @@
 //!
 //! A binder with `FluxRep::IntRep` holds a raw Int. Every other position
 //! takes the uniform word: call arguments and results, fields, captures,
-//! and the arguments of every primop but Int arithmetic. Until the native
-//! backend makes Ints raw, `BoxInt` and the unboxes are copies on both
-//! backends.
+//! and the arguments of every primop but Int arithmetic. Natively a raw Int
+//! has all 64 bits and its word is inline or a heap box; on the VM `BoxInt`
+//! and the unboxes are copies.
 //!
 //! A parameter, pattern field, handler parameter or capture that holds an
 //! Int stays a uniform word (a *source*). Its raw copy is made once, at the

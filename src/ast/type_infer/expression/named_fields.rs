@@ -146,6 +146,9 @@ impl<'a> InferCtx<'a> {
         };
         let variants = self.named_variants_of(adt_name);
         if variants.is_empty() {
+            if self.report_private_type(adt_name, span, "it can't be updated here") {
+                return None;
+            }
             self.emit_field_diag(
                 &SPREAD_NON_NAMED_ADT,
                 span,
@@ -207,7 +210,7 @@ impl<'a> InferCtx<'a> {
 
 /// Extract the ADT identifier from an `InferType`, handling both the
 /// zero-argument (`Con`) and applied (`App`) forms.
-fn adt_name_of(ty: &InferType) -> Option<Identifier> {
+pub(in crate::ast::type_infer) fn adt_name_of(ty: &InferType) -> Option<Identifier> {
     match ty {
         InferType::Con(TypeConstructor::Adt(n)) => Some(*n),
         InferType::App(TypeConstructor::Adt(n), _) => Some(*n),

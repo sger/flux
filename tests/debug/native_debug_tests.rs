@@ -101,6 +101,7 @@ fn runs(program: &str) -> bool {
             | "shells.flx"
             | "clones.flx"
             | "workers.flx"
+            | "big_ints.flx"
             | "raw_fields.flx"
     )
 }
@@ -315,6 +316,7 @@ const FIXTURES: &[&str] = &[
     "shells.flx",
     "clones.flx",
     "workers.flx",
+    "big_ints.flx",
     "raw_fields.flx",
 ];
 
@@ -924,6 +926,28 @@ fn lldb_shows_raw_float_fields() {
         &["rect = Rect(2.5, 4.25)", "named = Named(\"a\", 1.5)", "  .0 = 2.5", "  .1 = 4.25"],
     );
     assert!(session.contains("(FluxValue) named = Named(\"a\", 1.5)"), "{session}");
+}
+
+/// An Int past 63 bits is in a heap box wherever it is a uniform word (KI-039).
+#[test]
+fn lldb_shows_a_boxed_int_as_its_number() {
+    let Some(lldb) = lldb() else {
+        eprintln!("note: lldb not found; skipping (set FLUX_LLDB)");
+        return;
+    };
+    let scratch = built("big_ints.flx");
+    let Some(session) = flux_session(
+        &lldb,
+        &scratch,
+        "app",
+        ("big_ints.flx", 4),
+        &["flux locals", "flux print xs", "frame variable xs"],
+    ) else {
+        return;
+    };
+    let xs = "xs = [4611686018427387904, 3, -4611686018427387905]";
+    assert_lines(&session, &[xs, "double = -9223372036854775808"]);
+    assert!(session.contains(&format!("(FluxValue) {xs}")), "{session}");
 }
 
 #[test]

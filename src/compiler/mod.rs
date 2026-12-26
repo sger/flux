@@ -1207,6 +1207,8 @@ pub struct Compiler {
     /// so `import M exposing (..)` can pull public ADT type names (and their
     /// constructors) into scope alongside functions.
     pub(super) module_adt_visibility: HashMap<(Symbol, Symbol), bool>,
+    /// The private types of the other modules, for inference to name.
+    pub(super) private_types: crate::ast::type_infer::PrivateTypes,
     pub(super) native_constructor_tags: HashMap<Symbol, i32>,
     pub(super) next_native_constructor_tag: i32,
     /// How many trailing Float fields each constructor's native cell stores
@@ -1297,6 +1299,9 @@ pub struct Compiler {
     /// Whether plans give functions raw Int workers (proposal 0209). Only a
     /// native plan does: the VM's unboxes are copies.
     raw_int_workers: bool,
+    /// The imported functions a raw worker may call, for a module compiled by
+    /// itself. Empty for a merged program, which has no imports left.
+    native_pure_imports: crate::aether::workers::PureImports,
     /// One entry per module this compiler lowered while `debug_level` was
     /// enabled, in lowering order.
     debug_infos: Vec<crate::debuginfo::ProgramDebugInfo>,
@@ -1872,6 +1877,7 @@ impl Compiler {
             module_member_is_value: HashMap::new(),
             module_adt_constructors: HashMap::new(),
             module_adt_visibility: HashMap::new(),
+            private_types: Default::default(),
             native_constructor_tags: HashMap::new(),
             next_native_constructor_tag: 5,
             native_constructor_raw: HashMap::new(),
@@ -1911,6 +1917,7 @@ impl Compiler {
             debug_level: crate::debuginfo::DebugLevel::None,
             owned_clone_names: HashMap::new(),
             raw_int_workers: false,
+            native_pure_imports: Default::default(),
             debug_infos: Vec::new(),
             left_debug_tables: None,
             pipe_sites: debug_sites::PipeSites::default(),
@@ -2192,7 +2199,7 @@ impl Compiler {
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
-            self.raw_int_workers,
+            self.raw_int_workers.then_some(&self.native_pure_imports),
             Some(&self.native_constructor_raw),
         )?;
         if crate::aether::verify::contract_gate() {
@@ -2843,6 +2850,7 @@ impl Compiler {
         self.preload_ctor_types_from_program(program);
         self.collect_module_function_visibility(program);
         self.collect_module_adt_constructors(program);
+        self.note_private_types(program);
         // Register dep ADT types so cross-module type references in function
         // signatures (e.g. `s: Flow.Async.Scope`) pass the unknown-type check.
         for statement in &program.statements {
@@ -3010,6 +3018,7 @@ impl Compiler {
                         .copied()
                         .unwrap_or(false),
                     can_suspend: self.native_scheme_can_suspend(scheme),
+                    is_pure: self.native_scheme_is_pure(scheme),
                 }
             });
         }
@@ -3033,6 +3042,7 @@ impl Compiler {
                             .copied()
                             .unwrap_or(false),
                         can_suspend: self.native_scheme_can_suspend(scheme),
+                        is_pure: self.native_scheme_is_pure(scheme),
                     },
                 );
             }
@@ -3049,6 +3059,7 @@ impl Compiler {
                             arity: method.arity,
                             is_value: false,
                             can_suspend: true,
+                            is_pure: false,
                         }
                     });
                 }
@@ -3081,6 +3092,7 @@ impl Compiler {
                                 .copied()
                                 .unwrap_or(false),
                             can_suspend: self.native_scheme_can_suspend(scheme),
+                            is_pure: self.native_scheme_is_pure(scheme),
                         },
                     );
                 }
@@ -3108,6 +3120,7 @@ impl Compiler {
                                         .copied()
                                         .unwrap_or(false),
                                     can_suspend: self.native_scheme_can_suspend(scheme),
+                                    is_pure: self.native_scheme_is_pure(scheme),
                                 },
                             );
                         }
@@ -3128,6 +3141,7 @@ impl Compiler {
                                     arity: method.arity,
                                     is_value: false,
                                     can_suspend: true,
+                                    is_pure: false,
                                 }
                             });
                         }
@@ -3154,6 +3168,7 @@ impl Compiler {
                                         .copied()
                                         .unwrap_or(false),
                                     can_suspend: self.native_scheme_can_suspend(scheme),
+                                    is_pure: self.native_scheme_is_pure(scheme),
                                 },
                             );
                         }
@@ -3175,6 +3190,7 @@ impl Compiler {
                                         arity: method.arity,
                                         is_value: false,
                                         can_suspend: true,
+                                        is_pure: false,
                                     }
                                 });
                             }
@@ -3200,6 +3216,7 @@ impl Compiler {
                     arity: self.native_function_arity(scheme),
                     is_value: false,
                     can_suspend: self.native_scheme_can_suspend(scheme),
+                    is_pure: self.native_scheme_is_pure(scheme),
                 }
             });
         }
@@ -3809,6 +3826,15 @@ impl Compiler {
         }
     }
 
+    /// Record `program`'s private types, so that a read of one's field from
+    /// another module is reported as that.
+    ///
+    /// @KI-342: a value can come through a module in between, so this takes
+    /// every module of the build, not only the ones imported by name.
+    pub fn note_private_types(&mut self, program: &Program) {
+        self.private_types.record(program, &self.interner);
+    }
+
     fn collect_module_adt_constructors(&mut self, program: &Program) {
         for statement in &program.statements {
             self.collect_module_adt_constructors_from_statement(statement, None);
@@ -4137,6 +4163,17 @@ impl Compiler {
         })
     }
 
+    /// Whether a function with this scheme performs nothing, whatever it is
+    /// given: see [`crate::lir::lower::ImportedNativeSymbol::is_pure`].
+    fn native_scheme_is_pure(&self, scheme: &Scheme) -> bool {
+        let InferType::Fun(params, _, effects) = &scheme.infer_type else {
+            return false;
+        };
+        effects.tail().is_none()
+            && effects.concrete().is_empty()
+            && !params.iter().any(|param| matches!(param, InferType::Fun(..)))
+    }
+
     fn build_preloaded_hm_member_schemes(
         &self,
         program: &Program,
@@ -4393,6 +4430,7 @@ impl Compiler {
             preloaded_effect_op_signatures: self.effect_op_signatures.clone(),
             effect_row_aliases: self.effect_row_aliases.clone(),
             preloaded_adt_data: self.preloaded_adt_data_statements(),
+            private_types: self.private_types.clone(),
         }
     }
 
@@ -6670,6 +6708,8 @@ impl Compiler {
         self.intern_owned_clone_names(&effective_program.statements);
         // @KI-256: part b. A native module gives functions raw Int workers.
         self.raw_int_workers = true;
+        let extern_symbols = self.build_native_extern_symbols(&effective_program);
+        self.native_pure_imports = crate::aether::workers::pure_imports(&extern_symbols);
         let aether = self.lower_aether_from_program(
             &effective_program,
             optimize,
@@ -6681,7 +6721,6 @@ impl Compiler {
             self.record_debug_info(core);
         }
 
-        let extern_symbols = self.build_native_extern_symbols(&effective_program);
         let has_named_main = effective_program.statements.iter().any(|statement| {
             matches!(
                 statement,

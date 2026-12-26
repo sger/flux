@@ -7,7 +7,8 @@ use crate::llvm::{
 /// Pointer-tag layout constants for the LLVM codegen layer.
 /// Encoding:
 ///   Integer: `(raw << 1) | 1`  (LSB=1, 63-bit signed)
-///   Pointer: raw heap address   (LSB=0, even, >= 16)
+///   Pointer: raw heap address   (LSB=0, even, >= 16); an Int outside 63
+///            bits is one, a `FLUX_OBJ_BIGINT` box
 ///   Sentinels: None=0, false=2, true=4, EmptyList=6, Uninit=8, Yield=10, Unit=12
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FluxPtrTagLayout;
@@ -44,13 +45,15 @@ pub fn flux_prelude_symbol(name: &str) -> GlobalId {
 
 pub fn emit_prelude(module: &mut LlvmModule) {
     emit_ptrtag_constants(module);
-    emit_tag_int(module);
-    emit_untag_int(module);
     emit_is_ptr(module);
     emit_dup(module);
     emit_drop(module);
     emit_dup_inline(module);
     emit_drop_inline(module);
+    emit_box_int(module);
+    emit_unbox_int(module, "flux_unbox_int", false);
+    emit_unbox_int(module, "flux_unbox_int_move", true);
+    emit_drop_int(module);
     emit_drop_reuse(module);
     emit_rc_is_unique(module);
     emit_is_thunk(module);
@@ -79,67 +82,6 @@ fn emit_ptrtag_constants(module: &mut LlvmModule) {
             attrs: vec![],
         });
     }
-}
-
-fn emit_tag_int(module: &mut LlvmModule) {
-    let name = "flux_tag_int";
-    if has_function(module, name) {
-        return;
-    }
-    // Pointer-tag int: (raw << 1) | 1
-    module.functions.push(LlvmFunction {
-        linkage: Linkage::Internal,
-        name: flux_prelude_symbol(name),
-        sig: unary_i64_sig(),
-        params: vec![LlvmLocal("raw".into())],
-        attrs: helper_attrs(),
-        blocks: vec![LlvmBlock {
-            label: LabelId("entry".into()),
-            instrs: vec![
-                LlvmInstr::Binary {
-                    dst: LlvmLocal("shifted".into()),
-                    op: LlvmValueKind::Shl,
-                    ty: LlvmType::i64(),
-                    lhs: local("raw"),
-                    rhs: const_i64_operand(1),
-                },
-                LlvmInstr::Binary {
-                    dst: LlvmLocal("tagged".into()),
-                    op: LlvmValueKind::Or,
-                    ty: LlvmType::i64(),
-                    lhs: local("shifted"),
-                    rhs: const_i64_operand(1),
-                },
-            ],
-            term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("tagged") },
-        }],
-    });
-}
-
-fn emit_untag_int(module: &mut LlvmModule) {
-    let name = "flux_untag_int";
-    if has_function(module, name) {
-        return;
-    }
-    // Pointer-tag untag int: val >> 1 (arithmetic shift preserves sign)
-    module.functions.push(LlvmFunction {
-        linkage: Linkage::Internal,
-        name: flux_prelude_symbol(name),
-        sig: unary_i64_sig(),
-        params: vec![LlvmLocal("val".into())],
-        attrs: helper_attrs(),
-        blocks: vec![LlvmBlock {
-            label: LabelId("entry".into()),
-            instrs: vec![LlvmInstr::Binary {
-                dst: LlvmLocal("raw".into()),
-                op: LlvmValueKind::AShr,
-                ty: LlvmType::i64(),
-                lhs: local("val"),
-                rhs: const_i64_operand(1),
-            }],
-            term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("raw") },
-        }],
-    });
 }
 
 pub(super) fn emit_is_ptr(module: &mut LlvmModule) {
@@ -375,6 +317,269 @@ fn emit_rc_inline(module: &mut LlvmModule, name: &str, slow: &str, floor: i128, 
                 label: LabelId("done".into()),
                 instrs: vec![],
                 term: LlvmTerminator::RetVoid,
+            },
+        ],
+    });
+}
+
+/// The runtime's box for an Int outside 63 bits (`flux_rt.c`).
+const BOX_BIG_INT: &str = "flux_box_big_int";
+
+/// Emit `flux_box_int(i64 %raw) -> i64`: a raw Int as a uniform word, inline
+/// when it fits 63 bits, else a heap box the runtime makes.
+// @KI-039: every Int was tagged, which cut one that did not fit.
+fn emit_box_int(module: &mut LlvmModule) {
+    let name = "flux_box_int";
+    if has_function(module, name) {
+        return;
+    }
+    if !module.declarations.iter().any(|d| d.name.0 == BOX_BIG_INT) {
+        module.declarations.push(crate::llvm::LlvmDecl {
+            linkage: Linkage::External,
+            name: flux_prelude_symbol(BOX_BIG_INT),
+            sig: LlvmFunctionSig {
+                ret: LlvmType::i64(),
+                params: vec![LlvmType::i64()],
+                varargs: false,
+                call_conv: CallConv::Ccc,
+            },
+            // `cold` lays the call out of line and predicts the inline case.
+            attrs: vec!["nounwind".into(), "cold".into()],
+        });
+    }
+    module.functions.push(LlvmFunction {
+        linkage: Linkage::Internal,
+        name: flux_prelude_symbol(name),
+        sig: unary_i64_sig(),
+        params: vec![LlvmLocal("raw".into())],
+        attrs: helper_attrs(),
+        blocks: vec![
+            LlvmBlock {
+                label: LabelId("entry".into()),
+                instrs: vec![
+                    // Moved up by 2^62, exactly the Ints that fit are not
+                    // negative.
+                    LlvmInstr::Binary {
+                        dst: LlvmLocal("moved".into()),
+                        op: LlvmValueKind::Add,
+                        ty: LlvmType::i64(),
+                        lhs: local("raw"),
+                        rhs: const_i64_operand(1 << 62),
+                    },
+                    LlvmInstr::Icmp {
+                        dst: LlvmLocal("fits".into()),
+                        op: LlvmCmpOp::Sge,
+                        ty: LlvmType::i64(),
+                        lhs: local("moved"),
+                        rhs: const_i64_operand(0),
+                    },
+                ],
+                term: LlvmTerminator::CondBr {
+                    cond_ty: LlvmType::i1(),
+                    cond: local("fits"),
+                    then_label: LabelId("inline".into()),
+                    else_label: LabelId("big".into()),
+                },
+            },
+            LlvmBlock {
+                label: LabelId("inline".into()),
+                instrs: vec![
+                    LlvmInstr::Binary {
+                        dst: LlvmLocal("shifted".into()),
+                        op: LlvmValueKind::Shl,
+                        ty: LlvmType::i64(),
+                        lhs: local("raw"),
+                        rhs: const_i64_operand(1),
+                    },
+                    LlvmInstr::Binary {
+                        dst: LlvmLocal("tagged".into()),
+                        op: LlvmValueKind::Or,
+                        ty: LlvmType::i64(),
+                        lhs: local("shifted"),
+                        rhs: const_i64_operand(1),
+                    },
+                ],
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("tagged") },
+            },
+            LlvmBlock {
+                label: LabelId("big".into()),
+                instrs: vec![LlvmInstr::Call {
+                    dst: Some(LlvmLocal("box".into())),
+                    tail: false,
+                    call_conv: Some(CallConv::Ccc),
+                    ret_ty: LlvmType::i64(),
+                    callee: LlvmOperand::Global(flux_prelude_symbol(BOX_BIG_INT)),
+                    args: vec![(LlvmType::i64(), local("raw"))],
+                    attrs: vec![],
+                }],
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("box") },
+            },
+        ],
+    });
+}
+
+/// LLVM's hint that a condition usually has the given value.
+const EXPECT: &str = "llvm.expect.i1";
+
+fn emit_expect_decl(module: &mut LlvmModule) {
+    if module.declarations.iter().any(|d| d.name.0 == EXPECT) {
+        return;
+    }
+    module.declarations.push(crate::llvm::LlvmDecl {
+        linkage: Linkage::External,
+        name: flux_prelude_symbol(EXPECT),
+        sig: LlvmFunctionSig {
+            ret: LlvmType::i1(),
+            params: vec![LlvmType::i1(), LlvmType::i1()],
+            varargs: false,
+            call_conv: CallConv::Ccc,
+        },
+        attrs: vec![],
+    });
+}
+
+/// The entry block of a helper whose word `%val` holds an Int: `%inline` if
+/// it is inline, `%boxed` if it is a box.
+fn inline_int_check() -> LlvmBlock {
+    LlvmBlock {
+        label: LabelId("entry".into()),
+        instrs: vec![
+            LlvmInstr::Cast {
+                dst: LlvmLocal("is_inline".into()),
+                op: LlvmValueKind::Trunc,
+                from_ty: LlvmType::i64(),
+                operand: local("val"),
+                to_ty: LlvmType::i1(),
+            },
+            // Without this LLVM lays the load out inside a loop over
+            // Ints, and the inline case jumps over it each time
+            // (nqueens, 9%).
+            LlvmInstr::Call {
+                dst: Some(LlvmLocal("likely".into())),
+                tail: false,
+                call_conv: Some(CallConv::Ccc),
+                ret_ty: LlvmType::i1(),
+                callee: LlvmOperand::Global(flux_prelude_symbol(EXPECT)),
+                args: vec![
+                    (LlvmType::i1(), local("is_inline")),
+                    (LlvmType::i1(), LlvmOperand::Const(LlvmConst::Int { bits: 1, value: 1 })),
+                ],
+                attrs: vec![],
+            },
+        ],
+        term: LlvmTerminator::CondBr {
+            cond_ty: LlvmType::i1(),
+            cond: local("likely"),
+            then_label: LabelId("inline".into()),
+            else_label: LabelId("boxed".into()),
+        },
+    }
+}
+
+/// Emit `flux_drop_int(i64 %val) -> void`: `flux_drop` for a word that holds
+/// an Int, which is a box only outside 63 bits. One test of the tag settles
+/// the rest, where `flux_drop_inline` compares the word first: over small
+/// Ints that comparison goes both ways, so it is often mispredicted.
+// @KI-039: an Int outside 63 bits is a heap box.
+fn emit_drop_int(module: &mut LlvmModule) {
+    let name = "flux_drop_int";
+    if has_function(module, name) {
+        return;
+    }
+    emit_expect_decl(module);
+    module.functions.push(LlvmFunction {
+        linkage: Linkage::Internal,
+        name: flux_prelude_symbol(name),
+        sig: LlvmFunctionSig {
+            ret: LlvmType::Void,
+            params: vec![LlvmType::i64()],
+            varargs: false,
+            call_conv: CallConv::Fastcc,
+        },
+        params: vec![LlvmLocal("val".into())],
+        attrs: helper_attrs(),
+        blocks: vec![
+            inline_int_check(),
+            LlvmBlock {
+                label: LabelId("inline".into()),
+                instrs: vec![],
+                term: LlvmTerminator::RetVoid,
+            },
+            LlvmBlock {
+                label: LabelId("boxed".into()),
+                instrs: vec![LlvmInstr::Call {
+                    dst: None,
+                    tail: false,
+                    call_conv: Some(CallConv::Ccc),
+                    ret_ty: LlvmType::Void,
+                    callee: LlvmOperand::Global(flux_prelude_symbol("flux_drop")),
+                    args: vec![(LlvmType::i64(), local("val"))],
+                    attrs: vec![],
+                }],
+                term: LlvmTerminator::RetVoid,
+            },
+        ],
+    });
+}
+
+/// Emit `name(i64 %val) -> i64`: the raw Int a uniform word holds. An inline
+/// Int is shifted; anything else is a box, whose payload is loaded. With
+/// `release` the word is given away, so the box is dropped after the load.
+// @KI-039: an Int outside 63 bits is a heap box.
+fn emit_unbox_int(module: &mut LlvmModule, name: &str, release: bool) {
+    if has_function(module, name) {
+        return;
+    }
+    emit_expect_decl(module);
+    let mut boxed = vec![
+        LlvmInstr::Cast {
+            dst: LlvmLocal("ptr".into()),
+            op: LlvmValueKind::IntToPtr,
+            from_ty: LlvmType::i64(),
+            operand: local("val"),
+            to_ty: LlvmType::ptr(),
+        },
+        LlvmInstr::Load {
+            dst: LlvmLocal("held".into()),
+            ty: LlvmType::i64(),
+            ptr: local("ptr"),
+            align: Some(8),
+        },
+    ];
+    if release {
+        boxed.push(LlvmInstr::Call {
+            dst: None,
+            tail: false,
+            call_conv: Some(CallConv::Ccc),
+            ret_ty: LlvmType::Void,
+            callee: LlvmOperand::Global(flux_prelude_symbol("flux_drop")),
+            args: vec![(LlvmType::i64(), local("val"))],
+            attrs: vec![],
+        });
+    }
+    module.functions.push(LlvmFunction {
+        linkage: Linkage::Internal,
+        name: flux_prelude_symbol(name),
+        sig: unary_i64_sig(),
+        params: vec![LlvmLocal("val".into())],
+        attrs: helper_attrs(),
+        blocks: vec![
+            inline_int_check(),
+            LlvmBlock {
+                label: LabelId("inline".into()),
+                instrs: vec![LlvmInstr::Binary {
+                    dst: LlvmLocal("raw".into()),
+                    op: LlvmValueKind::AShr,
+                    ty: LlvmType::i64(),
+                    lhs: local("val"),
+                    rhs: const_i64_operand(1),
+                }],
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("raw") },
+            },
+            LlvmBlock {
+                label: LabelId("boxed".into()),
+                instrs: boxed,
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("held") },
             },
         ],
     });
@@ -1607,19 +1812,57 @@ mod tests {
     }
 
     #[test]
-    fn emits_tag_int_and_untag_int_helpers() {
+    fn emits_the_tag_constants() {
         let mut module = LlvmModule::new();
         emit_prelude(&mut module);
         let rendered = render_module(&module);
         assert!(rendered.contains("@flux.ptrtag.none = private constant i64 0"));
-        assert!(
-            rendered.contains("define internal fastcc i64 @flux_tag_int(i64 %raw) alwaysinline")
-        );
-        // Pointer-tag: shl + or 1
-        assert!(rendered.contains("%shifted = shl i64 %raw, 1"));
-        assert!(rendered.contains("%tagged = or i64 %shifted, 1"));
-        // Untag: ashr by 1
-        assert!(rendered.contains("%raw = ashr i64 %val, 1"));
+    }
+
+    /// An inline Int is shifted, a box is loaded, and only the unbox that is
+    /// given the word releases it.
+    #[test]
+    fn an_unbox_reads_either_form_of_an_int_ki039() {
+        let mut module = LlvmModule::new();
+        emit_prelude(&mut module);
+        let rendered = render_module(&module);
+        for (name, releases) in [("flux_unbox_int", false), ("flux_unbox_int_move", true)] {
+            let define = format!("define internal fastcc i64 @{name}(i64 %val) alwaysinline");
+            let text = rendered.split(&define).nth(1).expect("the helper is defined");
+            let text = &text[..text.find("\n}").expect("it ends")];
+            assert!(text.contains("%is_inline = trunc i64 %val to i1"), "{text}");
+            assert!(text.contains("%raw = ashr i64 %val, 1"), "{text}");
+            assert!(text.contains("%held = load i64, ptr %ptr, align 8"), "{text}");
+            assert_eq!(text.contains("@flux_drop(i64 %val)"), releases, "{text}");
+        }
+    }
+
+    /// Only an Int outside 63 bits calls the runtime for a box.
+    #[test]
+    fn a_box_checks_the_inline_range_ki039() {
+        let mut module = LlvmModule::new();
+        emit_prelude(&mut module);
+        let rendered = render_module(&module);
+        assert!(rendered.contains("declare ccc i64 @flux_box_big_int(i64) nounwind cold"));
+        let define = "define internal fastcc i64 @flux_box_int(i64 %raw) alwaysinline";
+        let text = rendered.split(define).nth(1).expect("the helper is defined");
+        let text = &text[..text.find("\n}").expect("it ends")];
+        assert!(text.contains("%moved = add i64 %raw, 4611686018427387904"), "{text}");
+        assert!(text.contains("%fits = icmp sge i64 %moved, 0"), "{text}");
+        assert!(text.contains("%box = call ccc i64 @flux_box_big_int(i64 %raw)"), "{text}");
+    }
+
+    #[test]
+    fn a_word_holding_an_int_is_released_by_one_test_ki039() {
+        let mut module = LlvmModule::new();
+        emit_prelude(&mut module);
+        let rendered = render_module(&module);
+        let define = "define internal fastcc void @flux_drop_int(i64 %val) alwaysinline";
+        let text = rendered.split(define).nth(1).expect("the helper is defined");
+        let text = &text[..text.find("\n}").expect("it ends")];
+        assert!(text.contains("%is_inline = trunc i64 %val to i1"), "{text}");
+        assert!(!text.contains("icmp"), "{text}");
+        assert!(text.contains("call ccc void @flux_drop(i64 %val)"), "{text}");
     }
 
     #[test]

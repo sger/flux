@@ -371,7 +371,7 @@ static int64_t json_parse_number(JsonParser *p) {
         char *int_end = NULL;
         long long parsed = strtoll(tmp, &int_end, 10);
         if (errno != ERANGE && int_end && *int_end == '\0') {
-            int64_t i = flux_tag_int((int64_t)parsed);
+            int64_t i = flux_make_int((int64_t)parsed);
             int64_t payload = json_make_adt(p->tags.json_int_tag, &i, 1);
             return json_make_adt(p->tags.json_number_tag, &payload, 1);
         }

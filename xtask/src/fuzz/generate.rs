@@ -11,7 +11,7 @@
 //! - helpers are pure, since a lambda can't call an effectful function
 //!   (KI-029), and only `main` prints;
 //! - every `*` is reduced `% 9973` and literals stay below 100, so no value
-//!   gets near the backends' different Int widths (KI-038, KI-039);
+//!   gets near the limits of an Int, which `bigints` is for;
 //! - only `Int` and `String` are ordered, and only scalars compared, since
 //!   ordering anything else fails at run time (KI-157) and `Eq` on tuples
 //!   doesn't resolve (KI-162);
@@ -84,6 +84,12 @@
 //! each have their functions shuffled, so a caller may come first, which used
 //! to change what the callee's type was (KI-117). The shuffle has its own
 //! draw, so a case is the same program with and without the part.
+//!
+//! `bigints` makes Ints that need all 64 bits. Native code keeps an Int below
+//! 2^62 in the word itself and a larger one in a heap box, so its literals sit
+//! on both sides of that limit and of the largest Int, its `*` isn't reduced,
+//! and a division may be by -1, the one that overflows. A value then changes
+//! form as it moves through a program, and sums wrap (KI-038, KI-039, KI-040).
 
 use crate::rng::Rng;
 use crate::sweep::fnv64;
@@ -103,7 +109,14 @@ pub struct Parts {
     pub modules: bool,
     /// Functions in any order, instead of each before its callers.
     pub order: bool,
+    /// Ints at and past the 63 bits a native word holds.
+    pub bigints: bool,
 }
+
+/// Where an Int changes form natively, at 2^62, and the largest Int. Their
+/// negatives come from `Gen::big_int`, since a pattern takes no expression.
+const BIG_INTS: [u64; 5] =
+    [(1 << 62) - 1, 1 << 62, (1 << 62) + 1, i64::MAX as u64 - 1, i64::MAX as u64];
 
 impl Parts {
     pub const NONE: Parts = Parts {
@@ -113,6 +126,7 @@ impl Parts {
         async_: false,
         modules: false,
         order: false,
+        bigints: false,
     };
 
     /// `--with`'s names for the parts that are on, comma-separated.
@@ -124,6 +138,7 @@ impl Parts {
             (self.async_, "async"),
             (self.modules, "modules"),
             (self.order, "order"),
+            (self.bigints, "bigints"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -142,9 +157,10 @@ impl Parts {
                 "async" => parts.async_ = true,
                 "modules" => parts.modules = true,
                 "order" => parts.order = true,
+                "bigints" => parts.bigints = true,
                 other => {
                     return Err(format!(
-                        "unknown part `{other}`; the parts are: classes, values, effects, async, modules, order"
+                        "unknown part `{other}`; the parts are: classes, values, effects, async, modules, order, bigints"
                     ));
                 }
             }
@@ -1192,6 +1208,7 @@ impl<'r> Gen<'r> {
 
     fn literal(&mut self, ty: &Ty) -> String {
         match ty {
+            Ty::Int if self.parts.bigints && self.chance(40) => self.pick(&BIG_INTS).to_string(),
             Ty::Int => self.rng.below(100).to_string(),
             Ty::Bool => (if self.chance(50) { "true" } else { "false" }).into(),
             Ty::Str => format!("\"{}\"", self.pick(&STRINGS)),
@@ -2520,7 +2537,24 @@ impl<'r> Gen<'r> {
         })
     }
 
+    /// What only `bigints` writes: a big Int of either sign, the smallest Int
+    /// included, a product that may wrap, or a division by -1.
+    fn big_int(&mut self, d: u32) -> String {
+        match self.rng.below(6) {
+            0 | 1 => format!("(-{})", self.pick(&BIG_INTS)),
+            2 => format!("(-{} - 1)", self.pick(&BIG_INTS)),
+            3 => {
+                let op = if self.chance(50) { "/" } else { "%" };
+                format!("({} {op} (-1))", self.expr(&Ty::Int, d))
+            }
+            _ => format!("({} * {})", self.expr(&Ty::Int, d), self.expr(&Ty::Int, d)),
+        }
+    }
+
     fn int_expr(&mut self, d: u32) -> String {
+        if self.parts.bigints && self.chance(30) {
+            return self.big_int(d);
+        }
         match self.rng.below(11) {
             0 => self.literal(&Ty::Int),
             1 | 2 => {
@@ -2826,6 +2860,35 @@ mod tests {
             }
         }
         assert!(moved > 50, "only {moved} of 100 files have their functions moved");
+    }
+
+    /// Each form `bigints` adds shows up, and a program without the part has
+    /// no big literal.
+    #[test]
+    fn bigints_programs_use_every_form() {
+        const BIGINTS: Parts = Parts { bigints: true, ..Parts::NONE };
+        assert_eq!(Parts::parse("bigints"), Ok(BIGINTS));
+        assert_eq!(BIGINTS.names(), "bigints");
+
+        let all: String = (0..200).map(|case| program_with(1, case, &BIGINTS)).collect();
+        for (form, needle) in [
+            ("the largest inline Int", "4611686018427387903"),
+            ("the smallest boxed Int", "4611686018427387904"),
+            ("the largest Int", "9223372036854775807"),
+            ("the smallest Int", "(-9223372036854775807 - 1)"),
+            ("a division by -1", " / (-1))"),
+            ("a remainder by -1", " % (-1))"),
+        ] {
+            assert!(all.contains(needle), "no {form} (`{needle}`) in 200 programs");
+        }
+        assert!(
+            all.lines().any(|line| line.contains(" * ") && !line.contains("% 9973")),
+            "every product is reduced"
+        );
+        for case in 0..200 {
+            assert!(balanced(&program_with(1, case, &BIGINTS)), "case {case}");
+            assert!(!program(1, case).contains("4611686018427387"), "case {case}");
+        }
     }
 
     fn balanced(text: &str) -> bool {

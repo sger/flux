@@ -36,7 +36,7 @@ pub fn owned_clone_name(name: &str) -> String {
 /// The parameters that pass E1 to E5: the greatest fixpoint over `core`, so walkers
 /// that call each other qualify together. `core` has had its borrow modes inferred.
 pub fn candidates(core: &CoreProgram, interner: &Interner) -> Candidates {
-    let effect_free = effect_free_functions(core);
+    let effect_free = effect_free_functions(core, &|_, _| false);
     let mut name_uses: HashMap<Identifier, usize> = HashMap::new();
     for def in &core.defs {
         *name_uses.entry(def.name).or_insert(0) += 1;
@@ -198,6 +198,13 @@ pub(super) fn share_with_original(
                 || !param.rep.needs_rc()
         });
     let param = params[owned];
+    // @KI-346: a raw result held as a uniform word was boxed, and the box
+    // never released.
+    let result_rep = registry
+        .raw_results
+        .get(&original.id)
+        .filter(|(arity, _)| *arity == params.len())
+        .map_or(crate::core::FluxRep::TaggedRep, |&(_, rep)| rep);
     let mut next = first_free_temp(&body);
     let body = match *body {
         AetherExpr::Case { scrutinee, alts, join_ty, span: case_span }
@@ -219,7 +226,7 @@ pub(super) fn share_with_original(
                                 super::insert::FIRST_TEMP_SYMBOL
                                     + (next - super::insert::FIRST_TEMP_ID),
                             ),
-                            crate::core::FluxRep::TaggedRep,
+                            result_rep,
                         );
                         next += 1;
                         **shared_body = lend_to_original(
@@ -496,7 +503,12 @@ fn gives_to_a_candidate(
 /// E4: functions with no effect, lambda or local recursion, that call only primops
 /// and each other. A clone then never meets a continuation. A call this can't name,
 /// through a parameter, a dictionary or another module, could do anything.
-pub(super) fn effect_free_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
+/// `is_pure_import` may vouch for a callee in another module, given the call's
+/// argument count; a clone's caller vouches for none.
+pub(super) fn effect_free_functions(
+    core: &CoreProgram,
+    is_pure_import: &dyn Fn(&CoreExpr, usize) -> bool,
+) -> HashSet<CoreBinderId> {
     let mut constructors = HashSet::new();
     collect_constructors(&core.top_level_items, &mut constructors);
 
@@ -504,7 +516,7 @@ pub(super) fn effect_free_functions(core: &CoreProgram) -> HashSet<CoreBinderId>
     for def in &core.defs {
         if let CoreExpr::Lam { body, .. } = &def.expr {
             let mut calls = HashSet::new();
-            if collect_calls_if_effect_free(body, &constructors, &mut calls) {
+            if collect_calls_if_effect_free(body, &constructors, is_pure_import, &mut calls) {
                 callees.insert(def.binder.id, calls);
             }
         }
@@ -533,6 +545,7 @@ fn collect_constructors(items: &[CoreTopLevelItem], out: &mut HashSet<Identifier
 fn collect_calls_if_effect_free(
     expr: &CoreExpr,
     constructors: &HashSet<Identifier>,
+    is_pure_import: &dyn Fn(&CoreExpr, usize) -> bool,
     calls: &mut HashSet<CoreBinderId>,
 ) -> bool {
     match expr {
@@ -541,19 +554,17 @@ fn collect_calls_if_effect_free(
         | CoreExpr::Lam { .. }
         | CoreExpr::LetRec { .. }
         | CoreExpr::LetRecGroup { .. } => return false,
-        CoreExpr::App { func, .. } => match func.as_ref() {
-            CoreExpr::Var { var, .. } => match var.binder {
-                Some(callee) => {
-                    calls.insert(callee);
-                }
-                None if constructors.contains(&var.name) => {}
-                None => return false,
-            },
+        CoreExpr::App { func, args, .. } => match func.as_ref() {
+            CoreExpr::Var { var, .. } if var.binder.is_some() => calls.extend(var.binder),
+            CoreExpr::Var { var, .. } if constructors.contains(&var.name) => {}
+            callee if is_pure_import(callee, args.len()) => {}
             _ => return false,
         },
         _ => {}
     }
-    children(expr).into_iter().all(|child| collect_calls_if_effect_free(child, constructors, calls))
+    children(expr)
+        .into_iter()
+        .all(|child| collect_calls_if_effect_free(child, constructors, is_pure_import, calls))
 }
 
 fn is_var(expr: &CoreExpr, binder: CoreBinderId) -> bool {
