@@ -78,8 +78,8 @@ fn a_function_with_hundreds_of_lets_computes_the_right_result() {
 
 /// The closure's body holds every sum: the simplifier copies each cheap
 /// `n + i` into it rather than capturing the value. It is passed to a
-/// recursive `apply`, not returned: the VM's check on a returned closure
-/// fails on its own (KI-111).
+/// recursive `apply`, not returned: the VM refused a returned closure until
+/// KI-111 was fixed.
 #[test]
 fn a_closure_with_hundreds_of_lets_computes_the_right_result() {
     let mut wrong = Vec::new();

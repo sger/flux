@@ -208,15 +208,15 @@ Identical in meaning to `<a: Sizeable>`. Both produce one `ClassConstraint` with
 its own span, which is why a constraint diagnostic can underline `Sizeable`
 rather than the whole signature.
 
-### `where C<a, b>` — **Works (VM only)**
+### `where C<a, b>` — **Works**
 
 ```flux
 fn via<a, b>(x: a) -> b where Convert<a, b> { convert(x) }
 ```
 
 **The only spelling that reaches a multi-parameter class**, because the `<a: C>`
-sugar cannot supply a second argument. The VM resolves this correctly; the
-native backend prints `<value>` — see [KI-073](../known_issues.md#ki-073).
+sugar cannot supply a second argument. Natively it printed `<value>` until
+[KI-073](../known_issues_resolved.md#ki-073) was fixed.
 
 ### `where C<a>, D<a>` — **Works**
 
