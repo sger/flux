@@ -1,0 +1,37 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-155. A constructor built in the arguments of a self tail call lost
+//      its own arguments, so the program was rejected with E082.
+// parity-expected-stdout-begin
+// 55
+// 7
+// Some((1, "at 1"))
+// parity-expected-stdout-end
+
+type Chain = End | Link(Int, Chain)
+
+data Wrap { Wrap(Int) }
+
+fn build(n: Int, acc: Chain) -> Chain {
+    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
+}
+
+fn total(c: Chain) -> Int {
+    match c { End -> 0, Link(n, rest) -> n + total(rest) }
+}
+
+fn one_field(n: Int, w: Wrap) -> Int {
+    if n == 0 { match w { Wrap(x) -> x } } else { one_field(n - 1, Wrap(n * 7)) }
+}
+
+fn unannotated(n, last) {
+    if n == 0 { last } else { unannotated(n - 1, Some((n, "at #{n}"))) }
+}
+
+fn forever(acc: Chain) -> Chain { forever(Link(1, acc)) }
+
+fn main() with IO {
+    print(total(build(10, End)))
+    print(one_field(3, Wrap(0)))
+    print(unannotated(4, None))
+}
