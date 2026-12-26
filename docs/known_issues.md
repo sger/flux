@@ -1057,52 +1057,6 @@ the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
 not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
 fixed.
 
-### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator
-
-**Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** operators rewritten as method calls (`src/ast/desugar.rs`), and the arity check that ran after it; the cause isn't proven · **Verified:** 2026-12-11 (0d5d14a2), and as far back as e1f1a90b · **From:** writing the `rbtree_poly` benchmark
-
-```flux
-fn pick<k: Ord>(a: k, b: k, c: Int) -> Int { if a < b { c } else { 0 } }
-fn main() with IO { print(pick(1, 2, 3)) }
-```
-
-This should print `3`. On the VM and natively, with and without `-O`, the
-compiler stops with E056: "The `pick` function takes 2 arguments, but 4 were
-provided." `==` with an `Eq` bound fails the same way, and so does a body that
-calls another bounded function that compares.
-
-A call from a function other than `main` compiles without `-O` and can fail with
-it. A body with no comparison works, and so does a function with a `Show` bound,
-one that takes only the two compared values, or one with no annotations.
-
-**Workaround:** call the method by name, `lt(a, b)` for `a < b`. The program
-above then prints `3` on all four ways.
-
-The operator needn't be in the function that is refused (checked 2026-12-12,
-a5626d8f, on the VM). With `ins<k: Ord>(t: Tree<k>, key: k)` comparing with
-`key < kx`, a call `count_equal([1, 2, 1, 3, 1], 1, 0)` to
-`count_equal<a: Ord>(xs: List<a>, wanted: a, acc: Int)` is refused with E056,
-"takes 2 arguments, but 4 were provided", though `count_equal` compares with
-`eq(x, wanted)` and nothing calls `ins`. Without `ins`, it prints `3`. Writing
-`lt(key, kx)` in `ins` avoids it too, so the workaround has to be applied to
-every bounded function in the file. `tests/parity/class_copied_for_a_known_dictionary.flx`
-does so.
-
-The likely cause is the name the rewrite creates. `desugar.rs` turns `a < b`
-into a call of `lt` and gives the new name the id `ExprId::UNSET`. Inference
-records types by id, so the check can read the two-parameter type of `lt` for
-another callee with no id of its own. The workaround fits this, since a name
-written in the source has its own id. Which callee reads that record hasn't been
-traced.
-
-`tests/parity/bench_rbtree_poly.flx` covers only `Int` keys because of this.
-
-On 2026-12-26 the program above printed `3` on `vm`, `vm_opt`, `llvm` and
-`llvm_opt`. So did the same function with `==`, and one that calls another bounded
-function that compares. It already did on the VM before the fix of
-[KI-107](known_issues_resolved.md#ki-107), which removed that arity check. The
-entry stays open until a fixture covers it.
-
 ### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
 
 **Severity:** Low (native speed; the output is right) · **Area:** how native objects are compiled and linked (`src/llvm/pipeline.rs`), and the runtime's hot paths (`runtime/c/rc.c`, `effects.c`) · **Verified:** 2026-12-10, at 81efc69d with `-O` on an Apple M5 Pro (macOS arm64 only), by disassembly and timing · **From:** Perf Gaps task T18
