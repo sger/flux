@@ -166,6 +166,85 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-358 — Natively, a field read fails when a type in another module shares the constructor's name
+
+**Severity:** High (a correct program compiles and then stops; there is a workaround) · **Area:** native backend, field access across modules; the cause isn't traced · **Verified:** 2026-12-26 (7fb4ad42, `vm`, `vm_opt` and `llvm`) · **From:** the programs for [KI-357](#ki-357)
+
+```flux
+// Shapes.flx
+module Shapes {
+    public data Shape { Point { x: Int, y: Int } }
+
+    public fn make(x: Int) -> Shape { Point { x: x, y: x + 1 } }
+}
+```
+
+```flux
+// main.flx
+import Shapes
+
+data Cell { Point { a: Int, b: Int } }
+
+fn total(c: Cell) -> Int { c.a + c.b }
+
+fn main() with IO {
+    print(total(Point { a: 1, b: 2 }))
+    let p = Shapes.make(2)
+    print(p.x + p.y)
+}
+```
+
+The VM prints 3 and 5. The native program prints 3 and stops with `E1009`,
+"unwrap called on None", at `p.x + p.y`. The cache plays no part: it fails with
+`--no-cache` too. When `Cell` has no field names, `type Cell = Point(Int, Int)`,
+the read of `p.y` works.
+
+**Workaround:** give the two constructors different names.
+
+### KI-357 — Natively, a cached module reads or writes a constructor's Float fields in the wrong form
+
+**Severity:** High (a correct program crashes) · **Area:** native backend, module cache (`record_raw_float_fields`, `src/core/mod.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
+
+A constructor stores its last fields declared `Float` as raw bits. Constructors
+are known by name, so when two types in a program share a constructor name and
+disagree about its Float fields, both store them boxed. That depends on the whole
+program, and a cached module's key doesn't say so.
+
+Built natively one after the other into the same cache, with a module `Shapes`
+whose `Point` has two Floats: `first.flx` only prints `Shapes.make(2.5).y`.
+`second.flx` prints the same and also declares `type Cell = Point(Int, Int)`. It
+reuses the `Shapes` object of `first.flx`, which stores the Floats raw, reads
+them as boxed and stops with signal 11. On a cold cache it prints `3.5`.
+
+Repro: `a_shared_constructor_name_rebuilds_a_module_with_raw_floats_ki357` in
+`tests/native_llvm/native_shared_cache_tests.rs`.
+
+### KI-356 — Natively, a program prints another program's constructor names, or `<adt tag=5>`
+
+**Severity:** High (silent wrong output) · **Area:** native backend, module cache (`emit_user_ctor_name_helper`, `src/lir/emit_llvm.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
+
+```flux
+import Flow.Result as R
+
+type Colour = Red | Green(Int)
+
+fn main() with IO { print([Red, Green(1)]) }
+```
+
+The native program prints `[<adt tag=5>, <adt tag=6>(1)]`, on a cold cache too.
+With `--no-cache` it prints `[Red, Green(1)]`.
+
+The table from tags to names covers the whole program, and it is compiled into the
+first module of the build that declares a type.
+
+- When that is a stdlib module, its object is in the stdlib's archive. The linker
+  finds the runtime's own empty table first and never takes the archive's.
+- When it is a module of the project, its cached object keeps the names of the
+  program that built it. The next program, which declares other types, prints
+  `[Apple, Pear(1)]` for `[Red, Green(1)]`.
+
+Repro: the two `_ki356` tests in `tests/native_llvm/native_shared_cache_tests.rs`.
+
 ### KI-354 — Natively, `read_stdin` reads one line, where the VM reads all the input
 
 **Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line_untaped`, `runtime/c/flux_rt.c`; `read_stdin` maps to it in `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-26 (7abecd7b) · **From:** fixing [KI-352](known_issues_resolved.md#ki-352)
