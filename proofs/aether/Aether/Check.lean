@@ -8,8 +8,7 @@ references the binder holds and which value it is a view into. The errors carry
 the names of `AetherErrorKind` where one exists.
 
 Four rules can be switched off, and `Examples.lean` shows what goes wrong without
-each. The proof in `Sound.lean` needs all four. `verify.rs` only reports the
-first, `viewConsumed`, and doesn't stop the build for it.
+each. The proof in `Sound.lean` needs all four.
 -/
 
 namespace Aether
@@ -22,7 +21,7 @@ inductive Err where
   | reuseOfUnmatchedToken
   | freeShellOutsideUniquePath
   | shellNotDisposed
-  /-- A view given away without a copy. Only a diagnostic in `verify.rs`. -/
+  /-- A view given away without a copy. -/
   | viewConsumed
   /-- A view dropped without a copy. -/
   | viewDropped

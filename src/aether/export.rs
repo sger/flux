@@ -4,7 +4,7 @@
 //! One line per function, all of it numbers and words, front to back:
 //!
 //! ```text
-//! plan <name> <ok, or the errors> <views given away> <the plan>
+//! plan <name> <ok, or the errors> <the plan>
 //! skip <name> <why it has no plan here>
 //! ```
 //!
@@ -19,7 +19,7 @@ use crate::syntax::interner::Interner;
 
 use super::borrow_infer::BorrowMode;
 use super::free_vars::collect_free_vars_aether;
-use super::verify::{verify_def_contract_aether, verify_def_views_aether};
+use super::verify::verify_def_contract_aether;
 use super::{AetherAlt, AetherDef, AetherExpr, AetherProgram};
 
 /// Steps a plan may take. Writing what follows a match in each arm grows it
@@ -54,8 +54,7 @@ fn export_def(def: &AetherDef, top_level: &HashSet<CoreBinderId>, interner: &Int
     } else {
         kinds.into_iter().collect::<Vec<_>>().join(",")
     };
-    let views = verify_def_views_aether(&def.expr, signature).len();
-    format!("plan {name} {answer} {views} {plan}")
+    format!("plan {name} {answer} {plan}")
 }
 
 /// Why a function has no plan here.

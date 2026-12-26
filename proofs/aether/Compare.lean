@@ -5,7 +5,7 @@ import Std.Data.HashMap
 Reads plans from standard input and compares this checker's answer with the one
 `verify.rs` gave. Exits with 1 when they disagree on a plan.
 
-    plan <name> <ok, or the errors> <views given away> <the plan>
+    plan <name> <ok, or the errors> <the plan>
     skip <name> <why it could not be written>
 -/
 
@@ -15,8 +15,6 @@ open Aether
 inductive Outcome where
   | bothAccept
   | bothReject
-  /-- `verify.rs` reports the view given away, but doesn't stop the build. -/
-  | knownView
   /-- `verify.rs` rejects how the plan is written, and it misuses no memory. -/
   | shapeRule
   | onlyModelRejects (err : Err)
@@ -27,12 +25,10 @@ def shapeRules : List String :=
   ["InvalidAetherCallModes", "InvalidAetherCallGuards", "InvalidFieldMask",
     "InvalidDropSpecializedScrutinee", "InvalidDropSpecializedUse"]
 
-def compare (rust : String) (views : Nat) (e : Expr) : Outcome :=
+def compare (rust : String) (e : Expr) : Outcome :=
   match rust == "ok", error? .sound e with
   | true, none => .bothAccept
-  | true, some err =>
-    if 0 < views && (error? { viewConsumed := false } e).isNone then .knownView
-    else .onlyModelRejects err
+  | true, some err => .onlyModelRejects err
   | false, some _ => .bothReject
   | false, none =>
     if (rust.splitOn ",").all shapeRules.contains then .shapeRule else .onlyRustRejects
@@ -40,7 +36,6 @@ def compare (rust : String) (views : Nat) (e : Expr) : Outcome :=
 structure Tally where
   accept : Nat := 0
   reject : Nat := 0
-  known : Nat := 0
   shape : Nat := 0
   modelOnly : Nat := 0
   rustOnly : Nat := 0
@@ -51,16 +46,15 @@ def Tally.line (t : Tally) (line : String) : IO Tally := do
   match line.splitOn " " with
   | "skip" :: _ :: why =>
     return { t with skipped := t.skipped.alter (" ".intercalate why) fun n => some (n.getD 0 + 1) }
-  | "plan" :: name :: rust :: views :: words =>
+  | "plan" :: name :: rust :: words =>
     match readPlan words with
     | .error msg =>
       IO.println s!"unread\t{name}\t{msg}"
       return { t with unread := t.unread + 1 }
     | .ok e =>
-      match compare rust (views.toNat?.getD 0) e with
+      match compare rust e with
       | .bothAccept => return { t with accept := t.accept + 1 }
       | .bothReject => return { t with reject := t.reject + 1 }
-      | .knownView => return { t with known := t.known + 1 }
       | .shapeRule => return { t with shape := t.shape + 1 }
       | .onlyModelRejects err =>
         IO.println s!"only the model rejects\t{name}\t{repr err}"
@@ -79,7 +73,6 @@ def main : IO UInt32 := do
   let t ← loop (← IO.getStdin) {}
   IO.println s!"both accept: {t.accept}"
   IO.println s!"both reject: {t.reject}"
-  IO.println s!"a view given away, which verify.rs only reports: {t.known}"
   IO.println s!"verify.rs rejects only how it is written: {t.shape}"
   IO.println s!"only the model rejects: {t.modelOnly}"
   IO.println s!"only verify.rs rejects: {t.rustOnly}"

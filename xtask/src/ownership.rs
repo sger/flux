@@ -248,11 +248,11 @@ mod tests {
     #[test]
     fn a_plan_is_kept_once_with_the_first_run_that_wrote_it() {
         let mut plans = Plans::default();
-        assert_eq!(plans.add(2, "Compiling\nplan f ok 0 plain 0 ret 0\nskip main a handler\n"), 2);
-        assert_eq!(plans.add(1, "plan f ok 0 plain 0 ret 0\n"), 1);
+        assert_eq!(plans.add(2, "Compiling\nplan f ok plain 0 ret 0\nskip main a handler\n"), 2);
+        assert_eq!(plans.add(1, "plan f ok plain 0 ret 0\n"), 1);
         assert_eq!(
             plans.labelled(|run| format!("file{run}")),
-            "plan file1:f ok 0 plain 0 ret 0\nskip file2:main a handler\n"
+            "plan file1:f ok plain 0 ret 0\nskip file2:main a handler\n"
         );
     }
 
