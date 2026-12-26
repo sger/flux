@@ -10,7 +10,7 @@ use crate::{
         compiler_errors::{
             call_arg_type_mismatch, fun_arity_mismatch, fun_param_type_mismatch,
             fun_return_type_mismatch, if_branch_type_mismatch, occurs_check_failure,
-            type_unification_error,
+            type_unification_error, wrong_argument_count,
         },
         diagnostic_for,
         position::Span,
@@ -1583,9 +1583,14 @@ pub(super) struct BodyFacts {
     /// an enclosing definition does not judge them ambiguous.
     pub(super) mono_definition_types: Vec<InferType>,
     /// Where each call whose argument count does not match its callee sits in
-    /// the predicate list (`open_window().simple` at the call). Inference does
-    /// not unify such a call's arguments, and the compiler reports it later
-    /// (E056), so a definition whose window holds one is not also judged for
-    /// ambiguity.
+    /// the predicate list (`open_window().simple` at the call). Such a call is
+    /// reported (E056) and its arguments aren't unified with the parameters, so
+    /// a definition whose window holds one is not also judged for ambiguity.
     pub(super) arity_mismatches: Vec<usize>,
+    /// The calls reported for their argument count: a body can be inferred
+    /// more than once.
+    pub(super) reported_arity: HashSet<Span>,
+    /// How many parameters each function has whose type is still a variable,
+    /// because its body comes later in its binding group.
+    pub(super) placeholder_arity: HashMap<TypeVarId, usize>,
 }

@@ -120,7 +120,7 @@ impl Compiler {
     /// path can't catch. Returns `true` if errors are present — caller should
     /// skip CFG and fall through to the AST path for proper error reporting.
     ///
-    /// Checks: E001 duplicate let, E002/E003 assignment, E056 wrong arg count,
+    /// Checks: E001 duplicate let, E002/E003 assignment,
     /// E400/E419-E422 effect row violations.
     fn quick_validate_function_body(
         &mut self,
@@ -153,7 +153,6 @@ impl Compiler {
         had_class_method_effect_error
             || has_operand_type_error
             || self.block_has_semantic_errors(body, parameters)
-            || self.block_has_call_arity_error(body)
             || self.block_has_effect_row_error(body, declared_effects, param_effect_rows)
             || self.block_has_typed_let_error(body)
             || self.block_has_prefix_type_error(body)
@@ -200,7 +199,7 @@ impl Compiler {
         found.extend(body_errors.into_iter().map(|error| *error));
         found.retain(|error| {
             error.phase() == Some(DiagnosticPhase::Effect)
-                || matches!(error.code(), Some("E001" | "E002" | "E003" | "E056" | "E300"))
+                || matches!(error.code(), Some("E001" | "E002" | "E003" | "E300"))
         });
         found
     }
@@ -664,31 +663,6 @@ impl Compiler {
         self.known_concrete_expr_type_mismatch(&expected, value).is_some()
             || self.strict_mode
                 && matches!(self.hm_expr_type_strict_path(value), HmExprTypeResult::Unresolved(_))
-    }
-
-    /// Check if any call expression has wrong argument count vs HM type (E056).
-    fn block_has_call_arity_error(&self, body: &Block) -> bool {
-        any_expr(body, |expr| {
-            let Expression::Call { function, arguments, .. } = expr else {
-                return false;
-            };
-            // Use HM type to check expected arity
-            matches!(
-                self.hm_expr_type_strict_path(function),
-                HmExprTypeResult::Known(InferType::Fun(params, _, _))
-                    if arguments.len() != params.len()
-                        && arguments.len() != self.visible_call_arity(function, params.len())
-                        && arguments.len()
-                            != params.len() + self.injected_dictionary_count(function)
-            )
-        })
-    }
-
-    /// HM types may include hidden dictionary/evidence parameters for
-    /// constrained identifiers. For user-facing AST validation we should
-    /// compare against the visible source arity, not the elaborated one.
-    fn visible_call_arity(&self, function: &Expression, raw_arity: usize) -> usize {
-        raw_arity.saturating_sub(self.injected_dictionary_count(function))
     }
 
     fn block_contains_constrained_calls(&self, body: &Block) -> bool {
@@ -1968,7 +1942,7 @@ impl Compiler {
 
             // ── CFG primary path ─────────────────────────────────────────
             // Pre-validate semantic errors that CFG can't catch (E001, E002,
-            // E056, E300, E400/E419-E422). If errors exist, fall through to
+            // E300, E400/E419-E422). If errors exist, fall through to
             // AST for proper diagnostic reporting.
             let has_body_errors =
                 self.quick_validate_function_body(body, parameters, effects, &param_effect_rows);

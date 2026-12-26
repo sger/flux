@@ -62,7 +62,8 @@ fn main() with IO {
 
 ## Quick start
 
-You need Rust 1.93.0 or later.
+You need Rust 1.100.1. If you use [rustup](https://rustup.rs), it installs that version the
+first time you build.
 
 ```sh
 git clone https://github.com/sger/flux.git

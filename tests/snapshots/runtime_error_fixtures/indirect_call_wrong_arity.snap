@@ -24,16 +24,16 @@ stderr:
 [15 of 18] Compiling  Semigroup
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
-[18 of 18] Compiling  indirect_call_wrong_arity
-[cfg→vm] Running via CFG → bytecode VM backend...
 • 1 error • tests/programs/runtime_errors/indirect_call_wrong_arity.flx
-error[E1000]: wrong number of arguments: want=2, got=1
+error[E056]: Wrong Number Of Arguments
+
+The `f` function takes 2 arguments, but 1 were provided.
 
   tests/programs/runtime_errors/indirect_call_wrong_arity.flx:7:19
   |
 7 |     let ignored = f(1)
   |                   ^^^^
+  |                   ---- 1 arguments provided here, expected 2
 
-Stack trace:
-  at main (tests/programs/runtime_errors/indirect_call_wrong_arity.flx:7:19)
-  at <main>
+Help:
+  Add 1 missing argument(s), for example: `f(arg1, arg2)`.

@@ -69,7 +69,7 @@ fn main() -> Unit with IO {
 }
 
 #[test]
-fn print_arity_split_routes_one_arg_to_primop_and_multi_arg_to_unresolved_call() {
+fn print_takes_one_argument_and_is_a_primop_ki146() {
     assert_contains_primop(
         r#"
 fn main() -> Unit with IO {
@@ -86,8 +86,8 @@ fn main() -> Unit with IO {
 "#,
     );
     assert!(
-        rendered.contains("I can't find a value named `print`."),
-        "expected unresolved multi-arg print call:\n{}",
+        rendered.contains("The `print` function takes 1 arguments, but 3 were provided."),
+        "expected a wrong number of arguments:\n{}",
         rendered
     );
 }

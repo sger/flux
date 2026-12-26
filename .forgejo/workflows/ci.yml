@@ -94,14 +94,15 @@ jobs:
             forgejo-rust-${{ hashFiles('**/Cargo.lock') }}-
             forgejo-rust-
 
-      - name: Install Rust 1.93.0
+      # rustup may come back from the cache with an older toolchain, so the one
+      # rust-toolchain.toml names is asked for on every run.
+      - name: Install Rust
         run: |
-          # No-op fast path when the toolchain came back from cache.
-          if ! /opt/cargo/bin/cargo --version 2>/dev/null | grep -q .; then
+          if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-              | sh -s -- -y --default-toolchain 1.93.0 --profile minimal \
-                  --component rustfmt --component clippy
+              | sh -s -- -y --default-toolchain none --profile minimal
           fi
+          "$CARGO_HOME/bin/rustup" toolchain install --no-self-update
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
 
       # `cargo test-all` runs the suite under cargo-nextest (TESTING.md). Installed
