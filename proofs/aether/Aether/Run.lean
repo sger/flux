@@ -18,6 +18,8 @@ structure Cell where
   /-- On the unique path of a `dropSpec` the cell's references to its fields
   belong to the arm's binders, and only the block is left. -/
   shell : Bool := false
+  /-- Needs no count, and is never freed. -/
+  plain : Bool := false
   deriving Repr, DecidableEq
 
 /-- `none` is a freed cell. -/
@@ -77,6 +79,7 @@ def releaseSteps : Nat → Heap → List Loc → Except Fault Heap
     match h[l]? with
     | some (some c) =>
       if c.shell then .error .shellUsed
+      else if c.plain then releaseSteps n h ls
       else if c.count ≤ 1 then releaseSteps n (h.set l none) (c.fields ++ ls)
       else releaseSteps n (h.set l (some { c with count := c.count - 1 })) ls
     | _ => .error .doubleFree
@@ -95,6 +98,7 @@ def reuseCell (h : Heap) (l : Loc) (tag : Tag) (fields : List Loc) :
     if c.shell then
       if c.fields.length = fields.length then return (h.set l (some new), l)
       else .error .wrongSize
+    else if c.plain then return (h ++ [some new], h.length)
     else if c.count ≤ 1 then
       if c.fields.length = fields.length then
         let h ← release h c.fields
@@ -104,11 +108,29 @@ def reuseCell (h : Heap) (l : Loc) (tag : Tag) (fields : List Loc) :
       return (h.set l (some { c with count := c.count - 1 }) ++ [some new], h.length)
   | _ => .error .useAfterFree
 
-def run (h : Heap) (env : Env) : Expr → Except Fault (Heap × Loc)
+/-- `none` for the result is a program that stopped. A `branch` runs both ways, so
+a fault on either is found; only the right one's heap is kept. -/
+def run (h : Heap) (env : Env) : Expr → Except Fault (Heap × Option Loc)
   | .ret x => do
     let l ← lookup env x
     let _ ← h.get l
-    return (h, l)
+    return (h, some l)
+  | .stop => return (h, none)
+  | .branch left right => do
+    let _ ← run h env left
+    run h env right
+  | .plain y body =>
+    run (h ++ [some { count := 1, tag := 0, fields := [], plain := true }]) (env.bind y h.length) body
+  | .view y x body => do
+    let c ← h.get (← lookup env x)
+    match c.fields with
+    | l :: _ => run h (env.bind y l) body
+    | [] => run h (env.bind y (← lookup env x)) body
+  | .call y takes reads body => do
+    let _ ← readAll h env reads
+    -- The callee may release all it was given, which is the worst it can do.
+    let h ← release h (← readAll h env takes)
+    run (h ++ [some { count := 1, tag := 0, fields := [] }]) (env.bind y h.length) body
   | .con y tag xs body => do
     let ls ← readAll h env xs
     run (h ++ [some { count := 1, tag, fields := ls }]) (env.bind y h.length) body
@@ -141,7 +163,7 @@ def run (h : Heap) (env : Env) : Expr → Except Fault (Heap × Loc)
 /-- Runs a whole program, then releases its result as a caller would. -/
 def runMain (e : Expr) : Except Fault Heap := do
   let (h, l) ← run [] (fun _ => none) e
-  release h [l]
+  release h l.toList
 
 def fault? (e : Expr) : Option Fault :=
   match runMain e with
@@ -151,7 +173,7 @@ def fault? (e : Expr) : Option Fault :=
 /-- Runs without a fault and leaves nothing on the heap. -/
 def clean (e : Expr) : Bool :=
   match runMain e with
-  | .ok h => h.all Option.isNone
+  | .ok h => h.all fun c => (c.map (·.plain)).getD true
   | .error _ => false
 
 end Aether

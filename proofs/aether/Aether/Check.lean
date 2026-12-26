@@ -42,6 +42,8 @@ def Rules.sound : Rules := {}
 
 structure State where
   bound : List Var := []
+  /-- Needs no count. -/
+  plain : Var → Bool := fun _ => false
   /-- References the binder holds itself. -/
   own : Var → Nat := fun _ => 0
   /-- The value a binder was read out of. -/
@@ -73,7 +75,7 @@ def State.readable (s : State) (x : Var) : Bool :=
 
 def State.read (s : State) (x : Var) : Except Err Unit :=
   if !s.bound.contains x then .error .unresolvedVar
-  else if s.readable x then .ok ()
+  else if s.plain x || s.readable x then .ok ()
   else .error .usedAfterRelease
 
 /-- Binds `x` with `own` references, as a view into `parent` if there is one. -/
@@ -87,12 +89,14 @@ def State.bind (s : State) (x : Var) (own : Nat) (parent : Option Var) : Except 
 /-- Gives away one of the references `x` holds. -/
 def State.give (rules : Rules) (s : State) (x : Var) : Except Err State := do
   s.read x
-  if 0 < s.own x then return { s with own := update s.own x (s.own x - 1) }
+  if s.plain x then return s
+  else if 0 < s.own x then return { s with own := update s.own x (s.own x - 1) }
   else if rules.viewConsumed then .error .viewConsumed
   else return { s with gone := update s.gone x true }
 
 def State.release (rules : Rules) (s : State) (x : Var) : Except Err State :=
   if !s.bound.contains x then .error .unresolvedVar
+  else if s.plain x then .ok s
   else if 0 < s.own x then .ok { s with own := update s.own x (s.own x - 1) }
   else if !s.readable x then .error .doubleDrop
   else if rules.viewDropped then .error .viewDropped
@@ -114,6 +118,22 @@ def checkFrom (rules : Rules) (s : State) : Expr → Except Err Unit
   | .ret x => do
     let s ← s.give rules x
     if s.bound.any s.shell then .error .shellNotDisposed
+  | .stop => .ok ()
+  | .branch left right => do
+    checkFrom rules s left
+    checkFrom rules s right
+  | .plain y body => do
+    let s ← s.bind y 0 none
+    checkFrom rules { s with plain := update s.plain y true } body
+  | .view y x body => do
+    s.read x
+    checkFrom rules (← s.bind y 0 (some x)) body
+  | .call y takes reads body => do
+    -- Every argument is read before the call takes any, as in `verify.rs`.
+    reads.forM s.read
+    takes.forM s.read
+    let s ← takes.foldlM (State.give rules) s
+    checkFrom rules (← s.bind y 1 none) body
   | .con y _ xs body => do
     let s ← xs.foldlM (State.give rules) s
     checkFrom rules (← s.bind y 1 none) body

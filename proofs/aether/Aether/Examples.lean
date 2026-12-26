@@ -39,11 +39,33 @@ def freeShellKeepsField := open2 (dropSpec 2 (freeShell 2 (drop 4 (ret 3)))
 /-- A reuse outside a `dropSpec`: the arm copies the fields it keeps. -/
 def reuseAfterCopies := open2 (dup 3 (dup 4 (reuse 5 2 2 [4, 3] (ret 5))))
 
+/-- The call takes a copy, and the caller keeps its own reference. -/
+def copyGiven := con 0 0 [] (dup 0 (call 1 [0] [] (drop 0 (ret 1))))
+
+/-- The call only reads the value, so the caller still releases it. -/
+def lentToCall := con 0 0 [] (call 1 [] [0] (drop 0 (ret 1)))
+
+/-- An Int in a box can be copied and released any number of times. -/
+def plainField := plain 0 (con 1 1 [0] (drop 0 (drop 0 (dup 0 (ret 1)))))
+
+def viewCopied := pair (view 3 2 (dup 3 (drop 2 (ret 3))))
+
+def bothBranches := con 0 0 [] (branch (ret 0) (dup 0 (drop 0 (branch (ret 0) stop))))
+
+/-- A function whose parameter, 2, is lent: a caller holds it in 1. -/
+def lent (body : Expr) : Expr := con 0 0 [] (con 1 1 [0] (matchOn 1 1 [2] body stop))
+
+def lentCopied := lent (dup 2 (call 3 [2] [] (drop 3 (ret 1))))
+
 def good : List Expr :=
-  [copyThenDrop, swapUnique, swapShared, freeShellKeepsField, reuseAfterCopies]
+  [copyThenDrop, swapUnique, swapShared, freeShellKeepsField, reuseAfterCopies, copyGiven,
+    lentToCall, plainField, viewCopied, lentCopied]
 
 example : good.all clean = true := by decide
 example : good.all check = true := by decide
+
+/-- Only one side stops, so the other can leave its value behind. -/
+example : check bothBranches = true ∧ fault? bothBranches = none := by decide
 
 /-! ## Rejected, and faulty -/
 
@@ -76,6 +98,23 @@ example : bad tokenReadOnUniquePath .usedAfterRelease .shellUsed := by decide
 def shellLeft := open2 (dropSpec 2 (drop 4 (ret 3)) (ret 2))
 example : error? .sound shellLeft = some .shellNotDisposed := by decide
 example : fault? shellLeft = none ∧ clean shellLeft = false := by decide
+
+def readAfterGiven := con 0 0 [] (call 1 [0] [] (ret 0))
+example : bad readAfterGiven .usedAfterRelease .useAfterFree := by decide
+
+/-- One reference can't fill two positions that each take one. -/
+def givenTwice := con 0 0 [] (call 1 [0, 0] [] (ret 1))
+example : bad givenTwice .usedAfterRelease .doubleFree := by decide
+
+def viewReadAfterDrop := pair (view 3 2 (drop 2 (ret 3)))
+example : bad viewReadAfterDrop .usedAfterRelease .useAfterFree := by decide
+
+/-- A fault on one side of a choice is enough, whichever side it is. -/
+def oneBranchFaults := con 0 0 [] (branch (drop 0 (ret 0)) (ret 0))
+example : bad oneBranchFaults .usedAfterRelease .useAfterFree := by decide
+
+def lentDropped := lent (drop 2 (ret 1))
+example : bad lentDropped .viewDropped .doubleFree := by decide
 
 /-! ## What each switchable rule is for
 
