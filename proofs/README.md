@@ -65,29 +65,29 @@ you type.
 The model is written by hand, so it can drift from the Rust code. To catch that,
 the compiler can write out the ownership plan of each function, with the answer
 `verify.rs` gave. The `compare` program reads those plans and runs the Lean
-checker on them. From the root of the repository:
+checker on them. One command, from the root of the repository, builds both and
+does this for every Flux file:
 
 ```sh
-cargo build --features llvm
-(cd proofs/aether && lake build)
-target/debug/flux tests/parity/bench_rbtree_del.flx --no-cache -O --dump-aether=plans \
-  | proofs/aether/.lake/build/bin/compare
+cargo xtask ownership
 ```
 
-Every Flux file, for one way of compiling:
+It compiles each file four ways: on the VM and natively, with and without `-O`,
+because the plans differ. Name files or ways to check less while you work:
 
 ```sh
-find tests examples lib -name '*.flx' | while read -r file; do
-  target/debug/flux "$file" --no-cache -O --dump-aether=plans < /dev/null 2> /dev/null
-done | proofs/aether/.lake/build/bin/compare
+cargo xtask ownership --ways llvm_opt tests/parity
 ```
 
-Without `-O`, and with `--native`, the compiler makes different plans, so run
-those too after a change to `src/aether/`. A file that doesn't compile writes no
-plans.
+Run it before you commit a change to `src/aether/`. It isn't part of
+`cargo xtask verify` or CI, which work without Lean. The plans and the report go
+to `.verify/ownership/`. A file that doesn't compile writes no plans.
 
-`compare` names each function the two disagree on and exits with 1 if there is
-one. It also counts the functions it was given no plan for, and why.
+To see the plans of one file, run
+`cargo run -- <file> --no-cache --dump-aether=plans`.
+
+The report names each function the two disagree on, and the command exits with 1
+if there is one. It also counts the functions that have no plan here, and why.
 - **Only the model rejects:** `verify.rs` misses a rule, or the model or the
   exporter (`src/aether/export.rs`) is wrong.
 - **Only `verify.rs` rejects:** the model misses a rule, or `verify.rs` is too
@@ -155,7 +155,8 @@ If you change a rule in `src/aether/verify.rs`:
    Look for `E999` in `.verify/my-change/results.tsv`. A file that is newly
    there means a compiler bug or a rule that is too strict. A few test programs
    are meant to fail with `E999`.
-5. [Compare](#compare-with-the-compiler) the two checkers on real plans.
+5. [Compare](#compare-with-the-compiler) the two checkers on real plans:
+   `cargo xtask ownership`.
 
 If you add a kind of expression or a pattern to Aether, `src/aether/export.rs`
 has to write it too, or skip it with a reason.
