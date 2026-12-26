@@ -6,6 +6,88 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-344 — Natively, a public type's fields can't be read in a file that doesn't import its module — FIXED 2026-12-26
+
+**Severity:** Medium (a loud failure, but only when the program runs) · **Area:** native module compilation (`build_module_compiler`, `src/driver/module_compile.rs`) · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
+
+```flux
+// Lib.flx
+module Lib {
+    public data Point { Point { px: Int } }
+    public fn point() -> Point { Point { px: 8 } }
+}
+
+// Mid.flx
+import Lib
+module Mid {
+    public fn pub() { Lib.point() }
+}
+
+// main.flx
+import Mid
+fn main() with IO { print(Mid.pub().px) }
+```
+
+The VM prints 8. Natively the program compiles, then stops with `error[E1009]: unwrap
+called on None`. `match Mid.pub() { Point { px } -> print(px) }` prints 8 on the VM and
+is E081, unknown constructor, natively.
+
+The VM did the same whenever it used a cache, which is the default. Only `--no-cache` worked:
+it uses one compiler for the whole program, so that compiler knows every type. The other
+builds give each module its own compiler, which learned only the types of the modules that
+the file imports by name. In a library module the same read could also be `E430`.
+
+**Fixed** in two parts:
+
+- A module also learns the public types of the modules its imports reach, however deep
+  (`preload_reachable_types`, `src/compiler/mod.rs`). It gets the types only, so no function
+  comes into scope. A type whose name is also another type's is left out, because types are
+  matched by name alone ([KI-099](known_issues.md#ki-099)) and guessing could read the wrong
+  field. Such a program still fails as above.
+- The cache notices a change to such a type. A cached module is checked against its direct
+  imports only, so moving a field in `Lib` would have left `main` reading another field, with
+  no error. A module's fingerprint now covers every type it can reach
+  (`compute_types_fingerprint`, `src/compiler/module_interface.rs`). Changing a function
+  still rebuilds only the modules that import it.
+
+Class instances have the same problem, which is still open ([KI-353](known_issues.md#ki-353)).
+
+Pinned by `tests/parity/import_type_through_module_ki344.flx`, and by the `_ki344` tests in
+`tests/integration/cache_invalidation_tests.rs`, `tests/native_llvm/native_shared_cache_tests.rs`
+and `src/compiler/compiler_test.rs`.
+
+### KI-343 — On the VM, an interpolated `Left` or `Right` prints `{}` for its value — FIXED 2026-12-26
+
+**Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (09680290, `vm`; native at 41f6a9a5) · **From:** checking `docs/internals/value_system.md` against the code
+
+```flux
+fn main() with IO {
+    let l: Either<Int, String> = Left(1)
+    let r: Either<Int, String> = Right("a")
+    print("#{l}")
+    print("#{Some(r)}")
+}
+```
+
+| | VM | native |
+|---|---|---|
+| `"#{l}"` | `Left({})` | `Left(1)` |
+| `"#{Some(r)}"` | `Some(Right({}))` | `Some(Right("a"))` |
+
+`to_string_value` returns the text `"Left({})"` as it is, where a `format!`
+with the value was meant. `print(l)` and `to_string(l)` are right on both.
+
+**Fixed.** The rule is now the same on both backends: a string on its own has no quotes, and
+any other value reads as `to_string` gives it. So `"#{Right("a")}"` is `Right("a")`, and
+`"#{Some("a")}"` is `Some("a")`, which both backends used to print as `Some(a)`. A constructor
+of your own did the same on the VM only.
+
+`Value::to_string_value` and native `flux_to_string_value` each had their own copy of the
+cases. Both now handle the bare string and leave the rest to the code behind `to_string`.
+
+Pinned by `tests/parity/string_interpolates_constructors_ki343.flx` and `test_to_string_value`
+in `src/runtime/value.rs`.
+
 ### KI-349 — Natively, `parse_int` accepts text that isn't an Int — FIXED 2026-12-25
 
 **Severity:** High (a silent wrong answer) · **Area:** native `parse_int` (`flux_string_to_int`, `runtime/c/string.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** checking what KI-039 changes for Ints that come from text
