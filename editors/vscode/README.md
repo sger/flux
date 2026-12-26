@@ -52,7 +52,7 @@ If you don't have a prebuilt `flux-language-<version>.vsix`, this section walks 
 | Tool | Why | Install |
 |---|---|---|
 | Git | Clone the repo | Windows: `winget install Git.Git` · macOS: `xcode-select --install` · Linux: distro package |
-| Rust toolchain | Build `flux-lsp` (Edition 2024, MSRV pinned to 1.93.0 — see CI) | All platforms: [rustup.rs](https://rustup.rs) — paste the one-line installer, restart your shell |
+| Rust toolchain | Build `flux-lsp` (rustup installs the version in `rust-toolchain.toml`) | All platforms: [rustup.rs](https://rustup.rs) — paste the one-line installer, restart your shell |
 | Node.js 18+ and npm | Compile the TS client and run `vsce package` | Windows: `winget install OpenJS.NodeJS.LTS` · macOS: `brew install node` · Linux: distro package or [nodejs.org](https://nodejs.org/) |
 | VS Code | Required to install/test the `.vsix`. Make sure the `code` CLI is on `PATH` | [code.visualstudio.com/download](https://code.visualstudio.com/download). On macOS run `Cmd+Shift+P` → "Shell Command: Install 'code' command in PATH" once after installing |
 
