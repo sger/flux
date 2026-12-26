@@ -7,8 +7,9 @@ The counterpart of `src/aether/verify.rs`. It tracks, for each binder, how many
 references the binder holds and which value it is a view into. The errors carry
 the names of `AetherErrorKind` where one exists.
 
-Four rules can be switched off. `verify.rs` appears to lack them as errors that
-stop a build; `Examples.lean` shows what goes wrong without each.
+Four rules can be switched off, and `Examples.lean` shows what goes wrong without
+each. The proof in `Sound.lean` needs all four. `verify.rs` only reports the
+first, `viewConsumed`, and doesn't stop the build for it.
 -/
 
 namespace Aether
