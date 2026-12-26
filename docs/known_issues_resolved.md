@@ -6,6 +6,126 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-108 — Native async, channel and HTTP programs crash with a signal — NOT REPRODUCIBLE 2026-12-26
+
+**Severity:** High · **Area:** Native backend, async runtime · **Verified:** 2026-11-10 (c84960d9), channel rows only · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+
+Each runs to completion on `vm` and `vm_opt`; natively it is killed:
+
+| file | `llvm` | `llvm_opt` |
+|---|---|---|
+| `examples/http/hello_http_service.flx` | signal 10 | SIGSEGV |
+| `examples/http/json_echo_service.flx` | crash | crash |
+| `examples/http/parallel_http_fetch.flx` | signal 5 | crash |
+| `examples/http/sse_broadcaster.flx` | signal 10 | crash |
+| `tests/replay/fixtures/async_channels.flx` | signal 5 | SIGSEGV |
+| `tests/debug/vm/async_channel.flx` | SIGSEGV | works |
+| `tests/debug/vm/reverse_async_replayed.flx` | crash | crash |
+| `tests/debug/vm/reverse_channel.flx` | crash | crash |
+| `tests/replay/fixtures/async_events.flx` | timeout | timeout |
+
+```
+$ flux --native --no-cache tests/replay/fixtures/async_channels.flx
+native program terminated by signal 11 (SIGSEGV): invalid memory access
+```
+
+The table is from the census, which runs four files at a time;
+`async_channels.flx` fails the same way run alone, and the others are not yet
+rechecked alone. Some may share a cause with [KI-009](#ki-009).
+
+**Rechecked 2026-11-10 (c84960d9):** the five files that aren't HTTP
+examples (`async_channels.flx`, `async_channel.flx`,
+`reverse_async_replayed.flx`, `reverse_channel.flx`, `async_events.flx`) now
+print what the VM prints on `llvm` and `llvm_opt`, and `async_channels.flx`
+and `async_channel.flx` do so on 10 of 10 runs each. Which commit changed it
+isn't known; [KI-122](known_issues_resolved.md#ki-122)'s fix (8887475f) is the likely one. The HTTP
+examples, which need a server, are not rechecked, so this stays open for them.
+0190 S17d's generated programs send values between fibers over channels.
+
+**Closed.** On 2026-12-26 (c45a4907) every file in the table prints what the VM prints. The
+HTTP examples, which start their own server, ran natively five times each with and without
+`-O`, and the other five files three times each without it. Which commit fixed it isn't known;
+KI-122's fix is the likely one for the channel programs.
+
+### KI-155 — A self tail call with a constructor application as an argument is rejected with a bogus E082 — FIXED 2026-12-26
+
+**Severity:** High · **Area:** compiler, tail calls · **Verified:** 2026-10-31 (a016592f) · **From:** writing a `lookup` benchmark for proposal 0193
+
+```flux
+type T = Nl | Cs(Int, T)
+
+fn build(acc: T) -> T {
+    build(Cs(1, acc))
+}
+
+fn main() with IO {
+    print(1)
+}
+```
+
+fails to compile with:
+
+```text
+error[E082]: Constructor Arity Mismatch
+Constructor `Cs` expects 2 argument(s) but got 0.
+```
+
+It fails the same way for any constructor (a one-field `Bx(1)` reports
+"expects 1 argument(s) but got 0"), with or without parameter types, with
+`--no-cache`, and inside an `if` branch, as in the common accumulator shape
+`build(i - 1, Cons(i, acc))`. It compiles when the call is not in tail
+position (`let r = build(Cs(1, acc))` then `r`), or when the constructor is
+bound first (`let next = Cs(1, acc)` then `build(next)`).
+
+"got 0" means the constructor reached the arity check in
+`src/compiler/expression.rs` with its arguments already gone, so something
+that rewrites self tail calls likely takes the call's arguments and leaves the
+nested constructor empty. Not yet known: which pass, and whether a non-self
+tail call is affected. `benchmarks/flux/nqueens.flx` passes a constructor in a
+call that is not a self tail call and compiles.
+
+**Fixed,** found on 2026-12-26 while going through the open High issues. The program above
+compiles and prints 1 on both backends, with and without `-O`. Which commit fixed it isn't
+known.
+
+Pinned by `tests/parity/tail_call_constructor_argument_ki155.flx`, and the fuzzer builds
+constructors in recursive calls under `--with values`.
+
+### KI-205 — Natively, calling a capturing closure stored in a record literal fails with a wrong argument count — DUPLICATE OF KI-208 2026-12-26
+
+**Severity:** High (a program the VM runs fails natively) · **Area:** native backend, closures read from a map · **Verified:** 2026-11-17 (2c1a8b38 and with the KI-203 fix), `--native` · **From:** a probe for KI-204
+
+```flux
+fn main() {
+    let k = 3
+    let m = { "add": fn(x) { x + k } }
+    print(m.add(5))
+}
+```
+
+```text
+$ flux payload_closure.flx --vm
+8
+$ flux payload_closure.flx --native
+error[E1000]: wrong number of arguments: want=2, got=1
+
+  payload_closure.flx:4:11
+```
+
+The exit code is 1. Binding the lambda with `let add = fn(x) { x + k }`
+first and storing `add` fails the same way. A lambda that captures nothing
+works (the KI-203 programs). The cause is not traced yet: `want=2` suggests
+the call reaches the lambda's function with its captured `k` as a parameter
+but without the closure that supplies it.
+
+Re-verified 2026-11-21 (024974a9): the capture is not the cause; the member
+name is. `{ "add": fn(x) { x + 1 } }` with `m.add(5)` fails the same way,
+and `{ "plus": fn(x) { x + k } }` with `m.plus(5)` prints 8 natively. LIR
+resolves `add` as the library's `add` before it looks in the map: KI-208.
+
+**Closed.** This is [KI-208](known_issues.md#ki-208): only the member's name matters. On
+2026-12-26 the program still fails natively with `"add"`, and prints 8 with `"plus"`.
+
 ### KI-036 — Linked modules used incompatible effect identities — FIXED 2026-08-25
 
 **Area:** effects, module linker · **Verified:** 2026-08-25 · **From:** [0177](proposals/implemented/0177_package_manager.md) `flux update`
