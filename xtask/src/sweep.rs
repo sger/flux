@@ -304,6 +304,29 @@ fn corpus(root: &Path, list: Option<&Path>) -> io::Result<Vec<String>> {
     Ok(files)
 }
 
+/// Every `.flx` file among `paths`, which are files or folders under `root`;
+/// as [`corpus`] gives them.
+pub(crate) fn corpus_under(root: &Path, paths: &[String]) -> Result<Vec<String>, String> {
+    let mut files = Vec::new();
+    for path in paths {
+        let full = root.join(path);
+        if full.is_file() {
+            let relative = full.strip_prefix(root).unwrap_or(&full);
+            files.push(relative.to_string_lossy().replace('\\', "/"));
+        } else if full.is_dir() {
+            collect_flx(root, &full, &mut files).map_err(|e| format!("{path}: {e}"))?;
+        } else {
+            return Err(format!("no file or folder {path}"));
+        }
+    }
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return Err(format!("no .flx file in {}", paths.join(", ")));
+    }
+    Ok(files)
+}
+
 fn collect_flx(root: &Path, dir: &Path, files: &mut Vec<String>) -> io::Result<()> {
     if !dir.is_dir() {
         return Ok(());

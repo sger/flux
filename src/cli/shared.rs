@@ -224,6 +224,10 @@ pub(crate) fn extract_cli_flag_groups(args: &mut Vec<String>) -> ParsedCliFlags 
                 flags.dumps.dump_aether = AetherDumpMode::Debug;
                 args.remove(i);
             }
+            "--dump-aether=plans" => {
+                flags.dumps.dump_aether = AetherDumpMode::Plans;
+                args.remove(i);
+            }
             "--dump-lir" => flags.dumps.dump_lir = remove_bool_flag(args, i),
             "--dump-lir-llvm" => flags.dumps.dump_lir_llvm = remove_bool_flag(args, i),
             "--dump-debug-info" => flags.dumps.dump_debug_info = remove_bool_flag(args, i),

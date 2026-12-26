@@ -26,6 +26,7 @@ pub mod check_fbip;
 pub mod display;
 pub mod drop_spec;
 pub mod explicit_boxing;
+pub mod export;
 pub mod fbip_analysis;
 pub mod free_vars;
 pub mod fusion;

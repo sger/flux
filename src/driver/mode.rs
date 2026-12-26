@@ -19,6 +19,8 @@ pub enum AetherDumpMode {
     None,
     Summary,
     Debug,
+    /// Each function's plan, as the Lean checker in `proofs/aether` reads it.
+    Plans,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
