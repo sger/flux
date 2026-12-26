@@ -31,7 +31,7 @@ native program terminated by signal 11 (SIGSEGV): invalid memory access
 
 The table is from the census, which runs four files at a time;
 `async_channels.flx` fails the same way run alone, and the others are not yet
-rechecked alone. Some may share a cause with [KI-009](#ki-009).
+rechecked alone. Some may share a cause with [KI-009](known_issues.md#ki-009).
 
 **Rechecked 2026-11-10 (c84960d9):** the five files that aren't HTTP
 examples (`async_channels.flx`, `async_channel.flx`,
@@ -5737,7 +5737,7 @@ their value is a lambda, always fresh, so they were left.
 Still open: the contract checker didn't see `unused` alias the borrowed `s`
 through the `case`'s result, which is why `lends` passed it.
 
-### KI-171 — A match arm that builds two constructors from two cells allocates one and frees the other
+### KI-171 — A match arm that builds two constructors from two cells allocates one and frees the other — FIXED 2026-11-05
 
 **Severity:** Low · **Area:** Aether, reuse · **Verified:** 2026-11-05 (f51f8673) · **From:** measuring what free-a-cell can still gain (0200)
 
@@ -7875,7 +7875,7 @@ made one arm appear to work.
 
 **Fix.** Carry the original id onto the synthesized call.
 
-### KI-042 — Package-store garbage collection policy is undecided
+### KI-042 — Package-store garbage collection waits for usage data — DECIDED 2026-08-26
 
 **Severity:** Low · **Area:** package store · **Verified:** 2026-08-26 · **From:** [0177](proposals/implemented/0177_package_manager.md)
 
@@ -7883,14 +7883,14 @@ The content-addressed store supports explicit `flux clean --store`, but it has
 no automatic LRU or reachability-based garbage collection. The policy can be
 chosen after the store has real usage data.
 
-### KI-045 — Registry yanking semantics are undecided
+### KI-045 — Registry yanking rules wait for a registry — DECIDED 2026-08-26
 
 **Severity:** Medium · **Area:** package registry · **Verified:** 2026-08-26 · **From:** [0177](proposals/implemented/0177_package_manager.md)
 
 The future registry has not settled whether and how versions can be yanked,
 including how a yanked version behaves when it is already present in a lockfile.
 
-### KI-046 — Registry publish-age preference is undecided
+### KI-046 — A publish-age preference waits for a registry — DECIDED 2026-08-26
 
 **Severity:** Low · **Area:** package registry, supply chain · **Verified:** 2026-08-26 · **From:** [0177](proposals/implemented/0177_package_manager.md)
 
@@ -8214,7 +8214,7 @@ inner `decode` does **not** go through dictionary elaboration — it takes the
 AST path in `compiler/expression.rs` — and it resolves through a single
 `Decode<a>` dictionary, not by choosing between two.
 
-### KI-059 — `deriving` on a parameterized ADT produced a dictionary nothing defines — fixed 2026-09-02
+### KI-059 — `deriving` on a parameterized ADT produced a dictionary nothing defines — FIXED 2026-09-02
 
 **Severity:** High · **Area:** type classes, dictionary elaboration · **Verified:** 2026-09-02 · **From:** [0179](proposals/implemented/0179_typeclass_soundness_dictionary_passing_and_associated_types.md)
 
@@ -8279,7 +8279,7 @@ instance's own dictionary exactly as `==` did. This is not specific to
 `deriving` — a hand-written `Eq<a> => Eq<Tree<a>>` fails identically — so it is
 tracked separately as [KI-069](#ki-069).
 
-### KI-069 — A contextual instance cannot compare a field of its own head type — FIXED, verified 2026-09-11
+### KI-069 — A contextual instance cannot compare a field of its own head type — FIXED 2026-09-11
 
 **Severity:** Medium · **Area:** type classes, dictionary elaboration · **Verified:** 2026-09-02 · **Fixed:** verified 2026-09-11 · **From:** [0179](proposals/implemented/0179_typeclass_soundness_dictionary_passing_and_associated_types.md)
 
@@ -8515,7 +8515,7 @@ KI-093 is the same failure mode as this issue, found independently: both
 backends print `None` for an expression that should be `25`, they agree, and
 the fixture written to catch it passed.
 
-### KI-063 — A user function named after a class method broke `--no-cache` — **fixed 2026-09-02**
+### KI-063 — A user function named after a class method broke `--no-cache` — FIXED 2026-09-02
 
 **Severity:** High · **Area:** type classes, compiler · **Verified:** 2026-09-02
 
@@ -8556,7 +8556,7 @@ file) still reports E001.
 Regression coverage: `tests/parity/user_fn_named_like_class_method.flx`, which
 the parity sweep runs with `--no-cache` in its `vm` and `llvm_strict` ways.
 
-### KI-064 — A class over a partially applied type constructor could not be used across a module boundary — **fixed 2026-09-02**
+### KI-064 — A class over a partially applied type constructor could not be used across a module boundary — FIXED 2026-09-02
 
 **Severity:** High · **Area:** type classes, parser · **Verified:** 2026-09-02
 
@@ -8616,7 +8616,7 @@ but re-inferring a merged program (for `--dump-core`) left `fmap`, `pure` and
 `bind` on `Either` unsolved. `unify` now binds `f` to the partially applied
 head, `Either<String>`, as the matcher does.
 
-### KI-065 — A module's own function was shadowed by a class-method dispatch stub — **fixed 2026-09-02**
+### KI-065 — A module's own function was shadowed by a class-method dispatch stub — FIXED 2026-09-02
 
 **Severity:** High · **Area:** type classes, name resolution · **Verified:** 2026-09-02
 
@@ -8662,7 +8662,7 @@ Regression coverage: `tests/programs/type_classes/module_member_shadows_stub.flx
 Related: [KI-063](#ki-063) is the same collision at declaration time rather
 than at a call site.
 
-### KI-066 — A constrained function's operator resolved to nothing when its unit declared no instances — **fixed 2026-09-02**
+### KI-066 — A constrained function's operator resolved to nothing when its unit declared no instances — FIXED 2026-09-02
 
 **Severity:** High · **Area:** type classes · **Verified:** 2026-09-02
 
@@ -8703,7 +8703,7 @@ Regression coverage: `flow_array_surface_wrappers_compile_without_legacy_warning
 and its siblings in `tests/integration/compiler_rules_tests.rs`, which compile
 each `Flow.*` surface module through a bare `Compiler`.
 
-### KI-067 — A locally declared class of a prelude name could not be named in a bound — **fixed 2026-09-02**
+### KI-067 — A locally declared class of a prelude name could not be named in a bound — FIXED 2026-09-02
 
 **Severity:** Medium · **Area:** type classes · **Verified:** 2026-09-02
 
@@ -9445,11 +9445,11 @@ question — so either the nested function's body is not compiled in a scope of
 its own, or the enclosing block's predeclaration reaches into it. Untouched by
 the 2026-09-11 fix, which was in bytecode emission.
 
-### KI-087 — Mutually recursive nested functions separated by any statement were miscompiled — FIXED 2026-09-06, regressed, re-fixed 2026-09-08
+### KI-087 — Mutually recursive nested functions separated by any statement were miscompiled — FIXED 2026-09-08
 
 **Severity:** High · **Area:** Core lowering, VM codegen · **Verified:** 2026-09-08 · **From:** Proposal 0186
 
-> **The first fix introduced a worse bug.** Grouping by reference was correct,
+> **The first fix, on 2026-09-06, introduced a worse bug.** Grouping by reference was correct,
 > but the new planner emitted each group at its *source position*, and both
 > consumers that build bindings — Core lowering, which folds the plan from the
 > back, and the AST bytecode compiler, which walked the statement slice by
@@ -9938,7 +9938,7 @@ altogether has its superclass slot filled from the plain dictionary of the
 superclass instance, which `tests/programs/type_classes/superclass_evidence_without_context.flx`
 locks. Only the contextual case is broken.
 
-### KI-015 — A class whose variable appears only in the return position cannot dispatch — FIXED
+### KI-015 — A class whose variable appears only in the return position cannot dispatch — FIXED 2026-09-02
 
 **Severity:** Medium · **Area:** Type classes / dispatch · **Verified fixed:** 2026-09-02 · **From:** [0179](proposals/implemented/0179_typeclass_soundness_dictionary_passing_and_associated_types.md)
 
@@ -9984,7 +9984,7 @@ this entry recorded still applies there: reify the choice as a value, as
 than an instance head can (`array_of(element: Reader<a>) -> Reader<List<a>>`
 needs no higher-kinded types).
 
-### KI-011 — Re-wrapping `Err(e)` into a `Result` with a different success type fails inference — FIXED, verified 2026-09-11
+### KI-011 — Re-wrapping `Err(e)` into a `Result` with a different success type fails inference — FIXED 2026-09-11
 
 **Severity:** Medium · **Area:** HM inference · **Verified:** 2026-08-24 · **Fixed:** verified 2026-09-11
 
@@ -10053,7 +10053,7 @@ tree. Pinned by
 `tests/programs/generics/working/accepts/data_result_err_rewrap.flx`, so a regression
 is a snapshot diff rather than a rediscovery.
 
-### KI-070 — A lambda's parameter or return annotation cannot name an enclosing rigid type parameter — FIXED, verified 2026-09-11
+### KI-070 — A lambda's parameter or return annotation cannot name an enclosing rigid type parameter — FIXED 2026-09-11
 
 **Severity:** Medium · **Area:** Type inference, annotations · **Verified:** 2026-09-02 · **Fixed:** verified 2026-09-11 · **From:** [0179](proposals/implemented/0179_typeclass_soundness_dictionary_passing_and_associated_types.md)
 
