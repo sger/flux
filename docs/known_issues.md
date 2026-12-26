@@ -64,6 +64,41 @@ Severity is about consequence, not effort:
 | **Medium** | Loud failure, or a limitation with a documented workaround |
 | **Low** | Papercut, or a question with no present cost |
 
+## GitHub issues
+
+Each open entry has a copy on GitHub, labelled `known-issue`, where the list can
+be filtered, planned and commented on. `cargo xtask issues sync` makes the copies,
+and a workflow runs it when this file changes on `main`.
+
+- **This file is the source.** To file, change or close a known issue, edit the
+  file. The sync overwrites a copy's title, text and severity labels, and closes
+  it when its entry moves to the resolved file.
+- **Comments, milestones and other labels stay.** The sync doesn't touch them, or
+  any issue without the `known-issue` label.
+- **A milestone means "planned for this release".** It is set by hand on GitHub.
+- **Commits, code and tests use the KI number,** never GitHub's. A pull request
+  can link the issue, but shouldn't say "Fixes #123", because moving the entry
+  is what closes it.
+- `silent-wrong-answer` marks a High entry whose severity line says "silent".
+- Security problems are reported privately, through the repository's Security tab.
+
+## Triage
+
+A report from someone else arrives with the label `needs triage`. An entry in this
+file never needs it, since it is already reproduced and has a severity.
+
+Run the report's program on the VM and natively, then remove the label:
+
+| Result | What to do |
+|---|---|
+| A bug, fixed right away | Fix it with a test, then close the report |
+| A bug, for later | Add an entry here, then close the report with a link to the entry's issue |
+| Already an entry here | Label it `duplicate`, link the entry's issue and close it |
+| Not a bug | Explain why, label it `invalid` or `question` and close it |
+| Can't be reproduced | Ask for what is missing and label it `needs info`; close it after about a month without an answer |
+
+Look at the list when a report arrives, and before each release.
+
 ---
 
 ## Open

@@ -1,0 +1,61 @@
+name: Bug report
+description: Flux rejects a valid program, crashes, or gives a wrong answer
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. Please look through the [known issues](https://github.com/sger/flux/issues?q=is%3Aissue+label%3Aknown-issue) first.
+
+        Please write the report yourself. The [LLM policy](https://github.com/sger/flux/blob/main/docs/llm_policy.md) doesn't allow LLM-written text in issues. A report in your own language is welcome.
+  - type: textarea
+    id: program
+    attributes:
+      label: Program
+      description: The smallest program that shows the bug.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: What it printed, with the whole error message if there is one.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      description: Native is `flux --native`. The VM is the default.
+      options:
+        - VM
+        - Native
+        - Both
+        - I only tried the VM
+        - I only tried native
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The command you ran, with its flags.
+      placeholder: flux program.flx --native -O
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: The release you use, or the commit you built, and your operating system.
+      placeholder: 0.0.7, macOS 26 on Apple Silicon
+    validations:
+      required: true
