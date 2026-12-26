@@ -1,0 +1,7 @@
+import TypeThrough.Middle as Middle
+
+module TypeThrough.Outer {
+    public fn point() { Middle.point() }
+    // This module doesn't import the type's module either.
+    public fn height() { Middle.point().py }
+}
