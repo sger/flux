@@ -1,0 +1,15 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-146. A function that an import brings in by its bare name could be
+//      called with too many arguments. The VM stopped with E1000, and natively
+//      the extra arguments were dropped.
+
+import Flow.Array exposing (length)
+
+fn prelude_too_many() { reverse([1], [2]) } //~ E056
+fn prelude_too_few() { map([1]) } //~ E056
+fn prelude_constrained() { sort([1], [2]) } //~ E056
+fn exposed() { length([|1|], [|2|]) } //~ E056
+fn builtin() with IO { print(1, 2) } //~ E056
+
+fn main() with IO { print(prelude_too_many()) }
