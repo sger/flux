@@ -6,6 +6,57 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator — FIXED 2026-12-23
+
+**Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (0d5d14a2), and as far back as e1f1a90b · **From:** writing the `rbtree_poly` benchmark
+
+```flux
+fn pick<k: Ord>(a: k, b: k, c: Int) -> Int { if a < b { c } else { 0 } }
+fn main() with IO { print(pick(1, 2, 3)) }
+```
+
+This should print `3`. On the VM and natively, with and without `-O`, the
+compiler stops with E056: "The `pick` function takes 2 arguments, but 4 were
+provided." `==` with an `Eq` bound fails the same way, and so does a body that
+calls another bounded function that compares.
+
+A call from a function other than `main` compiles without `-O` and can fail with
+it. A body with no comparison works, and so does a function with a `Show` bound,
+one that takes only the two compared values, or one with no annotations.
+
+**Workaround:** call the method by name, `lt(a, b)` for `a < b`. The program
+above then prints `3` on all four ways.
+
+The operator needn't be in the function that is refused (checked 2026-12-12,
+a5626d8f, on the VM). With `ins<k: Ord>(t: Tree<k>, key: k)` comparing with
+`key < kx`, a call `count_equal([1, 2, 1, 3, 1], 1, 0)` to
+`count_equal<a: Ord>(xs: List<a>, wanted: a, acc: Int)` is refused with E056,
+"takes 2 arguments, but 4 were provided", though `count_equal` compares with
+`eq(x, wanted)` and nothing calls `ins`. Without `ins`, it prints `3`. Writing
+`lt(key, kx)` in `ins` avoids it too, so the workaround has to be applied to
+every bounded function in the file. `tests/parity/class_copied_for_a_known_dictionary.flx`
+does so.
+
+The likely cause is the name the rewrite creates. `desugar.rs` turns `a < b`
+into a call of `lt` and gives the new name the id `ExprId::UNSET`. Inference
+records types by id, so the check can read the two-parameter type of `lt` for
+another callee with no id of its own. The workaround fits this, since a name
+written in the source has its own id. Which callee reads that record hasn't been
+traced.
+
+`tests/parity/bench_rbtree_poly.flx` covers only `Int` keys because of this.
+
+**Fixed 2026-12-23** (2112803a) by the change for [KI-315](#ki-315), and closed on
+2026-12-26. The likely cause above was the cause: the name in the rewritten call
+now has an id of its own, and inference records no type for an expression without
+one. The arity check that read the wrong type went away later, with
+[KI-107](#ki-107).
+
+`tests/parity/operator_in_a_bounded_function_ki286.flx` has each case above. Built
+from the commit before the fix, the compiler refuses it with the error above, with
+and without `-O`; built from the fix, it prints the right answers. It passes today
+on `vm`, `vm_opt`, `llvm` and `llvm_opt`.
+
 ### KI-107 — A generic function can be called with the wrong number of arguments; natively the call runs anyway — FIXED 2026-12-26
 
 **Severity:** High (natively a silent wrong answer, or a crash) · **Area:** type checking (`block_has_call_arity_error`, `src/compiler/statement.rs`), native backend (`lower_call_expr_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (14aaf1dd, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
