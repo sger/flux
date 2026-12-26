@@ -1313,6 +1313,8 @@ pub struct Compiler {
     /// True when HM type inference produced diagnostics. Used to block CFG path
     /// for functions in files with type errors (the Core IR may be degenerate).
     pub(super) has_hm_diagnostics: bool,
+    /// The calls inference refused for their argument count (E056).
+    pub(super) miscounted_calls: HashSet<Span>,
     /// A unit's IR lowering error, held back until codegen has reported what
     /// the unit's own errors are. Lowering from evidence fails on a site an
     /// error left without an answer; that error is the one to report.
@@ -1940,6 +1942,7 @@ impl Compiler {
             cached_member_borrow_signatures: HashMap::new(),
             cached_member_runtime_contracts: HashMap::new(),
             has_hm_diagnostics: false,
+            miscounted_calls: HashSet::new(),
             deferred_lowering_error: None,
             ir_function_symbols: HashMap::new(),
             inferred_function_effects: HashMap::new(),

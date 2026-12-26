@@ -211,5 +211,6 @@ The GHC references are from a local checkout at `aefa0c1b90` (2026-08-16).
 Follow-ups from S2, outside this proposal:
 - `build.rs` prunes old staticlib archives only in `deps/`, so under Cargo
   1.100 the archives under `target/<profile>/build/flux/` are never removed.
-- `ci.yml` pins Rust 1.93.0 and `release.yml` uses `@stable`, so a toolchain
-  change such as KI-196 reaches a release before CI sees it.
+- Done 2026-12-26: `ci.yml` pinned Rust 1.93.0 and `release.yml` used `@stable`,
+  so a toolchain change such as KI-196 reached a release before CI saw it. Both
+  now follow `rust-toolchain.toml`.

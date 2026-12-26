@@ -1,0 +1,7 @@
+# The one place the Rust version is set: rustup follows it here and in CI. A new
+# version can bring new clippy lints, so raise it on purpose.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+# rust-src is for rust-analyzer.
+components = ["rustfmt", "clippy", "rust-src"]

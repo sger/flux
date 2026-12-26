@@ -429,7 +429,7 @@ fn tags(path: &str, text: &str, known: &BTreeSet<&str>, problems: &mut Vec<Strin
             } else if !known.contains(id) {
                 report(format!("the tag cites {id}, which has no entry; file it first"));
             } else if !rest.starts_with(", @KI-")
-                && !rest.strip_prefix(": ").is_some_and(|reason| !reason.trim().is_empty())
+                && rest.strip_prefix(": ").is_none_or(|reason| reason.trim().is_empty())
             {
                 report(format!("write the tag as `@{id}: reason`"));
             }

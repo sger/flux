@@ -1,0 +1,18 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-107. Functions that call each other were typed from the calls, so a
+//      call with the wrong number of arguments became the function's type, and
+//      the program stopped with an internal error, E998.
+
+fn even(n) { if n == 0 { true } else { odd(n - 1, 1) } } //~ E056
+fn odd(n) { if n == 0 { false } else { even(n - 1) } }
+
+// The first call is the wrong one, not the second.
+fn ping(n) {
+    let wrong = pong(n, 1) //~ E056
+    let right = pong(n - 1)
+    if n == 0 { 0 } else { wrong + right }
+}
+fn pong(n) { ping(n - 1) }
+
+fn main() with IO { print(even(3)) }
