@@ -244,7 +244,6 @@ static BUILTIN_MAPPINGS: &[BuiltinMapping] = &[
         arity: 2,
         returns_value: true,
     },
-    BuiltinMapping { flux_name: "join", c_name: "flux_join", arity: 2, returns_value: true },
     BuiltinMapping {
         flux_name: "parse_int",
         c_name: "flux_parse_int",
