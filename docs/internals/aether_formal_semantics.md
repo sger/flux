@@ -376,6 +376,9 @@ Current status should be described precisely:
   - Aether transformations on Core
   - verifier-enforced local invariants
   - test-backed regression and parity evidence
+  - a small Lean model of the ownership rules (`proofs/aether`), whose checker is
+    compared with `src/aether/verify.rs` on the plans the compiler makes. This is
+    testing: no theorem about the model or the compiler is proved
 - **Planned next**
   - reduced written formal semantics for single-threaded Aether
   - named theorem/lemma targets tied to existing verifier obligations
