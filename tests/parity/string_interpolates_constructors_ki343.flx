@@ -1,0 +1,40 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-343. On the VM, `"#{Left(1)}"` was `Left({})`, and a string inside
+//      a constructor had quotes on one backend only. Only a string on its own
+//      has none; any other value reads as `to_string` gives it.
+// parity-expected-stdout-begin
+// "alone and 1 and 1.5 and true and ()"
+// "Left(1) Right(2) Left("a") Right("b")"
+// "Left(1.5) Left(true) Left(()) Left(["a"])"
+// "Some("c") Some(3) Some(Some("d")) Some(["e"])"
+// "Left(Right(4)) Some(Left("f")) Right(Some("g"))"
+// "Circle(5) Label("h") Holds(Right("i")) Empty"
+// "Named(Some("j"), 6)"
+// "[Left(7), Right("k")] [|Some("l")|] (Left("m"), "n")"
+// "{"key": Right("o")}"
+// "Right("p")"
+// true
+// true
+// parity-expected-stdout-end
+
+data Shape { Circle(Int), Label(String), Holds(Either<Int, String>), Empty }
+data Named { Named { title: Option<String>, size: Int } }
+
+fn from_param(e: Either<Int, String>) -> String { "#{e}" }
+
+fn main() with IO {
+    print("#{"alone"} and #{1} and #{1.5} and #{true} and #{()}")
+    print("#{Left(1)} #{Right(2)} #{Left("a")} #{Right("b")}")
+    print("#{Left(1.5)} #{Left(true)} #{Left(())} #{Left(["a"])}")
+    print("#{Some("c")} #{Some(3)} #{Some(Some("d"))} #{Some(["e"])}")
+    print("#{Left(Right(4))} #{Some(Left("f"))} #{Right(Some("g"))}")
+    print("#{Circle(5)} #{Label("h")} #{Holds(Right("i"))} #{Empty}")
+    let n = Named { title: Some("j"), size: 6 }
+    print("#{n}")
+    print("#{[Left(7), Right("k")]} #{[|Some("l")|]} #{(Left("m"), "n")}")
+    print("#{{"key": Right("o")}}")
+    print(from_param(Right("p")))
+    print("#{Some("q")}" == to_string(Some("q")))
+    print("#{Label("r")}" == to_string(Label("r")))
+}

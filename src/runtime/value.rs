@@ -679,7 +679,13 @@ mod tests {
         assert_eq!(Value::String("hello".to_string().into()).to_string_value(), "hello");
         assert_eq!(
             Value::Some(std::rc::Rc::new(Value::String("x".to_string().into()))).to_string_value(),
-            "Some(x)"
+            "Some(\"x\")"
+        );
+        // @KI-343: these two were the text `Left({})` and `Right({})`.
+        assert_eq!(Value::Left(Rc::new(Value::Integer(1))).to_string_value(), "Left(1)");
+        assert_eq!(
+            Value::Right(Rc::new(Value::String("y".to_string().into()))).to_string_value(),
+            "Right(\"y\")"
         );
         assert_eq!(Value::ReturnValue(std::rc::Rc::new(Value::Integer(7))).to_string_value(), "7");
         assert_eq!(
