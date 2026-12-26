@@ -204,8 +204,53 @@ pub fn build_interface(
         }
     }
 
+    interface.types_fingerprint = compute_types_fingerprint(&interface, ast_program, interner);
     interface.interface_fingerprint = compute_interface_fingerprint(&interface);
     interface
+}
+
+/// Hash the types an importer of this module can reach: the ones `program`
+/// declares, and through `dependency_fingerprints` those of its imports.
+///
+/// @KI-344: a module that only imports `Mid` can read a field of a type from
+/// `Lib`. Its cache entry records `Mid`'s fingerprint alone, so a moved field
+/// in `Lib` has to change that one too, or the old build reads another field.
+///
+/// Names are hashed as text, because a `Symbol` differs from one session to
+/// the next. A private type gives only its names, which can make a public
+/// type of the same name ambiguous.
+fn compute_types_fingerprint(
+    interface: &ModuleInterface,
+    program: Option<&crate::syntax::program::Program>,
+    interner: &Interner,
+) -> String {
+    let names = |symbols: &[Symbol]| -> Vec<String> {
+        symbols.iter().map(|symbol| interner.resolve(*symbol).to_string()).collect()
+    };
+    let mut declared: Vec<String> = Vec::new();
+    for data in program.iter().flat_map(|p| crate::compiler::data_declarations(&p.statements)) {
+        declared.push(format!("{} {}", data.is_public, interner.resolve(data.name)));
+        for variant in data.variants {
+            let name = interner.resolve(variant.name);
+            declared.push(match interface.public_ctor_types.get(name) {
+                Some(entry) if data.is_public => {
+                    let fields: Vec<String> =
+                        entry.fields.iter().map(|field| field.display_with(interner)).collect();
+                    let field_names = entry.field_names.as_deref().map(names);
+                    format!("{name} {:?} {fields:?} {field_names:?}", names(&entry.type_params))
+                }
+                _ => name.to_string(),
+            });
+        }
+    }
+    let mut reached: Vec<(&str, &str)> = interface
+        .dependency_fingerprints
+        .iter()
+        .map(|dep| (dep.module_name.as_str(), dep.types_fingerprint.as_str()))
+        .collect();
+    reached.sort_unstable();
+    let bytes = serde_json::to_vec(&(declared, reached)).expect("canonical types fingerprint");
+    hex::encode(&Sha256::digest(bytes))
 }
 
 /// collect `constructor -> [field names]` for every `public
@@ -804,6 +849,7 @@ pub fn compute_interface_fingerprint(interface: &ModuleInterface) -> String {
         public_ctor_types: &'a BTreeMap<String, PublicCtorTypeEntry>,
         /// Importers expand these, so a changed alias body changes their types.
         public_type_aliases: &'a BTreeMap<String, PublicTypeAliasEntry>,
+        types_fingerprint: &'a str,
     }
 
     let canonical = CanonicalInterface {
@@ -813,6 +859,7 @@ pub fn compute_interface_fingerprint(interface: &ModuleInterface) -> String {
         ctor_field_names: &interface.ctor_field_names,
         public_ctor_types: &interface.public_ctor_types,
         public_type_aliases: &interface.public_type_aliases,
+        types_fingerprint: &interface.types_fingerprint,
     };
 
     let bytes = serde_json::to_vec(&canonical).expect("canonical interface fingerprint");
@@ -1059,6 +1106,7 @@ mod tests {
                 module_name: "Flow.Prelude".to_string(),
                 source_path: "lib/Flow/Prelude.flx".to_string(),
                 interface_fingerprint: "abc".to_string(),
+                types_fingerprint: String::new(),
             }],
             &interner,
             None,
@@ -1295,6 +1343,7 @@ mod tests {
             cache_format_version: MODULE_INTERFACE_FORMAT_VERSION,
             semantic_config_hash: "config".to_string(),
             interface_fingerprint: "abi".to_string(),
+            types_fingerprint: String::new(),
             schemes,
             borrow_signatures,
             runtime_contracts,
@@ -1303,6 +1352,7 @@ mod tests {
                 module_name: "Flow.List".to_string(),
                 source_path: "lib/Flow/List.flx".to_string(),
                 interface_fingerprint: "dep".to_string(),
+                types_fingerprint: String::new(),
             }],
             symbol_table: HashMap::new(),
             public_classes: Vec::new(),
@@ -1655,6 +1705,7 @@ mod tests {
             module_name: "Dep".to_string(),
             source_path: dep_source.to_string_lossy().to_string(),
             interface_fingerprint: "stale".to_string(),
+            types_fingerprint: String::new(),
         });
         interface.interface_fingerprint = compute_interface_fingerprint(&interface);
         save_interface(&interface_path(&temp, temp.join("Main.flx").as_path()), &interface)

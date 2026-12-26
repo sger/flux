@@ -1,0 +1,8 @@
+import TypeThrough.Shapes as Shapes
+
+module TypeThrough.Middle {
+    public fn point() { Shapes.point() }
+    public fn line() { Shapes.line() }
+    public fn mark() { Shapes.mark() }
+    public fn gap() { Shapes.gap() }
+}

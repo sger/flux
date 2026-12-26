@@ -228,3 +228,18 @@ c_tests!(
         dup_and_drop,
     ]
 );
+
+c_tests!(
+    text_ki352,
+    "text_test.c",
+    [plain, sanitize, debug_heap],
+    [
+        a_string_of_any_length_inside_a_value,
+        a_long_list,
+        a_long_array,
+        a_long_tuple,
+        a_map_in_key_order,
+        a_deeply_nested_value,
+        small_values_read_as_before,
+    ]
+);

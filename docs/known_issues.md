@@ -68,6 +68,58 @@ Severity is about consequence, not effort:
 
 ## Open
 
+### KI-354 — Natively, `read_stdin` reads one line, where the VM reads all the input
+
+**Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line_untaped`, `runtime/c/flux_rt.c`; `read_stdin` maps to it in `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-26 (7abecd7b) · **From:** fixing [KI-352](known_issues_resolved.md#ki-352)
+
+```flux
+fn main() with IO { print(read_stdin()) }
+```
+
+| Input | VM | native |
+|---|---|---|
+| `one` and `two`, a line each | both lines, each with its line break | `"one"` |
+| a line of 5000 characters, then `bb` | 5004 characters | the first 4095 |
+
+Native code reads one line, up to 4095 characters, and drops its line break. A program that
+calls `read_stdin` again gets the next line natively and `""` on the VM.
+
+The fix has to decide what `read_stdin` means. Its name and the VM say all of the input, and
+a program that reads one line at a time would then need an operation of its own.
+
+### KI-353 — A class instance isn't found in a file that doesn't import the type's module
+
+**Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (0f142ee5, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
+
+```flux
+// Lib.flx
+module Lib {
+    public data Point { Point { px: Int, py: Int } } deriving (Eq)
+    public fn point() -> Point { Point { px: 8, py: 9 } }
+}
+
+// Mid.flx
+import Lib
+module Mid { public fn point() { Lib.point() } }
+
+// main.flx
+import Mid
+fn main() with IO { print(eq(Mid.point(), Mid.point())) }
+```
+
+| | |
+|---|---|
+| VM with `--no-cache` | `true` |
+| VM with a cache, the default | `E444`, no instance for `Eq<Point>` |
+| Native | `E444` |
+
+An instance written by hand, such as `Show<Name>`, does the same. The cause is that of
+KI-344: a build that compiles each module on its own learns only from the modules the file
+imports by name. That fix added the types and not the instances. Adding them also needs the
+cache to notice a changed instance two modules away, as `types_fingerprint` does for types.
+
+**Workaround:** import the module that declares the type.
+
 ### KI-351 — Natively, an Int in a constructor's field is always a uniform word
 
 **Severity:** Low (slower, not wrong) · **Area:** native data layout (`src/lir/lower.rs`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** measuring the KI-039 fix
@@ -124,64 +176,6 @@ A field read of a value built this way gives E490, "cannot tell which type this 
 because inference doesn't know the constructor.
 
 **Workaround:** none needed; use the module's public functions.
-
-### KI-344 — Natively, a public type's fields can't be read in a file that doesn't import its module
-
-**Severity:** Medium (a loud failure, but only when the program runs) · **Area:** native module compilation (`build_module_compiler`, `src/driver/module_compile.rs`) · **Verified:** 2026-12-25 (`vm` and `llvm`) · **From:** fixing KI-342
-
-```flux
-// Lib.flx
-module Lib {
-    public data Point { Point { px: Int } }
-    public fn point() -> Point { Point { px: 8 } }
-}
-
-// Mid.flx
-import Lib
-module Mid {
-    public fn pub() { Lib.point() }
-}
-
-// main.flx
-import Mid
-fn main() with IO { print(Mid.pub().px) }
-```
-
-The VM prints 8. Natively the program compiles, then stops with `error[E1009]: unwrap
-called on None`. `match Mid.pub() { Point { px } -> print(px) }` prints 8 on the VM and
-is E081, unknown constructor, natively.
-
-The native build gives each module its own compiler, which learns only the types of the
-modules that the file imports by name. The VM uses one compiler for the whole program, so
-it knows every type.
-
-**Workaround:** import the module that declares the type.
-
-### KI-343 — On the VM, an interpolated `Left` or `Right` prints `{}` for its value
-
-**Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (09680290, `vm`; native at 41f6a9a5) · **From:** checking `docs/internals/value_system.md` against the code
-
-```flux
-fn main() with IO {
-    let l: Either<Int, String> = Left(1)
-    let r: Either<Int, String> = Right("a")
-    print("#{l}")
-    print("#{Some(r)}")
-}
-```
-
-| | VM | native |
-|---|---|---|
-| `"#{l}"` | `Left({})` | `Left(1)` |
-| `"#{Some(r)}"` | `Some(Right({}))` | `Some(Right("a"))` |
-
-`to_string_value` returns the text `"Left({})"` as it is, where a `format!`
-with the value was meant. `print(l)` and `to_string(l)` are right on both.
-
-The fix also has to choose the quotes. Natively, a string inside `Right` is
-quoted and one inside `Some` isn't.
-
-**Workaround:** `"#{to_string(l)}"`.
 
 ### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
 

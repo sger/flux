@@ -691,6 +691,36 @@ fn qualifying_instance_module(
     Some(module)
 }
 
+/// A `data` declaration, borrowed from the program that makes it.
+struct DataDeclaration<'a> {
+    name: Symbol,
+    is_public: bool,
+    variants: &'a [crate::syntax::data_variant::DataVariant],
+}
+
+impl DataDeclaration<'_> {
+    /// The type's name and its constructors', each once: a type often shares
+    /// its name with its only constructor.
+    fn type_and_constructor_names(&self) -> HashSet<Symbol> {
+        std::iter::once(self.name).chain(self.variants.iter().map(|v| v.name)).collect()
+    }
+}
+
+/// Every `data` declaration in `statements`, inside modules too.
+fn data_declarations(statements: &[Statement]) -> Vec<DataDeclaration<'_>> {
+    let mut found = Vec::new();
+    for statement in statements {
+        match statement {
+            Statement::Data { name, is_public, variants, .. } => {
+                found.push(DataDeclaration { name: *name, is_public: *is_public, variants });
+            }
+            Statement::Module { body, .. } => found.extend(data_declarations(&body.statements)),
+            _ => {}
+        }
+    }
+    found
+}
+
 fn preload_imported_instance_schemes(
     symbol_table: &mut SymbolTable,
     preloaded_imported_globals: &mut HashSet<Symbol>,
@@ -2867,6 +2897,56 @@ impl Compiler {
         self.preloaded_effect_op_signatures = self.effect_op_signatures.clone();
 
         self.preload_dependency_class_metadata(program);
+    }
+
+    /// Learn the public types of `reachable`, the modules that `own` reaches
+    /// only through its imports.
+    ///
+    /// @KI-344: `Mid.point()` can return a type of `Lib` that `own` never
+    /// imports. A compiler that sees one module at a time then knows the
+    /// type's name but not its fields.
+    ///
+    /// Call this after the imports are preloaded. Only types are taken, so no
+    /// function comes into scope. Types are matched by name alone (KI-099), so
+    /// one whose name or constructor also belongs to another type is left
+    /// out: guessing could read the wrong field.
+    pub fn preload_reachable_types(&mut self, own: &Program, reachable: &[&Program]) {
+        let mut uses: HashMap<Symbol, usize> = HashMap::new();
+        for program in std::iter::once(&own).chain(reachable) {
+            for declared in data_declarations(&program.statements) {
+                for name in declared.type_and_constructor_names() {
+                    *uses.entry(name).or_default() += 1;
+                }
+            }
+        }
+        for program in reachable {
+            let mut ctor_types = crate::compiler::module_interface::collect_dependency_ctor_types(
+                program,
+                &self.interner,
+            );
+            for declared in data_declarations(&program.statements) {
+                let ambiguous = declared.type_and_constructor_names().iter().any(|name| {
+                    uses[name] > 1
+                        || self.preloaded_adt_registry.lookup_adt(*name).is_some()
+                        || self.preloaded_adt_registry.lookup_constructor(*name).is_some()
+                });
+                if ambiguous || !declared.is_public {
+                    continue;
+                }
+                let DataDeclaration { name, variants, .. } = declared;
+                self.preloaded_adt_registry.register_adt(name, variants, &self.interner);
+                self.preloaded_adt_variants
+                    .insert(name, variants.iter().map(|variant| variant.name).collect());
+                for variant in variants {
+                    if let Some(fields) = &variant.field_names {
+                        self.preloaded_ctor_field_names.insert(variant.name, fields.clone());
+                    }
+                    if let Some(entry) = ctor_types.remove(&variant.name) {
+                        self.preloaded_ctor_types.insert(variant.name, entry);
+                    }
+                }
+            }
+        }
     }
 
     /// Recover a dependency's public classes and instances from its AST.

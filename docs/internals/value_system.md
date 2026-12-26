@@ -52,5 +52,6 @@ describes the bits.
   everything else, `0` and `""` included.
 - **`to_hash_key()`** returns a key for an integer, a boolean or a string, and `None` for anything
   else. Using another value as a map key is the runtime error `KEY_NOT_HASHABLE`.
-- **`to_string_value()`** gives the text for string interpolation (`"#{expr}"`). A string has no
-  quotes there. `Display`, which `print` uses for values inside a list or a tuple, adds them.
+- **`to_string_value()`** gives the text for string interpolation (`"#{expr}"`). A string on its
+  own has no quotes there. Any other value reads as `Display` writes it, which quotes a string
+  inside a constructor, a list or a tuple: `"#{Some("a")}"` is `Some("a")`.

@@ -23,6 +23,9 @@ pub struct DependencyFingerprint {
     pub module_name: String,
     pub source_path: String,
     pub interface_fingerprint: String,
+    /// The dependency's [`ModuleInterface::types_fingerprint`].
+    #[serde(default)]
+    pub types_fingerprint: String,
 }
 
 /// Proposal 0151, Phase 2: a `public class` entry recorded in a module
@@ -150,6 +153,11 @@ pub struct ModuleInterface {
     pub semantic_config_hash: String,
     /// Hash of the exported semantic interface.
     pub interface_fingerprint: String,
+    /// Hash of every type an importer can reach through this module: its own
+    /// and those of its imports, however deep. An importer may read a field
+    /// of any of them (KI-344), so this is part of `interface_fingerprint`.
+    #[serde(default)]
+    pub types_fingerprint: String,
     /// Exported type schemes keyed by unqualified function name.
     #[serde(serialize_with = "in_key_order")]
     pub schemes: HashMap<String, Scheme>,
@@ -321,6 +329,7 @@ impl ModuleInterface {
             cache_format_version: MODULE_INTERFACE_FORMAT_VERSION,
             semantic_config_hash: semantic_config_hash.into(),
             interface_fingerprint: String::new(),
+            types_fingerprint: String::new(),
             schemes: HashMap::new(),
             borrow_signatures: HashMap::new(),
             runtime_contracts: HashMap::new(),
@@ -517,6 +526,7 @@ mod tests {
             module_name: "Flow.List".to_string(),
             source_path: "lib/Flow/List.flx".to_string(),
             interface_fingerprint: "beef".to_string(),
+            types_fingerprint: "cafe".to_string(),
         });
 
         let json = serde_json::to_string(&interface).expect("module interface should serialize");
