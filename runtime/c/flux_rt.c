@@ -273,6 +273,11 @@ static void flux_out_printf(const char *fmt, ...) {
     va_end(args);
 }
 
+static void flux_print_double(double d) {
+    char buf[FLUX_DOUBLE_TEXT_MAX];
+    flux_out_write(buf, (size_t)flux_format_double(d, buf));
+}
+
 /* Internal: print a value without trailing newline. */
 static void flux_print_value(int64_t val) {
     /* Integer: LSB = 1 */
@@ -318,7 +323,7 @@ static void flux_print_value(int64_t val) {
         uint8_t obj = flux_obj_tag(ptr);
         if (obj == FLUX_OBJ_FLOAT) {
             double d = flux_unbox_float(val);
-            flux_out_printf("%.15g", d);
+            flux_print_double(d);
         } else if (obj == FLUX_OBJ_STRING) {
             /* String: { obj_tag, _pad[3], len, data[] } */
             uint32_t len = *(uint32_t *)((char *)ptr + 4);
@@ -418,7 +423,7 @@ static void flux_print_value(int64_t val) {
                     for (int32_t i = 0; i < field_count; i++) {
                         if (i > 0) flux_out_printf(", ");
                         if (flux_adt_field_is_raw(ptr, i)) {
-                            flux_out_printf("%.15g", flux_raw_float(fields[i]));
+                            flux_print_double(flux_raw_float(fields[i]));
                         } else {
                             flux_print_value(fields[i]);
                         }
@@ -1070,8 +1075,8 @@ static int64_t flux_fs_metadata_sync(FLUX_IO_TAGS_ARGS, int32_t file_meta_tag, i
     int64_t modified_ms = (int64_t)st.st_mtime * 1000;
 
     int64_t fields[4];
-    fields[0] = flux_tag_int((int64_t)st.st_size);
-    fields[1] = flux_tag_int(modified_ms);
+    fields[0] = flux_make_int((int64_t)st.st_size);
+    fields[1] = flux_make_int(modified_ms);
     fields[2] = flux_make_bool(S_ISDIR(st.st_mode));
     fields[3] = flux_make_bool(S_ISREG(st.st_mode));
     int64_t meta = flux_io_make_adt(file_meta_tag, fields, 4);
@@ -1901,7 +1906,7 @@ int64_t flux_abs(int64_t n) {
     }
     int64_t raw = flux_untag_int(n);
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_abs(raw));
+    return flux_make_int(flux_int_abs(raw));
 }
 
 int64_t flux_min(int64_t a, int64_t b) {
@@ -1912,7 +1917,7 @@ int64_t flux_min(int64_t a, int64_t b) {
     }
     int64_t ra = flux_untag_int(a);
     int64_t rb = flux_untag_int(b);
-    return flux_tag_int(ra < rb ? ra : rb);
+    return flux_make_int(ra < rb ? ra : rb);
 }
 
 int64_t flux_max(int64_t a, int64_t b) {
@@ -1923,7 +1928,7 @@ int64_t flux_max(int64_t a, int64_t b) {
     }
     int64_t ra = flux_untag_int(a);
     int64_t rb = flux_untag_int(b);
-    return flux_tag_int(ra > rb ? ra : rb);
+    return flux_make_int(ra > rb ? ra : rb);
 }
 
 int64_t flux_sqrt(int64_t n) {
@@ -2061,7 +2066,7 @@ int64_t flux_rt_add(int64_t a, int64_t b) {
         return flux_invalid_binary_op_error("add", 3, a, b);
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_add(flux_untag_int(a), flux_untag_int(b)));
+    return flux_make_int(flux_int_add(flux_untag_int(a), flux_untag_int(b)));
 }
 
 int64_t flux_rt_sub(int64_t a, int64_t b) {
@@ -2075,7 +2080,7 @@ int64_t flux_rt_sub(int64_t a, int64_t b) {
         return flux_invalid_binary_op_error("subtract", 8, a, b);
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_sub(flux_untag_int(a), flux_untag_int(b)));
+    return flux_make_int(flux_int_sub(flux_untag_int(a), flux_untag_int(b)));
 }
 
 int64_t flux_rt_mul(int64_t a, int64_t b) {
@@ -2089,7 +2094,7 @@ int64_t flux_rt_mul(int64_t a, int64_t b) {
         return flux_invalid_binary_op_error("multiply", 8, a, b);
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_mul(flux_untag_int(a), flux_untag_int(b)));
+    return flux_make_int(flux_int_mul(flux_untag_int(a), flux_untag_int(b)));
 }
 
 int64_t flux_rt_div(int64_t a, int64_t b) {
@@ -2108,7 +2113,7 @@ int64_t flux_rt_div(int64_t a, int64_t b) {
         return flux_tag_int(0); /* unreachable */
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_div(flux_untag_int(a), rb));
+    return flux_make_int(flux_int_div(flux_untag_int(a), rb));
 }
 
 void flux_panic_division_by_zero_at(int64_t line, int64_t column) {
@@ -2138,7 +2143,7 @@ int64_t flux_rt_div_loc(int64_t a, int64_t b, int64_t line, int64_t column) {
         return flux_tag_int(0); /* unreachable */
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_div(flux_untag_int(a), rb));
+    return flux_make_int(flux_int_div(flux_untag_int(a), rb));
 }
 
 int64_t flux_rt_mod(int64_t a, int64_t b) {
@@ -2157,7 +2162,7 @@ int64_t flux_rt_mod(int64_t a, int64_t b) {
         return flux_tag_int(0); /* unreachable */
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_rem(flux_untag_int(a), rb));
+    return flux_make_int(flux_int_rem(flux_untag_int(a), rb));
 }
 
 int64_t flux_rt_mod_loc(int64_t a, int64_t b, int64_t line, int64_t column) {
@@ -2176,7 +2181,7 @@ int64_t flux_rt_mod_loc(int64_t a, int64_t b, int64_t line, int64_t column) {
         return flux_tag_int(0); /* unreachable */
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_rem(flux_untag_int(a), rb));
+    return flux_make_int(flux_int_rem(flux_untag_int(a), rb));
 }
 
 int64_t flux_rt_neg(int64_t a) {
@@ -2187,7 +2192,7 @@ int64_t flux_rt_neg(int64_t a) {
         return flux_invalid_unary_op_error("negate", 6, a);
     }
     /* @KI-219: wraps instead of overflowing. */
-    return flux_tag_int(flux_int_neg(flux_untag_int(a)));
+    return flux_make_int(flux_int_neg(flux_untag_int(a)));
 }
 
 /* ── Some-wrapping helper ───────────────────────────────────────────── */
@@ -2214,7 +2219,7 @@ int64_t flux_safe_div(int64_t a, int64_t b) {
     int64_t rb = flux_untag_int(b);
     if (rb == 0) return flux_make_none();
     /* @KI-219: wraps instead of overflowing. */
-    return flux_wrap_some(flux_tag_int(flux_int_div(flux_untag_int(a), rb)));
+    return flux_wrap_some(flux_make_int(flux_int_div(flux_untag_int(a), rb)));
 }
 
 int64_t flux_safe_mod(int64_t a, int64_t b) {
@@ -2226,7 +2231,7 @@ int64_t flux_safe_mod(int64_t a, int64_t b) {
     int64_t rb = flux_untag_int(b);
     if (rb == 0) return flux_make_none();
     /* @KI-219: wraps instead of overflowing. */
-    return flux_wrap_some(flux_tag_int(flux_int_rem(flux_untag_int(a), rb)));
+    return flux_wrap_some(flux_make_int(flux_int_rem(flux_untag_int(a), rb)));
 }
 
 int64_t flux_make_left(int64_t val) {
@@ -3800,7 +3805,8 @@ void flux_set_global(int64_t idx, int64_t val) {
  * Named with _val suffix to avoid collision with the static inline
  * helpers (flux_is_int, flux_is_ptr) from flux_rt.h. */
 int64_t flux_is_int_val(int64_t val) {
-    return flux_make_bool(val & 1);
+    /* @KI-039: a BIGINT box is an Int too. */
+    return flux_make_bool(flux_is_int(val));
 }
 
 int64_t flux_is_float_val(int64_t val) {
@@ -3820,6 +3826,11 @@ int64_t flux_is_none_val(int64_t val) {
 }
 
 /* ── Non-inline wrappers for LLVM codegen (Phase 9 pointer tagging) ──── */
+
+/* @KI-039: the box of an Int that compiled code found outside 63 bits. */
+int64_t flux_box_big_int(int64_t raw) {
+    return flux_make_int(raw);
+}
 
 int64_t flux_box_float_rt(double f) {
     return flux_box_float(f);

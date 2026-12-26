@@ -171,6 +171,11 @@ module Demo.PrivateTest {
 
 External access like `Demo.PrivateTest.helper(5)` is rejected with `E011 PRIVATE MEMBER`.
 
+A private type's fields are private too. A public function can return a value of the type,
+and other modules can pass it around, print it and give it back. Reading one of its fields
+there is also `E011`, whether with `value.field`, `{ ...value, field: x }` or a pattern.
+Declare the type `public data` to share its fields.
+
 ### Visibility Rules for Type Classes (Proposal 0151)
 
 - **E450**: A `public instance` of a private class is rejected.
@@ -246,7 +251,7 @@ let total =
 - `E022 SCRIPT NOT IMPORTABLE`: trying to import a script file
 - `E024 MODULE PATH MISMATCH`: declaration doesn’t match file path
 - `E026 INVALID MODULE ALIAS`: alias naming rule violation
-- `E011 PRIVATE MEMBER`: attempted access to `_private` symbol from outside module
+- `E011 PRIVATE MEMBER`: attempted access to a private member, or to a field of a private type, from outside its module
 - `E028 INVALID MODULE FILE`: module file contains disallowed top-level statements
 
 ## Module-Scoped Type Classes and Effects (Proposal 0151)

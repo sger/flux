@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::{CoreBinderId, CoreExpr, CoreProgram, RawKind, passes::def_result_rep};
+use crate::lir::lower::ImportedNativeSymbol;
 use crate::syntax::{Identifier, interner::Interner};
 
 use super::{
@@ -22,6 +23,23 @@ use super::{
 pub struct WorkerAbi {
     pub raw_params: Vec<Option<RawKind>>,
     pub raw_result: Option<RawKind>,
+}
+
+/// The imported functions a raw worker may call, each with its arity, by the
+/// name a call uses: `Array.get_or`, or `get_or` if the import exposes it.
+pub type PureImports = HashMap<String, usize>;
+
+/// The [`PureImports`] among the symbols lowering resolves imports with.
+pub fn pure_imports(symbols: &HashMap<String, ImportedNativeSymbol>) -> PureImports {
+    symbols
+        .iter()
+        .filter(|(_, symbol)| {
+            symbol.is_pure
+                && !symbol.is_value
+                && !crate::lir::is_direct_async_extern_symbol(&symbol.symbol)
+        })
+        .map(|(name, symbol)| (name.clone(), symbol.arity))
+        .collect()
 }
 
 /// Each worker's raw positions, by the function's binder.
@@ -45,7 +63,8 @@ pub fn worker_call(
 /// send a worker call elsewhere; and it can't yield. Core keeps no effect rows,
 /// so that is a property of the body: `effect_free_functions` already rejects
 /// performs, handlers, lambdas and calls it can't name, and every primop must
-/// be one that can't suspend.
+/// be one that can't suspend. An imported function's body isn't here, so a
+/// call to one counts only if its type says it is pure (`imports`).
 ///
 /// Then two fixpoints shrink the choice together, as GHC's boxity and CPR
 /// analyses do. A parameter is raw if it is `IntRep` or `FloatRep` and the body
@@ -58,9 +77,10 @@ pub fn worker_call(
 pub fn choose(
     core: &CoreProgram,
     interner: &Interner,
+    imports: &PureImports,
     ctor_raw: &explicit_boxing::ConstructorRaw,
 ) -> WorkerMap {
-    let returning = returning_functions(core);
+    let returning = returning_functions(core, interner, imports);
     let mut name_uses: HashMap<Identifier, usize> = HashMap::new();
     for def in &core.defs {
         *name_uses.entry(def.name).or_insert(0) += 1;
@@ -149,8 +169,29 @@ fn has_raw(abi: &WorkerAbi) -> bool {
 /// in them can suspend, and neither can any function they call.
 // @KI-256: `effect_free_functions` admits a call to an intrinsic like
 // `Flow.Event.event_wait_id`, whose body is a yielding primop.
-pub(crate) fn returning_functions(core: &CoreProgram) -> HashSet<CoreBinderId> {
-    let mut returning = owned_clone::effect_free_functions(core);
+pub(crate) fn returning_functions(
+    core: &CoreProgram,
+    interner: &Interner,
+    imports: &PureImports,
+) -> HashSet<CoreBinderId> {
+    let defined: HashSet<Identifier> = core.defs.iter().map(|def| def.name).collect();
+    let is_pure_import = |callee: &CoreExpr, nargs: usize| {
+        let name = match callee {
+            CoreExpr::MemberAccess { object, member, .. } => match object.as_ref() {
+                CoreExpr::Var { var, .. } => {
+                    format!("{}.{}", interner.resolve(var.name), interner.resolve(*member))
+                }
+                _ => return false,
+            },
+            // LIR calls the program's own function of a name before an import.
+            CoreExpr::Var { var, .. } if var.binder.is_none() && !defined.contains(&var.name) => {
+                interner.resolve(var.name).to_string()
+            }
+            _ => return false,
+        };
+        imports.get(&name) == Some(&nargs)
+    };
+    let mut returning = owned_clone::effect_free_functions(core, &is_pure_import);
     let bodies: HashMap<CoreBinderId, &CoreExpr> =
         core.defs.iter().map(|def| (def.binder.id, &def.expr)).collect();
     returning.retain(|id| bodies.get(id).is_some_and(|body| only_primops_that_return(body)));

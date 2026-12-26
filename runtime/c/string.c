@@ -10,6 +10,9 @@
  */
 
 #include "flux_rt.h"
+#include <ctype.h>
+#include <float.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -116,27 +119,141 @@ int64_t flux_float_to_string(int64_t f) {
     return flux_double_to_string(flux_unbox_float(f));
 }
 
-int64_t flux_double_to_string(double d) {
-    char buf[64];
-    int len = snprintf(buf, sizeof(buf), "%.15g", d);
-    if (len < 0) len = 0;
-    return flux_string_new(buf, (uint32_t)len);
+/* Whether `digits` (`count` of them, the first before the point) times
+ * 10^exp reads back as `d`. */
+static int flux_digits_read_back(const char *digits, int count, int exp, double d) {
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%c.%.*se%d", digits[0], count - 1, digits + 1, exp);
+    return strtod(buf, NULL) == d;
 }
 
+/* The next number up with as many digits: 1999 becomes 2000, 999 gives
+ * 100 with the exponent one higher. */
+static void flux_digits_step_up(char *digits, int count, int *exp) {
+    int i = count - 1;
+    while (i >= 0 && digits[i] == '9') digits[i--] = '0';
+    if (i >= 0) {
+        digits[i]++;
+    } else {
+        digits[0] = '1';
+        (*exp)++;
+    }
+}
+
+/* Whether `d` lies exactly halfway between `digits` and the next number up,
+ * where printf has taken the even one, `digits`. */
+static int flux_digits_tie_below(const char *digits, int count, double d) {
+    /* One digit more settles nearly every value. */
+    char exact[800];
+    snprintf(exact, sizeof(exact), "%.*e", count, d);
+    if (exact[1 + count] != '5') return 0;
+    /* The whole value: no double needs more than 767 digits. */
+    snprintf(exact, sizeof(exact), "%.*e", 767, d);
+    if (exact[0] != digits[0]) return 0;
+    if (memcmp(exact + 2, digits + 1, (size_t)(count - 1)) != 0) return 0;
+    const char *rest = exact + 2 + (count - 1);
+    if (*rest++ != '5') return 0;
+    while (*rest == '0') rest++;
+    return *rest == 'e';
+}
+
+/* The fewest digits that read back as `d`, which is finite and positive,
+ * into `digits`. Returns how many, and the first one's power of ten. */
+static int flux_shortest_digits(double d, char digits[18], int *exp) {
+    /* Any normal double that has a form of 15 digits or fewer shows it when
+     * rounded to 15, so only a subnormal has to start from one digit. */
+    int count = d < DBL_MIN ? 1 : 15;
+    for (;; count++) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%.*e", count - 1, d);
+        digits[0] = buf[0];
+        memcpy(digits + 1, buf + 2, (size_t)(count - 1));
+        *exp = atoi(strchr(buf, 'e') + 1);
+        int found = flux_digits_read_back(digits, count, *exp, d);
+        if (found && !flux_digits_tie_below(digits, count, d)) break;
+        /* The next number up is the answer where it reads back too and is as
+         * near, as Rust rounds a tie up, or where only it reads back: at a
+         * power of two the doubles below are closer together than the ones
+         * above, so the nearest decimal can miss. */
+        char up[18];
+        int up_exp = *exp;
+        memcpy(up, digits, (size_t)count);
+        flux_digits_step_up(up, count, &up_exp);
+        if (flux_digits_read_back(up, count, up_exp, d)) {
+            memcpy(digits, up, (size_t)count);
+            *exp = up_exp;
+            break;
+        }
+        if (found) break;
+    }
+    while (count > 1 && digits[count - 1] == '0') count--;
+    return count;
+}
+
+/* @KI-265: `d` as the VM prints it, with the fewest digits that read back as
+ * the same double and never an exponent. `out` holds
+ * FLUX_DOUBLE_TEXT_MAX bytes and isn't terminated; returns the length. */
+int flux_format_double(double d, char *out) {
+    if (isnan(d)) { memcpy(out, "NaN", 3); return 3; }
+    int n = 0;
+    if (signbit(d)) { out[n++] = '-'; d = -d; }
+    if (isinf(d)) { memcpy(out + n, "inf", 3); return n + 3; }
+    if (d == 0) { out[n++] = '0'; return n; }
+
+    char digits[18];
+    int exp;
+    int count = flux_shortest_digits(d, digits, &exp);
+    if (exp < 0) {
+        out[n++] = '0';
+        out[n++] = '.';
+        for (int i = -1; i > exp; i--) out[n++] = '0';
+    }
+    for (int i = 0; i < count || i <= exp; i++) {
+        if (i > 0 && i == exp + 1) out[n++] = '.';
+        out[n++] = i < count ? digits[i] : '0';
+    }
+    return n;
+}
+
+int64_t flux_double_to_string(double d) {
+    char buf[FLUX_DOUBLE_TEXT_MAX];
+    return flux_string_new(buf, (uint32_t)flux_format_double(d, buf));
+}
+
+static int64_t flux_parse_int_error(int64_t s) {
+    int64_t before = flux_string_new("parse_int: could not parse '", 28);
+    int64_t after = flux_string_new("' as Int", 8);
+    int64_t start = flux_string_concat(before, s);
+    int64_t msg = flux_string_concat(start, after);
+    flux_drop(before);
+    flux_drop(after);
+    flux_drop(start);
+    flux_panic(msg);
+    return flux_tag_int(0); /* unreachable */
+}
+
+/* @KI-349: a sign and digits with whitespace around them, within 64 bits, as
+ * on the VM. Anything else stops the program: the caller reads what comes
+ * back as an Int, so there is no word that could say it failed. */
 int64_t flux_string_to_int(int64_t s) {
-    FluxString *str = string_ptr(s);
-    if (!str || str->len == 0) return flux_tag_int(0);
+    const char *p = flux_string_data(s);
+    const char *end = p + flux_string_len(s);
+    while (p < end && isspace((unsigned char)*p)) p++;
+    while (p < end && isspace((unsigned char)end[-1])) end--;
 
-    /* Null-terminate for strtoll. */
-    char buf[64];
-    uint32_t copy_len = str->len < 63 ? str->len : 63;
-    memcpy(buf, str->data, copy_len);
-    buf[copy_len] = '\0';
+    int negative = p < end && *p == '-';
+    if (p < end && (*p == '-' || *p == '+')) p++;
+    if (p == end) return flux_parse_int_error(s);
 
-    char *endptr;
-    long long val = strtoll(buf, &endptr, 10);
-    if (endptr == buf) return flux_make_none(); /* parse failure */
-    return flux_tag_int((int64_t)val);
+    uint64_t limit = (uint64_t)INT64_MAX + (uint64_t)negative;
+    uint64_t value = 0;
+    for (; p < end; p++) {
+        if (*p < '0' || *p > '9') return flux_parse_int_error(s);
+        uint64_t digit = (uint64_t)(*p - '0');
+        if (value > (limit - digit) / 10) return flux_parse_int_error(s);
+        value = value * 10 + digit;
+    }
+    return flux_make_int((int64_t)(negative ? 0 - value : value));
 }
 
 int flux_string_eq(int64_t a, int64_t b) {

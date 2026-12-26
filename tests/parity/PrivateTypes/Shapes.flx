@@ -1,0 +1,19 @@
+module PrivateTypes.Shapes {
+    data Circle { Circle { label: String, radius: Int } }
+    data Pair { Pair(Int, Int) }
+    data Mark { Dot { x: Int }, Line { x: Int, y: Int } }
+    data Box<a> { Box { item: a } }
+    data Light { Red, Green }
+
+    public data Point { Point { px: Int } }
+
+    public fn circle() -> Circle { Circle { label: "c", radius: 3 } }
+    public fn pair() -> Pair { Pair(1, 2) }
+    public fn mark() -> Mark { Line { x: 1, y: 2 } }
+    public fn boxed() -> Box<Int> { Box { item: 5 } }
+    public fn light() -> Light { Green }
+    public fn point() -> Point { Point { px: 8 } }
+
+    public fn label(c: Circle) -> String { c.label }
+    public fn grown(c: Circle) -> Circle { { ...c, radius: c.radius + 1 } }
+}

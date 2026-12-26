@@ -1708,6 +1708,7 @@ mod tests {
                 effect_row_aliases: HashMap::new(),
                 class_env: None,
                 preloaded_adt_data: Vec::new(),
+                private_types: Default::default(),
             },
         );
         let types = hm.expr_types;
@@ -1737,6 +1738,7 @@ mod tests {
                 effect_row_aliases: HashMap::new(),
                 class_env: None,
                 preloaded_adt_data: Vec::new(),
+                private_types: Default::default(),
             },
         );
         (program, hm, interner)
@@ -1950,6 +1952,7 @@ fn main() {
                 effect_row_aliases: HashMap::new(),
                 class_env: None,
                 preloaded_adt_data: Vec::new(),
+                private_types: Default::default(),
             },
         );
         let twice = interner.intern("twice");

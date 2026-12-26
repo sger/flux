@@ -39,6 +39,8 @@ const FLUX_YIELD_FINAL: i64 = 26;
 /// Object tag for floats in the heap header (must match FLUX_OBJ_FLOAT in flux_rt.h).
 #[allow(dead_code)]
 const FLUX_OBJ_FLOAT: i64 = 0xF8;
+/// Object tag of an Int's box (must match FLUX_OBJ_BIGINT in flux_rt.h).
+const FLUX_OBJ_BIGINT: i64 = 0xF6;
 
 // ADT constructor tag IDs (must match lir/lower.rs and llvm/codegen/adt.rs)
 const SOME_TAG: i32 = 1;
@@ -264,6 +266,7 @@ pub fn emit_llvm_module_with_debug(
             invoke_at: None,
             unwinds: false,
             static_words: HashMap::new(),
+            int_words: int_words(func),
         };
         let llvm_func = emitter.emit_function();
         let block_locs = std::mem::take(&mut emitter.block_locs);
@@ -293,6 +296,7 @@ pub fn emit_llvm_module_with_debug(
                 invoke_at: None,
                 unwinds: false,
                 static_words: HashMap::new(),
+                int_words: int_words(func),
             };
             let direct_capture_func = emitter.emit_function();
             let block_locs = std::mem::take(&mut emitter.block_locs);
@@ -621,7 +625,7 @@ const MAX_SCANNED_FIELDS: usize = 255;
 const FLUX_OBJ_STRING_TAG: i128 = 0xF1;
 
 /// Values that are the same every time they are made: string and Float
-/// literals, the closures of functions that capture nothing, and constructors and tuples
+/// literals, Int literals outside 63 bits, the closures of functions that capture nothing, and constructors and tuples
 /// whose fields are all such values or immediates. Each is one read-only object outside
 /// the heap, with a sticky count, so making one allocates nothing and copying
 /// or releasing it does nothing. Reuse needs a count of one, so a static
@@ -631,6 +635,7 @@ struct StaticObjects {
     strings: BTreeMap<String, GlobalId>,
     /// Keyed by the double's bits, so 0.0 and -0.0 are two objects.
     floats: BTreeMap<u64, GlobalId>,
+    ints: BTreeMap<i64, GlobalId>,
     /// Keyed by the function pointer the closure calls, with its arity.
     closures: BTreeMap<String, (GlobalId, usize)>,
     /// Keyed by constructor tag and fields.
@@ -662,6 +667,12 @@ impl StaticObjects {
     fn float(&mut self, bits: u64) -> GlobalId {
         let next = self.floats.len();
         self.floats.entry(bits).or_insert_with(|| GlobalId(format!("flux.float.{next}"))).clone()
+    }
+
+    /// An Int outside 63 bits: one inside is an immediate.
+    fn int(&mut self, value: i64) -> GlobalId {
+        let next = self.ints.len();
+        self.ints.entry(value).or_insert_with(|| GlobalId(format!("flux.int.{next}"))).clone()
     }
 
     fn closure(&mut self, fn_ptr: String, arity: usize) -> GlobalId {
@@ -739,6 +750,12 @@ impl StaticObjects {
             // written as its bits, which need no decimal form.
             let mut fields = header(FLUX_OBJ_FLOAT as i128, 0);
             fields.push(int(64, bits as i64 as i128));
+            module.globals.push(object(name, fields));
+        }
+        for (value, name) in self.ints {
+            // The `{header, int64_t}` `flux_make_int` builds.
+            let mut fields = header(FLUX_OBJ_BIGINT as i128, 0);
+            fields.push(int(64, value as i128));
             module.globals.push(object(name, fields));
         }
         for (fn_ptr, (name, arity)) in self.closures {
@@ -829,6 +846,22 @@ struct FnEmitter<'a> {
     unwinds: bool,
     /// The variables known to hold a constant a static object can hold.
     static_words: HashMap<LirVar, StaticWord>,
+    /// The variables something boxes or unboxes as an Int. Which release they
+    /// get is only a matter of speed, as both free any word.
+    int_words: HashSet<LirVar>,
+}
+
+fn int_words(func: &LirFunction) -> HashSet<LirVar> {
+    func.blocks
+        .iter()
+        .flat_map(|block| &block.instrs)
+        .filter_map(|instr| match instr {
+            LirInstr::BoxInt { dst: word, .. } | LirInstr::UnboxInt { val: word, .. } => {
+                Some(*word)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Adds `function` to `module`, with its debug information in a debug build.
@@ -1608,35 +1641,24 @@ impl<'a> FnEmitter<'a> {
             }
 
             // ── Pointer-tag tag/untag ──────────────────────────────
-            // @KI-039: a box is a tagged word until native code boxes big
-            // Ints, and `release` has nothing to let go.
-            LirInstr::TagInt { dst, raw } | LirInstr::BoxInt { dst, raw } => {
-                // Pointer-tag int: (raw << 1) | 1
-                let shifted = self.tmp();
-                self.emit(LlvmInstr::Binary {
-                    dst: shifted.clone(),
-                    op: LlvmValueKind::Shl,
-                    ty: LlvmType::i64(),
-                    lhs: self.var(*raw),
-                    rhs: self.i64_const(1),
-                });
-                self.emit(LlvmInstr::Binary {
-                    dst: self.var_local(*dst),
-                    op: LlvmValueKind::Or,
-                    ty: LlvmType::i64(),
-                    lhs: LlvmOperand::Local(shifted),
-                    rhs: self.i64_const(1),
-                });
+            // @KI-039: an Int that does not fit inline gets a heap box.
+            LirInstr::BoxInt { dst, raw } => {
+                self.call_fastcc(
+                    Some(self.var_local(*dst)),
+                    "flux_box_int",
+                    vec![(LlvmType::i64(), self.var(*raw))],
+                    LlvmType::i64(),
+                );
             }
-            LirInstr::UntagInt { dst, val } | LirInstr::UnboxInt { dst, val, .. } => {
-                // Pointer-tag untag int: val >> 1 (arithmetic shift)
-                self.emit(LlvmInstr::Binary {
-                    dst: self.var_local(*dst),
-                    op: LlvmValueKind::AShr,
-                    ty: LlvmType::i64(),
-                    lhs: self.var(*val),
-                    rhs: self.i64_const(1),
-                });
+            // @KI-039: a word that is not inline is a box.
+            LirInstr::UnboxInt { dst, val, release } => {
+                let helper = if *release { "flux_unbox_int_move" } else { "flux_unbox_int" };
+                self.call_fastcc(
+                    Some(self.var_local(*dst)),
+                    helper,
+                    vec![(LlvmType::i64(), self.var(*val))],
+                    LlvmType::i64(),
+                );
             }
             // Proposal 0210: a Float box is an inline allocation and a
             // store, and its unbox a load, where `flux_box_float_rt` and
@@ -1992,7 +2014,7 @@ impl<'a> FnEmitter<'a> {
             LirInstr::Drop { val } => {
                 self.call_c(
                     None,
-                    "flux_drop_inline",
+                    if self.int_words.contains(val) { "flux_drop_int" } else { "flux_drop_inline" },
                     vec![(LlvmType::i64(), self.var(*val))],
                     LlvmType::Void,
                 );
@@ -2200,13 +2222,12 @@ impl<'a> FnEmitter<'a> {
         let word = match value {
             // A raw word is never a uniform one, so no static object holds it.
             LirConst::Int(_) | LirConst::RawFloat(_) => None,
-            LirConst::BigInt(n) => Some((*n << 1) | 1),
             LirConst::Bool(b) => Some(if *b { FLUX_TRUE } else { FLUX_FALSE }),
             LirConst::None => Some(FLUX_NONE),
             LirConst::Unit => Some(FLUX_UNIT),
             LirConst::EmptyList => Some(FLUX_EMPTY_LIST),
             LirConst::Tagged(n) => Some(*n),
-            LirConst::Float(_) | LirConst::String(_) => None,
+            LirConst::BigInt(_) | LirConst::Float(_) | LirConst::String(_) => None,
         };
         if let Some(word) = word {
             self.note_static(dst, StaticWord::Imm(word));
@@ -2234,14 +2255,10 @@ impl<'a> FnEmitter<'a> {
                 });
             }
             LirConst::BigInt(n) => {
-                let value = (*n << 1) | 1;
-                self.emit(LlvmInstr::Binary {
-                    dst: self.var_local(dst),
-                    op: LlvmValueKind::Add,
-                    ty: LlvmType::i64(),
-                    lhs: self.i64_const(value),
-                    rhs: self.i64_const(0),
-                });
+                // @KI-039: a static box, as a Float literal is, so a literal
+                // operand no binder drops leaks nothing.
+                let gid = self.statics.int(*n);
+                self.emit_static_ref(dst, gid);
             }
             LirConst::Float(f) => {
                 // @KI-161: a literal operand has no binder to drop it, so a
@@ -3224,7 +3241,7 @@ impl<'a> FnEmitter<'a> {
         // on the stack, store each capture, and pass the array pointer to
         // flux_make_closure. For empty captures, pass a null pointer.
         let mut instrs: Vec<LlvmInstr> = Vec::new();
-        let mut float_boxes: Vec<LlvmOperand> = Vec::new();
+        let mut boxes: Vec<LlvmOperand> = Vec::new();
         let (cap_ptr, cap_count) = if captures.is_empty() {
             (LlvmOperand::Const(LlvmConst::Null), 0i32)
         } else {
@@ -3248,29 +3265,24 @@ impl<'a> FnEmitter<'a> {
                     indices: vec![(LlvmType::i32(), self.i32_const(i as i32))],
                 });
                 // A raw word goes into the closure as its box, which the
-                // continuation unboxes at its entry. @KI-039: an Int's box is
-                // a tagged word, as `BoxInt` emits, until native code boxes
-                // big Ints. A raw Float (proposal 0210) gets a heap box: a
-                // yield is rare enough for the runtime's call.
+                // continuation unboxes at its entry. A raw Float (proposal
+                // 0210) gets a heap box: a yield is rare enough for the
+                // runtime's call.
                 let value = match boxed.iter().find(|(boxed, _)| boxed == cap) {
+                    // @KI-039: a box of its own when it does not fit inline.
                     Some((_, crate::core::RawKind::Int)) => {
-                        let shifted = self.tmp();
-                        instrs.push(LlvmInstr::Binary {
-                            dst: shifted.clone(),
-                            op: LlvmValueKind::Shl,
-                            ty: LlvmType::i64(),
-                            lhs: self.var(*cap),
-                            rhs: self.i64_const(1),
+                        let box_word = self.tmp();
+                        instrs.push(LlvmInstr::Call {
+                            dst: Some(box_word.clone()),
+                            tail: false,
+                            call_conv: Some(CallConv::Fastcc),
+                            ret_ty: LlvmType::i64(),
+                            callee: LlvmOperand::Global(GlobalId("flux_box_int".into())),
+                            args: vec![(LlvmType::i64(), self.var(*cap))],
+                            attrs: Vec::new(),
                         });
-                        let tagged = self.tmp();
-                        instrs.push(LlvmInstr::Binary {
-                            dst: tagged.clone(),
-                            op: LlvmValueKind::Or,
-                            ty: LlvmType::i64(),
-                            lhs: LlvmOperand::Local(shifted),
-                            rhs: self.i64_const(1),
-                        });
-                        LlvmOperand::Local(tagged)
+                        boxes.push(LlvmOperand::Local(box_word.clone()));
+                        LlvmOperand::Local(box_word)
                     }
                     Some((_, crate::core::RawKind::Float)) => {
                         let dbl = self.tmp();
@@ -3292,7 +3304,7 @@ impl<'a> FnEmitter<'a> {
                             args: vec![(LlvmType::Double, LlvmOperand::Local(dbl))],
                             attrs: Vec::new(),
                         });
-                        float_boxes.push(LlvmOperand::Local(box_word.clone()));
+                        boxes.push(LlvmOperand::Local(box_word.clone()));
                         LlvmOperand::Local(box_word)
                     }
                     None => self.var(*cap),
@@ -3339,13 +3351,22 @@ impl<'a> FnEmitter<'a> {
             attrs: Vec::new(),
         };
         let drops: Vec<LlvmInstr> = moved.iter().map(|var| drop_of(self.var(*var))).collect();
-        if !drops.is_empty() || !float_boxes.is_empty() {
+        if !drops.is_empty() {
             self.needed_decls.insert("flux_drop".to_string());
         }
         instrs.extend(drops.iter().cloned());
-        // A Float's box was made for the closure alone, which retained it.
+        // A raw word's box was made for the closure alone, which retained it.
         // A final yield builds no closure, so its frame has no box to drop.
-        instrs.extend(float_boxes.into_iter().map(drop_of));
+        // Dropped in place, since an Int's is most often inline.
+        instrs.extend(boxes.into_iter().map(|value| LlvmInstr::Call {
+            dst: None,
+            tail: false,
+            call_conv: Some(CallConv::Fastcc),
+            ret_ty: LlvmType::Void,
+            callee: LlvmOperand::Global(GlobalId("flux_drop_inline".to_string())),
+            args: vec![(LlvmType::i64(), value)],
+            attrs: Vec::new(),
+        }));
 
         // %sentinel = call i64 @flux_yield_extend(i64 %closure)
         self.needed_decls.insert("flux_yield_extend".to_string());
@@ -4212,20 +4233,18 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
     matches!(
         name,
         // Pointer-tag tag/untag
-        "flux_tag_int" | "flux_untag_int" | "flux_is_ptr"
+        "flux_is_ptr"
+        | "flux_box_int" | "flux_unbox_int" | "flux_unbox_int_move"
         | "flux_tag_thunk" | "flux_untag_thunk_ptr" | "flux_is_thunk"
         | "flux_tag_boxed_ptr" | "flux_untag_boxed_ptr"
         // Integer arithmetic
-        | "flux_iadd" | "flux_isub" | "flux_imul" | "flux_idiv" | "flux_imod" | "flux_ineg"
         | "flux_idiv_at" | "flux_imod_at"
         // Float arithmetic
-        | "flux_fadd" | "flux_fsub" | "flux_fmul" | "flux_fdiv" | "flux_fmod" | "flux_fneg"
-        // Polymorphic arithmetic (mixed int/float)
-        | "flux_add" | "flux_sub" | "flux_mul" | "flux_div" | "flux_mod" | "flux_neg"
+        | "flux_fadd" | "flux_fsub" | "flux_fmul" | "flux_fdiv"
         // Logic
         | "flux_not" | "flux_and" | "flux_or"
         // RC helpers
-        | "flux_dup_inline" | "flux_drop_inline" | "flux_drop_reuse" | "flux_rc_is_unique"
+        | "flux_dup_inline" | "flux_drop_inline" | "flux_drop_int" | "flux_drop_reuse" | "flux_rc_is_unique"
         | "flux_free_shell_inline"
         // Bump allocator
         | "flux_bump_alloc_inline" | "flux_bump_alloc_filled"
@@ -4246,7 +4265,12 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         | CorePrimOp::BoxFloat
         | CorePrimOp::UnboxFloat
         | CorePrimOp::UnboxFloatMove
-        | CorePrimOp::FNeg => {
+        | CorePrimOp::FNeg
+        | CorePrimOp::IAdd
+        | CorePrimOp::ISub
+        | CorePrimOp::IMul
+        | CorePrimOp::IDiv
+        | CorePrimOp::IMod => {
             unreachable!("LIR lowers {op:?} itself; it is never a runtime call")
         }
         CorePrimOp::Print => "print",
@@ -4361,12 +4385,6 @@ fn primop_c_name(op: &CorePrimOp) -> String {
         CorePrimOp::Not => return "flux_not".to_string(),
         CorePrimOp::And => return "flux_and".to_string(),
         CorePrimOp::Or => return "flux_or".to_string(),
-        // Typed int ops (already untagged by LIR lowerer)
-        CorePrimOp::IAdd => return "flux_iadd".to_string(),
-        CorePrimOp::ISub => return "flux_isub".to_string(),
-        CorePrimOp::IMul => return "flux_imul".to_string(),
-        CorePrimOp::IDiv => return "flux_idiv".to_string(),
-        CorePrimOp::IMod => return "flux_imod".to_string(),
         CorePrimOp::ICmpEq => return "flux_rt_eq".to_string(),
         CorePrimOp::ICmpNe => return "flux_rt_neq".to_string(),
         CorePrimOp::ICmpLt => return "flux_rt_lt".to_string(),

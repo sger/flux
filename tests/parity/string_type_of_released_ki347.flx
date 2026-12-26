@@ -1,0 +1,17 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-347. `type_of` makes a new string, which native code never
+//       released. The heap way counts them.
+// parity-expected-stdout-begin
+// "Int"
+// "List"
+// true
+// parity-expected-stdout-end
+
+fn is_float_typed(x) { type_of(x) == "Float" }
+
+fn main() with IO {
+    print(type_of(3))
+    print(type_of([1]))
+    print(is_float_typed(1.5))
+}

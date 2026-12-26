@@ -8,7 +8,7 @@ mod collections;
 mod control_flow;
 mod effects_nodes;
 mod lambda;
-mod named_fields;
+pub(super) mod named_fields;
 mod operators;
 mod patterns;
 

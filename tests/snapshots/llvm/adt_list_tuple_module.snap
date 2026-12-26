@@ -24,10 +24,6 @@ source_filename = "flux_lir"
 
 @flux_heap = external thread_local(initialexec) global [35 x ptr]
 
-@flux_idiv.div_zero_msg = private constant [16 x i8] [i8 68, i8 105, i8 118, i8 105, i8 115, i8 105, i8 111, i8 110, i8 32, i8 98, i8 121, i8 32, i8 122, i8 101, i8 114, i8 111]
-
-@flux_imod.div_zero_msg = private constant [16 x i8] [i8 68, i8 105, i8 118, i8 105, i8 115, i8 105, i8 111, i8 110, i8 32, i8 98, i8 121, i8 32, i8 122, i8 101, i8 114, i8 111]
-
 @flux.ctor.1 = private constant {i32, i8, i8, i16, i32, i32, i64, ptr} {i32 1073741824, i8 2, i8 242, i16 0, i32 4, i32 2, i64 3, ptr getelementptr inbounds (i8, ptr @flux.ctor.0, i64 8)} , align 8
 
 @flux.ctor.0 = private constant {i32, i8, i8, i16, i32, i32, i64, i64} {i32 1073741824, i8 2, i8 242, i16 0, i32 4, i32 2, i64 5, i64 6} , align 8
@@ -41,6 +37,10 @@ source_filename = "flux_lir"
 declare ccc void @flux_dup(i64) nounwind
 
 declare ccc void @flux_drop(i64) nounwind
+
+declare ccc i64 @flux_box_big_int(i64) nounwind cold
+
+declare ccc i1 @llvm.expect.i1(i1, i1)
 
 declare ccc void @flux_gc_free(ptr) nounwind
 
@@ -56,10 +56,6 @@ declare ccc ptr @flux_bump_alloc_slow_filled(i32, i32, i32) nounwind
 
 declare ccc void @llvm.memset.p0.i64(ptr, i8, i64, i1) nocallback nounwind
 
-declare ccc void @flux_panic(i64) nounwind
-
-declare ccc i64 @flux_string_new(ptr, i32) nounwind
-
 declare ccc void @flux_panic_division_by_zero_at(i64, i64) noreturn cold
 
 declare ccc i64 @flux_box_float_rt(double) nounwind
@@ -69,19 +65,6 @@ declare ccc double @flux_unbox_float_rt(i64) nounwind
 declare ccc ptr @flux_gc_alloc_filled(i32, i32, i32)
 
 declare ccc i64 @flux_call_closure_exact(i64, ptr, i32)
-
-define internal fastcc i64 @flux_tag_int(i64 %raw) alwaysinline uwtable {
-entry:
-  %shifted = shl i64 %raw, 1
-  %tagged = or i64 %shifted, 1
-  ret i64 %tagged
-}
-
-define internal fastcc i64 @flux_untag_int(i64 %val) alwaysinline uwtable {
-entry:
-  %raw = ashr i64 %val, 1
-  ret i64 %raw
-}
 
 define internal fastcc i1 @flux_is_ptr(i64 %val) alwaysinline uwtable {
 entry:
@@ -137,6 +120,61 @@ slow:
   call ccc void @flux_drop(i64 %val)
   ret void
 done:
+  ret void
+}
+
+define internal fastcc i64 @flux_box_int(i64 %raw) alwaysinline uwtable {
+entry:
+  %moved = add i64 %raw, 4611686018427387904
+  %fits = icmp sge i64 %moved, 0
+  br i1 %fits, label %inline, label %big
+inline:
+  %shifted = shl i64 %raw, 1
+  %tagged = or i64 %shifted, 1
+  ret i64 %tagged
+big:
+  %box = call ccc i64 @flux_box_big_int(i64 %raw)
+  ret i64 %box
+}
+
+define internal fastcc i64 @flux_unbox_int(i64 %val) alwaysinline uwtable {
+entry:
+  %is_inline = trunc i64 %val to i1
+  %likely = call ccc i1 @llvm.expect.i1(i1 %is_inline, i1 1)
+  br i1 %likely, label %inline, label %boxed
+inline:
+  %raw = ashr i64 %val, 1
+  ret i64 %raw
+boxed:
+  %ptr = inttoptr i64 %val to ptr
+  %held = load i64, ptr %ptr, align 8
+  ret i64 %held
+}
+
+define internal fastcc i64 @flux_unbox_int_move(i64 %val) alwaysinline uwtable {
+entry:
+  %is_inline = trunc i64 %val to i1
+  %likely = call ccc i1 @llvm.expect.i1(i1 %is_inline, i1 1)
+  br i1 %likely, label %inline, label %boxed
+inline:
+  %raw = ashr i64 %val, 1
+  ret i64 %raw
+boxed:
+  %ptr = inttoptr i64 %val to ptr
+  %held = load i64, ptr %ptr, align 8
+  call ccc void @flux_drop(i64 %val)
+  ret i64 %held
+}
+
+define internal fastcc void @flux_drop_int(i64 %val) alwaysinline uwtable {
+entry:
+  %is_inline = trunc i64 %val to i1
+  %likely = call ccc i1 @llvm.expect.i1(i1 %is_inline, i1 1)
+  br i1 %likely, label %inline, label %boxed
+inline:
+  ret void
+boxed:
+  call ccc void @flux_drop(i64 %val)
   ret void
 }
 
@@ -314,65 +352,6 @@ slow:
   ret ptr %slow_ptr
 }
 
-define internal fastcc i64 @flux_iadd(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %result_raw = add i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_isub(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %result_raw = sub i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_imul(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %result_raw = mul i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_idiv(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %is_zero = icmp eq i64 %b_raw, 0
-  br i1 %is_zero, label %panic, label %safe
-panic:
-  %msg = call ccc i64 @flux_string_new(ptr @flux_idiv.div_zero_msg, i32 16)
-  call ccc void @flux_panic(i64 %msg)
-  unreachable
-safe:
-  %result_raw = sdiv i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_imod(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %b_raw = call fastcc i64 @flux_untag_int(i64 %b)
-  %is_zero = icmp eq i64 %b_raw, 0
-  br i1 %is_zero, label %panic, label %safe
-panic:
-  %msg = call ccc i64 @flux_string_new(ptr @flux_imod.div_zero_msg, i32 16)
-  call ccc void @flux_panic(i64 %msg)
-  unreachable
-safe:
-  %result_raw = srem i64 %a_raw, %b_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %result_raw)
-  ret i64 %result
-}
-
 define internal fastcc i64 @flux_idiv_at(i64 %a, i64 %b, i64 %line, i64 %column) alwaysinline uwtable {
 entry:
   %is_zero = icmp eq i64 %b, 0
@@ -400,14 +379,6 @@ safe:
   %is_minus_one = icmp eq i64 %b, -1
   %divisor = select i1 %is_minus_one, i64 1, i64 %b
   %result = srem i64 %a, %divisor
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_ineg(i64 %a) alwaysinline uwtable {
-entry:
-  %a_raw = call fastcc i64 @flux_untag_int(i64 %a)
-  %neg = sub i64 0, %a_raw
-  %result = call fastcc i64 @flux_tag_int(i64 %neg)
   ret i64 %result
 }
 
@@ -447,23 +418,6 @@ entry:
   ret i64 %result
 }
 
-define internal fastcc i64 @flux_fmod(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %a_f = call ccc double @flux_unbox_float_rt(i64 %a)
-  %b_f = call ccc double @flux_unbox_float_rt(i64 %b)
-  %result_f = frem double %a_f, %b_f
-  %result = call ccc i64 @flux_box_float_rt(double %result_f)
-  ret i64 %result
-}
-
-define internal fastcc i64 @flux_fneg(i64 %a) alwaysinline uwtable {
-entry:
-  %a_f = call ccc double @flux_unbox_float_rt(i64 %a)
-  %neg = fsub double 0.0, %a_f
-  %result = call ccc i64 @flux_box_float_rt(double %neg)
-  ret i64 %result
-}
-
 define internal fastcc i64 @flux_not(i64 %a) alwaysinline uwtable {
 entry:
   %is_false = icmp eq i64 %a, 2
@@ -493,78 +447,6 @@ entry:
   %combined = or i1 %a_is_true, %b_is_true
   %result = select i1 %combined, i64 4, i64 2
   ret i64 %result
-}
-
-define internal fastcc i64 @flux_add(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_iadd(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fadd(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_sub(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_isub(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fsub(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_mul(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_imul(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fmul(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_div(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_idiv(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fdiv(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_mod(i64 %a, i64 %b) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_imod(i64 %a, i64 %b)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fmod(i64 %a, i64 %b)
-  ret i64 %float_result
-}
-
-define internal fastcc i64 @flux_neg(i64 %a) alwaysinline uwtable {
-entry:
-  %is_int = trunc i64 %a to i1
-  br i1 %is_int, label %do_int, label %do_float
-do_int:
-  %int_result = call fastcc i64 @flux_ineg(i64 %a)
-  ret i64 %int_result
-do_float:
-  %float_result = call fastcc i64 @flux_fneg(i64 %a)
-  ret i64 %float_result
 }
 
 define internal fastcc i32 @flux_tuple_len(i64 %value) alwaysinline uwtable {
@@ -769,11 +651,10 @@ bb3:
 bb4:
   unreachable
 bb5:
-  %v7 = ashr i64 %v2, 1
-  %v8 = ashr i64 %v5, 1
+  %v7 = call fastcc i64 @flux_unbox_int(i64 %v2)
+  %v8 = call fastcc i64 @flux_unbox_int(i64 %v5)
   %v9 = add i64 %v7, %v8
-  %t12 = shl i64 %v9, 1
-  %v10 = or i64 %t12, 1
+  %v10 = call fastcc i64 @flux_box_int(i64 %v9)
   br label %bb1
 }
 
@@ -826,75 +707,74 @@ bb3:
   %t20 = inttoptr i64 %v14 to ptr
   %t21 = getelementptr inbounds i8, ptr %t20, i32 8
   %v15 = load i64, ptr %t21, align 8
-  %v16 = ashr i64 %v12, 1
-  %v17 = ashr i64 %v15, 1
+  %v16 = call fastcc i64 @flux_unbox_int(i64 %v12)
+  %v17 = call fastcc i64 @flux_unbox_int(i64 %v15)
   %v18 = add i64 %v16, %v17
-  %t22 = shl i64 %v18, 1
-  %v19 = or i64 %t22, 1
+  %v19 = call fastcc i64 @flux_box_int(i64 %v18)
   br label %bb2
 bb4:
-  %t23 = inttoptr i64 %v7 to ptr
-  %t24 = getelementptr inbounds %FluxTuple, ptr %t23, i32 0, i32 5, i32 0
-  %t25 = getelementptr inbounds i64, ptr %t24, i32 0
-  %v20 = load i64, ptr %t25, align 8
-  %t26 = inttoptr i64 %v7 to ptr
-  %t27 = getelementptr inbounds %FluxTuple, ptr %t26, i32 0, i32 5, i32 0
-  %t28 = getelementptr inbounds i64, ptr %t27, i32 1
-  %v21 = load i64, ptr %t28, align 8
+  %t22 = inttoptr i64 %v7 to ptr
+  %t23 = getelementptr inbounds %FluxTuple, ptr %t22, i32 0, i32 5, i32 0
+  %t24 = getelementptr inbounds i64, ptr %t23, i32 0
+  %v20 = load i64, ptr %t24, align 8
+  %t25 = inttoptr i64 %v7 to ptr
+  %t26 = getelementptr inbounds %FluxTuple, ptr %t25, i32 0, i32 5, i32 0
+  %t27 = getelementptr inbounds i64, ptr %t26, i32 1
+  %v21 = load i64, ptr %t27, align 8
   br label %bb9
 bb5:
-  %match.ptrck.39 = icmp ule i64 16, %v10
-  br i1 %match.ptrck.39, label %match.boxed.30, label %bb4
-match.extract.6.31:
+  %match.ptrck.38 = icmp ule i64 16, %v10
+  br i1 %match.ptrck.38, label %match.boxed.29, label %bb4
+match.extract.6.30:
   %ext.ptr.6 = inttoptr i64 %v10 to ptr
   %ext.payload.6 = getelementptr inbounds %FluxAdt, ptr %ext.ptr.6, i32 0, i32 2, i32 0
   %ext.6.0 = getelementptr inbounds i64, ptr %ext.payload.6, i32 0
   %v11 = load i64, ptr %ext.6.0, align 8
   br label %bb6
-match.adt.32:
-  %match.adtptr.33 = inttoptr i64 %v10 to ptr
-  %match.adttagptr.34 = getelementptr inbounds %FluxAdt, ptr %match.adtptr.33, i32 0, i32 0
-  %t29 = load i32, ptr %match.adttagptr.34, align 4
-  switch i32 %t29, label %bb4 [
-    i32 5, label %match.extract.6.31
+match.adt.31:
+  %match.adtptr.32 = inttoptr i64 %v10 to ptr
+  %match.adttagptr.33 = getelementptr inbounds %FluxAdt, ptr %match.adtptr.32, i32 0, i32 0
+  %t28 = load i32, ptr %match.adttagptr.33, align 4
+  switch i32 %t28, label %bb4 [
+    i32 5, label %match.extract.6.30
   ]
-match.boxed.30:
-  %match.ptr.35 = inttoptr i64 %v10 to ptr
-  %match.otptr.36 = getelementptr i8, ptr %match.ptr.35, i32 -3
-  %match.ot.37 = load i8, ptr %match.otptr.36, align 1
-  %match.isadt.38 = icmp eq i8 %match.ot.37, 242
-  br i1 %match.isadt.38, label %match.adt.32, label %bb4
+match.boxed.29:
+  %match.ptr.34 = inttoptr i64 %v10 to ptr
+  %match.otptr.35 = getelementptr i8, ptr %match.ptr.34, i32 -3
+  %match.ot.36 = load i8, ptr %match.otptr.35, align 1
+  %match.isadt.37 = icmp eq i8 %match.ot.36, 242
+  br i1 %match.isadt.37, label %match.adt.31, label %bb4
 bb6:
   br label %bb3
 bb7:
-  %t40 = inttoptr i64 %v7 to ptr
-  %t41 = getelementptr inbounds %FluxTuple, ptr %t40, i32 0, i32 5, i32 0
-  %t42 = getelementptr inbounds i64, ptr %t41, i32 0
-  %v22 = load i64, ptr %t42, align 8
-  %t43 = inttoptr i64 %v7 to ptr
-  %t44 = getelementptr inbounds %FluxTuple, ptr %t43, i32 0, i32 5, i32 0
-  %t45 = getelementptr inbounds i64, ptr %t44, i32 1
-  %v23 = load i64, ptr %t45, align 8
+  %t39 = inttoptr i64 %v7 to ptr
+  %t40 = getelementptr inbounds %FluxTuple, ptr %t39, i32 0, i32 5, i32 0
+  %t41 = getelementptr inbounds i64, ptr %t40, i32 0
+  %v22 = load i64, ptr %t41, align 8
+  %t42 = inttoptr i64 %v7 to ptr
+  %t43 = getelementptr inbounds %FluxTuple, ptr %t42, i32 0, i32 5, i32 0
+  %t44 = getelementptr inbounds i64, ptr %t43, i32 1
+  %v23 = load i64, ptr %t44, align 8
   %v24 = add i64 1, 0
   br label %bb2
 bb8:
   unreachable
 bb9:
-  %match.ptrck.55 = icmp ule i64 16, %v21
-  br i1 %match.ptrck.55, label %match.boxed.47, label %bb8
-match.adt.48:
-  %match.adtptr.49 = inttoptr i64 %v21 to ptr
-  %match.adttagptr.50 = getelementptr inbounds %FluxAdt, ptr %match.adtptr.49, i32 0, i32 0
-  %t46 = load i32, ptr %match.adttagptr.50, align 4
-  switch i32 %t46, label %bb8 [
+  %match.ptrck.54 = icmp ule i64 16, %v21
+  br i1 %match.ptrck.54, label %match.boxed.46, label %bb8
+match.adt.47:
+  %match.adtptr.48 = inttoptr i64 %v21 to ptr
+  %match.adttagptr.49 = getelementptr inbounds %FluxAdt, ptr %match.adtptr.48, i32 0, i32 0
+  %t45 = load i32, ptr %match.adttagptr.49, align 4
+  switch i32 %t45, label %bb8 [
     i32 6, label %bb10
   ]
-match.boxed.47:
-  %match.ptr.51 = inttoptr i64 %v21 to ptr
-  %match.otptr.52 = getelementptr i8, ptr %match.ptr.51, i32 -3
-  %match.ot.53 = load i8, ptr %match.otptr.52, align 1
-  %match.isadt.54 = icmp eq i8 %match.ot.53, 242
-  br i1 %match.isadt.54, label %match.adt.48, label %bb8
+match.boxed.46:
+  %match.ptr.50 = inttoptr i64 %v21 to ptr
+  %match.otptr.51 = getelementptr i8, ptr %match.ptr.50, i32 -3
+  %match.ot.52 = load i8, ptr %match.otptr.51, align 1
+  %match.isadt.53 = icmp eq i8 %match.ot.52, 242
+  br i1 %match.isadt.53, label %match.adt.47, label %bb8
 bb10:
   br label %bb7
 }

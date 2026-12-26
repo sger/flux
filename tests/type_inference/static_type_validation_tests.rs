@@ -187,6 +187,7 @@ fn infer(source: &str) -> (InferProgramResult, Program, Interner) {
             effect_row_aliases: HashMap::new(),
             class_env: Some(class_env),
             preloaded_adt_data: Vec::new(),
+            private_types: Default::default(),
         },
     );
     (result, program, interner)
@@ -243,6 +244,7 @@ fn infer_with_dispatch(source: &str) -> (InferProgramResult, Program, Interner) 
             effect_row_aliases: HashMap::new(),
             class_env: Some(class_env),
             preloaded_adt_data: Vec::new(),
+            private_types: Default::default(),
         },
     );
     (result, augmented, interner)

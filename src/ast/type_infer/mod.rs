@@ -53,6 +53,7 @@ mod function;
 mod holes;
 mod pattern_coverage;
 mod pattern_coverage_adapter;
+mod private_types;
 mod solver;
 mod statement;
 pub mod static_type_validation;
@@ -62,6 +63,7 @@ pub use display::{display_infer_type, render_scheme_canonical};
 /// Shared with the VM codegen so it can recognise typed holes (`_` / `_name`) and
 /// defer to HM inference's `E469` instead of also reporting `E004`.
 pub(crate) use holes::is_hole_name;
+pub use private_types::PrivateTypes;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared type definitions
@@ -180,6 +182,7 @@ struct InferCtx<'a> {
     /// Reverse index: ADT name → type parameters. Avoids linear scan over
     /// `adt_constructor_types` when only per-ADT metadata is needed.
     adt_type_params: HashMap<Identifier, Vec<Identifier>>,
+    private_types: PrivateTypes,
     effect_op_signatures: HashMap<(Identifier, Identifier), Scheme>,
     effect_row_aliases: HashMap<Identifier, EffectExpr>,
     ambient_effect_rows: Vec<InferEffectRow>,
@@ -329,10 +332,8 @@ impl<'a> InferCtx<'a> {
             preloaded_effect_op_signatures,
             effect_row_aliases,
         } = config;
-        let env = seeded_type_env(preloaded_base_schemes, &preloaded_module_member_schemes);
-
         InferCtx {
-            env,
+            env: seeded_type_env(preloaded_base_schemes, &preloaded_module_member_schemes),
             interner,
             errors: Vec::new(),
             file_path,
@@ -346,6 +347,7 @@ impl<'a> InferCtx<'a> {
             flow_module_symbol,
             adt_constructor_types: HashMap::new(),
             adt_type_params: HashMap::new(),
+            private_types: PrivateTypes::default(),
             effect_op_signatures: preloaded_effect_op_signatures,
             effect_row_aliases,
             ambient_effect_rows: Vec::new(),
@@ -811,6 +813,9 @@ pub struct InferProgramConfig {
     /// resolves). Predeclared before the program's own constructors so a same-
     /// line rebind overrides. Empty for ordinary single-unit compiles.
     pub preloaded_adt_data: Vec<Statement>,
+    /// Types other modules keep private, so a read of their fields is
+    /// reported as that.
+    pub private_types: PrivateTypes,
 }
 
 /// Run Algorithm W (Hindley-Milner) over the entire program.
@@ -865,6 +870,7 @@ pub fn infer_program(
     // the program's own, so their named-field metadata is in scope and a same-
     // line rebind of an ADT still wins.
     ctx.predeclare_data_constructors_in_statements(&config.preloaded_adt_data);
+    ctx.private_types = config.private_types;
     ctx.infer_program(program);
     ctx.solve_deferred_constraints();
     let mut result = build_infer_result(ctx);
@@ -1031,6 +1037,11 @@ fn discharge_field_predicates(ctx: &mut InferCtx<'_>) {
             Some(resolved_field) => {
                 ctx.unify_reporting(field_ty, &resolved_field, constraint.span);
             }
+            None if ctx.report_private_field(
+                &resolved_receiver,
+                constraint.class_name,
+                constraint.span,
+            ) => {}
             None => {
                 let receiver_display = ctx.display_type(&resolved_receiver);
                 let field = ctx.interner.resolve(constraint.class_name).to_string();

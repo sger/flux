@@ -193,8 +193,6 @@ pub(crate) fn instr_def(instr: &LirInstr) -> Option<LirVar> {
     match instr {
         LirInstr::Load { dst, .. }
         | LirInstr::Alloc { dst, .. }
-        | LirInstr::TagInt { dst, .. }
-        | LirInstr::UntagInt { dst, .. }
         | LirInstr::BoxInt { dst, .. }
         | LirInstr::UnboxInt { dst, .. }
         | LirInstr::BoxFloat { dst, .. }
@@ -249,15 +247,13 @@ pub(crate) fn instr_uses(instr: &LirInstr) -> Vec<LirVar> {
         LirInstr::Store { ptr, val, .. } => vec![*ptr, *val],
         LirInstr::StoreI32 { ptr, .. } => vec![*ptr],
         LirInstr::Alloc { .. } => Vec::new(),
-        LirInstr::TagInt { raw, .. }
-        | LirInstr::BoxInt { raw, .. }
+        LirInstr::BoxInt { raw, .. }
         | LirInstr::BoxFloat { raw, .. }
         | LirInstr::FNeg { a: raw, .. }
         | LirInstr::FUnary { a: raw, .. }
         | LirInstr::TagPtr { ptr: raw, .. }
         | LirInstr::TagBool { raw, .. } => vec![*raw],
-        LirInstr::UntagInt { val, .. }
-        | LirInstr::UnboxInt { val, .. }
+        LirInstr::UnboxInt { val, .. }
         | LirInstr::UnboxFloat { val, .. }
         | LirInstr::GetTag { val, .. }
         | LirInstr::UntagPtr { val, .. }

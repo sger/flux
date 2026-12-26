@@ -35,6 +35,12 @@ pub struct ImportedNativeSymbol {
     /// effect performed in another module miscompiled: the caller ran on with
     /// the sentinel in hand and dereferenced it (KI-034).
     pub can_suspend: bool,
+    /// True when a raw worker may call this import: its declared effect row
+    /// is empty and closed, and it takes no function. This asks for more than
+    /// `can_suspend` being false, since a program can handle `Console` or
+    /// `Clock` itself, and a worker has no uniform result to yield through.
+    // @KI-256: part b, raw workers for functions that call an import.
+    pub is_pure: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -4893,7 +4899,7 @@ impl<'a> FnLower<'a> {
     }
 
     /// Lower typed integer binary op. On raw words it is the operation
-    /// alone; where Ints are tagged words, untag → compute → retag.
+    /// alone; where Ints are uniform words, unbox → compute → box.
     fn lower_int_binop(
         &mut self,
         int_op: LirIntOp,
@@ -4905,8 +4911,9 @@ impl<'a> FnLower<'a> {
         } else {
             let a_raw = self.fresh_var();
             let b_raw = self.fresh_var();
-            self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
-            self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+            // @KI-039: either word may be a box.
+            self.emit(LirInstr::UnboxInt { dst: a_raw, val: args[0], release: false });
+            self.emit(LirInstr::UnboxInt { dst: b_raw, val: args[1], release: false });
             (a_raw, b_raw)
         };
 
@@ -4930,20 +4937,21 @@ impl<'a> FnLower<'a> {
         }
 
         let dst = self.fresh_var();
-        self.emit(LirInstr::TagInt { dst, raw: result_raw });
+        self.emit(LirInstr::BoxInt { dst, raw: result_raw });
         dst
     }
 
-    /// Lower typed integer comparison: compare the raw words (untagging
-    /// them first where Ints are tagged), and tag the result as a Bool.
+    /// Lower typed integer comparison: compare the raw words (unboxing
+    /// them first where Ints are uniform), and tag the result as a Bool.
     fn lower_int_cmp(&mut self, cmp_op: CmpOp, args: &[LirVar]) -> LirVar {
         let (a_raw, b_raw) = if self.raw_ints_enabled {
             (self.as_raw(args[0], RawKind::Int), self.as_raw(args[1], RawKind::Int))
         } else {
             let a_raw = self.fresh_var();
             let b_raw = self.fresh_var();
-            self.emit(LirInstr::UntagInt { dst: a_raw, val: args[0] });
-            self.emit(LirInstr::UntagInt { dst: b_raw, val: args[1] });
+            // @KI-039: either word may be a box.
+            self.emit(LirInstr::UnboxInt { dst: a_raw, val: args[0], release: false });
+            self.emit(LirInstr::UnboxInt { dst: b_raw, val: args[1], release: false });
             (a_raw, b_raw)
         };
 
@@ -6416,8 +6424,6 @@ fn display_instr(instr: &LirInstr) -> String {
         LirInstr::Alloc { dst, size, scan_fields, obj_tag } => {
             format!("{dst} = alloc({size}, scan={scan_fields}, tag={obj_tag})")
         }
-        LirInstr::TagInt { dst, raw } => format!("{dst} = tag_int({raw})"),
-        LirInstr::UntagInt { dst, val } => format!("{dst} = untag_int({val})"),
         LirInstr::BoxInt { dst, raw } => format!("{dst} = box_int({raw})"),
         LirInstr::UnboxInt { dst, val, release } => {
             let how = if *release { "unbox_int_move" } else { "unbox_int" };

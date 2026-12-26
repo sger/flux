@@ -57,8 +57,7 @@ pub enum LirConst {
     /// A raw Int: the word holds the number itself, untagged.
     Int(i64),
     /// An Int literal outside the 63 bits a uniform word holds inline.
-    /// @KI-039: emitted as the truncated tagged word `(n << 1) | 1` until
-    /// native code boxes Ints that do not fit.
+    /// @KI-039: a static box, since a tagged word would cut it.
     BigInt(i64),
     /// IEEE 754 double (before boxing).
     Float(f64),
@@ -127,12 +126,6 @@ pub enum LirInstr {
     },
 
     // ── Tagging ─────────────────────────────────────────────────────
-    // In a worker (the raw-i64 copy of an all-`IntRep` function, 0140
-    // Phase 10) the integer and boolean forms are copies instead.
-    /// Tag a raw i64 as an integer: `(raw << 1) | 1`.
-    TagInt { dst: LirVar, raw: LirVar },
-    /// Untag an integer to raw i64: an arithmetic shift right by 1.
-    UntagInt { dst: LirVar, val: LirVar },
     /// Load the constructor tag (`i32` at offset 0) of an ADT value.
     GetTag { dst: LirVar, val: LirVar },
     /// Tag a raw heap pointer: a copy, since an aligned address is already
@@ -145,13 +138,10 @@ pub enum LirInstr {
     /// Untag a boolean to 0 or 1.
     UntagBool { dst: LirVar, val: LirVar },
     /// A raw Int as a uniform word: inline when it fits 63 bits, otherwise
-    /// a box. Unlike `TagInt`, which is only for words known to fit.
-    /// @KI-039: emitted like `TagInt` until native code boxes big Ints.
+    /// a box.
     BoxInt { dst: LirVar, raw: LirVar },
     /// The raw Int a uniform word holds, inline or boxed. With `release`, the
     /// word is given away here and a box it names is let go.
-    /// @KI-039: emitted like `UntagInt`, ignoring `release`, until native
-    /// code boxes big Ints.
     UnboxInt { dst: LirVar, val: LirVar, release: bool },
     /// A raw Float, the double's bits, as a uniform word: a fresh box
     /// (proposal 0210).
@@ -573,7 +563,7 @@ pub struct LirFunction {
     pub result_rep: crate::core::FluxRep,
     /// Variables that hold a raw word, and its kind, although no instruction
     /// made them raw: a raw parameter or a raw call result. The verifier takes
-    /// these with the words it sees made raw (`UntagInt`, the `I*` ops and
+    /// these with the words it sees made raw (`UnboxInt`, the `I*` ops and
     /// the like) when it checks that a raw word never reaches a slot that
     /// holds a uniform one.
     pub raw_words: std::collections::HashMap<LirVar, crate::core::RawKind>,

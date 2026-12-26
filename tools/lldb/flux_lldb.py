@@ -134,6 +134,10 @@ class Memory:
         data = self.read(address, 8)
         return None if data is None else struct.unpack("<Q", data)[0]
 
+    def i64(self, address):
+        data = self.read(address, 8)
+        return None if data is None else struct.unpack("<q", data)[0]
+
     def double(self, address):
         data = self.read(address, 8)
         return None if data is None else struct.unpack("<d", data)[0]
@@ -395,7 +399,9 @@ class Value:
         elif kind == OBJ_CLOSURE:
             put("<closure>")
         elif kind == OBJ_BIGINT:
-            put("<bigint>")
+            # @KI-039: an Int outside 63 bits, in a box of its own.
+            value = self.memory.i64(word)
+            put("<invalid>" if value is None else str(value))
         elif kind == OBJ_THUNK:
             put("<thunk>")
         elif kind == OBJ_EVIDENCE:
