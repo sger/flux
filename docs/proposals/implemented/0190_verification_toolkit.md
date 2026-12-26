@@ -1004,7 +1004,7 @@ found nothing in its 162 copies. Two bugs and one rewriter bug:
   47 of the 190 copies fail, some with wrong output and no error.
 - **[KI-117](../../known_issues_resolved.md#ki-117)**, from `reorder`. A function written
   after its caller is typed from the call, giving a spurious `E400` in one copy
-  and the VM's closure check ([KI-111](../../known_issues.md#ki-111)) in two.
+  and the VM's closure check ([KI-111](../../known_issues_resolved.md#ki-111)) in two.
 - **A rewriter bug:** `let (x, y) = …` was taken for a call to `let` and
   wrapped. The fix came with its test.
 

@@ -7,7 +7,7 @@
 // backend agree about it.
 //
 // Rule for this file: nothing from tests/programs/generics/failing/ is mirrored
-// here. The gaps that segfault or diverge natively (KI-071, KI-073) live under
+// here. The gaps that crash or differ natively, such as KI-071, live under
 // failing/, so keeping them out makes the native leg safe by construction
 // rather than by an exclusion list this harness has no way to express.
 

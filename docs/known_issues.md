@@ -337,7 +337,7 @@ fn main() {
 ```
 
 A call of a function by its own name with the wrong number of arguments is
-refused with E056. Inference sees the same mismatch here, where `f`'s type is
+refused with E056, unless the function is generic ([KI-107](#ki-107)). Inference sees the same mismatch here, where `f`'s type is
 a function of two parameters, and says nothing. The typed lint skips such a call,
 since the program would otherwise stop with an internal error.
 
@@ -782,7 +782,7 @@ the literal `"pair"`, with 2 references cached and 3 uncached. The extra
 reference isn't traced.
 
 Uncached runs also load the stdlib under bare module names (`Add`, not
-`Flow.Add`, as in KI-037), which may be the common cause. The VM debugger's
+`Flow.Add`), which may be the common cause. The VM debugger's
 snapshot tests record the cached run, so their runner keeps the cache on
 (`NO_VERIFY_EACH`).
 
@@ -3458,21 +3458,45 @@ holds for:
 - `tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
 - `tests/programs/type_system/failing/133_if_branch_value_span_precision.flx`
 
-### KI-107 — Natively, calling a function through a variable with too few arguments is not an error
+### KI-107 — A generic function can be called with the wrong number of arguments; natively the call runs anyway
 
-**Severity:** Medium · **Area:** Native backend, calls (`emit_call_closure_inexact`, `src/llvm/codegen/closure.rs`) · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+**Severity:** High (natively a silent wrong answer, or a crash) · **Area:** type checking (`block_has_call_arity_error`, `src/compiler/statement.rs`), native backend (`lower_call_expr_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (14aaf1dd, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
-// tests/programs/runtime_errors/indirect_call_wrong_arity.flx
 fn add(a, b) { a + b }
-fn main() {
-    let f = add
-    let ignored = f(1)
-}
+
+fn run() { add(1, 2, 3) }
+
+fn main() with IO { print(run()) }
 ```
 
-`vm`, `vm_opt` and `llvm_opt` stop with `error[E1000]` (wrong number of
-arguments); plain `llvm` exits 0.
+The VM stops with `E1000`, wrong number of arguments. Natively the program
+prints 3 and exits 0. It should be refused with `E056`. Each program below was
+run six times on each way:
+
+| `run` calls | `vm`, `vm_opt` | `llvm` | `llvm_opt` |
+|---|---|---|---|
+| `add(1, 2, 3)` | `E1000` | prints 3 | prints 3 |
+| `one(1)`, for `fn one(a, b) { 7 }` | `E1000` | prints 7 | prints 7 |
+| `add(1)` | `E1000` | crashes, signal 11 | `E1009` |
+
+A call through a variable (`let f = add`, then `f(1)`) does the same.
+`tests/programs/runtime_errors/indirect_call_wrong_arity.flx`, which throws the
+result away, exited 0 in 15 of 20 native runs and crashed in the other 5.
+
+**Cause.** `block_has_call_arity_error` reads the callee's type with
+`hm_expr_type_strict_path`, which gives no answer for a type that still has
+variables in it, so a call to a generic function isn't checked. With
+`fn second(a: Int, b: Int) -> Int` the same calls get `E056`. The other arity
+check, `check_known_call_arity`, reads the type with `hm_expr_type_any` for this
+reason, but it runs only when a function is compiled from its AST, and this
+first check is what decides that.
+
+Natively the call is then lowered as a direct one, with the arguments it was
+given. In the LLVM, `add(1)` is `flux_add(i64 %v0)` for a function of two
+parameters, so `add` takes its second one from a register nobody set.
+
+[KI-331](#ki-331) shows the call through a variable.
 
 ### KI-110 — Natively, a module file without `main` that imports others fails to link
 
@@ -3488,22 +3512,6 @@ The VM compiles and exits 0. The same holds for `lib/Flume/Build/Graph.flx`.
 A single module without `main` (`tests/programs/Modules/TestSupport/Math.flx`)
 links, so the difference is in how the multi-module native build emits the
 entry point.
-
-### KI-111 — The VM rejects a closure where a function type over `Event` is expected
-
-**Severity:** Medium · **Area:** VM, runtime type checks, async (`matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
-
-```
-$ flux --no-cache examples/async/24_event_composition.flx
-error[E1004]: AsyncError: … Panicked …
-  error[E1004]: Type Error
-  expected type: (Flow.Event.Event<Unit>) -> Flow.Event.Event<Unit>
-  found type:    Closure
-  at composed (examples/async/24_event_composition.flx:7:24)
-```
-
-`llvm` and `llvm_opt` run the program; `vm` and `vm_opt` fail the runtime
-boundary check on a closure passed where a function type is declared.
 
 ### KI-102 — A user effect named after a builtin suppresses the builtin's default handler on `--no-cache` VM runs
 
@@ -3540,8 +3548,8 @@ covering "this module or one of its transitive dependencies", and the example's
 preloads direct imports. The underlying defect is that effects are matched by
 bare name, so a user's `ConsoleLoggerExample.Flow.Console.Console` is taken for
 the builtin `Console`. The progress lines under `--no-cache` name modules by
-file stem (`Compiling  Console`) for the same reason as [KI-037](#ki-037): the
-serial path never builds an interface.
+file stem (`Compiling  Console`), because the serial path never builds an
+interface.
 
 Parity records the two fixtures with `// skip-way: vm, vm_strict, vm_opt: KI-102`,
 and the cached and native ways still compare.
@@ -3991,31 +3999,48 @@ I/O is `String`-based ([KI-006](#ki-006)), so an archive cannot round-trip
 through the filesystem; and `Flow.Async.run_async` discharges `AsyncFail` only
 for a named function, not for a lambda literal.
 
-### KI-037 — `--no-cache` loads modules under bare names, colliding with local types
+### KI-037 — A type with the name of an imported module's type fails its exhaustiveness check
 
-**Severity:** Medium · **Area:** module graph, caching (`compile_modules`, `src/driver/run_program/modules.rs`) · **Verified:** 2026-08-25
+**Severity:** Medium (a correct program is refused; renaming one of the types avoids it) · **Area:** exhaustiveness checking (`InferAdtResolver`, `src/ast/type_infer/expression/control_flow.rs`) · **Verified:** 2026-12-26 (14aaf1dd, `vm` and `llvm`, with and without `--no-cache`)
 
-`flux --no-cache <file>` resolves the Flume module graph to 34 modules named
-`Cli`, `Roots`, `Plan`; the ordinary cached path resolves 36 named `Flume.Cli`,
-`Flume.Roots`, `Flume.Plan`. Under the bare naming, `Flume.Plan`'s public
-`Outcome` collides with the `Outcome` that `Flume.Cli` declares for itself, and
-every match on the local type reports spurious missing patterns:
-
+```flux
+// Pack/Plan.flx
+module Pack.Plan {
+    public data Outcome { Done(Int), Failed(String), Skipped }
+    public fn plan() -> Outcome { Skipped }
+}
 ```
+
+```flux
+// main.flx
+import Pack.Plan as Plan
+
+data Outcome { Outcome { failed: Bool, message: String } }
+
+fn failed(o: Outcome) -> Bool {
+    match o { Outcome { failed, message: _ } -> failed }
+}
+
+fn main() with IO {
+    print(failed(Outcome { failed: true, message: "x" }))
+}
+```
+
+```text
 error[E015]: Non-Exhaustive Match
-Match is not exhaustive: 2 missing patterns.
-  lib/Flume/Cli.flx:35:9
-   |
-35 |         match o { Outcome { failed, message: _ } -> failed }
+Match is not exhaustive: 3 missing patterns.
 ```
 
-`lib/Flume/Cli.flx` therefore fails to compile under `--no-cache` while
-building cleanly without it. Reproduced on `b839e8b5` with no local changes, so
-it predates the `flux update` work that surfaced it.
+The three patterns are the constructors of `Plan`'s `Outcome`, which this file
+doesn't expose. With that type renamed, the program prints `true`.
 
-The practical trap is that `--no-cache` is the flag reached for when a cache
-problem is suspected, and here it manufactures errors that do not otherwise
-exist — a misleading signal exactly when the cache is under suspicion.
+**Cause.** `InferAdtResolver` gives a type every constructor whose type has the
+same bare name, whatever module declares it. [KI-099](#ki-099) is the same
+confusion for instances, and giving a type its module would fix both.
+
+This entry used to blame `--no-cache`, because `lib/Flume/Cli.flx` failed with
+it and compiled without it. That file compiles now only because `Flume.Plan` has
+no `Outcome` any more.
 
 ### KI-099 — Two modules' same-named types are one type at a use site
 
@@ -4393,43 +4418,6 @@ to a differently named private helper. Qualified calls are unaffected.
 
 Found by adding `Eq`/`Ord` instances to `Flume.Resolve.Version`, which turned 21
 of its 60 tests red.
-
-### KI-073 — Result-directed selection is lost on native when routed through a constrained function
-
-**Severity:** High (a silent wrong answer natively) · **Area:** Type classes / native backend (`site_dict_args`, `src/core/lower_ast/emit.rs`) · **Verified:** 2026-09-03 · **From:** [0179](proposals/implemented/0179_typeclass_soundness_dictionary_passing_and_associated_types.md)
-
-> **Re-measured 2026-10-13: fixed on native.** `via(42)` prints `"42"` on
-> both backends, and `syntax_tour.flx` passes VM↔LLVM parity. The Core path
-> that per-module LLVM uses lowers its dictionaries from evidence since
-> `997aa0ea` (0.0.8 step 1e), so the `where` bound's dictionary reaches
-> `convert`. Phase 3 mirrors the fixture into `tests/parity/` and marks this
-> fixed.
-
-```flux
-class Convert<a, b> { fn convert(x: a) -> b }
-instance Convert<Int, String> { fn convert(x) { to_string(x) } }
-
-fn via<a, b>(x: a) -> b where Convert<a, b> { convert(x) }
-
-fn main() with IO {
-    let direct: String = convert(42)   // both backends print "42"
-    print(direct)
-    let routed: String = via(42)       // VM prints "42", native prints <value>
-    print(routed)
-}
-```
-
-A direct class-method call resolves from the result type on both backends —
-that is Stage 4 working as specified. Routing the same call through a
-`where`-constrained function loses it on native only.
-
-Since `where C<a, b>` is the *only* spelling that reaches a multi-parameter
-class (see [type_class_syntax.md](internals/type_class_syntax.md#3-constraining-a-function)),
-this makes multi-parameter classes unusable on the native backend in the general
-case.
-
-Reproduced by [`tests/programs/type_classes/syntax_tour.flx`](../tests/programs/type_classes/syntax_tour.flx),
-which is deliberately **not** mirrored into `tests/parity/` until this is fixed.
 
 ### KI-074 — A lowercase class name is declarable but unusable in a `where` clause
 

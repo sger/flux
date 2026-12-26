@@ -6,6 +6,65 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-111 — The VM rejects a closure where a function type over `Event` is expected — FIXED 2026-12-23
+
+**Severity:** Medium · **Area:** VM, runtime type checks, async (`matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+
+```
+$ flux --no-cache examples/async/24_event_composition.flx
+error[E1004]: AsyncError: … Panicked …
+  error[E1004]: Type Error
+  expected type: (Flow.Event.Event<Unit>) -> Flow.Event.Event<Unit>
+  found type:    Closure
+  at composed (examples/async/24_event_composition.flx:7:24)
+```
+
+`llvm` and `llvm_opt` run the program; `vm` and `vm_opt` fail the runtime
+boundary check on a closure passed where a function type is declared.
+
+**Fixed 2026-12-23** (65e8c233) by the change for [KI-190](#ki-190), and closed on
+2026-12-26. A closure that carries no contract is now accepted when it takes the
+declared number of arguments (`matches_value`, `src/runtime/runtime_type.rs`).
+With that change switched off,
+`tests/parity/async_event_wrapper_takes_a_closure_ki111.flx` fails with the
+error above; with it, the fixture passes on `vm`, `vm_opt`, `llvm` and
+`llvm_opt`.
+
+### KI-073 — Result-directed selection is lost on native when routed through a constrained function — FIXED 2026-10-11
+
+**Severity:** High (a silent wrong answer natively) · **Area:** Type classes / native backend (`site_dict_args`, `src/core/lower_ast/emit.rs`) · **Verified:** 2026-09-03 · **From:** [0179](proposals/implemented/0179_typeclass_soundness_dictionary_passing_and_associated_types.md)
+
+```flux
+class Convert<a, b> { fn convert(x: a) -> b }
+instance Convert<Int, String> { fn convert(x) { to_string(x) } }
+
+fn via<a, b>(x: a) -> b where Convert<a, b> { convert(x) }
+
+fn main() with IO {
+    let direct: String = convert(42)   // both backends print "42"
+    print(direct)
+    let routed: String = via(42)       // VM prints "42", native prints <value>
+    print(routed)
+}
+```
+
+A direct class-method call resolves from the result type on both backends —
+that is Stage 4 working as specified. Routing the same call through a
+`where`-constrained function loses it on native only.
+
+Since `where C<a, b>` is the *only* spelling that reaches a multi-parameter
+class (see [type_class_syntax.md](internals/type_class_syntax.md#3-constraining-a-function)),
+this makes multi-parameter classes unusable on the native backend in the general
+case.
+
+Reproduced by [`tests/programs/type_classes/syntax_tour.flx`](../tests/programs/type_classes/syntax_tour.flx).
+
+**Fixed 2026-10-11** (997aa0ea), and closed on 2026-12-26. Lowering takes its
+dictionaries from the evidence the solver found, so the `where` bound's
+dictionary reaches `convert`.
+`tests/parity/ki_073_result_selection_through_constrained_fn.flx` prints `"42"`
+twice on `vm`, `vm_opt`, `llvm` and `llvm_opt`.
+
 ### KI-108 — Native async, channel and HTTP programs crash with a signal — NOT REPRODUCIBLE 2026-12-26
 
 **Severity:** High · **Area:** Native backend, async runtime · **Verified:** 2026-11-10 (c84960d9), channel rows only · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
@@ -1344,7 +1403,7 @@ error[E1004]: Type Error
 ```
 
 The unannotated higher-order `apply_n` fails the VM's runtime check on the
-closure passed to it, which is the check [KI-111](known_issues.md#ki-111) hits. That happens
+closure passed to it, which is the check [KI-111](#ki-111) hits. That happens
 on `vm`, `vm_strict` and `vm_opt`; `vm_cached` and native print `20`. Written
 above `main`, it runs on every way. The reordered copies of
 `examples/guide/using_modules.flx` and `using_list_module.flx` fail the same

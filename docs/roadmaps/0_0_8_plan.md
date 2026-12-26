@@ -670,7 +670,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
 
 | KI | VM | LLVM | Moved |
 |---|---|---|---|
-| [KI-073](../known_issues.md#ki-073) | `"42"` | `"42"` | **Fixed** by `997aa0ea`. `syntax_tour` passes parity. |
+| [KI-073](../known_issues_resolved.md#ki-073) | `"42"` | `"42"` | **Fixed** by `997aa0ea`. `syntax_tour` passes parity. |
 | [KI-071](../known_issues.md#ki-071) | `true` | `true` | **Does not reproduce.** No crash, and both backends agree. |
 | [KI-076](../known_issues_resolved.md#ki-076) | E1000 | `9` | **LLVM only.** The VM still fails; see the KI. |
 

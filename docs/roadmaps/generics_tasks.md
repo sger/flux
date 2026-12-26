@@ -948,7 +948,7 @@ Ranked by severity; complete as of this writing.
 - [ ] **D1. [KI-071](../known_issues.md#ki-071)** — an instance method captures
       unqualified calls to a module-level function of the same name.
       *Name resolution.*
-- [ ] **D2. [KI-073](../known_issues.md#ki-073)** — result-directed selection is
+- [ ] **D2. [KI-073](../known_issues_resolved.md#ki-073)** — result-directed selection is
       lost on native when routed through a constrained function.
       *Native backend; a VM/native divergence.*
 - [ ] **D3. [KI-076](../known_issues_resolved.md#ki-076)** — an operator on a

@@ -13,11 +13,10 @@
 // are tracked in Proposal 0182, and adding one here is how that proposal gets
 // its first test.
 //
-// One line diverges on the native backend today: `via(42)` prints `<value>`
-// rather than `"42"`, because result-directed selection does not survive
-// lowering when it is routed through a constrained function (KI-073). The
-// output below is the VM's, which is the correct one. This file is therefore
-// not mirrored into tests/parity until that is fixed.
+// `via(42)` picks its instance by the result type through a constrained
+// function. Native code printed `<value>` for it until KI-073 was fixed;
+// tests/parity/ki_073_result_selection_through_constrained_fn.flx checks it
+// on both backends.
 //
 // Expected output:
 // 7
