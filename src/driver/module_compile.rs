@@ -1,7 +1,7 @@
 #![cfg_attr(not(feature = "llvm"), allow(dead_code))]
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -107,7 +107,31 @@ pub(crate) fn build_module_compiler(
             }
         }
     }
+    compiler.preload_reachable_types(&node.program, &indirect_imports(node, nodes_by_path));
     compiler
+}
+
+/// The programs `node` reaches through its imports but doesn't import itself,
+/// in path order.
+fn indirect_imports<'a>(
+    node: &ModuleNode,
+    nodes_by_path: &'a HashMap<PathBuf, ModuleNode>,
+) -> Vec<&'a Program> {
+    let direct: HashSet<&PathBuf> = node.imports.iter().map(|dep| &dep.target_path).collect();
+    let mut reached: BTreeSet<&PathBuf> = BTreeSet::new();
+    let mut pending: Vec<&PathBuf> = direct.iter().copied().collect();
+    while let Some(path) = pending.pop() {
+        for dep in nodes_by_path.get(path).into_iter().flat_map(|module| &module.imports) {
+            if reached.insert(&dep.target_path) {
+                pending.push(&dep.target_path);
+            }
+        }
+    }
+    reached
+        .into_iter()
+        .filter(|path| !direct.contains(path) && **path != node.path)
+        .filter_map(|path| nodes_by_path.get(path).map(|module| &module.program))
+        .collect()
 }
 
 /// Give `compiler` one constructor-tag numbering covering every module in the
