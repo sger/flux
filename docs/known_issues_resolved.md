@@ -6,6 +6,46 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-355 — Natively, a tree still in use can change when a match takes one of its fields apart again — FIXED 2026-12-26
+
+**Severity:** High (a silent wrong answer) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-12-26 (6ec9216b, `--native -O` and `--native --leak-check`) · **From:** the Lean model of the ownership rules, `proofs/aether/`
+
+```flux
+fn step(l: Tree, k: Int, r: Tree) -> Step {
+    match l {
+        Node(Black, _, _, _) -> Step(join(set_red(l), k, r), true),
+        Node(Red, lx, kx, rx) -> Step(Node(Black, lx, kx, join(set_red(rx), k, r)), false),
+        _ -> Step(Leaf, false),
+    }
+}
+```
+
+`set_red` is a match that builds its node again in red, and inlining puts it inside each arm.
+With a red tree `t` that is used again after `step(t, 9, Leaf)`:
+
+| | VM, VM `-O`, native | native `-O` |
+|---|---|---|
+| `t` before | `R(B(..)B(..))` | `R(B(..)B(..))` |
+| `t` after | `R(B(..)B(..))` | `R(B(..)R(..))` |
+
+The plan was wrong without `-O` too when the inner matches were written out by hand, but only
+native `-O` was seen to print a wrong tree. A tree nobody else held leaked instead: 200 blocks
+for 100 calls.
+
+The planner recorded a match that uses its value up as one that only reads it. So in the second
+arm, `rx` was reused in place without a copy while `l` still held it, and the arms that don't
+use `l` never released it.
+
+`bench_rbtree_del.flx` has the same shape in `rebalance_left` and `rebalance_right`. It keeps no
+old tree, so its output was right.
+
+**Fixed:** a match that releases its value in some arm, or gives it away under a new name, now
+counts as taking it. The other arms release the value, and an arm that takes a field apart
+copies the field first.
+
+Pinned by `tests/parity/adt_field_matched_again_keeps_the_shared_tree_ki355.flx` and
+`a_value_matched_again_in_one_arm_is_released_in_the_others_ki355` in `src/aether/insert.rs`.
+
 ### KI-352 — Natively, the text of a value over about 4 KB is cut, or the program crashes — FIXED 2026-12-26
 
 **Severity:** High (a silent wrong answer, or a write past a stack buffer) · **Area:** native value formatting (`flux_to_string` in `runtime/c/flux_rt.c`, `flux_hamt_format` in `runtime/c/hamt.c`) · **Verified:** 2026-12-26 (0f142ee5) · **From:** fixing [KI-343](known_issues_resolved.md#ki-343)
