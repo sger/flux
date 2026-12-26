@@ -20,8 +20,8 @@
 
 type Tree<k> = Leaf | Node(Tree<k>, k, Tree<k>)
 
-// The methods by name, not `<` and `==`: with an operator in a bounded
-// function, a call to another bounded function is refused (KI-286).
+// The methods by name, not `<` and `==`. An operator in a bounded function has
+// a fixture of its own, `operator_in_a_bounded_function_ki286.flx`.
 
 fn ins<k: Ord>(t: Tree<k>, key: k) -> Tree<k> {
     match t {
