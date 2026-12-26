@@ -15,7 +15,8 @@
 //! - only `Int` and `String` are ordered, and only scalars compared, since
 //!   ordering anything else fails at run time (KI-157) and `Eq` on tuples
 //!   doesn't resolve (KI-162);
-//! - a recursive call's arguments are variables (KI-155);
+//! - a recursive call's arguments are variables, except under `values`, which
+//!   also builds constructors there;
 //! - no Floats, whose printed form differs between the backends.
 //!
 //! Layout is one statement per line and one `match` arm per line, so the
@@ -908,7 +909,7 @@ impl<'r> Gen<'r> {
     }
 
     /// `if n <= 0 { base } else { ... f(n - k, ...) ... }`, with one
-    /// recursive call whose other arguments are variables.
+    /// recursive call.
     fn recursive_helper(&mut self) {
         let name = self.fresh("f");
         let n = self.fresh("n");
@@ -924,9 +925,7 @@ impl<'r> Gen<'r> {
         self.lines.push("    } else {".into());
         let step = 1 + self.rng.below(3);
         let args: Vec<String> = std::iter::once(format!("({n} - {step})"))
-            .chain(
-                params[1..].iter().map(|(_, t)| self.var_of(t).expect("a parameter has this type")),
-            )
+            .chain(params[1..].iter().map(|(_, t)| self.recursive_argument(t)))
             .collect();
         let call = format!("{name}({})", args.join(", "));
         if self.chance(40) {
@@ -949,6 +948,24 @@ impl<'r> Gen<'r> {
             tparam: None,
             effects: Vec::new(),
         });
+    }
+
+    /// At most a constructor around variables, so that a value the recursion
+    /// passes to itself grows by a cell at each step and never doubles.
+    fn recursive_argument(&mut self, ty: &Ty) -> String {
+        match ty {
+            _ if !self.parts.values => self.var_of(ty).expect("a parameter has this type"),
+            Ty::Opt(inner) if self.chance(50) => format!("Some({})", self.leaf(inner)),
+            Ty::Data(i) if self.chance(50) => {
+                let ctor = self.rng.below(self.data[*i].ctors.len());
+                let (name, fields) = {
+                    let ctor = &self.data[*i].ctors[ctor];
+                    (ctor.name.clone(), ctor.fields.clone())
+                };
+                self.applied(&name, &fields, 0)
+            }
+            _ => self.var_of(ty).expect("a parameter has this type"),
+        }
     }
 
     fn main(&mut self) {
