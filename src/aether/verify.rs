@@ -31,7 +31,8 @@ pub enum AetherErrorKind {
     InvalidDropSpecializedScrutinee,
     InvalidDropSpecializedUse,
     /// A binder released twice on one path: dropped, reused or
-    /// drop-specialized after it already was.
+    /// drop-specialized after it already was, or after it was given away, or
+    /// while the value it was read out of still holds its only reference.
     DoubleDrop,
     /// A parameter the definition's borrow signature marks Borrowed is
     /// released (dropped, reused or drop-specialized): its caller still
@@ -726,10 +727,44 @@ struct ReleasedSoFar {
     /// References a `Dup` added on every path here and that nothing gave
     /// away yet: an owned use hands one of these over first.
     extra: HashMap<CoreBinderId, usize>,
+    /// The first name each field of a value got, by the value and the field's
+    /// index. The cell holds one reference per field, however many times it is
+    /// matched.
+    fields: HashMap<(CoreBinderId, usize), CoreBinderId>,
+    /// Later names of a value, by its first: a field matched again, or a whole
+    /// value named by its arm. They share what the first name holds.
+    same: HashMap<CoreBinderId, CoreBinderId>,
+    /// Values on their unique path whose cell is still to be reused or freed.
+    /// Each field's reference has gone to its name.
+    shells: HashSet<CoreBinderId>,
 }
 
 impl ReleasedSoFar {
+    /// The first name of the value `binder` names.
+    fn first_name(&self, binder: CoreBinderId) -> CoreBinderId {
+        self.same.get(&binder).copied().unwrap_or(binder)
+    }
+
+    /// `binder` names a value read out of `holder`: its field at `index`, or
+    /// one further in.
+    fn view(&mut self, binder: &CoreBinder, holder: CoreBinderId, index: Option<usize>) {
+        // An unboxed field is a copy of the value, not a view.
+        if !binder.rep.needs_rc() {
+            return;
+        }
+        let holder = self.first_name(holder);
+        if let Some(index) = index {
+            let first = *self.fields.entry((holder, index)).or_insert(binder.id);
+            if first != binder.id {
+                self.same.insert(binder.id, first);
+                return;
+            }
+        }
+        self.parents.insert(binder.id, holder);
+    }
+
     fn read(&self, binder: CoreBinderId, errors: &mut Vec<AetherError>) {
+        let binder = self.first_name(binder);
         let message = match self.gone.get(&binder) {
             None => return,
             Some(None) => format!("binder {binder:?} is read after it was released"),
@@ -740,12 +775,35 @@ impl ReleasedSoFar {
         errors.push(AetherError { kind: AetherErrorKind::UsedAfterRelease, message });
     }
 
+    /// Checks that `binder` has a reference to release: not one it gave away,
+    /// and not one that the value it was read out of still holds.
+    fn owns(&self, binder: CoreBinderId, errors: &mut Vec<AetherError>) {
+        let binder = self.first_name(binder);
+        if self.extra.contains_key(&binder) {
+            return;
+        }
+        let message = if self.gone.contains_key(&binder) {
+            format!("binder {binder:?} is released after its last reference was given away")
+        } else if let Some(holder) = self.parents.get(&binder)
+            && !self.gone.contains_key(holder)
+        {
+            format!("view {binder:?} is released without a copy while {holder:?} holds it")
+        } else {
+            return;
+        };
+        errors.push(AetherError { kind: AetherErrorKind::DoubleDrop, message });
+    }
+
     /// Releases `binder`, and with it each view read out of it, at any
     /// depth, that has no copy of its own.
     fn release(&mut self, binder: CoreBinderId) {
         // A view that releases its own copy is a view again.
         self.copied.remove(&binder);
         self.release_cell(binder);
+        self.release_views(binder);
+    }
+
+    fn release_views(&mut self, binder: CoreBinderId) {
         let views: Vec<CoreBinderId> =
             self.parents.keys().copied().filter(|view| self.held_only_by(*view, binder)).collect();
         for view in views {
@@ -791,6 +849,7 @@ impl ReleasedSoFar {
     /// `binder` gives one reference away: a copy a `Dup` made on this path
     /// if one is left, else its own.
     fn hand_over(&mut self, binder: CoreBinderId) {
+        let binder = self.first_name(binder);
         match self.extra.get_mut(&binder) {
             Some(count) if *count > 1 => *count -= 1,
             Some(_) => {
@@ -800,26 +859,72 @@ impl ReleasedSoFar {
                 self.copied.remove(&binder);
                 if let Some(holder) = self.released_holder(binder) {
                     self.gone.entry(binder).or_insert(Some(holder));
+                    self.release_views(binder);
                 }
             }
             None => self.release(binder),
         }
     }
 
-    /// Releases `binder` alone: a `Reuse` writes its cell in place and a
-    /// drop-specialized match hands its fields over, so their views stay.
+    /// Releases `binder` alone: a drop-specialized match hands its fields
+    /// over, so their views stay.
     fn release_cell(&mut self, binder: CoreBinderId) {
         self.gone.entry(binder).or_insert(None);
     }
 
-    /// The nearest value holding `view`, at any depth, that is released.
+    /// Starts the unique path of `cell`: each field it holds gives its
+    /// reference to the field's name.
+    fn open_shell(&mut self, cell: CoreBinderId) {
+        let names: Vec<CoreBinderId> = self
+            .fields
+            .iter()
+            .filter(|((holder, _), _)| *holder == cell)
+            .map(|(_, name)| *name)
+            .collect();
+        for name in names {
+            self.copied.insert(name);
+            *self.extra.entry(name).or_insert(0) += 1;
+        }
+        self.shells.insert(cell);
+    }
+
+    /// Reuses or frees the cell of a unique path. A field that still has the
+    /// reference it was handed owns it from here, as any other binder does.
+    fn close_shell(&mut self, cell: CoreBinderId) {
+        self.shells.remove(&cell);
+        self.release_cell(cell);
+        let views: Vec<CoreBinderId> = self
+            .parents
+            .iter()
+            .filter(|(_, holder)| **holder == cell)
+            .map(|(view, _)| *view)
+            .collect();
+        for view in views {
+            self.parents.remove(&view);
+            match self.extra.get_mut(&view) {
+                Some(count) if *count > 1 => *count -= 1,
+                Some(_) => {
+                    self.extra.remove(&view);
+                    self.copied.remove(&view);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// The nearest value holding `view`, at any depth, that is released, or
+    /// that handed its fields over. A value with a copy of its own keeps what
+    /// it holds.
     fn released_holder(&self, view: CoreBinderId) -> Option<CoreBinderId> {
         let mut current = view;
         // A view's parent chain is acyclic; the bound is only a guard.
         for _ in 0..64 {
             let &parent = self.parents.get(&current)?;
-            if self.gone.contains_key(&parent) {
+            if self.gone.contains_key(&parent) || self.shells.contains(&parent) {
                 return Some(parent);
+            }
+            if self.copied.contains(&parent) {
+                return None;
             }
             current = parent;
         }
@@ -859,6 +964,9 @@ impl ReleasedSoFar {
             }
             None => false,
         });
+        self.fields.retain(|field, name| other.fields.get(field) == Some(name));
+        self.same.extend(other.same);
+        self.shells.extend(other.shells);
     }
 }
 
@@ -877,6 +985,9 @@ pub(super) fn reads_after_release(expr: &AetherExpr) -> bool {
 /// counts as releasing it. `UnsafeDrop` looks only inside a `Drop`'s
 /// own body; this also covers reads after it, in the body of an enclosing
 /// `let` or after an enclosing match.
+///
+/// Checks too that a path releases only references it has: not one it gave
+/// away, nor a view's that the value it was read out of still holds.
 fn check_reads_after_release(
     expr: &AetherExpr,
     path: &mut ReleasedSoFar,
@@ -918,12 +1029,11 @@ fn check_reads_after_release(
         AetherExpr::Let { var, rhs, body, .. } => {
             path.bind(var);
             check_reads_after_release(rhs, path, errors);
-            if let AetherExpr::TupleField { object, .. } = rhs.as_ref()
+            if let AetherExpr::TupleField { object, index, .. } = rhs.as_ref()
                 && let AetherExpr::Var { var: object, .. } = object.as_ref()
                 && let Some(parent) = object.binder
-                && var.rep.needs_rc()
             {
-                path.parents.insert(var.id, parent);
+                path.view(var, parent, Some(*index));
             }
             check_reads_after_release(body, path, errors);
         }
@@ -960,9 +1070,17 @@ fn check_reads_after_release(
                     arm.bind(binder);
                 }
                 if let Some(parent) = matched {
-                    // An unboxed field is a copy of the value, not a view.
-                    for binder in binders.into_iter().filter(|b| b.rep.needs_rc()) {
-                        arm.parents.insert(binder.id, parent);
+                    if let CorePat::Var(whole) = &alt.pat {
+                        // The matched value itself, under another name.
+                        if whole.rep.needs_rc() {
+                            arm.same.insert(whole.id, arm.first_name(parent));
+                        }
+                    } else {
+                        let named = pat_field_binder_ids(&alt.pat).unwrap_or_default();
+                        for binder in binders {
+                            let index = named.iter().position(|id| *id == Some(binder.id));
+                            arm.view(binder, parent, index);
+                        }
                     }
                 }
                 if let Some(guard) = &alt.guard {
@@ -1050,14 +1168,15 @@ fn check_reads_after_release(
         AetherExpr::Dup { var, body, .. } => {
             if let Some(binder) = var.binder {
                 path.read(binder, errors);
+                let binder = path.first_name(binder);
                 path.copied.insert(binder);
                 *path.extra.entry(binder).or_insert(0) += 1;
             }
             check_reads_after_release(body, path, errors);
         }
-        // Releasing twice is `DoubleDrop`'s to report.
         AetherExpr::Drop { var, body, .. } => {
             if let Some(binder) = var.binder {
+                path.owns(binder, errors);
                 path.hand_over(binder);
             }
             check_reads_after_release(body, path, errors);
@@ -1066,8 +1185,7 @@ fn check_reads_after_release(
         // only the cell is gone, and those binders are no longer views of it.
         AetherExpr::FreeShell { var, body, .. } => {
             if let Some(binder) = var.binder {
-                path.release_cell(binder);
-                path.parents.retain(|_, parent| *parent != binder);
+                path.close_shell(path.first_name(binder));
             }
             check_reads_after_release(body, path, errors);
         }
@@ -1078,20 +1196,34 @@ fn check_reads_after_release(
             for field in fields {
                 path.give(field);
             }
+            // Off a unique path the reuse stands in for a plain release: it
+            // releases the cell's old fields before it writes the new ones.
             if let Some(binder) = token.binder {
-                path.release_cell(binder);
+                let binder = path.first_name(binder);
+                if path.shells.contains(&binder) {
+                    path.close_shell(binder);
+                } else {
+                    path.owns(binder, errors);
+                    path.hand_over(binder);
+                }
             }
         }
         AetherExpr::DropSpecialized { scrutinee, unique_body, shared_body, .. } => {
-            if let Some(binder) = scrutinee.binder {
-                path.read(binder, errors);
-            }
+            let cell = scrutinee.binder.map(|binder| path.first_name(binder));
             let mut shared = path.clone();
+            if let Some(cell) = cell {
+                path.read(cell, errors);
+                if !path.gone.contains_key(&cell) {
+                    path.owns(cell, errors);
+                }
+                path.open_shell(cell);
+            }
             check_reads_after_release(unique_body, path, errors);
             check_reads_after_release(shared_body, &mut shared, errors);
             path.merge(shared);
-            if let Some(binder) = scrutinee.binder {
-                path.release_cell(binder);
+            if let Some(cell) = cell {
+                path.shells.remove(&cell);
+                path.release_cell(cell);
             }
         }
     }
@@ -2623,6 +2755,32 @@ mod tests {
         assert_eq!(contract_errors(&plan(dup(k, give_t_then(v(k))))), vec![]);
         assert!(
             contract_errors(&plan(give_t_then(dup(k, v(k)))))
+                .contains(&AetherErrorKind::UsedAfterRelease)
+        );
+    }
+
+    /// `case xs of other -> ..`: `other` is `xs` itself, not a field of it, so
+    /// either name releases it, and only once.
+    #[test]
+    fn a_name_for_the_whole_matched_value_shares_its_reference() {
+        let mut interner = Interner::new();
+        let [xs, other] = ["xs", "other"].map(|name| interner.intern(name));
+        let (xs, other) = (binder(1, xs), binder(2, other));
+        let zero = || CoreExpr::Lit(CoreLit::Int(0), s());
+        let named = |rhs| {
+            let case = CoreExpr::Case {
+                scrutinee: Box::new(v(xs)),
+                alts: vec![CoreAlt { pat: CorePat::Var(other), guard: None, rhs, span: s() }],
+                join_ty: None,
+                span: s(),
+            };
+            lam(vec![xs], case)
+        };
+        assert_eq!(contract_errors(&named(drop_in(other, zero()))), vec![]);
+        assert_eq!(contract_errors(&named(drop_in(xs, zero()))), vec![]);
+        assert_ne!(contract_errors(&named(drop_in(other, drop_in(xs, zero())))), vec![]);
+        assert!(
+            contract_errors(&named(drop_in(xs, v(other))))
                 .contains(&AetherErrorKind::UsedAfterRelease)
         );
     }
