@@ -1239,11 +1239,13 @@ pub struct Compiler {
     pub(super) module_adt_visibility: HashMap<(Symbol, Symbol), bool>,
     /// The private types of the other modules, for inference to name.
     pub(super) private_types: crate::ast::type_infer::PrivateTypes,
-    pub(super) native_constructor_tags: HashMap<Symbol, i32>,
-    pub(super) next_native_constructor_tag: i32,
     /// How many trailing Float fields each constructor's native cell stores
-    /// raw (proposal 0210 S2). Collected with the tags, from every module.
+    /// raw (proposal 0210 S2). It has every constructor of the build, which is
+    /// also how native lowering knows a constructor's name.
     pub(super) native_constructor_raw: HashMap<Symbol, u8>,
+    /// Whether a native match may tell each constructor of the build by the
+    /// low byte of its tag (`lir::tags::record_byte_tags`).
+    pub(super) native_byte_tags: HashMap<Symbol, bool>,
     pub(super) preloaded_ctor_field_names: HashMap<Symbol, Vec<Symbol>>,
     /// Constructor type metadata from imported interfaces, keyed by
     /// constructor name. Seeds HM inference so imported constructor
@@ -1910,9 +1912,8 @@ impl Compiler {
             module_adt_constructors: HashMap::new(),
             module_adt_visibility: HashMap::new(),
             private_types: Default::default(),
-            native_constructor_tags: HashMap::new(),
-            next_native_constructor_tag: 5,
             native_constructor_raw: HashMap::new(),
+            native_byte_tags: HashMap::new(),
             preloaded_ctor_field_names: HashMap::new(),
             preloaded_ctor_types: HashMap::new(),
             preloaded_adt_variants: HashMap::new(),
@@ -2364,9 +2365,8 @@ impl Compiler {
             preloaded_member_kinds,
             preloaded_adt_ctors,
             preloaded_adt_visibility,
-            preloaded_ctor_tags,
-            preloaded_next_ctor_tag,
             preloaded_ctor_raw,
+            preloaded_byte_tags,
             preloaded_ctor_field_names,
             preloaded_adt_variants,
             preloaded_effect_ops,
@@ -2379,7 +2379,6 @@ impl Compiler {
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
-                5,
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
@@ -2392,9 +2391,8 @@ impl Compiler {
                 self.module_member_is_value.clone(),
                 self.module_adt_constructors.clone(),
                 self.module_adt_visibility.clone(),
-                self.native_constructor_tags.clone(),
-                self.next_native_constructor_tag,
                 self.native_constructor_raw.clone(),
+                self.native_byte_tags.clone(),
                 self.preloaded_ctor_field_names.clone(),
                 self.preloaded_adt_variants.clone(),
                 self.effect_ops_registry.clone(),
@@ -2418,9 +2416,8 @@ impl Compiler {
         self.module_member_is_value = preloaded_member_kinds;
         self.module_adt_constructors = preloaded_adt_ctors;
         self.module_adt_visibility = preloaded_adt_visibility;
-        self.native_constructor_tags = preloaded_ctor_tags;
-        self.next_native_constructor_tag = preloaded_next_ctor_tag;
         self.native_constructor_raw = preloaded_ctor_raw;
+        self.native_byte_tags = preloaded_byte_tags;
         self.preloaded_ctor_field_names = preloaded_ctor_field_names;
         self.preloaded_adt_variants = preloaded_adt_variants;
         self.type_env = TypeEnv::new();
@@ -2450,7 +2447,7 @@ impl Compiler {
         if matches!(mode, LoweringPreparationMode::WithPreloaded) {
             self.collect_module_adt_constructors(program);
         }
-        self.collect_native_constructor_tags(program);
+        self.collect_native_constructor_layouts(program);
         self.collect_module_contracts(program);
         self.collect_effect_declarations(program);
         self.auto_expose_flow_modules();
@@ -2889,7 +2886,7 @@ impl Compiler {
         for statement in &program.statements {
             self.collect_dep_adt_definitions_from_stmt(statement);
         }
-        self.collect_native_constructor_tags(program);
+        self.collect_native_constructor_layouts(program);
         // Proposal 0161 B1: populate alias table before contract collection.
         self.collect_effect_aliases_for_contracts(program);
         self.collect_module_contracts(program);
@@ -3924,33 +3921,16 @@ impl Compiler {
         }
     }
 
-    /// Assign native constructor tags for `program` before compiling anything.
-    ///
-    /// Native builds compile each module with its own `Compiler`, so a module
-    /// only sees the tags for constructors it happens to preload. Numbering
-    /// then restarts per module and the same constructor gets different tags
-    /// in different objects — a value built in one module is matched against
-    /// the wrong tag in another. Seeding every module up front, in one order,
-    /// gives one numbering for the whole program.
-    pub fn seed_native_constructor_tags(&mut self, program: &Program) {
-        self.collect_native_constructor_tags(program);
+    /// Records the constructors `program` declares, before anything compiles.
+    /// A native build calls it for every module, since a module compiled on its
+    /// own sees only the constructors it preloads.
+    pub fn note_native_constructors(&mut self, program: &Program) {
+        self.collect_native_constructor_layouts(program);
     }
 
-    /// The tags assigned so far, plus the next free tag, for handing to
-    /// another `Compiler` that must agree on the numbering.
-    pub fn native_constructor_tag_state(&self) -> (HashMap<Symbol, i32>, i32) {
-        (self.native_constructor_tags.clone(), self.next_native_constructor_tag)
-    }
-
-    /// Adopt a tag numbering produced by [`Self::native_constructor_tag_state`].
-    pub fn adopt_native_constructor_tags(&mut self, tags: HashMap<Symbol, i32>, next: i32) {
-        self.native_constructor_tags = tags;
-        self.next_native_constructor_tag = next;
-    }
-
-    fn collect_native_constructor_tags(&mut self, program: &Program) {
+    fn collect_native_constructor_layouts(&mut self, program: &Program) {
         for statement in &program.statements {
-            self.collect_native_constructor_tags_from_statement(statement);
+            self.collect_native_constructor_layouts_from_statement(statement);
         }
     }
 
@@ -3983,15 +3963,15 @@ impl Compiler {
         }
     }
 
-    fn collect_native_constructor_tags_from_statement(&mut self, statement: &Statement) {
+    fn collect_native_constructor_layouts_from_statement(&mut self, statement: &Statement) {
         match statement {
             Statement::Data { type_params, variants, .. } => {
+                let siblings: Vec<(Symbol, &str)> = variants
+                    .iter()
+                    .map(|variant| (variant.name, self.interner.resolve(variant.name)))
+                    .collect();
+                crate::lir::tags::record_byte_tags(&mut self.native_byte_tags, &siblings);
                 for variant in variants {
-                    self.native_constructor_tags.entry(variant.name).or_insert_with(|| {
-                        let tag = self.next_native_constructor_tag;
-                        self.next_native_constructor_tag += 1;
-                        tag
-                    });
                     let raw =
                         crate::core::raw_float_fields(&variant.fields, type_params, &self.interner);
                     crate::core::record_raw_float_fields(
@@ -4003,7 +3983,7 @@ impl Compiler {
             }
             Statement::Module { body, .. } => {
                 for nested in &body.statements {
-                    self.collect_native_constructor_tags_from_statement(nested);
+                    self.collect_native_constructor_layouts_from_statement(nested);
                 }
             }
             _ => {}
@@ -6781,7 +6761,6 @@ impl Compiler {
         &mut self,
         program: &Program,
         optimize: bool,
-        export_user_ctor_name_helper: bool,
         emit_entry_main: bool,
     ) -> Result<crate::llvm::LlvmModule, Diagnostic> {
         let _ = self.phase_collection(program);
@@ -6819,18 +6798,13 @@ impl Compiler {
             .file_stem()
             .and_then(|s| s.to_str())
             .map(|s| s.replace(['-', '.', ' '], "_"));
-        let imported_constructor_tags: HashMap<String, i32> = self
-            .native_constructor_tags
-            .iter()
-            .map(|(name, tag)| (self.sym(*name).to_string(), *tag))
-            .collect();
         let _ = crate::lir::verify::take_stage_failure();
         let lir = crate::lir::lower::lower_aether_program_with_interner_and_externs(
             &aether,
             Some(&self.interner),
             None,
             Some(&extern_symbols),
-            Some(&imported_constructor_tags),
+            Some(&self.native_byte_tags),
             emit_main,
             entry_qualifier.as_deref(),
         );
@@ -6849,7 +6823,7 @@ impl Compiler {
         let mut module = crate::lir::emit_llvm::emit_llvm_module_with_debug(
             &lir,
             false,
-            export_user_ctor_name_helper,
+            false,
             false,
             debug.as_ref(),
         );

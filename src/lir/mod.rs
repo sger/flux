@@ -20,6 +20,7 @@ pub mod emit_llvm;
 pub mod liveness;
 pub mod lower;
 pub mod run_async_outline;
+pub mod tags;
 pub mod verify;
 
 use std::collections::{HashMap, HashSet};
@@ -586,12 +587,14 @@ pub struct LirProgram {
     /// Index from stable function ID → position in `functions[]`.
     /// Both backends use this to resolve `LirFuncId` references.
     pub func_index: HashMap<LirFuncId, usize>,
-    /// User-defined ADT constructor name → tag ID.
-    /// Built-in constructors (Some=1, Left=2, Right=3, Cons=4) are implicit.
-    /// User constructors start at 5 and are assigned sequentially.
-    pub constructor_tags: HashMap<String, i32>,
+    /// The names of the program's declared constructors. Lowering tells a
+    /// constructor from a function by them; `tags::constructor_tag` gives their tags.
+    pub constructors: std::collections::HashSet<String>,
+    /// The constructors that a match may tell from the others of their type by
+    /// the low byte of the tag (`tags::record_byte_tags`).
+    pub byte_tags: std::collections::HashSet<String>,
     /// How many trailing Float fields each constructor's cell stores raw
-    /// (proposal 0210 S2), keyed like `constructor_tags`. A constructor not
+    /// (proposal 0210 S2), keyed by its name. A constructor not
     /// listed stores none.
     pub constructor_raw: HashMap<String, u8>,
     /// The field names of each constructor this module declares: `None`
@@ -909,7 +912,8 @@ impl LirProgram {
             functions: Vec::new(),
             string_pool: Vec::new(),
             func_index: HashMap::new(),
-            constructor_tags: HashMap::new(),
+            constructors: Default::default(),
+            byte_tags: Default::default(),
             constructor_raw: HashMap::new(),
             constructor_fields: HashMap::new(),
             suspending_extern_symbols: std::collections::HashSet::new(),

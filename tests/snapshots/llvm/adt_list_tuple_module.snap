@@ -28,11 +28,11 @@ source_filename = "flux_lir"
 
 @flux.ctor.0 = private constant {i32, i8, i8, i16, i32, i32, i64, i64} {i32 1073741824, i8 2, i8 242, i16 0, i32 4, i32 2, i64 5, i64 6} , align 8
 
-@flux.ctor.2 = private constant {i32, i8, i8, i16, i32, i32, i64} {i32 1073741824, i8 1, i8 242, i16 0, i32 5, i32 1, i64 7} , align 8
+@flux.ctor.2 = private constant {i32, i8, i8, i16, i32, i32, i64} {i32 1073741824, i8 1, i8 242, i16 0, i32 933643172, i32 1, i64 7} , align 8
 
-@flux_ctor_name.0 = private constant [5 x i8] [i8 87, i8 114, i8 97, i8 112, i8 0]
+@flux_ctor_name.0 = private constant [6 x i8] [i8 69, i8 109, i8 112, i8 116, i8 121, i8 0]
 
-@flux_ctor_name.1 = private constant [6 x i8] [i8 69, i8 109, i8 112, i8 116, i8 121, i8 0]
+@flux_ctor_name.1 = private constant [5 x i8] [i8 87, i8 114, i8 97, i8 112, i8 0]
 
 declare ccc void @flux_dup(i64) nounwind
 
@@ -734,9 +734,9 @@ match.extract.6.30:
 match.adt.31:
   %match.adtptr.32 = inttoptr i64 %v10 to ptr
   %match.adttagptr.33 = getelementptr inbounds %FluxAdt, ptr %match.adtptr.32, i32 0, i32 0
-  %t28 = load i32, ptr %match.adttagptr.33, align 4
-  switch i32 %t28, label %bb4 [
-    i32 5, label %match.extract.6.30
+  %t28 = load i8, ptr %match.adttagptr.33, align 1
+  switch i8 %t28, label %bb4 [
+    i8 164, label %match.extract.6.30
   ]
 match.boxed.29:
   %match.ptr.34 = inttoptr i64 %v10 to ptr
@@ -765,9 +765,9 @@ bb9:
 match.adt.47:
   %match.adtptr.48 = inttoptr i64 %v21 to ptr
   %match.adttagptr.49 = getelementptr inbounds %FluxAdt, ptr %match.adtptr.48, i32 0, i32 0
-  %t45 = load i32, ptr %match.adttagptr.49, align 4
-  switch i32 %t45, label %bb8 [
-    i32 6, label %bb10
+  %t45 = load i8, ptr %match.adttagptr.49, align 1
+  switch i8 %t45, label %bb8 [
+    i8 20, label %bb10
   ]
 match.boxed.46:
   %match.ptr.50 = inttoptr i64 %v21 to ptr
@@ -790,14 +790,14 @@ entry:
 define ccc ptr @flux_user_ctor_name(i32 %ctor_tag) nounwind uwtable {
 ctor_name.entry:
   switch i32 %ctor_tag, label %ctor_name.default [
-    i32 5, label %ctor_name.case.0
-    i32 6, label %ctor_name.case.1
+    i32 306041364, label %ctor_name.case.0
+    i32 933643172, label %ctor_name.case.1
   ]
 ctor_name.case.0:
-  %ctor_name.ptr.0 = getelementptr inbounds [5 x i8], ptr @flux_ctor_name.0, i32 0, i32 0
+  %ctor_name.ptr.0 = getelementptr inbounds [6 x i8], ptr @flux_ctor_name.0, i32 0, i32 0
   ret ptr %ctor_name.ptr.0
 ctor_name.case.1:
-  %ctor_name.ptr.1 = getelementptr inbounds [6 x i8], ptr @flux_ctor_name.1, i32 0, i32 0
+  %ctor_name.ptr.1 = getelementptr inbounds [5 x i8], ptr @flux_ctor_name.1, i32 0, i32 0
   ret ptr %ctor_name.ptr.1
 ctor_name.default:
   ret ptr null
