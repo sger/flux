@@ -11,7 +11,7 @@ code.
 
 | Project | What it models | Rust code | Proved so far |
 |---|---|---|---|
-| [`aether`](aether/README.md) | When memory is copied, released and reused | `src/aether/verify.rs` | Nothing yet: the examples are checked, the main theorem is still to do |
+| [`aether`](aether/README.md) | When memory is copied, released and reused | `src/aether/verify.rs` | Nothing yet: the examples are checked and real plans are compared, the main theorem is still to do |
 
 ## Run it
 
@@ -59,6 +59,42 @@ proof. There is no separate test command: a claim that is false doesn't compile.
 For editing, use VS Code with the **Lean 4** extension and open the
 `proofs/aether` folder itself. It shows errors, and the state of a proof, as
 you type.
+
+## Compare with the compiler
+
+The model is written by hand, so it can drift from the Rust code. To catch that,
+the compiler can write out the ownership plan of each function, with the answer
+`verify.rs` gave. The `compare` program reads those plans and runs the Lean
+checker on them. From the root of the repository:
+
+```sh
+cargo build --features llvm
+(cd proofs/aether && lake build)
+target/debug/flux tests/parity/bench_rbtree_del.flx --no-cache -O --dump-aether=plans \
+  | proofs/aether/.lake/build/bin/compare
+```
+
+Every Flux file, for one way of compiling:
+
+```sh
+find tests examples lib -name '*.flx' | while read -r file; do
+  target/debug/flux "$file" --no-cache -O --dump-aether=plans < /dev/null 2> /dev/null
+done | proofs/aether/.lake/build/bin/compare
+```
+
+Without `-O`, and with `--native`, the compiler makes different plans, so run
+those too after a change to `src/aether/`. A file that doesn't compile writes no
+plans.
+
+`compare` names each function the two disagree on and exits with 1 if there is
+one. It also counts the functions it was given no plan for, and why.
+- **Only the model rejects:** `verify.rs` misses a rule, or the model or the
+  exporter (`src/aether/export.rs`) is wrong.
+- **Only `verify.rs` rejects:** the model misses a rule, or `verify.rs` is too
+  strict.
+
+Agreement on every plan is a test, not a proof. It says nothing about a kind of
+mistake that no plan contains.
 
 ## Read a failure
 
@@ -119,6 +155,10 @@ If you change a rule in `src/aether/verify.rs`:
    Look for `E999` in `.verify/my-change/results.tsv`. A file that is newly
    there means a compiler bug or a rule that is too strict. A few test programs
    are meant to fail with `E999`.
+5. [Compare](#compare-with-the-compiler) the two checkers on real plans.
+
+If you add a kind of expression or a pattern to Aether, `src/aether/export.rs`
+has to write it too, or skip it with a reason.
 
 ## Rules for proofs
 
@@ -131,9 +171,8 @@ If you change a rule in `src/aether/verify.rs`:
 
 ## What comes next
 
-1. Export real plans from the compiler and compare the Lean checker's answers
-   with those of `verify.rs`.
-2. Extend the model to cover more of those plans, calls and borrowed parameters
+1. Close the gaps in `verify.rs` that the model shows.
+2. Extend the model to the functions the comparison skips, those with a handler
    first.
 3. Prove that a plan the checker accepts never uses freed memory and never frees
    it twice.
