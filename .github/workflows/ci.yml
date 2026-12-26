@@ -28,17 +28,16 @@ jobs:
   # exhausted the old 20-minute budget mid-suite. Tests still wait for lint:
   # lint fails in about two minutes, and without the wait a lint failure left
   # three runners on a 35-minute suite whose result no longer mattered.
+  #
+  # They wait for the Linux lint only. GitHub cancels a job that gets no runner
+  # within 15 minutes, which is common for macOS, and a cancelled lint would
+  # skip the tests on every system.
   lint:
-    name: lint (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: lint (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
-
-    steps:
+    steps: &lint-steps
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -63,6 +62,18 @@ jobs:
       - name: Tidy
         if: ${{ runner.os == 'Linux' }}
         run: cargo xtask tidy
+
+  lint-other:
+    name: lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    steps: *lint-steps
 
   test:
     name: test (${{ matrix.os }})
