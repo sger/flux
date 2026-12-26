@@ -120,7 +120,7 @@ pub fn sync(root: &Path, options: &Options) -> Result<bool, String> {
         for (index, change) in changes.iter().enumerate() {
             let number = github.apply(change).map_err(|e| {
                 format!(
-                    "{}: {e}\n{index} of {} changes are made; run it again for the rest",
+                    "{}: {e}\n{index} of {} changes are made; wait a minute, since GitHub's list is slow to show a new issue, then run it again for the rest",
                     change.id,
                     changes.len()
                 )
