@@ -612,10 +612,11 @@ def frame_variables(frame):
 # handler, each leaving a `$cont$` closure (named `f (resumed after L:C)` in
 # the DWARF) that runs the rest of it. The handler's arm gets them as
 # `resume`: one such closure, or the runtime's compose trampoline holding
-# them, innermost first, as its first captures. A prompt that passed a yield
-# on holds the frames below it the same way, after three captures of its own
-# (@KI-238). While the arm runs, they are the frames it suspended; while
-# `resume` runs them, the ones still to run sit in that closure.
+# them, innermost first, as its first captures. While the arm runs, they are
+# the frames it suspended; while `resume` runs them, the ones still to run sit
+# in that closure.
+# @KI-238: a prompt that passed a yield on holds the frames below it the same
+# way, after three captures of its own.
 
 RESUMED = re.compile(r"^(.*) \(resumed after (\d+):(\d+)\)$")
 TRAMPOLINE = "flux_compose_trampoline.closure_entry"

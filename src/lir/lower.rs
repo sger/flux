@@ -4461,8 +4461,9 @@ impl<'a> FnLower<'a> {
             // continuation over "the rest of the work" and the emit
             // pipeline's yield-check branch fires. `result` is bound as a
             // block param of the cont block: the resume value when the
-            // continuation is invoked, or, @KI-244, the value of a clause
-            // the runtime ran in place.
+            // continuation is invoked.
+            // @KI-244: it is a clause's value when the runtime ran the clause
+            // in place.
             let sink = self.fresh_var();
             self.emit(LirInstr::PrimCall {
                 dst: Some(sink),

@@ -836,10 +836,9 @@ pub enum CorePrimOp {
     UnboxInt = 246,
     /// A uniform word's Int, raw. Consumes its argument.
     UnboxIntMove = 247,
-    /// `resume(v, s)` in a clause that runs in place, with `v` given back
-    /// where the call was: writes `s` as the state of the handler whose
-    /// clause is running. Args: (s). Only the LIR lowerer emits it
-    /// (@KI-247).
+    /// @KI-247: `resume(v, s)` in a clause that runs in place, with `v` given
+    /// back where the call was: writes `s` as the state of the handler whose
+    /// clause is running. Args: (s). Only the LIR lowerer emits it.
     InPlaceSetState = 248,
 
     // ── Float boxing (native raw Floats, proposal 0210) ───────────────
@@ -854,8 +853,8 @@ pub enum CorePrimOp {
     FNeg = 252,
 
     /// The element at an index, or a default when the index is outside the
-    /// array. Args: (array, index, default). Lends all three; the result
-    /// has a reference of its own (@KI-261).
+    /// array. Args: (array, index, default). Lends all three.
+    /// @KI-261: the result has a reference of its own.
     ArrayGetOr = 253,
     // ── Next free ID: 254 ─────────────────────────────────────────────
 }
