@@ -1,11 +1,8 @@
 # Aether's ownership rules in Lean
 
 A small Lean 4 model of Aether plans and of the checks in
-`src/aether/verify.rs`. The goal is to prove that a plan the checker accepts
-never uses a freed cell and never frees one twice.
-
-**Status: the theorem is not proved yet.** The model, the checker and the
-examples are here, and the build checks every example. The checker can also be
+`src/aether/verify.rs`, with a proof that a plan the checker accepts never misuses
+memory. The build checks the proof and every example. The checker can also be
 [compared](../README.md#compare-with-the-compiler) with `verify.rs` on the plans
 the compiler makes.
 
@@ -25,8 +22,45 @@ no other dependencies.
 | `Aether/Run.lean` | A counted heap, and an interpreter that returns a fault when a program misuses memory |
 | `Aether/Check.lean` | The checker, with errors named after `AetherErrorKind` |
 | `Aether/Examples.lean` | Programs that must run clean and programs that must be rejected |
+| `Aether/Count.lean` | Proofs about counts and releasing |
+| `Aether/Sound.lean` | The invariant, a lemma for each step, and the theorem |
 | `Aether/Read.lean` | Reads the plans that `flux --dump-aether=plans` writes |
 | `Compare.lean` | Compares this checker's answers with those of `verify.rs` |
+
+## What is proved
+
+```lean
+theorem check_sound (e : Expr) (a : check e = true) : fault? e = none
+```
+
+If the checker accepts a plan, then running it, and releasing its result as a
+caller would, never:
+- reads or releases a freed cell
+- reads a shell, or frees a cell that still owns its fields
+- reuses a cell for a value of another size
+
+It holds for every plan the model can express, with no limit on size. The proof
+uses all four of the rules that `Check.lean` can switch off: without any one of
+them it doesn't build.
+
+**It is about this model.** It doesn't say that `verify.rs` or the compiler is
+correct. The comparison links the two, and that is a test. Nor does it say
+anything about leaks: an accepted plan may leave cells behind.
+
+### How it goes
+
+`Count.lean` is about the heap alone. If every cell's count covers the references
+to it, then giving some of those references up can't fault.
+
+`Sound.lean` relates the heap to what the checker knows (`Inv`). Every step that
+the checker accepts keeps that relation. Induction over the plan does the rest.
+
+The idea that counts match references is from *Perceus: Garbage Free Reference
+Counting with Reuse* (Reinking, Xie, de Moura and Leijen, 2021; the proofs are in
+the extended report, MSR-TR-2020-42). The paper proves that the pass that inserts
+`dup` and `drop` is right. Here it is the check that is proved, for any plan. The
+paper leaves its optimizations out of its proofs, so reuse, the unique path and
+views are worked out here.
 
 ## How a real plan is written
 
