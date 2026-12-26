@@ -80,6 +80,12 @@ For the native backend, the CLI calls native-specific helpers on
 - `structured_ir` is retired and should not be reintroduced into production paths.
 - Aether is not a second semantic IR. It is a backend-only lowering product
   derived from Core for maintained RC backends.
+- After parsing, a phase works from facts that earlier phases hand it. When a
+  fact is missing, it reports an error, an internal one if only a compiler bug
+  can cause it. It doesn't guess the fact from a name or a shape, use a default or
+  skip a check. In KI-107 the arity check got no type for a generic function and
+  let the call through, and native code then ran it with the wrong number of
+  arguments.
 
 ## Directory Map
 
