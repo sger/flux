@@ -2759,6 +2759,64 @@ mod tests {
         );
     }
 
+    /// `f(first, second)`, which takes both.
+    fn give_two(f: CoreBinder, first: CoreExpr, second: CoreExpr) -> CoreExpr {
+        CoreExpr::AetherCall {
+            func: Box::new(v(f)),
+            args: vec![first, second],
+            arg_modes: vec![crate::aether::borrow_infer::BorrowMode::Owned; 2],
+            guarded_borrowed_args: vec![false; 2],
+            owned_after: Vec::new(),
+            span: s(),
+        }
+    }
+
+    fn let_in(var: CoreBinder, rhs: CoreExpr, body: CoreExpr) -> CoreExpr {
+        CoreExpr::Let { var, rhs: Box::new(rhs), body: Box::new(body), span: s() }
+    }
+
+    #[test]
+    fn a_value_given_twice_to_one_call_needs_a_copy() {
+        let mut interner = Interner::new();
+        let [f, x] = ["f", "x"].map(|name| interner.intern(name));
+        let (f, x) = (binder(1, f), binder(2, x));
+        let copied = lam(vec![f, x], give_two(f, dup(x, v(x)), v(x)));
+        assert_eq!(contract_errors(&copied), vec![]);
+        let twice = lam(vec![f, x], give_two(f, v(x), v(x)));
+        assert!(!contract_errors(&twice).is_empty(), "f(x, x) has one reference to give");
+    }
+
+    #[test]
+    fn a_value_stored_twice_in_one_cell_needs_a_copy() {
+        let mut interner = Interner::new();
+        let x = binder(1, interner.intern("x"));
+        let cell = |head| {
+            let fields = vec![head, v(x)];
+            lam(vec![x], CoreExpr::Con { tag: CoreTag::Cons, fields, span: s() })
+        };
+        assert_eq!(contract_errors(&cell(dup(x, v(x)))), vec![]);
+        assert!(!contract_errors(&cell(v(x))).is_empty(), "[x | x] has one reference to store");
+    }
+
+    #[test]
+    fn a_value_given_away_under_a_second_name_is_gone() {
+        let mut interner = Interner::new();
+        let [f, x, y, a] = ["f", "x", "y", "a"].map(|name| interner.intern(name));
+        let (f, x, y, a) = (binder(1, f), binder(2, x), binder(3, y), binder(4, a));
+        let given = let_in(a, give(f, v(y)), drop_in(x, v(a)));
+        let plan = lam(vec![f, x], let_in(y, v(x), given));
+        assert!(!contract_errors(&plan).is_empty(), "y and x are one reference");
+    }
+
+    #[test]
+    fn a_value_dropped_under_a_second_name_is_gone() {
+        let mut interner = Interner::new();
+        let [f, x, y] = ["f", "x", "y"].map(|name| interner.intern(name));
+        let (f, x, y) = (binder(1, f), binder(2, x), binder(3, y));
+        let plan = lam(vec![f, x], let_in(y, v(x), drop_in(y, give(f, v(x)))));
+        assert!(!contract_errors(&plan).is_empty(), "y and x are one reference");
+    }
+
     /// `case xs of other -> ..`: `other` is `xs` itself, not a field of it, so
     /// either name releases it, and only once.
     #[test]
