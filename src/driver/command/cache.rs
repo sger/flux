@@ -450,7 +450,8 @@ fn print_native_cache_summary(
     };
     let source_hash = hash_bytes(source.as_bytes());
     let semantic_config_hash = compute_semantic_config_hash(strict_mode, optimize_mode);
-    let cache_key = compute_native_cache_key(&source_hash, &semantic_config_hash);
+    // This looks at one module, so it finds the object programs share.
+    let cache_key = compute_native_cache_key(&source_hash, &semantic_config_hash, &[]);
     let native_cache = NativeModuleCache::new(cache_layout.native_dir());
 
     println!("module: {}", module_path.display());

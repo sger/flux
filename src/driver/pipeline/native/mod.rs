@@ -4,20 +4,30 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "llvm")]
+use crate::{
+    bytecode::bytecode_cache::hash_bytes,
+    lir::{
+        LirProgram,
+        emit_llvm::{emit_llvm_module_with_options, emit_user_ctor_name_helper},
+    },
+    llvm::{
+        LlvmModule,
+        pipeline::{RuntimeVariant, compile_ir_to_object, ensure_runtime_lib},
+        render_module, target,
+    },
+    shared::hex,
+};
 use crate::{
     diagnostics::Diagnostic,
     shared::cache_paths::CacheLayout,
     syntax::{interner::Interner, module_graph::ModuleGraph},
 };
 #[cfg(feature = "llvm")]
-use crate::{
-    lir::{LirProgram, emit_llvm::emit_llvm_module_with_options},
-    llvm::{
-        pipeline::{RuntimeVariant, compile_ir_to_object, ensure_runtime_lib},
-        render_module, target,
-    },
-};
+use std::collections::BTreeSet;
 
+#[cfg(feature = "llvm")]
+pub(crate) mod constructors;
 #[cfg(feature = "llvm")]
 mod parallel;
 
@@ -107,46 +117,45 @@ pub(crate) fn compile_native_support_object(
 }
 
 #[cfg(feature = "llvm")]
-/// Builds or reuses the object that defines `flux_program_hash`, the hash a
-/// tape names this program by (proposal 0188 S9b). Linked into every native
-/// program, so the program writes and checks tapes without the driver.
+/// Builds or reuses the object with what belongs to one program: the hash a
+/// tape names it by (`flux_program_hash`, proposal 0188 S9b), so the program
+/// writes and checks tapes without the driver, and the names of its
+/// `constructors`, which the runtime prints. Linked into every native program.
 /// Returns the object, and whether it was built by this call: a binary
 /// linked before then names another program.
-pub(crate) fn compile_program_hash_object(
+pub(crate) fn compile_program_object(
     cache_layout: &CacheLayout,
     no_cache: bool,
     program_hash: &str,
+    constructors: &BTreeSet<String>,
 ) -> Result<(PathBuf, bool), String> {
-    let digest = program_hash.trim_start_matches("sha256:");
-    let name = format!(
-        "flux_program_{}.{}",
-        &digest[..digest.len().min(16)],
-        if cfg!(windows) { "obj" } else { "o" }
-    );
-    let object_path = if no_cache {
-        let dir = native_temp_dir(cache_layout);
-        let _ = std::fs::create_dir_all(&dir);
-        dir.join(name)
+    let mut module = LlvmModule::new();
+    module.target_triple = Some(target::host_triple());
+    module.data_layout = target::host_data_layout();
+    emit_user_ctor_name_helper(&mut module, constructors);
+    let mut ll_text = render_module(&module);
+    ll_text.push_str(&format!(
+        "\n@flux_program_hash = constant [{} x i8] c\"{program_hash}\\00\", align 1\n",
+        program_hash.len() + 1,
+    ));
+
+    // Named by all it holds: the program hash alone covers neither the
+    // standard library's constructors nor the compiler that made the tags.
+    let digest = hex::encode(&hash_bytes(ll_text.as_bytes()));
+    let name =
+        format!("flux_program_{}.{}", &digest[..16], if cfg!(windows) { "obj" } else { "o" });
+    let dir = if no_cache {
+        native_temp_dir(cache_layout)
     } else {
-        let dir = cache_layout.native_dir().join("program_hash");
-        let _ = std::fs::create_dir_all(&dir);
-        dir.join(name)
+        cache_layout.native_dir().join("program_hash")
     };
+    let _ = std::fs::create_dir_all(&dir);
+    let object_path = dir.join(name);
     if !no_cache && object_path.exists() {
         return Ok((object_path, false));
     }
-    let mut ll_text = String::new();
-    if let Some(layout) = target::host_data_layout() {
-        ll_text.push_str(&format!("target datalayout = \"{layout}\"\n"));
-    }
-    ll_text.push_str(&format!(
-        "target triple = \"{}\"\n@flux_program_hash = constant [{} x i8] c\"{}\\00\", align 1\n",
-        target::host_triple(),
-        program_hash.len() + 1,
-        program_hash
-    ));
     compile_ir_to_object(&ll_text, &object_path, 0)
-        .map_err(|err| format!("native program hash object compilation failed: {err}"))?;
+        .map_err(|err| format!("native program object compilation failed: {err}"))?;
     Ok((object_path, true))
 }
 

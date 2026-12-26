@@ -32,14 +32,14 @@ fn compile_to_llvm_ir(src: &str) -> String {
     emit_llvm_ir(&lir)
 }
 
-fn compile_per_module_llvm_ir(src: &str, export_user_ctor_name_helper: bool) -> String {
+fn compile_per_module_llvm_ir(src: &str) -> String {
     let mut parser = Parser::new(Lexer::new(src));
     let program = parser.parse_program();
     assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
     let interner = parser.take_interner();
     let mut compiler = Compiler::new_with_interner("<test>", interner);
     let llvm = compiler
-        .lower_to_lir_llvm_module_per_module(&program, false, export_user_ctor_name_helper, true)
+        .lower_to_lir_llvm_module_per_module(&program, false, true)
         .expect("per-module lowering should succeed");
     flux::llvm::render_module(&llvm)
 }
@@ -488,7 +488,7 @@ fn main() {
 }
 
 #[test]
-fn per_module_adt_owner_emits_ctor_name_helper_without_main() {
+fn a_module_leaves_constructor_names_to_the_program_ki356() {
     let rendered = compile_per_module_llvm_ir(
         r#"
 module Colors {
@@ -502,13 +502,9 @@ module Colors {
     }
 }
 "#,
-        true,
     );
 
-    assert!(
-        rendered.contains("@flux_user_ctor_name"),
-        "expected ctor-name helper in per-module LLVM output"
-    );
+    assert!(!rendered.contains("@flux_user_ctor_name"), "{rendered}");
 }
 
 #[test]

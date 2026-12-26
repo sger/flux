@@ -630,7 +630,7 @@ fn module_ir(source: &str, level: flux::debuginfo::DebugLevel) -> String {
     let mut compiler = Compiler::new_with_interner("app.flx", interner);
     compiler.set_debug_level(level);
     let module = compiler
-        .lower_to_lir_llvm_module_per_module(&program, false, false, true)
+        .lower_to_lir_llvm_module_per_module(&program, false, true)
         .expect("the module compiles");
     flux::llvm::render_module(&module)
 }

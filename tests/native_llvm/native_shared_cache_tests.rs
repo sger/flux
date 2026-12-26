@@ -371,3 +371,31 @@ fn main() with IO {
     assert_eq!(run_native(&scratch, "first.flx").trim(), "1");
     assert_eq!(run_native(&scratch, "second.flx").trim(), "Pear(3)\n2");
 }
+
+/// `Aelm` and `Fiyy` hash to the same tag, so natively a value of one could be
+/// taken for the other. The VM compares names and runs the program (KI-145).
+#[test]
+fn two_constructors_with_one_tag_are_an_error_ki145() {
+    let scratch = Scratch::new("tag-clash");
+    scratch.write(
+        "clash.flx",
+        "type Fruit = Aelm | Fiyy(Int)\n\nfn main() with IO { print(Fiyy(1)) }\n",
+    );
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_flux"))
+            .current_dir(scratch.path())
+            .arg("clash.flx")
+            .args(args)
+            .args(scratch.seeded_cache_args())
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run flux")
+    };
+    assert_eq!(String::from_utf8_lossy(&run(&[]).stdout).trim(), "Fiyy(1)");
+    let native = run(&["--native"]);
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    assert!(!native.status.success(), "{stderr}");
+    for part in ["E493", "`Aelm`", "`Fiyy`", "Rename one of them"] {
+        assert!(stderr.contains(part), "no {part}:\n{stderr}");
+    }
+}
