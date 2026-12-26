@@ -427,50 +427,16 @@ impl Value {
 
     /// Converts a value to interpolation-friendly string text.
     ///
-    /// Unlike [`std::fmt::Display`], strings are returned without quotes.
-    /// This helper is used by interpolation and string conversion base_functions.
+    /// A string on its own is returned without quotes. Any other value reads
+    /// as [`std::fmt::Display`] writes it, quotes around inner strings
+    /// included. Used by interpolation and by panic messages.
     pub fn to_string_value(&self) -> String {
         match self {
-            Value::Uninit => "<uninit>".to_string(),
-            Value::Integer(v) => v.to_string(),
-            Value::Float(v) => v.to_string(),
-            Value::Boolean(v) => v.to_string(),
             Value::String(v) => v.to_string(),
-            Value::None => "None".to_string(),
-            Value::Unit => "()".to_string(),
-            Value::EmptyList => "[]".to_string(),
-            Value::Some(v) => format!("Some({})", v.to_string_value()),
-            Value::Left(_) => "Left({})".to_string(),
-            Value::Right(_) => "Right({})".to_string(),
             Value::ReturnValue(v) => v.to_string_value(),
-            Value::Function(_) => "<function>".to_string(),
-            Value::Closure(_) => "<closure>".to_string(),
-            Value::Array(elements) => {
-                let items: Vec<String> = elements.iter().map(|e| e.to_string()).collect();
-                format!("[|{}|]", items.join(", "))
-            }
-            Value::Tuple(elements) => {
-                let items: Vec<String> = elements.iter().map(|e| e.to_string()).collect();
-                match items.len() {
-                    0 => "()".to_string(),
-                    1 => format!("({},)", items[0]),
-                    _ => format!("({})", items.join(", ")),
-                }
-            }
-            Value::Cons(_) => self.to_string(), // uses Display impl
-            Value::HashMap(node) => crate::runtime::hamt::format_hamt(node),
-            Value::Adt(adt) => {
-                if adt.fields.is_empty() {
-                    adt.constructor.to_string()
-                } else {
-                    let items: Vec<String> =
-                        adt.fields.iter().map(|v| v.to_string_value()).collect();
-                    format!("{}({})", adt.constructor, items.join(", "))
-                }
-            }
-            Value::AdtUnit(name) => name.to_string(),
-            Value::Continuation(_) => "<continuation>".to_string(),
-            Value::HandlerDescriptor(_) | Value::PerformDescriptor(_) => "<internal>".to_string(),
+            // @KI-343: a second copy of the cases here had `Left` and `Right`
+            // wrong, and quoted differently from native code.
+            _ => self.to_string(),
         }
     }
 

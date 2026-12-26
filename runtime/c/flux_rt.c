@@ -3399,53 +3399,14 @@ int64_t flux_to_string(int64_t val) {
     return flux_string_new("<value>", 7);
 }
 
+/* The text of one interpolated value. Only a string on its own goes without
+ * quotes; `Some("a")` keeps them, as every other constructor does.
+ * @KI-343: this must agree with Value::to_string_value in the VM. */
 int64_t flux_to_string_value(int64_t val) {
-    /* Integer */
-    if (flux_is_int(val)) return flux_int_to_string(val);
-
-    /* Sentinel values */
-    if (val == FLUX_NONE)       return flux_string_new("None", 4);
-    if (val == FLUX_UNIT)       return flux_string_new("()", 2);
-    if (val == FLUX_TRUE)       return flux_string_new("true", 4);
-    if (val == FLUX_FALSE)      return flux_string_new("false", 5);
-    if (val == FLUX_EMPTY_LIST) return flux_string_new("[]", 2);
-
-    /* Heap pointer */
-    if (flux_is_ptr(val)) {
-        void *ptr = flux_untag_ptr(val);
-        uint8_t obj = flux_obj_tag(ptr);
-
-        if (obj == FLUX_OBJ_FLOAT) {
-            return flux_float_to_string(val);
-        }
-        if (obj == FLUX_OBJ_STRING) {
-            return flux_string_new(flux_string_data(val), flux_string_len(val));
-        }
-        if (obj == FLUX_OBJ_ADT) {
-            int32_t ctor_tag = *(int32_t *)ptr;
-            int32_t field_count = flux_adt_count(ptr);
-            int64_t *fields = (int64_t *)((char *)ptr + 8);
-            char buf[4096];
-            int pos = 0;
-
-            if (ctor_tag == 1 && field_count >= 1) {
-                pos += snprintf(buf + pos, sizeof(buf) - pos, "Some(");
-                int64_t s = flux_to_string_value(fields[0]);
-                const char *sd = flux_string_data(s);
-                uint32_t sl = flux_string_len(s);
-                if (pos + sl < sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-                flux_drop(s);
-                pos += snprintf(buf + pos, sizeof(buf) - pos, ")");
-                return flux_string_new(buf, (uint32_t)pos);
-            }
-            if (ctor_tag == 0 && field_count == 0) {
-                return flux_string_new("None", 4);
-            }
-        }
-
-        return flux_to_string(val);
+    if (flux_is_ptr(val) && flux_obj_tag(flux_untag_ptr(val)) == FLUX_OBJ_STRING) {
+        return flux_string_new(flux_string_data(val), flux_string_len(val));
     }
-    return flux_string_new("<value>", 7);
+    return flux_to_string(val);
 }
 
 static int64_t flux_read_lines_untaped(int64_t path) {
