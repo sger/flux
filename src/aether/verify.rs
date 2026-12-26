@@ -731,8 +731,9 @@ struct ReleasedSoFar {
     /// index. The cell holds one reference per field, however many times it is
     /// matched.
     fields: HashMap<(CoreBinderId, usize), CoreBinderId>,
-    /// Later names of a value, by its first: a field matched again, or a whole
-    /// value named by its arm. They share what the first name holds.
+    /// Later names of a value, by its first: a field matched again, a whole
+    /// value named by its arm, or `let y = x`. They share what the first name
+    /// holds.
     same: HashMap<CoreBinderId, CoreBinderId>,
     /// Values on their unique path whose cell is still to be reused or freed.
     /// Each field's reference has gone to its name.
@@ -833,16 +834,52 @@ impl ReleasedSoFar {
     /// reference over, and the receiver may free it, with every view read
     /// out of it that has no copy of its own (audit L9).
     fn give(&mut self, arg: &AetherExpr) {
-        // `dup x in x` hands over the copy the `Dup` made.
-        if let AetherExpr::Dup { body, .. } = arg {
-            return self.give(body);
-        }
-        if let AetherExpr::Var { var, .. } = arg
-            && let Some(binder) = var.binder
-            && self.local.contains(&binder)
-            && !self.unboxed.contains(&binder)
-        {
+        if let Some(binder) = self.counted_name(arg) {
             self.hand_over(binder);
+        }
+    }
+
+    /// Gives each of `args` to one receiver. They were all read before any was
+    /// given, so only this can tell that two of them share one reference.
+    fn give_all<'a>(
+        &mut self,
+        args: impl Iterator<Item = &'a AetherExpr> + Clone,
+        errors: &mut Vec<AetherError>,
+    ) {
+        // The read has reported these already.
+        let gone_before: HashSet<CoreBinderId> = args
+            .clone()
+            .filter_map(|arg| self.counted_name(arg))
+            .filter(|binder| self.gone.contains_key(binder))
+            .collect();
+        for arg in args {
+            if let Some(binder) = self.counted_name(arg)
+                && !self.extra.contains_key(&binder)
+                && !gone_before.contains(&binder)
+                && let Some(holder) = self.gone.get(&binder)
+            {
+                let message = match holder {
+                    None => format!("binder {binder:?} is given away twice with one reference"),
+                    Some(holder) => {
+                        format!("view {binder:?} is given away with {holder:?}, which holds it")
+                    }
+                };
+                errors.push(AetherError { kind: AetherErrorKind::DoubleDrop, message });
+            }
+            self.give(arg);
+        }
+    }
+
+    /// The first name of the counted local value that `expr` gives, if it is
+    /// one. `dup x in x` gives `x`, by the copy the `Dup` made.
+    fn counted_name(&self, expr: &AetherExpr) -> Option<CoreBinderId> {
+        match expr {
+            AetherExpr::Dup { body, .. } => self.counted_name(body),
+            AetherExpr::Var { var, .. } => var
+                .binder
+                .filter(|binder| self.local.contains(binder) && !self.unboxed.contains(binder))
+                .map(|binder| self.first_name(binder)),
+            _ => None,
         }
     }
 
@@ -1020,11 +1057,12 @@ fn check_reads_after_release(
             for arg in args {
                 check_reads_after_release(arg, path, errors);
             }
-            for (arg, mode) in args.iter().zip(arg_modes) {
-                if *mode == super::borrow_infer::BorrowMode::Owned {
-                    path.give(arg);
-                }
-            }
+            let taken = args
+                .iter()
+                .zip(arg_modes)
+                .filter(|(_, mode)| **mode == super::borrow_infer::BorrowMode::Owned)
+                .map(|(arg, _)| arg);
+            path.give_all(taken, errors);
         }
         AetherExpr::Let { var, rhs, body, .. } => {
             path.bind(var);
@@ -1034,6 +1072,11 @@ fn check_reads_after_release(
                 && let Some(parent) = object.binder
             {
                 path.view(var, parent, Some(*index));
+            }
+            if var.rep.needs_rc()
+                && let Some(first) = path.counted_name(rhs)
+            {
+                path.same.insert(var.id, first);
             }
             check_reads_after_release(body, path, errors);
         }
@@ -1104,19 +1147,15 @@ fn check_reads_after_release(
             for field in fields {
                 check_reads_after_release(field, path, errors);
             }
-            for field in fields {
-                path.give(field);
-            }
+            path.give_all(fields.iter(), errors);
         }
         AetherExpr::PrimOp { op, args, .. } => {
             for arg in args {
                 check_reads_after_release(arg, path, errors);
             }
-            for (index, arg) in args.iter().enumerate() {
-                if op.takes_arg(index) {
-                    path.give(arg);
-                }
-            }
+            let taken =
+                args.iter().enumerate().filter(|(i, _)| op.takes_arg(*i)).map(|(_, arg)| arg);
+            path.give_all(taken, errors);
         }
         // The runtime takes an effect's arguments, and releases them after
         // the clause.
@@ -1124,9 +1163,7 @@ fn check_reads_after_release(
             for arg in args {
                 check_reads_after_release(arg, path, errors);
             }
-            for arg in args {
-                path.give(arg);
-            }
+            path.give_all(args.iter(), errors);
         }
         AetherExpr::MemberAccess { object, .. } | AetherExpr::TupleField { object, .. } => {
             check_reads_after_release(object, path, errors)
@@ -1193,9 +1230,7 @@ fn check_reads_after_release(
             for field in fields {
                 check_reads_after_release(field, path, errors);
             }
-            for field in fields {
-                path.give(field);
-            }
+            path.give_all(fields.iter(), errors);
             // Off a unique path the reuse stands in for a plain release: it
             // releases the cell's old fields before it writes the new ones.
             if let Some(binder) = token.binder {
