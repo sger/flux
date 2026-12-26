@@ -88,8 +88,8 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
                 {
                     args[1].clone()
                 }
-                // The left operand runs first, so the right one may be skipped;
-                // the left one is discarded only when pure (@KI-200).
+                // The left operand runs first, so the right one may be skipped.
+                // @KI-200: the left one is discarded only when pure.
                 (CorePrimOp::And, [CoreExpr::Lit(CoreLit::Bool(false), _), _]) => {
                     CoreExpr::Lit(CoreLit::Bool(false), span)
                 }

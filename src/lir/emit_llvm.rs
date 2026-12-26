@@ -3096,8 +3096,8 @@ impl<'a> FnEmitter<'a> {
     /// that configuration `yield_cont` is populated for every normal Call.
     /// `sentinel_result`: the call's result, when the callee gives back
     /// `FLUX_YIELD_SENTINEL` exactly when it yields, so the check compares it
-    /// instead of calling `flux_is_yielding`. Every call but an async
-    /// primop's passes it (@KI-259).
+    /// instead of calling `flux_is_yielding`.
+    /// @KI-259: every call but an async primop's passes it.
     fn emit_yield_check_after_call(
         &mut self,
         cont: BlockId,
