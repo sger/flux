@@ -3987,31 +3987,6 @@ I/O is `String`-based ([KI-006](#ki-006)), so an archive cannot round-trip
 through the filesystem; and `Flow.Async.run_async` discharges `AsyncFail` only
 for a named function, not for a lambda literal.
 
-### KI-036 — Linked modules used incompatible effect identities
-
-**Status:** Fixed · **Area:** effects, module linker · **Verified:** 2026-08-25 · **From:** [0177](proposals/implemented/0177_package_manager.md) `flux update`
-
-The VM linker originally preserved the compiler-local numeric identifiers in
-`HandlerDescriptor` and `PerformDescriptor` constants. Each module has its own
-symbol interner, so a `Console` or `Fail` operation compiled in a dependency
-could not match the handler installed by the entry module. The runtime then
-reported:
-
-```
-error[E1009]: unhandled effect: Console (no matching handle block)
-```
-
-This was exposed by `flux update`: a cold file-backed git fetch performs
-`Console` several calls below `Flume.Build.Graph.update`. The handler was
-present; only its numeric identity differed. The linker now interns descriptor
-effect and operation names in the shared linked-module interner before the VM
-executes the program. A module-linker regression test covers mismatched local
-identifiers, and the end-to-end update path moves a dependency pin from v1 to
-v2 successfully.
-
-The package CLI also decodes quoted progress lines before reading the final
-`ok`/`err` record, so fetch progress does not corrupt the update reply.
-
 ### KI-037 — `--no-cache` loads modules under bare names, colliding with local types
 
 **Severity:** Medium · **Area:** module graph, caching · **Verified:** 2026-08-25
