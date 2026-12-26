@@ -49,6 +49,9 @@ pub enum AetherErrorKind {
     /// The clause's closure keeps its reference for every run of the clause
     /// and releases it with the handler (KI-186).
     ClauseConsumesCapture,
+    /// A view, a value read out of something else that holds it, given away
+    /// without a copy. Its holder still releases it, so it is freed twice.
+    ViewConsumed,
     /// A binder read after a path released it, or a view read after the
     /// value holding it was released without a copy of the view first.
     UsedAfterRelease,
@@ -3057,6 +3060,25 @@ mod tests {
         // Read, not given away.
         let lent = lam(vec![f, xs], on_cons(xs, h, t, v(f)));
         assert_eq!(views_consumed(&lent, None), 0);
+    }
+
+    /// What holds the view still releases it, so giving it away without a
+    /// copy frees it twice.
+    #[test]
+    fn a_view_given_away_without_a_copy_is_rejected() {
+        let mut interner = Interner::new();
+        let [f, xs, h, t] = ["f", "xs", "h", "t"].map(|name| interner.intern(name));
+        let (f, xs, h, t) = (binder(1, f), binder(2, xs), binder(3, h), binder(4, t));
+        let field = |given| lam(vec![f, xs], on_cons(xs, h, t, give(f, given)));
+        let capture = |given| lam(vec![xs], lam(vec![], given));
+        let tuple =
+            lam(vec![xs], CoreExpr::TupleField { object: Box::new(v(xs)), index: 0, span: s() });
+        for bare in [field(v(t)), capture(v(xs)), tuple] {
+            assert_eq!(contract_errors(&bare), vec![AetherErrorKind::ViewConsumed], "{bare:?}");
+        }
+        for copied in [field(dup(t, v(t))), capture(dup(xs, v(xs)))] {
+            assert_eq!(contract_errors(&copied), vec![], "{copied:?}");
+        }
     }
 
     #[test]
