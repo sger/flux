@@ -6,7 +6,7 @@ use crate::{
     runtime::value::Value,
     syntax::{
         effect_expr::EffectExpr, interner::Interner, lexer::Lexer, parser::Parser,
-        statement::Statement, type_expr::TypeExpr,
+        program::Program, statement::Statement, type_expr::TypeExpr,
     },
     types::{
         infer_effect_row::InferEffectRow,
@@ -621,6 +621,7 @@ fn preload_module_interface_remaps_adt_symbols_across_sessions() {
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::from([(
             "make_color".to_string(),
             Scheme {
@@ -683,6 +684,7 @@ fn preload_module_interface_remaps_effect_symbols_across_sessions() {
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::from([(
             "run".to_string(),
             Scheme {
@@ -743,6 +745,7 @@ fn preload_module_interface_inserts_cached_public_schemes() {
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::from([(
             "double".to_string(),
             Scheme::mono(InferType::Con(TypeConstructor::Int)),
@@ -1074,6 +1077,7 @@ fn preload_module_interface_inserts_cached_borrow_signatures() {
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::new(),
         borrow_signatures: std::collections::HashMap::from([(
             "double".to_string(),
@@ -1126,6 +1130,7 @@ module Local {
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::new(),
         borrow_signatures: std::collections::HashMap::new(),
         runtime_contracts: std::collections::HashMap::new(),
@@ -1195,6 +1200,7 @@ import Example.StdLog as StdLog
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::new(),
         borrow_signatures: std::collections::HashMap::new(),
         runtime_contracts: std::collections::HashMap::new(),
@@ -1236,6 +1242,7 @@ import Example.StdLog as StdLog
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::new(),
         borrow_signatures: std::collections::HashMap::new(),
         runtime_contracts: std::collections::HashMap::new(),
@@ -1328,6 +1335,7 @@ module Local {
         cache_format_version: crate::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
         semantic_config_hash: "cfg".to_string(),
         interface_fingerprint: "abi".to_string(),
+        types_fingerprint: String::new(),
         schemes: std::collections::HashMap::new(),
         borrow_signatures: std::collections::HashMap::new(),
         runtime_contracts: std::collections::HashMap::new(),
@@ -3674,4 +3682,37 @@ letrec uses : () -> Int =
 λ.
     (total@[List<Int>] : (Dict<Sized<List<Int>>>, List<Int>) -> Int)((__dict_Sized_List<a> : (Dict<Sized<Int>>) -> Dict<Sized<List<Int>>>)((__dict_Sized_Int : Dict<Sized<Int>>)), (MakeList(3) : List<Int>))"
     );
+}
+
+/// `main` imports neither module, so `Point` alone can't say which one is
+/// meant, and reading the wrong one's fields would give a wrong answer.
+#[test]
+fn a_reachable_type_is_known_only_when_its_name_is_unique_ki344() {
+    let source = |module: &str, visibility: &str, ty: &str| {
+        format!("module {module} {{ {visibility} data {ty} {{ {ty} {{ px: Int }} }} }}")
+    };
+    let known = |sources: &[String], own: &str, ty: &str| -> bool {
+        let mut interner = Interner::new();
+        let mut parse = |text: &str| {
+            let mut parser =
+                Parser::new(Lexer::new_with_interner(text, std::mem::take(&mut interner)));
+            let program = parser.parse_program();
+            interner = parser.take_interner();
+            program
+        };
+        let own = parse(own);
+        let programs: Vec<Program> = sources.iter().map(|text| parse(text)).collect();
+        let mut compiler = Compiler::new_with_interner("main.flx".to_string(), interner);
+        compiler.preload_reachable_types(&own, &programs.iter().collect::<Vec<_>>());
+        let name = compiler.interner.intern(ty);
+        compiler.preloaded_adt_registry.lookup_adt(name).is_some()
+            && compiler.preloaded_ctor_field_names.contains_key(&name)
+    };
+
+    let point = source("A", "public", "Point");
+    assert!(known(&[point.clone(), source("B", "public", "Size")], "", "Point"));
+    assert!(!known(&[point.clone(), source("B", "public", "Point")], "", "Point"));
+    assert!(!known(&[point.clone(), source("B", "", "Point")], "", "Point"));
+    assert!(!known(&[point], "data Point { Point(Int) }", "Point"));
+    assert!(!known(&[source("A", "", "Point")], "", "Point"));
 }

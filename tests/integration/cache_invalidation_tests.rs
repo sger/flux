@@ -14,7 +14,7 @@ use flux::{
     bytecode::bytecode_cache::hash_bytes,
     compiler::{Compiler, module_interface},
     syntax::{lexer::Lexer, parser::Parser},
-    types::module_interface::ModuleInterface,
+    types::module_interface::{DependencyFingerprint, ModuleInterface},
 };
 
 #[test]
@@ -55,6 +55,13 @@ fn artifact_config_hash_keys_each_debug_level() {
 }
 
 fn compile_and_build_interface(source: &str) -> ModuleInterface {
+    build_interface_importing(source, Vec::new())
+}
+
+fn build_interface_importing(
+    source: &str,
+    dependencies: Vec<DependencyFingerprint>,
+) -> ModuleInterface {
     let lexer = Lexer::new(source);
     let mut parser = Parser::new(lexer);
     let program = parser.parse_program();
@@ -81,7 +88,7 @@ fn compile_and_build_interface(source: &str) -> ModuleInterface {
         &exported_runtime_contracts,
         &compiler.module_function_visibility,
         Some(compiler.class_env()),
-        Vec::new(),
+        dependencies,
         &compiler.interner,
         Some(&program),
     )
@@ -320,6 +327,38 @@ fn a_different_compiler_build_does_not_reuse_cached_modules() {
         other_build.contains("Compiling  main"),
         "a different build must recompile rather than reuse, got:\n{other_build}"
     );
+}
+
+/// A type changes the fingerprint of every module it can be reached through.
+/// A function changes only its own module's, so an edit to one still
+/// rebuilds no further than the modules that import it (KI-344).
+#[test]
+fn only_a_changed_type_changes_a_dependents_fingerprint_ki344() {
+    let lib = |fields: &str, function: &str| {
+        compile_and_build_interface(&format!(
+            "module Test {{\n    public data Point {{ Point {{ {fields} }} }}\n    {function}\n}}\n"
+        ))
+    };
+    let importer = |lib: &ModuleInterface| {
+        build_interface_importing(
+            "module Test {\n    public fn one() -> Int { 1 }\n}\n",
+            vec![DependencyFingerprint {
+                module_name: "Lib".to_string(),
+                source_path: "Lib.flx".to_string(),
+                interface_fingerprint: lib.interface_fingerprint.clone(),
+                types_fingerprint: lib.types_fingerprint.clone(),
+            }],
+        )
+        .interface_fingerprint
+    };
+
+    let before = lib("px: Int, py: Int", "public fn f(x: Int) -> Int { x }");
+    let moved = lib("py: Int, px: Int", "public fn f(x: Int) -> Int { x }");
+    let function = lib("px: Int, py: Int", "public fn f(x: Int) -> Bool { x > 0 }");
+
+    assert_ne!(importer(&before), importer(&moved), "a moved field must reach the importer");
+    assert_ne!(before.interface_fingerprint, function.interface_fingerprint);
+    assert_eq!(importer(&before), importer(&function), "a function must stop at its module");
 }
 
 /// `main.flx` reads a field of `Point` and never imports `Lib`, which

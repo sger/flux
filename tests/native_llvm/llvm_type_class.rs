@@ -269,6 +269,7 @@ fn main() with Console {
                     flux::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
                 semantic_config_hash: "cfg".to_string(),
                 interface_fingerprint: "abi".to_string(),
+                types_fingerprint: String::new(),
                 schemes: std::collections::HashMap::from([(
                     "log".to_string(),
                     Scheme {
@@ -347,6 +348,7 @@ fn main() with Console {
                     flux::types::module_interface::MODULE_INTERFACE_FORMAT_VERSION,
                 semantic_config_hash: "cfg".to_string(),
                 interface_fingerprint: "abi".to_string(),
+                types_fingerprint: String::new(),
                 schemes: std::collections::HashMap::new(),
                 borrow_signatures: std::collections::HashMap::new(),
                 runtime_contracts: std::collections::HashMap::new(),
