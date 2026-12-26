@@ -3613,50 +3613,6 @@ int64_t flux_split(int64_t s, int64_t delim) {
 
 /* ── Main entry point wrapper ───────────────────────────────────────── */
 
-/* ── String join ───────────────────────────────────────────────────── */
-
-int64_t flux_join(int64_t list, int64_t sep) {
-    const char *sep_data = flux_string_data(sep);
-    uint32_t sep_len = flux_string_len(sep);
-
-    /* Collect strings from array or cons list. */
-    char buf[8192];
-    int pos = 0;
-    int first = 1;
-
-    int64_t *elems; uint32_t len;
-    if (flux_is_ptr(list)) {
-        void *ptr = flux_untag_ptr(list);
-        if (ptr && flux_obj_tag(ptr) == FLUX_OBJ_ARRAY) {
-            len = *(uint32_t *)((char *)ptr + 4);
-            elems = (int64_t *)((char *)ptr + 16);
-            for (uint32_t i = 0; i < len && pos < (int)sizeof(buf) - 200; i++) {
-                if (!first && sep_len > 0) { memcpy(buf + pos, sep_data, sep_len); pos += sep_len; }
-                first = 0;
-                const char *sd = flux_string_data(elems[i]);
-                uint32_t sl = flux_string_len(elems[i]);
-                if (pos + (int)sl < (int)sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-            }
-            return flux_string_new(buf, (uint32_t)pos);
-        }
-    }
-    /* Cons list. */
-    int64_t cur = list;
-    while (flux_is_ptr(cur) && pos < (int)sizeof(buf) - 200) {
-        void *cp = flux_untag_ptr(cur);
-        int32_t ct = *(int32_t *)cp;
-        if (ct != 4) break;
-        int64_t *fields = (int64_t *)((char *)cp + 8);
-        if (!first && sep_len > 0) { memcpy(buf + pos, sep_data, sep_len); pos += sep_len; }
-        first = 0;
-        const char *sd = flux_string_data(fields[0]);
-        uint32_t sl = flux_string_len(fields[0]);
-        if (pos + (int)sl < (int)sizeof(buf) - 10) { memcpy(buf + pos, sd, sl); pos += sl; }
-        cur = fields[1];
-    }
-    return flux_string_new(buf, (uint32_t)pos);
-}
-
 /* ── String helpers ────────────────────────────────────────────────── */
 
 int64_t flux_starts_with(int64_t s, int64_t prefix) {
