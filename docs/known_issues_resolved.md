@@ -8,7 +8,7 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ### KI-380 — On macOS, a native program loses its stack trace when it is moved to another machine or the cache is deleted — FIXED 2026-12-27
 
-**Severity:** Medium (the error and exit code stay) · **Area:** where a native build leaves its line table (`run_native_backend`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-27 (2161b088, native on macOS) · **From:** comparing build profiles with Mojo's
+**Severity:** Medium (the error and exit code stay) · **Area:** where a native build leaves its line table (`run_native_backend`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-27 (cd7a148c, native on macOS) · **From:** comparing build profiles with Mojo's
 
 ```flux
 fn check(n: Int) -> Int {
@@ -35,7 +35,7 @@ Test: `a_built_program_names_the_line_of_an_error_without_the_cache_ki380`
 
 ### KI-374 — Going back to other build settings compiles every module again — FIXED 2026-12-27
 
-**Severity:** Medium (build time; the output is right) · **Area:** module interfaces in the cache (`resolve_cache_layout`, `src/shared/cache_paths.rs`) · **Verified:** 2026-12-27 (31e9a2db, `vm` and `llvm`) · **From:** the work on build profiles
+**Severity:** Medium (build time; the output is right) · **Area:** module interfaces in the cache (`resolve_cache_layout`, `src/shared/cache_paths.rs`) · **Verified:** 2026-12-27 (95355a91, `vm` and `llvm`) · **From:** the work on build profiles
 
 ```sh
 flux run                      # compiles 18 modules
@@ -58,7 +58,7 @@ Tests: `going_back_to_a_setting_compiles_nothing_ki374`,
 
 ### KI-373 — `flux build --profile release` leaves no program to run — FIXED 2026-12-27
 
-**Severity:** Medium (loud: there is no file) · **Area:** package commands (`package_command`, `src/cli/package.rs`), the driver (`run_file`, `src/driver/pipeline/program.rs`) · **Verified:** 2026-12-27 (31e9a2db, `llvm`) · **From:** the work on build profiles
+**Severity:** Medium (loud: there is no file) · **Area:** package commands (`package_command`, `src/cli/package.rs`), the driver (`run_file`, `src/driver/pipeline/program.rs`) · **Verified:** 2026-12-27 (95355a91, `llvm`) · **From:** the work on build profiles
 
 `flux build` stopped after it had checked the program, whatever the backend. A native build
 printed that it compiled each module, exited with 0 and wrote no executable. The only way to
@@ -72,7 +72,7 @@ Tests: the `_ki373` tests in `tests/flume/package_profile_tests.rs`.
 
 ### KI-360 — Natively, undoing an edit runs the program as it was before the undo — FIXED 2026-12-27
 
-**Severity:** High (silent wrong output) · **Area:** native backend, reuse of the linked binary (`should_skip_native_relink`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](#ki-145), while checking when a program is linked again
+**Severity:** High (silent wrong output) · **Area:** native backend, reuse of the linked binary (`should_skip_native_relink`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-26 (a1d8279d, `llvm`) · **From:** the fix of [KI-145](#ki-145), while checking when a program is linked again
 
 Run a file natively, edit it, run it, undo the edit and run it again. With
 `fn main() with IO { print(1) }`, then `print(2)`, then `print(1)`:
@@ -120,7 +120,7 @@ Tests: the `collection_array_update_*_ki267.flx` fixtures in `tests/parity/`.
 
 ### KI-105 — `--optimize` hides type errors in branches it folds away — FIXED 2026-12-27
 
-**Severity:** High (silent: a program with a type error runs) · **Area:** Type inference, AST optimization (`infer_final_program` and `optimize_for_lowering`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+**Severity:** High (silent: a program with a type error runs) · **Area:** Type inference, AST optimization (`infer_final_program` and `optimize_for_lowering`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
 // tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
@@ -158,7 +158,7 @@ name, a wrong call and an undeclared effect.
 
 ### KI-368 — Natively, a lambda in a top-level `let` never releases an argument it only reads — FIXED 2026-12-27
 
-**Severity:** Medium (a leak for each call) · **Area:** native lowering (`lower_program_with_interner_and_externs`, `src/lir/lower.rs`) · **Verified:** 2026-12-27 (fc845b6f, `--native --leak-check`) · **From:** fixing [KI-211](#ki-211)
+**Severity:** Medium (a leak for each call) · **Area:** native lowering (`lower_program_with_interner_and_externs`, `src/lir/lower.rs`) · **Verified:** 2026-12-27 (8c512f57, `--native --leak-check`) · **From:** fixing [KI-211](#ki-211)
 
 ```flux
 import Flow.Array as Array
@@ -176,7 +176,7 @@ Test: `tests/parity/top_level_lambda_argument_ki368.flx`.
 
 ### KI-353 — A class instance isn't found in a file that doesn't import the type's module — FIXED 2026-12-27
 
-**Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (0f142ee5, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
+**Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (056c19c4, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
 
 ```flux
 // Lib.flx
@@ -515,7 +515,7 @@ Tests: `tests/parity/tuple_and_container_instances_ki162.flx`,
 
 ### KI-362 — An operator on two values of a user type ignores the type's instance — FIXED 2026-12-27
 
-**Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](#ki-071)
+**Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`src/ast/desugar.rs`) · **Verified:** 2026-12-26 (a1d8279d, `vm` and `llvm`) · **From:** the fixture for [KI-071](#ki-071)
 
 ```flux
 data W { W(Int) }
@@ -589,7 +589,7 @@ Tests: `tests/parity/closure_class_method_as_value_ki327.flx` and
 
 ### KI-364 — A `let` annotated `with IO` refuses a function that does IO — FIXED 2026-12-27
 
-**Severity:** Medium (a correct program is refused; leaving the annotation out works) · **Area:** effect aliases (`expand_stmt`, `src/ast/expand_effect_aliases.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** the fix of [KI-327](#ki-327)
+**Severity:** Medium (a correct program is refused; leaving the annotation out works) · **Area:** effect aliases (`expand_stmt`, `src/ast/expand_effect_aliases.rs`) · **Verified:** 2026-12-27 (5e0f944e, `vm` and `llvm`) · **From:** the fix of [KI-327](#ki-327)
 
 ```flux
 fn show_it(x: Int) -> Unit with IO { print(x) }
@@ -661,7 +661,7 @@ Tests: `tests/parity/closure_nested_constrained_function_ki326.flx` and
 
 ### KI-363 — On the VM, a nested function named like a class method is taken for the method — FIXED 2026-12-27
 
-**Severity:** High (a silent wrong answer) · **Area:** the AST compiler, calls (`src/compiler/expression.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `vm_opt`) · **From:** the fix of [KI-326](#ki-326)
+**Severity:** High (a silent wrong answer) · **Area:** the AST compiler, calls (`src/compiler/expression.rs`) · **Verified:** 2026-12-27 (5e0f944e, `vm` and `vm_opt`) · **From:** the fix of [KI-326](#ki-326)
 
 ```flux
 fn main() with IO {
@@ -776,14 +776,14 @@ calls the class's panicking stub. A class with one instance needs no type.
 Where the type is lost hasn't been traced. This isn't
 [KI-178](#ki-178), which needs a method named like a prelude function.
 
-**Fixed 2026-12-27.** Both calls were already right at 97a69c0d, before
+**Fixed 2026-12-27.** Both calls were already right at 5e0f944e, before
 [KI-326](#ki-326)'s fix; which change did it wasn't traced. That fix then removed
 the code that chose the instance from argument types. Test:
 `tests/parity/class_method_on_a_field_read_ki270.flx`.
 
 ### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it — FIXED 2026-12-26
 
-**Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
+**Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
 
 Every program in a project shares one cache, and a module's native object
 is reused by its cache key. The object for `Flow.Result` compiles the
@@ -846,7 +846,7 @@ seeded cache again.
 
 ### KI-356 — Natively, a program prints another program's constructor names, or `<adt tag=5>` — FIXED 2026-12-26
 
-**Severity:** High (silent wrong output) · **Area:** native backend, module cache (`emit_user_ctor_name_helper`, `src/lir/emit_llvm.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
+**Severity:** High (silent wrong output) · **Area:** native backend, module cache (`emit_user_ctor_name_helper`, `src/lir/emit_llvm.rs`) · **Verified:** 2026-12-26 (a1d8279d, `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
 
 ```flux
 import Flow.Result as R
@@ -877,7 +877,7 @@ that print constructors ran with `--no-cache`.
 
 ### KI-357 — Natively, a cached module reads or writes a constructor's Float fields in the wrong form — FIXED 2026-12-26
 
-**Severity:** High (a correct program crashes) · **Area:** native backend, module cache (`record_raw_float_fields`, `src/core/mod.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
+**Severity:** High (a correct program crashes) · **Area:** native backend, module cache (`record_raw_float_fields`, `src/core/mod.rs`) · **Verified:** 2026-12-26 (a1d8279d, `vm` and `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
 
 A constructor stores its last fields declared `Float` as raw bits. Constructors
 are known by name, so when two types in a program share a constructor name and
@@ -901,7 +901,7 @@ test had caught this because none built two programs that disagree into one cach
 
 ### KI-359 — Natively, a cached module's effect isn't handled by another program — FIXED 2026-12-26
 
-**Severity:** High (a correct program stops) · **Area:** native backend, module cache (`lower_perform_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the object test of [KI-145](#ki-145), which compares what two programs cache
+**Severity:** High (a correct program stops) · **Area:** native backend, module cache (`lower_perform_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (a1d8279d, `vm` and `llvm`) · **From:** the object test of [KI-145](#ki-145), which compares what two programs cache
 
 ```flux
 // Logs.flx
@@ -1044,7 +1044,7 @@ on `vm`, `vm_opt`, `llvm` and `llvm_opt`.
 
 ### KI-107 — A generic function can be called with the wrong number of arguments; natively the call runs anyway — FIXED 2026-12-26
 
-**Severity:** High (natively a silent wrong answer, or a crash) · **Area:** type checking (`block_has_call_arity_error`, `src/compiler/statement.rs`), native backend (`lower_call_expr_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (14aaf1dd, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+**Severity:** High (natively a silent wrong answer, or a crash) · **Area:** type checking (`block_has_call_arity_error`, `src/compiler/statement.rs`), native backend (`lower_call_expr_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (574e1c3e, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
 
 ```flux
 fn add(a, b) { a + b }
@@ -1103,7 +1103,7 @@ The tests are `tests/parity/wrong_argument_count_ki107.flx`,
 
 ### KI-146 — A function imported unqualified can be called with too many arguments; natively the extras are dropped — FIXED 2026-12-26
 
-**Severity:** High (silent natively: the extra arguments are dropped) · **Area:** type inference, imports, native backend (`check_known_call_arity`, `src/compiler/expression.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** running `benchmarks/flux/qsort.flx` while repairing the benchmark scripts
+**Severity:** High (silent natively: the extra arguments are dropped) · **Area:** type inference, imports, native backend (`check_known_call_arity`, `src/compiler/expression.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** running `benchmarks/flux/qsort.flx` while repairing the benchmark scripts
 
 A call with too many arguments to a function that reached scope unqualified,
 through `exposing` or the auto-injected prelude, is not rejected at compile
@@ -1263,7 +1263,7 @@ isn't known; [KI-122](known_issues_resolved.md#ki-122)'s fix (8887475f) is the l
 examples, which need a server, are not rechecked, so this stays open for them.
 0190 S17d's generated programs send values between fibers over channels.
 
-**Closed.** On 2026-12-26 (c45a4907) every file in the table prints what the VM prints. The
+**Closed.** On 2026-12-26 (7ca1e5fe) every file in the table prints what the VM prints. The
 HTTP examples, which start their own server, ran natively five times each with and without
 `-O`, and the other five files three times each without it. Which commit fixed it isn't known;
 KI-122's fix is the likely one for the channel programs.
@@ -1374,7 +1374,7 @@ The package CLI also decodes quoted progress lines before reading the final
 
 ### KI-355 — Natively, a tree still in use can change when a match takes one of its fields apart again — FIXED 2026-12-26
 
-**Severity:** High (a silent wrong answer) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-12-26 (6ec9216b, `--native -O` and `--native --leak-check`) · **From:** the Lean model of the ownership rules, `proofs/aether/`
+**Severity:** High (a silent wrong answer) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-12-26 (3cad5566, `--native -O` and `--native --leak-check`) · **From:** the Lean model of the ownership rules, `proofs/aether/`
 
 ```flux
 fn step(l: Tree, k: Int, r: Tree) -> Step {
@@ -1414,7 +1414,7 @@ Pinned by `tests/parity/adt_field_matched_again_keeps_the_shared_tree_ki355.flx`
 
 ### KI-352 — Natively, the text of a value over about 4 KB is cut, or the program crashes — FIXED 2026-12-26
 
-**Severity:** High (a silent wrong answer, or a write past a stack buffer) · **Area:** native value formatting (`flux_to_string` in `runtime/c/flux_rt.c`, `flux_hamt_format` in `runtime/c/hamt.c`) · **Verified:** 2026-12-26 (0f142ee5) · **From:** fixing [KI-343](known_issues_resolved.md#ki-343)
+**Severity:** High (a silent wrong answer, or a write past a stack buffer) · **Area:** native value formatting (`flux_to_string` in `runtime/c/flux_rt.c`, `flux_hamt_format` in `runtime/c/hamt.c`) · **Verified:** 2026-12-26 (056c19c4) · **From:** fixing [KI-343](known_issues_resolved.md#ki-343)
 
 `to_string` and interpolation build the text of a list, array, tuple, map or constructor in a
 buffer of 4096 bytes.
@@ -1493,7 +1493,7 @@ and `src/compiler/compiler_test.rs`.
 
 ### KI-343 — On the VM, an interpolated `Left` or `Right` prints `{}` for its value — FIXED 2026-12-26
 
-**Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (09680290, `vm`; native at 41f6a9a5) · **From:** checking `docs/internals/value_system.md` against the code
+**Severity:** High (a silent wrong answer) · **Area:** string interpolation on the VM (`Value::to_string_value`, `src/runtime/value.rs`) · **Verified:** 2026-12-25 (421022db, `vm`; native at 78810f07) · **From:** checking `docs/internals/value_system.md` against the code
 
 ```flux
 fn main() with IO {
@@ -1525,7 +1525,7 @@ in `src/runtime/value.rs`.
 
 ### KI-349 — Natively, `parse_int` accepts text that isn't an Int — FIXED 2026-12-25
 
-**Severity:** High (a silent wrong answer) · **Area:** native `parse_int` (`flux_string_to_int`, `runtime/c/string.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** checking what KI-039 changes for Ints that come from text
+**Severity:** High (a silent wrong answer) · **Area:** native `parse_int` (`flux_string_to_int`, `runtime/c/string.c`) · **Verified:** 2026-12-25 (bb8ef60f) · **From:** checking what KI-039 changes for Ints that come from text
 
 `parse_int(text) + 1` for some texts:
 
@@ -1548,7 +1548,7 @@ Pinned by `tests/parity/primop_parse_int_rejects_ki349.flx`.
 
 ### KI-348 — On the VM, `min` and `max` of two large Ints give a different Int — FIXED 2026-12-25
 
-**Severity:** High (a silent wrong answer) · **Area:** VM (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-25 (16908f2b) · **From:** the KI-039 fixtures
+**Severity:** High (a silent wrong answer) · **Area:** VM (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-25 (85a3980a) · **From:** the KI-039 fixtures
 
 ```flux
 fn main() with IO { print(max(9007199254740993, 1)) }
@@ -1563,7 +1563,7 @@ Pinned by `tests/parity/arith_int_min_max_exact_ki348.flx`.
 
 ### KI-347 — Natively, the string `type_of` returns is never released — FIXED 2026-12-25
 
-**Severity:** Low (a leak per call) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-12-25 (16908f2b, `--native --leak-check`) · **From:** the KI-039 fixtures
+**Severity:** Low (a leak per call) · **Area:** Aether (`src/aether/insert.rs`) · **Verified:** 2026-12-25 (85a3980a, `--native --leak-check`) · **From:** the KI-039 fixtures
 
 `print(type_of(3))` left one block. The runtime makes a new string on every call, but `TypeOf`
 was missing from the operations whose result the caller owns.
@@ -1574,7 +1574,7 @@ Pinned by `tests/parity/string_type_of_released_ki347.flx`.
 
 ### KI-346 — Natively, a function that consumes a shared list and returns a Float leaks a box per call — FIXED 2026-12-25
 
-**Severity:** Low (a leak per call) · **Area:** Aether, consuming clones (`src/aether/owned_clone.rs`) · **Verified:** 2026-12-25 (16908f2b, `--native --leak-check`) · **From:** the KI-039 fixtures
+**Severity:** Low (a leak per call) · **Area:** Aether, consuming clones (`src/aether/owned_clone.rs`) · **Verified:** 2026-12-25 (85a3980a, `--native --leak-check`) · **From:** the KI-039 fixtures
 
 ```flux
 fn total(xs: List<Float>, acc: Float) -> Float {
@@ -1707,7 +1707,7 @@ Pinned by `tests/parity/arith_int_wraps_on_vm_slow_path_ki038.flx` and the tests
 
 ### KI-342 — Reading a field of another module's private type is an internal error — FIXED 2026-12-25
 
-**Severity:** Medium (loud, and `public data` works around it) · **Area:** field access and constructor patterns in type inference (`resolve_named_field_access`, `src/ast/type_infer/expression/named_fields.rs`) · **Verified:** 2026-12-25 (09680290, on the VM, with and without a cache); **verified fixed** 2026-12-25 (`vm`, `llvm`, `vm_cached` and `llvm_cached`) · **From:** running a command in `docs/internals/modules.md`
+**Severity:** Medium (loud, and `public data` works around it) · **Area:** field access and constructor patterns in type inference (`resolve_named_field_access`, `src/ast/type_infer/expression/named_fields.rs`) · **Verified:** 2026-12-25 (421022db, on the VM, with and without a cache); **verified fixed** 2026-12-25 (`vm`, `llvm`, `vm_cached` and `llvm_cached`) · **From:** running a command in `docs/internals/modules.md`
 
 ```flux
 // Lib.flx
