@@ -70,10 +70,7 @@ impl Compiler {
             };
             let extra = generate_dispatch_functions(
                 &program.statements,
-                crate::types::class_dispatch::DispatchClasses {
-                    env: &self.class_env,
-                    surface: &self.class_surface,
-                },
+                &self.class_env,
                 &mut self.interner,
                 &additional_reserved_names,
                 dispatch_options,
