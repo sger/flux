@@ -166,19 +166,6 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
-### KI-381 — Loading a cached module makes a system call for every number in it
-
-**Severity:** Low (speed only) · **Area:** the module cache (`ModuleBytecodeCache`, `src/bytecode/bytecode_cache/module_cache.rs`; `read_u32`, `src/bytecode/bytecode_cache/cache_serialization.rs`) · **Verified:** 2026-12-27 (aacce506, `vm`) · **From:** comparing the compiler with Mojo's
-
-```flux
-fn main() with IO { print("hello") }
-```
-
-With everything cached, this takes 86 ms on the VM, and nearly all of it goes into loading
-the library's modules. The cache reads each field straight from the file, so every number,
-flag and string length is a system call. Saving a module does the same with writes. A module
-of 7,613 bytes takes 2,123 calls each way.
-
 ### KI-379 — `verify`'s behaviour step compares nothing when the library uses new syntax
 
 **Severity:** Low (a check fails for every file and says nothing about the change) · **Area:** the behaviour step of `cargo xtask verify` (`behaviour_step`, `xtask/src/verify.rs`) · **Verified:** 2026-12-27 (95355a91) · **From:** `cargo xtask verify class-instances --base ki145`
