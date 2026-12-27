@@ -362,11 +362,11 @@ module Flow.List {
         delete_go(xs, x)
     }
 
-    fn delete_go(xs, x) {
+    fn delete_go<a: Eq>(xs: List<a>, x: a) -> List<a> {
         delete_go_acc(xs, x, [])
     }
 
-    fn delete_go_acc(xs, x, acc) {
+    fn delete_go_acc<a: Eq>(xs: List<a>, x: a, acc: List<a>) -> List<a> {
         match xs {
             [h | t] -> if h == x {
                 concat_lists(reverse(acc), clone_list(t))
@@ -598,7 +598,7 @@ module Flow.List {
         ([current | rest], current)
     }
 
-    fn merge_sort_by(xs, key_fn) {
+    fn merge_sort_by<a, b: Ord>(xs: List<a>, key_fn: (a) -> b) -> List<a> {
         match xs {
             [_ | t] -> match t {
                 [_ | _] -> merge_sort_do(xs, key_fn),
@@ -608,14 +608,14 @@ module Flow.List {
         }
     }
 
-    fn merge_sort_do(xs, key_fn) {
+    fn merge_sort_do<a, b: Ord>(xs: List<a>, key_fn: (a) -> b) -> List<a> {
         let mid = length(xs) / 2
         match split_at(xs, mid) {
             (left, right) -> merge_by_key(merge_sort_by(left, key_fn), merge_sort_by(right, key_fn), key_fn)
         }
     }
 
-    fn merge_by_key(left, right, key_fn) {
+    fn merge_by_key<a, b: Ord>(left: List<a>, right: List<a>, key_fn: (a) -> b) -> List<a> {
         match left {
             [a | at] -> match right {
                 [b | bt] -> if key_fn(a) <= key_fn(b) {
@@ -655,14 +655,14 @@ module Flow.List {
         }
     }
 
-    fn maximum_go(xs, best) {
+    fn maximum_go<a: Ord>(xs: List<a>, best: a) -> a {
         match xs {
             [h | t] -> maximum_go(t, if h > best { h } else { best }),
             _ -> best
         }
     }
 
-    fn minimum_go(xs, best) {
+    fn minimum_go<a: Ord>(xs: List<a>, best: a) -> a {
         match xs {
             [h | t] -> minimum_go(t, if h < best { h } else { best }),
             _ -> best
