@@ -1,0 +1,12 @@
+module DefaultMethods.Greeting {
+    public class Greet<a> {
+        fn name(x: a) -> String
+        fn greet(x: a) -> String { "hello " + name(x) }
+        fn twice(x: a) -> String { greet(x) + ", " + greet(x) }
+    }
+
+    public data Cat { Cat }
+    public instance Greet<Cat> { fn name(x) { "cat" } }
+
+    public fn meet<a: Greet>(x: a) -> String { twice(x) }
+}

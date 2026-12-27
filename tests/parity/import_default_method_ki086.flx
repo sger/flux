@@ -1,0 +1,29 @@
+// parity: vm, llvm, vm_cached, llvm_cached
+// expect: success
+// bug: KI-086: a default method of a class declared in a module could not call
+//       the class's other methods, and an importing program lost it.
+// parity-expected-stdout-begin
+// "hello dog"
+// "hello dog, hello dog"
+// "HELLO, HELLO"
+// "hello dog, hello dog"
+// "hello cat, hello cat"
+// parity-expected-stdout-end
+import DefaultMethods.Greeting exposing (..)
+
+data Dog { Dog }
+instance Greet<Dog> { fn name(x) { "dog" } }
+
+data Loud { Loud }
+instance Greet<Loud> {
+    fn name(x) { "loud" }
+    fn greet(x) { "HELLO" }
+}
+
+fn main() with IO {
+    print(greet(Dog))    // hello dog
+    print(twice(Dog))    // hello dog, hello dog
+    print(twice(Loud))   // HELLO, HELLO
+    print(meet(Dog))     // hello dog, hello dog
+    print(meet(Cat))     // hello cat, hello cat
+}

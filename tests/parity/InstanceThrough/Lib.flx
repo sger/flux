@@ -1,0 +1,8 @@
+module InstanceThrough.Lib {
+    public data Point { Point { px: Int, py: Int } } deriving (Eq)
+    public fn point(x: Int) -> Point { Point { px: x, py: 9 } }
+
+    public data Name { Name(String) }
+    public instance Show<Name> { fn show(n) { match n { Name(s) -> "<" + s + ">" } } }
+    public fn name() -> Name { Name("ada") }
+}

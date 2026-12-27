@@ -1,0 +1,6 @@
+import InstanceThrough.Lib as Lib
+
+module InstanceThrough.Mid {
+    public fn point(x: Int) { Lib.point(x) }
+    public fn name() { Lib.name() }
+}
