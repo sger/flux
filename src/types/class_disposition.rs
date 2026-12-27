@@ -56,6 +56,9 @@ pub struct InstanceKey {
     /// environment for the instance that was *already chosen*, which is the
     /// re-resolution this design exists to remove.
     pub dict_type_key: String,
+    /// [`InstanceDef::own_comparison`](crate::types::class_env::InstanceDef::own_comparison)
+    /// of the instance, for an operator to choose by.
+    pub own_comparison: bool,
 }
 
 impl InstanceKey {

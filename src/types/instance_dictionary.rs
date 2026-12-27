@@ -119,6 +119,7 @@ fn same_head_dictionary(
             class_id: superclass,
             head_type_args: types.head.clone(),
             dict_type_key: found.type_key.clone(),
+            own_comparison: found.own_comparison,
         },
     })
 }

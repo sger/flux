@@ -25,6 +25,7 @@ use crate::{
     },
     types::class_env::ClassEnv,
     types::class_surface::ClassSurface,
+    types::derived_eq::{DataTypes, field_by_field_body},
 };
 
 /// Options for [`generate_dispatch_functions`].
@@ -236,6 +237,7 @@ fn generate_builtin_instance_functions(
     builtin_expr_ids: &mut ExprIdGen,
 ) {
     let adts = collect_data_declarations(statements, interner);
+    let data = DataTypes::declared_in(statements);
     for instance in &class_env.instances {
         if instance.span != Span::default() || !instance.method_names.is_empty() {
             continue;
@@ -252,26 +254,29 @@ fn generate_builtin_instance_functions(
                 find_adt_info_for_instance(instance, &adts, interner).and_then(|adt| {
                     derived_json_method_body(adt, &method_name_str, interner, builtin_expr_ids)
                 });
-            // Only a contextual head needs the structural body; a monomorphic
-            // one has a real dictionary and the operator body is correct.
-            let derived_structural = if instance.context.is_empty() {
-                None
-            } else {
-                find_adt_info_for_instance(instance, &adts, interner)
-                    .and_then(|adt| {
-                        derived_structural_eq_body(adt, &class_name_str, &method_name_str, interner)
-                    })
-                    .and_then(|source| {
-                        let parsed = parse_generated_body_with_params(&source, 2, interner)?;
-                        Some(refresh_block_expr_ids(parsed, builtin_expr_ids))
-                    })
-            };
+            let by_field = class_name_str == "Eq"
+                && (instance.own_comparison || !instance.context.is_empty())
+                && matches!(method_name_str.as_str(), "eq" | "neq");
+            let variants = data.of_instance(instance);
+            // The module that declares the type has the method. This unit
+            // doesn't know the fields.
+            if by_field && variants.is_none() {
+                dispatch_table.insert((instance.class_id, method_sig.name));
+                continue;
+            }
+            let field_by_field = variants
+                .filter(|_| by_field)
+                .and_then(|variants| {
+                    let negated = method_name_str == "neq";
+                    field_by_field_body(variants, instance, negated, class_env, interner)
+                })
+                .map(|body| refresh_block_expr_ids(body, builtin_expr_ids));
             let body = if is_json_codec_class(&class_name_str) {
                 let Some(body) = derived_json else {
                     continue;
                 };
                 body
-            } else if let Some(body) = derived_structural {
+            } else if let Some(body) = field_by_field {
                 body
             } else {
                 let Some(body) = builtin_method_body(
@@ -460,7 +465,7 @@ fn parse_generated_function_body(body_expr: &str, interner: &mut Interner) -> Op
 /// parameters it mentions. `arity` names them `__x0..__xn`, matching
 /// [`builtin_param_names`], which is what the generated `__tc_*` function
 /// declares.
-fn parse_generated_body_with_params(
+pub(super) fn parse_generated_body_with_params(
     body_expr: &str,
     arity: usize,
     interner: &mut Interner,
@@ -1316,96 +1321,6 @@ fn context_dict_param_names(
 /// unaffected by the parameter count.
 pub fn derives_through_context(class_name: &str) -> bool {
     class_name == "Eq"
-}
-
-/// The structural `Eq` body for a *derived* instance over a parameterized ADT,
-/// as Flux source.
-///
-/// A `deriving (Eq)` clause on `data Box<a>` produces a contextual instance
-/// (`Eq<a> => Eq<Box<a>>`), and the default body [`builtin_method_body`] emits
-/// for `eq` is `__x0 == __x1`. On a `Box<a>` operand that desugars to an
-/// `Eq<Box<a>>` obligation — the instance's *own* dictionary, which for a
-/// contextual instance is a constructor rather than a value, so the reference
-/// resolves to nothing (KI-059). The monomorphic case survives only because a
-/// context-free dictionary is a plain tuple that does exist.
-///
-/// Destructuring the ADT and recursing through `eq` on each field routes every
-/// field through the context dictionary instead, which is exactly what the
-/// dictionary constructor is passed. This is the same shape as
-/// [`structural_container_eq_body`], synthesized from the declaration rather
-/// than looked up by head name, so it covers any user ADT.
-///
-/// Recursing through `eq` rather than `==` also matters for a field whose type
-/// mentions the class parameter, where `==` would reintroduce the same
-/// self-reference.
-fn derived_structural_eq_body(
-    adt: &DeriveAdtInfo,
-    class_name: &str,
-    method_name: &str,
-    interner: &Interner,
-) -> Option<String> {
-    if class_name != "Eq" || !matches!(method_name, "eq" | "neq") {
-        return None;
-    }
-    if adt.variants.is_empty() {
-        return None;
-    }
-
-    // A single-variant ADT is matched exhaustively by that one pattern, so a
-    // catch-all arm would be unreachable.
-    let needs_catch_all = adt.variants.len() > 1;
-
-    let pattern = |variant: &DataVariant, prefix: &str| -> String {
-        let ctor = interner.resolve(variant.name);
-        let binders =
-            (0..variant.fields.len()).map(|idx| format!("{prefix}{idx}")).collect::<Vec<_>>();
-        match &variant.field_names {
-            Some(names) => {
-                let fields = names
-                    .iter()
-                    .zip(binders.iter())
-                    .map(|(name, binder)| format!("{}: {binder}", interner.resolve(*name)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{ctor} {{ {fields} }}")
-            }
-            None if binders.is_empty() => ctor.to_string(),
-            None => format!("{ctor}({})", binders.join(", ")),
-        }
-    };
-
-    let arms = adt
-        .variants
-        .iter()
-        .map(|variant| {
-            let comparison = if variant.fields.is_empty() {
-                "true".to_string()
-            } else {
-                (0..variant.fields.len())
-                    .map(|idx| format!("eq(__f{idx}, __g{idx})"))
-                    .collect::<Vec<_>>()
-                    .join(" && ")
-            };
-            let inner_catch_all = if needs_catch_all { ", _ -> false" } else { "" };
-            format!(
-                "{} -> match __x1 {{ {} -> {comparison}{inner_catch_all} }}",
-                pattern(variant, "__f"),
-                pattern(variant, "__g"),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    // `neq` inlines the same comparison rather than calling `eq(__x0, __x1)`.
-    // That call is on the *head* type, so it resolves to this instance and
-    // wants its dictionary — the very constructor that does not exist as a
-    // value. Every call inside the match is on a field, whose type is a rigid
-    // parameter satisfied by the context dictionary already in scope.
-    let comparison = format!("match __x0 {{ {arms} }}");
-    Some(match method_name {
-        "neq" => format!("!({comparison})"),
-        _ => comparison,
-    })
 }
 
 /// The structural `Eq` body for a built-in container head, as Flux source.

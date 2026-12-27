@@ -582,6 +582,7 @@ fn collect_public_instance_entries(
                 instance_module,
                 head_type_repr: head_type_repr.join(", "),
                 head_kinds: instance_head_kinds(env, inst),
+                own_comparison: inst.own_comparison,
                 type_args: inst.type_args.clone(),
                 head_modules: inst
                     .head_modules
@@ -1453,6 +1454,7 @@ mod tests {
             pinned_row_placeholder: None,
         });
         interface.public_instances.push(PublicInstanceEntry {
+            own_comparison: false,
             head_modules: Vec::new(),
             associated_types: Vec::new(),
             class_module: "Mod.A".to_string(),
@@ -1535,6 +1537,7 @@ mod tests {
         let base = ModuleInterface::new("Mod.A", "src", "cfg");
         let mut with_inst = base.clone();
         with_inst.public_instances.push(PublicInstanceEntry {
+            own_comparison: false,
             head_modules: Vec::new(),
             associated_types: Vec::new(),
             class_module: "Mod.A".to_string(),

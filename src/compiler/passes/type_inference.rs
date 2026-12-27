@@ -415,6 +415,7 @@ mod tests {
             class_id: ClassId::from_local_name(Symbol::new(0)),
             head_type_args: vec![InferType::Con(TypeConstructor::Int)],
             dict_type_key: "Int".to_string(),
+            own_comparison: true,
         }
     }
 

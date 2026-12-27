@@ -377,6 +377,9 @@ impl Compiler {
         &mut self,
         condition: &Expression,
     ) -> CompileResult<ConditionalJump> {
+        if let Some(call) = self.operator_call(condition) {
+            return self.compile_jump_not_truthy_condition(&call);
+        }
         if let Expression::Infix { left, operator, right, .. } = condition {
             let comparison_op = match operator.as_str() {
                 "==" => Some(OpCode::OpEqual),
@@ -717,6 +720,10 @@ impl Compiler {
             }
             Expression::Infix { left, operator, right, .. } => {
                 self.validate_infix_operator_types(left, operator, right)?;
+                // @KI-362: the instruction, whatever instance the type had.
+                if let Some(call) = self.operator_call(expression) {
+                    return self.compile_expression(&call);
+                }
 
                 if operator == "<" {
                     self.compile_non_tail_expression(right)?;
