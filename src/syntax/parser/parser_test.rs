@@ -942,3 +942,45 @@ fn missing_close_brace_reports_unclosed_delimiter() {
     let code = parser.errors[0].code().unwrap_or("");
     assert_eq!(code, "E076", "expected UNCLOSED_DELIMITER error code");
 }
+
+#[test]
+fn an_instance_has_the_conditions_written_in_parentheses_ki162() {
+    let conditions = |input: &str| {
+        let (program, interner) = parse_ok(input);
+        let Statement::Instance { class_name, context, type_args, .. } = &program.statements[0]
+        else {
+            panic!("expected an instance");
+        };
+        let context: Vec<_> = context
+            .iter()
+            .map(|condition| {
+                let args: Vec<_> =
+                    condition.type_args.iter().map(|arg| arg.display_with(&interner)).collect();
+                format!("{}<{}>", interner.resolve(condition.class_name), args.join(", "))
+            })
+            .collect();
+        let head = type_args[0].display_with(&interner);
+        (interner.resolve(*class_name).to_string(), head, context.join(" "))
+    };
+    let expected = |head: &str, context: &str| ("Eq".into(), head.into(), context.into());
+    assert_eq!(
+        conditions("instance (Eq<a>, Show<b>) => Eq<(a, b)> { fn eq(x, y) { true } }"),
+        expected("(a, b)", "Eq<a> Show<b>")
+    );
+    assert_eq!(
+        conditions("instance (Eq<a>) => Eq<List<a>> { fn eq(x, y) { true } }"),
+        expected("List<a>", "Eq<a>")
+    );
+}
+
+#[test]
+fn an_instance_condition_that_is_not_a_class_is_an_error_ki162() {
+    for input in [
+        "instance (Eq<a>, ) => Eq<List<a>> { }",
+        "instance () => Eq<Int> { }",
+        "instance (Eq<a>) Eq<List<a>> { }",
+    ] {
+        let (_program, parser) = parse_with_errors(input);
+        assert_eq!(parser.errors[0].code(), Some("E034"), "{input}: {:?}", parser.errors);
+    }
+}

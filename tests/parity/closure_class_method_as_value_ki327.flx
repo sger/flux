@@ -1,0 +1,26 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-327: a class method passed as a value was its dispatch stub, which
+//       stops with E1009 or E1000.
+// parity-expected-stdout-begin
+// ["1", "2"]
+// ["dog"]
+// ["3"]
+// false
+// true
+// parity-expected-stdout-end
+
+data Dog { Dog }
+instance Show<Dog> { fn show(x) { "dog" } }
+
+fn twice<a>(f: (a, a) -> Bool, x: a) -> Bool { f(x, x) }
+fn shown<a: Show>(xs: List<a>) -> List<String> { map(xs, show) }
+
+fn main() with IO {
+    print(map([1, 2], show))      // ["1", "2"]
+    print(map([Dog], show))       // ["dog"]
+    print(shown([3]))             // ["3"]
+    let f: (Int, Int) -> Bool = eq
+    print(f(1, 2))                // false
+    print(twice(lte, 4))          // true
+}

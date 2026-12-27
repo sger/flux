@@ -1,0 +1,12 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-162: a tuple longer than the instances the library declares stopped the
+//       compiler with E000 where a dictionary was needed.
+
+fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
+
+fn main() with IO {
+    let t = (1, 2, 3, 4, 5, 6, 7, 8)
+    print(t == t)         // compares the parts, so it needs no instance
+    print(same(t, t))     //~ E444
+}

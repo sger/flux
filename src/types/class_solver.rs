@@ -451,7 +451,14 @@ fn classify_constraint(
         };
     }
 
-    if let Some(evidence) = evidence {
+    // An operator on a type only the built-in rule covers, such as a tuple of
+    // eight, compares the values itself. Anything else is handed a dictionary,
+    // and there is none.
+    // @KI-162: it was accepted here and stopped lowering with E000.
+    if let Some(evidence) = evidence
+        && (constraint.origin == WantedClassConstraintOrigin::InferredOperator
+            || evidence.has_dictionary())
+    {
         return Disposition::Solved { evidence };
     }
 
@@ -652,6 +659,7 @@ fn solve_instance_evidence(
                 class_id: instance.class_id,
                 head_type_args: type_args.to_vec(),
                 dict_type_key: instance.type_key.clone(),
+                own_comparison: instance.own_comparison,
             },
             subst,
             context,
@@ -685,7 +693,9 @@ fn structural_builtin_evidence(
     if !class_env.lookup_class_by_id(class_id).is_some_and(|class| class.is_builtin) {
         return None;
     }
-    if !matches!(class_name, "Eq" | "Ord" | "Sendable") || type_args.len() != 1 {
+    // The built-in ordering takes primitive values only, so a type has no `Ord`
+    // without an instance.
+    if !matches!(class_name, "Eq" | "Sendable") || type_args.len() != 1 {
         return None;
     }
 
@@ -997,6 +1007,7 @@ mod tests {
         for head in heads {
             env.instances.push(InstanceDef {
                 origin: crate::types::class_env::InstanceOrigin::Declared,
+                own_comparison: true,
                 class_name,
                 class_id,
                 instance_module: ModulePath::EMPTY,

@@ -959,7 +959,7 @@ Ranked by severity; complete as of this writing.
       `want=3` is `lte(dict, x, y)`, so the operator does now reach the
       dictionary-passing method — it arrives without the dictionary. Pinned by
       `tests/programs/generics/failing/runtime/ki_076_operator_in_module.flx`.
-- [ ] **D4. [KI-086](../known_issues.md#ki-086)** — a class declared inside a
+- [x] **D4. [KI-086](../known_issues_resolved.md#ki-086)** — a class declared inside a
       `module` loses its default method bodies. Two symptoms: a runtime
       `E1009 panic: No instance of Greet.greet` cross-module (this item said
       `E1001`; the entry always had it right, and `E1009` is what 2026-09-11
@@ -970,8 +970,8 @@ Ranked by severity; complete as of this writing.
       — but had not been recorded as a reproduction condition. It is both a
       workaround and the reason the runtime half cannot be pinned in F9's
       corpus, whose runtime harness passes that flag; the `E004` half is pinned
-      instead, at `tests/programs/generics/failing/compile/Ki086Greet.flx`.
-- [ ] **D5. [KI-090](../known_issues_resolved.md#ki-090)** — a constrained function
+      instead, at `tests/programs/generics/working/accepts/DefaultMethod.flx`.
+- [x] **D5. [KI-090](../known_issues_resolved.md#ki-090)** — a constrained function
       passed as a value loses its dictionary. Tracked as **C7**; listed here so
       the High count is honest. Closure-conversion work, not generics work.
 

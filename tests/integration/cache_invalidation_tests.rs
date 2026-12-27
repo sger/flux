@@ -407,3 +407,59 @@ fn a_type_reached_through_a_module_rebuilds_its_reader_ki344() {
     assert_eq!(run("other.flx"), "9");
     assert_eq!(run("main.flx"), "8", "main must be rebuilt after another program's build");
 }
+
+/// `main.flx` compares two values of a type two modules away. Derived, the
+/// comparison is the built-in one and is compiled into `main`; written by
+/// hand, it is a call of the instance's method (KI-353).
+#[test]
+fn an_instance_reached_through_a_module_rebuilds_its_user_ki353() {
+    let scratch = Scratch::new("ki353-instance-through-module");
+    let home = scratch.join("flux-home");
+    let write_lib = |deriving: &str, instance: &str| {
+        scratch.write(
+            "Lib.flx",
+            &format!(
+                "module Lib {{\n    public data Point {{ Point {{ px: Int, py: Int }} }} {deriving}\n    \
+                 {instance}\n    public fn point(y: Int) -> Point {{ Point {{ px: 8, py: y }} }}\n}}\n"
+            ),
+        );
+    };
+    let derived = || write_lib("deriving (Eq)", "");
+    let written = || {
+        write_lib(
+            "",
+            "public instance Eq<Point> { fn eq(a, b) { a.px == b.px } fn neq(a, b) { a.px != b.px } }",
+        )
+    };
+    scratch
+        .write("Mid.flx", "import Lib\nmodule Mid { public fn point(y: Int) { Lib.point(y) } }\n");
+    let program = "import Mid\nfn main() with IO { print(Mid.point(1) == Mid.point(2)) }\n";
+    scratch.write("main.flx", program);
+    scratch.write("other.flx", program);
+    let run = |file: &str| -> String {
+        let output = Command::new(Path::new(env!("CARGO_BIN_EXE_flux")))
+            .arg(scratch.join(file))
+            .args(scratch.cache_args())
+            .env("FLUX_HOME", &home)
+            .envs([scratch::NO_VERIFY_EACH])
+            .output()
+            .expect("run flux");
+        assert!(
+            output.status.success(),
+            "flux {file} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+
+    derived();
+    assert_eq!(run("main.flx"), "false");
+    written();
+    assert_eq!(run("main.flx"), "true", "main must be rebuilt when the instance changes");
+
+    // Another program rebuilds `Lib` and `Mid` first, so `main` finds
+    // them already up to date and has only their fingerprints to go by.
+    derived();
+    assert_eq!(run("other.flx"), "false");
+    assert_eq!(run("main.flx"), "false", "main must be rebuilt after another program's build");
+}

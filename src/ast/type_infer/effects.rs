@@ -290,6 +290,29 @@ impl<'a> InferCtx<'a> {
         self.report_effect_mismatch(&callee, &ambient, span);
     }
 
+    /// `ty` with the effect aliases in its functions' rows expanded.
+    pub(super) fn expand_type_effect_aliases(&self, ty: &InferType) -> InferType {
+        let expand = |ty: &InferType| self.expand_type_effect_aliases(ty);
+        match ty {
+            InferType::Var(_) | InferType::Con(_) => ty.clone(),
+            InferType::App(constructor, args) => {
+                InferType::App(constructor.clone(), args.iter().map(expand).collect())
+            }
+            InferType::Assoc(class, name, args) => {
+                InferType::Assoc(*class, *name, args.iter().map(expand).collect())
+            }
+            InferType::HktApp(head, args) => {
+                InferType::HktApp(Box::new(expand(head)), args.iter().map(expand).collect())
+            }
+            InferType::Tuple(elements) => InferType::Tuple(elements.iter().map(expand).collect()),
+            InferType::Fun(params, result, row) => InferType::Fun(
+                params.iter().map(expand).collect(),
+                Box::new(expand(result)),
+                self.expand_effect_row_aliases(row.clone()),
+            ),
+        }
+    }
+
     /// Expand any concrete effect aliases in an inferred row before subset checks.
     fn expand_effect_row_aliases(&self, row: InferEffectRow) -> InferEffectRow {
         let mut concrete = std::collections::HashSet::new();

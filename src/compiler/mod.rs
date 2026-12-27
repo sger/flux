@@ -13,8 +13,7 @@ use crate::types::infer_effect_row::InferEffectRow;
 use crate::types::{TypeVarId, infer_type::InferType, scheme::Scheme};
 use crate::{
     ast::{
-        TailCall, collect_free_vars_in_program, desugar_operators_if_needed,
-        operator_desugaring_needed,
+        TailCall, collect_free_vars_in_program,
         type_infer::{InferProgramResult, infer_program},
         type_informed_fold::type_informed_fold,
     },
@@ -409,6 +408,7 @@ fn imported_instance_def_from_entry(
         .collect();
     Some(crate::types::class_env::InstanceDef {
         origin: crate::types::class_env::InstanceOrigin::Declared,
+        own_comparison: entry.own_comparison,
         class_name,
         associated_types: entry
             .associated_types
@@ -474,6 +474,7 @@ fn remap_public_instance_entry(
         instance_module: entry.instance_module.clone(),
         head_type_repr: entry.head_type_repr.clone(),
         head_kinds: entry.head_kinds.clone(),
+        own_comparison: entry.own_comparison,
         type_args: entry.type_args.iter().map(|ty| remap_type_expr(ty, remap)).collect(),
         context: entry
             .context
@@ -827,6 +828,40 @@ fn preload_imported_instance_schemes(
             }
             .method_scheme(&specialized_method, interner),
         );
+    }
+}
+
+/// Declare the functions an imported class's defaults compile to, as
+/// [`preload_imported_instance_schemes`] does an instance's methods: an
+/// instance here that leaves a method out calls the default.
+fn preload_imported_default_methods(
+    symbol_table: &mut SymbolTable,
+    preloaded_imported_globals: &mut HashSet<Symbol>,
+    out: &mut HashMap<Symbol, Scheme>,
+    native_symbols: &mut HashMap<Symbol, String>,
+    class_def: &crate::types::class_env::ClassDef,
+    interner: &mut Interner,
+) {
+    let Some(module) = class_def.module.as_identifier() else {
+        return;
+    };
+    for method in class_def.methods.iter().filter(|m| class_def.default_methods.contains(&m.name)) {
+        let name = crate::types::class_env::default_method_name(
+            class_def.class_id(),
+            interner.resolve(method.name),
+            interner,
+        );
+        let native_module = interner.resolve(module).replace('.', "_");
+        let bare = interner.intern(&name);
+        let qualified = interner.intern_join(module, bare);
+        for symbol in [bare, qualified] {
+            if !symbol_table.exists_in_current_scope(symbol) {
+                symbol_table.define(symbol, Span::default());
+            }
+        }
+        preloaded_imported_globals.insert(qualified);
+        native_symbols.insert(bare, format!("flux_{native_module}_{name}"));
+        out.insert(bare, class_def.default_method_scheme(method, interner));
     }
 }
 
@@ -1292,6 +1327,9 @@ pub struct Compiler {
     pub(super) evidence_map: crate::types::evidence::EvidenceMap,
     /// The function of the call being compiled, which isn't used as a value.
     pub(super) compiling_callee: Option<ExprId>,
+    /// The names of each nested function's dictionary parameters, by its id in
+    /// the file being compiled.
+    pub(super) nested_dictionaries: HashMap<ExprId, Vec<Symbol>>,
     pub(super) contextual_function_contracts: HashMap<ExprId, FunctionContract>,
     /// The current unit's private module members' schemes, by (module,
     /// member). Never exported: a private member is in no interface.
@@ -1361,25 +1399,15 @@ pub struct Compiler {
     pub cost_centre_infos: Vec<crate::bytecode::debug_info::CostCentreInfo>,
     /// Type class environment — populated during collection phase.
     pub(super) class_env: crate::types::class_env::ClassEnv,
-    /// Surface syntax for the classes in [`class_env`](Self::class_env).
-    ///
-    /// Held apart from the environment because surface syntax is not what the
-    /// solver reasons about: only the frontend wants a `TypeExpr` or a default
-    /// body. See [`ClassSurface`](crate::types::class_surface::ClassSurface).
-    pub(super) class_surface: crate::types::class_surface::ClassSurface,
     /// Imported `public class` entries reconstructed from preloaded module interfaces.
     imported_public_classes:
         HashMap<crate::types::class_id::ClassId, crate::types::class_env::ClassDef>,
-    /// Default method bodies recovered for imported classes, kept in parallel
-    /// with [`imported_public_classes`](Self::imported_public_classes).
-    ///
-    /// These survive across compiles, so collection seeds `class_surface` from
-    /// this rather than from an empty table. Only the dependency-AST recovery
-    /// path contributes: a class rebuilt from a cached `.flxi` interface has
-    /// method types but no bodies (see KI-086).
-    imported_class_surface: crate::types::class_surface::ClassSurface,
     /// Imported `public instance` entries reconstructed from preloaded module interfaces.
     imported_public_instances: Vec<crate::types::class_env::InstanceDef>,
+    /// The public classes and instances of the modules this one reaches only
+    /// through its imports.
+    reached_classes: Vec<crate::types::class_env::ClassDef>,
+    reached_instances: Vec<crate::types::class_env::InstanceDef>,
     /// Imported `public instance` entries waiting for their class interface to load.
     pending_imported_public_instance_entries:
         Vec<crate::types::module_interface::PublicInstanceEntry>,
@@ -1528,6 +1556,20 @@ impl Compiler {
         module_name: Symbol,
     ) -> HashSet<Symbol> {
         let mut names = HashSet::new();
+        for class_def in self.class_env.classes.values() {
+            if class_def.module.as_identifier() != Some(module_name) {
+                continue;
+            }
+            for method in &class_def.default_methods {
+                let method = self.interner.resolve(*method);
+                let class_id = class_def.class_id();
+                names.extend(self.interner.lookup(&crate::types::class_env::default_method_name(
+                    class_id,
+                    method,
+                    &self.interner,
+                )));
+            }
+        }
         for instance in &self.class_env.instances {
             if instance.instance_module.as_identifier() != Some(module_name) {
                 continue;
@@ -1936,6 +1978,7 @@ impl Compiler {
             type_records: Default::default(),
             evidence_map: crate::types::evidence::EvidenceMap::new(),
             compiling_callee: None,
+            nested_dictionaries: HashMap::new(),
             contextual_function_contracts: HashMap::new(),
             private_member_schemes: HashMap::new(),
             cached_member_schemes: HashMap::new(),
@@ -1962,12 +2005,12 @@ impl Compiler {
             profiling: false,
             cost_centre_infos: Vec::new(),
             class_env: crate::types::class_env::ClassEnv::new(),
-            class_surface: crate::types::class_surface::ClassSurface::new(),
-            imported_class_surface: crate::types::class_surface::ClassSurface::new(),
             imported_public_classes: HashMap::new(),
             generated_dispatch_stub_names: HashSet::new(),
             user_function_names: HashSet::new(),
             imported_public_instances: Vec::new(),
+            reached_classes: Vec::new(),
+            reached_instances: Vec::new(),
             pending_imported_public_instance_entries: Vec::new(),
             imported_instance_method_schemes: HashMap::new(),
             imported_instance_method_native_symbols: HashMap::new(),
@@ -2021,6 +2064,7 @@ impl Compiler {
         self.type_env = TypeEnv::new();
         self.hm_expr_types.clear();
         self.type_records = Default::default();
+        self.nested_dictionaries.clear();
         self.contextual_function_contracts.clear();
         self.function_effects.clear();
         self.function_param_effect_rows.clear();
@@ -2049,34 +2093,12 @@ impl Compiler {
 
     fn infer_final_program<'a>(&mut self, program: &'a Program) -> FinalInferenceResult<'a> {
         let hm = self.run_hm_infer(program);
-        let pre_desugar_program = if self.type_optimize {
-            Cow::Owned(type_informed_fold(program, &hm.type_env, &self.interner))
+        let (effective_program, hm_final) = if self.type_optimize {
+            let folded = type_informed_fold(program, &hm.type_env, &self.interner);
+            let hm = self.run_hm_infer(&folded);
+            (Cow::Owned(folded), hm)
         } else {
-            Cow::Borrowed(program)
-        };
-        let hm_pre_desugar =
-            if self.type_optimize { self.run_hm_infer(pre_desugar_program.as_ref()) } else { hm };
-        let pre_desugar_expr_types = hm_pre_desugar.expr_types.clone();
-        let desugar_changed_program = !self.is_flow_library_file()
-            && operator_desugaring_needed(
-                pre_desugar_program.as_ref(),
-                &pre_desugar_expr_types,
-                &self.interner,
-            );
-        let effective_program = if desugar_changed_program {
-            desugar_operators_if_needed(
-                pre_desugar_program,
-                &pre_desugar_expr_types,
-                &mut self.interner,
-            )
-        } else {
-            pre_desugar_program
-        };
-        #[cfg(test)]
-        let _ = desugar_changed_program;
-        let hm_final = match &effective_program {
-            _ if !desugar_changed_program => hm_pre_desugar,
-            Cow::Owned(_) | Cow::Borrowed(_) => self.run_hm_infer(effective_program.as_ref()),
+            (Cow::Borrowed(program), hm)
         };
         FinalInferenceResult { effective_program, hm_final }
     }
@@ -2228,11 +2250,13 @@ impl Compiler {
         inline_sites: Vec<crate::core::InlineSite>,
     ) -> Result<crate::aether::AetherProgram, Diagnostic> {
         let preloaded_registry = self.build_preloaded_borrow_registry(program_to_lower);
+        let value_names = crate::aether::owned_values::intern_names(core, &mut self.interner);
         let (mut aether, _) = crate::aether::lower_core_to_native_aether_program(
             core,
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
+            &value_names,
             self.raw_int_workers.then_some(&self.native_pure_imports),
             Some(&self.native_constructor_raw),
         )?;
@@ -2478,10 +2502,7 @@ impl Compiler {
             };
             let extra = crate::types::class_dispatch::generate_dispatch_functions(
                 &program.statements,
-                crate::types::class_dispatch::DispatchClasses {
-                    env: &self.class_env,
-                    surface: &self.class_surface,
-                },
+                &self.class_env,
                 &mut self.interner,
                 &additional_reserved_names,
                 dispatch_options,
@@ -2766,6 +2787,14 @@ impl Compiler {
                         self.cached_member_schemes.insert((module_name, method.name), scheme);
                         self.module_function_visibility.insert((module_name, method.name), true);
                     }
+                    preload_imported_default_methods(
+                        &mut self.symbol_table,
+                        &mut self.preloaded_imported_globals,
+                        &mut self.imported_instance_method_schemes,
+                        &mut self.imported_instance_method_native_symbols,
+                        &class_def,
+                        &mut self.interner,
+                    );
                     self.imported_public_classes.insert(class_id, class_def);
                 }
             }
@@ -2949,6 +2978,67 @@ impl Compiler {
         }
     }
 
+    /// Learn the public classes and instances of `reachable`, the modules this
+    /// one reaches only through its imports.
+    ///
+    /// @KI-353: `Mid.point()` can return a type of `Lib`, and `Mid.measure`
+    /// can ask for a class of `Lib`, that this module never imports. The
+    /// instances are found; the classes get no name here.
+    ///
+    /// Call this after the imports are preloaded.
+    pub fn preload_reachable_instances(
+        &mut self,
+        reachable: &[&crate::types::module_interface::ModuleInterface],
+    ) {
+        let mut known = self.imported_public_classes.clone();
+        let mut entries = std::mem::take(&mut self.pending_imported_public_instance_entries);
+        for interface in reachable {
+            let remap = interface.build_symbol_remap(&mut self.interner);
+            for entry in &interface.public_classes {
+                // An incomplete entry is reported where the class is imported.
+                if let Ok(class) = imported_class_def_from_entry(entry, &remap, &mut self.interner)
+                    && !known.contains_key(&class.class_id())
+                {
+                    known.insert(class.class_id(), class.clone());
+                    self.reached_classes.push(class);
+                }
+            }
+            entries.extend(
+                interface
+                    .public_instances
+                    .iter()
+                    .map(|entry| remap_public_instance_entry(entry, &remap)),
+            );
+            for (name, signature) in in_name_order(&interface.borrow_signatures) {
+                if crate::types::class_env::is_generated_instance_method(name) {
+                    let name = self.interner.intern(name);
+                    self.imported_instance_method_borrow_signatures.insert(name, signature.clone());
+                }
+            }
+        }
+        for entry in entries {
+            let Some(instance) = imported_instance_def_from_entry(
+                &entry,
+                &HashMap::new(),
+                &mut self.interner,
+                &known,
+            ) else {
+                self.pending_imported_public_instance_entries.push(entry);
+                continue;
+            };
+            preload_imported_instance_schemes(
+                &mut self.symbol_table,
+                &mut self.preloaded_imported_globals,
+                &mut self.imported_instance_method_schemes,
+                &mut self.imported_instance_method_native_symbols,
+                &instance,
+                &known[&instance.class_id],
+                &mut self.interner,
+            );
+            self.reached_instances.push(instance);
+        }
+    }
+
     /// Recover a dependency's public classes and instances from its AST.
     ///
     /// A no-cache build has no module interface to carry that metadata across
@@ -2967,9 +3057,10 @@ impl Compiler {
         // this, resolution falls back to a module-less `ClassId` that matches
         // no instance, and the reconstructed instance can never be discharged.
         dependency_classes.classes.extend(self.imported_public_classes.clone());
-        let _ = dependency_classes.collect_from_statements(
+        let _ = dependency_classes.collect_from_statements(&program.statements, &self.interner);
+        dependency_classes.mark_own_comparisons(
             &program.statements,
-            &mut self.imported_class_surface,
+            &self.imported_public_instances,
             &self.interner,
         );
         for (class_id, class_def) in dependency_classes.classes {
@@ -3794,13 +3885,6 @@ impl Compiler {
         // Register the built-in classes first so that `deriving` clauses in
         // the program can reference them (`Sendable`).
         let mut env = crate::types::class_env::ClassEnv::new();
-        // The bodies table is rebuilt alongside the environment it describes.
-        // `class_env` is replaced wholesale below rather than cleared, so a
-        // table that merely accumulated would keep default bodies for classes
-        // that are no longer in scope — visible in the REPL, where one
-        // `Compiler` compiles many programs. It is seeded from the imported
-        // table, which is populated earlier by dependency-AST recovery.
-        self.class_surface = self.imported_class_surface.clone();
         env.register_builtins(&mut self.interner);
         env.classes.extend(self.imported_public_classes.clone());
         // The standard hierarchy is Flux source since Proposal 0179 Stage 8,
@@ -3816,12 +3900,14 @@ impl Compiler {
         // (E440 / E443). The class modules themselves are skipped entirely,
         // since a module cannot re-declare what it is defining.
         if !self.is_class_prelude_module(program) {
-            let prelude_diagnostics =
-                env.register_prelude_classes(&mut self.class_surface, &mut self.interner);
+            let prelude_diagnostics = env.register_prelude_classes(&mut self.interner);
             debug_assert!(
                 prelude_diagnostics.is_empty(),
                 "the class prelude must collect cleanly: {prelude_diagnostics:?}"
             );
+        }
+        for class in &self.reached_classes {
+            env.add_reached_class(class.clone());
         }
         // REPL (0176): snapshot what's already in scope (builtins + earlier
         // session/imported classes, and the imported instances about to be
@@ -3834,7 +3920,6 @@ impl Compiler {
         // check run here would not yet see it (E445 on every edge).
         let mut diagnostics = env.collect_from_statements_with(
             &program.statements,
-            &mut self.class_surface,
             &self.interner,
             crate::types::class_env::SuperclassCheck::Deferred,
         );
@@ -3861,6 +3946,22 @@ impl Compiler {
             &mut self.warnings,
             &self.interner,
         );
+        // The class prelude is registered from its source, so its instances
+        // may be here already.
+        let reached: Vec<_> = self
+            .reached_instances
+            .iter()
+            .filter(|instance| {
+                !env.instances.iter().any(|existing| {
+                    existing.class_id == instance.class_id
+                        && existing.instance_module == instance.instance_module
+                        && existing.has_same_head(&instance.type_args, &instance.head_modules)
+                })
+            })
+            .cloned()
+            .collect();
+        merge_imported_public_instances(&mut env, &reached, &mut self.warnings, &self.interner);
+        env.mark_own_comparisons(&program.statements, &[], &self.interner);
         diagnostics.extend(validate_imported_associated_types(
             &self.imported_public_classes,
             &self.imported_public_instances,

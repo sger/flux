@@ -1,0 +1,16 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-363: on the VM a nested function named like a class method was taken
+//       for the method, so `add(2, 3)` was 5.
+// parity-expected-stdout-begin
+// 203
+// 404
+// parity-expected-stdout-end
+
+fn main() with IO {
+    fn add(a: Int, b: Int) -> Int { a * 100 + b }
+    fn twice(n: Int) -> Int { add(n, n) }
+    let f = \x -> x
+    print(add(2, 3))      // 203
+    print(twice(f(4)))    // 404
+}

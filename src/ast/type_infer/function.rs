@@ -297,7 +297,7 @@ impl<'a> InferCtx<'a> {
             return false;
         };
         let matches: Vec<_> =
-            class_env.classes.values().filter(|def| def.name == short_name).collect();
+            class_env.nameable_classes().filter(|def| def.name == short_name).collect();
         if matches.len() < 2 {
             return false;
         }

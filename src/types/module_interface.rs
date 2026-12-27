@@ -126,6 +126,10 @@ pub struct PublicInstanceEntry {
     pub context_class_modules: Vec<String>,
     #[serde(default)]
     pub methods: Vec<PublicInstanceMethodEntry>,
+    /// Whether its methods may give another answer than the built-in
+    /// comparison, which decides how an importer compiles `==`.
+    #[serde(default)]
+    pub own_comparison: bool,
     /// This instance's definition of each associated type the class declares
     /// (Proposal 0179 Stage 6), one per `PublicClassEntry::associated_types`.
     ///

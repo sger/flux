@@ -14,9 +14,21 @@ mod patterns;
 
 impl<'a> InferCtx<'a> {
     /// Infer an identifier use, instantiating its scheme or reporting a strict-mode hole.
-    fn infer_identifier_expression(&mut self, expr: &Expression, name: Identifier) -> InferType {
-        if let Some(scheme) =
-            self.env.lookup(name).cloned().or_else(|| self.unbound_class_method_scheme(name))
+    ///
+    /// A class method that isn't `called` has the type its class declares: its
+    /// dispatch stub's also has the `Panic` of the stub's body.
+    fn infer_identifier_expression(
+        &mut self,
+        expr: &Expression,
+        name: Identifier,
+        called: bool,
+    ) -> InferType {
+        let method = (!called && self.names_class_method(expr))
+            .then(|| self.resolved_class_method_scheme(name))
+            .flatten();
+        if let Some(scheme) = method
+            .or_else(|| self.env.lookup(name).cloned())
+            .or_else(|| self.resolved_class_method_scheme(name))
         {
             return self.instantiate_use(scheme, Some(expr.expr_id()), expr.span());
         }
@@ -34,14 +46,14 @@ impl<'a> InferCtx<'a> {
         self.alloc_fallback_var()
     }
 
-    /// The scheme of a class method the name `name` resolves to, when nothing
-    /// binds the name.
+    /// The scheme of the class method the name `name` resolves to.
     ///
-    /// A method's dispatch stub normally binds it. When another class's stub
-    /// already claims the name (a class of the unit sharing a method name with
-    /// a preloaded one, `LocalEq.eq` beside `Eq.eq`), the unit's class still
-    /// owns the bare name, and a call to it is a call to that method.
-    fn unbound_class_method_scheme(&self, name: Identifier) -> Option<Scheme> {
+    /// A call needs it when nothing binds the name. A method's dispatch stub
+    /// normally binds it. When another class's stub already claims the name (a
+    /// class of the unit sharing a method name with a preloaded one,
+    /// `LocalEq.eq` beside `Eq.eq`), the unit's class still owns the bare name,
+    /// and a call to it is a call to that method.
+    fn resolved_class_method_scheme(&self, name: Identifier) -> Option<Scheme> {
         let class_env = self.class_env.as_ref()?;
         let class = class_env.lookup_class_by_id(self.lookup_class_method(name)?)?;
         let method = class.methods.iter().find(|method| method.name == name)?;
@@ -60,6 +72,7 @@ impl<'a> InferCtx<'a> {
     pub(super) fn infer_expression(&mut self, expr: &Expression) -> InferType {
         let expr_id = expr.expr_id();
         let enclosing_expr = self.current_expr.replace(expr_id);
+        let called = self.callee.take() == Some(expr_id);
 
         let inferred = match expr {
             // Literals
@@ -96,7 +109,9 @@ impl<'a> InferCtx<'a> {
                 InferType::App(TypeConstructor::Either, vec![left, inner])
             }
             // Identifiers
-            Expression::Identifier { name, .. } => self.infer_identifier_expression(expr, *name),
+            Expression::Identifier { name, .. } => {
+                self.infer_identifier_expression(expr, *name, called)
+            }
             // Operators
             Expression::Prefix { operator, right, .. } => {
                 self.infer_prefix_expression(operator, right)
@@ -176,6 +191,7 @@ impl<'a> InferCtx<'a> {
             #[allow(unreachable_patterns)]
             _ => self.infer_unsupported_expression(expr),
         };
+        self.emit_method_value_constraint(expr, &inferred, called);
 
         self.current_expr = enclosing_expr;
         let resolved = inferred.apply_type_subst(&self.subst);

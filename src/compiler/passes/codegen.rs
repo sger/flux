@@ -87,6 +87,7 @@ impl Compiler {
                     body,
                     intrinsic,
                     span,
+                    id,
                     ..
                 } => {
                     let effective_effects: Vec<crate::syntax::effect_expr::EffectExpr> =
@@ -108,6 +109,7 @@ impl Compiler {
                         *intrinsic,
                         ir_function,
                         *span,
+                        *id,
                     );
                     if self.scope_index == 0 {
                         self.file_scope_symbols.insert(*name);

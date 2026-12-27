@@ -5,10 +5,11 @@
 //! environment will later be used by the constraint solver to resolve
 //! type class constraints and by dictionary elaboration to generate code.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     diagnostics::{Diagnostic, DiagnosticBuilder, diagnostic_for, position::Span},
+    shared::class_prelude::is_class_prelude_module,
     syntax::{
         Identifier,
         effect_expr::EffectExpr,
@@ -19,7 +20,6 @@ use crate::{
     },
     types::{
         class_id::{ClassId, ModulePath},
-        class_surface::ClassSurface,
         infer_type::InferType,
         instance_dictionary::{InstanceTypes, superclass_dictionaries},
         scheme::Scheme,
@@ -188,6 +188,25 @@ impl ClassDef {
         });
         crate::types::scheme::generalize(&fun, &std::collections::HashSet::new())
     }
+
+    /// The type of this class's default for `method`: the method's own, under
+    /// the class's bound.
+    pub fn default_method_scheme(&self, method: &MethodSig, interner: &Interner) -> Scheme {
+        let mut scheme = self.method_scheme(method, interner);
+        // `MethodSig::infer_type` numbers the class's parameters from zero.
+        let parameters: Vec<_> = (0..self.type_params.len() as u32).collect();
+        for parameter in &parameters {
+            if !scheme.forall.contains(parameter) {
+                scheme.forall.push(*parameter);
+            }
+        }
+        scheme.constraints.push(crate::ast::type_infer::constraint::SchemeConstraint {
+            class_name: self.name,
+            class_id: self.class_id(),
+            type_args: parameters.into_iter().map(InferType::Var).collect(),
+        });
+        scheme
+    }
 }
 
 /// A method signature within a class definition.
@@ -221,8 +240,8 @@ pub struct MethodSig {
     ///
     /// `None` when conversion failed, which today means only that a
     /// function-typed parameter carried an effect row that would not convert.
-    /// A consumer that needs the surface form reads it from
-    /// [`ClassSurface`](crate::types::class_surface::ClassSurface) instead.
+    /// A consumer that needs the written form reads `param_types` and
+    /// `return_type`.
     pub infer_type: Option<InferType>,
 }
 
@@ -372,6 +391,9 @@ pub struct InstanceDef {
     pub span: Span,
     /// Whether this instance is a real one or a rejected-`deriving` placeholder.
     pub origin: InstanceOrigin,
+    /// Whether its methods may give another answer than the built-in
+    /// comparison does. See [`derived_eq`](crate::types::derived_eq).
+    pub own_comparison: bool,
 }
 
 impl InstanceDef {
@@ -426,6 +448,12 @@ pub struct ClassEnv {
     pub classes: HashMap<ClassId, ClassDef>,
     /// All instance definitions (validated against their class)
     pub instances: Vec<InstanceDef>,
+    /// The classes in `classes` that this module reaches only through the
+    /// modules it imports.
+    ///
+    /// @KI-353: their instances answer the predicates of an imported function,
+    /// but no name here means one of them, nor clashes with one.
+    reached: HashSet<ClassId>,
 }
 
 /// A resolved dictionary reference for a concrete class application.
@@ -437,17 +465,6 @@ pub struct ClassEnv {
 pub struct ResolvedDictionaryRef {
     pub dict_name: Identifier,
     pub context_args: Vec<ResolvedDictionaryRef>,
-}
-
-/// One dictionary required by a matched contextual instance.  `dictionary`
-/// is `None` when the required type is still polymorphic and must be supplied
-/// by the current function's contextual dictionary parameter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InstanceContextDictionaryRequest {
-    pub class_name: Identifier,
-    pub class_id: ClassId,
-    pub type_args: Vec<InferType>,
-    pub dictionary: Option<ResolvedDictionaryRef>,
 }
 
 /// When [`ClassEnv::collect_from_statements_with`] checks that every instance
@@ -473,16 +490,14 @@ impl ClassEnv {
 
     /// Build a `ClassEnv` from a program's top-level statements.
     ///
-    /// Returns the environment, the [`ClassSurface`] table holding any default
-    /// method bodies the classes declared, and any validation diagnostics.
+    /// Returns the environment and any validation diagnostics.
     pub fn from_statements(
         statements: &[Statement],
         interner: &Interner,
-    ) -> (Self, ClassSurface, Vec<Diagnostic>) {
+    ) -> (Self, Vec<Diagnostic>) {
         let mut env = ClassEnv::new();
-        let mut bodies = ClassSurface::new();
-        let diagnostics = env.collect_from_statements(statements, &mut bodies, interner);
-        (env, bodies, diagnostics)
+        let diagnostics = env.collect_from_statements(statements, interner);
+        (env, diagnostics)
     }
 
     /// Collect class, instance, and deriving declarations from statements
@@ -496,10 +511,9 @@ impl ClassEnv {
     pub fn collect_from_statements(
         &mut self,
         statements: &[Statement],
-        surface: &mut ClassSurface,
         interner: &Interner,
     ) -> Vec<Diagnostic> {
-        self.collect_from_statements_with(statements, surface, interner, SuperclassCheck::Now)
+        self.collect_from_statements_with(statements, interner, SuperclassCheck::Now)
     }
 
     /// [`collect_from_statements`](Self::collect_from_statements), with control
@@ -507,19 +521,11 @@ impl ClassEnv {
     pub fn collect_from_statements_with(
         &mut self,
         statements: &[Statement],
-        surface: &mut ClassSurface,
         interner: &Interner,
         superclass_check: SuperclassCheck,
     ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
-        Self::collect_classes(
-            statements,
-            ModulePath::EMPTY,
-            self,
-            surface,
-            &mut diagnostics,
-            interner,
-        );
+        Self::collect_classes(statements, ModulePath::EMPTY, self, &mut diagnostics, interner);
         self.resolve_superclass_ids();
         let adt_owners = adt_owners(statements);
         Self::collect_instances(
@@ -1041,18 +1047,22 @@ impl ClassEnv {
     /// `None` when no class declares it, and also when several do: an
     /// ambiguous name is left as an ordinary type constructor rather than
     /// resolved to an arbitrary class.
+    ///
+    /// A class this module can name comes before one it only reaches, whose
+    /// associated type is still in the types of imported functions.
     pub fn associated_type_class(&self, name: Identifier) -> Option<ClassId> {
-        let mut found: Option<ClassId> = None;
-        for class_def in self.classes.values() {
-            if !class_def.associated_types.iter().any(|declaration| declaration.name == name) {
-                continue;
+        let declares = |class: &&ClassDef| {
+            class.associated_types.iter().any(|declaration| declaration.name == name)
+        };
+        let mut found = self.nameable_classes().filter(declares);
+        let class = match found.next() {
+            Some(class) => found.next().is_none().then_some(class),
+            None => {
+                let mut reached = self.classes.values().filter(declares);
+                reached.next().filter(|_| reached.next().is_none())
             }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(class_def.class_id());
-        }
-        found
+        };
+        class.map(ClassDef::class_id)
     }
 
     /// The equation defining `name` for the instance of `class_id` whose head
@@ -1175,15 +1185,23 @@ impl ClassEnv {
     /// module block of the same program, say — records
     /// [`ClassId::from_local_name`], which matches no instance and reports the
     /// superclass as unsatisfied. Order of declaration should not decide that.
+    ///
+    /// A class this module only reaches has no name here, so the identity its
+    /// own module recorded is kept.
     fn resolve_superclass_ids(&mut self) {
         let resolved: Vec<(ClassId, Vec<ClassId>)> = self
             .classes
             .values()
+            .filter(|class| !self.reached.contains(&class.class_id()))
             .map(|class| {
                 let ids = class
                     .superclasses
                     .iter()
-                    .map(|constraint| {
+                    .zip(&class.superclass_class_ids)
+                    .map(|(constraint, recorded)| {
+                        if self.reached.contains(recorded) {
+                            return *recorded;
+                        }
                         self.resolve_class_id(class.module, constraint.class_name)
                             .unwrap_or_else(|| ClassId::from_local_name(constraint.class_name))
                     })
@@ -1346,7 +1364,7 @@ impl ClassEnv {
     /// matches a head against an inferred type. Only the pattern's type
     /// variables bind; the subject's are rigid, so `Eq<Array<a>>` matches the
     /// head `Array<b>` but `Eq<Array<Int>>` does not.
-    fn match_instance_head(
+    pub(super) fn match_instance_head(
         pattern: &TypeExpr,
         subject: &TypeExpr,
         subst: &mut HashMap<Identifier, TypeExpr>,
@@ -1376,6 +1394,16 @@ impl ClassEnv {
                     && pattern_args
                         .iter()
                         .zip(subject_args)
+                        .all(|(p, s)| Self::match_instance_head(p, s, subst, interner))
+            }
+            (
+                TypeExpr::Tuple { elements: pattern, .. },
+                TypeExpr::Tuple { elements: subject, .. },
+            ) => {
+                pattern.len() == subject.len()
+                    && pattern
+                        .iter()
+                        .zip(subject)
                         .all(|(p, s)| Self::match_instance_head(p, s, subst, interner))
             }
             _ => false,
@@ -1652,6 +1680,7 @@ impl ClassEnv {
 
         env.instances.push(InstanceDef {
             origin: InstanceOrigin::Declared,
+            own_comparison: false,
             class_name: sendable_id,
             // Synthesized, so it declares no associated types.
             associated_types: Vec::new(),
@@ -1772,7 +1801,6 @@ impl ClassEnv {
         statements: &[Statement],
         current_module: ModulePath,
         env: &mut ClassEnv,
-        surface: &mut ClassSurface,
         diagnostics: &mut Vec<Diagnostic>,
         interner: &Interner,
     ) {
@@ -1824,26 +1852,14 @@ impl ClassEnv {
                         })
                         .collect();
 
-                    // A default body is code, not a type, so it is recorded
-                    // beside the environment rather than in it. `default_methods`
-                    // stays here because "does this class supply a default?" is
-                    // part of the class's interface — it is what lets an instance
-                    // omit the method.
-                    let mut default_methods: Vec<Identifier> = Vec::new();
-                    for m in methods {
-                        if m.default_body.is_some() {
-                            default_methods.push(m.name);
-                        }
-                        surface.insert(
-                            class_id,
-                            m.name,
-                            crate::types::class_surface::MethodSurface {
-                                param_types: m.param_types.clone(),
-                                return_type: Some(m.return_type.clone()),
-                                default_body: m.default_body.clone(),
-                            },
-                        );
-                    }
+                    // Which methods have a default is part of the class's
+                    // interface: it lets an instance omit them. The body isn't,
+                    // because it is compiled as a function of its own.
+                    let default_methods = methods
+                        .iter()
+                        .filter(|m| m.default_body.is_some())
+                        .map(|m| m.name)
+                        .collect();
 
                     env.classes.insert(
                         class_id,
@@ -1884,7 +1900,6 @@ impl ClassEnv {
                         &body.statements,
                         module_path,
                         env,
-                        surface,
                         diagnostics,
                         interner,
                     );
@@ -2124,6 +2139,9 @@ impl ClassEnv {
 
                     env.instances.push(InstanceDef {
                         origin: InstanceOrigin::Declared,
+                        own_comparison: !current_module.as_identifier().is_some_and(|module| {
+                            is_class_prelude_module(interner.resolve(module))
+                        }),
                         class_name: *class_name,
                         associated_types: associated_types.clone(),
                         // Phase 1b Step 4: canonical ClassId of the class
@@ -2325,6 +2343,7 @@ impl ClassEnv {
                             .collect();
                         env.instances.push(InstanceDef {
                             origin,
+                            own_comparison: false,
                             class_name: resolved_class_name,
                             class_id,
                             instance_module: current_module,
@@ -2381,7 +2400,7 @@ impl ClassEnv {
     ///
     /// Returns a definition only when the short name is unique.
     pub fn lookup_class(&self, name: Identifier) -> Option<&ClassDef> {
-        let mut matches = self.classes.values().filter(|def| def.name == name);
+        let mut matches = self.nameable_classes().filter(|def| def.name == name);
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
@@ -2403,7 +2422,7 @@ impl ClassEnv {
         // Same-module preference: walk only classes whose owning module
         // matches `current_module`.
         if let Some(def) =
-            self.classes.values().find(|def| def.name == name && def.module == current_module)
+            self.nameable_classes().find(|def| def.name == name && def.module == current_module)
         {
             return Some(def);
         }
@@ -2425,8 +2444,7 @@ impl ClassEnv {
     /// should use [`resolve_method_class_id`](Self::resolve_method_class_id).
     pub fn method_to_class(&self, method_name: Identifier) -> Option<(Identifier, &ClassDef)> {
         let mut matches = self
-            .classes
-            .values()
+            .nameable_classes()
             .filter(|class| class.methods.iter().any(|m| m.name == method_name));
         let first = matches.next()?;
         matches.next().is_none().then_some((first.name, first))
@@ -2449,8 +2467,7 @@ impl ClassEnv {
     /// All class definitions declaring `method_name`, used by the source
     /// resolver to distinguish an unknown method from an ambiguous one.
     pub fn method_class_ids(&self, method_name: Identifier) -> Vec<&ClassDef> {
-        self.classes
-            .values()
+        self.nameable_classes()
             .filter(|class| class.methods.iter().any(|method| method.name == method_name))
             .collect()
     }
@@ -2467,8 +2484,7 @@ impl ClassEnv {
     ) -> Option<ClassId> {
         let qualifier = interner.resolve(qualifier);
         let matches: Vec<_> = self
-            .classes
-            .values()
+            .nameable_classes()
             .filter(|class| class.methods.iter().any(|method| method.name == method_name))
             .filter(|class| {
                 class.module.as_identifier().is_some_and(|module| {
@@ -2496,6 +2512,45 @@ impl ClassEnv {
     // return distinct results for two same-named classes in different modules.
     // ========================================================================
 
+    /// The class and method whose default compiles to the function `name`
+    /// ([`default_method_name`]).
+    pub fn default_method(
+        &self,
+        name: Identifier,
+        interner: &Interner,
+    ) -> Option<(&ClassDef, &MethodSig)> {
+        let name = interner.try_resolve(name)?;
+        if !name.starts_with(DEFAULT_METHOD_PREFIX) {
+            return None;
+        }
+        self.classes.iter().find_map(|(class_id, class)| {
+            let method = class.methods.iter().find(|method| {
+                class.default_methods.contains(&method.name)
+                    && default_method_name(*class_id, interner.resolve(method.name), interner)
+                        == name
+            })?;
+            Some((class, method))
+        })
+    }
+
+    /// The classes a name in this module may mean.
+    pub fn nameable_classes(&self) -> impl Iterator<Item = &ClassDef> {
+        self.classes
+            .iter()
+            .filter(|(class_id, _)| !self.reached.contains(class_id))
+            .map(|(_, class)| class)
+    }
+
+    /// Add a class this module reaches only through its imports. One it can
+    /// name already stays as it is.
+    pub fn add_reached_class(&mut self, class: ClassDef) {
+        let class_id = class.class_id();
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.classes.entry(class_id) {
+            entry.insert(class);
+            self.reached.insert(class_id);
+        }
+    }
+
     /// Look up a class definition by its canonical `ClassId`.
     pub fn lookup_class_by_id(&self, id: ClassId) -> Option<&ClassDef> {
         self.classes.get(&id)
@@ -2504,7 +2559,7 @@ impl ClassEnv {
     /// Resolve a short source name only when it identifies one class. Semantic
     /// consumers must use the returned identity rather than `lookup_class`.
     pub fn unique_class_id(&self, name: Identifier) -> Option<ClassId> {
-        let mut matches = self.classes.values().filter(|class| class.name == name);
+        let mut matches = self.nameable_classes().filter(|class| class.name == name);
         let first = matches.next()?.class_id();
         matches.next().is_none().then_some(first)
     }
@@ -2517,8 +2572,9 @@ impl ClassEnv {
         current_module: ModulePath,
         name: Identifier,
     ) -> Option<ClassId> {
-        if let Some(class) =
-            self.classes.values().find(|class| class.module == current_module && class.name == name)
+        if let Some(class) = self
+            .nameable_classes()
+            .find(|class| class.module == current_module && class.name == name)
         {
             return Some(class.class_id());
         }
@@ -2942,42 +2998,6 @@ impl ClassEnv {
         Some(ResolvedDictionaryRef { dict_name, context_args })
     }
 
-    pub(crate) fn resolve_instance_context_dictionary_requests_by_id(
-        &self,
-        class_id: ClassId,
-        actual_type_args: &[InferType],
-        interner: &Interner,
-    ) -> Option<Vec<InstanceContextDictionaryRequest>> {
-        let (instance, subst) =
-            self.resolve_instance_with_subst_by_id(class_id, actual_type_args, interner)?;
-
-        instance
-            .context
-            .iter()
-            .enumerate()
-            .map(|(index, constraint)| {
-                let type_args = constraint
-                    .type_args
-                    .iter()
-                    .map(|arg| instantiate_instance_type_expr(arg, &subst, interner))
-                    .collect::<Option<Vec<_>>>()?;
-                let context_id = instance
-                    .context_class_ids
-                    .get(index)
-                    .copied()
-                    .or_else(|| self.unique_class_id(constraint.class_name))?;
-                let dictionary =
-                    self.resolve_dictionary_ref_by_id(context_id, &type_args, interner);
-                Some(InstanceContextDictionaryRequest {
-                    class_name: constraint.class_name,
-                    class_id: context_id,
-                    type_args,
-                    dictionary,
-                })
-            })
-            .collect()
-    }
-
     /// Expand a pre-interned `__dict_{Class}_{Type}` name into the ordered
     /// mangled method symbols that make up the dictionary tuple, if this name
     /// corresponds to a known instance.
@@ -3023,11 +3043,7 @@ impl ClassEnv {
     ///
     /// Returns the collection diagnostics, which are empty for a consistent
     /// tree; a non-empty result means the prelude itself no longer parses.
-    pub fn register_prelude_classes(
-        &mut self,
-        surface: &mut ClassSurface,
-        interner: &mut Interner,
-    ) -> Vec<Diagnostic> {
+    pub fn register_prelude_classes(&mut self, interner: &mut Interner) -> Vec<Diagnostic> {
         use crate::syntax::{lexer::Lexer, parser::Parser};
 
         // The reserved owning module for field predicates (Proposal 0184).
@@ -3064,11 +3080,7 @@ impl ClassEnv {
             let program = parser.parse_program();
             diagnostics.extend(parser.errors.iter().cloned());
             *interner = parser.take_interner();
-            diagnostics.extend(self.collect_from_statements(
-                &program.statements,
-                surface,
-                interner,
-            ));
+            diagnostics.extend(self.collect_from_statements(&program.statements, interner));
         }
         diagnostics
     }
@@ -3165,6 +3177,7 @@ impl ClassEnv {
         }
         self.instances.push(InstanceDef {
             origin: InstanceOrigin::Declared,
+            own_comparison: false,
             class_name,
             // Phase 1b Step 4: built-in classes live in the implicit prelude
             // (`ModulePath::EMPTY`), so the class_id is constructed via
@@ -3320,7 +3333,7 @@ impl ClassEnv {
         }
     }
 
-    fn is_instance_type_var(name: Identifier, interner: &Interner) -> bool {
+    pub(super) fn is_instance_type_var(name: Identifier, interner: &Interner) -> bool {
         interner.resolve(name).chars().next().is_some_and(|c| c.is_ascii_lowercase())
     }
 
@@ -3362,6 +3375,14 @@ pub fn mangled_method_name(
 ) -> String {
     let class = class_symbol_name(class_id, interner);
     format!("{INSTANCE_METHOD_PREFIX}{class}_{type_key}_{method}")
+}
+
+/// The global name of the function a class's default for `method` compiles to.
+///
+/// @KI-086: the body is compiled once, in the class's module, with the class
+/// as its bound. An instance that leaves the method out calls it.
+pub fn default_method_name(class_id: ClassId, method: &str, interner: &Interner) -> String {
+    format!("{DEFAULT_METHOD_PREFIX}{}_{method}", class_symbol_name(class_id, interner))
 }
 
 /// The key an instance's dictionary and mangled method names are built from.
@@ -3448,7 +3469,12 @@ pub fn class_symbol_name(class_id: ClassId, interner: &Interner) -> String {
 /// The prefix [`mangled_method_name`] stamps on every name it builds.
 const INSTANCE_METHOD_PREFIX: &str = "__tc_";
 
-/// Whether `name` was built by [`mangled_method_name`].
+/// The prefix [`default_method_name`] stamps on every name it builds.
+const DEFAULT_METHOD_PREFIX: &str = "__dm_";
+
+/// Whether `name` was built by [`mangled_method_name`], or by
+/// [`default_method_name`]: a class's default is found from another module the
+/// same way an instance's method is.
 ///
 /// Centralising the *constructor* is only half of what makes the format safe
 /// to change. Sites across desugaring, inference, both backends, and the VM
@@ -3460,7 +3486,7 @@ const INSTANCE_METHOD_PREFIX: &str = "__tc_";
 /// the answer outright — it has the instance list — prefer that; see
 /// `Compiler::generated_instance_methods_for_module`.
 pub fn is_generated_instance_method(name: &str) -> bool {
-    name.starts_with(INSTANCE_METHOD_PREFIX)
+    name.starts_with(INSTANCE_METHOD_PREFIX) || name.starts_with(DEFAULT_METHOD_PREFIX)
 }
 
 /// Create a simple named TypeExpr for built-in type references.
@@ -3535,7 +3561,7 @@ module Hb {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let named = interner.lookup("Named").expect("class name is interned");
@@ -3566,7 +3592,7 @@ class TopLvlClass<a> {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let class_sym = interner.lookup("TopLvlClass").expect("class name should be interned");
@@ -3596,7 +3622,7 @@ module Phase1b.Step1 {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let class_sym = interner.lookup("ModScoped").expect("class interned");
@@ -3637,7 +3663,7 @@ instance Step2Eq<Int> {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let class_sym = interner.lookup("Step2Eq").unwrap();
@@ -3675,7 +3701,7 @@ module Phase1b.Step2 {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let class_sym = interner.lookup("ModEq").unwrap();
@@ -3723,7 +3749,7 @@ module Phase1b.Step2Derive {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "unexpected collection errors: {:?}", diags);
 
         let class_sym = interner.lookup("Show").unwrap();
@@ -3776,7 +3802,7 @@ module Mod.B {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.is_empty(),
             "two same-name classes in different modules should NOT trigger DUPLICATE_CLASS, \
@@ -3828,7 +3854,7 @@ module Mod.B {
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
-        let (env, _, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diagnostics.is_empty(), "collection errors: {:?}", diagnostics);
 
         let foo = interner.lookup("Foo").unwrap();
@@ -3886,7 +3912,7 @@ module Mod.B {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         // Both classes coexist (Step 3 invariant).
@@ -3954,7 +3980,7 @@ module Mod.B {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let foo_sym = interner.lookup("Foo").unwrap();
@@ -4002,7 +4028,7 @@ module Mod.Same {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
 
         // First declaration succeeds, second is rejected as a duplicate.
         assert_eq!(env.classes.len(), 1, "only one class should be inserted");
@@ -4034,7 +4060,7 @@ module Outer.Inner.Deep {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diags.is_empty(), "collection errors: {:?}", diags);
 
         let class_sym = interner.lookup("DeeplyNested").unwrap();
@@ -4070,7 +4096,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E449")),
             "instance in class's own module must not be orphan, got: {:?}",
@@ -4104,7 +4130,7 @@ module Mod.Type {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E449")),
             "instance in head type's own module must not be orphan, got: {:?}",
@@ -4140,7 +4166,7 @@ module Mod.Third {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E449")),
             "third-module instance should be rejected as orphan, got: {:?}",
@@ -4170,7 +4196,7 @@ module Mod.Type {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E449")),
             "deriving instance lives in the data's module — must not be orphan, got: {:?}",
@@ -4198,7 +4224,7 @@ instance TopLvlShow<Int> {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E449")),
             "legacy top-level instances must be grandfathered, got: {:?}",
@@ -4232,7 +4258,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E450")),
             "public instance of public class must not fire E450, got: {:?}",
@@ -4262,7 +4288,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E450")),
             "private instance of private class must not fire E450, got: {:?}",
@@ -4291,7 +4317,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E450")),
             "public instance of private class must fire E450, got: {:?}",
@@ -4329,7 +4355,7 @@ module Mod.A {
         // instance won't be added, which means the visibility walker has
         // nothing to flag. That's fine: the test is asserting "no E450",
         // not the absence of all errors.
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E450")),
             "instance for unknown/built-in class must not fire E450, got: {:?}",
@@ -4364,7 +4390,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E455")),
             "public instance with public head must not fire E455, got: {:?}",
@@ -4395,7 +4421,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E455")),
             "public instance with private head must fire E455, got: {:?}",
@@ -4427,7 +4453,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E455")),
             "private instance must not fire E455, got: {:?}",
@@ -4457,7 +4483,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E455")),
             "public instance with built-in head must not fire E455, got: {:?}",
@@ -4489,7 +4515,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E451")),
             "public class with private type in method param must fire E451, got: {:?}",
@@ -4516,7 +4542,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E451")),
             "public class with private return type must fire E451, got: {:?}",
@@ -4543,7 +4569,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E451")),
             "public class with all-public ADTs must not fire E451, got: {:?}",
@@ -4571,7 +4597,7 @@ module Mod.A {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E451")),
             "private class is allowed to mention private types, got: {:?}",
@@ -4631,7 +4657,7 @@ module Mod.Class {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E443")),
             "duplicate public instance must fire E443, got: {:?}",
@@ -4674,7 +4700,7 @@ module Mod.Class {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             diags.iter().any(|d| d.code() == Some("E443")),
             "duplicate public ADT instance must fire E443, got: {:?}",
@@ -4734,7 +4760,7 @@ module Mod.Other {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
 
         // The duplicate-instance gate must fire (E443).
         let dupe = diags
@@ -4777,7 +4803,7 @@ module Mod.Class {
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let interner = parser.take_interner();
 
-        let (_env, _, diags) = ClassEnv::from_statements(&program.statements, &interner);
+        let (_env, diags) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(
             !diags.iter().any(|d| d.code() == Some("E443")),
             "distinct head types must not fire E443, got: {:?}",
@@ -4794,6 +4820,7 @@ module Mod.Class {
         let mut env = ClassEnv::new();
         env.instances.push(InstanceDef {
             origin: super::InstanceOrigin::Declared,
+            own_comparison: true,
             class_name: class_sym,
             class_id: crate::types::class_id::ClassId::from_local_name(class_sym),
             instance_module: ModulePath::EMPTY,

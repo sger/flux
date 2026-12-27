@@ -1,0 +1,49 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-329: sorting a type with its own `Ord` instance stopped with E1009:
+//       the library compared the values with the built-in rule.
+// parity-expected-stdout-begin
+// [12, 3, 1]
+// [12, 3, 1]
+// 1
+// 12
+// true
+// [3, 1]
+// [|12, 3|]
+// true
+// [1, 2, 3]
+// parity-expected-stdout-end
+import Flow.Array as Array
+import Flow.List as List
+
+data Down { Down(Int) }
+
+fn raw(d: Down) -> Int { match d { Down(n) -> n } }
+
+instance Eq<Down> {
+    fn eq(x, y) { raw(x) % 10 == raw(y) % 10 }
+    fn neq(x, y) { raw(x) % 10 != raw(y) % 10 }
+}
+
+instance Eq<Down> => Ord<Down> {
+    fn compare(x, y) { raw(y) - raw(x) }
+    fn lt(x, y) { raw(x) > raw(y) }
+    fn lte(x, y) { raw(x) >= raw(y) }
+    fn gt(x, y) { raw(x) < raw(y) }
+    fn gte(x, y) { raw(x) <= raw(y) }
+}
+
+fn value(d: Option<Down>) -> Int { match d { Some(v) -> raw(v), _ -> -1 } }
+
+fn main() with IO {
+    let xs = [Down(3), Down(12), Down(1)]
+    print(List.map(List.sort(xs), raw))                       // [12, 3, 1]
+    print(List.sort_by([3, 12, 1], \n -> Down(n)))            // [12, 3, 1]
+    print(value(List.maximum(xs)))                            // 1
+    print(value(List.minimum(xs)))                            // 12
+    print(List.contains(xs, Down(21)))                        // true
+    print(List.map(List.delete(xs, Down(22)), raw))           // [3, 1]
+    print(Array.map(Array.sort([|Down(3), Down(12)|]), raw))  // [|12, 3|]
+    print(Array.contains([|Down(3)|], Down(13)))              // true
+    print(List.sort([3, 1, 2]))                               // [1, 2, 3]
+}

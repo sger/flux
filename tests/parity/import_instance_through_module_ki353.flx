@@ -1,0 +1,16 @@
+// parity: vm, llvm, vm_cached, llvm_cached
+// expect: success
+// bug: KI-353: an instance wasn't found in a file that didn't import the module of
+//       the type: E444 natively, and on the VM with a cache.
+// parity-expected-stdout-begin
+// true
+// false
+// "<ada>"
+// parity-expected-stdout-end
+import InstanceThrough.Mid as Mid
+
+fn main() with IO {
+    print(eq(Mid.point(8), Mid.point(8)))   // true
+    print(Mid.point(8) == Mid.point(7))     // false
+    print(show(Mid.name()))                 // <ada>
+}

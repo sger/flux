@@ -246,6 +246,47 @@ fn a_type_reached_through_a_module_rebuilds_its_reader_ki344() {
     assert_eq!(run_native(&scratch, "main.flx").trim(), "8");
 }
 
+/// `main.flx` compares two values of a type two modules away. Derived, the
+/// comparison is the built-in one and is compiled into `main`; written by
+/// hand, it is a call of the instance's method (KI-353).
+#[test]
+fn an_instance_reached_through_a_module_rebuilds_its_user_ki353() {
+    let scratch = Scratch::new("ki353-instance-through-module");
+    let write_lib = |deriving: &str, instance: &str| {
+        scratch.write(
+            "Lib.flx",
+            &format!(
+                "module Lib {{\n    public data Point {{ Point {{ px: Int, py: Int }} }} {deriving}\n    \
+                 {instance}\n    public fn point(y: Int) -> Point {{ Point {{ px: 8, py: y }} }}\n}}\n"
+            ),
+        );
+    };
+    let derived = || write_lib("deriving (Eq)", "");
+    let written = || {
+        write_lib(
+            "",
+            "public instance Eq<Point> { fn eq(a, b) { a.px == b.px } fn neq(a, b) { a.px != b.px } }",
+        )
+    };
+    scratch
+        .write("Mid.flx", "import Lib\nmodule Mid { public fn point(y: Int) { Lib.point(y) } }\n");
+    let program = "import Mid\nfn main() with IO { print(Mid.point(1) == Mid.point(2)) }\n";
+    scratch.write("main.flx", program);
+    scratch.write("other.flx", program);
+    let run = |file: &str| run_native(&scratch, file).trim().to_string();
+
+    derived();
+    assert_eq!(run("main.flx"), "false");
+    written();
+    assert_eq!(run("main.flx"), "true", "main must be rebuilt when the instance changes");
+
+    // Another program rebuilds `Lib` and `Mid` first, so `main` finds
+    // them already up to date and has only their fingerprints to go by.
+    derived();
+    assert_eq!(run("other.flx"), "false");
+    assert_eq!(run("main.flx"), "false", "main must be rebuilt after another program's build");
+}
+
 /// Each scratch's seeded cache is its own copy of the stdlib template, and
 /// the copy keeps the stdlib archive no older than its members, which is
 /// what lets a build trust the archive instead of making it again.

@@ -65,6 +65,7 @@ impl<'a> InferCtx<'a> {
     /// Returns:
     /// - Inferred call return type or a fresh inference variable via fallback paths.
     pub(super) fn infer_function_call(&mut self, input: CallInferInput<'_>) -> InferType {
+        self.callee = Some(input.function.expr_id());
         let fn_ty = self.infer_expression(input.function);
         let fn_ty_resolved = fn_ty.apply_type_subst(&self.subst);
         let ambient_effect_row = self.current_ambient_effect_row().apply_row_subst(&self.subst);
@@ -161,6 +162,36 @@ impl<'a> InferCtx<'a> {
         // dispatched structurally, say). Fall back to the head the first
         // argument selected, which is what the pre-Stage-4 path produced.
         if let Some(type_args) = resolved_type_args {
+            self.emit_class_constraint_args_for_id(
+                info.class_id,
+                info.class_name,
+                type_args,
+                info.span,
+                constraint::WantedClassConstraintOrigin::MethodCall,
+            );
+        }
+    }
+
+    /// Raise the predicate of a class method of type `ty` that isn't `called`.
+    ///
+    /// @KI-327: without it the value was the method's dispatch stub, which only
+    /// panics.
+    pub(super) fn emit_method_value_constraint(
+        &mut self,
+        expr: &Expression,
+        ty: &InferType,
+        called: bool,
+    ) {
+        if called || !self.names_class_method(expr) {
+            return;
+        }
+        let InferType::Fun(params, result, _) = ty.apply_type_subst(&self.subst) else {
+            return;
+        };
+        let Some(info) = self.class_method_call_info(expr, &[], expr.span()) else {
+            return;
+        };
+        if let Some(type_args) = self.class_method_predicate_args(info, &params, &result) {
             self.emit_class_constraint_args_for_id(
                 info.class_id,
                 info.class_name,
@@ -645,7 +676,7 @@ impl<'a> InferCtx<'a> {
     /// inner scope with no span. A qualified name is a method when the module
     /// it names declares a class with that method, or when it is qualified by
     /// the class itself.
-    fn names_class_method(&self, function: &Expression) -> bool {
+    pub(super) fn names_class_method(&self, function: &Expression) -> bool {
         match function {
             Expression::Identifier { name, .. } => {
                 let method_binding = match self.env.lookup_span(*name) {

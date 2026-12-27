@@ -1,0 +1,23 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-178: on the VM a class method named like a prelude function was its
+//       dispatch stub when `main` called it, which stops with E1009.
+// parity-expected-stdout-begin
+// 6
+// 105
+// parity-expected-stdout-end
+
+class Two<a> {
+    fn first(x: a) -> Int
+    fn second(x: a) -> Int
+}
+
+instance Two<Int> {
+    fn first(x) { x + 1 }
+    fn second(x) { x + 100 }
+}
+
+fn main() with IO {
+    print(first(5))     // 6
+    print(second(5))    // 105
+}

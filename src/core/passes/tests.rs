@@ -1291,9 +1291,22 @@ fn float(f: f64) -> CoreExpr {
     CoreExpr::Lit(CoreLit::Float(f), s())
 }
 
-/// KI-200: only the Float identities IEEE 754 makes exact are applied.
-/// `-0.0 + 0.0` is `+0.0`, so `x + 0.0` is not `x`; `x * 0.0` is `-0.0` for
-/// a negative `x` and NaN for an infinite one.
+/// `!(a == b)` is `a != b` only where both are the built-in comparison.
+#[test]
+fn algebraic_simplify_turns_a_negated_equality_around_ki362() {
+    let negated = |inner| CoreExpr::PrimOp { op: CorePrimOp::Not, args: vec![inner], span: s() };
+    for (op, opposite) in [
+        (CorePrimOp::Eq, CorePrimOp::NEq),
+        (CorePrimOp::ICmpNe, CorePrimOp::ICmpEq),
+        (CorePrimOp::FCmpEq, CorePrimOp::FCmpNe),
+    ] {
+        let result = algebraic_simplify(negated(binary(op, int(1), int(2))));
+        assert!(matches!(result, CoreExpr::PrimOp { op, .. } if op == opposite), "{result:?}");
+    }
+    let less = algebraic_simplify(negated(binary(CorePrimOp::ICmpLt, int(1), int(2))));
+    assert!(matches!(less, CoreExpr::PrimOp { op: CorePrimOp::Not, .. }), "{less:?}");
+}
+
 #[test]
 fn algebraic_simplify_keeps_ieee_float_results_ki200() {
     let x = binder(0, Interner::new().intern("x"));

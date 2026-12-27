@@ -1,0 +1,10 @@
+// A class method used as a value.
+//
+// Calling a method raises the predicate its instance comes from, and so does
+// naming it. `f` is `Show<Int>`'s own `show`, chosen by the call below it
+// (KI-327).
+
+fn main() with IO {
+    let f = show
+    print(f(1))
+}

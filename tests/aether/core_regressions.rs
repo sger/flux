@@ -2219,11 +2219,13 @@ fn lowered_with_clones(src: impl AsRef<str>) -> (AetherProgram, Interner) {
         let clone = interner.intern(&clone);
         names.insert(def.name, clone);
     }
+    let value_names = flux::aether::owned_values::intern_names(&core, &mut interner);
     let (aether, _warnings) = lower_core_to_native_aether_program(
         &core,
         Some(&interner),
         preloaded_registry,
         &names,
+        &value_names,
         None,
         None,
     )

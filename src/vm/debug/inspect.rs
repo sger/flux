@@ -106,7 +106,8 @@ pub struct Inspector<'a> {
 }
 
 /// A compiler-made function: dictionaries, wrappers and other `__` names.
-/// An instance method (`__tc_…`) is code the person wrote, so it is not.
+/// An instance's method (`__tc_…`) and a class's default (`__dm_…`) are code
+/// the person wrote, so they are not.
 pub(super) fn is_artificial(name: Option<&str>) -> bool {
     name.is_some_and(|name| {
         // `Flow.Primops.__primop_print`: the name, not its module path. A
@@ -114,20 +115,27 @@ pub(super) fn is_artificial(name: Option<&str>) -> bool {
         // not part of it.
         let name = name.split(' ').next().unwrap_or(name);
         let name = name.rsplit('.').next().unwrap_or(name);
-        name.starts_with("__") && !name.starts_with(INSTANCE_METHOD)
+        name.starts_with("__")
+            && !name.starts_with(INSTANCE_METHOD)
+            && !name.starts_with(DEFAULT_METHOD)
     })
 }
 
 const INSTANCE_METHOD: &str = "__tc_";
+const DEFAULT_METHOD: &str = "__dm_";
 
 /// The frame a handle's body runs in (`compile_handle_action`).
 pub const HANDLE_BODY: &str = "__handle_body";
 
-/// How a function is named on the stack: an instance method as
-/// `Class<Type>.method`, everything else as compiled.
+/// How a function is named on the stack: an instance's method as
+/// `Class<Type>.method`, a class's default as `Class.method`, everything else
+/// as compiled.
 pub(crate) fn display_name(name: &str) -> String {
+    let default =
+        |mangled| mangled_symbol(mangled).map(|(class, method)| format!("{class}.{method}"));
     name.strip_prefix(INSTANCE_METHOD)
         .and_then(demangle_instance_method)
+        .or_else(|| name.strip_prefix(DEFAULT_METHOD).and_then(default))
         .unwrap_or_else(|| name.to_string())
 }
 
@@ -959,6 +967,8 @@ mod tests {
         assert_eq!(display_name("__tc_Eq_List<a>_neq"), "Eq<List<a>>.neq");
         assert_eq!(display_name("__tc_Show_Int_to_string"), "Show<Int>.to_string");
         assert_eq!(display_name("__tc_m8_466C6F772E4E756D_Num_Float_sub"), "Num<Float>.sub");
+        assert_eq!(display_name("__dm_Greet_say_hi"), "Greet.say_hi");
+        assert_eq!(display_name("__dm_m1_4D_Greet_say_hi"), "Greet.say_hi");
         assert_eq!(display_name("__dict_Show_Int"), "__dict_Show_Int");
         assert_eq!(display_name("main"), "main");
     }
@@ -970,6 +980,7 @@ mod tests {
         assert!(is_artificial(Some("Flow.Primops.__primop_print")));
         assert!(is_artificial(Some("__default_handler Console.print")));
         assert!(!is_artificial(Some("__tc_Show_Int_show")));
+        assert!(!is_artificial(Some("__dm_Greet_hi")));
         assert!(!is_artificial(Some("<handler Console.print>")));
         assert!(!is_artificial(Some("main")));
     }

@@ -20,87 +20,12 @@ use crate::{
         lexer::Lexer,
         parser::Parser,
         statement::{FunctionTypeParam, Statement},
-        type_class::ClassConstraint,
+        type_class::{ClassConstraint, ClassMethod},
         type_expr::TypeExpr,
     },
     types::class_env::ClassEnv,
-    types::class_surface::ClassSurface,
-    types::infer_type::InferType,
+    types::derived_eq::{DataTypes, field_by_field_body},
 };
-
-/// Finds the concrete type bound to `target` while matching a scheme pattern
-/// against a call-site type.  AST lowering and Core lowering both use this
-/// structural operation; keeping it here prevents their dictionary resolvers
-/// from silently acquiring different matching rules.
-pub(crate) fn match_constraint_type_var(
-    pattern: &InferType,
-    actual: &InferType,
-    target: crate::types::TypeVarId,
-) -> Option<InferType> {
-    match pattern {
-        InferType::Var(var) if *var == target => Some(actual.clone()),
-        InferType::App(pattern_ctor, pattern_args) => {
-            let InferType::App(actual_ctor, actual_args) = actual else {
-                return None;
-            };
-            if pattern_ctor != actual_ctor || pattern_args.len() != actual_args.len() {
-                return None;
-            }
-            pattern_args
-                .iter()
-                .zip(actual_args)
-                .find_map(|(p, a)| match_constraint_type_var(p, a, target))
-        }
-        InferType::Tuple(pattern_elems) => {
-            let InferType::Tuple(actual_elems) = actual else {
-                return None;
-            };
-            if pattern_elems.len() != actual_elems.len() {
-                return None;
-            }
-            pattern_elems
-                .iter()
-                .zip(actual_elems)
-                .find_map(|(p, a)| match_constraint_type_var(p, a, target))
-        }
-        InferType::Fun(pattern_params, pattern_ret, _) => {
-            let InferType::Fun(actual_params, actual_ret, _) = actual else {
-                return None;
-            };
-            if pattern_params.len() != actual_params.len() {
-                return None;
-            }
-            pattern_params
-                .iter()
-                .zip(actual_params)
-                .find_map(|(p, a)| match_constraint_type_var(p, a, target))
-                .or_else(|| match_constraint_type_var(pattern_ret, actual_ret, target))
-        }
-        InferType::HktApp(pattern_head, pattern_args) => {
-            let actual_args = match actual {
-                InferType::App(_, args) | InferType::HktApp(_, args) => args,
-                _ => return None,
-            };
-            if pattern_args.len() != actual_args.len() {
-                return None;
-            }
-            if let InferType::Var(var) = pattern_head.as_ref()
-                && *var == target
-            {
-                return match actual {
-                    InferType::App(actual_ctor, _) => Some(InferType::Con(actual_ctor.clone())),
-                    InferType::HktApp(actual_head, _) => Some(actual_head.as_ref().clone()),
-                    _ => None,
-                };
-            }
-            pattern_args
-                .iter()
-                .zip(actual_args)
-                .find_map(|(p, a)| match_constraint_type_var(p, a, target))
-        }
-        _ => None,
-    }
-}
 
 /// Options for [`generate_dispatch_functions`].
 #[derive(Debug, Clone, Copy)]
@@ -113,22 +38,6 @@ pub struct DispatchGenerationOptions {
     pub include_builtin_instances: bool,
 }
 
-/// The class information dispatch generation reads: the environment, and the
-/// default method bodies held beside it.
-///
-/// The two are passed together because generating an instance method needs
-/// both — the class's method *types* to build the signature, and its default
-/// *body* when the instance omits the method. They are stored apart because
-/// only this pass wants the bodies; see
-/// [`ClassSurface`](crate::types::class_surface::ClassSurface).
-#[derive(Clone, Copy)]
-pub struct DispatchClasses<'a> {
-    /// Classes and instances in scope.
-    pub env: &'a ClassEnv,
-    /// Surface syntax for the classes in `env`.
-    pub surface: &'a ClassSurface,
-}
-
 /// Generate function statements from class/instance declarations.
 ///
 /// Returns a list of new `Statement::Function` to inject into the program:
@@ -137,12 +46,11 @@ pub struct DispatchClasses<'a> {
 /// 2. Dispatch functions for methods with instances (one per class method)
 pub fn generate_dispatch_functions(
     statements: &[Statement],
-    classes: DispatchClasses<'_>,
+    class_env: &ClassEnv,
     interner: &mut Interner,
     additional_reserved_names: &HashSet<Identifier>,
     options: DispatchGenerationOptions,
 ) -> Vec<Statement> {
-    let class_env = classes.env;
     let mut generated = Vec::new();
     let mut reserved_names = collect_existing_function_names(statements);
     reserved_names.extend(additional_reserved_names.iter().copied());
@@ -159,7 +67,7 @@ pub fn generate_dispatch_functions(
 
     generate_from_statements(
         statements,
-        classes,
+        class_env,
         interner,
         &mut generated,
         &mut dispatch_table,
@@ -208,17 +116,6 @@ pub fn generate_dispatch_functions(
             ));
         }
     }
-
-    // Generate functions for default methods that have no instance override.
-    // These are methods with a body in the class declaration (e.g., `neq`).
-    generate_default_method_functions(
-        statements,
-        class_env,
-        &dispatch_table,
-        &mut generated,
-        &mut reserved_names,
-        &mut synth_expr_ids,
-    );
 
     // Pre-intern dictionary names (__dict_{Class}_{Type}) for later use
     // by the dictionary elaboration pass (Proposal 0145, Step 5b).
@@ -291,12 +188,13 @@ fn seed_dispatch_table_from_class_env(
     class_env: &ClassEnv,
     dispatch_table: &mut HashSet<(crate::types::class_id::ClassId, Identifier)>,
 ) {
-    for (class_id, class_def) in &class_env.classes {
-        if !class_env.instances.iter().any(|instance| instance.class_id == *class_id) {
+    for class_def in class_env.nameable_classes() {
+        let class_id = class_def.class_id();
+        if !class_env.instances.iter().any(|instance| instance.class_id == class_id) {
             continue;
         }
         for method in &class_def.methods {
-            dispatch_table.insert((*class_id, method.name));
+            dispatch_table.insert((class_id, method.name));
         }
     }
 }
@@ -311,6 +209,7 @@ fn generate_builtin_instance_functions(
     builtin_expr_ids: &mut ExprIdGen,
 ) {
     let adts = collect_data_declarations(statements, interner);
+    let data = DataTypes::declared_in(statements);
     for instance in &class_env.instances {
         if instance.span != Span::default() || !instance.method_names.is_empty() {
             continue;
@@ -327,26 +226,29 @@ fn generate_builtin_instance_functions(
                 find_adt_info_for_instance(instance, &adts, interner).and_then(|adt| {
                     derived_json_method_body(adt, &method_name_str, interner, builtin_expr_ids)
                 });
-            // Only a contextual head needs the structural body; a monomorphic
-            // one has a real dictionary and the operator body is correct.
-            let derived_structural = if instance.context.is_empty() {
-                None
-            } else {
-                find_adt_info_for_instance(instance, &adts, interner)
-                    .and_then(|adt| {
-                        derived_structural_eq_body(adt, &class_name_str, &method_name_str, interner)
-                    })
-                    .and_then(|source| {
-                        let parsed = parse_generated_body_with_params(&source, 2, interner)?;
-                        Some(refresh_block_expr_ids(parsed, builtin_expr_ids))
-                    })
-            };
+            let by_field = class_name_str == "Eq"
+                && (instance.own_comparison || !instance.context.is_empty())
+                && matches!(method_name_str.as_str(), "eq" | "neq");
+            let variants = data.of_instance(instance);
+            // The module that declares the type has the method. This unit
+            // doesn't know the fields.
+            if by_field && variants.is_none() {
+                dispatch_table.insert((instance.class_id, method_sig.name));
+                continue;
+            }
+            let field_by_field = variants
+                .filter(|_| by_field)
+                .and_then(|variants| {
+                    let negated = method_name_str == "neq";
+                    field_by_field_body(variants, instance, negated, class_env, interner)
+                })
+                .map(|body| refresh_block_expr_ids(body, builtin_expr_ids));
             let body = if is_json_codec_class(&class_name_str) {
                 let Some(body) = derived_json else {
                     continue;
                 };
                 body
-            } else if let Some(body) = derived_structural {
+            } else if let Some(body) = field_by_field {
                 body
             } else {
                 let Some(body) = builtin_method_body(
@@ -535,7 +437,7 @@ fn parse_generated_function_body(body_expr: &str, interner: &mut Interner) -> Op
 /// parameters it mentions. `arity` names them `__x0..__xn`, matching
 /// [`builtin_param_names`], which is what the generated `__tc_*` function
 /// declares.
-fn parse_generated_body_with_params(
+pub(super) fn parse_generated_body_with_params(
     body_expr: &str,
     arity: usize,
     interner: &mut Interner,
@@ -1067,76 +969,98 @@ fn pre_intern_dict_names(class_env: &ClassEnv, interner: &mut Interner) {
 /// that exceeds it, it simply would not find its later parameter names.
 const MAX_DICT_PARAMS_PER_CLASS: usize = 8;
 
-/// Generate top-level functions for default class methods that have no explicit
-/// instance implementation anywhere. E.g., `neq` with default body `{ !eq(x, y) }`.
-fn generate_default_method_functions(
-    statements: &[Statement],
-    _class_env: &ClassEnv,
-    dispatch_table: &HashSet<(crate::types::class_id::ClassId, Identifier)>,
-    generated: &mut Vec<Statement>,
-    reserved_names: &mut HashSet<Identifier>,
+/// The functions the defaults of the class `name` compile to, one each, with
+/// the class as their bound.
+///
+/// @KI-086: the body was copied into every instance that left the method out,
+/// where the class's other methods weren't always in scope and which another
+/// module's instance could not do at all.
+fn default_method_functions(
+    class_def: &crate::types::class_env::ClassDef,
+    name: Identifier,
+    methods: &[ClassMethod],
+    interner: &mut Interner,
     id_gen: &mut ExprIdGen,
-) {
-    for stmt in statements {
-        match stmt {
-            Statement::Class { name, methods, span, .. } => {
-                for method in methods {
-                    // Only generate for methods with a default body that have NO instance overrides.
-                    if let Some(ref default_body) = method.default_body {
-                        let class_id = _class_env
-                            .resolve_class_id(crate::types::class_id::ModulePath::EMPTY, *name)
-                            .unwrap_or_else(|| {
-                                crate::types::class_id::ClassId::from_local_name(*name)
-                            });
-                        let has_instances = dispatch_table.contains(&(class_id, method.name));
-                        if !has_instances && reserved_names.insert(method.name) {
-                            // Generate a regular top-level function from the
-                            // default body only when there are no instance
-                            // implementations at all for this method.
-                            generated.push(Statement::Function {
-                                is_public: false,
-                                intrinsic: None,
-                                fip: None,
-                                name: method.name,
-                                type_params: vec![],
-                                parameters: method.params.clone(),
-                                parameter_types: vec![None; method.params.len()],
-                                return_type: None,
-                                effects: method.effects.clone(),
-                                body: default_body.clone(),
-                                span: *span,
-                                id: id_gen.next_id(),
-                            });
-                        }
-                    }
-                }
-            }
-            Statement::Module { body, .. } => {
-                generate_default_method_functions(
-                    &body.statements,
-                    _class_env,
-                    dispatch_table,
-                    generated,
-                    reserved_names,
-                    id_gen,
-                );
-            }
-            _ => {}
-        }
+) -> Vec<Statement> {
+    let class_params = class_def.type_params.iter().map(|param| TypeExpr::Named {
+        name: *param,
+        args: Vec::new(),
+        span: Span::default(),
+    });
+    let bound = ClassConstraint {
+        class_name: name,
+        type_args: class_params.collect(),
+        span: Span::default(),
+    };
+    let mut functions = Vec::new();
+    for method in methods {
+        let Some(body) = &method.default_body else {
+            continue;
+        };
+        let function = crate::types::class_env::default_method_name(
+            class_def.class_id(),
+            interner.resolve(method.name),
+            interner,
+        );
+        let type_params = class_def.type_params.iter().chain(&method.type_params).enumerate().map(
+            |(index, param)| FunctionTypeParam {
+                name: *param,
+                constraints: if index == 0 { vec![bound.clone()] } else { Vec::new() },
+            },
+        );
+        functions.push(Statement::Function {
+            is_public: false,
+            intrinsic: None,
+            fip: None,
+            name: interner.intern(&function),
+            type_params: type_params.collect(),
+            parameters: method.params.clone(),
+            parameter_types: method.param_types.iter().cloned().map(Some).collect(),
+            return_type: Some(method.return_type.clone()),
+            effects: method.effects.clone(),
+            body: refresh_block_expr_ids(body.clone(), id_gen),
+            span: Span::default(),
+            id: id_gen.next_id(),
+        });
+    }
+    functions
+}
+
+/// `__dm_Class_method(parameters)`, the body of an instance's method that the
+/// instance leaves to the class.
+///
+/// `span` is the instance's: the solver looks no dictionary up for a call
+/// without a position.
+fn call_of_default_method(
+    class_id: crate::types::class_id::ClassId,
+    method: Identifier,
+    parameters: &[Identifier],
+    span: Span,
+    interner: &mut Interner,
+    id_gen: &mut ExprIdGen,
+) -> Block {
+    let default =
+        crate::types::class_env::default_method_name(class_id, interner.resolve(method), interner);
+    let mut variable = |name| Expression::Identifier { name, span, id: id_gen.next_id() };
+    let function = Box::new(variable(interner.intern(&default)));
+    let arguments = parameters.iter().map(|parameter| variable(*parameter)).collect();
+    let expression = Expression::Call { function, arguments, span, id: id_gen.next_id() };
+    Block {
+        statements: vec![Statement::Expression { expression, has_semicolon: false, span }],
+        span,
     }
 }
 
 /// Recursively walk statements, generating mangled functions for instance methods.
 fn generate_from_statements(
     statements: &[Statement],
-    classes: DispatchClasses<'_>,
+    class_env: &ClassEnv,
     interner: &mut Interner,
     generated: &mut Vec<Statement>,
     dispatch_table: &mut HashSet<(crate::types::class_id::ClassId, Identifier)>,
     id_gen: &mut ExprIdGen,
     current_module: crate::types::class_id::ModulePath,
 ) {
-    let class_env = classes.env;
     fn resolve_instance_class_def<'a>(
         class_env: &'a ClassEnv,
         class_name: Identifier,
@@ -1151,7 +1075,7 @@ fn generate_from_statements(
         let wanted = interner.try_resolve(class_name)?;
         let wanted_short = wanted.rsplit('.').next().unwrap_or(wanted);
 
-        class_env.classes.values().find(|class_def| {
+        class_env.nameable_classes().find(|class_def| {
             let Some(candidate_short) = interner.try_resolve(class_def.name) else {
                 return false;
             };
@@ -1175,7 +1099,27 @@ fn generate_from_statements(
     let mut claimed: HashSet<usize> = HashSet::new();
     for stmt in statements {
         match stmt {
-            Statement::Instance { class_name, type_args, context, methods, .. } => {
+            Statement::Class { name, methods, span, .. } => {
+                // A second class of the same name was reported and not kept.
+                let Some(class_def) = class_env
+                    .resolve_class_id(current_module, *name)
+                    .and_then(|id| class_env.lookup_class_by_id(id))
+                    .filter(|class_def| class_def.span == *span)
+                else {
+                    continue;
+                };
+                let defaults =
+                    default_method_functions(class_def, *name, methods, interner, id_gen);
+                if !defaults.is_empty() {
+                    // A default may call any method of its class, also when
+                    // nothing here has an instance.
+                    for method in &class_def.methods {
+                        dispatch_table.insert((class_def.class_id(), method.name));
+                    }
+                }
+                generated.extend(defaults);
+            }
+            Statement::Instance { class_name, type_args, context, methods, span, .. } => {
                 let Some(class_def) = class_env
                     .resolve_class_id(current_module, *class_name)
                     .and_then(|id| class_env.lookup_class_by_id(id))
@@ -1217,10 +1161,7 @@ fn generate_from_statements(
                     let declared: HashSet<Identifier> = methods.iter().map(|m| m.name).collect();
                     for method_sig in &class_def.methods {
                         if declared.contains(&method_sig.name)
-                            || classes
-                                .surface
-                                .default_body(class_def.class_id(), method_sig.name)
-                                .is_some()
+                            || class_def.default_methods.contains(&method_sig.name)
                         {
                             dispatch_table.insert((class_def.class_id(), method_sig.name));
                         }
@@ -1233,7 +1174,9 @@ fn generate_from_statements(
 
                 for method_sig in &class_def.methods {
                     let explicit_method = explicit_methods.get(&method_sig.name).copied();
+                    let mut value_parameters = method_sig.param_names.clone();
                     let body = if let Some(method) = explicit_method {
+                        value_parameters.clone_from(&method.params);
                         // The generated mangled method is a second AST copy of
                         // the source instance method.  It must not reuse the
                         // source expression IDs: HM stores one inferred type
@@ -1244,14 +1187,16 @@ fn generate_from_statements(
                         // `encode(value)` was lowered as a recursive container
                         // call in Flow.Json (KI-051).
                         refresh_block_expr_ids(method.body.clone(), id_gen)
-                    } else if let Some(default_body) =
-                        classes.surface.default_body(class_def.class_id(), method_sig.name)
-                    {
-                        // A default body is cloned into every instance, so each
-                        // copy needs its own ExprIds: typed dispatch keys on
-                        // `hm_expr_types[expr_id]`, and shared ids would let the
-                        // last instance inferred decide dispatch for all of them.
-                        refresh_block_expr_ids(default_body.clone(), id_gen)
+                    } else if class_def.default_methods.contains(&method_sig.name) {
+                        value_parameters = builtin_param_names(method_sig.arity, interner);
+                        call_of_default_method(
+                            class_def.class_id(),
+                            method_sig.name,
+                            &value_parameters,
+                            *span,
+                            interner,
+                            id_gen,
+                        )
                     } else {
                         continue;
                     };
@@ -1281,9 +1226,6 @@ fn generate_from_statements(
                     let context_params =
                         context_dict_param_names(context, &context_class_ids, interner);
                     let mut parameters = context_params.clone();
-                    let value_parameters = explicit_method
-                        .map(|method| method.params.clone())
-                        .unwrap_or_else(|| method_sig.param_names.clone());
                     parameters.extend(value_parameters);
 
                     let mut parameter_types: Vec<Option<TypeExpr>> = vec![None; context.len()];
@@ -1343,7 +1285,7 @@ fn generate_from_statements(
             Statement::Module { name, body, .. } => {
                 generate_from_statements(
                     &body.statements,
-                    classes,
+                    class_env,
                     interner,
                     generated,
                     dispatch_table,
@@ -1391,96 +1333,6 @@ fn context_dict_param_names(
 /// unaffected by the parameter count.
 pub fn derives_through_context(class_name: &str) -> bool {
     class_name == "Eq"
-}
-
-/// The structural `Eq` body for a *derived* instance over a parameterized ADT,
-/// as Flux source.
-///
-/// A `deriving (Eq)` clause on `data Box<a>` produces a contextual instance
-/// (`Eq<a> => Eq<Box<a>>`), and the default body [`builtin_method_body`] emits
-/// for `eq` is `__x0 == __x1`. On a `Box<a>` operand that desugars to an
-/// `Eq<Box<a>>` obligation — the instance's *own* dictionary, which for a
-/// contextual instance is a constructor rather than a value, so the reference
-/// resolves to nothing (KI-059). The monomorphic case survives only because a
-/// context-free dictionary is a plain tuple that does exist.
-///
-/// Destructuring the ADT and recursing through `eq` on each field routes every
-/// field through the context dictionary instead, which is exactly what the
-/// dictionary constructor is passed. This is the same shape as
-/// [`structural_container_eq_body`], synthesized from the declaration rather
-/// than looked up by head name, so it covers any user ADT.
-///
-/// Recursing through `eq` rather than `==` also matters for a field whose type
-/// mentions the class parameter, where `==` would reintroduce the same
-/// self-reference.
-fn derived_structural_eq_body(
-    adt: &DeriveAdtInfo,
-    class_name: &str,
-    method_name: &str,
-    interner: &Interner,
-) -> Option<String> {
-    if class_name != "Eq" || !matches!(method_name, "eq" | "neq") {
-        return None;
-    }
-    if adt.variants.is_empty() {
-        return None;
-    }
-
-    // A single-variant ADT is matched exhaustively by that one pattern, so a
-    // catch-all arm would be unreachable.
-    let needs_catch_all = adt.variants.len() > 1;
-
-    let pattern = |variant: &DataVariant, prefix: &str| -> String {
-        let ctor = interner.resolve(variant.name);
-        let binders =
-            (0..variant.fields.len()).map(|idx| format!("{prefix}{idx}")).collect::<Vec<_>>();
-        match &variant.field_names {
-            Some(names) => {
-                let fields = names
-                    .iter()
-                    .zip(binders.iter())
-                    .map(|(name, binder)| format!("{}: {binder}", interner.resolve(*name)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{ctor} {{ {fields} }}")
-            }
-            None if binders.is_empty() => ctor.to_string(),
-            None => format!("{ctor}({})", binders.join(", ")),
-        }
-    };
-
-    let arms = adt
-        .variants
-        .iter()
-        .map(|variant| {
-            let comparison = if variant.fields.is_empty() {
-                "true".to_string()
-            } else {
-                (0..variant.fields.len())
-                    .map(|idx| format!("eq(__f{idx}, __g{idx})"))
-                    .collect::<Vec<_>>()
-                    .join(" && ")
-            };
-            let inner_catch_all = if needs_catch_all { ", _ -> false" } else { "" };
-            format!(
-                "{} -> match __x1 {{ {} -> {comparison}{inner_catch_all} }}",
-                pattern(variant, "__f"),
-                pattern(variant, "__g"),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    // `neq` inlines the same comparison rather than calling `eq(__x0, __x1)`.
-    // That call is on the *head* type, so it resolves to this instance and
-    // wants its dictionary — the very constructor that does not exist as a
-    // value. Every call inside the match is on a field, whose type is a rigid
-    // parameter satisfied by the context dictionary already in scope.
-    let comparison = format!("match __x0 {{ {arms} }}");
-    Some(match method_name {
-        "neq" => format!("!({comparison})"),
-        _ => comparison,
-    })
 }
 
 /// The structural `Eq` body for a built-in container head, as Flux source.
@@ -1968,8 +1820,7 @@ instance Renderable<Int> {
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let mut interner = parser.take_interner();
-        let (class_env, class_surface, diagnostics) =
-            ClassEnv::from_statements(&program.statements, &interner);
+        let (class_env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diagnostics.is_empty(), "class diagnostics: {:?}", diagnostics);
 
         let source_body = program
@@ -1985,7 +1836,7 @@ instance Renderable<Int> {
 
         let generated = generate_dispatch_functions(
             &program.statements,
-            DispatchClasses { env: &class_env, surface: &class_surface },
+            &class_env,
             &mut interner,
             &HashSet::new(),
             DispatchGenerationOptions { include_builtin_instances: false },
@@ -2036,8 +1887,7 @@ fn other(n) { n }
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let mut interner = parser.take_interner();
-        let (class_env, class_surface, diagnostics) =
-            ClassEnv::from_statements(&program.statements, &interner);
+        let (class_env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diagnostics.is_empty(), "class diagnostics: {diagnostics:?}");
 
         fn definition_ids(statements: &[Statement], out: &mut Vec<ExprId>) {
@@ -2060,7 +1910,7 @@ fn other(n) { n }
         let past_parser = ExprIdGen::resuming_past_program(&program).counter();
         let generated = generate_dispatch_functions(
             &program.statements,
-            DispatchClasses { env: &class_env, surface: &class_surface },
+            &class_env,
             &mut interner,
             &HashSet::new(),
             DispatchGenerationOptions { include_builtin_instances: false },
@@ -2090,12 +1940,12 @@ fn other(n) { n }
             let program = parser.parse_program();
             assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
             let mut interner = parser.take_interner();
-            let (class_env, class_surface, diagnostics) =
+            let (class_env, diagnostics) =
                 ClassEnv::from_statements(&program.statements, &interner);
             assert!(diagnostics.is_empty(), "class diagnostics: {diagnostics:?}");
             generate_dispatch_functions(
                 &program.statements,
-                DispatchClasses { env: &class_env, surface: &class_surface },
+                &class_env,
                 &mut interner,
                 &HashSet::new(),
                 DispatchGenerationOptions { include_builtin_instances: false },
@@ -2143,14 +1993,13 @@ instance Shape<Int, Int> {
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let mut interner = parser.take_interner();
-        let (class_env, class_surface, diagnostics) =
-            ClassEnv::from_statements(&program.statements, &interner);
+        let (class_env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert_eq!(diagnostics.len(), 1, "class diagnostics: {diagnostics:?}");
         assert!(class_env.instances.is_empty());
 
         let generated = generate_dispatch_functions(
             &program.statements,
-            DispatchClasses { env: &class_env, surface: &class_surface },
+            &class_env,
             &mut interner,
             &HashSet::new(),
             DispatchGenerationOptions { include_builtin_instances: false },

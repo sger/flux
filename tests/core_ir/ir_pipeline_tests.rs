@@ -232,15 +232,22 @@ fn main() with Console {
 
 #[test]
 fn contextual_list_instance_dispatches_with_element_dictionary() {
+    // Its own element class, since nothing links `Flow.Eq` here.
     let value = run(r#"
+class Same<a> {
+    fn same(x: a, y: a) -> Bool
+}
+instance Same<Int> {
+    fn same(x, y) { x == y }
+}
 class MyEq<a> {
     fn my_eq(x: a, y: a) -> Bool
 }
-instance Eq<a> => MyEq<List<a>> {
+instance Same<a> => MyEq<List<a>> {
     fn my_eq(xs, ys) {
         match xs {
             [h1 | _] -> match ys {
-                [h2 | _] -> h1 == h2,
+                [h2 | _] -> same(h1, h2),
                 _ -> false
             },
             _ -> true

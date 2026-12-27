@@ -238,6 +238,9 @@ struct InferCtx<'a> {
     /// around each `infer_expression`, so a nested expression does not leave
     /// its id behind for its parent's predicates.
     current_expr: Option<ExprId>,
+    /// The function of the call being inferred, until it is inferred itself. A
+    /// class method anywhere else is a value.
+    callee: Option<ExprId>,
     /// Rigid (skolem) type variables introduced by a declared signature
     /// (Proposal 0159). A skolem cannot be unified with anything other than
     /// itself; `unify_core` enforces this inline via the threaded
@@ -358,6 +361,7 @@ impl<'a> InferCtx<'a> {
             fallback_vars: HashSet::new(),
             instantiated_expr_vars: HashSet::new(),
             current_expr: None,
+            callee: None,
             skolem_vars: HashSet::new(),
             body_facts: BodyFacts::default(),
             skolem_names: HashMap::new(),
@@ -736,7 +740,8 @@ impl<'a> InferCtx<'a> {
     }
 
     /// The scheme of `class`'s `method`, with the associated types in it
-    /// recognized.
+    /// recognized and its effect aliases expanded. Classes are collected before
+    /// the program's aliases are, so `with IO` is still written so in them.
     fn class_method_scheme(
         &self,
         class_env: &ClassEnv,
@@ -744,8 +749,15 @@ impl<'a> InferCtx<'a> {
         method: &MethodSig,
     ) -> Scheme {
         let mut scheme = class.method_scheme(method, self.interner);
-        normalize_scheme(&mut scheme, class_env, self.interner);
+        self.normalize_method_scheme(&mut scheme, class_env);
         scheme
+    }
+
+    /// Reduce the associated types and expand the effect aliases in the type a
+    /// class declares for a method.
+    fn normalize_method_scheme(&self, scheme: &mut Scheme, class_env: &ClassEnv) {
+        normalize_scheme(scheme, class_env, self.interner);
+        scheme.infer_type = self.expand_type_effect_aliases(&scheme.infer_type);
     }
 
     /// Check if a name is a known class method. Returns its canonical class

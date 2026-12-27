@@ -6,6 +6,631 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-368 — Natively, a lambda in a top-level `let` never releases an argument it only reads — FIXED 2026-12-27
+
+**Severity:** Medium (a leak for each call) · **Area:** native lowering (`lower_program_with_interner_and_externs`, `src/lir/lower.rs`) · **Verified:** 2026-12-27 (fc845b6f, `--native --leak-check`) · **From:** fixing [KI-211](#ki-211)
+
+```flux
+import Flow.Array as Array
+let measures = [\(xs: Array<Int>) -> Array.length(xs)]
+fn first(fs: List<(Array<Int>) -> Int>, n: Int) -> Int { match fs { [f | _] -> f([|n, n|]), _ -> 0 } }
+fn main() with IO { print(first(measures, 3)) }   // 2, and 1 Array live at exit
+```
+
+**Fixed 2026-12-27.** Native code builds a top-level value again where it is used
+([KI-290](known_issues.md#ki-290)), and built it from the program as it was before the
+releases were placed. It now uses the planned form (`TopLevelValue`, `src/lir/lower.rs`). The
+top-level `let`s in the tests held data and no functions.
+
+Test: `tests/parity/top_level_lambda_argument_ki368.flx`.
+
+### KI-353 — A class instance isn't found in a file that doesn't import the type's module — FIXED 2026-12-27
+
+**Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (0f142ee5, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
+
+```flux
+// Lib.flx
+module Lib {
+    public data Point { Point { px: Int, py: Int } } deriving (Eq)
+    public fn point() -> Point { Point { px: 8, py: 9 } }
+}
+
+// Mid.flx
+import Lib
+module Mid { public fn point() { Lib.point() } }
+
+// main.flx
+import Mid
+fn main() with IO { print(eq(Mid.point(), Mid.point())) }
+```
+
+| | |
+|---|---|
+| VM with `--no-cache` | `true` |
+| VM with a cache, the default | `E444`, no instance for `Eq<Point>` |
+| Native | `E444` |
+
+An instance written by hand, such as `Show<Name>`, does the same. The cause is that of
+KI-344: a build that compiles each module on its own learns only from the modules the file
+imports by name. That fix added the types and not the instances. Adding them also needs the
+cache to notice a changed instance two modules away, as `types_fingerprint` does for types.
+
+**Workaround:** import the module that declares the type.
+
+**Fixed 2026-12-27.** A module compiled on its own now also gets the public classes and
+instances of the modules it reaches only through its imports
+(`preload_reachable_instances`, `src/compiler/mod.rs`). They answer the predicates of what
+it uses, but no name in the module means one of them: a class of the same name, or a
+function named like one of its methods, doesn't clash
+(`ClassEnv::nameable_classes`, `src/types/class_env.rs`). A changed class or instance also
+changes the fingerprint its users are cached by.
+
+The same gap stopped a program from calling an imported function with a bound whose class it
+didn't import: `E000` natively, and on the VM with a cache. Every test with several modules
+imported each one it used, and most ran with `--no-cache`, where one compiler sees them all.
+
+Tests: `tests/parity/import_instance_through_module_ki353.flx`,
+`tests/parity/import_class_through_module_ki353.flx`, and the `_ki353` tests in
+`tests/integration/cache_invalidation_tests.rs` and
+`tests/native_llvm/native_shared_cache_tests.rs`.
+
+### KI-211 — Natively, an argument given through a dictionary to an instance method that only borrows it is never released — FIXED 2026-12-27
+
+**Severity:** Low (a leak per call with a counted argument) · **Area:** Aether, type classes (borrow signatures behind dictionary methods); the cause isn't traced · **Verified:** 2026-11-21 (df611fa3), `--native --leak-check` · **From:** left unfiled by the KI-194 fix; heap parity in `cargo xtask verify main`, `tests/parity/functor_applicative_monad.flx` (1 block) and `semigroup_monoid.flx` (6)
+
+```flux
+fn twice<a: Semigroup>(x: a) -> a {
+    append(x, x)
+}
+
+fn main() {
+    print(twice("a" + "b"))
+}
+```
+
+```text
+$ flux semigroup_twice.flx --native --leak-check
+"abab"
+leak: 1 block still live at exit
+  a String (16 bytes) allocated at main (semigroup_twice.flx:6:17)
+```
+
+The exit code is 3. `chain([|3|])` from `functor_applicative_monad.flx`
+(`bind(fmap(x, …), …)` under `f: Monad`) leaves the array the same way.
+`chain([1, 2])` with a `List` leaves nothing, and neither does calling
+`append("a" + "b", "c")` directly. The VM prints the same. The KI-194 entry
+describes it: an argument given through a dictionary's method closure to an
+instance method that only borrows it, such as `Semigroup<String>`'s
+`append`, which calls `concat_strings`. Most likely the shape of KI-202: a
+call through a closure hands its arguments over, as an unknown callee owns
+them, so the caller does not release the argument, and the instance method,
+which only borrows it, does not release it either. Why a `List` argument is
+released is not traced.
+
+**Fixed 2026-12-27.** The cause was wider than dictionaries. Any function that only reads a
+parameter leaked its argument when it was called as a value: with
+`fn count(xs: Array<Int>) -> Int { Array.length(xs) }`, `apply(count)` left each array. A call
+through a closure hands its arguments over, and the function never releases what it borrows.
+Such a function now has a wrapper that owns its parameters, `<fn>$value`, and every value use
+and every dictionary holds that (`src/aether/owned_values.rs`). A `List` argument was
+released because its `append` takes it apart, and so owns it.
+
+A module's instance method called by its file-scope name leaked for a second reason: borrow
+inference didn't know the members of the module it was compiling (`own_members`,
+`src/aether/borrow_infer.rs`).
+
+The heap check allowed these leaks under this number, so it couldn't show how many programs
+had them. KI-329's fix would have made them common: `List.sort` on strings compares through a
+dictionary.
+
+Tests: `tests/parity/borrowing_function_as_value_ki211.flx`, and
+`import_class_through_module_ki353.flx` on `llvm_heap`.
+
+### KI-328 — Natively, a `Float` passed to an operator's method through a dictionary leaks — FIXED 2026-12-27
+
+**Severity:** Medium (the answers are right; one block for each call) · **Area:** native reference counting of a call through a dictionary; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`), `--native --leak-check` · **From:** the fixture for [KI-090](known_issues_resolved.md#ki-090)
+
+```flux
+fn triple<a: Num>(x: a) -> a { x + x + x }
+
+fn main() with IO { print(triple(1.5)) }   // 4.5, and 1 Float live at exit
+```
+
+The first sum is a new `Float`, passed to the second `+` as an owned argument.
+`Add<Float>`'s `add` only reads the number, and nothing releases its box.
+`x + x` alone doesn't leak.
+
+`constrained_fn_as_value_ki090.flx` allows its 8 blocks under this KI.
+
+**Fixed 2026-12-27** with [KI-211](#ki-211), whose cause it shared: `add` only reads its
+`Float`s, and a dictionary called it as if it owned them. Its fixture allowed the leak, so
+nothing failed.
+
+Tests: `tests/parity/constrained_fn_as_value_ki090.flx`, which allows no leak now, and
+`tests/parity/borrowing_function_as_value_ki211.flx`.
+
+### KI-086 — A class declared inside a `module` loses its default method bodies — FIXED 2026-12-27
+
+**Severity:** High (a correct program is refused, or stops at run time) · **Area:** type classes, module interfaces (`generate_dispatch_functions`, `src/types/class_dispatch.rs`) · **Verified:** 2026-09-11 · **From:** Proposal 0186
+
+> **`--no-cache` hides failure 1** (measured 2026-09-11). On the same file:
+>
+> ```
+> flux --no-strict            <repro>   ->  error[E1009]: panic: No instance of Greet.greet
+> flux --no-cache --no-strict <repro>   ->  prints "hi, someone", exit 0
+> ```
+>
+> This follows from the cause given below — the body is lost when the class is
+> rebuilt from a cached `.flxi` entry, and `--no-cache` skips that round-trip —
+> but it is worth stating as a reproduction condition, because it is also a
+> usable workaround and it makes the defect invisible to any harness that
+> passes the flag. `generics_runtime_fixtures_snapshot` does, which is why
+> `tests/programs/generics/` pins **failure 2** (the compile-time `E004`, in
+> `failing/compile/Ki086Greet.flx`)
+> and deliberately does not file failure 1: a snapshot there would pin the bug
+> not reproducing.
+
+A default method body works when the class is declared at the top level of a
+script and stops working when the same class is declared inside a `module`.
+There are two separate failures, with two separate causes.
+
+**1. Across the module boundary the body is silently dropped, and the program
+panics at run time.**
+
+```flux
+// A.flx
+module A {
+    public class Greet<a> {
+        fn name(x: a) -> String
+        fn greet(x: a) -> String { "hi, someone" }
+    }
+}
+```
+```flux
+// main.flx
+import A
+data Dog { Dog }
+instance Greet<Dog> { fn name(x) { "dog" } }
+fn main() with IO { print(greet(Dog)) }
+```
+```
+error[E1009]: panic: No instance of Greet.greet for the given type
+  at greet
+  at main
+```
+
+The identical program with `class Greet` written at the top level of `main.flx`
+compiles and prints `"hi, someone"`.
+
+**Cause.** A class rebuilt from a cached `.flxi` interface entry is constructed
+with `default_body: None` (`src/compiler/mod.rs:315`) — method *types* survive
+the boundary, method *bodies* do not. `generate_dispatch_functions` then finds
+no body for the omitted method and `continue`s
+(`src/types/class_dispatch.rs:1306-1312`), so the mangled instance method is
+never generated and dispatch finds nothing at run time.
+
+Nothing reports this at compile time: `ClassDef::default_methods` is populated
+from the source AST, so the instance passes the "missing method" check —
+the class *says* it supplies a default, and only dispatch generation discovers
+that the body is not there. The check and the generator disagree about what the
+class provides.
+
+**2. Within the declaring module, a default body cannot call a sibling method.**
+
+```flux
+module Shape {
+    public class Greet<a> {
+        fn name(x: a) -> String
+        fn greet(x: a) -> String { "hello " + name(x) }   // E004
+    }
+}
+```
+```
+error[E004]: I can't find a value named `name`.
+  Shape.flx:4:47
+```
+
+The same body resolves `name` when the class is at the top level. Class methods
+are not brought into scope for sibling default bodies inside a module — the
+same shape as [KI-061](#ki-061), where a dictionary was not declared across a
+module boundary.
+
+**Why this is filed now.** Proposal 0186 moves default bodies out of `MethodSig`
+into a `ClassBodies` side table, because the class environment should carry
+types and not code. That move preserves the behaviour above exactly — the
+interface path contributes no bodies before or after — but it makes the reach
+of the table explicit and gives the fix one place to land rather than one per
+`MethodSig` construction site. Symptom 1 is fixed by recording bodies in the
+interface, or by generating the instance method in the defining module; symptom 2
+is a scope-construction fix in class collection.
+
+**Fixed 2026-12-27.** Each default body is compiled once, in the class's module, as a
+function `__dm_<Class>_<method>` that takes the class's dictionary
+(`default_method_functions`, `src/types/class_dispatch.rs`). An instance that leaves the
+method out calls it with its own. The class's other methods are in scope in the body,
+through the dictionary, and the function crosses modules as an instance's methods do. An
+interface needs only to say which methods have a default, which it already did. The table
+that held the bodies is gone.
+
+A default is now checked once, for any type of the class. So `x == y` in the default of a
+class that doesn't ask for `Eq` is `E489`, where it was accepted as long as every
+instance's type had one. The run-time half showed only with the cache, and the tests of
+defaults had none.
+
+Tests: `tests/parity/import_default_method_ki086.flx` and
+`tests/parity/import_default_method_kinds_ki086.flx`.
+
+### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance — FIXED 2026-12-27
+
+**Severity:** High (a correct program compiles and then fails) · **Area:** the library (`merge_by_key`, `lib/Flow/List.flx`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](#ki-076)
+
+```flux
+data V { V(Int) }
+fn raw(x: V) -> Int { match x { V(n) -> n } }
+
+instance Eq<V> {
+    fn eq(x, y) { raw(x) == raw(y) }
+    fn neq(x, y) { raw(x) != raw(y) }
+}
+
+instance Ord<V> {
+    fn compare(x, y) { raw(x) - raw(y) }
+    fn lt(x, y) { raw(x) < raw(y) }
+    fn lte(x, y) { raw(x) <= raw(y) }
+    fn gt(x, y) { raw(x) > raw(y) }
+    fn gte(x, y) { raw(x) >= raw(y) }
+}
+
+fn main() with IO { print(map(sort([V(3), V(1)]), raw)) }
+```
+
+```
+error[E1009]: cannot compare Adt with OpLessThanOrEqual
+  lib/Flow/List.flx:621:32
+```
+
+`merge_by_key`, which compares the keys, has no `Ord` bound, so it is given no
+dictionary and `key_fn(a) <= key_fn(b)` stays a comparison of built-in values,
+whatever the `Ord` instance says.
+
+**Workaround:** a sort of your own that calls `lte` or `compare`.
+
+**Fixed 2026-12-27.** The helpers behind `sort`, `sort_by`, `maximum`, `minimum` and
+`delete` have signatures with their bounds, so they are given the dictionary and
+[KI-362](#ki-362)'s fix makes their operators use it. No operator in `lib/Flow` is left
+without a dictionary or a built-in type. The library's own tests sort and search only
+`Int`, `Float` and `String`, where the built-in comparison is right.
+
+On `Int`, `contains` and `maximum` are slower for it, which is
+[KI-367](known_issues.md#ki-367).
+
+Test: `tests/parity/adt_sort_uses_ord_instance_ki329.flx`.
+
+### KI-162 — A class constraint met by a tuple, an Array, an Either, or an `Ord` container stops the compiler with E000 — FIXED 2026-12-27
+
+**Severity:** Medium · **Area:** type classes, Core lowering (`structural_builtin_evidence`, `src/types/class_solver.rs`; `site_dict_args`, `src/core/lower_ast/emit.rs`) · **Verified:** 2026-11-02 (1032016c), VM and native alike · **From:** checking `Ord` on tuples while deciding KI-157
+
+```flux
+fn bigger<a: Ord>(x: a, y: a) -> Bool {
+    x > y
+}
+
+fn main() with IO {
+    print(bigger((1, 2), (0, 9)))
+}
+```
+
+```text
+$ flux bigger.flx
+error[E000]: Internal Compiler Error
+lowering the site at 6:10 from its evidence: a predicate it raised (Ord) has no answer that can be built
+```
+
+The same program with `Eq` and `==`, or with another argument type:
+
+| Constraint | `Some(2)` | `[1, 2]` | `[\|1, 2\|]` | `(1, 2)` | `Left(1)` |
+|---|---|---|---|---|---|
+| `Eq` | runs | runs | E000 | E000 | E000 |
+| `Ord` | E000 | E000 | E000 | E000 | not tried |
+
+`compare((1, 2), (0, 9))` with no generic function in between stops the same
+way. `(1, 2) == (1, 2)` with no constraint runs.
+
+The type checker accepts each of these through the built-in structural rule
+(`structural_builtin_evidence`, `src/types/class_solver.rs`), which solves
+`Eq` and `Ord` for tuples, Option, List, Array and Either from their parts.
+Lowering needs a dictionary, and builds one only from an instance declared in
+`lib/Flow/`: `Eq.flx` declares `Eq` for List and Option, and `Ord.flx` only
+for Int, Float and String. So every type the rule accepts without such an
+instance gets as far as `src/core/lower_ast/emit.rs`, which raises the E000.
+
+Not decided: declare the missing instances in Flux, build the dictionary from
+the components the rule already found, or narrow the rule to the instances
+that exist (an error at type checking instead of the E000). Proposal 0194
+relies on this for its `Hash` class having no methods.
+
+**Fixed 2026-12-27.** The missing instances are declared in Flux. `lib/Flow/Eq.flx` has
+`Eq` for Array, Either and tuples of two to seven, and `lib/Flow/Ord.flx` has `Ord` for
+those, List and Option: parts are compared from the left, `None` comes before `Some` and
+`Left` before `Right`. An instance may have several conditions for this,
+`instance (Eq<a>, Eq<b>) => Eq<(a, b)>`. The built-in rule in `src/types/class_solver.rs`
+answers only `Eq`, for the values `==` can compare itself. A tuple of eight or more that
+needs a dictionary, or an ordering, is `E444`.
+
+The fuzzer avoided these types because of this entry, and no test used one with a bound.
+
+Tests: `tests/parity/tuple_and_container_instances_ki162.flx`,
+`tests/parity/class_instance_several_conditions_ki162.flx` and
+`tests/parity/tuple_of_eight_under_a_bound_ki162.flx`.
+
+### KI-362 — An operator on two values of a user type ignores the type's instance — FIXED 2026-12-27
+
+**Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](#ki-071)
+
+```flux
+data W { W(Int) }
+
+instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+fn main() with IO { print(W(2) == W(3)) }
+```
+
+This prints `false`, though the instance says every `W` equals every other. With
+an `Ord<W>` instance, `W(2) < W(3)` stops with `E1009`, "cannot compare Adt with
+OpGreaterThan". An imported type does the same, in its own module too.
+
+An operator becomes a call of its class's method only when the type of an operand
+isn't known. When both are known, it is left as the comparison of built-in values,
+which is right for `Int`, `Float` and `String` but not for a type with an instance.
+In a function with a bound, such as `fn bigger<a: Ord>(x: a, y: a)`, the instance
+is used.
+
+**Workaround:** call the method, `eq(a, b)` or `lt(a, b)`.
+
+**Fixed 2026-12-27.** An operator is lowered from the instance inference found for it,
+on both paths (`EvidenceMap::operator_method`, `src/types/evidence.rs`): a call of that
+instance's method, or the built-in instruction on the primitive types and wherever the
+two give the same answer. The rewrite by name in `src/ast/desugar.rs` is gone, and with
+it the second inference run it needed and the chance that a program's own function
+called `eq` was the one called.
+
+These ignored the instance as well, and are fixed with it: a value inside a tuple, an
+array or an `Either`, a field of a type that derives `Eq` (`src/types/derived_eq.rs`),
+and an operator inside an instance's own method. Every test of an operator on a user
+type was in a function with a bound, or used a derived `Eq`.
+
+Tests: `tests/parity/adt_operator_uses_eq_instance_ki362.flx`,
+`tests/parity/adt_operator_uses_ord_instance_ki362.flx`,
+`tests/parity/adt_operator_beside_own_eq_function_ki362.flx`,
+`tests/parity/derived_eq_uses_field_instance_ki362.flx` and
+`tests/parity/import_operator_uses_eq_instance_ki362.flx`.
+
+### KI-327 — A class method passed as a value panics — FIXED 2026-12-27
+
+**Severity:** High (a correct program compiles and then fails; a lambda works around it) · **Area:** `infer_identifier_expression` (`src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`, `vm` and `llvm`) · **From:** [KI-090](#ki-090)
+
+```flux
+fn main() with IO { print(map([1, 2], show)) }
+```
+
+```
+native, and the VM with the cache:  error[E1009]: No instance of Show.show for the given type
+VM without the cache:               error[E1000]: wrong number of arguments: want=2, got=1
+```
+
+A call of a class method raises the predicate its dictionary comes from. The
+bare name raises none, so the value is the method's dispatch stub, which only
+panics. A constrained function used as a value raises its predicates since it
+was written, and KI-090 gave it its dictionaries; a method needs the predicate
+too.
+
+**Workaround:** `map([1, 2], \x -> show(x))`.
+
+**Fixed 2026-12-27.** A method's name that isn't being called raises the method's
+predicate (`emit_method_value_constraint`, `src/ast/type_infer/expression/calls.rs`).
+Lowering then uses the instance's own method, or a lambda that passes it the
+dictionaries it takes, on both paths. The value has the type the class declares; the
+stub's own type also has a `Panic` effect. A name whose instance nothing fixes, such
+as `let f = show` with no use, is now `E459` when it compiles. Every test of a class
+method called it.
+
+Tests: `tests/parity/closure_class_method_as_value_ki327.flx` and
+`tests/parity/class_method_value_kinds_ki327.flx`.
+
+### KI-364 — A `let` annotated `with IO` refuses a function that does IO — FIXED 2026-12-27
+
+**Severity:** Medium (a correct program is refused; leaving the annotation out works) · **Area:** effect aliases (`expand_stmt`, `src/ast/expand_effect_aliases.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** the fix of [KI-327](#ki-327)
+
+```flux
+fn show_it(x: Int) -> Unit with IO { print(x) }
+
+fn main() with IO {
+    let f: (Int) -> Unit with IO = show_it    // E300
+    f(4)
+}
+```
+
+`IO` is an alias for several effects. It was replaced by them everywhere a type can
+be written but in a `let`'s annotation, so the two types differed. An alias a
+program declares itself did the same.
+
+**Fixed 2026-12-27.** The annotation is expanded like the rest. The tests with an
+alias had it on a function or a parameter. Test:
+`tests/parity/effect_alias_in_let_annotation_ki364.flx`.
+
+### KI-326 — On the VM, a nested function with a class constraint gets no dictionary — FIXED 2026-12-27
+
+**Severity:** High (a correct program compiles and then fails) · **Area:** the AST compiler, `compile_function_statement` (`src/compiler/statement.rs`) and `build_dictionary_elaborated_call` (`src/compiler/expression.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`); natively both programs are right · **From:** [KI-090](#ki-090)
+
+```flux
+fn main() with IO {
+    fn dbl<a: Num>(x: a) -> a { x + x }
+    print(dbl(2))   // VM: E1000, want=3, got=2; with the cache, E1009
+}
+```
+
+The VM compiles a function with a nested function, a lambda or a handler from
+the AST, and works out dictionaries again there from types. It finds a
+function's constraints by looking its name up at the top level, so a nested
+function has none.
+
+It also names a dictionary after its class. When a nested function and the one
+around it are constrained on the same class, both dictionaries have one name,
+and a use of the outer one gets the inner one:
+
+```flux
+fn use(f: (Int) -> Int) -> Int { f(1) }
+
+fn outer<a: Num>(x: a) -> a {
+    fn inner<b: Num>(y: b) {
+        let n = use(\k -> k + 1)
+        let z = y + y
+        x + x                       // VM: E1004, adds with Num<Float>
+    }
+    inner(1.5)
+}
+
+fn main() with IO { print(outer(2)) }
+```
+
+**Likely fix:** read both from the solver's evidence, which has every
+definition's parameters and every call's dictionaries by id. A constrained
+function passed as a value already does (`src/compiler/constrained_value.rs`).
+
+**Fixed 2026-12-27.** The AST compiler takes dictionaries from the solver's
+evidence, as Core lowering does (`call_with_evidence`,
+`src/compiler/constrained_value.rs`), and the code that looked them up by name
+and type is gone. A nested function's dictionary parameters come from its own
+definition, and each has a name of its own, so an inner one no longer hides an
+outer one. The same change fixed [KI-178](#ki-178) and [KI-363](#ki-363). Every
+fixture with a class bound had it on a top-level function, and the fuzzer writes no
+nested ones.
+
+Tests: `tests/parity/closure_nested_constrained_function_ki326.flx` and
+`tests/programs/generics/working/accepts/constraint_nested_function.flx`.
+
+### KI-363 — On the VM, a nested function named like a class method is taken for the method — FIXED 2026-12-27
+
+**Severity:** High (a silent wrong answer) · **Area:** the AST compiler, calls (`src/compiler/expression.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `vm_opt`) · **From:** the fix of [KI-326](#ki-326)
+
+```flux
+fn main() with IO {
+    fn add(a: Int, b: Int) -> Int { a * 100 + b }
+    let f = \x -> x
+    print(add(2, 3))
+}
+```
+
+On the VM this printed `5`, the answer of `Num`'s or `Add`'s own `add`. Natively
+it prints `203`. The AST compiler asked only whether a class has a method of that
+name, not whether the name was bound to something else.
+
+**Fixed 2026-12-27** with [KI-326](#ki-326). A call is a method's only when type
+inference recorded it as one. The tests for a function named like a method all had
+it at the top level or in a module. Test:
+`tests/parity/closure_nested_function_named_like_method_ki363.flx`.
+
+### KI-178 — On the VM, a class method named like a prelude function panics when `main` calls it — FIXED 2026-12-27
+
+**Severity:** Medium · **Area:** VM, type classes, name resolution; the cause isn't traced · **Verified:** 2026-11-10 (35c3fce3) · **From:** 0190 S17a (a probe written while checking the exit plant)
+
+```flux
+class Two<a> {
+    fn first(x: a) -> Int
+    fn second(x: a) -> Int
+}
+
+instance Two<Int> {
+    fn first(x) { x + 1 }
+    fn second(x) { x + 100 }
+}
+
+fn main() with IO {
+    print(first(5))
+}
+```
+
+On `vm` and `vm_opt` this stops with `error[E1009]: panic: No instance of
+Two.first for the given type`, at `first`, called from `main`. On `llvm` and
+`llvm_opt` it prints `6`. It needs both of these:
+- the method shares its name with a prelude function. The prelude has
+  `first` (`Flow.List`, `Flow.Array`, `Flow.Async`). `second(5)` in the same
+  program prints `105`, and so does a one-method class whose method is
+  `only`;
+- the call is in `main`. `fn helper() -> Int { first(5) }` called from `main`
+  prints `6` on the VM.
+
+Core keeps a panicking stub for each class method
+(`letrec first = λ__x0. panic("No instance of Two.first …")`), and the call in
+`main` reaches it on the VM. The VM compiles `main`'s body by its own path
+([KI-118](known_issues.md#ki-118)). [KI-091](#ki-091) fixed a user *function* losing to a
+prelude function of the same name. A class method was not covered.
+
+The fuzz generator names its methods `m<n>`, so it can't produce this.
+
+**Fixed 2026-12-27** with [KI-326](#ki-326). The VM's own path chose what
+`first` means again from its name. It now follows the evidence type inference
+recorded for the call. No fixture had a method named like a prelude function, and
+the fuzzer calls its methods `m1`, `m2` and so on. Test:
+`tests/parity/class_method_named_like_prelude_function_ki178.flx`.
+
+### KI-270 — On the VM, a class method given a record field read directly finds no instance — FIXED 2026-12-27
+
+**Severity:** Medium (it stops the program; binding the field first is the workaround) · **Area:** the VM's AST compiler, class dispatch (`try_resolve_class_method_call` and `class_call_type_args` in `src/compiler/expression.rs`) · **Verified:** 2026-12-10, at 4ef8fc03, with and without `-O` and the cache; the fuzz case also fails at 4a0815e7, before T15 · **From:** `cargo xtask fuzz --seed 11 --with classes,values,effects`, case 6, reduced from 126 lines to 13
+
+```flux
+data Rec { Rec { flag: Bool } }
+
+class C<a> {
+    fn m(x: a) -> String
+}
+
+instance C<Bool> {
+    fn m(x) { "bool" }
+}
+
+instance C<String> {
+    fn m(x) { "string" }
+}
+
+fn main() with IO {
+    let r = Rec { flag: true }
+    print(m(r.flag))
+}
+```
+
+Natively this prints `"bool"`. The VM stops with `error[E1009]: panic: No
+instance of C.m for the given type`, at `m`. What matters is that the
+argument is `r.flag` itself and the class has more than one instance:
+
+| Call | VM |
+|---|---|
+| `m(r.flag)`, in a function with a lambda or a handler, such as `main` | E1009 |
+| `let b = r.flag`, then `m(b)` | `"bool"` |
+| `m(match r { Rec { flag: b } -> b })` | `"bool"` |
+| `m(true)`, `m(yes())` | `"bool"` |
+| `m(r.n)` where `C<Int>` is the only instance | works |
+
+A function with a class constraint fails on the same argument in another
+way. With `fn same<a: Eq>(x: a, y: a) -> Bool { x == y }` and an Int field
+`n`, `same(r.n, 1)` stops with `error[E1000]: wrong number of arguments:
+want=3, got=2` on the VM, and prints `true` natively.
+
+Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
+function the VM's CFG path compiles. Since [KI-250](#ki-250)'s fix that is most
+functions, and a helper with either call above works. `main` still fails,
+because its `print` puts a handler in it and the AST compiler takes it
+([KI-279](known_issues.md#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
+suggest it doesn't have the field read's type, finds no single instance, and
+calls the class's panicking stub. A class with one instance needs no type.
+Where the type is lost hasn't been traced. This isn't
+[KI-178](#ki-178), which needs a method named like a prelude function.
+
+**Fixed 2026-12-27.** Both calls were already right at 97a69c0d, before
+[KI-326](#ki-326)'s fix; which change did it wasn't traced. That fix then removed
+the code that chose the instance from argument types. Test:
+`tests/parity/class_method_on_a_field_read_ki270.flx`.
+
 ### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it — FIXED 2026-12-26
 
 **Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
@@ -710,7 +1335,7 @@ the file imports by name. In a library module the same read could also be `E430`
   (`compute_types_fingerprint`, `src/compiler/module_interface.rs`). Changing a function
   still rebuilds only the modules that import it.
 
-Class instances have the same problem, which is still open ([KI-353](known_issues.md#ki-353)).
+Class instances had the same problem ([KI-353](#ki-353)).
 
 Pinned by `tests/parity/import_type_through_module_ki344.flx`, and by the `_ki344` tests in
 `tests/integration/cache_invalidation_tests.rs`, `tests/native_llvm/native_shared_cache_tests.rs`
@@ -1356,7 +1981,7 @@ of a function whose result is a type parameter.
 `tests/parity/operator_in_module_ki076.flx` covers it.
 
 Sorting a user type with `List.sort` fails for another reason, now
-[KI-329](known_issues.md#ki-329).
+[KI-329](#ki-329).
 
 ### KI-090 — A constrained function passed as a value loses its dictionary — FIXED 2026-12-23
 
@@ -1448,8 +2073,8 @@ types.
 The VM still failed, for a reason the second attempt missed: `main` handles its
 effects, so the VM compiles it from the AST and never reads that Core. The AST
 compiler now makes the same lambda from the same evidence
-(`src/compiler/constrained_value.rs`). A nested constrained function still
-fails there ([KI-326](known_issues.md#ki-326)), called or passed.
+(`src/compiler/constrained_value.rs`). A nested constrained function failed
+there until [KI-326](#ki-326) was fixed.
 
 `constrained_fn_as_value_ki090.flx` covers it.
 
@@ -2777,7 +3402,7 @@ Such a function needs the CFG path, which passes dictionaries from the
 evidence; the AST compiler can't. So what the checks before the CFG path find
 is ignored, and the CFG path reports none of these. KI-271's fix compiles the
 body with the AST compiler first and keeps only its effect errors, since it
-also reports errors that aren't there ([KI-270](known_issues.md#ki-270)). Keeping these
+also reports errors that aren't there ([KI-270](#ki-270)). Keeping these
 codes as well may be enough. Examples, with a control for each:
 `.verify/ki273/`.
 

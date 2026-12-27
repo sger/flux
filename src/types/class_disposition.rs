@@ -56,6 +56,9 @@ pub struct InstanceKey {
     /// environment for the instance that was *already chosen*, which is the
     /// re-resolution this design exists to remove.
     pub dict_type_key: String,
+    /// [`InstanceDef::own_comparison`](crate::types::class_env::InstanceDef::own_comparison)
+    /// of the instance, for an operator to choose by.
+    pub own_comparison: bool,
 }
 
 impl InstanceKey {
@@ -141,6 +144,19 @@ pub enum Evidence {
     /// elaboration can stop re-resolving. Distinct from [`Evidence::Marker`],
     /// which is a positive claim that no dictionary exists.
     Unrecorded,
+}
+
+impl Evidence {
+    /// Whether a dictionary can be built from it. The built-in rule for the
+    /// parts of a type has none, and neither has an instance that needs one
+    /// from it.
+    pub fn has_dictionary(&self) -> bool {
+        match self {
+            Evidence::Structural { .. } => false,
+            Evidence::FromInstance { context, .. } => context.iter().all(Self::has_dictionary),
+            Evidence::FromGiven { .. } | Evidence::Marker | Evidence::Unrecorded => true,
+        }
+    }
 }
 
 /// Why a predicate could not be decided at the scope where it was solved.

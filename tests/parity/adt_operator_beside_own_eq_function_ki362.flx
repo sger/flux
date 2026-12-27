@@ -1,0 +1,21 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-362: an operator became a call of the name `eq`, which a program's own
+//       function of that name could take.
+// parity-expected-stdout-begin
+// 102
+// true
+// false
+// parity-expected-stdout-end
+
+data Box { Box(Int) } deriving (Eq)
+
+fn eq(x: Int, y: Int) -> Int { x * 100 + y }
+
+fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
+
+fn main() with IO {
+    print(eq(1, 2))              // 102
+    print(Box(1) == Box(1))      // true
+    print(same(Box(1), Box(2)))  // false
+}

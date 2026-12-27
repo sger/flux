@@ -1,0 +1,10 @@
+// A nested function with a class constraint.
+//
+// `dbl` takes its `Num` dictionary before `x`, as it does at the top level. The
+// VM used to look a function's constraints up by its name there, so a nested
+// one had none and stopped with E1000 (KI-326).
+
+fn main() with IO {
+    fn dbl<a: Num>(x: a) -> a { x + x }
+    print(dbl(2))
+}

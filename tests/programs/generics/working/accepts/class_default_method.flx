@@ -1,0 +1,15 @@
+// KI-086: an instance may leave out a method the class has a default for, also
+// when the class is another module's. The default calls the instance's own
+// `name`.
+
+import DefaultMethod exposing (..)
+
+data Dog { Dog }
+
+instance Greet<Dog> {
+    fn name(x) { "dog" }
+}
+
+fn main() with IO {
+    print(greet(Dog)) // hi, dog
+}

@@ -1169,7 +1169,7 @@ mod tests {
 
     fn dict_type(src: &str, class: &str) -> DictType {
         let (statements, interner) = parse(src);
-        let (env, _, diagnostics) = ClassEnv::from_statements(&statements, &interner);
+        let (env, diagnostics) = ClassEnv::from_statements(&statements, &interner);
         assert!(diagnostics.is_empty(), "class errors: {diagnostics:?}");
         let class = env
             .classes
@@ -1451,7 +1451,7 @@ mod tests {
                    instance Collection<List<a>> { type Element<List<a>> = a\n \
                    fn first(c) { panic(\"\") } }";
         let (statements, interner) = parse(src);
-        let (env, _, diagnostics) = ClassEnv::from_statements(&statements, &interner);
+        let (env, diagnostics) = ClassEnv::from_statements(&statements, &interner);
         assert!(diagnostics.is_empty(), "class errors: {diagnostics:?}");
         let assocs = AssocTable::from_class_env(&env, &interner);
         let class = env.classes.values().find(|c| interner.resolve(c.name) == "Collection");
@@ -1471,7 +1471,7 @@ mod tests {
     fn a_dictionarys_method_returns_an_associated_type() {
         let src = "class Collection<c> { type Element<c>\n fn first(c: c) -> Element<c> }";
         let (statements, interner) = parse(src);
-        let (env, _, diagnostics) = ClassEnv::from_statements(&statements, &interner);
+        let (env, diagnostics) = ClassEnv::from_statements(&statements, &interner);
         assert!(diagnostics.is_empty(), "class errors: {diagnostics:?}");
         let class = env.classes.values().find(|c| interner.resolve(c.name) == "Collection");
         let class = class.expect("the class is declared").class_id();

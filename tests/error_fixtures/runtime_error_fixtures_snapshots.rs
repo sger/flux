@@ -99,7 +99,7 @@ fn build_runtime_transcript(workspace_root: &Path, flux_bin: &Path, fixture_rel:
 /// Snapshot every fixture under `fixtures_rel` by *running* it on the VM.
 ///
 /// Split out so the generics corpus can reuse it. A gap whose only symptom is
-/// at run time — a class method passed as a value (KI-327), say — compiles
+/// at run time — an operator that ignores an instance (KI-366), say — compiles
 /// cleanly, so the compile-only `examples_generics` snapshot records it as
 /// `ok` and pins nothing. This is the harness that can see it.
 ///

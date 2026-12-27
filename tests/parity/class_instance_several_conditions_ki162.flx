@@ -1,0 +1,27 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-162: an instance could have only one condition, so none could be
+//       written for a type with two parts, and a tuple had no `Eq` or `Ord`.
+// parity-expected-stdout-begin
+// 101
+// 210
+// 6
+// 4
+// [2, 4]
+// parity-expected-stdout-end
+
+class Size<a> { fn size(x: a) -> Int }
+instance Size<Int> { fn size(x) { x } }
+instance Size<String> { fn size(x) { 100 } }
+instance (Size<a>, Size<b>) => Size<(a, b)> { fn size(x) { size(x.0) + size(x.1) } }
+instance (Size<a>) => Size<Option<a>> { fn size(x) { match x { Some(v) -> size(v), _ -> 0 } } }
+data Pair<a, b> { Pair(a, b) }
+instance (Size<a>, Size<b>) => Size<Pair<a, b>> { fn size(x) { match x { Pair(a, b) -> size(a) * size(b) } } }
+fn total<a: Size>(x: a, y: a) -> Int { size(x) + size(y) }
+fn main() with IO {
+    print(size((1, "a")))
+    print(total((1, (2, "b")), (3, (4, "c"))))
+    print(size(Pair(3, (1, 1))))
+    print(size(Some((2, 2))))
+    print(map([1, 2], \x -> size((x, x))))
+}

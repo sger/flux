@@ -78,6 +78,12 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
                 {
                     inner[0].clone()
                 }
+                (CorePrimOp::Not, [CoreExpr::PrimOp { op, args: compared, .. }])
+                    if opposite_equality(op).is_some() =>
+                {
+                    let op = opposite_equality(op).expect("the guard found one");
+                    CoreExpr::PrimOp { op, args: compared.clone(), span }
+                }
                 (CorePrimOp::And, [lhs, CoreExpr::Lit(CoreLit::Bool(true), _)])
                     if expr_is_known_bool(lhs) =>
                 {
@@ -125,6 +131,22 @@ pub fn algebraic_simplify(expr: CoreExpr) -> CoreExpr {
         }
         other => super::helpers::map_children(other, algebraic_simplify),
     }
+}
+
+/// The comparison that is true where `op`, an equality test, is false.
+///
+/// @KI-362: only of the built-in ones. `!(a == b)` was rewritten to `a != b` in
+/// the source, but an instance's `neq` need not be the negation of its `eq`.
+fn opposite_equality(op: &CorePrimOp) -> Option<CorePrimOp> {
+    Some(match op {
+        CorePrimOp::Eq => CorePrimOp::NEq,
+        CorePrimOp::NEq => CorePrimOp::Eq,
+        CorePrimOp::ICmpEq => CorePrimOp::ICmpNe,
+        CorePrimOp::ICmpNe => CorePrimOp::ICmpEq,
+        CorePrimOp::FCmpEq => CorePrimOp::FCmpNe,
+        CorePrimOp::FCmpNe => CorePrimOp::FCmpEq,
+        _ => return None,
+    })
 }
 
 fn expr_is_known_bool(expr: &CoreExpr) -> bool {

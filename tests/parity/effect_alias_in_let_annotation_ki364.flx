@@ -1,0 +1,20 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-364: `with IO` in a `let`'s annotation was not expanded, so a function
+//       that does IO did not match it (E300).
+// parity-expected-stdout-begin
+// 4
+// 5
+// parity-expected-stdout-end
+
+alias Loud = <IO | Clock>
+
+fn show_it(x: Int) -> Unit with IO { print(x) }
+fn loud(x: Int) -> Unit with Loud { print(x) }
+
+fn main() with IO, Clock {
+    let f: (Int) -> Unit with IO = show_it
+    let g: (Int) -> Unit with Loud = loud
+    f(4)    // 4
+    g(5)    // 5
+}

@@ -1,0 +1,38 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-362: `<`, `<=`, `>` and `>=` on a type with its own `Ord` instance
+//       compiled, then stopped with E1009, "cannot compare Adt".
+// parity-expected-stdout-begin
+// true
+// true
+// false
+// true
+// true
+// parity-expected-stdout-end
+
+data Down { Down(Int) }
+
+fn raw(d: Down) -> Int { match d { Down(n) -> n } }
+
+instance Eq<Down> {
+    fn eq(x, y) { raw(x) == raw(y) }
+    fn neq(x, y) { raw(x) != raw(y) }
+}
+
+// The larger number comes first.
+instance Eq<Down> => Ord<Down> {
+    fn compare(x, y) { raw(y) - raw(x) }
+    fn lt(x, y) { raw(x) > raw(y) }
+    fn lte(x, y) { raw(x) >= raw(y) }
+    fn gt(x, y) { raw(x) < raw(y) }
+    fn gte(x, y) { raw(x) <= raw(y) }
+}
+
+fn main() with IO {
+    print(Down(3) < Down(1))    // true
+    print(Down(3) <= Down(3))   // true
+    print(Down(3) > Down(1))    // false
+    print(Down(3) >= Down(5))   // true
+    let first = \d -> d < Down(2)
+    print(first(Down(9)))       // true
+}

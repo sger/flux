@@ -1371,6 +1371,7 @@ impl Compiler {
                     body,
                     intrinsic,
                     span,
+                    id,
                     ..
                 } => {
                     let name = *name;
@@ -1413,6 +1414,7 @@ impl Compiler {
                         *intrinsic,
                         None,
                         *span,
+                        *id,
                     )?;
                     // For nested functions, add to file_scope_symbols
                     if self.scope_index == 0 {
@@ -1656,6 +1658,33 @@ impl Compiler {
         names
     }
 
+    /// The class constraints of the top-level function or module member `name`.
+    fn top_level_constraints(
+        &self,
+        name: Symbol,
+    ) -> Vec<crate::ast::type_infer::constraint::SchemeConstraint> {
+        let mut scheme_constraints =
+            self.type_env.lookup(name).map(|scheme| scheme.constraints.clone()).unwrap_or_default();
+        if scheme_constraints.is_empty()
+            && let Some(module_name) = self.current_module_prefix
+            && let Some(qualified_name) = self.interner.try_resolve(name)
+            && let Some(module_prefix) = self.interner.try_resolve(module_name)
+            && let Some(member_name) = qualified_name.strip_prefix(&format!("{module_prefix}."))
+        {
+            scheme_constraints = self
+                .cached_member_schemes
+                .iter()
+                .chain(&self.private_member_schemes)
+                .find_map(|((cached_module, cached_member), scheme)| {
+                    (*cached_module == module_name
+                        && self.interner.try_resolve(*cached_member) == Some(member_name))
+                    .then(|| scheme.constraints.clone())
+                })
+                .unwrap_or_default();
+        }
+        scheme_constraints
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_function_statement(
         &mut self,
@@ -1668,7 +1697,9 @@ impl Compiler {
         intrinsic: Option<crate::core::CorePrimOp>,
         ir_function: Option<&IrFunction>,
         function_span: Span,
+        function_id: crate::syntax::expression::ExprId,
     ) -> CompileResult<()> {
+        let nested = self.scope_index > 0;
         let definition_span = Span::new(function_span.start, function_span.start);
 
         if let Some(param) = Self::find_duplicate_name(parameters) {
@@ -1717,25 +1748,16 @@ impl Compiler {
         self.emit_entry_site(definition_span);
         let previous_function_name = self.current_function_name.replace(name);
         self.symbol_table.define_function_name(name, definition_span);
-        let mut scheme_constraints =
-            self.type_env.lookup(name).map(|scheme| scheme.constraints.clone()).unwrap_or_default();
-        if scheme_constraints.is_empty()
-            && let Some(module_name) = self.current_module_prefix
-            && let Some(qualified_name) = self.interner.try_resolve(name)
-            && let Some(module_prefix) = self.interner.try_resolve(module_name)
-            && let Some(member_name) = qualified_name.strip_prefix(&format!("{module_prefix}."))
-        {
-            scheme_constraints = self
-                .cached_member_schemes
-                .iter()
-                .chain(&self.private_member_schemes)
-                .find_map(|((cached_module, cached_member), scheme)| {
-                    (*cached_module == module_name
-                        && self.interner.try_resolve(*cached_member) == Some(member_name))
-                    .then(|| scheme.constraints.clone())
-                })
-                .unwrap_or_default();
-        }
+        // A nested function has no scheme under its name, which may even be a
+        // top-level function's.
+        let scheme_constraints = if nested {
+            self.evidence_map
+                .definition(function_id)
+                .map(|definition| definition.params.clone())
+                .unwrap_or_default()
+        } else {
+            self.top_level_constraints(name)
+        };
 
         self.report_ambiguous_dictionary_calls(name, body, &scheme_constraints);
 
@@ -1750,7 +1772,11 @@ impl Compiler {
         // Generated contextual instance methods already contain their context
         // dictionaries in `parameters`.  Count and preserve that prefix so
         // the AST path does not prepend a second copy.
-        let runtime_dict_names = self.runtime_dictionary_parameter_names(&scheme_constraints);
+        let runtime_dict_names = if nested {
+            self.nested_dictionary_names(function_id)
+        } else {
+            self.runtime_dictionary_parameter_names(&scheme_constraints)
+        };
         let existing_dict_count = runtime_dict_names
             .iter()
             .zip(parameters.iter())
@@ -2484,6 +2510,7 @@ impl Compiler {
                 body: fn_body,
                 intrinsic,
                 span,
+                id,
                 ..
             } = statement
             {
@@ -2509,6 +2536,7 @@ impl Compiler {
                             .or_else(|| Self::find_ir_module_function(program, name, *fn_name))
                     }),
                     *span,
+                    *id,
                 ) {
                     let mut diag = *err;
                     if diag.phase().is_none() {

@@ -1,0 +1,56 @@
+// parity: vm, llvm, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-211, KI-328: natively, a function that only reads an argument never released
+//       it when it was called as a value or through a dictionary.
+// parity-expected-stdout-begin
+// 18
+// [6.25, 1.25]
+// 3
+// 33
+// 13
+// "aw1aw1"
+// 4.5
+// true
+// ["w1", "w2", "w3"]
+// true
+// parity-expected-stdout-end
+import Flow.Array as Array
+import Flow.List as List
+
+fn total(xs: Array<Int>, n: Int) -> Int { Array.length(xs) + n }
+fn norm(p: Point) -> Float { match p { Point { x, y } -> x * x + y * y } }
+fn add_up(x: Float, y: Float) -> Float { x + y }
+
+data Point { Point { x: Float, y: Float } }
+
+fn each(f: (Array<Int>, Int) -> Int, n: Int) -> Int {
+    if n == 0 { 0 } else { f([|n, n + 1|], n) + each(f, n - 1) }
+}
+fn apply(f: (Float, Float) -> Float, x: Float) -> Float { f(x + 0.5, x) }
+
+// The function is suspended while it still reads its argument.
+effect Ask { ask: Int -> Int }
+fn asks(xs: Array<Int>) -> Int with Ask {
+    let first = perform Ask.ask(Array.length(xs))
+    first + Array.length(xs)
+}
+fn run(n: Int, f: (Array<Int>) -> Int with Ask) -> Int with Ask { f([|n, n, n|]) }
+
+// Through a dictionary.
+fn twice<a: Semigroup>(x: a) -> a { append(x, x) }
+fn triple<a: Num>(x: a) -> a { x + x + x }
+
+fn word(n: Int) -> String { "w" + show(n) }
+
+fn main() with IO {
+    print(each(total, 4))
+    print(List.map([Point { x: 1.5, y: 2.0 }, Point { x: 0.5, y: 1.0 }], norm))
+    print(apply(add_up, 1.25))
+    print(run(7, asks) handle Ask { ask(resume, n) -> resume(n * 10) })
+    print(run(7, asks) handle Ask { ask(resume, n) -> resume(n) + resume(n + 1) })
+    print(twice("a" + word(1)))
+    print(triple(1.5))
+    print(List.contains([word(1), word(2), word(3)], word(3)))
+    print(List.sort([word(3), word(2), word(1)]))
+    print((word(1), 2.5) == (word(1), 2.5))
+}
