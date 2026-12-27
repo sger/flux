@@ -1,0 +1,67 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-362: `==` and `!=` on a type with its own `Eq` instance compared the
+//       values with the built-in rule and ignored the instance.
+// parity-expected-stdout-begin
+// true
+// false
+// false
+// false
+// "same"
+// true
+// true
+// true
+// true
+// true
+// false
+// true
+// false
+// true
+// true
+// true
+// parity-expected-stdout-end
+
+data Name { Name(String, Int) }
+
+fn text(n: Name) -> String { match n { Name(s, _) -> s } }
+
+// Two names are equal when their text is, whatever the number.
+instance Eq<Name> {
+    fn eq(x, y) { text(x) == text(y) }
+    fn neq(x, y) { text(x) != text(y) }
+}
+
+// Its derived `Eq` compares the field with the field's own instance.
+data Entry { Entry(Name, Bool) } deriving (Eq)
+
+// An operator inside another instance's method.
+data Pair { Pair(Name, Name) }
+instance Eq<Pair> {
+    fn eq(p, q) { match p { Pair(a, b) -> match q { Pair(c, d) -> a == c && b == d } } }
+    fn neq(p, q) { !eq(p, q) }
+}
+
+fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
+
+fn main() with IO {
+    let a = Name("a", 1)
+    let b = Name("a", 2)
+    let c = Name("c", 1)
+    print(a == b)                            // true
+    print(a != b)                            // false
+    print(a == c)                            // false
+    print(!(a == b))                         // false
+    print(if a == b { "same" } else { "different" })
+    print(same(a, b))                        // true
+    print([a, c] == [b, c])                  // true
+    print(Some(a) == Some(b))                // true
+    print([|a|] == [|b|])                    // true
+    print((a, 1) == (b, 1))                  // true
+    print((a, 1) == (b, 2))                  // false
+    print(Entry(a, true) == Entry(b, true))  // true
+    print(Entry(a, true) == Entry(c, true))  // false
+    print(Pair(a, c) == Pair(b, c))          // true
+    let equal = \x -> x == a
+    print(equal(b))                          // true
+    print([1, 2] == [1, 2])                  // true
+}

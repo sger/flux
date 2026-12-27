@@ -1,0 +1,27 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-326: on the VM a nested function with a class bound got no dictionary,
+//       and one inside another shared the name of the outer one's.
+// parity-expected-stdout-begin
+// 4
+// 3
+// 4
+// parity-expected-stdout-end
+
+fn use(f: (Int) -> Int) -> Int { f(1) }
+
+fn outer<a: Num>(x: a) -> a {
+    fn inner<b: Num>(y: b) {
+        let n = use(\k -> k + 1)
+        let z = y + y
+        x + x
+    }
+    inner(1.5)
+}
+
+fn main() with IO {
+    fn dbl<a: Num>(x: a) -> a { x + x }
+    print(dbl(2))      // 4
+    print(dbl(1.5))    // 3
+    print(outer(2))    // 4
+}
