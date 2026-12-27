@@ -178,22 +178,24 @@ impl ModuleBytecodeCache {
         interfaces_dir: &Path,
     ) -> Result<ModuleCacheInspectInfo, ModuleCacheLoadError> {
         let path = self.cache_path(source_path, cache_key);
-        let mut file = File::open(&path).map_err(|_| ModuleCacheLoadError::NotFound)?;
+        let bytes = fs::read(&path).map_err(|_| ModuleCacheLoadError::NotFound)?;
+        let mut reader = bytes.as_slice();
 
-        validate_magic(&mut file, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
-        validate_format_version(&mut file, FORMAT_VERSION)
+        validate_magic(&mut reader, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
+        validate_format_version(&mut reader, FORMAT_VERSION)
             .ok_or(ModuleCacheLoadError::FormatVersionMismatch)?;
 
         let cached_compiler_version =
-            read_string(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)?;
+            read_string(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
         if cached_compiler_version != compiler_version {
             return Err(ModuleCacheLoadError::CompilerVersionMismatch);
         }
 
-        validate_cache_key(&mut file, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
+        validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
 
-        let deps_count = read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        let dependency_statuses = read_interface_deps(&mut file, deps_count)?
+        let deps_count =
+            read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
+        let dependency_statuses = read_interface_deps(&mut reader, deps_count)?
             .into_iter()
             .map(|(dep_path, expected_fingerprint)| {
                 let dep_source_path = Path::new(&dep_path);
@@ -234,12 +236,16 @@ impl ModuleBytecodeCache {
 
 /// Decodes the module `store` saved, or says why it can't be used.
 fn read_module(
-    mut reader: impl Read,
+    mut source: impl Read,
     source_path: &Path,
     cache_key: &[u8; 32],
     compiler_version: &str,
     interfaces_dir: &Path,
 ) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
+    // @KI-381: decode from memory, because each read from a file is a system call.
+    let mut bytes = Vec::new();
+    source.read_to_end(&mut bytes).map_err(|_| ModuleCacheLoadError::CorruptPayload)?;
+    let mut reader = bytes.as_slice();
     let own_file = source_path.to_string_lossy();
 
     validate_magic(&mut reader, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
@@ -285,13 +291,15 @@ fn read_module(
 }
 
 fn write_module(
-    mut writer: impl Write,
+    mut sink: impl Write,
     source_path: &Path,
     cache_key: &[u8; 32],
     compiler_version: &str,
     bytecode: &CachedModuleBytecode,
     deps: &[(String, String)],
 ) -> std::io::Result<()> {
+    // @KI-381: encode in memory and write once, because each write is a system call.
+    let mut writer = Vec::new();
     writer.write_all(MAGIC)?;
     write_u16(&mut writer, FORMAT_VERSION)?;
     write_string(&mut writer, compiler_version)?;
@@ -317,7 +325,7 @@ fn write_module(
     write_u32(&mut writer, bytecode.instructions.len() as u32)?;
     writer.write_all(&bytecode.instructions)?;
     write_function_debug_info_naming(&mut writer, Some(&bytecode.debug_info), Some(&own_file))?;
-    Ok(())
+    sink.write_all(&writer)
 }
 
 fn read_interface_deps_and_validate(
