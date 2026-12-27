@@ -12,7 +12,9 @@ use crate::driver::{
     },
     pipeline::native::{
         NativeParallelCompileRequest, compile_native_modules_parallel,
-        compile_native_support_object, compile_program_hash_object, locate_runtime_lib_dir,
+        compile_native_support_object, compile_program_object,
+        constructors::{constructor_names, tag_clash_error},
+        locate_runtime_lib_dir,
     },
     pipeline::program::merge_programs,
     reporting::{
@@ -269,6 +271,18 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         if request.runtime.verbose {
             eprintln!("[lir→llvm] toolchain: {}", flux::llvm::pipeline::toolchain_info());
         }
+        if let Some(clash) =
+            tag_clash_error(request.program.graph, &request.program.compiler.interner)
+        {
+            request.program.all_diagnostics.push(clash);
+            emit_diagnostics_or_exit(
+                request.program.all_diagnostics,
+                request.program.path,
+                request.program.source,
+                request.program.is_multimodule,
+                request.diagnostics,
+            );
+        }
         eprintln!("{}", native_module_lowering_banner());
         let native_modules_start = Instant::now();
         let (mut object_paths, any_native_recompiled) = match compile_native_modules_parallel(
@@ -381,10 +395,11 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             request.program.graph,
             std::path::Path::new(request.program.path),
         );
-        let hash_object_built = match compile_program_hash_object(
+        let program_object_built = match compile_program_object(
             request.cache.cache_layout,
             request.cache.no_cache,
             &program_hash,
+            &constructor_names(request.program.graph, &request.program.compiler.interner),
         ) {
             Ok((object, built)) => {
                 link_paths.push(object);
@@ -438,7 +453,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         let binary_up_to_date = should_skip_native_relink(
             request.cache.no_cache,
             request.output.emit_binary,
-            any_native_recompiled || hash_object_built,
+            any_native_recompiled || program_object_built,
             binary_exists,
         ) && runtime == flux::llvm::pipeline::RuntimeVariant::Plain;
 

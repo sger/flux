@@ -133,6 +133,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     UNRESOLVED_FIELD_RECEIVER,
     UNRESOLVED_TUPLE_RECEIVER,
     TUPLE_INDEX_OUT_OF_RANGE,
+    CONSTRUCTOR_TAG_CLASH,
     OVERLAPPING_INSTANCES,
     UNDETERMINED_CLASS_PARAMETER,
     AMBIGUOUS_TYPE_VARIABLE,
@@ -230,7 +231,7 @@ pub fn default_diagnostic_category(code: &str) -> Option<DiagnosticCategory> {
         "E457" | "E458" => Some(DiagnosticCategory::ModuleSystem),
         // E469 is the package-namespace collision, a module resolution failure
         // rather than a named-field inference error.
-        "E469" | "E470" | "E471" => Some(DiagnosticCategory::ModuleSystem),
+        "E469" | "E470" | "E471" | "E493" => Some(DiagnosticCategory::ModuleSystem),
         "E460" | "E461" | "E462" | "E463" | "E464" | "E465" | "E466" | "E467" | "E468" => {
             Some(DiagnosticCategory::TypeInference)
         }

@@ -1,0 +1,35 @@
+// The module half of ../method_named_like_a_module_function_ki071.flx.
+//
+// `compare` is this module's function, which returns an `Ordering`, and also
+// the method of `Ord<Ver>`, which returns an `Int`.
+
+module MethodNamedLikeFn.Version {
+    public data Ordering { Less, Same, More }
+
+    public data Ver { Ver(Int) }
+
+    fn number(v: Ver) -> Int {
+        match v { Ver(n) -> n }
+    }
+
+    public fn compare(a: Ver, b: Ver) -> Ordering {
+        if number(a) < number(b) { Less } else { if number(a) > number(b) { More } else { Same } }
+    }
+
+    public fn equals(a: Ver, b: Ver) -> Bool {
+        match compare(a, b) { Same -> true, _ -> false }
+    }
+
+    public instance Eq<Ver> {
+        fn eq(x, y) { number(x) == number(y) }
+        fn neq(x, y) { number(x) != number(y) }
+    }
+
+    public instance Eq<Ver> => Ord<Ver> {
+        fn compare(x, y) { number(x) - number(y) }
+        fn lt(x, y) { number(x) < number(y) }
+        fn lte(x, y) { number(x) <= number(y) }
+        fn gt(x, y) { number(x) > number(y) }
+        fn gte(x, y) { number(x) >= number(y) }
+    }
+}

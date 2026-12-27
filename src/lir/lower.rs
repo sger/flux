@@ -12,6 +12,9 @@ use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
     CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, FluxRep, RawKind, rep_of,
 };
+use crate::lir::tags::{
+    CONS_TAG, LEFT_TAG, RIGHT_TAG, SOME_TAG, constructor_tag, effect_tag, record_byte_tags,
+};
 use crate::lir::*;
 use crate::syntax::Identifier;
 use crate::syntax::interner::Interner;
@@ -58,13 +61,6 @@ const ADT_HEADER_SIZE: i32 = 8;
 /// uses TupleGet (→ OpTupleIndex) instead.
 #[allow(dead_code)]
 const TUPLE_PAYLOAD_OFFSET: i32 = 8;
-
-/// Constructor tag IDs (must match llvm/codegen/adt.rs and runtime).
-const SOME_TAG_ID: i64 = 1;
-const LEFT_TAG_ID: i64 = 2;
-const RIGHT_TAG_ID: i64 = 3;
-const CONS_TAG_ID: i64 = 4;
-const FIRST_USER_TAG_ID: i64 = 5;
 
 /// RC runtime object type tags (match runtime/c/rc.c).
 /// Used by the reuse path (Alloc instructions) and future LLVM emitter.
@@ -514,48 +510,55 @@ fn build_qualified_names(
     result
 }
 
-/// Collect user-defined ADT constructor tags from `CoreTopLevelItem::Data`
-/// declarations.  Tags are assigned sequentially starting at `FIRST_USER_TAG_ID`.
-fn collect_constructor_tags(
-    items: &[CoreTopLevelItem],
-    tags: &mut HashMap<String, i32>,
-    interner: Option<&Interner>,
-) {
-    let mut next_tag = FIRST_USER_TAG_ID as i32;
-    collect_ctor_tags_inner(items, tags, &mut next_tag, interner);
+/// `name` as the lowered program spells it.
+fn constructor_name(name: crate::syntax::Identifier, interner: Option<&Interner>) -> String {
+    interner
+        .map(|i| i.resolve(name).to_string())
+        .unwrap_or_else(|| format!("ctor_{}", name.as_u32()))
 }
 
-fn collect_ctor_tags_inner(
+/// Collects the names of the constructors `items` declare into `constructors`,
+/// and whether a match may use the low byte of each one's tag.
+fn collect_constructors(
     items: &[CoreTopLevelItem],
-    tags: &mut HashMap<String, i32>,
-    next_tag: &mut i32,
+    constructors: &mut HashSet<String>,
+    byte_tags: &mut HashMap<Identifier, bool>,
     interner: Option<&Interner>,
 ) {
     for item in items {
         match item {
             CoreTopLevelItem::Data { variants, .. } => {
-                for variant in variants {
-                    let name = interner
-                        .map(|i| i.resolve(variant.name).to_string())
-                        .unwrap_or_else(|| format!("ctor_{}", variant.name.as_u32()));
-                    if let std::collections::hash_map::Entry::Vacant(entry) = tags.entry(name) {
-                        entry.insert(*next_tag);
-                        *next_tag += 1;
-                    }
-                }
+                let names: Vec<(Identifier, String)> = variants
+                    .iter()
+                    .map(|variant| (variant.name, constructor_name(variant.name, interner)))
+                    .collect();
+                let siblings: Vec<(Identifier, &str)> =
+                    names.iter().map(|(id, name)| (*id, name.as_str())).collect();
+                record_byte_tags(byte_tags, &siblings);
+                constructors.extend(names.into_iter().map(|(_, name)| name));
             }
             CoreTopLevelItem::Module { body, .. } => {
-                collect_ctor_tags_inner(body, tags, next_tag, interner);
+                collect_constructors(body, constructors, byte_tags, interner);
             }
-            CoreTopLevelItem::Let { .. } => {}
             _ => {}
         }
     }
 }
 
-/// Collect the field names of each constructor the program declares.
-/// Keys a table of raw Float fields by name, as `collect_constructor_tags`
-/// keys tags. A constructor with no raw field is left out.
+/// The names `table` holds as `true`.
+fn byte_tag_names(
+    table: &HashMap<Identifier, bool>,
+    interner: Option<&Interner>,
+) -> HashSet<String> {
+    table
+        .iter()
+        .filter(|(_, differ)| **differ)
+        .map(|(name, _)| constructor_name(*name, interner))
+        .collect()
+}
+
+/// Keys a table of raw Float fields by name. A constructor with no raw field
+/// is left out.
 fn constructor_raw_by_name(
     table: &HashMap<crate::syntax::Identifier, u8>,
     interner: Option<&Interner>,
@@ -563,15 +566,11 @@ fn constructor_raw_by_name(
     table
         .iter()
         .filter(|(_, raw)| **raw > 0)
-        .map(|(name, raw)| {
-            let name = interner
-                .map(|i| i.resolve(*name).to_string())
-                .unwrap_or_else(|| format!("ctor_{}", name.as_u32()));
-            (name, *raw)
-        })
+        .map(|(name, raw)| (constructor_name(*name, interner), *raw))
         .collect()
 }
 
+/// Collect the field names of each constructor the program declares.
 fn collect_constructor_fields(
     items: &[CoreTopLevelItem],
     fields: &mut HashMap<String, Vec<Option<String>>>,
@@ -626,7 +625,7 @@ pub fn lower_program_with_interner(
     interner: Option<&Interner>,
     globals_map: Option<&HashMap<String, usize>>,
 ) -> LirProgram {
-    lower_program_with_interner_and_externs(program, interner, globals_map, None, None, true, None)
+    lower_program_with_interner_and_externs(program, interner, globals_map, None, true, None)
 }
 
 pub fn lower_aether_program_with_interner(
@@ -652,7 +651,6 @@ pub fn lower_program_with_interner_and_externs(
     interner: Option<&Interner>,
     globals_map: Option<&HashMap<String, usize>>,
     extern_symbols: Option<&HashMap<String, ImportedNativeSymbol>>,
-    imported_constructor_tags: Option<&HashMap<String, i32>>,
     emit_main: bool,
     entry_qualifier: Option<&str>,
 ) -> LirProgram {
@@ -670,20 +668,9 @@ pub fn lower_program_with_interner_and_externs(
     // Build module-qualified names from the CoreTopLevelItem tree.
     let qualified_names = build_qualified_names(program, interner, entry_qualifier);
 
-    // Seed with the compiler-wide tags first. They are assigned once across
-    // the whole program, so a constructor declared in another module keeps the
-    // same tag here as in the module that defined it. Collecting locally first
-    // would let a local constructor claim a number an imported one already
-    // owns, and values would then be built with one tag and matched with
-    // another.
-    if let Some(imported) = imported_constructor_tags {
-        for (name, tag) in imported {
-            lir.constructor_tags.entry(name.clone()).or_insert(*tag);
-        }
-    }
-    // Then number any constructor the program declares that the compiler-wide
-    // map did not cover.
-    collect_constructor_tags(&program.top_level_items, &mut lir.constructor_tags, interner);
+    let mut byte_tags = HashMap::new();
+    collect_constructors(&program.top_level_items, &mut lir.constructors, &mut byte_tags, interner);
+    lir.byte_tags = byte_tag_names(&byte_tags, interner);
 
     // Find the main def — it could be at any position in defs[].
     let main_idx = if emit_main {
@@ -791,12 +778,14 @@ pub fn lower_program_with_interner_and_externs(
     lir
 }
 
+/// `byte_tags` is the build's table of which constructors a match may tell by
+/// the low byte of the tag; without it, only the program's own types are known.
 pub fn lower_aether_program_with_interner_and_externs(
     program: &crate::aether::AetherProgram,
     interner: Option<&Interner>,
     globals_map: Option<&HashMap<String, usize>>,
     extern_symbols: Option<&HashMap<String, ImportedNativeSymbol>>,
-    imported_constructor_tags: Option<&HashMap<String, i32>>,
+    byte_tags: Option<&HashMap<Identifier, bool>>,
     emit_main: bool,
     entry_qualifier: Option<&str>,
 ) -> LirProgram {
@@ -806,7 +795,7 @@ pub fn lower_aether_program_with_interner_and_externs(
             interner,
             globals_map,
             extern_symbols,
-            imported_constructor_tags,
+            byte_tags,
             emit_main,
             entry_qualifier,
         )
@@ -818,7 +807,7 @@ fn lower_aether_program_inner(
     interner: Option<&Interner>,
     globals_map: Option<&HashMap<String, usize>>,
     extern_symbols: Option<&HashMap<String, ImportedNativeSymbol>>,
-    imported_constructor_tags: Option<&HashMap<String, i32>>,
+    byte_tags: Option<&HashMap<Identifier, bool>>,
     emit_main: bool,
     entry_qualifier: Option<&str>,
 ) -> LirProgram {
@@ -842,14 +831,18 @@ fn lower_aether_program_inner(
             qualified_names.insert(def.binder.id, name);
         }
     }
-    // Compiler-wide tags first — see the note in
-    // `lower_program_with_interner_and_externs`.
-    if let Some(imported) = imported_constructor_tags {
-        for (name, tag) in imported {
-            lir.constructor_tags.entry(name.clone()).or_insert(*tag);
-        }
-    }
-    collect_constructor_tags(&core.top_level_items, &mut lir.constructor_tags, interner);
+    // The table has every constructor of the build, so one that another module
+    // declares is known here too.
+    lir.constructors
+        .extend(program.constructor_raw.keys().map(|name| constructor_name(*name, interner)));
+    let mut own_byte_tags = HashMap::new();
+    collect_constructors(
+        &core.top_level_items,
+        &mut lir.constructors,
+        &mut own_byte_tags,
+        interner,
+    );
+    lir.byte_tags = byte_tag_names(byte_tags.unwrap_or(&own_byte_tags), interner);
     lir.constructor_raw = constructor_raw_by_name(&program.constructor_raw, interner);
     if let Some(interner) = interner {
         collect_constructor_fields(&core.top_level_items, &mut lir.constructor_fields, interner);
@@ -1327,6 +1320,11 @@ impl<'a> FnLower<'a> {
         } else {
             format!("ctor_{}", name)
         }
+    }
+
+    /// The tag of the effect or operation `name`, as a tagged integer.
+    fn effect_tag_const(&self, name: Identifier) -> LirConst {
+        LirConst::Tagged(crate::lir::nanbox_tag_int(effect_tag(&self.resolve_name(name))))
     }
 
     fn resolve_external_symbol(&self, source_name: &str) -> Option<ImportedNativeSymbol> {
@@ -1811,11 +1809,11 @@ impl<'a> FnLower<'a> {
                     {
                         return self.emit_extern_value_getter(extern_symbol.symbol);
                     }
-                    if let Some(&ctor_tag) = self.program.constructor_tags.get(&name) {
+                    if self.program.constructors.contains(&name) {
                         let dst = self.fresh_var();
                         self.emit(LirInstr::MakeCtor {
                             dst,
-                            ctor_tag,
+                            ctor_tag: constructor_tag(&name),
                             ctor_name: Some(name),
                             fields: Vec::new(),
                             raw: 0,
@@ -3115,18 +3113,11 @@ impl<'a> FnLower<'a> {
                     fields.iter().map(|f| self.lower_expr_aether(f)).collect();
 
                 let ctor_tag = match tag {
-                    CoreTag::Some => SOME_TAG_ID as i32,
-                    CoreTag::Left => LEFT_TAG_ID as i32,
-                    CoreTag::Right => RIGHT_TAG_ID as i32,
-                    CoreTag::Cons => CONS_TAG_ID as i32,
-                    CoreTag::Named(name) => {
-                        let ctor_name = self.resolve_name(*name);
-                        self.program
-                            .constructor_tags
-                            .get(&ctor_name)
-                            .copied()
-                            .unwrap_or(FIRST_USER_TAG_ID as i32)
-                    }
+                    CoreTag::Some => SOME_TAG,
+                    CoreTag::Left => LEFT_TAG,
+                    CoreTag::Right => RIGHT_TAG,
+                    CoreTag::Cons => CONS_TAG,
+                    CoreTag::Named(name) => constructor_tag(&self.resolve_name(*name)),
                     CoreTag::None | CoreTag::Nil => {
                         return self.lower_con_from_vars(tag, field_vars);
                     }
@@ -3486,12 +3477,8 @@ impl<'a> FnLower<'a> {
             args: vec![],
         });
 
-        // Effect tag: Symbol(u32) → tagged integer.
         let htag = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: htag,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(effect.as_u32() as i64)),
-        });
+        self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
 
         let state = if let Some(parameter) = parameter {
             self.lower_expr(parameter)
@@ -3578,10 +3565,7 @@ impl<'a> FnLower<'a> {
         });
 
         let htag = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: htag,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(effect.as_u32() as i64)),
-        });
+        self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
 
         let state = if let Some(parameter) = parameter {
             self.lower_expr_aether(parameter)
@@ -3666,10 +3650,7 @@ impl<'a> FnLower<'a> {
         let mut elements = Vec::with_capacity(clauses.len() * 2);
         for (operation, clause) in clauses {
             let optag = self.fresh_var();
-            self.emit(LirInstr::Const {
-                dst: optag,
-                value: LirConst::Tagged(crate::lir::nanbox_tag_int(operation.as_u32() as i64)),
-            });
+            self.emit(LirInstr::Const { dst: optag, value: self.effect_tag_const(operation) });
             elements.push(optag);
             elements.push(clause);
         }
@@ -3693,7 +3674,7 @@ impl<'a> FnLower<'a> {
         }
 
         if let Some(ref name) = resolved_name
-            && let Some(&ctor_tag) = self.program.constructor_tags.get(name.as_str())
+            && self.program.constructors.contains(name)
         {
             let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr(a)).collect();
             let raw = self.ctor_raw(name);
@@ -3701,7 +3682,7 @@ impl<'a> FnLower<'a> {
             let dst = self.fresh_var();
             self.emit(LirInstr::MakeCtor {
                 dst,
-                ctor_tag,
+                ctor_tag: constructor_tag(name),
                 ctor_name: Some(name.clone()),
                 fields: arg_vars,
                 raw,
@@ -3906,7 +3887,7 @@ impl<'a> FnLower<'a> {
         }
 
         if let Some(ref name) = resolved_name
-            && let Some(&ctor_tag) = self.program.constructor_tags.get(name.as_str())
+            && self.program.constructors.contains(name)
         {
             let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr_aether(a)).collect();
             let raw = self.ctor_raw(name);
@@ -3914,7 +3895,7 @@ impl<'a> FnLower<'a> {
             let dst = self.fresh_var();
             self.emit(LirInstr::MakeCtor {
                 dst,
-                ctor_tag,
+                ctor_tag: constructor_tag(name),
                 ctor_name: Some(name.clone()),
                 fields: arg_vars,
                 raw,
@@ -4429,16 +4410,10 @@ impl<'a> FnLower<'a> {
 
         // Effect tag and operation tag as tagged integers.
         let htag = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: htag,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(effect.as_u32() as i64)),
-        });
+        self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
 
         let optag = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: optag,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(operation.as_u32() as i64)),
-        });
+        self.emit(LirInstr::Const { dst: optag, value: self.effect_tag_const(operation) });
 
         let arity = self.fresh_var();
         self.emit(LirInstr::Const {
@@ -4515,16 +4490,10 @@ impl<'a> FnLower<'a> {
         };
 
         let htag = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: htag,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(effect.as_u32() as i64)),
-        });
+        self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
 
         let optag = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: optag,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(operation.as_u32() as i64)),
-        });
+        self.emit(LirInstr::Const { dst: optag, value: self.effect_tag_const(operation) });
 
         let arity = self.fresh_var();
         self.emit(LirInstr::Const {
@@ -5891,10 +5860,10 @@ impl<'a> FnLower<'a> {
             }
             CoreTag::Some | CoreTag::Left | CoreTag::Right | CoreTag::Cons => {
                 let ctor_tag = match tag {
-                    CoreTag::Some => SOME_TAG_ID as i32,
-                    CoreTag::Left => LEFT_TAG_ID as i32,
-                    CoreTag::Right => RIGHT_TAG_ID as i32,
-                    CoreTag::Cons => CONS_TAG_ID as i32,
+                    CoreTag::Some => SOME_TAG,
+                    CoreTag::Left => LEFT_TAG,
+                    CoreTag::Right => RIGHT_TAG,
+                    CoreTag::Cons => CONS_TAG,
                     _ => unreachable!(),
                 };
                 let dst = self.fresh_var();
@@ -5909,12 +5878,7 @@ impl<'a> FnLower<'a> {
             }
             CoreTag::Named(name) => {
                 let ctor_name = self.resolve_name(*name);
-                let ctor_tag = self
-                    .program
-                    .constructor_tags
-                    .get(&ctor_name)
-                    .copied()
-                    .unwrap_or(FIRST_USER_TAG_ID as i32);
+                let ctor_tag = constructor_tag(&ctor_name);
                 let raw = self.ctor_raw(&ctor_name);
                 let field_vars = self.ctor_field_words(raw, field_vars);
                 let dst = self.fresh_var();

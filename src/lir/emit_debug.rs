@@ -22,6 +22,7 @@ use crate::llvm::ir::{
     LlvmOperand, LlvmType, ModuleDebug,
 };
 
+use super::tags::{CONS_TAG, LEFT_TAG, RIGHT_TAG, SOME_TAG, constructor_tag};
 use super::{LirFnKind, LirFunction, LirInlineSite, LirLoc, LirVarKind};
 
 /// What a debug slot holds before its variable is bound. `flux_lldb.py`
@@ -463,10 +464,13 @@ impl DebugBuilder {
         if self.codeview || self.lines_only {
             return;
         }
-        let mut tags: Vec<(i32, &str)> = [(1, "Some"), (2, "Left"), (3, "Right"), (4, "Cons")]
-            .into_iter()
-            .chain(program.constructor_tags.iter().map(|(name, tag)| (*tag, name.as_str())))
-            .collect();
+        let mut tags: Vec<(i32, &str)> =
+            [(SOME_TAG, "Some"), (LEFT_TAG, "Left"), (RIGHT_TAG, "Right"), (CONS_TAG, "Cons")]
+                .into_iter()
+                .chain(
+                    program.constructors.iter().map(|name| (constructor_tag(name), name.as_str())),
+                )
+                .collect();
         tags.sort();
         tags.dedup_by_key(|(tag, _)| *tag);
         let enumerators: Vec<String> = tags

@@ -13,6 +13,7 @@ Flux uses stable error codes for all diagnostics. Codes are prefixed `E` (error)
 | `E997–E999` | IR verification (compiler bugs) | `compiler_errors.rs`, `core/passes/mod.rs` |
 | `E071–E077` | Lexer / parser errors | `compiler_errors.rs` |
 | `E440–E459`, `E476–E492` | Type classes and instances | `compiler_errors.rs` |
+| `E493` | Native build: two constructors with one tag | `compiler_errors.rs` |
 | `E472–E475` | Kind checking (Proposal 0179 Stage 1) | `compiler_errors.rs` |
 | `E1000–E1027` | Runtime errors (E1022–E1027: effect tape) | `runtime_errors.rs` |
 | `W2xx` | Warnings (linter) | `compiler_errors.rs` |
@@ -152,6 +153,7 @@ Flux uses stable error codes for all diagnostics. Codes are prefixed `E` (error)
 | <a id="e490"></a>`E490` | `UNRESOLVED_FIELD_RECEIVER` | `record.field` on a receiver whose type is never determined |
 | <a id="e491"></a>`E491` | `UNRESOLVED_TUPLE_RECEIVER` | `pair.0` on a receiver whose type is never determined |
 | <a id="e492"></a>`E492` | `TUPLE_INDEX_OUT_OF_RANGE` | A tuple projection past the last element |
+| <a id="e493"></a>`E493` | `CONSTRUCTOR_TAG_CLASH` | Natively, two constructor names hash to the same tag |
 | <a id="e476"></a>`E476` | `AMBIGUOUS_TYPE_VARIABLE` | A declared bound constrains a variable the signature never mentions |
 
 `E444`, `E454`, `E456`, `E459` and `E476` are easy to confuse. They differ in what is

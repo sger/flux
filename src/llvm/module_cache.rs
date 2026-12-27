@@ -23,7 +23,6 @@ pub struct NativeModuleArtifactMetadata {
     pub cache_key: String,
     pub dependency_fingerprints: Vec<DependencyFingerprint>,
     pub optimize: bool,
-    pub exports_user_ctor_name_helper: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,13 +82,22 @@ pub struct NativeModuleCache {
     cache_dir: PathBuf,
 }
 
+/// The key of a module's object. `layout_clashes` are the constructors that
+/// the program, not the module, lays out: with none, every program shares the
+/// object.
 pub fn compute_native_cache_key(
     source_hash: &[u8; 32],
     semantic_config_hash: &[u8; 32],
+    layout_clashes: &[String],
 ) -> [u8; 32] {
     let semantic_key = hash_cache_key(source_hash, semantic_config_hash);
     let abi_hash = hash_bytes(NATIVE_CACHE_ABI_TAG);
-    hash_cache_key(&semantic_key, &abi_hash)
+    let key = hash_cache_key(&semantic_key, &abi_hash);
+    if layout_clashes.is_empty() {
+        return key;
+    }
+    // @KI-357: such a constructor's Float fields are boxed in this program.
+    hash_cache_key(&key, &hash_bytes(layout_clashes.join("\n").as_bytes()))
 }
 
 impl NativeModuleCache {
@@ -111,7 +119,6 @@ impl NativeModuleCache {
         cache_key: &[u8; 32],
         dependency_fingerprints: Vec<DependencyFingerprint>,
         optimize: bool,
-        exports_user_ctor_name_helper: bool,
     ) -> std::io::Result<PathBuf> {
         fs::create_dir_all(&self.cache_dir)?;
         let metadata = NativeModuleArtifactMetadata {
@@ -120,7 +127,6 @@ impl NativeModuleCache {
             cache_key: hex::encode(cache_key),
             dependency_fingerprints,
             optimize,
-            exports_user_ctor_name_helper,
         };
         let metadata_path = self.metadata_path(source_path, cache_key);
         fs::write(
@@ -135,7 +141,6 @@ impl NativeModuleCache {
         source_path: &Path,
         cache_key: &[u8; 32],
         cache_root: &Path,
-        exports_user_ctor_name_helper: bool,
     ) -> Result<PathBuf, NativeModuleCacheLoadError> {
         let metadata_path = self.metadata_path(source_path, cache_key);
         let object_path = self.object_path(source_path, cache_key);
@@ -153,9 +158,6 @@ impl NativeModuleCache {
             return Err(NativeModuleCacheLoadError::FormatVersionMismatch);
         }
         if metadata.cache_key != hex::encode(cache_key) {
-            return Err(NativeModuleCacheLoadError::CacheKeyMismatch);
-        }
-        if metadata.exports_user_ctor_name_helper != exports_user_ctor_name_helper {
             return Err(NativeModuleCacheLoadError::CacheKeyMismatch);
         }
         let dependency_statuses = self.inspect_dependency_statuses(&metadata, cache_root);
@@ -290,13 +292,11 @@ mod tests {
                     types_fingerprint: String::new(),
                 }],
                 false,
-                false,
             )
             .expect("store metadata");
         fs::write(&object_path, []).expect("write object");
 
-        let validated =
-            cache.validate(source, &cache_key, &cache_root, false).expect("validate artifact");
+        let validated = cache.validate(source, &cache_key, &cache_root).expect("validate artifact");
         assert_eq!(validated, object_path);
     }
 
@@ -328,7 +328,6 @@ mod tests {
                     interface_fingerprint: "expected".to_string(),
                     types_fingerprint: String::new(),
                 }],
-                false,
                 false,
             )
             .expect("store metadata");

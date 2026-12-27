@@ -156,7 +156,6 @@ for a stated reason.
 
 | Gap | Symptom | Why no file | Owner |
 |---|---|---|---|
-| KI-071 | instance method captures an unqualified same-named module fn — wrong answer on VM, **SIGSEGV** natively | needs a module pair, and both harnesses are VM-only; the native leg crashes | 0.0.8 (D1) |
 | KI-086 (runtime half) | across a module boundary a class default body is dropped and dispatch panics, `E1009` | the runtime harness passes `--no-cache`, which is precisely what hides it — see below | 0.0.8 (D4) |
 
 KI-073 is fixed. Its parity fixture,

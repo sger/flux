@@ -19,6 +19,7 @@ use crate::{
     },
     shared::cache_paths::{self, CacheLayout},
     syntax::{
+        Identifier,
         interner::Interner,
         module_graph::{ModuleGraph, ModuleKind, ModuleNode},
     },
@@ -26,13 +27,14 @@ use crate::{
 };
 use rayon::prelude::*;
 
-use super::{NativeParallelCompileRequest, native_temp_dir};
+use super::{
+    NativeParallelCompileRequest,
+    constructors::{clashes_in_layout_of, layout_clashes},
+    native_temp_dir,
+};
 use crate::driver::{
     frontend::extract_module_name_and_sym,
-    module_compile::{
-        build_module_compiler, effective_module_strictness, program_has_user_adt_declarations,
-        tag_module_diagnostics,
-    },
+    module_compile::{build_module_compiler, effective_module_strictness, tag_module_diagnostics},
     pipeline::parallel_shared::{
         ParallelReplayRequest, collect_dependency_fingerprints, dependency_changed_paths,
         emit_progress, filter_non_error_diagnostics, interfaces_changed,
@@ -94,7 +96,8 @@ struct NativeModuleCompileRequest<'a> {
     enable_analyze: bool,
     debug_level: crate::debuginfo::DebugLevel,
     base_interner: &'a Interner,
-    export_user_ctor_name_helper: bool,
+    /// The program's constructors whose Float fields can't be stored raw.
+    layout_clashes: &'a HashSet<Identifier>,
 }
 
 fn compile_parallel_native_module(
@@ -108,16 +111,20 @@ fn compile_parallel_native_module(
     let semantic_config_hash = compute_semantic_config_hash(strict_mode, request.enable_optimize);
     let artifact_config_hash =
         compute_artifact_config_hash(strict_mode, request.enable_optimize, request.debug_level);
-    let cache_key = compute_native_cache_key(&source_hash, &artifact_config_hash);
+    let cache_key = compute_native_cache_key(
+        &source_hash,
+        &artifact_config_hash,
+        &clashes_in_layout_of(
+            node,
+            request.nodes_by_path,
+            request.layout_clashes,
+            request.base_interner,
+        ),
+    );
 
     let native_miss_reason = if !request.no_cache && !request.force_rebuild {
         let native_cache = NativeModuleCache::new(request.cache_layout.native_dir());
-        match native_cache.validate(
-            &node.path,
-            &cache_key,
-            request.cache_layout.root(),
-            request.export_user_ctor_name_helper,
-        ) {
+        match native_cache.validate(&node.path, &cache_key, request.cache_layout.root()) {
             Ok(object_path) => {
                 let interface = load_cached_interface(request.cache_layout.root(), &node.path).ok();
                 if native_cache_hit_is_usable(
@@ -176,7 +183,6 @@ fn compile_parallel_native_module(
     let llvm_module = match compiler.lower_to_lir_llvm_module_per_module(
         &node.program,
         request.enable_optimize,
-        request.export_user_ctor_name_helper,
         request.is_entry_module,
     ) {
         Ok(module) => module,
@@ -230,7 +236,6 @@ fn compile_parallel_native_module(
             &cache_key,
             dependency_fingerprints.clone(),
             request.enable_optimize,
-            request.export_user_ctor_name_helper,
         ) {
             Ok(path) => path,
             Err(_) => request.cache_layout.native_dir().join(cache_paths::cache_key_filename(
@@ -468,11 +473,7 @@ pub(crate) fn compile_native_modules_parallel(
     let entry_module_kind = graph.entry_node().map(|node| node.kind).unwrap_or_default();
     let nodes_by_path: HashMap<PathBuf, ModuleNode> =
         graph.topo_order().into_iter().map(|node| (node.path.clone(), node.clone())).collect();
-    let user_ctor_helper_owner = graph
-        .topo_order()
-        .into_iter()
-        .find(|node| program_has_user_adt_declarations(&node.program))
-        .map(|node| node.path.clone());
+    let layout_clashes = layout_clashes(&nodes_by_path, base_interner);
     let mut build_state = NativeParallelBuildState::new(graph, cache_layout, no_cache);
 
     for level in graph.topo_levels() {
@@ -506,9 +507,7 @@ pub(crate) fn compile_native_modules_parallel(
                         enable_analyze,
                         debug_level,
                         base_interner,
-                        export_user_ctor_name_helper: user_ctor_helper_owner
-                            .as_ref()
-                            .is_some_and(|owner| owner == &node.path),
+                        layout_clashes: &layout_clashes,
                     })
                 })
                 .collect();

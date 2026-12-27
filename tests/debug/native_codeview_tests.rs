@@ -139,7 +139,7 @@ fn the_ir_of_a_debug_build_is_codeview() {
     let mut compiler = Compiler::new_with_interner("app.flx", interner);
     compiler.set_debug_level(flux::debuginfo::DebugLevel::Full);
     let module = compiler
-        .lower_to_lir_llvm_module_per_module(&program, false, false, true)
+        .lower_to_lir_llvm_module_per_module(&program, false, true)
         .expect("the module compiles");
     let ir = flux::llvm::render_module(&module);
     assert!(ir.contains("!\"CodeView\", i32 1"), "{ir}");

@@ -276,7 +276,7 @@ enum Target {
 
 /// Whether a candidate still shows the bug, run with the slot's cache when
 /// `run` is given `true`. A native way's cache can hold an object built for
-/// another program (KI-145) and show a difference the candidate doesn't
+/// another program (as in KI-145) and show a difference the candidate doesn't
 /// have, so a candidate that shows it is run again without one: only those
 /// pay for a native build from scratch.
 fn shows(native: bool, run: impl Fn(bool) -> bool) -> bool {
@@ -1789,7 +1789,7 @@ fn main() with IO {
 
     /// A native run of a candidate on the slot's cache can show a
     /// difference the program doesn't have, when a cached object was built
-    /// for another program (KI-145); such a candidate isn't kept, so the
+    /// for another program (as in KI-145); such a candidate isn't kept, so the
     /// reduction can't drift onto it.
     #[test]
     fn a_candidate_that_shows_the_bug_only_with_a_cache_is_not_kept() {

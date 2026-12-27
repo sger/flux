@@ -1,0 +1,23 @@
+// parity: vm, vm_cached, llvm, llvm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: KI-071. In a module with an instance, a call to the module's own
+//      function by its bare name ran the instance's method of that name.
+//      `equals` was then false for two equal versions on the VM, and crashed
+//      natively, where the method's Int was read as an `Ordering`.
+// parity-expected-stdout-begin
+// true
+// false
+// Less
+// Ver(4)
+// parity-expected-stdout-end
+
+import MethodNamedLikeFn.Version as Version exposing (..)
+
+fn main() with IO {
+    print(Version.equals(Ver(2), Ver(2)))
+    print(Version.equals(Ver(2), Ver(3)))
+    print(Version.compare(Ver(2), Ver(3)))
+    print(maximum_of(Ver(4), Ver(3)))
+}
+
+fn maximum_of<a: Ord>(x: a, y: a) -> a { if x >= y { x } else { y } }
