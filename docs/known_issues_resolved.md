@@ -6,6 +6,131 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-353 — A class instance isn't found in a file that doesn't import the type's module — FIXED 2026-12-27
+
+**Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (0f142ee5, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
+
+```flux
+// Lib.flx
+module Lib {
+    public data Point { Point { px: Int, py: Int } } deriving (Eq)
+    public fn point() -> Point { Point { px: 8, py: 9 } }
+}
+
+// Mid.flx
+import Lib
+module Mid { public fn point() { Lib.point() } }
+
+// main.flx
+import Mid
+fn main() with IO { print(eq(Mid.point(), Mid.point())) }
+```
+
+| | |
+|---|---|
+| VM with `--no-cache` | `true` |
+| VM with a cache, the default | `E444`, no instance for `Eq<Point>` |
+| Native | `E444` |
+
+An instance written by hand, such as `Show<Name>`, does the same. The cause is that of
+KI-344: a build that compiles each module on its own learns only from the modules the file
+imports by name. That fix added the types and not the instances. Adding them also needs the
+cache to notice a changed instance two modules away, as `types_fingerprint` does for types.
+
+**Workaround:** import the module that declares the type.
+
+**Fixed 2026-12-27.** A module compiled on its own now also gets the public classes and
+instances of the modules it reaches only through its imports
+(`preload_reachable_instances`, `src/compiler/mod.rs`). They answer the predicates of what
+it uses, but no name in the module means one of them: a class of the same name, or a
+function named like one of its methods, doesn't clash
+(`ClassEnv::nameable_classes`, `src/types/class_env.rs`). A changed class or instance also
+changes the fingerprint its users are cached by.
+
+The same gap stopped a program from calling an imported function with a bound whose class it
+didn't import: `E000` natively, and on the VM with a cache. Every test with several modules
+imported each one it used, and most ran with `--no-cache`, where one compiler sees them all.
+
+Tests: `tests/parity/import_instance_through_module_ki353.flx`,
+`tests/parity/import_class_through_module_ki353.flx`, and the `_ki353` tests in
+`tests/integration/cache_invalidation_tests.rs` and
+`tests/native_llvm/native_shared_cache_tests.rs`.
+
+### KI-211 — Natively, an argument given through a dictionary to an instance method that only borrows it is never released — FIXED 2026-12-27
+
+**Severity:** Low (a leak per call with a counted argument) · **Area:** Aether, type classes (borrow signatures behind dictionary methods); the cause isn't traced · **Verified:** 2026-11-21 (df611fa3), `--native --leak-check` · **From:** left unfiled by the KI-194 fix; heap parity in `cargo xtask verify main`, `tests/parity/functor_applicative_monad.flx` (1 block) and `semigroup_monoid.flx` (6)
+
+```flux
+fn twice<a: Semigroup>(x: a) -> a {
+    append(x, x)
+}
+
+fn main() {
+    print(twice("a" + "b"))
+}
+```
+
+```text
+$ flux semigroup_twice.flx --native --leak-check
+"abab"
+leak: 1 block still live at exit
+  a String (16 bytes) allocated at main (semigroup_twice.flx:6:17)
+```
+
+The exit code is 3. `chain([|3|])` from `functor_applicative_monad.flx`
+(`bind(fmap(x, …), …)` under `f: Monad`) leaves the array the same way.
+`chain([1, 2])` with a `List` leaves nothing, and neither does calling
+`append("a" + "b", "c")` directly. The VM prints the same. The KI-194 entry
+describes it: an argument given through a dictionary's method closure to an
+instance method that only borrows it, such as `Semigroup<String>`'s
+`append`, which calls `concat_strings`. Most likely the shape of KI-202: a
+call through a closure hands its arguments over, as an unknown callee owns
+them, so the caller does not release the argument, and the instance method,
+which only borrows it, does not release it either. Why a `List` argument is
+released is not traced.
+
+**Fixed 2026-12-27.** The cause was wider than dictionaries. Any function that only reads a
+parameter leaked its argument when it was called as a value: with
+`fn count(xs: Array<Int>) -> Int { Array.length(xs) }`, `apply(count)` left each array. A call
+through a closure hands its arguments over, and the function never releases what it borrows.
+Such a function now has a wrapper that owns its parameters, `<fn>$value`, and every value use
+and every dictionary holds that (`src/aether/owned_values.rs`). A `List` argument was
+released because its `append` takes it apart, and so owns it.
+
+A module's instance method called by its file-scope name leaked for a second reason: borrow
+inference didn't know the members of the module it was compiling (`own_members`,
+`src/aether/borrow_infer.rs`).
+
+The heap check allowed these leaks under this number, so it couldn't show how many programs
+had them. KI-329's fix would have made them common: `List.sort` on strings compares through a
+dictionary.
+
+Tests: `tests/parity/borrowing_function_as_value_ki211.flx`, and
+`import_class_through_module_ki353.flx` on `llvm_heap`.
+
+### KI-328 — Natively, a `Float` passed to an operator's method through a dictionary leaks — FIXED 2026-12-27
+
+**Severity:** Medium (the answers are right; one block for each call) · **Area:** native reference counting of a call through a dictionary; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`), `--native --leak-check` · **From:** the fixture for [KI-090](known_issues_resolved.md#ki-090)
+
+```flux
+fn triple<a: Num>(x: a) -> a { x + x + x }
+
+fn main() with IO { print(triple(1.5)) }   // 4.5, and 1 Float live at exit
+```
+
+The first sum is a new `Float`, passed to the second `+` as an owned argument.
+`Add<Float>`'s `add` only reads the number, and nothing releases its box.
+`x + x` alone doesn't leak.
+
+`constrained_fn_as_value_ki090.flx` allows its 8 blocks under this KI.
+
+**Fixed 2026-12-27** with [KI-211](#ki-211), whose cause it shared: `add` only reads its
+`Float`s, and a dictionary called it as if it owned them. Its fixture allowed the leak, so
+nothing failed.
+
+Tests: `tests/parity/constrained_fn_as_value_ki090.flx`, which allows no leak now, and
+`tests/parity/borrowing_function_as_value_ki211.flx`.
+
 ### KI-086 — A class declared inside a `module` loses its default method bodies — FIXED 2026-12-27
 
 **Severity:** High (a correct program is refused, or stops at run time) · **Area:** type classes, module interfaces (`generate_dispatch_functions`, `src/types/class_dispatch.rs`) · **Verified:** 2026-09-11 · **From:** Proposal 0186
@@ -1192,7 +1317,7 @@ the file imports by name. In a library module the same read could also be `E430`
   (`compute_types_fingerprint`, `src/compiler/module_interface.rs`). Changing a function
   still rebuilds only the modules that import it.
 
-Class instances have the same problem, which is still open ([KI-353](known_issues.md#ki-353)).
+Class instances had the same problem ([KI-353](#ki-353)).
 
 Pinned by `tests/parity/import_type_through_module_ki344.flx`, and by the `_ki344` tests in
 `tests/integration/cache_invalidation_tests.rs`, `tests/native_llvm/native_shared_cache_tests.rs`
