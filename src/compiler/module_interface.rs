@@ -216,6 +216,9 @@ pub fn build_interface(
 /// `Lib`. Its cache entry records `Mid`'s fingerprint alone, so a moved field
 /// in `Lib` has to change that one too, or the old build reads another field.
 ///
+/// The same goes for a public class or instance (@KI-353: `main` compiles `==`
+/// on a type of `Lib` from the instance `Lib` declares).
+///
 /// Names are hashed as text, because a `Symbol` differs from one session to
 /// the next. A private type gives only its names, which can make a public
 /// type of the same name ambiguous.
@@ -224,9 +227,7 @@ fn compute_types_fingerprint(
     program: Option<&crate::syntax::program::Program>,
     interner: &Interner,
 ) -> String {
-    let names = |symbols: &[Symbol]| -> Vec<String> {
-        symbols.iter().map(|symbol| interner.resolve(*symbol).to_string()).collect()
-    };
+    let names = |symbols: &[Symbol]| names_as_text(symbols, interner);
     let mut declared: Vec<String> = Vec::new();
     for data in program.iter().flat_map(|p| crate::compiler::data_declarations(&p.statements)) {
         declared.push(format!("{} {}", data.is_public, interner.resolve(data.name)));
@@ -249,8 +250,102 @@ fn compute_types_fingerprint(
         .map(|dep| (dep.module_name.as_str(), dep.types_fingerprint.as_str()))
         .collect();
     reached.sort_unstable();
-    let bytes = serde_json::to_vec(&(declared, reached)).expect("canonical types fingerprint");
+    let classes: Vec<_> =
+        interface.public_classes.iter().map(|class| class_as_text(class, interner)).collect();
+    let instances: Vec<_> = interface
+        .public_instances
+        .iter()
+        .map(|instance| instance_as_text(instance, interner))
+        .collect();
+    let bytes = serde_json::to_vec(&(declared, classes, instances, reached))
+        .expect("canonical types fingerprint");
     hex::encode(&Sha256::digest(bytes))
+}
+
+/// What another module compiles from a class it reaches: the layout of its
+/// dictionaries and the types of its methods.
+fn class_as_text(class: &PublicClassEntry, interner: &Interner) -> String {
+    let superclasses: Vec<_> =
+        class.superclasses.iter().map(|bound| constraint_as_text(bound, interner)).collect();
+    let methods: Vec<_> = class
+        .methods
+        .iter()
+        .map(|method| {
+            (
+                interner.resolve(method.name),
+                names_as_text(&method.type_params, interner),
+                types_as_text(&method.param_types, interner),
+                method.return_type.display_with(interner),
+                effects_as_text(&method.effects, interner),
+            )
+        })
+        .collect();
+    let associated: Vec<_> = class
+        .associated_types
+        .iter()
+        .map(|ty| (interner.resolve(ty.name), types_as_text(&ty.params, interner)))
+        .collect();
+    format!(
+        "{}.{} {:?} {superclasses:?} {:?} {methods:?} {:?} {associated:?}",
+        class.class_module,
+        class.name,
+        names_as_text(&class.type_params, interner),
+        class.superclass_class_modules,
+        names_as_text(&class.default_methods, interner),
+    )
+}
+
+/// What another module compiles from an instance it reaches: which types it is
+/// for, the dictionaries it takes and the names of its methods.
+fn instance_as_text(instance: &PublicInstanceEntry, interner: &Interner) -> String {
+    let context: Vec<_> =
+        instance.context.iter().map(|bound| constraint_as_text(bound, interner)).collect();
+    let effects: Vec<_> = instance
+        .methods
+        .iter()
+        .map(|method| (interner.resolve(method.name), effects_as_text(&method.effects, interner)))
+        .collect();
+    let associated: Vec<_> = instance
+        .associated_types
+        .iter()
+        .map(|ty| {
+            let head = types_as_text(&ty.head, interner);
+            (interner.resolve(ty.name), head, ty.body.display_with(interner))
+        })
+        .collect();
+    format!(
+        "{}.{} {} {:?} {:?} {context:?} {:?} {effects:?} {} {associated:?}",
+        instance.class_module,
+        instance.class_name,
+        instance.instance_module,
+        types_as_text(&instance.type_args, interner),
+        instance.head_modules,
+        instance.context_class_modules,
+        instance.own_comparison,
+    )
+}
+
+fn constraint_as_text(
+    bound: &crate::syntax::type_class::ClassConstraint,
+    interner: &Interner,
+) -> String {
+    let class = interner.resolve(bound.class_name);
+    format!("{class} {:?}", types_as_text(&bound.type_args, interner))
+}
+
+fn names_as_text(names: &[Symbol], interner: &Interner) -> Vec<String> {
+    names.iter().map(|name| interner.resolve(*name).to_string()).collect()
+}
+
+fn types_as_text(types: &[crate::syntax::type_expr::TypeExpr], interner: &Interner) -> Vec<String> {
+    types.iter().map(|ty| ty.display_with(interner)).collect()
+}
+
+fn effects_as_text(
+    effects: &[crate::syntax::effect_expr::EffectExpr],
+    interner: &Interner,
+) -> Vec<String> {
+    effects.iter().map(|effect| effect.display_with(interner)).collect()
 }
 
 /// collect `constructor -> [field names]` for every `public

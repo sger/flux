@@ -84,16 +84,27 @@ pub(crate) fn build_module_compiler(
             }
         }
     }
-    compiler.preload_reachable_types(&node.program, &indirect_imports(node, nodes_by_path));
+    let indirect = indirect_imports(node, nodes_by_path);
+    let programs: Vec<&Program> = indirect.iter().map(|module| &module.program).collect();
+    compiler.preload_reachable_types(&node.program, &programs);
+    // The standard library was preloaded above.
+    let interfaces: Vec<&ModuleInterface> = indirect
+        .iter()
+        .filter(|module| {
+            node.kind == ModuleKind::FlowStdlib || module.kind != ModuleKind::FlowStdlib
+        })
+        .filter_map(|module| loaded_interfaces.get(&module.path))
+        .collect();
+    compiler.preload_reachable_instances(&interfaces);
     compiler
 }
 
-/// The programs `node` reaches through its imports but doesn't import itself,
+/// The modules `node` reaches through its imports but doesn't import itself,
 /// in path order.
 fn indirect_imports<'a>(
     node: &ModuleNode,
     nodes_by_path: &'a HashMap<PathBuf, ModuleNode>,
-) -> Vec<&'a Program> {
+) -> Vec<&'a ModuleNode> {
     let direct: HashSet<&PathBuf> = node.imports.iter().map(|dep| &dep.target_path).collect();
     let mut reached: BTreeSet<&PathBuf> = BTreeSet::new();
     let mut pending: Vec<&PathBuf> = direct.iter().copied().collect();
@@ -107,7 +118,7 @@ fn indirect_imports<'a>(
     reached
         .into_iter()
         .filter(|path| !direct.contains(path) && **path != node.path)
-        .filter_map(|path| nodes_by_path.get(path).map(|module| &module.program))
+        .filter_map(|path| nodes_by_path.get(path))
         .collect()
 }
 

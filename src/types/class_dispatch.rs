@@ -188,12 +188,13 @@ fn seed_dispatch_table_from_class_env(
     class_env: &ClassEnv,
     dispatch_table: &mut HashSet<(crate::types::class_id::ClassId, Identifier)>,
 ) {
-    for (class_id, class_def) in &class_env.classes {
-        if !class_env.instances.iter().any(|instance| instance.class_id == *class_id) {
+    for class_def in class_env.nameable_classes() {
+        let class_id = class_def.class_id();
+        if !class_env.instances.iter().any(|instance| instance.class_id == class_id) {
             continue;
         }
         for method in &class_def.methods {
-            dispatch_table.insert((*class_id, method.name));
+            dispatch_table.insert((class_id, method.name));
         }
     }
 }
@@ -1074,7 +1075,7 @@ fn generate_from_statements(
         let wanted = interner.try_resolve(class_name)?;
         let wanted_short = wanted.rsplit('.').next().unwrap_or(wanted);
 
-        class_env.classes.values().find(|class_def| {
+        class_env.nameable_classes().find(|class_def| {
             let Some(candidate_short) = interner.try_resolve(class_def.name) else {
                 return false;
             };
