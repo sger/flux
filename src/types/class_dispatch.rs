@@ -20,7 +20,7 @@ use crate::{
         lexer::Lexer,
         parser::Parser,
         statement::{FunctionTypeParam, Statement},
-        type_class::ClassConstraint,
+        type_class::{ClassConstraint, ClassMethod},
         type_expr::TypeExpr,
     },
     types::class_env::ClassEnv,
@@ -134,17 +134,6 @@ pub fn generate_dispatch_functions(
             ));
         }
     }
-
-    // Generate functions for default methods that have no instance override.
-    // These are methods with a body in the class declaration (e.g., `neq`).
-    generate_default_method_functions(
-        statements,
-        class_env,
-        &dispatch_table,
-        &mut generated,
-        &mut reserved_names,
-        &mut synth_expr_ids,
-    );
 
     // Pre-intern dictionary names (__dict_{Class}_{Type}) for later use
     // by the dictionary elaboration pass (Proposal 0145, Step 5b).
@@ -997,62 +986,85 @@ fn pre_intern_dict_names(class_env: &ClassEnv, interner: &mut Interner) {
 /// that exceeds it, it simply would not find its later parameter names.
 const MAX_DICT_PARAMS_PER_CLASS: usize = 8;
 
-/// Generate top-level functions for default class methods that have no explicit
-/// instance implementation anywhere. E.g., `neq` with default body `{ !eq(x, y) }`.
-fn generate_default_method_functions(
-    statements: &[Statement],
-    _class_env: &ClassEnv,
-    dispatch_table: &HashSet<(crate::types::class_id::ClassId, Identifier)>,
-    generated: &mut Vec<Statement>,
-    reserved_names: &mut HashSet<Identifier>,
+/// The functions the defaults of the class `name` compile to, one each, with
+/// the class as their bound.
+///
+/// @KI-086: the body was copied into every instance that left the method out,
+/// where the class's other methods weren't always in scope and which another
+/// module's instance could not do at all.
+fn default_method_functions(
+    class_def: &crate::types::class_env::ClassDef,
+    name: Identifier,
+    methods: &[ClassMethod],
+    interner: &mut Interner,
     id_gen: &mut ExprIdGen,
-) {
-    for stmt in statements {
-        match stmt {
-            Statement::Class { name, methods, span, .. } => {
-                for method in methods {
-                    // Only generate for methods with a default body that have NO instance overrides.
-                    if let Some(ref default_body) = method.default_body {
-                        let class_id = _class_env
-                            .resolve_class_id(crate::types::class_id::ModulePath::EMPTY, *name)
-                            .unwrap_or_else(|| {
-                                crate::types::class_id::ClassId::from_local_name(*name)
-                            });
-                        let has_instances = dispatch_table.contains(&(class_id, method.name));
-                        if !has_instances && reserved_names.insert(method.name) {
-                            // Generate a regular top-level function from the
-                            // default body only when there are no instance
-                            // implementations at all for this method.
-                            generated.push(Statement::Function {
-                                is_public: false,
-                                intrinsic: None,
-                                fip: None,
-                                name: method.name,
-                                type_params: vec![],
-                                parameters: method.params.clone(),
-                                parameter_types: vec![None; method.params.len()],
-                                return_type: None,
-                                effects: method.effects.clone(),
-                                body: default_body.clone(),
-                                span: *span,
-                                id: id_gen.next_id(),
-                            });
-                        }
-                    }
-                }
-            }
-            Statement::Module { body, .. } => {
-                generate_default_method_functions(
-                    &body.statements,
-                    _class_env,
-                    dispatch_table,
-                    generated,
-                    reserved_names,
-                    id_gen,
-                );
-            }
-            _ => {}
-        }
+) -> Vec<Statement> {
+    let class_params = class_def.type_params.iter().map(|param| TypeExpr::Named {
+        name: *param,
+        args: Vec::new(),
+        span: Span::default(),
+    });
+    let bound = ClassConstraint {
+        class_name: name,
+        type_args: class_params.collect(),
+        span: Span::default(),
+    };
+    let mut functions = Vec::new();
+    for method in methods {
+        let Some(body) = &method.default_body else {
+            continue;
+        };
+        let function = crate::types::class_env::default_method_name(
+            class_def.class_id(),
+            interner.resolve(method.name),
+            interner,
+        );
+        let type_params = class_def.type_params.iter().chain(&method.type_params).enumerate().map(
+            |(index, param)| FunctionTypeParam {
+                name: *param,
+                constraints: if index == 0 { vec![bound.clone()] } else { Vec::new() },
+            },
+        );
+        functions.push(Statement::Function {
+            is_public: false,
+            intrinsic: None,
+            fip: None,
+            name: interner.intern(&function),
+            type_params: type_params.collect(),
+            parameters: method.params.clone(),
+            parameter_types: method.param_types.iter().cloned().map(Some).collect(),
+            return_type: Some(method.return_type.clone()),
+            effects: method.effects.clone(),
+            body: refresh_block_expr_ids(body.clone(), id_gen),
+            span: Span::default(),
+            id: id_gen.next_id(),
+        });
+    }
+    functions
+}
+
+/// `__dm_Class_method(parameters)`, the body of an instance's method that the
+/// instance leaves to the class.
+///
+/// `span` is the instance's: the solver looks no dictionary up for a call
+/// without a position.
+fn call_of_default_method(
+    class_id: crate::types::class_id::ClassId,
+    method: Identifier,
+    parameters: &[Identifier],
+    span: Span,
+    interner: &mut Interner,
+    id_gen: &mut ExprIdGen,
+) -> Block {
+    let default =
+        crate::types::class_env::default_method_name(class_id, interner.resolve(method), interner);
+    let mut variable = |name| Expression::Identifier { name, span, id: id_gen.next_id() };
+    let function = Box::new(variable(interner.intern(&default)));
+    let arguments = parameters.iter().map(|parameter| variable(*parameter)).collect();
+    let expression = Expression::Call { function, arguments, span, id: id_gen.next_id() };
+    Block {
+        statements: vec![Statement::Expression { expression, has_semicolon: false, span }],
+        span,
     }
 }
 
@@ -1105,7 +1117,27 @@ fn generate_from_statements(
     let mut claimed: HashSet<usize> = HashSet::new();
     for stmt in statements {
         match stmt {
-            Statement::Instance { class_name, type_args, context, methods, .. } => {
+            Statement::Class { name, methods, span, .. } => {
+                // A second class of the same name was reported and not kept.
+                let Some(class_def) = class_env
+                    .resolve_class_id(current_module, *name)
+                    .and_then(|id| class_env.lookup_class_by_id(id))
+                    .filter(|class_def| class_def.span == *span)
+                else {
+                    continue;
+                };
+                let defaults =
+                    default_method_functions(class_def, *name, methods, interner, id_gen);
+                if !defaults.is_empty() {
+                    // A default may call any method of its class, also when
+                    // nothing here has an instance.
+                    for method in &class_def.methods {
+                        dispatch_table.insert((class_def.class_id(), method.name));
+                    }
+                }
+                generated.extend(defaults);
+            }
+            Statement::Instance { class_name, type_args, context, methods, span, .. } => {
                 let Some(class_def) = class_env
                     .resolve_class_id(current_module, *class_name)
                     .and_then(|id| class_env.lookup_class_by_id(id))
@@ -1147,10 +1179,7 @@ fn generate_from_statements(
                     let declared: HashSet<Identifier> = methods.iter().map(|m| m.name).collect();
                     for method_sig in &class_def.methods {
                         if declared.contains(&method_sig.name)
-                            || classes
-                                .surface
-                                .default_body(class_def.class_id(), method_sig.name)
-                                .is_some()
+                            || class_def.default_methods.contains(&method_sig.name)
                         {
                             dispatch_table.insert((class_def.class_id(), method_sig.name));
                         }
@@ -1163,7 +1192,9 @@ fn generate_from_statements(
 
                 for method_sig in &class_def.methods {
                     let explicit_method = explicit_methods.get(&method_sig.name).copied();
+                    let mut value_parameters = method_sig.param_names.clone();
                     let body = if let Some(method) = explicit_method {
+                        value_parameters.clone_from(&method.params);
                         // The generated mangled method is a second AST copy of
                         // the source instance method.  It must not reuse the
                         // source expression IDs: HM stores one inferred type
@@ -1174,14 +1205,16 @@ fn generate_from_statements(
                         // `encode(value)` was lowered as a recursive container
                         // call in Flow.Json (KI-051).
                         refresh_block_expr_ids(method.body.clone(), id_gen)
-                    } else if let Some(default_body) =
-                        classes.surface.default_body(class_def.class_id(), method_sig.name)
-                    {
-                        // A default body is cloned into every instance, so each
-                        // copy needs its own ExprIds: typed dispatch keys on
-                        // `hm_expr_types[expr_id]`, and shared ids would let the
-                        // last instance inferred decide dispatch for all of them.
-                        refresh_block_expr_ids(default_body.clone(), id_gen)
+                    } else if class_def.default_methods.contains(&method_sig.name) {
+                        value_parameters = builtin_param_names(method_sig.arity, interner);
+                        call_of_default_method(
+                            class_def.class_id(),
+                            method_sig.name,
+                            &value_parameters,
+                            *span,
+                            interner,
+                            id_gen,
+                        )
                     } else {
                         continue;
                     };
@@ -1211,9 +1244,6 @@ fn generate_from_statements(
                     let context_params =
                         context_dict_param_names(context, &context_class_ids, interner);
                     let mut parameters = context_params.clone();
-                    let value_parameters = explicit_method
-                        .map(|method| method.params.clone())
-                        .unwrap_or_else(|| method_sig.param_names.clone());
                     parameters.extend(value_parameters);
 
                     let mut parameter_types: Vec<Option<TypeExpr>> = vec![None; context.len()];

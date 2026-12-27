@@ -29,7 +29,7 @@ time records as `ok` with no diagnostics and pins nothing — compare
 
 ### Files whose name starts with a capital
 
-`Ki086Greet.flx` is a **module half**, not a gap in its own right. A gap that
+`Ki366Same.flx` is a **module half**, not a gap in its own right. A gap that
 only appears inside a `module` block cannot be shown in one file: the module
 name has to match the file stem, and a module file may not contain `main`
 (`E028`). So such a gap is a pair — a `Ki*.flx` module and a lowercase script
@@ -68,6 +68,7 @@ compiles clean on its own, and only misbehaves once something calls into it.
 | `constrained_fn_as_value.flx` | **KI-090:** a constrained function passed as a value keeps its dictionary |
 | `class_method_as_value.flx` | **KI-327:** a class method passed as a value is its instance's method |
 | `constraint_nested_function.flx` | **KI-326:** a nested function with a constraint gets its dictionary |
+| `class_default_method.flx`, `DefaultMethod.flx` | **KI-086:** an instance uses the default of another module's class |
 
 The four constraint files keep near-identical bodies so the diff between them
 is only the syntax.
@@ -118,7 +119,6 @@ Codes were measured on 2026-09-11, not copied from the roadmap.
 | `failing/compile/ki_075_inline_bound_multiparam_class.flx` | `E489`, `E444` | `<a: C>` on a multi-parameter class, with a hint that cannot be followed | KI-075 |
 | `failing/compile/grammar_0182_multiple_superclasses.flx` | `E034` | more than one superclass | proposal 0182 |
 | `failing/runtime/ki_366_unannotated_operator.flx` | none | an operator in an imported function without annotations ignores the type's instance: it prints `false` for `true` | KI-366, High, 0.0.8 |
-| `failing/compile/Ki086Greet.flx` | `E004` | a class default body cannot call a sibling method inside a `module` | KI-086, High, 0.0.8 |
 | `failing/degraded/ki_098_despecialised_two_instantiations.flx` | none | a generalized helper used at **two** types loses its representation | KI-098, Low, 0.0.8 |
 
 ### The distance to "full generic support"
@@ -149,39 +149,16 @@ KI-070's filed repro is written `\y: a -> y`, which is a parse error for an
 unrelated reason — lambda parameter annotations require parentheses,
 `\(y: a) -> y`. That may be why it read as unfixed.
 
-## Known gaps not yet given a runnable file
-
-Listed so the map is complete even where the corpus is not. These are not
-"unwritten" — each was measured on 2026-09-11 and each is unpinnable *here*,
-for a stated reason.
-
-| Gap | Symptom | Why no file | Owner |
-|---|---|---|---|
-| KI-086 (runtime half) | across a module boundary a class default body is dropped and dispatch panics, `E1009` | the runtime harness passes `--no-cache`, which is precisely what hides it — see below | 0.0.8 (D4) |
+## Gaps pinned elsewhere
 
 KI-073 is fixed. Its parity fixture,
 [`tests/parity/ki_073_result_selection_through_constrained_fn.flx`](../../parity/ki_073_result_selection_through_constrained_fn.flx),
 now runs on both backends and pins the output, so a regression fails parity.
 
-### Why KI-086's runtime half cannot be pinned here
-
-Measured 2026-09-11, on the same file:
-
-```
-flux --no-strict            <repro>   ->  error[E1009]: panic: No instance of Greet.greet
-flux --no-cache --no-strict <repro>   ->  prints "hi, someone", exit 0
-```
-
-The entry's cause is that a class rebuilt from a cached `.flxi` interface entry
-gets `default_body: None` — method *types* cross the module boundary, method
-*bodies* do not. `--no-cache` skips that round-trip, so the defect never
-happens. Since `generics_runtime_fixtures_snapshot` passes `--no-cache` for
-isolation, a snapshot taken there would pin the bug **not** reproducing, and
-whoever fixes KI-086 would see no diff. That is worse than no snapshot.
-
-What *is* pinned is KI-086's other failure, the compile-time `E004` in
-`failing/compile/Ki086Greet.flx`. That `--no-cache` is a workaround is a
-sharper statement of the cause than the entry currently carries.
+KI-086 is fixed too. One half of it showed only with the cache, which the runtime
+harness here turns off, so its parity fixtures run with the cache as well:
+[`import_default_method_ki086.flx`](../../parity/import_default_method_ki086.flx) and
+[`import_default_method_kinds_ki086.flx`](../../parity/import_default_method_kinds_ki086.flx).
 
 ## The specialisation gate
 

@@ -831,6 +831,40 @@ fn preload_imported_instance_schemes(
     }
 }
 
+/// Declare the functions an imported class's defaults compile to, as
+/// [`preload_imported_instance_schemes`] does an instance's methods: an
+/// instance here that leaves a method out calls the default.
+fn preload_imported_default_methods(
+    symbol_table: &mut SymbolTable,
+    preloaded_imported_globals: &mut HashSet<Symbol>,
+    out: &mut HashMap<Symbol, Scheme>,
+    native_symbols: &mut HashMap<Symbol, String>,
+    class_def: &crate::types::class_env::ClassDef,
+    interner: &mut Interner,
+) {
+    let Some(module) = class_def.module.as_identifier() else {
+        return;
+    };
+    for method in class_def.methods.iter().filter(|m| class_def.default_methods.contains(&m.name)) {
+        let name = crate::types::class_env::default_method_name(
+            class_def.class_id(),
+            interner.resolve(method.name),
+            interner,
+        );
+        let native_module = interner.resolve(module).replace('.', "_");
+        let bare = interner.intern(&name);
+        let qualified = interner.intern_join(module, bare);
+        for symbol in [bare, qualified] {
+            if !symbol_table.exists_in_current_scope(symbol) {
+                symbol_table.define(symbol, Span::default());
+            }
+        }
+        preloaded_imported_globals.insert(qualified);
+        native_symbols.insert(bare, format!("flux_{native_module}_{name}"));
+        out.insert(bare, class_def.default_method_scheme(method, interner));
+    }
+}
+
 fn merge_imported_public_instances(
     env: &mut crate::types::class_env::ClassEnv,
     imported_instances: &[crate::types::class_env::InstanceDef],
@@ -1532,6 +1566,20 @@ impl Compiler {
         module_name: Symbol,
     ) -> HashSet<Symbol> {
         let mut names = HashSet::new();
+        for class_def in self.class_env.classes.values() {
+            if class_def.module.as_identifier() != Some(module_name) {
+                continue;
+            }
+            for method in &class_def.default_methods {
+                let method = self.interner.resolve(*method);
+                let class_id = class_def.class_id();
+                names.extend(self.interner.lookup(&crate::types::class_env::default_method_name(
+                    class_id,
+                    method,
+                    &self.interner,
+                )));
+            }
+        }
         for instance in &self.class_env.instances {
             if instance.instance_module.as_identifier() != Some(module_name) {
                 continue;
@@ -2750,6 +2798,14 @@ impl Compiler {
                         self.cached_member_schemes.insert((module_name, method.name), scheme);
                         self.module_function_visibility.insert((module_name, method.name), true);
                     }
+                    preload_imported_default_methods(
+                        &mut self.symbol_table,
+                        &mut self.preloaded_imported_globals,
+                        &mut self.imported_instance_method_schemes,
+                        &mut self.imported_instance_method_native_symbols,
+                        &class_def,
+                        &mut self.interner,
+                    );
                     self.imported_public_classes.insert(class_id, class_def);
                 }
             }

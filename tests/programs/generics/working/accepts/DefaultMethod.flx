@@ -1,0 +1,10 @@
+// The module half of ./class_default_method.flx. The default body calls
+// another method of its class, which is KI-086: that was `E004` inside a
+// `module`, and an instance in another file lost the default.
+
+module DefaultMethod {
+    public class Greet<a> {
+        fn name(x: a) -> String
+        fn greet(x: a) -> String { "hi, " + name(x) }
+    }
+}

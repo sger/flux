@@ -77,7 +77,9 @@ impl<'a> InferCtx<'a> {
     /// The scheme of `module.member` when the module declares a class with
     /// that method, for a method no member scheme types: a class declared in
     /// a module of the program being inferred, whose dispatch stub is not a
-    /// public member of it. `module` must not be a value in scope.
+    /// public member of it. The same goes for the class's defaults, which the
+    /// alias that forwards to one asks for. `module` must not be a value in
+    /// scope.
     pub(super) fn declared_class_method_scheme(
         &self,
         module_name: Identifier,
@@ -88,6 +90,11 @@ impl<'a> InferCtx<'a> {
         }
         let target = self.module_aliases.get(&module_name).copied().unwrap_or(module_name);
         let class_env = self.class_env.as_ref()?;
+        if let Some((class, method)) = class_env.default_method(member, self.interner) {
+            let mut scheme = class.default_method_scheme(method, self.interner);
+            self.normalize_method_scheme(&mut scheme, class_env);
+            return Some(scheme);
+        }
         let class_id =
             class_env.resolve_qualified_method_class_id(target, member, self.interner)?;
         let class = class_env.lookup_class_by_id(class_id)?;

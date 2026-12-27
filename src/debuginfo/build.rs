@@ -119,7 +119,7 @@ impl<'a> Builder<'a> {
         let source_name = self.name(def.name);
         let (kind, artificial) = if def.is_dict_def || is_dictionary(&source_name) {
             (FnKind::DictDef, true)
-        } else if source_name.starts_with("__tc_") {
+        } else if crate::types::class_env::is_generated_instance_method(&source_name) {
             (FnKind::DictMethod, true)
         } else {
             // A definition with no source position was made by the compiler
