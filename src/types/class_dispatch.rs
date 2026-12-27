@@ -24,7 +24,6 @@ use crate::{
         type_expr::TypeExpr,
     },
     types::class_env::ClassEnv,
-    types::class_surface::ClassSurface,
     types::derived_eq::{DataTypes, field_by_field_body},
 };
 
@@ -39,22 +38,6 @@ pub struct DispatchGenerationOptions {
     pub include_builtin_instances: bool,
 }
 
-/// The class information dispatch generation reads: the environment, and the
-/// default method bodies held beside it.
-///
-/// The two are passed together because generating an instance method needs
-/// both — the class's method *types* to build the signature, and its default
-/// *body* when the instance omits the method. They are stored apart because
-/// only this pass wants the bodies; see
-/// [`ClassSurface`](crate::types::class_surface::ClassSurface).
-#[derive(Clone, Copy)]
-pub struct DispatchClasses<'a> {
-    /// Classes and instances in scope.
-    pub env: &'a ClassEnv,
-    /// Surface syntax for the classes in `env`.
-    pub surface: &'a ClassSurface,
-}
-
 /// Generate function statements from class/instance declarations.
 ///
 /// Returns a list of new `Statement::Function` to inject into the program:
@@ -63,12 +46,11 @@ pub struct DispatchClasses<'a> {
 /// 2. Dispatch functions for methods with instances (one per class method)
 pub fn generate_dispatch_functions(
     statements: &[Statement],
-    classes: DispatchClasses<'_>,
+    class_env: &ClassEnv,
     interner: &mut Interner,
     additional_reserved_names: &HashSet<Identifier>,
     options: DispatchGenerationOptions,
 ) -> Vec<Statement> {
-    let class_env = classes.env;
     let mut generated = Vec::new();
     let mut reserved_names = collect_existing_function_names(statements);
     reserved_names.extend(additional_reserved_names.iter().copied());
@@ -85,7 +67,7 @@ pub fn generate_dispatch_functions(
 
     generate_from_statements(
         statements,
-        classes,
+        class_env,
         interner,
         &mut generated,
         &mut dispatch_table,
@@ -1071,14 +1053,13 @@ fn call_of_default_method(
 /// Recursively walk statements, generating mangled functions for instance methods.
 fn generate_from_statements(
     statements: &[Statement],
-    classes: DispatchClasses<'_>,
+    class_env: &ClassEnv,
     interner: &mut Interner,
     generated: &mut Vec<Statement>,
     dispatch_table: &mut HashSet<(crate::types::class_id::ClassId, Identifier)>,
     id_gen: &mut ExprIdGen,
     current_module: crate::types::class_id::ModulePath,
 ) {
-    let class_env = classes.env;
     fn resolve_instance_class_def<'a>(
         class_env: &'a ClassEnv,
         class_name: Identifier,
@@ -1303,7 +1284,7 @@ fn generate_from_statements(
             Statement::Module { name, body, .. } => {
                 generate_from_statements(
                     &body.statements,
-                    classes,
+                    class_env,
                     interner,
                     generated,
                     dispatch_table,
@@ -1838,8 +1819,7 @@ instance Renderable<Int> {
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let mut interner = parser.take_interner();
-        let (class_env, class_surface, diagnostics) =
-            ClassEnv::from_statements(&program.statements, &interner);
+        let (class_env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diagnostics.is_empty(), "class diagnostics: {:?}", diagnostics);
 
         let source_body = program
@@ -1855,7 +1835,7 @@ instance Renderable<Int> {
 
         let generated = generate_dispatch_functions(
             &program.statements,
-            DispatchClasses { env: &class_env, surface: &class_surface },
+            &class_env,
             &mut interner,
             &HashSet::new(),
             DispatchGenerationOptions { include_builtin_instances: false },
@@ -1906,8 +1886,7 @@ fn other(n) { n }
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let mut interner = parser.take_interner();
-        let (class_env, class_surface, diagnostics) =
-            ClassEnv::from_statements(&program.statements, &interner);
+        let (class_env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert!(diagnostics.is_empty(), "class diagnostics: {diagnostics:?}");
 
         fn definition_ids(statements: &[Statement], out: &mut Vec<ExprId>) {
@@ -1930,7 +1909,7 @@ fn other(n) { n }
         let past_parser = ExprIdGen::resuming_past_program(&program).counter();
         let generated = generate_dispatch_functions(
             &program.statements,
-            DispatchClasses { env: &class_env, surface: &class_surface },
+            &class_env,
             &mut interner,
             &HashSet::new(),
             DispatchGenerationOptions { include_builtin_instances: false },
@@ -1960,12 +1939,12 @@ fn other(n) { n }
             let program = parser.parse_program();
             assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
             let mut interner = parser.take_interner();
-            let (class_env, class_surface, diagnostics) =
+            let (class_env, diagnostics) =
                 ClassEnv::from_statements(&program.statements, &interner);
             assert!(diagnostics.is_empty(), "class diagnostics: {diagnostics:?}");
             generate_dispatch_functions(
                 &program.statements,
-                DispatchClasses { env: &class_env, surface: &class_surface },
+                &class_env,
                 &mut interner,
                 &HashSet::new(),
                 DispatchGenerationOptions { include_builtin_instances: false },
@@ -2013,14 +1992,13 @@ instance Shape<Int, Int> {
         let program = parser.parse_program();
         assert!(parser.errors.is_empty(), "parser errors: {:?}", parser.errors);
         let mut interner = parser.take_interner();
-        let (class_env, class_surface, diagnostics) =
-            ClassEnv::from_statements(&program.statements, &interner);
+        let (class_env, diagnostics) = ClassEnv::from_statements(&program.statements, &interner);
         assert_eq!(diagnostics.len(), 1, "class diagnostics: {diagnostics:?}");
         assert!(class_env.instances.is_empty());
 
         let generated = generate_dispatch_functions(
             &program.statements,
-            DispatchClasses { env: &class_env, surface: &class_surface },
+            &class_env,
             &mut interner,
             &HashSet::new(),
             DispatchGenerationOptions { include_builtin_instances: false },
