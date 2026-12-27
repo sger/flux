@@ -159,6 +159,11 @@ impl Scheme {
         self.infer_type.free_vars().difference(&forall_set).copied().collect()
     }
 
+    /// Whether `free_vars` is empty, as it is for nearly every name in scope.
+    pub fn is_closed(&self) -> bool {
+        !self.infer_type.has_free_var_outside(&self.forall)
+    }
+
     /// Returns `true` if the scheme body contains type variables not
     /// quantified by `forall` — i.e., truly unresolved inference variables.
     pub fn has_unresolved_vars(&self) -> bool {

@@ -188,7 +188,7 @@ impl TypeEnv {
     pub fn free_vars(&self) -> HashSet<TypeVarId> {
         let mut set = HashSet::new();
         for stack in self.bindings.values() {
-            if let Some(entry) = stack.last() {
+            if let Some(entry) = stack.last().filter(|entry| !entry.scheme.is_closed()) {
                 set.extend(entry.scheme.free_vars());
             }
         }
@@ -208,7 +208,7 @@ impl TypeEnv {
     pub fn free_vars_through(&self, subst: &TypeSubst) -> HashSet<TypeVarId> {
         let mut set = HashSet::new();
         for stack in self.bindings.values() {
-            if let Some(entry) = stack.last() {
+            if let Some(entry) = stack.last().filter(|entry| !entry.scheme.is_closed()) {
                 for var in entry.scheme.free_vars() {
                     // Resolve transitively: a substitution entry may itself
                     // mention variables that have since been bound.
