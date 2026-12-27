@@ -145,6 +145,25 @@ impl InferType {
         set
     }
 
+    /// Whether a type or row variable not in `bound` occurs. The same question
+    /// as `free_vars`, without building a set.
+    pub fn has_free_var_outside(&self, bound: &[TypeVarId]) -> bool {
+        let any = |types: &[InferType]| types.iter().any(|ty| ty.has_free_var_outside(bound));
+        match self {
+            InferType::Var(var) => !bound.contains(var),
+            InferType::Con(_) => false,
+            InferType::App(_, args) | InferType::Assoc(_, _, args) | InferType::Tuple(args) => {
+                any(args)
+            }
+            InferType::HktApp(head, args) => head.has_free_var_outside(bound) || any(args),
+            InferType::Fun(params, result, row) => {
+                any(params)
+                    || result.has_free_var_outside(bound)
+                    || row.tail().is_some_and(|var| !bound.contains(&var))
+            }
+        }
+    }
+
     pub fn free_type_vars(&self) -> HashSet<TypeVarId> {
         let mut set = HashSet::new();
         self.collect_type_free_vars(&mut set);
