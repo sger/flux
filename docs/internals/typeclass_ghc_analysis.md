@@ -251,18 +251,18 @@ The `$dm` name is derived from the method name, and `$dm` itself is an ordinary
 exported id with its own interface entry. Note [default method Name]
 (`Iface/Recomp.hs:1845`). **An importer never needs the default's source.**
 
-### Flux today
+### Flux before 0.0.8
 
-The default body travels as AST. A class rebuilt from a cached `.flxi` gets
-`default_body: None` (`src/compiler/mod.rs:315`), and
-`generate_dispatch_functions` then skips the method
-(`types/class_dispatch.rs:1306-1312`). Inside a module, a default body cannot
-see its sibling methods at all (the `E004` half).
+The default body travelled as AST. A class rebuilt from a cached `.flxi` got
+`default_body: None`, and `generate_dispatch_functions` then skipped the method.
+Inside a module, a default body could not see its sibling methods at all (the
+`E004` half).
 
 ### Copy — and a change to the plan
 
-Phase 3d as written would carry `default_body` through `.flxi`. GHC's design
-fixes **both** halves of KI-086 instead:
+This is how it works now (`default_method_functions`,
+`src/types/class_dispatch.rs`). Phase 3d first planned to carry `default_body`
+through `.flxi`. GHC's design fixes **both** halves of KI-086 instead:
 
 1. Compile each default as an exported function `__dm_<Class>_<method>` that
    takes the class dictionary as its first parameter. A sibling call inside it
@@ -275,9 +275,8 @@ fixes **both** halves of KI-086 instead:
    derived from it, and the function is a normal public symbol of the class's
    module. This fixes the cross-module half.
 
-The interface changes (from a body to a flag), so this still takes an epoch
-bump. But the importer compiles no foreign AST, and the `--no-cache`
-difference in behaviour disappears by construction.
+The interface already recorded the flag, so it didn't change. The importer
+compiles no foreign AST, and the `--no-cache` difference in behaviour is gone.
 
 ---
 

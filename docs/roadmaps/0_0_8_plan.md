@@ -837,7 +837,7 @@ let s: String = via(42)                               // native prints "42"
 
 ### Steps
 
-- [ ] **3a. KI-090 (C7).** Eta-expand a constrained function referenced as a
+- [x] **3a. KI-090 (C7).** Eta-expand a constrained function referenced as a
   value into `λxs. f(dicts, xs)`. Build it in 1c's identifier emitter, as its
   not-in-call-position case. GHC needs no lambda here because it has partial
   application; Flux doesn't (0052).
@@ -845,11 +845,13 @@ let s: String = via(42)                               // native prints "42"
     them `None`. They drive `FluxRep` selection in closure conversion, the prime
     suspect.
   - Verify on the VM first, then native.
-- [ ] **3b. KI-076.** Expected to be fixed by Phase 1. If it isn't, make the
+- [x] **3b. KI-076.** Expected to be fixed by Phase 1. If it isn't, make the
   operator path read evidence.
+  - Done. KI-362 then finished it: an operator is lowered from its evidence
+    everywhere, not only under a declared bound.
 - [x] **3c. KI-071.** Lowering must not rebind a name that inference resolved to
   the module function. Consume inference's resolution instead of re-resolving.
-- [ ] **3d. KI-086 — default methods as ordinary functions** (GHC's `$dm`,
+- [x] **3d. KI-086 — default methods as ordinary functions** (GHC's `$dm`,
   [§3](../internals/typeclass_ghc_analysis.md)).
   - Compile each default body once, in the class's module, as an exported
     `__dm_<Class>_<method>` that takes the class dictionary as its first
@@ -858,9 +860,9 @@ let s: String = via(42)                               // native prints "42"
   - An instance that omits the method fills its dictionary slot with
     `__dm_<Class>_<method>(__dict_<Class>_<T>)`.
   - `.flxi` records a has-default flag per method, not the body. That fixes the
-    cross-module half, and the interface change takes an epoch bump.
+    cross-module half. The interface already had the flag, so it didn't change.
   - Pin the runtime half with a *cached* run. `--no-cache` hides it.
-- [ ] **3e. KI-073.** Diff native against VM Core/LIR for `syntax_tour.flx` and
+- [x] **3e. KI-073.** Diff native against VM Core/LIR for `syntax_tour.flx` and
   fix the divergence, then un-skip the parity fixture.
 
 ### Exit
@@ -868,6 +870,8 @@ let s: String = via(42)                               // native prints "42"
 - All five KIs are marked FIXED, each with the test that pins it.
 - Their fixtures are in `working/accepts/`.
 - The KI-073 parity fixture is un-skipped.
+
+Reached on 2026-12-27.
 
 ---
 

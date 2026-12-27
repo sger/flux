@@ -12,9 +12,7 @@
 //!   (KI-029), and only `main` prints;
 //! - every `*` is reduced `% 9973` and literals stay below 100, so no value
 //!   gets near the limits of an Int, which `bigints` is for;
-//! - only `Int` and `String` are ordered, and only scalars compared, since
-//!   ordering anything else fails at run time (KI-157) and `Eq` on tuples
-//!   doesn't resolve (KI-162);
+//! - only `Int` and `String` are ordered, and only scalars compared;
 //! - a recursive call's arguments are variables, except under `values`, which
 //!   also builds constructors there;
 //! - no Floats, whose printed form differs between the backends.
@@ -29,8 +27,8 @@
 //! generic type), generic and constrained helpers, and `deriving (Eq, Show)`.
 //! Its open KIs: an instance method never calls its own method at its own type
 //! (KI-104); a constrained function is fully annotated (KI-101); classes take
-//! one parameter (KI-075); nothing is inside a `module` (KI-086), and no name
-//! is a prelude method's.
+//! one parameter (KI-075); nothing is inside a `module`, and no name is a
+//! prelude method's.
 //!
 //! `values` (S17b) adds named-field records, closures as values (bound,
 //! passed, returned from helpers, stored in lists and record fields and called
@@ -75,8 +73,7 @@
 //! when it exposes them, and its types and constructors only through
 //! `exposing`: a constructor through an alias fails natively (KI-103), and a
 //! qualified type can't be written (KI-023). Classes, instances, effects and
-//! the other helpers stay in `main`: a class in a module loses its default
-//! methods (KI-086). One module per case (KI-056), named apart from `Main`,
+//! the other helpers stay in `main`. One module per case (KI-056), named apart from `Main`,
 //! `Flow` and `Flume`, whose files are roots already.
 //!
 //! `order` changes no function, only where each is written. Without it a
@@ -3364,7 +3361,7 @@ mod tests {
 
     /// What `modules` writes, and the rules it keeps: every item in the
     /// module public; no class, instance, effect or generic function in it
-    /// (KI-086); no constructor through the alias (KI-103); and `main` always
+    /// yet; no constructor through the alias (KI-103); and `main` always
     /// calls the pair helper through the alias.
     #[test]
     fn modules_programs_use_every_form_and_keep_clear_of_their_known_issues() {
