@@ -98,6 +98,34 @@ fn two_files_of_one_name_do_not_share_a_binary_ki360() {
     assert_eq!(printed, ["\"a\"\n", "\"b\"\n", "\"a\"\n", "\"b\"\n"]);
 }
 
+/// The record of a link was named by the binary's real path, which has no
+/// answer before the first link, so the second run linked again. On Windows
+/// that is every path, since a real path there starts with `\\?\`.
+#[cfg(unix)]
+#[test]
+fn a_second_run_through_a_symlinked_folder_links_nothing() {
+    let scratch = Scratch::new("symlinked-cache");
+    scratch.write("real/app.flx", "fn main() with IO { print(1) }\n");
+    let link = scratch.join("link");
+    std::os::unix::fs::symlink(scratch.join("real"), &link).expect("symlink");
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_flux"))
+            .current_dir(scratch.path())
+            .args(["link/app.flx", "--native", "--verbose", "--cache-dir"])
+            .arg(link.join("cache"))
+            .env("NO_COLOR", "1")
+            .envs([scratch::NO_VERIFY_EACH])
+            .output()
+            .expect("run flux");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        stderr
+    };
+    run();
+    let stderr = run();
+    assert!(stderr.contains("binary up-to-date"), "{stderr}");
+}
+
 /// `v` is the imported module's highest binder, so the temporary holding the
 /// indexed value used to get the same id, and clang rejected the module as
 /// broken (KI-167).

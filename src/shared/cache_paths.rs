@@ -307,8 +307,8 @@ fn hex_prefix(bytes: &[u8], len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        artifact_stem, cache_key_filename, find_project_root, interface_cache_path,
-        resolve_cache_layout, resolve_cache_root,
+        all_interfaces_dir, artifact_stem, cache_key_filename, find_project_root,
+        interface_cache_path, resolve_cache_layout, resolve_cache_root,
     };
     use std::path::{Path, PathBuf};
 
@@ -349,12 +349,12 @@ mod tests {
     #[test]
     fn each_set_of_settings_has_its_own_interfaces_ki374() {
         let source = Path::new("examples/guide/arithmetic.flx");
+        let cache = Some(Path::new("tmp/flux-cache"));
         let path = |settings: u8| {
-            let layout =
-                resolve_cache_layout(source, Some(Path::new("/tmp/flux-cache")), &[settings; 32]);
+            let layout = resolve_cache_layout(source, cache, &[settings; 32]);
             interface_cache_path(layout.interfaces_dir(), source)
         };
-        assert!(path(1).starts_with("/tmp/flux-cache/interfaces"));
+        assert!(path(1).starts_with(all_interfaces_dir(&resolve_cache_root(source, cache))));
         assert!(path(1).to_string_lossy().ends_with(".flxi"));
         assert_eq!(path(1).file_name(), path(2).file_name());
         assert_ne!(path(1), path(2));
