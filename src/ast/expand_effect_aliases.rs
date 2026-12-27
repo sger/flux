@@ -68,8 +68,15 @@ fn expand_stmt(stmt: &mut Statement, aliases: &HashMap<Identifier, EffectExpr>) 
                 expand_block(&mut m.body, aliases);
             }
         }
-        Statement::Let { value, .. }
-        | Statement::LetDestructure { value, .. }
+        // @KI-364: the annotation kept `IO`, which the value's own type, with
+        // it expanded, then didn't match.
+        Statement::Let { type_annotation, value, .. } => {
+            if let Some(ty) = type_annotation {
+                expand_type(ty, aliases);
+            }
+            expand_expr(value, aliases);
+        }
+        Statement::LetDestructure { value, .. }
         | Statement::Assign { value, .. }
         | Statement::Expression { expression: value, .. } => {
             expand_expr(value, aliases);
