@@ -1,0 +1,24 @@
+module DefaultMethods.Shapes {
+    // No instance here: the defaults are only used from other modules.
+    public class Size<a> {
+        fn size(x: a) -> Int
+        fn double(x: a) -> Int { size(x) * 2 }
+        fn sizes(xs: List<a>) -> List<Int> { map(xs, \x -> size(x)) }
+        fn report(x: a) -> Unit with IO { print("size " + to_string(double(x))) }
+    }
+
+    public class Size<a> => Shape<a> {
+        fn sides(x: a) -> Int { size(x) }
+        fn total(x: a) -> Int { sides(x) + double(x) }
+    }
+
+    public class Over<f> {
+        fn over<a, b>(x: f<a>, g: (a) -> b) -> f<b>
+        fn over_twice<a>(x: f<a>, g: (a) -> a) -> f<a> { over(over(x, g), g) }
+    }
+
+    public class Conv<a, b> {
+        fn conv(x: a) -> b
+        fn conv_all(xs: List<a>) -> List<b> { map(xs, conv) }
+    }
+}
