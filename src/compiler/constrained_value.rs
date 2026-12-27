@@ -1,12 +1,17 @@
-//! A constrained function passed as a value, on the AST path (KI-090).
+//! Dictionaries on the AST path, from the solver's evidence.
 //!
-//! Such a function takes its dictionaries first, and what calls the value
-//! doesn't know of them. Core lowering makes the value a lambda that passes
-//! them (`AstLowerer::lower_name_as_value`). A function the VM compiles from
-//! the AST doesn't go through Core, so the same lambda is made here, from the
-//! same evidence.
+//! Core lowering gives a call its dictionaries (`src/core/lower_ast/emit.rs`).
+//! A function the VM compiles from the AST doesn't go through Core, so the same
+//! is done here on the AST, from the same evidence:
+//!
+//! - a call of a class method becomes a call of the instance's method, or of
+//!   the method in a dictionary parameter;
+//! - a call of a constrained function passes the dictionaries it needs;
+//! - a constrained function passed as a value becomes a lambda that passes
+//!   them, since what calls the value doesn't know of them.
 
 use crate::{
+    ast::type_infer::constraint::WantedClassConstraintOrigin,
     compiler::Compiler,
     diagnostics::position::Span,
     syntax::{
@@ -16,10 +21,115 @@ use crate::{
         expression::{ExprId, Expression},
         statement::Statement,
     },
-    types::{class_env::ResolvedDictionaryRef, infer_type::InferType, translate::DictArg},
+    types::{
+        class_env::ResolvedDictionaryRef, class_id::ClassId, evidence::EvidenceSite,
+        infer_type::InferType, translate::DictArg,
+    },
 };
 
 impl Compiler {
+    /// The call `call` of `function`, with the dictionaries its evidence names,
+    /// or `None` when it needs none or the evidence has no answer.
+    // @KI-326: they were worked out again from the callee's name and types,
+    // which says nothing of a nested function.
+    pub(super) fn call_with_evidence(
+        &mut self,
+        function: &Expression,
+        arguments: &[Expression],
+        call: ExprId,
+        span: Span,
+    ) -> Option<Expression> {
+        let method_class = self
+            .evidence_map
+            .predicate(&EvidenceSite::new(call, 0))
+            .filter(|raised| raised.origin == WantedClassConstraintOrigin::MethodCall)
+            .map(|raised| raised.class_id);
+        let (callee, mut passed) = match method_class {
+            Some(class) => {
+                let method = match function {
+                    Expression::Identifier { name, .. } => *name,
+                    Expression::MemberAccess { member, .. } => *member,
+                    _ => return None,
+                };
+                self.method_from_evidence(class, method, call, function.span())?
+            }
+            None => {
+                let id = function.expr_id();
+                let dictionaries =
+                    self.evidence_map.dict_args_at(id).filter(|args| !args.is_empty())?;
+                let callee = without_evidence(function)?;
+                (callee, self.dictionary_asts(&dictionaries, function.span())?)
+            }
+        };
+        passed.extend_from_slice(arguments);
+        Some(Expression::Call {
+            function: Box::new(callee),
+            arguments: passed,
+            span,
+            id: ExprId::UNSET,
+        })
+    }
+
+    /// The function that implements `method` of `class` at the expression
+    /// `site`, and the dictionaries it takes first.
+    fn method_from_evidence(
+        &mut self,
+        class: ClassId,
+        method: Identifier,
+        site: ExprId,
+        span: Span,
+    ) -> Option<(Expression, Vec<Expression>)> {
+        let dictionaries = self.evidence_map.dict_args_at(site)?;
+        let [dictionary] = dictionaries.as_slice() else {
+            return None;
+        };
+        let (instance, context) = match dictionary {
+            DictArg::Param { .. } => {
+                let slot = self.class_env.method_slot(class, method)?;
+                let object = Box::new(self.dictionary_ast(dictionary, span)?);
+                let id = ExprId::UNSET;
+                let callee = Expression::TupleFieldAccess { object, index: slot, span, id };
+                return Some((callee, Vec::new()));
+            }
+            DictArg::Global { instance } => (instance, [].as_slice()),
+            DictArg::Applied { instance, context } => (instance, context.as_slice()),
+            DictArg::None => return None,
+        };
+        let mangled = crate::types::class_env::mangled_method_name(
+            instance.class_id,
+            &instance.dict_type_key,
+            self.interner.resolve(method),
+            &self.interner,
+        );
+        let mangled = self.interner.lookup(&mangled)?;
+        Some((variable(mangled, span), self.dictionary_asts(context, span)?))
+    }
+
+    fn dictionary_asts(&mut self, arguments: &[DictArg], span: Span) -> Option<Vec<Expression>> {
+        arguments.iter().map(|argument| self.dictionary_ast(argument, span)).collect()
+    }
+
+    /// The names of the dictionary parameters of the nested function `id`.
+    ///
+    /// @KI-326: each function's are its own, so that a function inside another
+    /// one constrained on the same class can still read the outer one's.
+    pub(super) fn nested_dictionary_names(&mut self, id: ExprId) -> Vec<Identifier> {
+        let Some(params) = self.evidence_map.definition(id).map(|found| found.params.clone())
+        else {
+            return Vec::new();
+        };
+        let names: Vec<_> = self
+            .runtime_dictionary_parameter_names(&params)
+            .into_iter()
+            .map(|name| {
+                let own = format!("{}${}", self.interner.resolve(name), id.0);
+                self.interner.intern(&own)
+            })
+            .collect();
+        self.nested_dictionaries.insert(id, names.clone());
+        names
+    }
+
     /// `\(x) -> dbl(dictionary, x)` when `name` is a constrained function used
     /// as a value, or `None` when it is anything else.
     // @KI-090: it was compiled as the function itself, which takes more
@@ -40,15 +150,12 @@ impl Compiler {
         let mut effects: Vec<Identifier> = row.concrete().iter().copied().collect();
         effects.sort_unstable_by_key(|effect| effect.as_u32());
 
-        let mut arguments = dictionaries
-            .iter()
-            .map(|dictionary| self.dictionary_ast(dictionary, span))
-            .collect::<Option<Vec<_>>>()?;
+        let mut arguments = self.dictionary_asts(&dictionaries, span)?;
         let parameters: Vec<_> =
             (0..arity).map(|index| self.interner.intern(&format!("$arg{index}"))).collect();
         arguments.extend(parameters.iter().map(|&parameter| variable(parameter, span)));
         let call = Expression::Call {
-            function: Box::new(name.clone()),
+            function: Box::new(without_evidence(name)?),
             arguments,
             span,
             id: ExprId::UNSET,
@@ -83,17 +190,19 @@ impl Compiler {
                 let build = instance.dict_name(&self.interner)?;
                 Some(Expression::Call {
                     function: Box::new(variable(build, span)),
-                    arguments: context
-                        .iter()
-                        .map(|argument| self.dictionary_ast(argument, span))
-                        .collect::<Option<_>>()?,
+                    arguments: self.dictionary_asts(context, span)?,
                     span,
                     id: ExprId::UNSET,
                 })
             }
             DictArg::Param { owner, index, path } => {
-                let params = self.evidence_map.definition(*owner)?.params.clone();
-                let name = *self.runtime_dictionary_parameter_names(&params).get(*index)?;
+                let name = match self.nested_dictionaries.get(owner) {
+                    Some(names) => *names.get(*index)?,
+                    None => {
+                        let params = self.evidence_map.definition(*owner)?.params.clone();
+                        *self.runtime_dictionary_parameter_names(&params).get(*index)?
+                    }
+                };
                 Some(path.iter().fold(variable(name, span), |object, &index| {
                     Expression::TupleFieldAccess {
                         object: Box::new(object),
@@ -106,6 +215,19 @@ impl Compiler {
             DictArg::None => None,
         }
     }
+}
+
+/// The name `function` with no id, so that a call already given its
+/// dictionaries isn't given them again.
+fn without_evidence(function: &Expression) -> Option<Expression> {
+    let mut function = function.clone();
+    match &mut function {
+        Expression::Identifier { id, .. } | Expression::MemberAccess { id, .. } => {
+            *id = ExprId::UNSET;
+        }
+        _ => return None,
+    }
+    Some(function)
 }
 
 fn variable(name: Identifier, span: Span) -> Expression {
