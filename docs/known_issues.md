@@ -166,6 +166,80 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-379 — `verify`'s behaviour step compares nothing when the library uses new syntax
+
+**Severity:** Low (a check fails for every file and says nothing about the change) · **Area:** the behaviour step of `cargo xtask verify` (`behaviour_step`, `xtask/src/verify.rs`) · **Verified:** 2026-12-27 (31e9a2db) · **From:** `cargo xtask verify class-instances --base ki145`
+
+The step runs each fixture with the compiler the base saved, but that compiler reads this
+checkout's `lib/Flow`. The class-instances branch gave an instance several conditions and
+used them in `lib/Flow/Eq.flx`, which the older compiler can't parse. All 546 files were
+reported as different, each one a compile error with the base's compiler. A real change in
+behaviour would have been lost among them.
+
+The base could save its `lib/` beside its compiler, and the step could run each compiler
+with its own library.
+
+**Workaround:** check out the base's `lib/` and `Cargo.toml` in a folder of their own and
+run the base's compiler from there.
+
+### KI-378 — The tuple instances of `Eq` and `Ord` make every program slower to compile and start
+
+**Severity:** Low (speed only) · **Area:** the prelude (`lib/Flow/Eq.flx`, `lib/Flow/Ord.flx`), which is compiled and loaded whole · **Verified:** 2026-12-27 (31e9a2db, `vm`) · **From:** the metrics step of `cargo xtask verify class-instances`, after [KI-162](known_issues_resolved.md#ki-162)
+
+CPU instructions for a program that only prints `hello`, with one compiler and three
+versions of the library:
+
+| Library | `--no-cache` | cached |
+|---|---|---|
+| before the new instances | 1.92 billion | 0.71 billion |
+| now, without the tuple instances | 2.25 billion | 0.80 billion |
+| now | 3.24 billion | 0.93 billion |
+
+That is 0.15 s against 0.25 s without a cache, and 0.06 s against 0.07 s with one. A
+typical program's bytecode is about 5.7 KB larger, and it runs about 1,800 more VM
+instructions. Each class has an instance for every tuple size from 2 to 7,
+and a program pays for all of them whether it uses them or not.
+
+Loading only the instances a program reaches would remove most of the cost, and so would
+keeping fewer tuple sizes in the prelude.
+
+### KI-377 — `--dump-core` and the other dumps fail when two modules declare a class with the same name
+
+**Severity:** Medium (loud, and only with a dump; the program itself runs) · **Area:** the merged program the dumps are made from (`merge_programs`, `src/driver/pipeline/program.rs`) · **Verified:** 2026-12-27 (31e9a2db, `vm`) · **From:** the sweeps of `cargo xtask verify class-instances`
+
+```flux
+// Sizes.flx
+module Sizes {
+    public class Size<a> { fn size(x: a) -> Int }
+    public instance Size<Int> { fn size(x) { x } }
+    public data Wrap<a> { Wrap(a) }
+    public instance Size<a> => Size<Wrap<a>> {
+        fn size(x) { match x { Wrap(inner) -> size(inner) + 1 } }
+    }
+    public fn measured(n: Int) -> Int { size(Wrap(n)) }
+}
+
+// main.flx
+import Sizes as Sizes
+
+class Size<a> { fn size(x: a) -> String }
+instance Size<Int> { fn size(x) { "mine" } }
+
+fn main() with IO {
+    print(Sizes.measured(3))
+    print(size(1))
+}
+```
+
+The program prints `4` and `"mine"`, which is right. With `--dump-core`, `--dump-cfg` or
+`--dump-aether` it is an internal error, `E000`: "its explicit dictionary parameters are
+not the ones evidence records". A dump joins every module into one program first, and the
+two classes called `Size` are then in one scope. The parity fixture
+`import_class_through_module_ki353.flx` has the same shape, so each dump sweep reports one
+internal error.
+
+**Workaround:** rename one of the classes while looking at the dump.
+
 ### KI-376 — Two builds that fill one empty cache at the same time can fail
 
 **Severity:** Medium (loud, and the next run works) · **Area:** the VM's module cache (`ModuleBytecodeCache`, `src/bytecode/bytecode_cache/module_cache.rs`) and `save_interface` (`src/compiler/module_interface.rs`) · **Verified:** 2026-12-27 (31e9a2db, `vm`) · **From:** the work on build profiles, a package test that failed once
