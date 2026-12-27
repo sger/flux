@@ -137,6 +137,7 @@ mod tests {
             class_id: ClassId::from_local_name(name),
             head_type_args: vec![arg],
             dict_type_key: dict_key.to_string(),
+            own_comparison: true,
         }
     }
 

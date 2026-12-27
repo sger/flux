@@ -1,6 +1,6 @@
 use flux::{
     ast::desugar,
-    syntax::{expression::Expression, lexer::Lexer, parser::Parser, statement::Statement},
+    syntax::{expression::Expression, lexer::Lexer, parser::Parser},
 };
 
 fn parse_and_desugar(input: &str) -> Expression {
@@ -16,17 +16,6 @@ fn parse_and_desugar(input: &str) -> Expression {
         flux::syntax::statement::Statement::Expression { expression, .. } => expression.clone(),
         _ => panic!("Expected expression statement"),
     }
-}
-
-fn parse_and_desugar_statement(input: &str) -> Statement {
-    let lexer = Lexer::new(input);
-    let mut parser = Parser::new(lexer);
-    let program = parser.parse_program();
-    assert!(parser.errors.is_empty(), "Parse errors: {:?}", parser.errors);
-
-    let desugared = desugar(program);
-    assert_eq!(desugared.statements.len(), 1, "Expected single statement");
-    desugared.statements[0].clone()
 }
 
 #[test]
@@ -116,52 +105,24 @@ fn triple_negation_reduces_to_single() {
     }
 }
 
+/// A type's `neq` need not be the negation of its `eq`, and the types aren't
+/// known yet.
 #[test]
-fn negate_equals_to_not_equals() {
-    // !(a == b) → a != b
-    match parse_and_desugar("!(a == b);") {
-        Expression::Infix { operator, .. } => assert_eq!(operator, "!="),
-        other => panic!("expected Infix, got {:?}", other),
-    }
-}
-
-#[test]
-fn negate_not_equals_to_equals() {
-    // !(a != b) → a == b
-    match parse_and_desugar("!(a != b);") {
-        Expression::Infix { operator, .. } => assert_eq!(operator, "=="),
-        other => panic!("expected Infix, got {:?}", other),
-    }
-}
-
-#[test]
-fn negate_less_than_unchanged() {
-    // !(a < b) → not simplified (De Morgan for < is complex)
-    match parse_and_desugar("!(a < b);") {
-        Expression::Prefix { operator, .. } => assert_eq!(operator, "!"),
-        other => panic!("expected Prefix (unchanged), got {:?}", other),
+fn negated_comparison_is_kept_ki362() {
+    for input in ["!(a == b);", "!(a != b);", "!(a < b);"] {
+        match parse_and_desugar(input) {
+            Expression::Prefix { operator, .. } => assert_eq!(operator, "!"),
+            other => panic!("expected `{input}` unchanged, got {other:?}"),
+        }
     }
 }
 
 #[test]
 fn double_negation_of_comparison() {
-    // !!(a == b) → a == b (bottom-up: inner desugars, then outer)
+    // !!(a == b) → a == b
     match parse_and_desugar("!!(a == b);") {
         Expression::Infix { operator, .. } => assert_eq!(operator, "=="),
         other => panic!("expected Infix, got {:?}", other),
-    }
-}
-
-#[test]
-fn desugars_inside_let_binding() {
-    let result = parse_and_desugar_statement("let x = !(a == b);");
-
-    match result {
-        Statement::Let { value, .. } => match value {
-            Expression::Infix { operator, .. } => assert_eq!(operator, "!="),
-            other => panic!("expected Infix, got {:?}", other),
-        },
-        other => panic!("expected Let, got {:?}", other),
     }
 }
 
@@ -183,47 +144,6 @@ fn desugars_triple_negation() {
 }
 
 #[test]
-fn desugars_negated_equality() {
-    let result = parse_and_desugar("!(5 == 3);");
-
-    // Should desugar to: 5 != 3
-    match result {
-        Expression::Infix { left, operator, right, .. } => {
-            assert_eq!(operator, "!=");
-            match (left.as_ref(), right.as_ref()) {
-                (Expression::Integer { value: a, .. }, Expression::Integer { value: b, .. }) => {
-                    assert_eq!(*a, 5);
-                    assert_eq!(*b, 3);
-                }
-                _ => panic!("Expected integer operands"),
-            }
-        }
-        _ => panic!("Expected Infix(!=), got {:?}", result),
-    }
-}
-
-#[test]
-fn desugars_negated_inequality() {
-    let result = parse_and_desugar("!(x != y);");
-
-    // Should desugar to: x == y
-    match result {
-        Expression::Infix { left, operator, right, .. } => {
-            assert_eq!(operator, "==");
-            match (left.as_ref(), right.as_ref()) {
-                (Expression::Identifier { .. }, Expression::Identifier { .. }) => {
-                    // Just verify it's an infix with == operator
-                    // We can't easily check symbol values without interner
-                    assert_eq!(operator, "==");
-                }
-                _ => panic!("Expected identifier operands"),
-            }
-        }
-        _ => panic!("Expected Infix(==), got {:?}", result),
-    }
-}
-
-#[test]
 fn does_not_desugar_single_negation() {
     let result = parse_and_desugar("!true;");
 
@@ -234,26 +154,6 @@ fn does_not_desugar_single_negation() {
             match right.as_ref() {
                 Expression::Boolean { value, .. } => assert!(*value),
                 _ => panic!("Expected Boolean"),
-            }
-        }
-        _ => panic!("Expected Prefix(!), got {:?}", result),
-    }
-}
-
-#[test]
-fn does_not_desugar_other_negated_comparisons() {
-    let result = parse_and_desugar("!(x < y);");
-
-    // Should remain as-is: !(x < y)
-    // We don't desugar negated <, >, <=, >= comparisons
-    match result {
-        Expression::Prefix { operator, right, .. } => {
-            assert_eq!(operator, "!");
-            match right.as_ref() {
-                Expression::Infix { operator, .. } => {
-                    assert_eq!(operator, "<");
-                }
-                _ => panic!("Expected Infix(<)"),
             }
         }
         _ => panic!("Expected Prefix(!), got {:?}", result),

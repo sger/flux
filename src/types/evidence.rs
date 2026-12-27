@@ -62,12 +62,14 @@ use crate::{
         SchemeConstraint, WantedClassConstraint, WantedClassConstraintOrigin,
     },
     source::position::Span,
-    syntax::{Identifier, expression::ExprId},
+    syntax::{Identifier, expression::ExprId, interner::Interner},
     types::{
         class_disposition::Evidence,
+        class_env::ClassEnv,
         class_id::ClassId,
         infer_type::InferType,
         translate::{DictArg, evidence_to_arg},
+        type_constructor::TypeConstructor,
     },
 };
 
@@ -113,6 +115,48 @@ pub struct EvidenceSite {
 impl EvidenceSite {
     pub fn new(expr: ExprId, index: u16) -> Self {
         Self { expr, index }
+    }
+}
+
+/// The class method an operator calls.
+pub struct OperatorMethod {
+    pub class: ClassId,
+    pub name: Identifier,
+    /// The dictionary, or the instance, it is a method of.
+    pub dictionary: DictArg,
+    /// Whether the operator is the negation of the method: `!=` where a
+    /// program's own `Eq` class has only `eq`.
+    pub negated: bool,
+}
+
+/// The method `operator` is written for.
+fn operator_method_name(operator: &str) -> Option<&'static str> {
+    Some(match operator {
+        "+" => "add",
+        "-" => "sub",
+        "*" => "mul",
+        "/" => "div",
+        "==" => "eq",
+        "!=" => "neq",
+        "<" => "lt",
+        "<=" => "lte",
+        ">" => "gt",
+        ">=" => "gte",
+        "++" => "append",
+        _ => return None,
+    })
+}
+
+/// Whether `dictionary`'s `Eq` may give another answer than the built-in
+/// comparison does. A parameter may hold any instance.
+fn may_differ_from_built_in(dictionary: &DictArg) -> bool {
+    match dictionary {
+        DictArg::Global { instance } => instance.own_comparison,
+        DictArg::Applied { instance, context } => {
+            instance.own_comparison || context.iter().any(may_differ_from_built_in)
+        }
+        DictArg::Param { .. } => true,
+        DictArg::None => false,
     }
 }
 
@@ -236,6 +280,48 @@ impl EvidenceMap {
             .map(|evidence| evidence_to_arg(evidence, &param_of))
             .collect::<Option<Vec<_>>>()?;
         Some(args.into_iter().filter(|arg| *arg != DictArg::None).collect())
+    }
+
+    /// The class method the operator `expr` calls, or `None` when it stays the
+    /// built-in instruction: on the primitive types, where the solver has no
+    /// answer, and where the type's `Eq` instance gives the instruction's.
+    // @KI-362: an operator was always the instruction, whatever instance its
+    // type had.
+    pub fn operator_method(
+        &self,
+        expr: ExprId,
+        operator: &str,
+        class_env: &ClassEnv,
+        interner: &Interner,
+    ) -> Option<OperatorMethod> {
+        let predicate = self
+            .predicate(&EvidenceSite::new(expr, 0))
+            .filter(|raised| raised.origin == WantedClassConstraintOrigin::InferredOperator)?;
+        if let Some(InferType::Con(
+            TypeConstructor::Int
+            | TypeConstructor::Float
+            | TypeConstructor::String
+            | TypeConstructor::Bool
+            | TypeConstructor::Unit,
+        )) = predicate.type_args.first()
+        {
+            return None;
+        }
+        let [dictionary] = <[DictArg; 1]>::try_from(self.dict_args_at(expr)?).ok()?;
+        if matches!(operator, "==" | "!=") && !may_differ_from_built_in(&dictionary) {
+            return None;
+        }
+        let class = predicate.class_id;
+        let method = |operator| {
+            let name = interner.lookup(operator_method_name(operator)?)?;
+            class_env.method_slot(class, name).map(|_| name)
+        };
+        let (name, negated) = match method(operator) {
+            Some(name) => (name, false),
+            None if operator == "!=" => (method("==")?, true),
+            None => return None,
+        };
+        Some(OperatorMethod { class, name, dictionary, negated })
     }
 
     /// Every instance named by the evidence recorded here.

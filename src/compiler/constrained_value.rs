@@ -6,6 +6,7 @@
 //!
 //! - a call of a class method becomes a call of the instance's method, or of
 //!   the method in a dictionary parameter;
+//! - an operator on a type with its own instance becomes the same;
 //! - a call of a constrained function passes the dictionaries it needs;
 //! - a constrained function or a class method passed as a value becomes a
 //!   lambda that passes them, since what calls the value doesn't know of them.
@@ -22,8 +23,8 @@ use crate::{
         statement::Statement,
     },
     types::{
-        class_env::ResolvedDictionaryRef, evidence::EvidenceSite, infer_type::InferType,
-        translate::DictArg,
+        class_env::ResolvedDictionaryRef, class_id::ClassId, evidence::EvidenceSite,
+        infer_type::InferType, translate::DictArg,
     },
 };
 
@@ -89,6 +90,39 @@ impl Compiler {
         let [dictionary] = dictionaries.as_slice() else {
             return None;
         };
+        self.method_of_dictionary(class, method, dictionary, span)
+    }
+
+    /// The call the operator `infix` is, when it is one of a class method and
+    /// not the built-in instruction.
+    pub(super) fn operator_call(&mut self, infix: &Expression) -> Option<Expression> {
+        let Expression::Infix { left, operator, right, span, id } = infix else {
+            return None;
+        };
+        let found =
+            self.evidence_map.operator_method(*id, operator, &self.class_env, &self.interner)?;
+        let (function, mut arguments) =
+            self.method_of_dictionary(found.class, found.name, &found.dictionary, *span)?;
+        arguments.extend([left.as_ref().clone(), right.as_ref().clone()]);
+        let function = Box::new(function);
+        let call = Expression::Call { function, arguments, span: *span, id: ExprId::UNSET };
+        Some(if found.negated {
+            let (operator, right) = ("!".to_string(), Box::new(call));
+            Expression::Prefix { operator, right, span: *span, id: ExprId::UNSET }
+        } else {
+            call
+        })
+    }
+
+    /// The function `dictionary` has for `method` of `class`, and the
+    /// dictionaries it takes first.
+    fn method_of_dictionary(
+        &mut self,
+        class: ClassId,
+        method: Identifier,
+        dictionary: &DictArg,
+        span: Span,
+    ) -> Option<(Expression, Vec<Expression>)> {
         let (instance, context) = match dictionary {
             DictArg::Param { .. } => {
                 let slot = self.class_env.method_slot(class, method)?;

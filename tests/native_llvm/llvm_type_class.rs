@@ -357,6 +357,7 @@ fn main() with Console {
                 member_is_value: std::collections::HashMap::new(),
                 public_classes: Vec::new(),
                 public_instances: vec![PublicInstanceEntry {
+                    own_comparison: true,
                     head_modules: Vec::new(),
                     associated_types: Vec::new(),
                     class_module: "Example.Logger".to_string(),

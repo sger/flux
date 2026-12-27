@@ -75,8 +75,6 @@ impl<'a> super::AstLowerer<'a> {
             }
 
             Expression::Infix { left, operator, right, span, id } => {
-                // Stays a `PrimOp`: a constrained body's operators were
-                // desugared to method calls before inference.
                 self.lower_infix(left, operator, right, *span, *id)
             }
 
@@ -323,6 +321,11 @@ impl<'a> super::AstLowerer<'a> {
             let (on_true, otherwise) =
                 if operator == "&&" { (rhs, decided) } else { (decided, rhs) };
             return self.bool_case(cond, on_true, otherwise, id, span);
+        }
+
+        // @KI-362: the instruction, whatever instance the type had.
+        if let Some(call) = self.operator_from_evidence(left, operator, right, span, id) {
+            return call;
         }
 
         // Determine the concrete result type from HM inference.

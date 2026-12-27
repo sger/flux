@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use crate::{
     diagnostics::{Diagnostic, DiagnosticBuilder, diagnostic_for, position::Span},
+    shared::class_prelude::is_class_prelude_module,
     syntax::{
         Identifier,
         effect_expr::EffectExpr,
@@ -372,6 +373,9 @@ pub struct InstanceDef {
     pub span: Span,
     /// Whether this instance is a real one or a rejected-`deriving` placeholder.
     pub origin: InstanceOrigin,
+    /// Whether its methods may give another answer than the built-in
+    /// comparison does. See [`derived_eq`](crate::types::derived_eq).
+    pub own_comparison: bool,
 }
 
 impl InstanceDef {
@@ -1335,7 +1339,7 @@ impl ClassEnv {
     /// matches a head against an inferred type. Only the pattern's type
     /// variables bind; the subject's are rigid, so `Eq<Array<a>>` matches the
     /// head `Array<b>` but `Eq<Array<Int>>` does not.
-    fn match_instance_head(
+    pub(super) fn match_instance_head(
         pattern: &TypeExpr,
         subject: &TypeExpr,
         subst: &mut HashMap<Identifier, TypeExpr>,
@@ -1651,6 +1655,7 @@ impl ClassEnv {
 
         env.instances.push(InstanceDef {
             origin: InstanceOrigin::Declared,
+            own_comparison: false,
             class_name: sendable_id,
             // Synthesized, so it declares no associated types.
             associated_types: Vec::new(),
@@ -2123,6 +2128,9 @@ impl ClassEnv {
 
                     env.instances.push(InstanceDef {
                         origin: InstanceOrigin::Declared,
+                        own_comparison: !current_module.as_identifier().is_some_and(|module| {
+                            is_class_prelude_module(interner.resolve(module))
+                        }),
                         class_name: *class_name,
                         associated_types: associated_types.clone(),
                         // Phase 1b Step 4: canonical ClassId of the class
@@ -2324,6 +2332,7 @@ impl ClassEnv {
                             .collect();
                         env.instances.push(InstanceDef {
                             origin,
+                            own_comparison: false,
                             class_name: resolved_class_name,
                             class_id,
                             instance_module: current_module,
@@ -3128,6 +3137,7 @@ impl ClassEnv {
         }
         self.instances.push(InstanceDef {
             origin: InstanceOrigin::Declared,
+            own_comparison: false,
             class_name,
             // Phase 1b Step 4: built-in classes live in the implicit prelude
             // (`ModulePath::EMPTY`), so the class_id is constructed via
@@ -3283,7 +3293,7 @@ impl ClassEnv {
         }
     }
 
-    fn is_instance_type_var(name: Identifier, interner: &Interner) -> bool {
+    pub(super) fn is_instance_type_var(name: Identifier, interner: &Interner) -> bool {
         interner.resolve(name).chars().next().is_some_and(|c| c.is_ascii_lowercase())
     }
 
@@ -4757,6 +4767,7 @@ module Mod.Class {
         let mut env = ClassEnv::new();
         env.instances.push(InstanceDef {
             origin: super::InstanceOrigin::Declared,
+            own_comparison: true,
             class_name: class_sym,
             class_id: crate::types::class_id::ClassId::from_local_name(class_sym),
             instance_module: ModulePath::EMPTY,

@@ -426,34 +426,7 @@ fn infer_expr_types_for_program_skips_final_hm_pass_without_type_optimization() 
 }
 
 #[test]
-fn infer_expr_types_for_program_stores_owned_program_when_desugared() {
-    let (program, interner) = parse_program(
-        r#"
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool
-}
-
-instance Eq<Int> {
-    fn eq(x, y) { true }
-}
-
-fn different<A: Eq>(x: A, y: A) -> Bool {
-    x != y
-}
-"#,
-    );
-    let mut compiler = Compiler::new_with_interner("<test>", interner);
-
-    let prepared = compiler.prepare_program_for_lowering(&program);
-
-    assert!(
-        matches!(prepared.effective_program, std::borrow::Cow::Owned(_)),
-        "expected desugaring to materialize an owned final AST"
-    );
-}
-
-#[test]
-fn infer_expr_types_for_program_runs_final_hm_pass_when_desugared() {
+fn an_operator_under_a_bound_needs_no_second_inference_ki362() {
     let (program, interner) = parse_program(
         r#"
 class Eq<a> {
@@ -473,7 +446,7 @@ fn different<A: Eq>(x: A, y: A) -> Bool {
 
     compiler.infer_expr_types_for_program(&program);
 
-    assert_eq!(compiler.hm_infer_runs, 2, "expected the final HM pass after operator desugaring");
+    assert_eq!(compiler.hm_infer_runs, 1, "expected a single HM pass");
 }
 
 #[test]
@@ -485,34 +458,6 @@ fn infer_expr_types_for_program_skips_final_hm_pass_when_type_optimized_but_unch
     compiler.infer_expr_types_for_program(&program);
 
     assert_eq!(compiler.hm_infer_runs, 2, "expected only original and post-fold HM passes");
-}
-
-#[test]
-fn infer_expr_types_for_program_runs_three_hm_passes_when_type_optimized_and_desugared() {
-    let (program, interner) = parse_program(
-        r#"
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool
-}
-
-instance Eq<Int> {
-    fn eq(x, y) { true }
-}
-
-fn different<A: Eq>(x: A, y: A) -> Bool {
-    x != y
-}
-"#,
-    );
-    let mut compiler = Compiler::new_with_interner("<test>", interner);
-    compiler.type_optimize = true;
-
-    compiler.infer_expr_types_for_program(&program);
-
-    assert_eq!(
-        compiler.hm_infer_runs, 3,
-        "expected original, post-fold, and post-desugar HM passes"
-    );
 }
 
 #[test]
@@ -1251,6 +1196,7 @@ import Example.StdLog as StdLog
         symbol_table: std::collections::HashMap::new(),
         public_classes: Vec::new(),
         public_instances: vec![PublicInstanceEntry {
+            own_comparison: false,
             head_modules: Vec::new(),
             associated_types: Vec::new(),
             class_module: "Example.Logger".to_string(),
@@ -1978,6 +1924,7 @@ fn an_imported_instance_missing_an_associated_type_equation_is_a_stale_interface
 
     let instance = |associated_types| InstanceDef {
         origin: crate::types::class_env::InstanceOrigin::Declared,
+        own_comparison: true,
         class_name,
         class_id,
         instance_module: module,

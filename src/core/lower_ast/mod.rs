@@ -2455,6 +2455,7 @@ f("flux")
             class_id: ClassId::from_local_name(class),
             head_type_args: vec![InferType::Con(TypeConstructor::Int)],
             dict_type_key: ty.to_string(),
+            own_comparison: true,
         };
         let types = HashMap::new();
         let mut lowerer = AstLowerer::new(&types, Some(&interner), None, None, None, None);

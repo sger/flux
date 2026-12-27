@@ -13,8 +13,7 @@ use crate::types::infer_effect_row::InferEffectRow;
 use crate::types::{TypeVarId, infer_type::InferType, scheme::Scheme};
 use crate::{
     ast::{
-        TailCall, collect_free_vars_in_program, desugar_operators_if_needed,
-        operator_desugaring_needed,
+        TailCall, collect_free_vars_in_program,
         type_infer::{InferProgramResult, infer_program},
         type_informed_fold::type_informed_fold,
     },
@@ -409,6 +408,7 @@ fn imported_instance_def_from_entry(
         .collect();
     Some(crate::types::class_env::InstanceDef {
         origin: crate::types::class_env::InstanceOrigin::Declared,
+        own_comparison: entry.own_comparison,
         class_name,
         associated_types: entry
             .associated_types
@@ -474,6 +474,7 @@ fn remap_public_instance_entry(
         instance_module: entry.instance_module.clone(),
         head_type_repr: entry.head_type_repr.clone(),
         head_kinds: entry.head_kinds.clone(),
+        own_comparison: entry.own_comparison,
         type_args: entry.type_args.iter().map(|ty| remap_type_expr(ty, remap)).collect(),
         context: entry
             .context
@@ -2054,34 +2055,12 @@ impl Compiler {
 
     fn infer_final_program<'a>(&mut self, program: &'a Program) -> FinalInferenceResult<'a> {
         let hm = self.run_hm_infer(program);
-        let pre_desugar_program = if self.type_optimize {
-            Cow::Owned(type_informed_fold(program, &hm.type_env, &self.interner))
+        let (effective_program, hm_final) = if self.type_optimize {
+            let folded = type_informed_fold(program, &hm.type_env, &self.interner);
+            let hm = self.run_hm_infer(&folded);
+            (Cow::Owned(folded), hm)
         } else {
-            Cow::Borrowed(program)
-        };
-        let hm_pre_desugar =
-            if self.type_optimize { self.run_hm_infer(pre_desugar_program.as_ref()) } else { hm };
-        let pre_desugar_expr_types = hm_pre_desugar.expr_types.clone();
-        let desugar_changed_program = !self.is_flow_library_file()
-            && operator_desugaring_needed(
-                pre_desugar_program.as_ref(),
-                &pre_desugar_expr_types,
-                &self.interner,
-            );
-        let effective_program = if desugar_changed_program {
-            desugar_operators_if_needed(
-                pre_desugar_program,
-                &pre_desugar_expr_types,
-                &mut self.interner,
-            )
-        } else {
-            pre_desugar_program
-        };
-        #[cfg(test)]
-        let _ = desugar_changed_program;
-        let hm_final = match &effective_program {
-            _ if !desugar_changed_program => hm_pre_desugar,
-            Cow::Owned(_) | Cow::Borrowed(_) => self.run_hm_infer(effective_program.as_ref()),
+            (Cow::Borrowed(program), hm)
         };
         FinalInferenceResult { effective_program, hm_final }
     }
@@ -2977,6 +2956,11 @@ impl Compiler {
             &mut self.imported_class_surface,
             &self.interner,
         );
+        dependency_classes.mark_own_comparisons(
+            &program.statements,
+            &self.imported_public_instances,
+            &self.interner,
+        );
         for (class_id, class_def) in dependency_classes.classes {
             if class_def.is_public {
                 self.imported_public_classes.entry(class_id).or_insert(class_def);
@@ -3866,6 +3850,7 @@ impl Compiler {
             &mut self.warnings,
             &self.interner,
         );
+        env.mark_own_comparisons(&program.statements, &[], &self.interner);
         diagnostics.extend(validate_imported_associated_types(
             &self.imported_public_classes,
             &self.imported_public_instances,

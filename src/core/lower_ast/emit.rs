@@ -16,12 +16,15 @@
 //!
 //! A site with no usable evidence is an internal error naming it.
 //!
-//! Infix operators stay `PrimOp`s. `desugar_operators` runs before inference,
-//! so a constrained body's operators are already method calls.
+//! An operator raised its class's predicate at its own expression. It is the
+//! built-in `PrimOp` on the types that has, and a call of the class's method
+//! everywhere else ([`EvidenceMap::operator_method`]).
+//!
+//! [`EvidenceMap::operator_method`]: crate::types::evidence::EvidenceMap::operator_method
 
 use crate::{
     ast::type_infer::constraint::WantedClassConstraintOrigin,
-    core::{CoreBinder, CoreExpr, CoreType},
+    core::{CoreBinder, CoreEffectRow, CoreExpr, CorePrimOp, CoreType},
     diagnostics::{Diagnostic, DiagnosticBuilder},
     source::position::Span,
     syntax::{
@@ -29,7 +32,7 @@ use crate::{
         expression::{ExprId, Expression},
         symbol::Symbol,
     },
-    types::{evidence::EvidenceSite, translate::DictArg},
+    types::{class_id::ClassId, evidence::EvidenceSite, translate::DictArg},
 };
 
 use super::{AstLowerer, typing::with_dictionaries};
@@ -112,67 +115,103 @@ impl AstLowerer<'_> {
         let Some(dictionaries) = self.site_dict_args(call_id, span) else {
             return fallback(self);
         };
-        let (Some(evidence), Some(class_env), Some(interner)) =
-            (self.evidence, self.class_env, self.interner)
-        else {
+        let predicate =
+            self.evidence.and_then(|evidence| evidence.predicate(&EvidenceSite::new(call_id, 0)));
+        let Some(predicate) = predicate else {
             return fallback(self);
         };
-        let Some(predicate) = evidence.predicate(&EvidenceSite::new(call_id, 0)) else {
-            return fallback(self);
-        };
+        let class = predicate.class_id;
         match dictionaries.as_slice() {
             // A marker class: no dictionary to read the method from.
             [] => fallback(self),
-            [dictionary @ DictArg::Param { .. }] => {
-                let Some(slot) = class_env.method_slot(predicate.class_id, method) else {
-                    self.site_error(span, "the method has no slot in its class's dictionary");
-                    return fallback(self);
-                };
-                let Some(object) = self.render_dict_arg(dictionary, span) else {
-                    self.site_error(span, "the dictionary parameter it names has no binder");
-                    return fallback(self);
-                };
-                let func = CoreExpr::TupleField { object: Box::new(object), index: slot, span };
-                (self.typed(func, method_ty), Vec::new())
-            }
-            [DictArg::Global { instance }] | [DictArg::Applied { instance, .. }] => {
-                let mangled = crate::types::class_env::mangled_method_name(
-                    instance.class_id,
-                    &instance.dict_type_key,
-                    interner.resolve(method),
-                    interner,
-                );
-                let Some(mangled) = interner.lookup(&mangled) else {
-                    self.site_error(span, &format!("no instance method `{mangled}` was generated"));
-                    return fallback(self);
-                };
-                let context = match &dictionaries[0] {
-                    DictArg::Applied { context, .. } => context.as_slice(),
-                    _ => &[],
-                };
-                let context_types: Option<Vec<_>> =
-                    context.iter().map(|arg| self.dict_arg_type(arg)).collect();
-                let Some(context) = context
-                    .iter()
-                    .map(|arg| self.render_dict_arg(arg, span))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    self.site_error(
-                        span,
-                        "a dictionary its instance's context needs is unbuildable",
-                    );
-                    return fallback(self);
-                };
-                let ty = method_ty
-                    .zip(context_types)
-                    .map(|(ty, context)| with_dictionaries(context, 0, ty));
-                (self.typed(CoreExpr::external_var(mangled, span), ty), context)
-            }
+            [dictionary] => self
+                .method_of_dictionary(class, method, dictionary, method_ty, span)
+                .unwrap_or_else(|| fallback(self)),
             _ => {
                 self.site_error(span, "a method call answered with more than one dictionary");
                 fallback(self)
             }
         }
+    }
+
+    /// The function `dictionary` has for `method` of `class`, whose type at the
+    /// site at `span` is `method_ty`, and the dictionaries it takes first.
+    fn method_of_dictionary(
+        &mut self,
+        class: ClassId,
+        method: Identifier,
+        dictionary: &DictArg,
+        method_ty: Option<CoreType>,
+        span: Span,
+    ) -> Option<(CoreExpr, Vec<CoreExpr>)> {
+        let (class_env, interner) = (self.class_env?, self.interner?);
+        let (instance, context) = match dictionary {
+            DictArg::Param { .. } => {
+                let Some(slot) = class_env.method_slot(class, method) else {
+                    self.site_error(span, "the method has no slot in its class's dictionary");
+                    return None;
+                };
+                let Some(object) = self.render_dict_arg(dictionary, span) else {
+                    self.site_error(span, "the dictionary parameter it names has no binder");
+                    return None;
+                };
+                let func = CoreExpr::TupleField { object: Box::new(object), index: slot, span };
+                return Some((self.typed(func, method_ty), Vec::new()));
+            }
+            DictArg::Global { instance } => (instance, [].as_slice()),
+            DictArg::Applied { instance, context } => (instance, context.as_slice()),
+            DictArg::None => return None,
+        };
+        let mangled = crate::types::class_env::mangled_method_name(
+            instance.class_id,
+            &instance.dict_type_key,
+            interner.resolve(method),
+            interner,
+        );
+        let Some(mangled) = interner.lookup(&mangled) else {
+            self.site_error(span, &format!("no instance method `{mangled}` was generated"));
+            return None;
+        };
+        let context_types: Option<Vec<_>> =
+            context.iter().map(|arg| self.dict_arg_type(arg)).collect();
+        let Some(context) =
+            context.iter().map(|arg| self.render_dict_arg(arg, span)).collect::<Option<Vec<_>>>()
+        else {
+            self.site_error(span, "a dictionary its instance's context needs is unbuildable");
+            return None;
+        };
+        let ty =
+            method_ty.zip(context_types).map(|(ty, context)| with_dictionaries(context, 0, ty));
+        Some((self.typed(CoreExpr::external_var(mangled, span), ty), context))
+    }
+
+    /// The call `left operator right` is, when it is one of a class method and
+    /// not the built-in instruction.
+    pub(super) fn operator_from_evidence(
+        &mut self,
+        left: &Expression,
+        operator: &str,
+        right: &Expression,
+        span: Span,
+        id: ExprId,
+    ) -> Option<CoreExpr> {
+        let found =
+            self.evidence?.operator_method(id, operator, self.class_env?, self.interner?)?;
+        let operands =
+            [left, right].into_iter().map(|operand| self.expr_core_type(operand.expr_id()));
+        let method_ty = operands.collect::<Option<Vec<_>>>().zip(self.expr_core_type(id)).map(
+            |(params, result)| CoreType::Function(params, CoreEffectRow::pure(), Box::new(result)),
+        );
+        let (func, mut args) =
+            self.method_of_dictionary(found.class, found.name, &found.dictionary, method_ty, span)?;
+        args.push(self.lower_expr(left));
+        args.push(self.lower_expr(right));
+        let call = CoreExpr::App { func: Box::new(func), args, span };
+        Some(if found.negated {
+            CoreExpr::PrimOp { op: CorePrimOp::Not, args: vec![call], span }
+        } else {
+            call
+        })
     }
 
     /// The callee of a call that is not a method call, and the dictionaries
