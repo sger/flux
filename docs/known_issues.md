@@ -166,6 +166,28 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-367 — `List.contains`, `List.maximum` and other library functions with a bound are slower on `Int`
+
+**Severity:** Medium (speed only) · **Area:** specialisation across modules (`collect_specializations`, `src/core/lower_ast/mod.rs`) · **Verified:** 2026-12-27 (d7375831 with KI-329's fix, `vm` and `llvm`) · **From:** the fixes for [KI-362](known_issues_resolved.md#ki-362) and [KI-329](known_issues_resolved.md#ki-329)
+
+An operator in a library function with a bound calls the method in its dictionary, which
+is what makes `sort` right for a user's type. The library is compiled once for every
+type, so a list of `Int` pays for that call too, where the comparison used to be one
+instruction. Instructions run, against the compiler before the fixes:
+
+| On a list of `Int` | native | native, `-O` | VM |
+|---|---|---|---|
+| `contains` | +121% | +96% | +39% |
+| `maximum` | +101% | +63% | +86% |
+| `sort` | +11% | +2% | +14% |
+
+A function with a bound in the program's own file, and the usual benchmarks, are
+unchanged. The cost was accepted on 2026-12-27: the answers come first. The way back is
+to compile a copy of such a function for the type it is called with under `-O`, as
+already happens within one file, or to keep a copy for `Int` in the library's module.
+
+**Workaround:** a function of your own on `List<Int>`.
+
 ### KI-366 — An operator in an imported function without annotations ignores the type's instance
 
 **Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (c5581bd3, `vm` and `llvm`) · **From:** the plan for [KI-362](known_issues_resolved.md#ki-362)
@@ -470,41 +492,6 @@ and is imported later brings a second `flux_main`: "duplicate symbol
 [KI-110](#ki-110) is the uncached failure to link a module without `main`.
 
 **Workaround:** `--no-cache`.
-
-### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance
-
-**Severity:** High (a correct program compiles and then fails) · **Area:** the library (`merge_by_key`, `lib/Flow/List.flx`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](known_issues_resolved.md#ki-076)
-
-```flux
-data V { V(Int) }
-fn raw(x: V) -> Int { match x { V(n) -> n } }
-
-instance Eq<V> {
-    fn eq(x, y) { raw(x) == raw(y) }
-    fn neq(x, y) { raw(x) != raw(y) }
-}
-
-instance Ord<V> {
-    fn compare(x, y) { raw(x) - raw(y) }
-    fn lt(x, y) { raw(x) < raw(y) }
-    fn lte(x, y) { raw(x) <= raw(y) }
-    fn gt(x, y) { raw(x) > raw(y) }
-    fn gte(x, y) { raw(x) >= raw(y) }
-}
-
-fn main() with IO { print(map(sort([V(3), V(1)]), raw)) }
-```
-
-```
-error[E1009]: cannot compare Adt with OpLessThanOrEqual
-  lib/Flow/List.flx:621:32
-```
-
-`merge_by_key`, which compares the keys, has no `Ord` bound, so it is given no
-dictionary and `key_fn(a) <= key_fn(b)` stays a comparison of built-in values,
-whatever the `Ord` instance says.
-
-**Workaround:** a sort of your own that calls `lte` or `compare`.
 
 ### KI-328 — Natively, a `Float` passed to an operator's method through a dictionary leaks
 
@@ -2660,49 +2647,6 @@ Under `--verbose` the second build reports `module-cache: miss (reason: dependen
 interface changed)` for some modules. A default build keeps the two hashes equal, and
 `an_edit_recompiles_only_the_edited_file_on_the_next_build` pins that.
 
-### KI-162 — A class constraint met by a tuple, an Array, an Either, or an `Ord` container stops the compiler with E000
-
-**Severity:** Medium · **Area:** type classes, Core lowering (`structural_builtin_evidence`, `src/types/class_solver.rs`; `site_dict_args`, `src/core/lower_ast/emit.rs`) · **Verified:** 2026-11-02 (1032016c), VM and native alike · **From:** checking `Ord` on tuples while deciding KI-157
-
-```flux
-fn bigger<a: Ord>(x: a, y: a) -> Bool {
-    x > y
-}
-
-fn main() with IO {
-    print(bigger((1, 2), (0, 9)))
-}
-```
-
-```text
-$ flux bigger.flx
-error[E000]: Internal Compiler Error
-lowering the site at 6:10 from its evidence: a predicate it raised (Ord) has no answer that can be built
-```
-
-The same program with `Eq` and `==`, or with another argument type:
-
-| Constraint | `Some(2)` | `[1, 2]` | `[\|1, 2\|]` | `(1, 2)` | `Left(1)` |
-|---|---|---|---|---|---|
-| `Eq` | runs | runs | E000 | E000 | E000 |
-| `Ord` | E000 | E000 | E000 | E000 | not tried |
-
-`compare((1, 2), (0, 9))` with no generic function in between stops the same
-way. `(1, 2) == (1, 2)` with no constraint runs.
-
-The type checker accepts each of these through the built-in structural rule
-(`structural_builtin_evidence`, `src/types/class_solver.rs`), which solves
-`Eq` and `Ord` for tuples, Option, List, Array and Either from their parts.
-Lowering needs a dictionary, and builds one only from an instance declared in
-`lib/Flow/`: `Eq.flx` declares `Eq` for List and Option, and `Ord.flx` only
-for Int, Float and String. So every type the rule accepts without such an
-instance gets as far as `src/core/lower_ast/emit.rs`, which raises the E000.
-
-Not decided: declare the missing instances in Flux, build the dictionary from
-the components the rule already found, or narrow the rule to the instances
-that exist (an error at type checking instead of the E000). Proposal 0194
-relies on this for its `Hash` class having no methods.
-
 ### KI-159 — The sanitizer runs check only the C runtime, not generated code
 
 **Severity:** Medium · **Area:** native runtime, sanitizers (`link_flags`, `src/llvm/pipeline.rs`) · **Verified:** 2026-11-02 (3f23e523), by reading the build and the emitted IR · **From:** inline reference counting (native runtime roadmap task 5b), an accepted gap
@@ -3356,6 +3300,10 @@ interface.
 
 Parity records the two fixtures with `// skip-way: vm, vm_strict, vm_opt: KI-102`,
 and the cached and native ways still compare.
+
+A program needs no effect of its own to hit this. One that imports both `Flow.Crypto`
+and `Flow.Effects`, the library module that declares the built-in effects, fails at its
+first `print` in the same way (2026-12-27).
 
 ### KI-104 — Under `--no-cache`, an instance method's call to itself passes a dictionary it does not take
 

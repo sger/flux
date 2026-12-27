@@ -6,6 +6,109 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance — FIXED 2026-12-27
+
+**Severity:** High (a correct program compiles and then fails) · **Area:** the library (`merge_by_key`, `lib/Flow/List.flx`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](#ki-076)
+
+```flux
+data V { V(Int) }
+fn raw(x: V) -> Int { match x { V(n) -> n } }
+
+instance Eq<V> {
+    fn eq(x, y) { raw(x) == raw(y) }
+    fn neq(x, y) { raw(x) != raw(y) }
+}
+
+instance Ord<V> {
+    fn compare(x, y) { raw(x) - raw(y) }
+    fn lt(x, y) { raw(x) < raw(y) }
+    fn lte(x, y) { raw(x) <= raw(y) }
+    fn gt(x, y) { raw(x) > raw(y) }
+    fn gte(x, y) { raw(x) >= raw(y) }
+}
+
+fn main() with IO { print(map(sort([V(3), V(1)]), raw)) }
+```
+
+```
+error[E1009]: cannot compare Adt with OpLessThanOrEqual
+  lib/Flow/List.flx:621:32
+```
+
+`merge_by_key`, which compares the keys, has no `Ord` bound, so it is given no
+dictionary and `key_fn(a) <= key_fn(b)` stays a comparison of built-in values,
+whatever the `Ord` instance says.
+
+**Workaround:** a sort of your own that calls `lte` or `compare`.
+
+**Fixed 2026-12-27.** The helpers behind `sort`, `sort_by`, `maximum`, `minimum` and
+`delete` have signatures with their bounds, so they are given the dictionary and
+[KI-362](#ki-362)'s fix makes their operators use it. No operator in `lib/Flow` is left
+without a dictionary or a built-in type. The library's own tests sort and search only
+`Int`, `Float` and `String`, where the built-in comparison is right.
+
+On `Int`, `contains` and `maximum` are slower for it, which is
+[KI-367](known_issues.md#ki-367).
+
+Test: `tests/parity/adt_sort_uses_ord_instance_ki329.flx`.
+
+### KI-162 — A class constraint met by a tuple, an Array, an Either, or an `Ord` container stops the compiler with E000 — FIXED 2026-12-27
+
+**Severity:** Medium · **Area:** type classes, Core lowering (`structural_builtin_evidence`, `src/types/class_solver.rs`; `site_dict_args`, `src/core/lower_ast/emit.rs`) · **Verified:** 2026-11-02 (1032016c), VM and native alike · **From:** checking `Ord` on tuples while deciding KI-157
+
+```flux
+fn bigger<a: Ord>(x: a, y: a) -> Bool {
+    x > y
+}
+
+fn main() with IO {
+    print(bigger((1, 2), (0, 9)))
+}
+```
+
+```text
+$ flux bigger.flx
+error[E000]: Internal Compiler Error
+lowering the site at 6:10 from its evidence: a predicate it raised (Ord) has no answer that can be built
+```
+
+The same program with `Eq` and `==`, or with another argument type:
+
+| Constraint | `Some(2)` | `[1, 2]` | `[\|1, 2\|]` | `(1, 2)` | `Left(1)` |
+|---|---|---|---|---|---|
+| `Eq` | runs | runs | E000 | E000 | E000 |
+| `Ord` | E000 | E000 | E000 | E000 | not tried |
+
+`compare((1, 2), (0, 9))` with no generic function in between stops the same
+way. `(1, 2) == (1, 2)` with no constraint runs.
+
+The type checker accepts each of these through the built-in structural rule
+(`structural_builtin_evidence`, `src/types/class_solver.rs`), which solves
+`Eq` and `Ord` for tuples, Option, List, Array and Either from their parts.
+Lowering needs a dictionary, and builds one only from an instance declared in
+`lib/Flow/`: `Eq.flx` declares `Eq` for List and Option, and `Ord.flx` only
+for Int, Float and String. So every type the rule accepts without such an
+instance gets as far as `src/core/lower_ast/emit.rs`, which raises the E000.
+
+Not decided: declare the missing instances in Flux, build the dictionary from
+the components the rule already found, or narrow the rule to the instances
+that exist (an error at type checking instead of the E000). Proposal 0194
+relies on this for its `Hash` class having no methods.
+
+**Fixed 2026-12-27.** The missing instances are declared in Flux. `lib/Flow/Eq.flx` has
+`Eq` for Array, Either and tuples of two to seven, and `lib/Flow/Ord.flx` has `Ord` for
+those, List and Option: parts are compared from the left, `None` comes before `Some` and
+`Left` before `Right`. An instance may have several conditions for this,
+`instance (Eq<a>, Eq<b>) => Eq<(a, b)>`. The built-in rule in `src/types/class_solver.rs`
+answers only `Eq`, for the values `==` can compare itself. A tuple of eight or more that
+needs a dictionary, or an ordering, is `E444`.
+
+The fuzzer avoided these types because of this entry, and no test used one with a bound.
+
+Tests: `tests/parity/tuple_and_container_instances_ki162.flx`,
+`tests/parity/class_instance_several_conditions_ki162.flx` and
+`tests/parity/tuple_of_eight_under_a_bound_ki162.flx`.
+
 ### KI-362 — An operator on two values of a user type ignores the type's instance — FIXED 2026-12-27
 
 **Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](#ki-071)
@@ -1624,7 +1727,7 @@ of a function whose result is a type parameter.
 `tests/parity/operator_in_module_ki076.flx` covers it.
 
 Sorting a user type with `List.sort` fails for another reason, now
-[KI-329](known_issues.md#ki-329).
+[KI-329](#ki-329).
 
 ### KI-090 — A constrained function passed as a value loses its dictionary — FIXED 2026-12-23
 

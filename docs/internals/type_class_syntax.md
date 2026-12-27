@@ -270,12 +270,8 @@ module Shapes {
 A module-owned class is mangled with its module's name, so two modules may each
 declare a class of the same name without collision.
 
-**One trap lives here**, found by converting real code:
-
-- An operator on a class-constrained type parameter dispatches through the
-  dictionary everywhere except **in the standard library's own files**, so
-  `List.sort` fails on a user type
-  ([KI-329](../known_issues.md#ki-329)).
+An operator on a type parameter with a bound dispatches through its dictionary
+everywhere, the standard library's own files included.
 
 ---
 
