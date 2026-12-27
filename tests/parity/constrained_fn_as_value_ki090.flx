@@ -1,6 +1,5 @@
 // parity: vm, vm_cached, llvm, llvm_cached, llvm_heap
 // expect: success
-// expect-leak: llvm_heap <= 8: KI-328 a Float passed to `+` through a dictionary
 // bug: KI-090. A constrained function takes its dictionaries as its first
 //      arguments. Passed as a value it was given none, so whatever called it
 //      passed too few arguments: E1000 on the VM and a crash natively.

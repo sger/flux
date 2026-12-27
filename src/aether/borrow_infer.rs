@@ -7,11 +7,14 @@
 //! - explicit Flow/runtime metadata
 //! - conservative imported/unknown fallbacks
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::{CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreProgram, CoreVarRef};
+use crate::core::{
+    CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreProgram, CoreTopLevelItem, CoreVarRef,
+};
+use crate::diagnostics::position::Span;
 use crate::syntax::Identifier;
 use crate::syntax::interner::Interner;
 
@@ -74,6 +77,8 @@ pub struct BorrowRegistry {
     pub by_binder: HashMap<CoreBinderId, BorrowSignature>,
     pub by_name: HashMap<Identifier, BorrowSignature>,
     pub by_member_access: HashMap<(Identifier, Identifier), BorrowSignature>,
+    /// The functions of the program's own modules, by module and name.
+    own_members: HashMap<(Identifier, Identifier), CoreBinderId>,
     pub unknown_callee_signature: BorrowSignature,
     /// Each function's consuming clone (proposal 0200), for call sites to choose.
     pub owned_clones: HashMap<CoreBinderId, OwnedClone>,
@@ -100,6 +105,7 @@ impl Default for BorrowRegistry {
             by_binder: HashMap::new(),
             by_name: HashMap::new(),
             by_member_access: HashMap::new(),
+            own_members: HashMap::new(),
             owned_clones: HashMap::new(),
             library_primops: HashMap::new(),
             raw_results: HashMap::new(),
@@ -175,6 +181,8 @@ impl BorrowRegistry {
     ) -> BorrowCallee {
         if self.lookup_member_access(module_binding, member).is_some() {
             BorrowCallee::ImportedMember { module_binding, member }
+        } else if let Some(binder) = self.own_members.get(&(module_binding, member)) {
+            BorrowCallee::Local(*binder)
         } else {
             BorrowCallee::Unknown
         }
@@ -219,6 +227,7 @@ pub fn infer_borrow_modes_with_preloaded(
     mut registry: BorrowRegistry,
 ) -> BorrowRegistry {
     register_explicit_named_fallbacks(program, &mut registry, interner);
+    registry.own_members = own_members(program);
 
     for def in &program.defs {
         if let Some((params, _)) = extract_lam(&def.expr) {
@@ -275,6 +284,42 @@ pub fn infer_borrow_modes_with_preloaded(
     }
 
     registry
+}
+
+/// The functions declared in the modules of `program`, by module and name.
+///
+/// A module's instance method and its alias at file scope have one name and one
+/// place. As for their native symbols, the first definition is the first item's.
+// @KI-211: the alias calls the method as a member of its own module.
+fn own_members(program: &CoreProgram) -> HashMap<(Identifier, Identifier), CoreBinderId> {
+    fn visit(
+        items: &[CoreTopLevelItem],
+        module: Option<Identifier>,
+        defs: &mut HashMap<(Identifier, Span), VecDeque<CoreBinderId>>,
+        members: &mut HashMap<(Identifier, Identifier), CoreBinderId>,
+    ) {
+        for item in items {
+            match item {
+                CoreTopLevelItem::Module { name, body, .. } => {
+                    visit(body, Some(*name), defs, members);
+                }
+                CoreTopLevelItem::Function { name, span, .. } => {
+                    let binder = defs.get_mut(&(*name, *span)).and_then(VecDeque::pop_front);
+                    if let (Some(module), Some(binder)) = (module, binder) {
+                        members.insert((module, *name), binder);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut defs: HashMap<(Identifier, Span), VecDeque<CoreBinderId>> = HashMap::new();
+    for def in &program.defs {
+        defs.entry((def.name, def.span)).or_default().push_back(def.binder.id);
+    }
+    let mut members = HashMap::new();
+    visit(&program.top_level_items, None, &mut defs, &mut members);
+    members
 }
 
 fn extract_lam(expr: &CoreExpr) -> Option<(&[CoreBinder], &CoreExpr)> {

@@ -2250,11 +2250,13 @@ impl Compiler {
         inline_sites: Vec<crate::core::InlineSite>,
     ) -> Result<crate::aether::AetherProgram, Diagnostic> {
         let preloaded_registry = self.build_preloaded_borrow_registry(program_to_lower);
+        let value_names = crate::aether::owned_values::intern_names(core, &mut self.interner);
         let (mut aether, _) = crate::aether::lower_core_to_native_aether_program(
             core,
             Some(&self.interner),
             preloaded_registry,
             &self.owned_clone_names,
+            &value_names,
             self.raw_int_workers.then_some(&self.native_pure_imports),
             Some(&self.native_constructor_raw),
         )?;
