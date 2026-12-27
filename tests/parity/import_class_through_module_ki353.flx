@@ -1,4 +1,4 @@
-// parity: vm, llvm, vm_cached, llvm_cached
+// parity: vm, llvm, vm_cached, llvm_cached, llvm_heap
 // expect: success
 // bug: KI-353: a function with a bound couldn't be called when the program didn't
 //       import the class: E000 natively, and on the VM with a cache.

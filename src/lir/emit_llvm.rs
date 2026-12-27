@@ -106,10 +106,12 @@ fn is_dict_lir_function(func: &LirFunction) -> bool {
     func.is_dict_def || crate::types::class_env::is_dictionary_name(&func.qualified_name)
 }
 
-/// Only its own module calls a copy (proposal 0212), and two modules whose
-/// files share a stem would give their copies the same name.
+/// Only its own module calls a copy (proposal 0212) or a wrapper for a function
+/// used as a value, and two modules whose files share a stem would give theirs
+/// the same name.
 fn is_module_local_copy(func: &LirFunction) -> bool {
     crate::core::passes::spec_args::is_copy_name(&func.qualified_name)
+        || crate::aether::owned_values::wrapped_function(&func.qualified_name).is_some()
 }
 
 // ── Public entry point ──────────────────────────────────────────────────────

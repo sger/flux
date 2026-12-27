@@ -3652,7 +3652,7 @@ lam(xs) ->
   drop partition_acc#822 in
     <sym:7000000>#4026531840
 ── fn __tc_m7_466C6F772E4571_Eq_List<a>_eq ──
-  Dups: 4  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 2  Drops: 3  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(__dict_m7_466C6F772E4571_Eq, xs, ys) ->
@@ -3666,7 +3666,7 @@ lam(__dict_m7_466C6F772E4571_Eq, xs, ys) ->
             aether_call[owned, owned] <sym:4002686>#2686(dup h1#858 in h1#858, dup h2#860 in h2#860)
           case <sym:4002687>#2687 of
             true ->
-              aether_call[owned, owned, owned] __tc_m7_466C6F772E4571_Eq_List<a>_eq#1028(__dict_m7_466C6F772E4571_Eq#855, dup t1#859 in t1#859, dup t2#861 in t2#861)
+              aether_call[owned, borrowed, borrowed] __tc_m7_466C6F772E4571_Eq_List<a>_eq#1028(__dict_m7_466C6F772E4571_Eq#855, t1#859, t2#861)
             _ ->
               drop __dict_m7_466C6F772E4571_Eq#855 in
                 false
@@ -4587,7 +4587,7 @@ lam(opt, f) ->
     _ ->
       None
 ── fn __tc_m8_466C6F772E4F7264_Ord_List<a>_compare ──
-  Dups: 4  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
+  Dups: 2  Drops: 4  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
   FreshAllocs: 0
   verifier: ok
 lam(__dict_m8_466C6F772E4F7264_Ord, xs, ys) ->
@@ -4609,7 +4609,7 @@ lam(__dict_m8_466C6F772E4F7264_Ord, xs, ys) ->
                 order#1382
             _ ->
               drop order#1382 in
-                aether_call[owned, owned, owned] __tc_m8_466C6F772E4F7264_Ord_List<a>_compare#1802(__dict_m8_466C6F772E4F7264_Ord#1375, dup t1#1379 in t1#1379, dup t2#1381 in t2#1381)
+                aether_call[owned, borrowed, borrowed] __tc_m8_466C6F772E4F7264_Ord_List<a>_compare#1802(__dict_m8_466C6F772E4F7264_Ord#1375, t1#1379, t2#1381)
         _ ->
           drop __dict_m8_466C6F772E4F7264_Ord#1375 in
             1
@@ -5752,7 +5752,7 @@ lam() ->
         aether_call[owned] __resume_default#2312(<sym:4003092>#3092)
 
 ── Total ──
-  Dups: 352  Drops: 728  Reuses: 17  DropSpecs: 48  BorrowedCallGuards: 14  FBIP: fbip(56)  FreeShells: 34  Yields: 11  Handles: 5  HandlerArms: 11
+  Dups: 348  Drops: 728  Reuses: 17  DropSpecs: 48  BorrowedCallGuards: 14  FBIP: fbip(56)  FreeShells: 34  Yields: 11  Handles: 5  HandlerArms: 11
   FreshAllocs: 56
 
 [ 1 of 18] Compiling  Add

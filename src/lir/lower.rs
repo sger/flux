@@ -830,6 +830,12 @@ fn lower_aether_program_inner(
             let name = crate::aether::owned_clone::owned_clone_name(name);
             qualified_names.insert(def.binder.id, name);
         }
+        // Two functions of one name, from two modules, can each have a wrapper.
+        let name = interner.and_then(|interner| interner.try_resolve(def.name)).unwrap_or("");
+        if crate::aether::owned_values::wrapped_function(name).is_some() {
+            let name = format!("{}_{}", name.replace('.', "_"), def.binder.id.0);
+            qualified_names.insert(def.binder.id, name);
+        }
     }
     // The table has every constructor of the build, so one that another module
     // declares is known here too.

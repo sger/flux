@@ -33,6 +33,7 @@ pub mod fusion;
 pub mod held;
 pub mod insert;
 pub mod owned_clone;
+pub mod owned_values;
 pub mod reuse;
 pub mod reuse_analysis;
 pub mod reuse_spec;
@@ -1057,6 +1058,8 @@ fn plan_def_until_held(
 /// clones (proposal 0200). `clone_names` holds each function's clone name. The VM's
 /// values are `Rc`s, so a clone gains nothing there.
 ///
+/// `value_names` holds the names of the wrappers for functions used as values.
+///
 /// `constructor_raw` is the program-wide table of raw Float fields; without
 /// one, the constructors `core` declares are the only ones known.
 #[allow(clippy::result_large_err)]
@@ -1065,6 +1068,7 @@ pub fn lower_core_to_native_aether_program(
     interner: Option<&Interner>,
     preloaded_registry: borrow_infer::BorrowRegistry,
     clone_names: &std::collections::HashMap<crate::syntax::Identifier, crate::syntax::Identifier>,
+    value_names: &owned_values::WrapperNames,
     workers: Option<&workers::PureImports>,
     constructor_raw: Option<&std::collections::HashMap<crate::syntax::Identifier, u8>>,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
@@ -1079,7 +1083,7 @@ pub fn lower_core_to_native_aether_program(
         core,
         interner,
         preloaded_registry,
-        Some(clone_names),
+        Some((clone_names, value_names)),
         workers,
         constructor_raw,
     )
@@ -1099,9 +1103,10 @@ fn lower_with_clone_names(
     core: &CoreProgram,
     interner: Option<&Interner>,
     preloaded_registry: borrow_infer::BorrowRegistry,
-    clone_names: Option<
+    native_names: Option<(
         &std::collections::HashMap<crate::syntax::Identifier, crate::syntax::Identifier>,
-    >,
+        &owned_values::WrapperNames,
+    )>,
     workers: Option<&workers::PureImports>,
     constructor_raw: std::collections::HashMap<crate::syntax::Identifier, u8>,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
@@ -1130,6 +1135,20 @@ fn lower_with_clone_names(
         preloaded_registry,
     );
     workers::own_raw_params(&mut semantic_core, &mut borrow_registry, &worker_map);
+    // The VM's values are `Rc`s, which release themselves.
+    if let Some((_, value_names)) = native_names {
+        let wrappers = owned_values::wrap_borrowing_values(
+            &mut semantic_core,
+            &mut borrow_registry,
+            &worker_map,
+            value_names,
+        );
+        for (wrapper, function) in wrappers {
+            if cannot_yield.contains(&function) {
+                cannot_yield.insert(wrapper);
+            }
+        }
+    }
     // A raw result boxed into a uniform temporary would be unboxed again
     // and the box never released: a Float's is a heap cell.
     // @KI-346: known before the clones are planned, since a clone's shared
@@ -1140,8 +1159,8 @@ fn lower_with_clone_names(
         }
     }
     // Clones first: planning the originals chooses among them.
-    let mut clones = match (clone_names, interner) {
-        (Some(names), Some(interner)) => {
+    let mut clones = match (native_names, interner) {
+        (Some((names, _)), Some(interner)) => {
             owned_clone::plan_clones(&semantic_core, interner, names, &mut borrow_registry)
         }
         _ => Vec::new(),
