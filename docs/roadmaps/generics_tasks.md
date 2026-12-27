@@ -970,7 +970,7 @@ Ranked by severity; complete as of this writing.
       — but had not been recorded as a reproduction condition. It is both a
       workaround and the reason the runtime half cannot be pinned in F9's
       corpus, whose runtime harness passes that flag; the `E004` half is pinned
-      instead, at `tests/programs/generics/failing/compile/Ki086Greet.flx`.
+      instead, at `tests/programs/generics/working/accepts/DefaultMethod.flx`.
 - [ ] **D5. [KI-090](../known_issues_resolved.md#ki-090)** — a constrained function
       passed as a value loses its dictionary. Tracked as **C7**; listed here so
       the High count is honest. Closure-conversion work, not generics work.
