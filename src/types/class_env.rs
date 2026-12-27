@@ -1367,6 +1367,16 @@ impl ClassEnv {
                         .zip(subject_args)
                         .all(|(p, s)| Self::match_instance_head(p, s, subst, interner))
             }
+            (
+                TypeExpr::Tuple { elements: pattern, .. },
+                TypeExpr::Tuple { elements: subject, .. },
+            ) => {
+                pattern.len() == subject.len()
+                    && pattern
+                        .iter()
+                        .zip(subject)
+                        .all(|(p, s)| Self::match_instance_head(p, s, subst, interner))
+            }
             _ => false,
         }
     }
