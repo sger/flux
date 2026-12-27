@@ -326,6 +326,10 @@ flux build --profile release
 ./target/bin/release/app
 ~~~
 
+On macOS, the build also writes a `<name>.dSYM` folder beside the program. It
+holds the line numbers that stack traces and debuggers need, so copy it along
+with the program.
+
 On the VM, `flux build` prepares the cache, so that the next `flux run` starts
 sooner.
 

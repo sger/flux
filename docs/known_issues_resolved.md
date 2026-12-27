@@ -6,6 +6,33 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-380 — On macOS, a native program loses its stack trace when it is moved to another machine or the cache is deleted — FIXED 2026-12-27
+
+**Severity:** Medium (the error and exit code stay) · **Area:** where a native build leaves its line table (`run_native_backend`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-27 (2161b088, native on macOS) · **From:** comparing build profiles with Mojo's
+
+```flux
+fn check(n: Int) -> Int {
+    if n > 2 { panic("too big") } else { n }
+}
+
+fn main() with IO { print(check(3) + 1) }
+```
+
+Build it with `flux build --profile release` and run `target/bin/release/<name>`. It prints
+`panic: too big` and a stack trace. Move `target/flux` away and run it again: it prints
+`panic: too big` alone.
+
+On macOS the linker leaves the line table in the object files, which are in the cache, and
+the program holds only their paths. On Linux the table should be in the program itself.
+
+**Fixed 2026-12-27.** A native `flux build` writes a `.dSYM` beside the program, with or without
+`-g`, and so do `-o` and `--emit-binary`. A stack trace is read from it. A build that finds it
+missing writes it, and linking again removes the old one. For a program of 18 modules it takes
+about 0.35 s and 8 MB. `flux run` doesn't write one, because its cache is there.
+
+Test: `a_built_program_names_the_line_of_an_error_without_the_cache_ki380`
+(`tests/flume/package_profile_tests.rs`).
+
 ### KI-374 — Going back to other build settings compiles every module again — FIXED 2026-12-27
 
 **Severity:** Medium (build time; the output is right) · **Area:** module interfaces in the cache (`resolve_cache_layout`, `src/shared/cache_paths.rs`) · **Verified:** 2026-12-27 (31e9a2db, `vm` and `llvm`) · **From:** the work on build profiles

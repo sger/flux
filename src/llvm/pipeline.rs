@@ -251,6 +251,13 @@ pub fn pdb_path(exe_path: &Path) -> PathBuf {
     linked_exe_path(exe_path).with_extension("pdb")
 }
 
+/// The debug information `write_debug_symbols` puts beside `binary` on macOS.
+pub fn dsym_path(binary: &Path) -> PathBuf {
+    let mut dsym = binary.as_os_str().to_owned();
+    dsym.push(".dSYM");
+    PathBuf::from(dsym)
+}
+
 /// Link-time optimization of the thin kind. Full LTO dropped runtime functions
 /// that compiled objects call, and failed to link (KI-283).
 const LTO_FLAG: &str = "-flto=thin";
@@ -813,9 +820,7 @@ fn write_dsym_script(binary: &Path) {
     };
     let module: String =
         name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    let mut dsym = binary.as_os_str().to_owned();
-    dsym.push(".dSYM");
-    let dir = PathBuf::from(dsym).join("Contents/Resources/Python");
+    let dir = dsym_path(binary).join("Contents/Resources/Python");
     let written = fs::create_dir_all(&dir)
         .and_then(|()| fs::write(dir.join(format!("{module}.py")), crate::debuginfo::LLDB_SCRIPT));
     if let Err(err) = written {

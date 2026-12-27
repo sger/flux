@@ -485,6 +485,8 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             progress::linking(&out);
             // A link that fails or is interrupted must not leave the old record.
             let _ = std::fs::remove_file(&stamp_path);
+            // Debuggers ignore the debug information of another link.
+            let _ = std::fs::remove_dir_all(flux::llvm::pipeline::dsym_path(&out));
         }
 
         // The linker's own objects hold the lines a stack trace reads, so they
@@ -510,10 +512,16 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         ) {
             progress::error(&format!("llvm linker failed: {e}"));
             std::process::exit(1);
-        } else if debug && (request.output.emit_binary || request.output.output_path.is_some()) {
-            // A binary the user keeps carries its debug information with
-            // it: on macOS that means a .dSYM, since otherwise it lives in
-            // object files the cache may remove (proposal 0188 S5).
+        }
+        // @KI-380: a binary the user keeps carries its line table with it, for
+        // stack traces as well as debuggers. On macOS that means a .dSYM,
+        // since otherwise it lives in object files the cache may remove.
+        // `flux run` links the same file and skips this to start sooner, so a
+        // build may find it missing.
+        let kept = request.output.emit_binary
+            || request.output.build_only
+            || request.output.output_path.is_some();
+        if kept && !flux::llvm::pipeline::dsym_path(&out).exists() {
             flux::llvm::pipeline::write_debug_symbols(&out);
         }
         if !binary_up_to_date && !request.cache.no_cache {
