@@ -1,7 +1,4 @@
-use std::{
-    fs::File,
-    io::{Read, Write},
-};
+use std::io::{Read, Write};
 
 use crate::{
     bytecode::debug_info::{
@@ -19,61 +16,61 @@ use crate::{
     syntax::Identifier,
 };
 
-pub(super) fn write_u16(writer: &mut File, value: u16) -> std::io::Result<()> {
+pub(super) fn write_u16(writer: &mut impl Write, value: u16) -> std::io::Result<()> {
     writer.write_all(&value.to_le_bytes())
 }
 
-pub(super) fn write_u32(writer: &mut File, value: u32) -> std::io::Result<()> {
+pub(super) fn write_u32(writer: &mut impl Write, value: u32) -> std::io::Result<()> {
     writer.write_all(&value.to_le_bytes())
 }
 
-fn write_i64(writer: &mut File, value: i64) -> std::io::Result<()> {
+fn write_i64(writer: &mut impl Write, value: i64) -> std::io::Result<()> {
     writer.write_all(&value.to_le_bytes())
 }
 
-fn write_f64(writer: &mut File, value: f64) -> std::io::Result<()> {
+fn write_f64(writer: &mut impl Write, value: f64) -> std::io::Result<()> {
     writer.write_all(&value.to_le_bytes())
 }
 
-fn write_symbol(writer: &mut File, value: Identifier) -> std::io::Result<()> {
+fn write_symbol(writer: &mut impl Write, value: Identifier) -> std::io::Result<()> {
     write_u32(writer, value.as_u32())
 }
 
-pub(super) fn write_string(writer: &mut File, value: &str) -> std::io::Result<()> {
+pub(super) fn write_string(writer: &mut impl Write, value: &str) -> std::io::Result<()> {
     let bytes = value.as_bytes();
     write_u32(writer, bytes.len() as u32)?;
     writer.write_all(bytes)
 }
 
-pub(super) fn read_u16(reader: &mut File) -> Option<u16> {
+pub(super) fn read_u16(reader: &mut impl Read) -> Option<u16> {
     let mut buf = [0u8; 2];
     reader.read_exact(&mut buf).ok()?;
     Some(u16::from_le_bytes(buf))
 }
 
-pub(super) fn read_u32(reader: &mut File) -> Option<u32> {
+pub(super) fn read_u32(reader: &mut impl Read) -> Option<u32> {
     let mut buf = [0u8; 4];
     reader.read_exact(&mut buf).ok()?;
     Some(u32::from_le_bytes(buf))
 }
 
-fn read_i64(reader: &mut File) -> Option<i64> {
+fn read_i64(reader: &mut impl Read) -> Option<i64> {
     let mut buf = [0u8; 8];
     reader.read_exact(&mut buf).ok()?;
     Some(i64::from_le_bytes(buf))
 }
 
-fn read_f64(reader: &mut File) -> Option<f64> {
+fn read_f64(reader: &mut impl Read) -> Option<f64> {
     let mut buf = [0u8; 8];
     reader.read_exact(&mut buf).ok()?;
     Some(f64::from_le_bytes(buf))
 }
 
-fn read_symbol(reader: &mut File) -> Option<Identifier> {
+fn read_symbol(reader: &mut impl Read) -> Option<Identifier> {
     Some(Identifier::new(read_u32(reader)?))
 }
 
-pub(super) fn read_string(reader: &mut File) -> Option<String> {
+pub(super) fn read_string(reader: &mut impl Read) -> Option<String> {
     let len = read_u32(reader)? as usize;
     let mut buf = vec![0u8; len];
     reader.read_exact(&mut buf).ok()?;
@@ -86,13 +83,13 @@ pub(super) fn read_string(reader: &mut File) -> Option<String> {
 /// Paths can't contain NUL.
 const OWN_FILE: &str = "\0own-file";
 
-pub(super) fn write_object(writer: &mut File, obj: &Value) -> std::io::Result<()> {
+pub(super) fn write_object(writer: &mut impl Write, obj: &Value) -> std::io::Result<()> {
     write_object_naming(writer, obj, None)
 }
 
 /// [`write_object`], writing `own_file` in debug tables as [`OWN_FILE`].
 pub(super) fn write_object_naming(
-    writer: &mut File,
+    writer: &mut impl Write,
     obj: &Value,
     own_file: Option<&str>,
 ) -> std::io::Result<()> {
@@ -197,12 +194,12 @@ pub(super) fn write_object_naming(
     }
 }
 
-pub(super) fn read_object(reader: &mut File) -> Option<Value> {
+pub(super) fn read_object(reader: &mut impl Read) -> Option<Value> {
     read_object_naming(reader, None)
 }
 
 /// [`read_object`], reading [`OWN_FILE`] in debug tables as `own_file`.
-pub(super) fn read_object_naming(reader: &mut File, own_file: Option<&str>) -> Option<Value> {
+pub(super) fn read_object_naming(reader: &mut impl Read, own_file: Option<&str>) -> Option<Value> {
     let mut tag = [0u8; 1];
     reader.read_exact(&mut tag).ok()?;
     match tag[0] {
@@ -310,14 +307,14 @@ pub(super) fn read_object_naming(reader: &mut File, own_file: Option<&str>) -> O
 }
 
 pub(super) fn write_function_debug_info(
-    writer: &mut File,
+    writer: &mut impl Write,
     debug_info: Option<&FunctionDebugInfo>,
 ) -> std::io::Result<()> {
     write_function_debug_info_naming(writer, debug_info, None)
 }
 
 pub(super) fn write_function_debug_info_naming(
-    writer: &mut File,
+    writer: &mut impl Write,
     debug_info: Option<&FunctionDebugInfo>,
     own_file: Option<&str>,
 ) -> std::io::Result<()> {
@@ -368,7 +365,7 @@ pub(super) fn write_function_debug_info_naming(
     }
 }
 
-fn write_opt_location(writer: &mut File, location: Option<&Location>) -> std::io::Result<()> {
+fn write_opt_location(writer: &mut impl Write, location: Option<&Location>) -> std::io::Result<()> {
     match location {
         None => writer.write_all(&[0]),
         Some(location) => {
@@ -379,7 +376,7 @@ fn write_opt_location(writer: &mut File, location: Option<&Location>) -> std::io
     }
 }
 
-fn read_opt_location(reader: &mut File) -> Option<Option<Location>> {
+fn read_opt_location(reader: &mut impl Read) -> Option<Option<Location>> {
     let mut flag = [0u8; 1];
     reader.read_exact(&mut flag).ok()?;
     if flag[0] == 0 {
@@ -392,7 +389,7 @@ fn read_opt_location(reader: &mut File) -> Option<Option<Location>> {
 
 /// The debugger tables (proposal 0188 S2): stop sites, local variables and
 /// captured-value names.
-fn write_debug_tables(writer: &mut File, info: &FunctionDebugInfo) -> std::io::Result<()> {
+fn write_debug_tables(writer: &mut impl Write, info: &FunctionDebugInfo) -> std::io::Result<()> {
     write_u32(writer, info.sites.len() as u32)?;
     for site in &info.sites {
         let kind = SiteKind::ALL
@@ -418,7 +415,9 @@ fn write_debug_tables(writer: &mut File, info: &FunctionDebugInfo) -> std::io::R
     Ok(())
 }
 
-fn read_debug_tables(reader: &mut File) -> Option<(Vec<BreakSite>, Vec<LocalVar>, Vec<String>)> {
+fn read_debug_tables(
+    reader: &mut impl Read,
+) -> Option<(Vec<BreakSite>, Vec<LocalVar>, Vec<String>)> {
     let sites_len = read_u32(reader)? as usize;
     let mut sites = Vec::with_capacity(sites_len);
     for _ in 0..sites_len {
@@ -448,12 +447,12 @@ fn read_debug_tables(reader: &mut File) -> Option<(Vec<BreakSite>, Vec<LocalVar>
     Some((sites, locals, free_names))
 }
 
-pub(super) fn read_function_debug_info(reader: &mut File) -> Option<FunctionDebugInfo> {
+pub(super) fn read_function_debug_info(reader: &mut impl Read) -> Option<FunctionDebugInfo> {
     read_function_debug_info_naming(reader, None)
 }
 
 pub(super) fn read_function_debug_info_naming(
-    reader: &mut File,
+    reader: &mut impl Read,
     own_file: Option<&str>,
 ) -> Option<FunctionDebugInfo> {
     let mut flag = [0u8; 1];
@@ -521,23 +520,23 @@ pub(super) fn read_function_debug_info_naming(
     )
 }
 
-fn write_position(writer: &mut File, position: &Position) -> std::io::Result<()> {
+fn write_position(writer: &mut impl Write, position: &Position) -> std::io::Result<()> {
     write_u32(writer, position.line as u32)?;
     write_u32(writer, position.column as u32)?;
     Ok(())
 }
 
-fn read_position(reader: &mut File) -> Option<Position> {
+fn read_position(reader: &mut impl Read) -> Option<Position> {
     Some(Position::new(read_u32(reader)? as usize, read_u32(reader)? as usize))
 }
 
-fn write_span(writer: &mut File, span: &Span) -> std::io::Result<()> {
+fn write_span(writer: &mut impl Write, span: &Span) -> std::io::Result<()> {
     write_position(writer, &span.start)?;
     write_position(writer, &span.end)?;
     Ok(())
 }
 
-fn read_span(reader: &mut File) -> Option<Span> {
+fn read_span(reader: &mut impl Read) -> Option<Span> {
     let start = read_position(reader)?;
     let end = read_position(reader)?;
     Some(Span::new(start, end))
