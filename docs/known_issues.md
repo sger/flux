@@ -166,6 +166,47 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-366 — An operator in a function without annotations ignores the type's instance
+
+**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** the plan for [KI-362](#ki-362)
+
+```flux
+data W { W(Int) }
+
+instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+fn same(a, b) { a == b }
+
+fn main() with IO { print(same(W(2), W(3))) }
+```
+
+This prints `false`, though the instance says every `W` equals every other. `same`
+works on any type, but nothing in it asks for an `Eq` dictionary, so callers pass none
+and `==` compares the values field by field. The fix is to infer the bound, as if
+`fn same<a: Eq>(a: a, b: a) -> Bool` were written, which is the constrained functions
+work in `docs/roadmaps/0_0_8_plan.md`, step 2b. The program is
+`tests/programs/generics/failing/runtime/ki_366_unannotated_operator.flx`.
+
+**Workaround:** write the signature with its bound.
+
+### KI-365 — A local variable named like a prelude function is checked against that function's type
+
+**Severity:** Medium (a correct program is refused; another name works) · **Area:** calls (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** a fixture for [KI-327](known_issues_resolved.md#ki-327)
+
+```flux
+fn main() with IO {
+    let log = \x -> x + 1
+    print(log(8))
+}
+```
+
+This should print `9`. Both backends stop with `E300`, "argument 1 to `log` does not
+match the imported boundary type", because the prelude's `log` takes a `Float`. Type
+inference uses the local one. The check of an imported function's argument types,
+which runs after it, seems to find the function by name alone; that isn't confirmed.
+
+**Workaround:** give the variable another name.
+
 ### KI-362 — An operator on two values of a user type ignores the type's instance
 
 **Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`is_concrete_operand`, `src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](known_issues_resolved.md#ki-071)
@@ -501,27 +542,6 @@ The first sum is a new `Float`, passed to the second `+` as an owned argument.
 
 `constrained_fn_as_value_ki090.flx` allows its 8 blocks under this KI.
 
-### KI-327 — A class method passed as a value panics
-
-**Severity:** High (a correct program compiles and then fails; a lambda works around it) · **Area:** `infer_identifier_expression` (`src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`, `vm` and `llvm`) · **From:** [KI-090](known_issues_resolved.md#ki-090)
-
-```flux
-fn main() with IO { print(map([1, 2], show)) }
-```
-
-```
-native, and the VM with the cache:  error[E1009]: No instance of Show.show for the given type
-VM without the cache:               error[E1000]: wrong number of arguments: want=2, got=1
-```
-
-A call of a class method raises the predicate its dictionary comes from. The
-bare name raises none, so the value is the method's dispatch stub, which only
-panics. A constrained function used as a value raises its predicates since it
-was written, and KI-090 gave it its dictionaries; a method needs the predicate
-too.
-
-**Workaround:** `map([1, 2], \x -> show(x))`.
-
 ### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int`
 
 **Severity:** Medium (loud, but a correct program is refused) · **Area:** Type inference, generalising a nested definition; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** [KI-090](known_issues_resolved.md#ki-090)
@@ -821,7 +841,7 @@ a specialised function's types as its instantiation's.
 
 That program was KI-090's fixture. KI-090 is fixed since, so it prints `8`
 with and without the cache. The difference is still there for
-[KI-327](#ki-327): a class method passed to a function that takes
+[KI-327](known_issues_resolved.md#ki-327): a class method passed to a function that takes
 `(Int) -> String` fails at the call without the cache, and inside the function
 with it.
 
