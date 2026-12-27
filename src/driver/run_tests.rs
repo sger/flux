@@ -895,6 +895,7 @@ mod tests {
                 "--analyze",
                 "--strict",
                 "--debug=full",
+                "--lto",
                 "--roots-only",
                 "--root",
                 "tests",
