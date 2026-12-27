@@ -416,7 +416,7 @@ The typed lint's scope check (`src/core/passes/lint/type_scope.rs`) leaves out
 a type variable that was out of scope before the pass, for this issue.
 
 **Workaround:** define the helper at the top level with a signature,
-`fn dbl<a: Num>(a: a) -> a`. A nested one stops on the VM ([KI-326](#ki-326)).
+`fn dbl<a: Num>(a: a) -> a`.
 
 ### KI-330 — Natively, a module's cached object doesn't say whether it was compiled as the entry file
 
@@ -521,45 +521,6 @@ was written, and KI-090 gave it its dictionaries; a method needs the predicate
 too.
 
 **Workaround:** `map([1, 2], \x -> show(x))`.
-
-### KI-326 — On the VM, a nested function with a class constraint gets no dictionary
-
-**Severity:** High (a correct program compiles and then fails) · **Area:** the AST compiler, `compile_function_statement` (`src/compiler/statement.rs`) and `build_dictionary_elaborated_call` (`src/compiler/expression.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`); natively both programs are right · **From:** [KI-090](known_issues_resolved.md#ki-090)
-
-```flux
-fn main() with IO {
-    fn dbl<a: Num>(x: a) -> a { x + x }
-    print(dbl(2))   // VM: E1000, want=3, got=2; with the cache, E1009
-}
-```
-
-The VM compiles a function with a nested function, a lambda or a handler from
-the AST, and works out dictionaries again there from types. It finds a
-function's constraints by looking its name up at the top level, so a nested
-function has none.
-
-It also names a dictionary after its class. When a nested function and the one
-around it are constrained on the same class, both dictionaries have one name,
-and a use of the outer one gets the inner one:
-
-```flux
-fn use(f: (Int) -> Int) -> Int { f(1) }
-
-fn outer<a: Num>(x: a) -> a {
-    fn inner<b: Num>(y: b) {
-        let n = use(\k -> k + 1)
-        let z = y + y
-        x + x                       // VM: E1004, adds with Num<Float>
-    }
-    inner(1.5)
-}
-
-fn main() with IO { print(outer(2)) }
-```
-
-**Likely fix:** read both from the solver's evidence, which has every
-definition's parameters and every call's dictionaries by id. A constrained
-function passed as a value already does (`src/compiler/constrained_value.rs`).
 
 ### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int`
 
@@ -1454,58 +1415,6 @@ carry the effects, so the check belongs in inference. This isn't KI-271,
 which loses a call to a *named* function: here neither of the VM's compilers
 reports it. Examples: `.verify/ki272/`.
 
-### KI-270 — On the VM, a class method given a record field read directly finds no instance
-
-**Severity:** Medium (it stops the program; binding the field first is the workaround) · **Area:** the VM's AST compiler, class dispatch (`try_resolve_class_method_call` and `class_call_type_args` in `src/compiler/expression.rs`) · **Verified:** 2026-12-10, at 4ef8fc03, with and without `-O` and the cache; the fuzz case also fails at 4a0815e7, before T15 · **From:** `cargo xtask fuzz --seed 11 --with classes,values,effects`, case 6, reduced from 126 lines to 13
-
-```flux
-data Rec { Rec { flag: Bool } }
-
-class C<a> {
-    fn m(x: a) -> String
-}
-
-instance C<Bool> {
-    fn m(x) { "bool" }
-}
-
-instance C<String> {
-    fn m(x) { "string" }
-}
-
-fn main() with IO {
-    let r = Rec { flag: true }
-    print(m(r.flag))
-}
-```
-
-Natively this prints `"bool"`. The VM stops with `error[E1009]: panic: No
-instance of C.m for the given type`, at `m`. What matters is that the
-argument is `r.flag` itself and the class has more than one instance:
-
-| Call | VM |
-|---|---|
-| `m(r.flag)`, in a function with a lambda or a handler, such as `main` | E1009 |
-| `let b = r.flag`, then `m(b)` | `"bool"` |
-| `m(match r { Rec { flag: b } -> b })` | `"bool"` |
-| `m(true)`, `m(yes())` | `"bool"` |
-| `m(r.n)` where `C<Int>` is the only instance | works |
-
-A function with a class constraint fails on the same argument in another
-way. With `fn same<a: Eq>(x: a, y: a) -> Bool { x == y }` and an Int field
-`n`, `same(r.n, 1)` stops with `error[E1000]: wrong number of arguments:
-want=3, got=2` on the VM, and prints `true` natively.
-
-Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
-function the VM's CFG path compiles. Since [KI-250](known_issues_resolved.md#ki-250)'s fix that is most
-functions, and a helper with either call above works. `main` still fails,
-because its `print` puts a handler in it and the AST compiler takes it
-([KI-279](#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
-suggest it doesn't have the field read's type, finds no single instance, and
-calls the class's panicking stub. A class with one instance needs no type.
-Where the type is lost hasn't been traced. This isn't
-[KI-178](#ki-178), which needs a method named like a prelude function.
-
 ### KI-269 — A destructured pair stays alive until its last field is read, so an array taken out of it is copied at its next change
 
 **Severity:** Low (a program does more work, and a helper function avoids it) · **Area:** Aether's drop placement for a matched value's fields; seen natively (`plan_expr`, `src/aether/insert.rs`) · **Verified:** 2026-12-10, at 4ef8fc03, natively with `--debug-heap` and `FLUX_HEAP_STATS=1` · **From:** Perf Gaps task T15, qsort's first in-place version
@@ -2152,44 +2061,6 @@ raised (Size) has no answer that can be built` on all four ways, where
 `E476 Ambiguous Type Variable` would say what to fix. With
 `let b: Box<Int> = Empty` before the call it prints `0`. `cargo xtask fuzz`
 only calls a method on a generic type's value through an annotated variable.
-
-### KI-178 — On the VM, a class method named like a prelude function panics when `main` calls it
-
-**Severity:** Medium · **Area:** VM, type classes, name resolution; the cause isn't traced · **Verified:** 2026-11-10 (35c3fce3) · **From:** 0190 S17a (a probe written while checking the exit plant)
-
-```flux
-class Two<a> {
-    fn first(x: a) -> Int
-    fn second(x: a) -> Int
-}
-
-instance Two<Int> {
-    fn first(x) { x + 1 }
-    fn second(x) { x + 100 }
-}
-
-fn main() with IO {
-    print(first(5))
-}
-```
-
-On `vm` and `vm_opt` this stops with `error[E1009]: panic: No instance of
-Two.first for the given type`, at `first`, called from `main`. On `llvm` and
-`llvm_opt` it prints `6`. It needs both of these:
-- the method shares its name with a prelude function. The prelude has
-  `first` (`Flow.List`, `Flow.Array`, `Flow.Async`). `second(5)` in the same
-  program prints `105`, and so does a one-method class whose method is
-  `only`;
-- the call is in `main`. `fn helper() -> Int { first(5) }` called from `main`
-  prints `6` on the VM.
-
-Core keeps a panicking stub for each class method
-(`letrec first = λ__x0. panic("No instance of Two.first …")`), and the call in
-`main` reaches it on the VM. The VM compiles `main`'s body by its own path
-([KI-118](#ki-118)). [KI-091](known_issues_resolved.md#ki-091) fixed a user *function* losing to a
-prelude function of the same name. A class method was not covered.
-
-The fuzz generator names its methods `m<n>`, so it can't produce this.
 
 ### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it
 

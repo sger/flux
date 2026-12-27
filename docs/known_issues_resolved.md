@@ -6,6 +6,175 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-326 — On the VM, a nested function with a class constraint gets no dictionary — FIXED 2026-12-27
+
+**Severity:** High (a correct program compiles and then fails) · **Area:** the AST compiler, `compile_function_statement` (`src/compiler/statement.rs`) and `build_dictionary_elaborated_call` (`src/compiler/expression.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`); natively both programs are right · **From:** [KI-090](#ki-090)
+
+```flux
+fn main() with IO {
+    fn dbl<a: Num>(x: a) -> a { x + x }
+    print(dbl(2))   // VM: E1000, want=3, got=2; with the cache, E1009
+}
+```
+
+The VM compiles a function with a nested function, a lambda or a handler from
+the AST, and works out dictionaries again there from types. It finds a
+function's constraints by looking its name up at the top level, so a nested
+function has none.
+
+It also names a dictionary after its class. When a nested function and the one
+around it are constrained on the same class, both dictionaries have one name,
+and a use of the outer one gets the inner one:
+
+```flux
+fn use(f: (Int) -> Int) -> Int { f(1) }
+
+fn outer<a: Num>(x: a) -> a {
+    fn inner<b: Num>(y: b) {
+        let n = use(\k -> k + 1)
+        let z = y + y
+        x + x                       // VM: E1004, adds with Num<Float>
+    }
+    inner(1.5)
+}
+
+fn main() with IO { print(outer(2)) }
+```
+
+**Likely fix:** read both from the solver's evidence, which has every
+definition's parameters and every call's dictionaries by id. A constrained
+function passed as a value already does (`src/compiler/constrained_value.rs`).
+
+**Fixed 2026-12-27.** The AST compiler takes dictionaries from the solver's
+evidence, as Core lowering does (`call_with_evidence`,
+`src/compiler/constrained_value.rs`), and the code that looked them up by name
+and type is gone. A nested function's dictionary parameters come from its own
+definition, and each has a name of its own, so an inner one no longer hides an
+outer one. The same change fixed [KI-178](#ki-178) and [KI-363](#ki-363).
+
+Tests: `tests/parity/closure_nested_constrained_function_ki326.flx` and
+`tests/programs/generics/working/accepts/constraint_nested_function.flx`.
+
+### KI-363 — On the VM, a nested function named like a class method is taken for the method — FIXED 2026-12-27
+
+**Severity:** High (a silent wrong answer) · **Area:** the AST compiler, calls (`src/compiler/expression.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `vm_opt`) · **From:** the fix of [KI-326](#ki-326)
+
+```flux
+fn main() with IO {
+    fn add(a: Int, b: Int) -> Int { a * 100 + b }
+    let f = \x -> x
+    print(add(2, 3))
+}
+```
+
+On the VM this printed `5`, the answer of `Num`'s or `Add`'s own `add`. Natively
+it prints `203`. The AST compiler asked only whether a class has a method of that
+name, not whether the name was bound to something else.
+
+**Fixed 2026-12-27** with [KI-326](#ki-326). A call is a method's only when type
+inference recorded it as one. Test:
+`tests/parity/closure_nested_function_named_like_method_ki363.flx`.
+
+### KI-178 — On the VM, a class method named like a prelude function panics when `main` calls it — FIXED 2026-12-27
+
+**Severity:** Medium · **Area:** VM, type classes, name resolution; the cause isn't traced · **Verified:** 2026-11-10 (35c3fce3) · **From:** 0190 S17a (a probe written while checking the exit plant)
+
+```flux
+class Two<a> {
+    fn first(x: a) -> Int
+    fn second(x: a) -> Int
+}
+
+instance Two<Int> {
+    fn first(x) { x + 1 }
+    fn second(x) { x + 100 }
+}
+
+fn main() with IO {
+    print(first(5))
+}
+```
+
+On `vm` and `vm_opt` this stops with `error[E1009]: panic: No instance of
+Two.first for the given type`, at `first`, called from `main`. On `llvm` and
+`llvm_opt` it prints `6`. It needs both of these:
+- the method shares its name with a prelude function. The prelude has
+  `first` (`Flow.List`, `Flow.Array`, `Flow.Async`). `second(5)` in the same
+  program prints `105`, and so does a one-method class whose method is
+  `only`;
+- the call is in `main`. `fn helper() -> Int { first(5) }` called from `main`
+  prints `6` on the VM.
+
+Core keeps a panicking stub for each class method
+(`letrec first = λ__x0. panic("No instance of Two.first …")`), and the call in
+`main` reaches it on the VM. The VM compiles `main`'s body by its own path
+([KI-118](known_issues.md#ki-118)). [KI-091](#ki-091) fixed a user *function* losing to a
+prelude function of the same name. A class method was not covered.
+
+The fuzz generator names its methods `m<n>`, so it can't produce this.
+
+**Fixed 2026-12-27** with [KI-326](#ki-326). The VM's own path chose what
+`first` means again from its name. It now follows the evidence type inference
+recorded for the call. Test:
+`tests/parity/class_method_named_like_prelude_function_ki178.flx`.
+
+### KI-270 — On the VM, a class method given a record field read directly finds no instance — FIXED 2026-12-27
+
+**Severity:** Medium (it stops the program; binding the field first is the workaround) · **Area:** the VM's AST compiler, class dispatch (`try_resolve_class_method_call` and `class_call_type_args` in `src/compiler/expression.rs`) · **Verified:** 2026-12-10, at 4ef8fc03, with and without `-O` and the cache; the fuzz case also fails at 4a0815e7, before T15 · **From:** `cargo xtask fuzz --seed 11 --with classes,values,effects`, case 6, reduced from 126 lines to 13
+
+```flux
+data Rec { Rec { flag: Bool } }
+
+class C<a> {
+    fn m(x: a) -> String
+}
+
+instance C<Bool> {
+    fn m(x) { "bool" }
+}
+
+instance C<String> {
+    fn m(x) { "string" }
+}
+
+fn main() with IO {
+    let r = Rec { flag: true }
+    print(m(r.flag))
+}
+```
+
+Natively this prints `"bool"`. The VM stops with `error[E1009]: panic: No
+instance of C.m for the given type`, at `m`. What matters is that the
+argument is `r.flag` itself and the class has more than one instance:
+
+| Call | VM |
+|---|---|
+| `m(r.flag)`, in a function with a lambda or a handler, such as `main` | E1009 |
+| `let b = r.flag`, then `m(b)` | `"bool"` |
+| `m(match r { Rec { flag: b } -> b })` | `"bool"` |
+| `m(true)`, `m(yes())` | `"bool"` |
+| `m(r.n)` where `C<Int>` is the only instance | works |
+
+A function with a class constraint fails on the same argument in another
+way. With `fn same<a: Eq>(x: a, y: a) -> Bool { x == y }` and an Int field
+`n`, `same(r.n, 1)` stops with `error[E1000]: wrong number of arguments:
+want=3, got=2` on the VM, and prints `true` natively.
+
+Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
+function the VM's CFG path compiles. Since [KI-250](#ki-250)'s fix that is most
+functions, and a helper with either call above works. `main` still fails,
+because its `print` puts a handler in it and the AST compiler takes it
+([KI-279](known_issues.md#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
+suggest it doesn't have the field read's type, finds no single instance, and
+calls the class's panicking stub. A class with one instance needs no type.
+Where the type is lost hasn't been traced. This isn't
+[KI-178](#ki-178), which needs a method named like a prelude function.
+
+**Fixed 2026-12-27.** Both calls were already right at 97a69c0d, before
+[KI-326](#ki-326)'s fix; which change did it wasn't traced. That fix then removed
+the code that chose the instance from argument types. Test:
+`tests/parity/class_method_on_a_field_read_ki270.flx`.
+
 ### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it — FIXED 2026-12-26
 
 **Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
@@ -1448,8 +1617,8 @@ types.
 The VM still failed, for a reason the second attempt missed: `main` handles its
 effects, so the VM compiles it from the AST and never reads that Core. The AST
 compiler now makes the same lambda from the same evidence
-(`src/compiler/constrained_value.rs`). A nested constrained function still
-fails there ([KI-326](known_issues.md#ki-326)), called or passed.
+(`src/compiler/constrained_value.rs`). A nested constrained function failed
+there until [KI-326](#ki-326) was fixed.
 
 `constrained_fn_as_value_ki090.flx` covers it.
 
@@ -2777,7 +2946,7 @@ Such a function needs the CFG path, which passes dictionaries from the
 evidence; the AST compiler can't. So what the checks before the CFG path find
 is ignored, and the CFG path reports none of these. KI-271's fix compiles the
 body with the AST compiler first and keeps only its effect errors, since it
-also reports errors that aren't there ([KI-270](known_issues.md#ki-270)). Keeping these
+also reports errors that aren't there ([KI-270](#ki-270)). Keeping these
 codes as well may be enough. Examples, with a control for each:
 `.verify/ki273/`.
 
