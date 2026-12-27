@@ -35,6 +35,7 @@ fn run_native(scratch: &Scratch, file: &str) -> String {
         .arg("--native")
         .args(scratch.cache_args())
         .env("NO_COLOR", "1")
+        .envs([scratch::NO_VERIFY_EACH])
         .output()
         .expect("run flux");
     assert!(
