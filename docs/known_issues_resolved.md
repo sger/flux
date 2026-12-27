@@ -6,6 +6,48 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-362 — An operator on two values of a user type ignores the type's instance — FIXED 2026-12-27
+
+**Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](#ki-071)
+
+```flux
+data W { W(Int) }
+
+instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+fn main() with IO { print(W(2) == W(3)) }
+```
+
+This prints `false`, though the instance says every `W` equals every other. With
+an `Ord<W>` instance, `W(2) < W(3)` stops with `E1009`, "cannot compare Adt with
+OpGreaterThan". An imported type does the same, in its own module too.
+
+An operator becomes a call of its class's method only when the type of an operand
+isn't known. When both are known, it is left as the comparison of built-in values,
+which is right for `Int`, `Float` and `String` but not for a type with an instance.
+In a function with a bound, such as `fn bigger<a: Ord>(x: a, y: a)`, the instance
+is used.
+
+**Workaround:** call the method, `eq(a, b)` or `lt(a, b)`.
+
+**Fixed 2026-12-27.** An operator is lowered from the instance inference found for it,
+on both paths (`EvidenceMap::operator_method`, `src/types/evidence.rs`): a call of that
+instance's method, or the built-in instruction on the primitive types and wherever the
+two give the same answer. The rewrite by name in `src/ast/desugar.rs` is gone, and with
+it the second inference run it needed and the chance that a program's own function
+called `eq` was the one called.
+
+These ignored the instance as well, and are fixed with it: a value inside a tuple, an
+array or an `Either`, a field of a type that derives `Eq` (`src/types/derived_eq.rs`),
+and an operator inside an instance's own method. Every test of an operator on a user
+type was in a function with a bound, or used a derived `Eq`.
+
+Tests: `tests/parity/adt_operator_uses_eq_instance_ki362.flx`,
+`tests/parity/adt_operator_uses_ord_instance_ki362.flx`,
+`tests/parity/adt_operator_beside_own_eq_function_ki362.flx`,
+`tests/parity/derived_eq_uses_field_instance_ki362.flx` and
+`tests/parity/import_operator_uses_eq_instance_ki362.flx`.
+
 ### KI-327 — A class method passed as a value panics — FIXED 2026-12-27
 
 **Severity:** High (a correct program compiles and then fails; a lambda works around it) · **Area:** `infer_identifier_expression` (`src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`, `vm` and `llvm`) · **From:** [KI-090](#ki-090)

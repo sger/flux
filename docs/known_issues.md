@@ -166,25 +166,30 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
-### KI-366 — An operator in a function without annotations ignores the type's instance
+### KI-366 — An operator in an imported function without annotations ignores the type's instance
 
-**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** the plan for [KI-362](#ki-362)
+**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (c5581bd3, `vm` and `llvm`) · **From:** the plan for [KI-362](known_issues_resolved.md#ki-362)
 
 ```flux
+// Ki366Same.flx
+module Ki366Same { public fn same(a, b) { a == b } }
+
+// main.flx
+import Ki366Same as Same
+
 data W { W(Int) }
 
 instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
 
-fn same(a, b) { a == b }
-
-fn main() with IO { print(same(W(2), W(3))) }
+fn main() with IO { print(Same.same(W(2), W(3))) }
 ```
 
 This prints `false`, though the instance says every `W` equals every other. `same`
 works on any type, but nothing in it asks for an `Eq` dictionary, so callers pass none
 and `==` compares the values field by field. The fix is to infer the bound, as if
 `fn same<a: Eq>(a: a, b: a) -> Bool` were written, which is the constrained functions
-work in `docs/roadmaps/0_0_8_plan.md`, step 2b. The program is
+work in `docs/roadmaps/0_0_8_plan.md`, step 2b. A call in `same`'s own file is right,
+since `same` then has the type that call gives it. The program is
 `tests/programs/generics/failing/runtime/ki_366_unannotated_operator.flx`.
 
 **Workaround:** write the signature with its bound.
@@ -206,30 +211,6 @@ inference uses the local one. The check of an imported function's argument types
 which runs after it, seems to find the function by name alone; that isn't confirmed.
 
 **Workaround:** give the variable another name.
-
-### KI-362 — An operator on two values of a user type ignores the type's instance
-
-**Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`is_concrete_operand`, `src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](known_issues_resolved.md#ki-071)
-
-```flux
-data W { W(Int) }
-
-instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
-
-fn main() with IO { print(W(2) == W(3)) }
-```
-
-This prints `false`, though the instance says every `W` equals every other. With
-an `Ord<W>` instance, `W(2) < W(3)` stops with `E1009`, "cannot compare Adt with
-OpGreaterThan". An imported type does the same, in its own module too.
-
-An operator becomes a call of its class's method only when the type of an operand
-isn't known. When both are known, it is left as the comparison of built-in values,
-which is right for `Int`, `Float` and `String` but not for a type with an instance.
-In a function with a bound, such as `fn bigger<a: Ord>(x: a, y: a)`, the instance
-is used.
-
-**Workaround:** call the method, `eq(a, b)` or `lt(a, b)`.
 
 ### KI-361 — Natively, a program that declares its own `JsonFloat` crashes when it reads a parsed Float
 
@@ -492,7 +473,7 @@ and is imported later brings a second `flux_main`: "duplicate symbol
 
 ### KI-329 — `List.sort` and `List.sort_by` fail on a user type with an `Ord` instance
 
-**Severity:** High (a correct program compiles and then fails) · **Area:** operator desugaring for library files (`desugar_changed_program`, `src/compiler/mod.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](known_issues_resolved.md#ki-076)
+**Severity:** High (a correct program compiles and then fails) · **Area:** the library (`merge_by_key`, `lib/Flow/List.flx`) · **Verified:** 2026-12-23 (`feat/typed-core-p2` on `vm` and `llvm`) · **From:** [KI-076](known_issues_resolved.md#ki-076)
 
 ```flux
 data V { V(Int) }
@@ -519,10 +500,9 @@ error[E1009]: cannot compare Adt with OpLessThanOrEqual
   lib/Flow/List.flx:621:32
 ```
 
-An operator on a type parameter becomes a call of its class's method, except in
-the files of the standard library, where that step is skipped. So
-`key_fn(a) <= key_fn(b)` in `merge_by_key` stays a comparison of built-in
-values, whatever the `Ord` instance says.
+`merge_by_key`, which compares the keys, has no `Ord` bound, so it is given no
+dictionary and `key_fn(a) <= key_fn(b)` stays a comparison of built-in values,
+whatever the `Ord` instance says.
 
 **Workaround:** a sort of your own that calls `lte` or `compare`.
 
@@ -2774,18 +2754,20 @@ handler at line 36, and its backtraces listed the frames in a different
 order. The compiler hadn't changed since a run where it passed, and rerun
 alone the fixture passed 5 of 5 (`feat/typed-core`).
 
-### KI-157 — A map key or ordering operand that is not an Int, Bool or String type-checks, then stops at run time
+### KI-157 — A map key that is not an Int, Bool or String type-checks, then stops at run time
 
 **Severity:** Medium (was High until 2026-11-02: natively the answers were silently wrong) · **Area:** types, maps, native runtime (`set`, `lib/Flow/Map.flx`; `check_key`, `runtime/c/hamt.c`; `check_ordered`, `runtime/c/flux_rt.c`) · **Verified:** 2026-11-02 (3f23e523, and the same at 5ccdd74f) · **From:** planning static nullary constructors (native runtime roadmap task 6a)
 
 **Now:** both backends stop with the same error. Natively, `Map.set`, `get`,
 `has` and `delete` refuse such a key with the VM's E1004, a map literal and
-`m[key]` with its E1009 (`unusable as hash key`), and `<`, `<=`, `>` and `>=`
-on tuples, lists, arrays and constructors with its E1009 (`cannot compare`):
-`flux_hamt_key_ok` and `check_key` in `runtime/c/hamt.c`, `check_ordered` in
-`runtime/c/flux_rt.c`, and one fixture per case, `tests/parity/map_*_refused.flx`
-and `tuple_ordering_refused.flx`. What stays open is that the types accept
+`m[key]` with its E1009 (`unusable as hash key`):
+`flux_hamt_key_ok` and `check_key` in `runtime/c/hamt.c`, and one fixture per
+case, `tests/parity/map_*_refused.flx`. What stays open is that the types accept
 these programs; proposal 0194 (a `Hash` class for map keys) closes it.
+
+The ordering half is fixed: `<`, `<=`, `>` and `>=` use the type's `Ord`
+instance ([KI-362](known_issues_resolved.md#ki-362)), which tuples, lists and arrays have, and a type
+without one is refused with E444 (`tests/parity/tuple_ordering_ki157.flx`).
 
 What it was, natively, before the refusal:
 
