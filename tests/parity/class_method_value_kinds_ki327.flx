@@ -1,0 +1,57 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-327: a class method as a value, for each way its instance is found.
+// parity-expected-stdout-begin
+// true
+// true
+// false
+// "s"
+// true
+// [2, 3]
+// 7
+// 8
+// ["p"]
+// parity-expected-stdout-end
+
+class Def<a> { fn def(n: Int) -> a }
+instance Def<Int> { fn def(n) { n } }
+instance Def<String> { fn def(n) { "s" } }
+
+class Conv<a, b> { fn conv(x: a) -> b }
+instance Conv<Int, String> { fn conv(x) { "is" } }
+instance Conv<Int, Bool> { fn conv(x) { true } }
+
+class Over<f> { fn over<a, b>(x: f<a>, g: (a) -> b) -> f<b> }
+instance Over<List> { fn over(x, g) { map(x, g) } }
+
+class Log<a> { fn note(x: a) -> Unit with IO }
+instance Log<Int> { fn note(x) with IO { print(x) } }
+instance Log<String> { fn note(x) with IO { print("s") } }
+
+fn pick<a: Ord>(f: (a, a) -> Bool, x: a, y: a) -> Bool { f(x, y) }
+fn same<a: Ord>(x: a, y: a) -> Bool { pick(eq, x, y) }
+fn use(h: (List<Int>, (Int) -> Int) -> List<Int>) -> List<Int> { h([1, 2], \x -> x + 1) }
+fn run(f: (Int) -> Unit with IO) -> Unit with IO { f(7) }
+fn apply(show: (Int) -> String) -> List<String> { map([1], show) }
+
+fn main() with IO {
+    // An instance that takes a dictionary of its own.
+    let lists: (List<Int>, List<Int>) -> Bool = eq
+    print(lists([1], [1]))    // true
+    // The dictionary a bound's superclass holds.
+    print(same(2, 2))         // true
+    print(same("a", "b"))     // false
+    // The instance is known from the result.
+    let make: (Int) -> String = def
+    print(make(1))            // "s"
+    let convert: (Int) -> Bool = conv
+    print(convert(1))         // true
+    // A class of type constructors.
+    print(use(over))          // [2, 3]
+    // A method with an effect.
+    run(note)                 // 7
+    let again: (Int) -> Unit with IO = note
+    again(8)                  // 8
+    // A parameter named like a method is the parameter.
+    print(apply(\x -> "p"))   // ["p"]
+}
