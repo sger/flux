@@ -439,17 +439,6 @@ pub struct ResolvedDictionaryRef {
     pub context_args: Vec<ResolvedDictionaryRef>,
 }
 
-/// One dictionary required by a matched contextual instance.  `dictionary`
-/// is `None` when the required type is still polymorphic and must be supplied
-/// by the current function's contextual dictionary parameter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InstanceContextDictionaryRequest {
-    pub class_name: Identifier,
-    pub class_id: ClassId,
-    pub type_args: Vec<InferType>,
-    pub dictionary: Option<ResolvedDictionaryRef>,
-}
-
 /// When [`ClassEnv::collect_from_statements_with`] checks that every instance
 /// supplies its class's superclass evidence.
 ///
@@ -2940,42 +2929,6 @@ impl ClassEnv {
             .collect::<Option<Vec<_>>>()?;
 
         Some(ResolvedDictionaryRef { dict_name, context_args })
-    }
-
-    pub(crate) fn resolve_instance_context_dictionary_requests_by_id(
-        &self,
-        class_id: ClassId,
-        actual_type_args: &[InferType],
-        interner: &Interner,
-    ) -> Option<Vec<InstanceContextDictionaryRequest>> {
-        let (instance, subst) =
-            self.resolve_instance_with_subst_by_id(class_id, actual_type_args, interner)?;
-
-        instance
-            .context
-            .iter()
-            .enumerate()
-            .map(|(index, constraint)| {
-                let type_args = constraint
-                    .type_args
-                    .iter()
-                    .map(|arg| instantiate_instance_type_expr(arg, &subst, interner))
-                    .collect::<Option<Vec<_>>>()?;
-                let context_id = instance
-                    .context_class_ids
-                    .get(index)
-                    .copied()
-                    .or_else(|| self.unique_class_id(constraint.class_name))?;
-                let dictionary =
-                    self.resolve_dictionary_ref_by_id(context_id, &type_args, interner);
-                Some(InstanceContextDictionaryRequest {
-                    class_name: constraint.class_name,
-                    class_id: context_id,
-                    type_args,
-                    dictionary,
-                })
-            })
-            .collect()
     }
 
     /// Expand a pre-interned `__dict_{Class}_{Type}` name into the ordered

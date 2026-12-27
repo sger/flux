@@ -1,7 +1,7 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: tests/programs/generics/failing/runtime/ki_326_nested_constrained_fn.flx
+Fixture: tests/programs/generics/working/accepts/constraint_nested_function.flx
 == compile ==
 ok
 == diagnostics ==

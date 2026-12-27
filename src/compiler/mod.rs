@@ -1292,6 +1292,9 @@ pub struct Compiler {
     pub(super) evidence_map: crate::types::evidence::EvidenceMap,
     /// The function of the call being compiled, which isn't used as a value.
     pub(super) compiling_callee: Option<ExprId>,
+    /// The names of each nested function's dictionary parameters, by its id in
+    /// the file being compiled.
+    pub(super) nested_dictionaries: HashMap<ExprId, Vec<Symbol>>,
     pub(super) contextual_function_contracts: HashMap<ExprId, FunctionContract>,
     /// The current unit's private module members' schemes, by (module,
     /// member). Never exported: a private member is in no interface.
@@ -1936,6 +1939,7 @@ impl Compiler {
             type_records: Default::default(),
             evidence_map: crate::types::evidence::EvidenceMap::new(),
             compiling_callee: None,
+            nested_dictionaries: HashMap::new(),
             contextual_function_contracts: HashMap::new(),
             private_member_schemes: HashMap::new(),
             cached_member_schemes: HashMap::new(),
@@ -2021,6 +2025,7 @@ impl Compiler {
         self.type_env = TypeEnv::new();
         self.hm_expr_types.clear();
         self.type_records = Default::default();
+        self.nested_dictionaries.clear();
         self.contextual_function_contracts.clear();
         self.function_effects.clear();
         self.function_param_effect_rows.clear();
