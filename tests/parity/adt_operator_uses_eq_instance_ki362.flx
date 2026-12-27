@@ -19,6 +19,7 @@
 // true
 // true
 // true
+// true
 // parity-expected-stdout-end
 
 data Name { Name(String, Int) }
@@ -43,6 +44,8 @@ instance Eq<Pair> {
 
 fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
 
+fn alike(x, y) { x == y }
+
 fn main() with IO {
     let a = Name("a", 1)
     let b = Name("a", 2)
@@ -63,5 +66,6 @@ fn main() with IO {
     print(Pair(a, c) == Pair(b, c))          // true
     let equal = \x -> x == a
     print(equal(b))                          // true
+    print(alike(a, b))                       // true
     print([1, 2] == [1, 2])                  // true
 }

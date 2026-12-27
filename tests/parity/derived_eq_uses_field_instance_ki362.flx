@@ -1,0 +1,72 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-362: a derived `Eq` compared its fields with the built-in rule, so a
+//       field's own instance was ignored. A field whose type has no instance,
+//       such as a function, still is compared with it.
+// parity-expected-stdout-begin
+// true
+// false
+// true
+// false
+// true
+// true
+// true
+// true
+// false
+// true
+// false
+// true
+// false
+// true
+// true
+// parity-expected-stdout-end
+
+data W { W(Int, Int) }
+
+fn key(w: W) -> Int { match w { W(k, _) -> k } }
+
+// Two are equal when their first number is.
+instance Eq<W> {
+    fn eq(x, y) { key(x) == key(y) }
+    fn neq(x, y) { key(x) != key(y) }
+}
+
+alias Ws = List<W>
+
+data Named { Named { name: W, pair: (W, Int) } } deriving (Eq)
+data Through { Through(Ws) } deriving (Eq)
+data Tree { Leaf(W), Node(Tree, Tree), Tip } deriving (Eq)
+data Box<a> { Box(a, W) } deriving (Eq)
+data Plain<a> { Plain(a) } deriving (Eq)
+data Fn { Fn((Int) -> Int, W) } deriving (Eq)
+
+// Each has the other as a field, and only one of them has a `W`.
+data Outer { Outer(Inner), Empty } deriving (Eq)
+data Inner { Inner(Outer, W) } deriving (Eq)
+
+fn inc(x: Int) -> Int { x + 1 }
+
+fn same<a: Eq>(x: a, y: a) -> Bool { [x] == [y] && Some(x) == Some(y) && !(x != y) }
+
+fn main() with IO {
+    let a = W(1, 1)
+    let b = W(1, 2)
+    let c = W(2, 1)
+    let left = Named { name: a, pair: (a, 1) }
+    let right = Named { name: b, pair: (b, 1) }
+    print(left == right)                                             // true
+    print(left == Named { name: b, pair: (c, 1) })                   // false
+    print(Through([a]) == Through([b]))                              // true
+    print(Through([a]) == Through([c]))                              // false
+    print(Node(Leaf(a), Tip) == Node(Leaf(b), Tip))                  // true
+    print(Node(Leaf(a), Tip) != Node(Leaf(c), Tip))                  // true
+    print(Node(Leaf(a), Tip) != Node(Leaf(a), Leaf(a)))              // true
+    print(Box(1, a) == Box(1, b))                                    // true
+    print(Box(1, a) == Box(2, b))                                    // false
+    print(Plain(a) == Plain(b))                                      // true
+    print(Plain(1) == Plain(2))                                      // false
+    print(Outer(Inner(Empty, a)) == Outer(Inner(Empty, b)))          // true
+    print(Outer(Inner(Empty, a)) == Outer(Inner(Outer(Inner(Empty, a)), a)))  // false
+    print(Fn(inc, a) == Fn(inc, b))                                  // true
+    print(same(a, b))                                                // true
+}

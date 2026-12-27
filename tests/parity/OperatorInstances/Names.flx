@@ -1,0 +1,19 @@
+// The module half of ../import_operator_uses_eq_instance_ki362.flx.
+
+module OperatorInstances.Names {
+    public data Name { Name(String, Int) }
+
+    fn text(n: Name) -> String { match n { Name(s, _) -> s } }
+
+    // Two names are equal when their text is, whatever the number.
+    public instance Eq<Name> {
+        fn eq(x, y) { text(x) == text(y) }
+        fn neq(x, y) { text(x) != text(y) }
+    }
+
+    public data Entry { Entry(Name, Bool) } deriving (Eq)
+
+    public data Tagged<a> { Tagged(Int, a) } deriving (Eq)
+
+    public fn same_entry(x: Entry, y: Entry) -> Bool { x == y }
+}

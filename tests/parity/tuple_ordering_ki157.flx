@@ -1,0 +1,16 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-157: natively `<` on two tuples was accepted and gave a wrong answer,
+//       where the VM stopped. Tuples have an `Ord` instance now, which compares
+//       them from the left.
+// parity-expected-stdout-begin
+// false
+// true
+// parity-expected-stdout-end
+
+fn pair(a: Int, b: Int) -> (Int, Int) { (a, b) }
+
+fn main() with IO {
+    print(pair(1, 2) < pair(0, 9))   // false
+    print(pair(1, 2) < pair(1, 9))   // true
+}
