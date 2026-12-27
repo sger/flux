@@ -749,9 +749,15 @@ impl<'a> InferCtx<'a> {
         method: &MethodSig,
     ) -> Scheme {
         let mut scheme = class.method_scheme(method, self.interner);
-        normalize_scheme(&mut scheme, class_env, self.interner);
-        scheme.infer_type = self.expand_type_effect_aliases(&scheme.infer_type);
+        self.normalize_method_scheme(&mut scheme, class_env);
         scheme
+    }
+
+    /// Reduce the associated types and expand the effect aliases in the type a
+    /// class declares for a method.
+    fn normalize_method_scheme(&self, scheme: &mut Scheme, class_env: &ClassEnv) {
+        normalize_scheme(scheme, class_env, self.interner);
+        scheme.infer_type = self.expand_type_effect_aliases(&scheme.infer_type);
     }
 
     /// Check if a name is a known class method. Returns its canonical class

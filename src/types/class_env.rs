@@ -189,6 +189,25 @@ impl ClassDef {
         });
         crate::types::scheme::generalize(&fun, &std::collections::HashSet::new())
     }
+
+    /// The type of this class's default for `method`: the method's own, under
+    /// the class's bound.
+    pub fn default_method_scheme(&self, method: &MethodSig, interner: &Interner) -> Scheme {
+        let mut scheme = self.method_scheme(method, interner);
+        // `MethodSig::infer_type` numbers the class's parameters from zero.
+        let parameters: Vec<_> = (0..self.type_params.len() as u32).collect();
+        for parameter in &parameters {
+            if !scheme.forall.contains(parameter) {
+                scheme.forall.push(*parameter);
+            }
+        }
+        scheme.constraints.push(crate::ast::type_infer::constraint::SchemeConstraint {
+            class_name: self.name,
+            class_id: self.class_id(),
+            type_args: parameters.into_iter().map(InferType::Var).collect(),
+        });
+        scheme
+    }
 }
 
 /// A method signature within a class definition.
@@ -2504,6 +2523,27 @@ impl ClassEnv {
     // return distinct results for two same-named classes in different modules.
     // ========================================================================
 
+    /// The class and method whose default compiles to the function `name`
+    /// ([`default_method_name`]).
+    pub fn default_method(
+        &self,
+        name: Identifier,
+        interner: &Interner,
+    ) -> Option<(&ClassDef, &MethodSig)> {
+        let name = interner.try_resolve(name)?;
+        if !name.starts_with(DEFAULT_METHOD_PREFIX) {
+            return None;
+        }
+        self.classes.iter().find_map(|(class_id, class)| {
+            let method = class.methods.iter().find(|method| {
+                class.default_methods.contains(&method.name)
+                    && default_method_name(*class_id, interner.resolve(method.name), interner)
+                        == name
+            })?;
+            Some((class, method))
+        })
+    }
+
     /// Look up a class definition by its canonical `ClassId`.
     pub fn lookup_class_by_id(&self, id: ClassId) -> Option<&ClassDef> {
         self.classes.get(&id)
@@ -3337,6 +3377,14 @@ pub fn mangled_method_name(
     format!("{INSTANCE_METHOD_PREFIX}{class}_{type_key}_{method}")
 }
 
+/// The global name of the function a class's default for `method` compiles to.
+///
+/// @KI-086: the body is compiled once, in the class's module, with the class
+/// as its bound. An instance that leaves the method out calls it.
+pub fn default_method_name(class_id: ClassId, method: &str, interner: &Interner) -> String {
+    format!("{DEFAULT_METHOD_PREFIX}{}_{method}", class_symbol_name(class_id, interner))
+}
+
 /// The key an instance's dictionary and mangled method names are built from.
 ///
 /// One definition, so every generated symbol for an instance agrees. Multi-
@@ -3421,7 +3469,12 @@ pub fn class_symbol_name(class_id: ClassId, interner: &Interner) -> String {
 /// The prefix [`mangled_method_name`] stamps on every name it builds.
 const INSTANCE_METHOD_PREFIX: &str = "__tc_";
 
-/// Whether `name` was built by [`mangled_method_name`].
+/// The prefix [`default_method_name`] stamps on every name it builds.
+const DEFAULT_METHOD_PREFIX: &str = "__dm_";
+
+/// Whether `name` was built by [`mangled_method_name`], or by
+/// [`default_method_name`]: a class's default is found from another module the
+/// same way an instance's method is.
 ///
 /// Centralising the *constructor* is only half of what makes the format safe
 /// to change. Sites across desugaring, inference, both backends, and the VM
@@ -3433,7 +3486,7 @@ const INSTANCE_METHOD_PREFIX: &str = "__tc_";
 /// the answer outright — it has the instance list — prefer that; see
 /// `Compiler::generated_instance_methods_for_module`.
 pub fn is_generated_instance_method(name: &str) -> bool {
-    name.starts_with(INSTANCE_METHOD_PREFIX)
+    name.starts_with(INSTANCE_METHOD_PREFIX) || name.starts_with(DEFAULT_METHOD_PREFIX)
 }
 
 /// Create a simple named TypeExpr for built-in type references.
