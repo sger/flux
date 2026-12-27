@@ -1,0 +1,13 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: compile_error
+// bug: with -O, a wrong call and a missing instance in a branch that can't
+//      run were not reported (KI-105)
+
+data Colour { Red, Blue }
+
+fn one(x: Int) -> Int { x }
+
+fn main() with IO {
+    print(if false { one(1, 2) } else { 1 }) //~ E056
+    print(if true { true } else { Red < Blue }) //~ E444
+}

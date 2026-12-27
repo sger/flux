@@ -323,6 +323,9 @@ pub fn cargo_run_for_way(way: Way, file: &str) -> String {
         Way::LlvmOpt => {
             format!("cargo run --features llvm -- {file} --native --optimize --no-cache")
         }
+        Way::LlvmLto => {
+            format!("cargo run --features llvm -- {file} --native --optimize --lto --no-cache")
+        }
         Way::LlvmHeap => {
             format!("cargo run --features llvm -- {file} --native --leak-check --no-cache")
         }

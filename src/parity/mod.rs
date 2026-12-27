@@ -99,6 +99,10 @@ pub enum Way {
     VmOpt,
     /// The native backend with `--optimize`.
     LlvmOpt,
+    /// The native backend with `--optimize --lto`: optimizing across modules
+    /// and the runtime at link time must not change what a program does, nor
+    /// where it says an error is (KI-283). macOS only.
+    LlvmLto,
     /// The native backend on the debug heap with `--leak-check`: a use after
     /// free fails, and blocks still live at exit are counted (0190 S15).
     LlvmHeap,
@@ -124,6 +128,7 @@ impl fmt::Display for Way {
             Self::LlvmG => write!(f, "llvm_g"),
             Self::VmOpt => write!(f, "vm_opt"),
             Self::LlvmOpt => write!(f, "llvm_opt"),
+            Self::LlvmLto => write!(f, "llvm_lto"),
             Self::LlvmHeap => write!(f, "llvm_heap"),
             Self::VmVerify => write!(f, "vm_verify"),
             Self::LlvmVerify => write!(f, "llvm_verify"),
@@ -133,7 +138,7 @@ impl fmt::Display for Way {
 
 impl Way {
     /// Every way, in the order a run reports them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Vm,
         Self::Llvm,
         Self::VmCached,
@@ -145,6 +150,7 @@ impl Way {
         Self::LlvmG,
         Self::VmOpt,
         Self::LlvmOpt,
+        Self::LlvmLto,
         Self::LlvmHeap,
         Self::VmVerify,
         Self::LlvmVerify,
@@ -163,6 +169,7 @@ impl Way {
             "llvm_g" => Some(Self::LlvmG),
             "vm_opt" => Some(Self::VmOpt),
             "llvm_opt" => Some(Self::LlvmOpt),
+            "llvm_lto" => Some(Self::LlvmLto),
             "llvm_heap" => Some(Self::LlvmHeap),
             "vm_verify" => Some(Self::VmVerify),
             "llvm_verify" => Some(Self::LlvmVerify),
@@ -206,14 +213,14 @@ impl Way {
 
     /// Whether this way enables `--optimize`.
     pub fn is_opt(self) -> bool {
-        matches!(self, Self::VmOpt | Self::LlvmOpt)
+        matches!(self, Self::VmOpt | Self::LlvmOpt | Self::LlvmLto)
     }
 
     /// The unoptimized counterpart of an optimized way.
     pub fn non_opt(self) -> Self {
         match self {
             Self::VmOpt => Self::Vm,
-            Self::LlvmOpt => Self::Llvm,
+            Self::LlvmOpt | Self::LlvmLto => Self::Llvm,
             other => other,
         }
     }
@@ -261,6 +268,7 @@ impl Way {
             | Self::LlvmDebug
             | Self::LlvmG
             | Self::LlvmOpt
+            | Self::LlvmLto
             | Self::LlvmHeap
             | Self::LlvmVerify => BackendId::Llvm,
         }
@@ -598,9 +606,11 @@ mod tests {
 
     #[test]
     fn opt_ways_pair_with_their_plain_way_on_the_same_backend() {
-        for (opt, plain, backend) in
-            [(Way::VmOpt, Way::Vm, BackendId::Vm), (Way::LlvmOpt, Way::Llvm, BackendId::Llvm)]
-        {
+        for (opt, plain, backend) in [
+            (Way::VmOpt, Way::Vm, BackendId::Vm),
+            (Way::LlvmOpt, Way::Llvm, BackendId::Llvm),
+            (Way::LlvmLto, Way::Llvm, BackendId::Llvm),
+        ] {
             assert!(opt.is_opt() && !plain.is_opt());
             assert_eq!(opt.non_opt(), plain);
             assert_eq!(opt.backend_id(), backend);

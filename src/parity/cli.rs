@@ -1018,14 +1018,16 @@ impl CheckOpts<'_> {
 /// Splits `ways` into those to run and the `skip_ways` that remove one of
 /// them. A skip naming a way that was not requested is not reported.
 fn apply_skip_ways(ways: &[Way], skip_ways: &[SkipWay]) -> (Vec<Way>, Vec<SkipWay>) {
-    // A heap way is the plain build on the debug heap, and a verify way the
-    // optimized build checked: what makes the way under it fail fails it
-    // too, so its skip carries over with the same KI.
+    // A heap way is the plain build on the debug heap, a verify way the
+    // optimized build checked, and the lto way the optimized build linked as
+    // a whole: what makes the way under it fail fails it too, so its skip
+    // carries over with the same KI.
     let carried = skip_ways.iter().flat_map(|skip| {
         ways.iter()
             .filter(move |way| {
                 (way.is_heap() && way.non_heap() == skip.way)
                     || (way.is_verify() && way.non_verify() == skip.way)
+                    || (**way == Way::LlvmLto && skip.way == Way::LlvmOpt)
             })
             .map(move |&way| SkipWay { way, reason: skip.reason.clone() })
     });
@@ -2842,6 +2844,16 @@ mod tests {
     }
 
     #[test]
+    fn a_skip_of_llvm_opt_also_skips_the_lto_way() {
+        let skip = |way| SkipWay { way, reason: "KI-1".to_string() };
+        let (run, skipped) = apply_skip_ways(&[Way::Vm, Way::LlvmLto], &[skip(Way::LlvmOpt)]);
+        assert_eq!(run, [Way::Vm]);
+        assert_eq!(skipped, [skip(Way::LlvmLto)]);
+        let (run, _) = apply_skip_ways(&[Way::LlvmLto], &[skip(Way::Llvm)]);
+        assert_eq!(run, [Way::LlvmLto]);
+    }
+
+    #[test]
     fn an_opt_way_must_print_what_its_plain_way_prints() {
         let run_results = vec![
             result(Way::Vm, ExitKind::Success, "1\n2", ""),
@@ -3791,6 +3803,7 @@ Options:
   --ways <w1,w2,...>     Ways to compare (default: vm,llvm)
                          Available: vm, llvm, vm_cached, llvm_cached, vm_strict, llvm_strict,
                          llvm_g (native with -g); vm_opt, llvm_opt (with --optimize);
+                         llvm_lto (native with --optimize --lto, macOS only);
                          llvm_heap (native with --leak-check: a use after free
                          fails, blocks live at exit print LEAK lines);
                          vm_verify, llvm_verify (with --optimize --verify-each:

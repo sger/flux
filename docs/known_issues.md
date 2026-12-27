@@ -166,9 +166,125 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-379 — `verify`'s behaviour step compares nothing when the library uses new syntax
+
+**Severity:** Low (a check fails for every file and says nothing about the change) · **Area:** the behaviour step of `cargo xtask verify` (`behaviour_step`, `xtask/src/verify.rs`) · **Verified:** 2026-12-27 (95355a91) · **From:** `cargo xtask verify class-instances --base ki145`
+
+The step runs each fixture with the compiler the base saved, but that compiler reads this
+checkout's `lib/Flow`. The class-instances branch gave an instance several conditions and
+used them in `lib/Flow/Eq.flx`, which the older compiler can't parse. All 546 files were
+reported as different, each one a compile error with the base's compiler. A real change in
+behaviour would have been lost among them.
+
+The base could save its `lib/` beside its compiler, and the step could run each compiler
+with its own library.
+
+**Workaround:** check out the base's `lib/` and `Cargo.toml` in a folder of their own and
+run the base's compiler from there.
+
+### KI-378 — The tuple instances of `Eq` and `Ord` make every program slower to compile and start
+
+**Severity:** Low (speed only) · **Area:** the prelude (`lib/Flow/Eq.flx`, `lib/Flow/Ord.flx`), which is compiled and loaded whole · **Verified:** 2026-12-27 (95355a91, `vm`) · **From:** the metrics step of `cargo xtask verify class-instances`, after [KI-162](known_issues_resolved.md#ki-162)
+
+CPU instructions for a program that only prints `hello`, with one compiler and three
+versions of the library:
+
+| Library | `--no-cache` | cached |
+|---|---|---|
+| before the new instances | 1.92 billion | 0.71 billion |
+| now, without the tuple instances | 2.25 billion | 0.80 billion |
+| now | 3.24 billion | 0.93 billion |
+
+That is 0.15 s against 0.25 s without a cache, and 0.06 s against 0.07 s with one. A
+typical program's bytecode is about 5.7 KB larger, and it runs about 1,800 more VM
+instructions. Each class has an instance for every tuple size from 2 to 7,
+and a program pays for all of them whether it uses them or not.
+
+Loading only the instances a program reaches would remove most of the cost, and so would
+keeping fewer tuple sizes in the prelude.
+
+### KI-377 — `--dump-core` and the other dumps fail when two modules declare a class with the same name
+
+**Severity:** Medium (loud, and only with a dump; the program itself runs) · **Area:** the merged program the dumps are made from (`merge_programs`, `src/driver/pipeline/program.rs`) · **Verified:** 2026-12-27 (95355a91, `vm`) · **From:** the sweeps of `cargo xtask verify class-instances`
+
+```flux
+// Sizes.flx
+module Sizes {
+    public class Size<a> { fn size(x: a) -> Int }
+    public instance Size<Int> { fn size(x) { x } }
+    public data Wrap<a> { Wrap(a) }
+    public instance Size<a> => Size<Wrap<a>> {
+        fn size(x) { match x { Wrap(inner) -> size(inner) + 1 } }
+    }
+    public fn measured(n: Int) -> Int { size(Wrap(n)) }
+}
+
+// main.flx
+import Sizes as Sizes
+
+class Size<a> { fn size(x: a) -> String }
+instance Size<Int> { fn size(x) { "mine" } }
+
+fn main() with IO {
+    print(Sizes.measured(3))
+    print(size(1))
+}
+```
+
+The program prints `4` and `"mine"`, which is right. With `--dump-core`, `--dump-cfg` or
+`--dump-aether` it is an internal error, `E000`: "its explicit dictionary parameters are
+not the ones evidence records". A dump joins every module into one program first, and the
+two classes called `Size` are then in one scope. The parity fixture
+`import_class_through_module_ki353.flx` has the same shape, so each dump sweep reports one
+internal error.
+
+**Workaround:** rename one of the classes while looking at the dump.
+
+### KI-376 — Two builds that fill one empty cache at the same time can fail
+
+**Severity:** Medium (loud, and the next run works) · **Area:** the VM's module cache (`ModuleBytecodeCache`, `src/bytecode/bytecode_cache/module_cache.rs`) and `save_interface` (`src/compiler/module_interface.rs`) · **Verified:** 2026-12-27 (95355a91, `vm`) · **From:** the work on build profiles, a package test that failed once
+
+Start several `flux` processes on one program with an empty `--cache-dir`. Of 48 runs, 4
+failed, with one of these:
+
+```
+corrupt payload
+missing global mapping for local index <n>
+```
+
+A module is written to `<file>.tmp` and then renamed, but that name is the same in every
+process, so two writers share the temporary file and one of them publishes a mix of both.
+This is read from the code; the failing write wasn't caught in the act. `save_interface`
+writes its file in place, so a reader can also see half of one.
+
+**Workaround:** run it again, or give each process its own `--cache-dir`.
+
+### KI-375 — A record update ignores a local variable that has a field's name
+
+**Severity:** High (silent wrong output) · **Area:** the AST rewrite of `{ ...record, field: value }` (`rewrite_spread`, `src/ast/desugar_named_fields.rs`) · **Verified:** 2026-12-27 (95355a91, `vm` and `llvm`) · **From:** the work on build profiles
+
+```flux
+data Point { Point { x: Int, y: Int } }
+
+fn moved(p: Point, x: Int) -> Point { { ...p, x: x } }
+fn swapped(p: Point, x: Int) -> Point { { ...p, y: x } }
+
+fn main() with IO {
+    let p = Point { x: 1, y: 2 }
+    print(moved(p, 7).x)
+    print(swapped(p, 7).y)
+}
+```
+
+Both backends print `1` and `1` for `7` and `7`. The update becomes a match on the
+record that binds each field to a variable of the same name, so `x` in the new value is the old field
+and not the parameter. When the two have different types, compiling stops with `E998`.
+
+**Workaround:** give the variable another name.
+
 ### KI-372 — An instance's method may do IO that its class doesn't declare
 
-**Severity:** High (a function typed as pure prints) · **Area:** type classes (`src/types/class_dispatch.rs`); the check of a method's effects against its class is not built yet · **Verified:** 2026-12-27 (fc845b6f, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
+**Severity:** High (a function typed as pure prints) · **Area:** type classes (`src/types/class_dispatch.rs`); the check of a method's effects against its class is not built yet · **Verified:** 2026-12-27 (8c512f57, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
 
 ```flux
 class Greet<a> { fn greet(x: a) -> Int }
@@ -186,7 +302,7 @@ prints without declaring `IO` is accepted too.
 
 ### KI-371 — On the VM with `--no-cache`, a program can call a class method it never imported
 
-**Severity:** Low (a wrong program is accepted, on one way) · **Area:** module compilation, the one compiler of a VM build with `--no-cache`; the cause isn't traced · **Verified:** 2026-12-27 (fc845b6f) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
+**Severity:** Low (a wrong program is accepted, on one way) · **Area:** module compilation, the one compiler of a VM build with `--no-cache`; the cause isn't traced · **Verified:** 2026-12-27 (8c512f57) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
 
 ```flux
 // Cls.flx
@@ -210,7 +326,7 @@ seems to stay in scope for the modules after it.
 
 ### KI-370 — Natively, two equal maps inside a value of a derived type compare as different
 
-**Severity:** High (a silent wrong answer) · **Area:** native equality (`flux_rt_eq`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-27 (fc845b6f, `vm` and `llvm`) · **From:** the field-by-field `Eq` of [KI-362](known_issues_resolved.md#ki-362)
+**Severity:** High (a silent wrong answer) · **Area:** native equality (`flux_rt_eq`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-27 (8c512f57, `vm` and `llvm`) · **From:** the field-by-field `Eq` of [KI-362](known_issues_resolved.md#ki-362)
 
 ```flux
 data Box { Box(Map<String, Int>) } deriving (Eq)
@@ -223,7 +339,7 @@ instance should be refused, or the native comparison should compare the maps.
 
 ### KI-369 — The result of a method typed by an associated type isn't its concrete type
 
-**Severity:** Medium (a correct program is refused, one form with an internal error) · **Area:** type inference (`normalize_associated_types`, `src/types/assoc_type.rs`) · **Verified:** 2026-12-27 (fc845b6f, `vm` and `llvm`) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
+**Severity:** Medium (a correct program is refused, one form with an internal error) · **Area:** type inference (`normalize_associated_types`, `src/types/assoc_type.rs`) · **Verified:** 2026-12-27 (8c512f57, `vm` and `llvm`) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
 
 ```flux
 class Bag<c> {
@@ -295,7 +411,7 @@ since `same` then has the type that call gives it. The program is
 
 ### KI-365 — A local variable named like a prelude function is checked against that function's type
 
-**Severity:** Medium (a correct program is refused; another name works) · **Area:** calls (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** a fixture for [KI-327](known_issues_resolved.md#ki-327)
+**Severity:** Medium (a correct program is refused; another name works) · **Area:** calls (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-27 (5e0f944e, `vm` and `llvm`) · **From:** a fixture for [KI-327](known_issues_resolved.md#ki-327)
 
 ```flux
 fn main() with IO {
@@ -313,7 +429,7 @@ which runs after it, seems to find the function by name alone; that isn't confir
 
 ### KI-361 — Natively, a program that declares its own `JsonFloat` crashes when it reads a parsed Float
 
-**Severity:** Medium (a crash; it takes a constructor named `JsonFloat`) · **Area:** native backend, C runtime (`flux_json_parse`, `runtime/c/json.c`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fix of [KI-357](known_issues_resolved.md#ki-357)
+**Severity:** Medium (a crash; it takes a constructor named `JsonFloat`) · **Area:** native backend, C runtime (`flux_json_parse`, `runtime/c/json.c`) · **Verified:** 2026-12-26 (a1d8279d, `vm` and `llvm`) · **From:** the fix of [KI-357](known_issues_resolved.md#ki-357)
 
 ```flux
 import Flow.Json as Json
@@ -332,29 +448,9 @@ Float raw, so the compiled code reads raw bits as a boxed value.
 
 **Workaround:** name the constructor something else.
 
-### KI-360 — Natively, undoing an edit runs the program as it was before the undo
-
-**Severity:** High (silent wrong output) · **Area:** native backend, reuse of the linked binary (`should_skip_native_relink`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](known_issues_resolved.md#ki-145), while checking when a program is linked again
-
-Run a file natively, edit it, run it, undo the edit and run it again. With
-`fn main() with IO { print(1) }`, then `print(2)`, then `print(1)`:
-
-```
-1
-2
-2
-```
-
-The binary is linked again only when this build compiled an object. After the undo
-every object is in the cache from the first run, so nothing is compiled and the
-binary of the second run is used. The binary's name is the file's name, so two
-programs in different directories with one file name and one cache do the same.
-
-**Workaround:** `--no-cache`.
-
 ### KI-358 — Natively, a field read fails when a type in another module shares the constructor's name
 
-**Severity:** High (a correct program compiles and then stops; there is a workaround) · **Area:** native backend, field access across modules; the cause isn't traced · **Verified:** 2026-12-26 (7fb4ad42, `vm`, `vm_opt` and `llvm`) · **From:** the programs for [KI-357](known_issues_resolved.md#ki-357)
+**Severity:** High (a correct program compiles and then stops; there is a workaround) · **Area:** native backend, field access across modules; the cause isn't traced · **Verified:** 2026-12-26 (a1d8279d, `vm`, `vm_opt` and `llvm`) · **From:** the programs for [KI-357](known_issues_resolved.md#ki-357)
 
 ```flux
 // Shapes.flx
@@ -389,7 +485,7 @@ the read of `p.y` works.
 
 ### KI-354 — Natively, `read_stdin` reads one line, where the VM reads all the input
 
-**Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line_untaped`, `runtime/c/flux_rt.c`; `read_stdin` maps to it in `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-26 (7abecd7b) · **From:** fixing [KI-352](known_issues_resolved.md#ki-352)
+**Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line_untaped`, `runtime/c/flux_rt.c`; `read_stdin` maps to it in `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-26 (1aaf2c27) · **From:** fixing [KI-352](known_issues_resolved.md#ki-352)
 
 ```flux
 fn main() with IO { print(read_stdin()) }
@@ -408,7 +504,7 @@ a program that reads one line at a time would then need an operation of its own.
 
 ### KI-351 — Natively, an Int in a constructor's field is always a uniform word
 
-**Severity:** Low (slower, not wrong) · **Area:** native data layout (`src/lir/lower.rs`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-25 (831d3a52) · **From:** measuring the KI-039 fix
+**Severity:** Low (slower, not wrong) · **Area:** native data layout (`src/lir/lower.rs`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-25 (bb8ef60f) · **From:** measuring the KI-039 fix
 
 A constructor keeps its trailing `Float` fields raw
 ([0210](proposals/implemented/0210_unboxed_float.md)), but an `Int` field is always a uniform
@@ -423,7 +519,7 @@ order. That needs its own proposal.
 
 ### KI-350 — Natively, an array operation takes its index as a uniform word
 
-**Severity:** Low (slower, not wrong) · **Area:** native calls of `Flow.Array`'s operations (`lib/Flow/Array.flx`, `src/lir/lower.rs`) · **Verified:** 2026-12-25 (831d3a52) · **From:** measuring the KI-039 fix
+**Severity:** Low (slower, not wrong) · **Area:** native calls of `Flow.Array`'s operations (`lib/Flow/Array.flx`, `src/lir/lower.rs`) · **Verified:** 2026-12-25 (bb8ef60f) · **From:** measuring the KI-039 fix
 
 `Array.get_or(xs, i, 0)` names a runtime operation, but another module calls it as a function
 of `Flow.Array`, with `i` and the result as uniform words. A loop that holds `i` raw makes a
@@ -1161,29 +1257,38 @@ Programs that install a handler at every call gain the most: rec_fib takes
 0.81× the time. On countdown, rec_fib and nbody, leaving the `Flow.*` modules
 out of LTO gives the same gain, so it comes from the runtime.
 
-LTO can't be turned on as it is:
+**Since 2026-12-27 a build can ask for ThinLTO**, with `--lto` or `lto = true` in a build
+profile, on macOS with clang. The runtime is then compiled to bitcode too
+(`RuntimeVariant::Lto`), and its functions are inlined into Flux code. In one run on a busy
+machine, rec_fib took 0.84× the CPU time and ran 0.89× the instructions, and countdown ran
+0.95× the instructions. No built-in profile turns it on. The parity way `llvm_lto` runs it.
 
-- **Error locations.** 10 of the 270 native fixtures in `tests/parity` report a
-  runtime error at the wrong line, `map_tuple_key_refused.flx` at 3:1 for 11:11.
-  The line tables are in the linker's temporary object, which is gone by then.
-  Keeping it with `-object_path_lto` corrects the stack trace, but the error
-  itself then says `0:1`.
+This entry stays open for builds without `--lto`, and for Linux and Windows, where `--lto` gives
+a warning and builds without it because it hasn't been checked there.
+
+What stood in the way, and what was done:
+
+- **Error locations.** 10 of the 270 native fixtures in `tests/parity` reported a
+  runtime error at the wrong line, for two reasons. The line tables are in objects the linker
+  makes and then deletes, so they are now kept, in the cache (`-object_path_lto`). And the
+  runtime was compiled with DWARF 5 where Flux emits DWARF 4. The linker used 5 for the
+  whole program, and the trace then lost the names and folders of its frames. The bitcode
+  runtime is compiled with DWARF 4.
 - **Linking.** Full LTO fails to link 21 of those fixtures, and binarytrees and
   deriv, because a runtime function is "referenced but missing in compiled
-  objects". ThinLTO links them all.
-- **binarytrees** runs 5% more instructions with either kind. The cause isn't
-  traced.
-- **The CPU attribute.** Flux's IR functions have no `target-cpu`, and clang
-  gives the runtime's `apple-m1`, so LLVM refuses to inline one into the other
-  until the emitter sets it.
-- **`owner_heap`** (`runtime/c/rc.c`) reads `flux_heap_owner` in assembly
-  without declaring the read. With the whole program in view, LLVM could drop or
-  move the writes to it. This comes from reading the code; no failure was seen.
-
-Two fixes to try: an opt-in ThinLTO build, once the first and the last two
-points are settled, or no LTO and only the hottest paths emitted inline, as
-`flux_drop_inline` and `flux_dup_inline` already are. Either one is in a
-soundness area.
+  objects". ThinLTO links them all, so it is the only kind `--lto` offers.
+- **The CPU attribute.** Flux's IR functions had no `target-cpu`, and clang
+  gives the runtime's `apple-m1`, so LLVM refused to inline one into the other. An `--lto`
+  build puts clang's own attributes on them.
+- **`owner_heap`** (`runtime/c/rc.c`) read `flux_heap_owner` in assembly
+  without declaring the read. With the whole program in view, LLVM could have dropped or
+  moved the writes to it. The read is now declared, and the runtime's code is the same.
+- **Stack depth.** Inlining makes some frames bigger, so recursion that isn't in tail position
+  overflows sooner ([KI-030](#ki-030)). Building a list with
+  `[n | build(n - 1)]` reaches about 1.05 million calls with `--lto` and 2.1 million with `-O`
+  alone. The VM stops before both. This is accepted and not changed.
+- **binarytrees** ran 5% more instructions with either kind when LTO was first tried. The
+  cause isn't traced, and it wasn't measured again.
 
 `-mcpu` isn't part of this. Apple's `cc` already targets `apple-m1`, and
 `-mcpu=native` changed no Flux or runtime function in the 31 programs.
@@ -1516,31 +1621,9 @@ Checking less, for example only the outer constructor, also changes what the
 VM catches at run time when a value's type is wrong, so it is a decision to
 make and not only a speed fix.
 
-### KI-267 — `Array.update` with an index out of bounds stops the VM, and natively returns the array unchanged
-
-**Severity:** High (silent natively: a wrong index does nothing) · **Area:** `ArraySet` on the VM (`src/vm/core_dispatch.rs`), `flux_array_set` natively (`runtime/c/array.c`) · **Verified:** 2026-12-10, at 4ef8fc03; both behaviours predate T15 · **From:** Perf Gaps task T15
-
-```flux
-import Flow.Array as Array
-
-fn main() with IO {
-    print(Array.update([|1, 2, 3|], 5, 9))
-}
-```
-
-The VM stops with `error[E1009]: array_set: index 5 out of bounds for
-length 3`. Native prints `[|1, 2, 3|]` and exits with 0. A negative index
-takes the same two branches.
-
-The fix is to choose one behaviour for both backends. Stopping, as the VM
-does, finds the mistake where it happens; `Array.get` and `Array.get_or`
-already serve a caller that isn't sure of its index. Native would then need
-the error and its location in `flux_array_set`. No parity fixture covers the
-case.
-
 ### KI-266 — A value holding a NaN can equal itself, depending on the backend and on sharing
 
-**Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
+**Severity:** High (silent: `==` gives different answers for the same values) · **Area:** structural equality, `flux_rt_eq` natively (`runtime/c/flux_rt.c`); the VM's list and tuple equality · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** Perf Gaps task T14, writing proposal 0210 S2's fixture
 
 ```flux
 data Vec { Vec(Float, Float) } deriving (Eq)
@@ -1810,7 +1893,7 @@ trampoline's frame that every other closure call pays is KI-262.
 
 ### KI-240 — On the VM, a handler clause that ends in a `match` binding a name fails after `resume`
 
-**Severity:** Medium (loud, with a workaround) · **Area:** the VM's effects lowering; the cause isn't traced · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** filing KI-239
+**Severity:** Medium (loud, with a workaround) · **Area:** the VM's effects lowering; the cause isn't traced · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** filing KI-239
 
 ```flux
 effect Choose {
@@ -2079,7 +2162,7 @@ only calls a method on a generic type's value through an annotated variable.
 
 ### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it
 
-**Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend (`accepted_mismatches`, `src/ast/type_infer/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
+**Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend (`accepted_mismatches`, `src/ast/type_infer/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
 
 ```flux
 data D3 { C4, C5(String) }
@@ -2928,7 +3011,7 @@ is in Aether, so it needs `cargo xtask verify`.
 
 ### KI-147 — The prelude's `array_get` is typed as returning the element, but returns an `Option`
 
-**Severity:** High (a silent wrong answer natively) · **Area:** stdlib, type inference, native backend (`array_get`, `lib/Flow/Primops.flx`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** fixing `benchmarks/flux/qsort.flx` (KI-146)
+**Severity:** High (a silent wrong answer natively) · **Area:** stdlib, type inference, native backend (`array_get`, `lib/Flow/Primops.flx`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** fixing `benchmarks/flux/qsort.flx` (KI-146)
 
 `Flow.Primops` declares `array_get<a>(arr: Array<a>, i: Int) -> a with Div`,
 and the prelude exposes it to every program. It is bound to the same
@@ -2964,7 +3047,7 @@ fix needs `cargo xtask verify`.
 
 ### KI-144 — On the VM, a fiber on a second worker cannot perform a builtin effect
 
-**Severity:** Medium (loud, and only with more than one worker) · **Area:** VM runtime, async scheduler, effect handlers (`worker_dispatch_loop`, `src/vm/core_dispatch.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** rewriting the flaky `multiworker_sleep_both_overlaps` test
+**Severity:** Medium (loud, and only with more than one worker) · **Area:** VM runtime, async scheduler, effect handlers (`worker_dispatch_loop`, `src/vm/core_dispatch.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** rewriting the flaky `multiworker_sleep_both_overlaps` test
 
 With `run_async_with_workers(n)` for `n > 1`, the VM runs fibers on `n - 1`
 extra OS threads (`flux-fiber-worker-{w}`, `src/vm/core_dispatch.rs`). A
@@ -3208,38 +3291,6 @@ that imports `Flow.Result`, the same source is accepted. A module's type names
 should resolve through its own imports only. `lib/Flume/Fail.flx` is left as
 the reproduction; the fix there is `import Flow.Result`.
 
-### KI-105 — `--optimize` hides type errors in branches it folds away
-
-**Severity:** High (silent: a program with a type error runs) · **Area:** Type inference, AST optimization (`infer_final_program` and `optimize_for_lowering`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
-
-```flux
-// tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
-fn main() -> Unit {
-    let _x = if true { 42 } else { "nope" }
-}
-```
-
-```
-$ flux --no-cache tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
-error[E300]: Branch Type Mismatch
-$ flux --no-cache --optimize tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
-(runs, exit 0)
-```
-
-Whether a program type-checks depends on the optimization level, on both
-backends. With `--optimize`, `infer_final_program` (`src/compiler/mod.rs`)
-folds the AST with `type_informed_fold` and infers the folded program again,
-and `optimize_for_lowering` folds before the final inference; either way the
-dead `else` branch, and its error, is gone before diagnostics are collected.
-Diagnostics should come from inference on the program as written. The same
-holds for:
-
-- `tests/programs/type_system/failing/92_hm_if_branch_contextual_mismatch.flx`
-- `tests/programs/type_system/failing/96_hm_fun_param_mismatch_contextual.flx`
-- `tests/programs/type_system/failing/97_hm_fun_return_mismatch_contextual.flx`
-- `tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
-- `tests/programs/type_system/failing/133_if_branch_value_span_precision.flx`
-
 ### KI-110 — Natively, a module file without `main` that imports others fails to link
 
 **Severity:** Low · **Area:** Native backend, linking; the cause isn't traced · **Verified:** 2026-10-17 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
@@ -3381,7 +3432,7 @@ traced past that; the `MemberAccess` path above is the likely shared cause.
 
 ### KI-006 — I/O uses `String`, so binary data cannot round-trip
 
-**Severity:** Medium · **Area:** `Flow.Fs`, stdlib API surface (`read_file`, `lib/Flow/Fs.flx`) · **Verified:** 2026-12-26 (8de57a49), by reading `lib/Flow/Fs.flx` · **From:** [0178](proposals/implemented/0178_os_capabilities_for_tooling.md) Q7
+**Severity:** Medium · **Area:** `Flow.Fs`, stdlib API surface (`read_file`, `lib/Flow/Fs.flx`) · **Verified:** 2026-12-26 (26f24fef), by reading `lib/Flow/Fs.flx` · **From:** [0178](proposals/implemented/0178_os_capabilities_for_tooling.md) Q7
 
 File I/O reads and writes `String`. `Flow.Http` already uses `Bytes` for
 response bodies, so the stdlib is inconsistent — and a binary file cannot survive
@@ -3393,7 +3444,7 @@ before the surface has real users, not after.
 
 ### KI-007 — No streaming reads for large files
 
-**Severity:** Low · **Area:** `Flow.Fs` (`read_file`, `lib/Flow/Fs.flx`) · **Verified:** 2026-12-26 (8de57a49), by reading `lib/Flow/Fs.flx` · **From:** [0178](proposals/implemented/0178_os_capabilities_for_tooling.md) Q6
+**Severity:** Low · **Area:** `Flow.Fs` (`read_file`, `lib/Flow/Fs.flx`) · **Verified:** 2026-12-26 (26f24fef), by reading `lib/Flow/Fs.flx` · **From:** [0178](proposals/implemented/0178_os_capabilities_for_tooling.md) Q6
 
 `Flow.Fs.read_file` returns the whole file as one `String`, so a file's full contents must fit
 in memory. `Crypto.sha256_file` streams internally and shows the shape a public
@@ -3401,7 +3452,7 @@ streaming API could take.
 
 ### KI-009 — `Http.serve` answers one connection at a time
 
-**Severity:** Medium (the answers are right; clients wait for each other) · **Area:** HTTP server (`accepted_connection`, `lib/Flow/Http.flx`) · **Verified:** 2026-12-26 (8de57a49, `vm` and `llvm`) · **From:** [0174](proposals/0174_async_effect_concurrency.md)
+**Severity:** Medium (the answers are right; clients wait for each other) · **Area:** HTTP server (`accepted_connection`, `lib/Flow/Http.flx`) · **Verified:** 2026-12-26 (26f24fef, `vm` and `llvm`) · **From:** [0174](proposals/0174_async_effect_concurrency.md)
 
 ```flux
 import Flow.Async exposing (..)
@@ -3717,7 +3768,7 @@ position. The checker does not see that the wildcards close the space.
 
 ### KI-035 — `Flow.Http` has no TLS, so no HTTPS host is reachable
 
-**Severity:** Medium (a missing feature, reported clearly; another program can do the fetch) · **Area:** `Flow.Http`, runtime (`parse_url`, `src/runtime/http/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0177](proposals/implemented/0177_package_manager.md) Phase 2 fetching
+**Severity:** Medium (a missing feature, reported clearly; another program can do the fetch) · **Area:** `Flow.Http`, runtime (`parse_url`, `src/runtime/http/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0177](proposals/implemented/0177_package_manager.md) Phase 2 fetching
 
 `parse_url` ([../src/runtime/http/mod.rs:332](../src/runtime/http/mod.rs#L332))
 rejects any URL that does not begin with `http://`:
@@ -3747,7 +3798,7 @@ for a named function, not for a lambda literal.
 
 ### KI-037 — A type with the name of an imported module's type fails its exhaustiveness check
 
-**Severity:** Medium (a correct program is refused; renaming one of the types avoids it) · **Area:** exhaustiveness checking (`InferAdtResolver`, `src/ast/type_infer/expression/control_flow.rs`) · **Verified:** 2026-12-26 (14aaf1dd, `vm` and `llvm`, with and without `--no-cache`)
+**Severity:** Medium (a correct program is refused; renaming one of the types avoids it) · **Area:** exhaustiveness checking (`InferAdtResolver`, `src/ast/type_infer/expression/control_flow.rs`) · **Verified:** 2026-12-26 (574e1c3e, `vm` and `llvm`, with and without `--no-cache`)
 
 ```flux
 // Pack/Plan.flx

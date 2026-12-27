@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::driver::{
     backend::Backend,
     backend_policy,
-    mode::{AetherDumpMode, CoreDumpMode, DiagnosticOutputFormat},
+    mode::{AetherDumpMode, CoreDumpMode, DiagnosticOutputFormat, RunGoal},
 };
 
 /// Backend-selection and backend-output switches for a driver invocation.
@@ -20,6 +20,9 @@ pub struct DriverBackendFlags {
     /// heap (0190 S15). Implies `debug_heap`.
     pub leak_check: bool,
     pub output_path: Option<String>,
+    /// Where a package's native program goes, `target/bin/<profile>/<name>`.
+    /// Only an uncached run or `output_path` puts it elsewhere.
+    pub program_path: Option<PathBuf>,
 }
 
 /// Input-path and module-root options for a driver invocation.
@@ -51,10 +54,8 @@ pub struct DriverRuntimeFlags {
     /// Set by surfaces that recompile on every interaction (the REPL), where the
     /// progress chatter is noise rather than feedback.
     pub quiet: bool,
-    /// Run the frontend and compile, but stop before executing the program.
-    /// Backs `flux build` and `flux check`: both need every compile-time error
-    /// surfaced without running `main`.
-    pub check_only: bool,
+    /// Whether to run the program, or stop once it is built or checked.
+    pub goal: RunGoal,
     /// Record the run's effects to a tape, or replay them from one.
     pub tape: Option<TapeRequest>,
     /// `--metrics <file>` (hidden): write counts that are the same on every
@@ -124,6 +125,9 @@ pub struct DriverLanguageFlags {
     pub strict_mode: bool,
     /// How much debug information to produce (`-g` / `--debug`).
     pub debug_level: crate::debuginfo::DebugLevel,
+    /// Optimize the program across its modules and the runtime when it is
+    /// linked (`--lto`). Native only.
+    pub lto: bool,
 }
 
 /// The selected package build profile and the parse-time overrides that must
@@ -134,6 +138,8 @@ pub struct DriverProfileFlags {
     pub resolved: Option<Profile>,
     pub cli_use_llvm: Option<bool>,
     pub cli_optimize: Option<bool>,
+    pub cli_debug: Option<crate::debuginfo::DebugLevel>,
+    pub cli_lto: Option<bool>,
 }
 
 /// Concrete settings returned by the Flume profile resolver.
@@ -141,6 +147,8 @@ pub struct DriverProfileFlags {
 pub struct Profile {
     pub backend: Backend,
     pub optimize: bool,
+    pub debug: bool,
+    pub lto: bool,
 }
 
 /// All per-invocation driver options, grouped by concern.

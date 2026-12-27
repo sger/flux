@@ -114,9 +114,9 @@ impl ModuleBytecodeCache {
         source_path: &Path,
         cache_key: &[u8; 32],
         compiler_version: &str,
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Option<CachedModuleBytecode> {
-        self.load_with_reason(source_path, cache_key, compiler_version, cache_root).ok()
+        self.load_with_reason(source_path, cache_key, compiler_version, interfaces_dir).ok()
     }
 
     pub fn load_failure_reason(
@@ -124,9 +124,9 @@ impl ModuleBytecodeCache {
         source_path: &Path,
         cache_key: &[u8; 32],
         compiler_version: &str,
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Option<String> {
-        self.load_with_reason(source_path, cache_key, compiler_version, cache_root)
+        self.load_with_reason(source_path, cache_key, compiler_version, interfaces_dir)
             .err()
             .map(|err| err.message())
     }
@@ -136,7 +136,7 @@ impl ModuleBytecodeCache {
         source_path: &Path,
         cache_key: &[u8; 32],
         compiler_version: &str,
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
         let path = self.cache_path(source_path, cache_key);
         let mut file = File::open(path).map_err(|_| ModuleCacheLoadError::NotFound)?;
@@ -155,7 +155,7 @@ impl ModuleBytecodeCache {
         validate_cache_key(&mut file, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
 
         let deps_count = read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        read_interface_deps_and_validate(&mut file, deps_count, cache_root)?;
+        read_interface_deps_and_validate(&mut file, deps_count, interfaces_dir)?;
 
         let globals_count =
             read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
@@ -242,7 +242,7 @@ impl ModuleBytecodeCache {
         source_path: &Path,
         cache_key: &[u8; 32],
         compiler_version: &str,
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Result<ModuleCacheInspectInfo, ModuleCacheLoadError> {
         let path = self.cache_path(source_path, cache_key);
         let mut file = File::open(&path).map_err(|_| ModuleCacheLoadError::NotFound)?;
@@ -264,7 +264,7 @@ impl ModuleBytecodeCache {
             .into_iter()
             .map(|(dep_path, expected_fingerprint)| {
                 let dep_source_path = Path::new(&dep_path);
-                match module_interface::load_cached_interface(cache_root, dep_source_path) {
+                match module_interface::load_cached_interface(interfaces_dir, dep_source_path) {
                     Ok(interface) if interface.interface_fingerprint == expected_fingerprint => {
                         ModuleCacheDependencyStatus {
                             source_path: dep_path,
@@ -302,14 +302,14 @@ impl ModuleBytecodeCache {
 fn read_interface_deps_and_validate(
     reader: &mut File,
     deps_count: usize,
-    cache_root: &Path,
+    interfaces_dir: &Path,
 ) -> Result<(), ModuleCacheLoadError> {
     for _ in 0..deps_count {
         let dep_path = read_string(reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
         let expected_fingerprint =
             read_string(reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
         let dep_source_path = Path::new(&dep_path);
-        let interface = module_interface::load_cached_interface(cache_root, dep_source_path)
+        let interface = module_interface::load_cached_interface(interfaces_dir, dep_source_path)
             .map_err(|_| ModuleCacheLoadError::DependencyFingerprintMismatch {
                 path: dep_path.clone(),
                 reason: DependencyMissReason::InterfaceMissing,

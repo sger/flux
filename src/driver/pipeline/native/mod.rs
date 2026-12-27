@@ -13,7 +13,7 @@ use crate::{
     },
     llvm::{
         LlvmModule,
-        pipeline::{RuntimeVariant, compile_ir_to_object, ensure_runtime_lib},
+        pipeline::{RuntimeVariant, ensure_runtime_lib},
         render_module, target,
     },
     shared::hex,
@@ -86,6 +86,22 @@ fn native_temp_dir(cache_layout: &CacheLayout) -> PathBuf {
 }
 
 #[cfg(feature = "llvm")]
+/// Compiles `ll_text` to the kind of object this build links.
+fn compile_object(
+    cache_layout: &CacheLayout,
+    ll_text: &str,
+    object_path: &Path,
+    enable_optimize: bool,
+) -> Result<(), crate::llvm::pipeline::PipelineError> {
+    let opt_level = if enable_optimize { 2 } else { 0 };
+    if cache_layout.is_lto() {
+        crate::llvm::pipeline::compile_ir_to_lto_object(ll_text, object_path, opt_level)
+    } else {
+        crate::llvm::pipeline::compile_ir_to_object(ll_text, object_path, opt_level)
+    }
+}
+
+#[cfg(feature = "llvm")]
 /// Builds or reuses the shared native support object used by native linking.
 pub(crate) fn compile_native_support_object(
     cache_layout: &CacheLayout,
@@ -111,7 +127,7 @@ pub(crate) fn compile_native_support_object(
     llvm_module.target_triple = Some(target::host_triple());
     llvm_module.data_layout = target::host_data_layout();
     let ll_text = render_module(&llvm_module);
-    compile_ir_to_object(&ll_text, &object_path, if enable_optimize { 2 } else { 0 })
+    compile_object(cache_layout, &ll_text, &object_path, enable_optimize)
         .map_err(|err| format!("native support object compilation failed: {err}"))?;
     Ok(object_path)
 }
@@ -121,14 +137,12 @@ pub(crate) fn compile_native_support_object(
 /// tape names it by (`flux_program_hash`, proposal 0188 S9b), so the program
 /// writes and checks tapes without the driver, and the names of its
 /// `constructors`, which the runtime prints. Linked into every native program.
-/// Returns the object, and whether it was built by this call: a binary
-/// linked before then names another program.
 pub(crate) fn compile_program_object(
     cache_layout: &CacheLayout,
     no_cache: bool,
     program_hash: &str,
     constructors: &BTreeSet<String>,
-) -> Result<(PathBuf, bool), String> {
+) -> Result<PathBuf, String> {
     let mut module = LlvmModule::new();
     module.target_triple = Some(target::host_triple());
     module.data_layout = target::host_data_layout();
@@ -152,11 +166,11 @@ pub(crate) fn compile_program_object(
     let _ = std::fs::create_dir_all(&dir);
     let object_path = dir.join(name);
     if !no_cache && object_path.exists() {
-        return Ok((object_path, false));
+        return Ok(object_path);
     }
-    compile_ir_to_object(&ll_text, &object_path, 0)
+    compile_object(cache_layout, &ll_text, &object_path, false)
         .map_err(|err| format!("native program object compilation failed: {err}"))?;
-    Ok((object_path, true))
+    Ok(object_path)
 }
 
 #[cfg(feature = "llvm")]
@@ -169,7 +183,6 @@ pub(crate) struct NativeParallelCompileRequest<'a> {
     pub(crate) enable_optimize: bool,
     pub(crate) enable_analyze: bool,
     pub(crate) debug_level: crate::debuginfo::DebugLevel,
-    pub(crate) verbose: bool,
     pub(crate) base_interner: &'a Interner,
 }
 
@@ -178,7 +191,7 @@ pub(crate) struct NativeParallelCompileRequest<'a> {
 pub(crate) fn compile_native_modules_parallel(
     request: NativeParallelCompileRequest<'_>,
     all_diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(Vec<PathBuf>, bool), String> {
+) -> Result<Vec<PathBuf>, String> {
     parallel::compile_native_modules_parallel(request, all_diagnostics)
 }
 
@@ -200,6 +213,7 @@ mod tests {
         let layout = resolve_cache_layout(
             std::path::Path::new("prog.flx"),
             Some(std::path::Path::new("build-cache")),
+            &[0; 32],
         );
         let dir = super::native_temp_dir(&layout);
         let name = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");

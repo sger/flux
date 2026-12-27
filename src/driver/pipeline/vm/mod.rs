@@ -6,7 +6,7 @@ use crate::{
     bytecode::bytecode::Bytecode,
     compiler::symbol_table::SymbolTable,
     diagnostics::Diagnostic,
-    driver::shared::{DriverCacheConfig, DriverCompileConfig, DriverRuntimeConfig},
+    driver::shared::{DriverCacheConfig, DriverCompileConfig},
     syntax::{interner::Interner, module_graph::ModuleGraph},
 };
 
@@ -27,7 +27,6 @@ pub(crate) struct VmCompileRequest<'a> {
     pub(crate) graph_interner: &'a Interner,
     pub(crate) cache: DriverCacheConfig<'a>,
     pub(crate) compile: DriverCompileConfig,
-    pub(crate) runtime: DriverRuntimeConfig,
 }
 
 /// Compiles a module graph into a linked VM program using the parallel VM pipeline.

@@ -63,6 +63,8 @@ fn current_exe_fingerprint() -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheLayout {
     root: PathBuf,
+    interfaces: PathBuf,
+    lto: bool,
 }
 
 impl CacheLayout {
@@ -70,8 +72,9 @@ impl CacheLayout {
         &self.root
     }
 
-    pub fn interfaces_dir(&self) -> PathBuf {
-        self.root.join("interfaces")
+    /// The interfaces of modules built with this build's settings.
+    pub fn interfaces_dir(&self) -> &Path {
+        &self.interfaces
     }
 
     pub fn vm_dir(&self) -> PathBuf {
@@ -79,12 +82,48 @@ impl CacheLayout {
     }
 
     pub fn native_dir(&self) -> PathBuf {
-        self.root.join("native")
+        self.root.join(if self.lto { NATIVE_LTO_DIR } else { NATIVE_DIR })
+    }
+
+    /// The same cache for a build with link-time optimization, whose objects
+    /// hold LLVM bitcode and not machine code.
+    pub fn for_lto(self) -> Self {
+        Self { lto: true, ..self }
+    }
+
+    pub fn is_lto(&self) -> bool {
+        self.lto
+    }
+
+    /// The records of what each program was last linked from. Every build has
+    /// the same folder: two that write one file must see each other's record.
+    pub fn link_records_dir(&self) -> PathBuf {
+        self.root.join(NATIVE_DIR).join("linked")
     }
 }
 
-pub fn resolve_cache_layout(entry_file: &Path, cache_dir: Option<&Path>) -> CacheLayout {
-    CacheLayout { root: resolve_cache_root(entry_file, cache_dir) }
+pub const NATIVE_DIR: &str = "native";
+pub const NATIVE_LTO_DIR: &str = "native-lto";
+
+/// `settings_hash` hashes the settings of the whole build.
+///
+/// @KI-374: interfaces have a folder per set of settings, because one shared
+/// file was overwritten by every build with other settings. The folder is not
+/// chosen by a module's own strictness, since `Flow` modules are never strict
+/// and their importers must still find them.
+pub fn resolve_cache_layout(
+    entry_file: &Path,
+    cache_dir: Option<&Path>,
+    settings_hash: &[u8; 32],
+) -> CacheLayout {
+    let root = resolve_cache_root(entry_file, cache_dir);
+    let interfaces = all_interfaces_dir(&root).join(hex_prefix(settings_hash, 8));
+    CacheLayout { root, interfaces, lto: false }
+}
+
+/// Holds one folder of interfaces per set of build settings.
+pub fn all_interfaces_dir(cache_root: &Path) -> PathBuf {
+    cache_root.join("interfaces")
 }
 
 pub fn resolve_cache_root(entry_file: &Path, cache_dir: Option<&Path>) -> PathBuf {
@@ -188,8 +227,8 @@ fn find_marker_upwards(entry_file: &Path, marker: &str) -> Option<PathBuf> {
     }
 }
 
-pub fn interface_cache_path(cache_root: &Path, source_path: &Path) -> PathBuf {
-    cache_root.join("interfaces").join(format!("{}.flxi", artifact_stem(source_path)))
+pub fn interface_cache_path(interfaces_dir: &Path, source_path: &Path) -> PathBuf {
+    interfaces_dir.join(format!("{}.flxi", artifact_stem(source_path)))
 }
 
 pub fn cache_key_filename(source_path: &Path, cache_key: &[u8; 32], ext: &str) -> String {
@@ -268,8 +307,8 @@ fn hex_prefix(bytes: &[u8], len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        artifact_stem, cache_key_filename, find_project_root, interface_cache_path,
-        resolve_cache_root,
+        all_interfaces_dir, artifact_stem, cache_key_filename, find_project_root,
+        interface_cache_path, resolve_cache_layout, resolve_cache_root,
     };
     use std::path::{Path, PathBuf};
 
@@ -308,11 +347,17 @@ mod tests {
     }
 
     #[test]
-    fn interface_paths_live_under_interfaces_dir() {
-        let root = Path::new("/tmp/flux-cache");
-        let path = interface_cache_path(root, Path::new("examples/guide/arithmetic.flx"));
-        assert_eq!(path.parent().unwrap(), Path::new("/tmp/flux-cache/interfaces"));
-        assert!(path.file_name().unwrap().to_string_lossy().ends_with(".flxi"));
+    fn each_set_of_settings_has_its_own_interfaces_ki374() {
+        let source = Path::new("examples/guide/arithmetic.flx");
+        let cache = Some(Path::new("tmp/flux-cache"));
+        let path = |settings: u8| {
+            let layout = resolve_cache_layout(source, cache, &[settings; 32]);
+            interface_cache_path(layout.interfaces_dir(), source)
+        };
+        assert!(path(1).starts_with(all_interfaces_dir(&resolve_cache_root(source, cache))));
+        assert!(path(1).to_string_lossy().ends_with(".flxi"));
+        assert_eq!(path(1).file_name(), path(2).file_name());
+        assert_ne!(path(1), path(2));
     }
 
     #[test]

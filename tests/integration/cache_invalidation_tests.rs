@@ -37,7 +37,6 @@ fn semantic_config_hash_is_default_eliding_and_optimize_aware() {
 fn artifact_config_hash_keys_each_debug_level() {
     use flux::debuginfo::DebugLevel;
     let default = module_interface::compute_artifact_config_hash(false, false, DebugLevel::None);
-    let lines = module_interface::compute_artifact_config_hash(false, false, DebugLevel::Lines);
     let full = module_interface::compute_artifact_config_hash(false, false, DebugLevel::Full);
     let optimized_full =
         module_interface::compute_artifact_config_hash(false, true, DebugLevel::Full);
@@ -48,9 +47,7 @@ fn artifact_config_hash_keys_each_debug_level() {
         module_interface::compute_semantic_config_hash(true, true),
         "without -g the artifact and semantic hashes must agree"
     );
-    assert_ne!(default, lines);
     assert_ne!(default, full);
-    assert_ne!(lines, full);
     assert_ne!(full, optimized_full);
 }
 

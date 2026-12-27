@@ -76,8 +76,8 @@ pub fn show_native_cache_info(flags: &DriverFlags) -> bool {
 /// downloaded git dependencies too.
 pub fn clean(flags: &DriverFlags) {
     let entry = flags.input.input_path.as_deref().map_or(Path::new("."), Path::new);
-    let layout = cache_paths::resolve_cache_layout(entry, flags.cache.cache_dir.as_deref());
-    remove_tree(layout.root(), "cache");
+    let root = cache_paths::resolve_cache_root(entry, flags.cache.cache_dir.as_deref());
+    remove_tree(&root, "cache");
     if flags.cache.clean_deps {
         remove_tree(&git_checkouts_dir(), "git checkouts");
     }
@@ -137,7 +137,7 @@ pub(crate) fn show_cache_info_for_path(
         eprintln!("Error: file not found: {}", path);
         return false;
     }
-    let input = CacheCommandInput { path, extra_roots, cache_dir };
+    let input = CacheCommandInput { path, extra_roots, cache_dir, optimize_mode };
     let (entry_path, cache_layout) = resolve_cache_layout_for_input(input);
 
     println!("cache root: {}", cache_layout.root().display());
@@ -199,7 +199,7 @@ pub(crate) fn show_module_cache_info_for_path(
         eprintln!("Error: file not found: {}", path);
         return false;
     }
-    let input = CacheCommandInput { path, extra_roots, cache_dir };
+    let input = CacheCommandInput { path, extra_roots, cache_dir, optimize_mode };
     let (entry_path, cache_layout) = resolve_cache_layout_for_input(input);
     match load_cache_graph(input) {
         Ok(graph) => {
@@ -227,7 +227,7 @@ pub(crate) fn show_native_cache_info_for_path(
         eprintln!("Error: file not found: {}", path);
         return false;
     }
-    let input = CacheCommandInput { path, extra_roots, cache_dir };
+    let input = CacheCommandInput { path, extra_roots, cache_dir, optimize_mode };
     let (entry_path, cache_layout) = resolve_cache_layout_for_input(input);
     if !native_cache_available() {
         println!("{}", native_cache_unavailable_message());
@@ -341,10 +341,15 @@ fn print_module_cache_summary(
     let source_hash = hash_bytes(source.as_bytes());
     let semantic_config_hash = compute_semantic_config_hash(strict_mode, optimize_mode);
     let cache_key = hash_cache_key(&source_hash, &semantic_config_hash);
-    let interface_path = interface_path(cache_layout.root(), module_path);
+    let interface_path = interface_path(cache_layout.interfaces_dir(), module_path);
 
     println!("module: {}", module_path.display());
-    match load_valid_interface(cache_layout.root(), module_path, &source, &semantic_config_hash) {
+    match load_valid_interface(
+        cache_layout.interfaces_dir(),
+        module_path,
+        &source,
+        &semantic_config_hash,
+    ) {
         Ok(interface) => {
             println!(
                 "  interface: valid [{}] {}",
@@ -361,7 +366,7 @@ fn print_module_cache_summary(
                     println!("    dependency fingerprints:");
                     for dep in &interface.dependency_fingerprints {
                         let status = match load_cached_interface(
-                            cache_layout.root(),
+                            cache_layout.interfaces_dir(),
                             Path::new(&dep.source_path),
                         ) {
                             Ok(current)
@@ -393,7 +398,7 @@ fn print_module_cache_summary(
         module_path,
         &cache_key,
         crate::shared::cache_paths::compiler_build_id(),
-        cache_layout.root(),
+        cache_layout.interfaces_dir(),
     ) {
         Ok(info) => {
             println!(
@@ -455,7 +460,7 @@ fn print_native_cache_summary(
     let native_cache = NativeModuleCache::new(cache_layout.native_dir());
 
     println!("module: {}", module_path.display());
-    match native_cache.inspect(module_path, &cache_key, cache_layout.root()) {
+    match native_cache.inspect(module_path, &cache_key, cache_layout.interfaces_dir()) {
         Ok(info) => {
             println!(
                 "  {}: valid {}",

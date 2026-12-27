@@ -234,6 +234,9 @@ fn mode_args(way: Way) -> Vec<String> {
     if way.is_opt() || way.is_verify() {
         args.push("--optimize".to_string());
     }
+    if way == Way::LlvmLto {
+        args.push("--lto".to_string());
+    }
     if way.is_verify() {
         args.push("--verify-each".to_string());
     }
@@ -336,10 +339,21 @@ fn execute_and_collect(binary: &Path, args: &[String], way: Way, timeout: Durati
 
 // ── Cache file management ──────────────────────────────────────────────────
 
+/// Every folder of a cache that holds module artifacts.
+fn artifact_dirs(root: &Path) -> Vec<PathBuf> {
+    let interfaces = std::fs::read_dir(cache_paths::all_interfaces_dir(root));
+    let mut dirs: Vec<PathBuf> =
+        interfaces.into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    dirs.extend(
+        ["vm", cache_paths::NATIVE_DIR, cache_paths::NATIVE_LTO_DIR].map(|dir| root.join(dir)),
+    );
+    dirs
+}
+
 /// Clear all known cache files for a fixture.
 fn clear_cache_files(file: &Path, extra_args: &[String], cache_dir: &Path) {
-    let layout = cache_paths::resolve_cache_layout(file, Some(cache_dir));
-    for dir in [layout.interfaces_dir(), layout.vm_dir(), layout.native_dir()] {
+    let root = cache_paths::resolve_cache_root(file, Some(cache_dir));
+    for dir in artifact_dirs(&root) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -350,7 +364,7 @@ fn clear_cache_files(file: &Path, extra_args: &[String], cache_dir: &Path) {
         }
     }
     let (bytecode_key, _, _) = cache_keys_for_fixture(file, extra_args);
-    let bytecode_cache = BytecodeCache::new(layout.root());
+    let bytecode_cache = BytecodeCache::new(&root);
     let bytecode_path = bytecode_cache.cache_path(file, &bytecode_key);
     if bytecode_path.exists() {
         let _ = std::fs::remove_file(bytecode_path);
@@ -365,8 +379,8 @@ fn observe_cache_files(
 ) -> Vec<CacheObservation> {
     let mut obs = Vec::new();
     let (bytecode_key, _, _) = cache_keys_for_fixture(file, extra_args);
-    let layout = cache_paths::resolve_cache_layout(file, Some(cache_dir));
-    let bytecode_cache = BytecodeCache::new(layout.root());
+    let root = cache_paths::resolve_cache_root(file, Some(cache_dir));
+    let bytecode_cache = BytecodeCache::new(&root);
 
     let fxc = bytecode_cache.cache_path(file, &bytecode_key);
     if fxc.exists() {
@@ -377,7 +391,7 @@ fn observe_cache_files(
         });
     }
 
-    for dir in [layout.interfaces_dir(), layout.vm_dir(), layout.native_dir()] {
+    for dir in artifact_dirs(&root) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();

@@ -45,7 +45,7 @@ Other:
 
 Flags:
   --verbose          Show cache status (hit/miss/store)
-  --quiet            Suppress per-module compile progress lines
+  --quiet            Print only errors and what the program prints
   --explain-rebuild  Explain why package units were rebuilt
   --trace            Print VM instruction trace
   --trace-aether     Print Aether report plus backend/execution path, then run
@@ -60,7 +60,7 @@ Flags:
   --cache-dir <dir>  Override cache root (default: nearest Cargo.toml target/flux, else .flux/cache)
   --optimize, -O     Enable AST optimizations (desugar + constant fold)
   --no-optimize       Disable optimization, overriding the selected profile
-  --profile <name>    Package profile: dev (default) or release
+  --profile <name>    Package profile: dev (default), release, or one from flux.toml
   --analyze, -A      Enable analysis passes (free vars + tail calls)
   --format <f>       Diagnostics format: text|json|json-compact (default: text)
   --max-errors <n>   Limit displayed errors (default: 50)
@@ -70,7 +70,9 @@ Flags:
   --prof             Print per-function profiling report (call counts, time, allocations)
   --strict           Enable strict type/effect boundary checks
   --debug, -g        Build debug information (locations, variables and types)
-  --debug=lines      Build locations only
+  --no-debug         Leave it out, overriding the selected profile
+  --lto              Optimize a native program as a whole when it is linked (macOS only)
+  --no-lto           Link without that, overriding the selected profile
   --all-errors       Show diagnostics from all phases (disable stage-aware filtering)
   --dump-repr        Print the backend representation contract summary and exit
   --dump-cfg         Lower to Flux CFG IR, print a readable dump, and exit

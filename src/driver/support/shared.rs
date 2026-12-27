@@ -54,6 +54,7 @@ fn should_show_file_headers(diagnostics: &[Diagnostic], requested: bool) -> bool
 
 /// Emits diagnostics using either text or JSON formatting according to the request.
 pub(crate) fn emit_diagnostics(request: DiagnosticRenderRequest<'_>) {
+    crate::driver::progress::hide();
     let show_file_headers =
         should_show_file_headers(request.diagnostics, request.show_file_headers);
     let mut agg = DiagnosticsAggregator::new(request.diagnostics)

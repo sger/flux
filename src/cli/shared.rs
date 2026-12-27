@@ -52,6 +52,7 @@ pub(crate) struct ParsedCliRuntimeFlags {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct ParsedCliLanguageFlags {
     pub(crate) enable_optimize: Option<bool>,
+    pub(crate) lto: Option<bool>,
     pub(crate) enable_analyze: bool,
     pub(crate) strict_mode: bool,
 }
@@ -135,7 +136,7 @@ pub(crate) struct CliDiagnosticOptions {
 pub(crate) struct CliCommandValueOptions {
     pub(crate) dump_core: CoreDumpMode,
     pub(crate) test_filter: Option<String>,
-    pub(crate) debug_level: DebugLevel,
+    pub(crate) debug_level: Option<DebugLevel>,
     pub(crate) tape: Option<TapeRequest>,
     /// `flux debug --script <file>`.
     pub(crate) debug_script: Option<PathBuf>,
@@ -164,7 +165,7 @@ impl Default for CliCommandValueOptions {
         Self {
             dump_core: CoreDumpMode::None,
             test_filter: None,
-            debug_level: DebugLevel::None,
+            debug_level: None,
             tape: None,
             debug_script: None,
             debug_engine: None,
@@ -205,6 +206,11 @@ pub(crate) fn extract_cli_flag_groups(args: &mut Vec<String>) -> ParsedCliFlags 
             "--no-optimize" => {
                 args.remove(i);
                 flags.language.enable_optimize = Some(false);
+            }
+            "--lto" => flags.language.lto = Some(remove_bool_flag(args, i)),
+            "--no-lto" => {
+                remove_bool_flag(args, i);
+                flags.language.lto = Some(false);
             }
             "--analyze" | "-A" => flags.language.enable_analyze = remove_bool_flag(args, i),
             "--stats" => flags.runtime.show_stats = remove_bool_flag(args, i),
@@ -305,7 +311,7 @@ pub(crate) fn extract_cli_value_options(args: &mut Vec<String>) -> Result<CliVal
             continue;
         }
         if let Some(level) = consume_debug_option(args, &mut i)? {
-            values.command.debug_level = level;
+            values.command.debug_level = Some(level);
             continue;
         }
         if let Some(path) = take_required_long_option(
@@ -439,6 +445,12 @@ pub(crate) fn build_driver_flags(parsed: ParsedCliFlags, values: CliValueOptions
     crate::shared::opt_bisect::configure(values.command.opt_bisect_limit);
     crate::shared::shuffle::configure(values.command.shuffle_seed);
     crate::shared::verify_each::configure(parsed.execution.verify_each);
+    // Dumping the debug information needs some to dump.
+    let cli_debug = if parsed.dumps.dump_debug_info {
+        Some(DebugLevel::Full)
+    } else {
+        values.command.debug_level
+    };
     DriverFlags {
         backend: DriverBackendFlags {
             selected: Backend::Vm,
@@ -448,6 +460,7 @@ pub(crate) fn build_driver_flags(parsed: ParsedCliFlags, values: CliValueOptions
             debug_heap: parsed.backend.debug_heap || parsed.backend.leak_check,
             leak_check: parsed.backend.leak_check,
             output_path: values.paths.output_path,
+            program_path: None,
         },
         input: DriverInputFlags {
             input_path: None,
@@ -463,7 +476,7 @@ pub(crate) fn build_driver_flags(parsed: ParsedCliFlags, values: CliValueOptions
             show_stats: parsed.runtime.show_stats,
             profiling: parsed.runtime.profiling,
             quiet: parsed.runtime.quiet,
-            check_only: false,
+            goal: crate::driver::mode::RunGoal::Run,
             tape: values.command.tape,
             metrics_path: values.command.metrics_path,
             stats_json_path: values.command.stats_json_path,
@@ -507,19 +520,16 @@ pub(crate) fn build_driver_flags(parsed: ParsedCliFlags, values: CliValueOptions
             enable_optimize: parsed.language.enable_optimize.unwrap_or(false),
             enable_analyze: parsed.language.enable_analyze,
             strict_mode: parsed.language.strict_mode,
-            // Dumping the debug information needs some to dump.
-            debug_level: if parsed.dumps.dump_debug_info && !values.command.debug_level.is_enabled()
-            {
-                crate::debuginfo::DebugLevel::Full
-            } else {
-                values.command.debug_level
-            },
+            debug_level: cli_debug.unwrap_or_default(),
+            lto: parsed.language.lto.unwrap_or(false),
         },
         profile: crate::driver::flags::DriverProfileFlags {
             name: values.profile,
             resolved: None,
             cli_use_llvm: parsed.backend.use_llvm,
             cli_optimize: parsed.language.enable_optimize,
+            cli_debug,
+            cli_lto: parsed.language.lto,
         },
     }
     .finalize_backend()
@@ -621,23 +631,19 @@ fn set_tape(values: &mut CliValueOptions, request: TapeRequest) -> Result<(), St
     Ok(())
 }
 
-/// Consumes `-g`, `--debug` or `--debug=<lines|full>` and returns the requested debug level.
-///
-/// `-g` and `--debug` mean `full`. `--debug=none` is rejected: leaving the flag out already
-/// means no debug information.
+/// Consumes `-g`, `--debug`, `--debug=full` or `--no-debug`, which overrides a
+/// profile that sets `debug`.
 fn consume_debug_option(
     args: &mut Vec<String>,
     index: &mut usize,
 ) -> Result<Option<DebugLevel>, String> {
-    if args[*index] == "-g" || args[*index] == "--debug" {
-        args.remove(*index);
-        return Ok(Some(DebugLevel::Full));
-    }
-    let Some(value) = args[*index].strip_prefix("--debug=") else {
-        return Ok(None);
-    };
-    let Some(level) = DebugLevel::parse(value) else {
-        return Err("Error: --debug expects no value, `lines` or `full`.".to_string());
+    let level = match args[*index].as_str() {
+        "-g" | "--debug" | "--debug=full" => DebugLevel::Full,
+        "--no-debug" => DebugLevel::None,
+        other if other.starts_with("--debug=") => {
+            return Err("Error: --debug expects no value, or `full`.".to_string());
+        }
+        _ => return Ok(None),
     };
     args.remove(*index);
     Ok(Some(level))
@@ -810,18 +816,18 @@ mod tests {
             ("-g", DebugLevel::Full),
             ("--debug", DebugLevel::Full),
             ("--debug=full", DebugLevel::Full),
-            ("--debug=lines", DebugLevel::Lines),
+            ("--no-debug", DebugLevel::None),
         ] {
             let mut args = vec!["flux".into(), "file.flx".into(), flag.into()];
             let values = extract_cli_value_options(&mut args).unwrap();
-            assert_eq!(values.command.debug_level, level, "{flag}");
+            assert_eq!(values.command.debug_level, Some(level), "{flag}");
             assert_eq!(args, vec!["flux".to_string(), "file.flx".to_string()]);
         }
     }
 
     #[test]
     fn extract_value_options_rejects_an_unknown_debug_level() {
-        for flag in ["--debug=none", "--debug=", "--debug=max"] {
+        for flag in ["--debug=none", "--debug=", "--debug=lines"] {
             let mut args = vec!["flux".into(), "file.flx".into(), flag.into()];
             let err = extract_cli_value_options(&mut args).unwrap_err();
             assert!(err.contains("--debug"), "{flag}: {err}");
@@ -842,9 +848,6 @@ mod tests {
         let dump = build(&["--dump-debug-info"]);
         assert!(dump.dumps.dump_debug_info);
         assert_eq!(dump.language.debug_level, DebugLevel::Full);
-
-        let lines = build(&["--dump-debug-info", "--debug=lines"]);
-        assert_eq!(lines.language.debug_level, DebugLevel::Lines);
 
         assert_eq!(build(&[]).language.debug_level, DebugLevel::None);
     }

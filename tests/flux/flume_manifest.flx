@@ -487,26 +487,101 @@ fn profile_optimize_state(source: String, name: String) -> String {
 }
 
 fn profile_optimize_state_of(profiles, name: String) -> String {
-    let partial = if name == "dev" {
-        Manifest.profiles_dev(profiles)
-    } else {
-        Manifest.profiles_release(profiles)
-    }
-    match Manifest.partial_optimize(partial) {
+    match Manifest.partial_optimize(Manifest.partial_profile(profiles, name)) {
         None -> "none",
         Some(flag) -> "some:" + (if flag { "true" } else { "false" }),
     }
 }
 
-fn test_unknown_profile_name_is_rejected() with IO {
+/// The settings `name` ends up with, or the error.
+fn settings(source: String, name: String) -> String {
+    match Manifest.parse(source) {
+        Err(problem) -> "ERR " + Parse.error_kind(problem) + ": " + Parse.error_message(problem),
+        Ok(manifest) -> match Manifest.resolve_named_profile(
+            Manifest.manifest_profiles(manifest),
+            name,
+        ) {
+            Err(message) -> "ERR " + message,
+            Ok(profile) -> Manifest.backend_name(Manifest.profile_backend(profile))
+                + (if Manifest.profile_optimize(profile) { " optimized" } else { "" })
+                + (if Manifest.profile_debug(profile) { " debug" } else { "" })
+                + (if Manifest.profile_lto(profile) { " lto" } else { "" }),
+        },
+    }
+}
+
+fn test_a_profile_can_ask_for_debug_information() with IO {
+    let source = manifest_with("[profile.release]\ndebug = true\n")
+    assert_eq(settings(source, "dev"), "vm")
+    assert_eq(settings(source, "release"), "native optimized debug")
+}
+
+fn test_a_profile_can_ask_for_link_time_optimization() with IO {
+    let source = manifest_with(
+        "[profile.release]\nlto = true\n[profile.fast-link]\ninherits = \"release\"\nlto = false\n",
+    )
+    assert_eq(settings(source, "dev"), "vm")
+    assert_eq(settings(source, "release"), "native optimized lto")
+    assert_eq(settings(source, "fast-link"), "native optimized")
+}
+
+fn test_a_custom_profile_keeps_what_it_does_not_set() with IO {
+    let source = manifest_with(
+        "[profile.traced]\ninherits = \"dev-native\"\ndebug = true\n"
+            + "[profile.dev-native]\ninherits = \"dev\"\nbackend = \"native\"\n"
+            + "[profile.dev]\noptimize = true\n",
+    )
+    assert_eq(settings(source, "dev"), "vm optimized")
+    assert_eq(settings(source, "dev-native"), "native optimized")
+    assert_eq(settings(source, "traced"), "native optimized debug")
+    assert_eq(
+        settings(source, "ship"),
+        "ERR unknown profile `ship`; expected `dev`, `release`, `traced` or `dev-native`",
+    )
+}
+
+fn test_a_custom_profile_must_inherit_from_a_real_one() with IO {
     assert_eq(
         kind_of(manifest_with("[profile.ship]\noptimize = true\n")),
-        "unknown-profile",
+        "missing-inherits",
     )
+    assert_eq(
+        settings(manifest_with("[profile.ship]\ninherits = \"relase\"\n"), "dev"),
+        "ERR unknown-profile: `profile.ship` inherits from `relase`, which is not a profile; "
+            + "expected `dev` or `release`",
+    )
+    assert_eq(
+        settings(
+            manifest_with(
+                "[profile.a]\ninherits = \"b\"\n[profile.b]\ninherits = \"a\"\n",
+            ),
+            "dev",
+        ),
+        "ERR profile-cycle: `profile.a` inherits from itself: `a` -> `b` -> `a`",
+    )
+    assert_eq(
+        kind_of(manifest_with("[profile.dev]\ninherits = \"release\"\n")),
+        "invalid-inherits",
+    )
+}
+
+fn test_a_profile_name_is_a_folder_name() with IO {
+    assert_eq(
+        kind_of(manifest_with("[profile.\"../up\"]\ninherits = \"dev\"\n")),
+        "invalid-profile-name",
+    )
+}
+
+fn test_unknown_profile_name_is_rejected() with IO {
     assert_eq(
         resolved_profile(manifest_with(""), "ship"),
         "ERR unknown profile `ship`; expected `dev` or `release`",
     )
+}
+
+fn test_unknown_profile_field_is_rejected() with IO {
+    let source = manifest_with("[profile.release]\noptimise = true\n")
+    assert_eq(kind_of(source), "unknown-field")
 }
 
 fn test_invalid_profile_values_are_rejected() with IO {
@@ -519,4 +594,7 @@ fn test_invalid_profile_values_are_rejected() with IO {
         kind_of(manifest_with("[profile.dev]\noptimize = \"yes\"\n")),
         "wrong-type",
     )
+    assert_eq(kind_of(manifest_with("[profile.dev]\ndebug = 1\n")), "wrong-type")
+    assert_eq(kind_of(manifest_with("[profile.dev]\nlto = \"thin\"\n")), "wrong-type")
+    assert_eq(kind_of(manifest_with("[profile.x]\ninherits = 1\n")), "wrong-type")
 }

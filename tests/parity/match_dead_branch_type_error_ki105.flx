@@ -1,0 +1,9 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: compile_error
+// bug: with -O, a branch that can't run was removed before its type error was
+//      reported, so the program compiled (KI-105)
+
+fn main() with IO {
+    let x = if 1 + 1 == 2 { 42 } else { "nope" } //~ E300
+    print(x)
+}

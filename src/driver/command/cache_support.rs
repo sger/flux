@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
+    compiler::module_interface::compute_semantic_config_hash,
     driver::{
         backend::Backend, backend_policy, flags::DriverFlags,
         frontend::load_module_graph_for_cache_info,
@@ -24,6 +25,7 @@ pub(crate) struct CacheCommandInput<'a> {
     pub(crate) path: &'a str,
     pub(crate) extra_roots: &'a [PathBuf],
     pub(crate) cache_dir: Option<&'a Path>,
+    pub(crate) optimize_mode: bool,
 }
 
 impl CacheDisplaySelection {
@@ -47,7 +49,8 @@ pub(crate) fn print_native_cache_unavailable_if_needed(flags: &DriverFlags) {
 /// Resolves the cache layout and canonical entry path used by cache inspection commands.
 pub(crate) fn resolve_cache_layout_for_input(input: CacheCommandInput<'_>) -> (&Path, CacheLayout) {
     let entry_path = Path::new(input.path);
-    let layout = cache_paths::resolve_cache_layout(entry_path, input.cache_dir);
+    let settings = compute_semantic_config_hash(false, input.optimize_mode);
+    let layout = cache_paths::resolve_cache_layout(entry_path, input.cache_dir, &settings);
     (entry_path, layout)
 }
 

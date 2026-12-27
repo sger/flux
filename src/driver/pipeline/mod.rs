@@ -10,6 +10,7 @@ use crate::driver::{
     flags::DriverFlags,
     mode::RunMode,
     pipeline::program::{RunProgramRequest, run_file},
+    progress,
     run_tests::{TestRunRequest, run_test_file},
     session::DriverSession,
 };
@@ -27,7 +28,7 @@ pub struct RunTarget {
 }
 
 /// Dispatches a driver invocation to the program or test pipeline.
-pub fn run_pipeline(flags: DriverFlags, target: RunTarget) {
+pub fn run_pipeline(mut flags: DriverFlags, target: RunTarget) {
     // Install argv before anything runs. The script path leads, matching
     // argv[0] convention, so a Flux tool can name itself in its usage text.
     let mut argv = Vec::with_capacity(target.program_args.len() + 1);
@@ -35,6 +36,11 @@ pub fn run_pipeline(flags: DriverFlags, target: RunTarget) {
     argv.extend(target.program_args.iter().cloned());
     crate::vm::set_program_args(argv);
 
+    let lto_warning = settle_lto(&mut flags);
+    progress::start(&flags);
+    if let Some(warning) = lto_warning {
+        progress::note(warning);
+    }
     let session = DriverSession::from(&flags);
     match target.mode {
         RunMode::Program => {
@@ -44,6 +50,28 @@ pub fn run_pipeline(flags: DriverFlags, target: RunTarget) {
             run_test_file(&target.path, TestRunRequest { flags: &flags, session: &session })
         }
     }
+}
+
+/// Turns `lto` off where the program can't be linked that way, and says so if
+/// the machine is the reason. The program does the same without it.
+fn settle_lto(flags: &mut DriverFlags) -> Option<&'static str> {
+    if !flags.language.lto || !flags.is_native_backend() {
+        return None;
+    }
+    #[cfg(feature = "llvm")]
+    {
+        use crate::llvm::pipeline::{RuntimeVariant, lto_is_supported};
+        if RuntimeVariant::for_build(flags.backend.debug_heap, true) != RuntimeVariant::Lto {
+            flags.language.lto = false;
+        } else if !lto_is_supported() {
+            flags.language.lto = false;
+            return Some(
+                "warning: link-time optimization works only on macOS with clang; \
+                 building without it",
+            );
+        }
+    }
+    None
 }
 
 #[cfg(test)]

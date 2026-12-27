@@ -1,0 +1,23 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_heap
+// expect: success
+// bug: natively, updating an array past its end returned it unchanged, where
+//      the VM stops; caught, the array and the value are released once (KI-267)
+// parity-expected-stdout-begin
+// Err(Panicked("array_set: index 5 out of bounds for length 2"))
+// Err(Panicked("array_set: index 2 out of bounds for length 2"))
+// [|"x", "y"|]
+// parity-expected-stdout-end
+
+import Flow.Array as Array
+import Flow.Async exposing (..)
+
+fn past_the_end() -> Array<String> with Async {
+    Array.update([|"a", "b"|], 5, "c" + to_string(1))
+}
+
+fn main() with IO {
+    let shared = [|"x", "y"|]
+    print(run_async(fn() { try(past_the_end) }))
+    print(run_async(fn() { try(fn() { Array.update(shared, 2, "z") }) }))
+    print(shared)
+}

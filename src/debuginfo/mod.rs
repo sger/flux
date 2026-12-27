@@ -28,22 +28,11 @@ pub enum DebugLevel {
     /// No debug information (the default).
     #[default]
     None,
-    /// Locations only: functions, files and lines, without variables.
-    Lines,
     /// Locations, variables and types.
     Full,
 }
 
 impl DebugLevel {
-    /// Parses the value of `--debug=<level>`.
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "lines" => Some(Self::Lines),
-            "full" => Some(Self::Full),
-            _ => None,
-        }
-    }
-
     /// True when any debug information is produced.
     pub fn is_enabled(self) -> bool {
         self != Self::None
@@ -53,7 +42,6 @@ impl DebugLevel {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
-            Self::Lines => "lines",
             Self::Full => "full",
         }
     }

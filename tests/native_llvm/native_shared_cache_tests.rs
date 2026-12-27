@@ -75,6 +75,57 @@ fn an_edit_recompiles_only_the_edited_file_on_the_next_build() {
     assert!(compiled[0].ends_with("Compiling  program"), "{stderr}");
 }
 
+/// Nothing is compiled after the undo, because every object is still in the
+/// cache from the first run, and the second run's binary was used (KI-360).
+#[test]
+fn undoing_an_edit_runs_the_first_program_again_ki360() {
+    let scratch = Scratch::new("undo-edit");
+    let printed = ["1", "2", "1"].map(|n| {
+        scratch.write("program.flx", &format!("fn main() with IO {{ print({n}) }}\n"));
+        run_native(&scratch, "program.flx")
+    });
+    assert_eq!(printed, ["1\n", "2\n", "1\n"]);
+}
+
+/// The cached binary is named by its file, so two programs that share a file
+/// name and a cache ran whichever was linked last (KI-360).
+#[test]
+fn two_files_of_one_name_do_not_share_a_binary_ki360() {
+    let scratch = Scratch::new("one-file-name");
+    scratch.write("a/main.flx", "fn main() with IO { print(\"a\") }\n");
+    scratch.write("b/main.flx", "fn main() with IO { print(\"b\") }\n");
+    let printed = ["a", "b", "a", "b"].map(|dir| run_native(&scratch, &format!("{dir}/main.flx")));
+    assert_eq!(printed, ["\"a\"\n", "\"b\"\n", "\"a\"\n", "\"b\"\n"]);
+}
+
+/// The record of a link was named by the binary's real path, which has no
+/// answer before the first link, so the second run linked again. On Windows
+/// that is every path, since a real path there starts with `\\?\`.
+#[cfg(unix)]
+#[test]
+fn a_second_run_through_a_symlinked_folder_links_nothing() {
+    let scratch = Scratch::new("symlinked-cache");
+    scratch.write("real/app.flx", "fn main() with IO { print(1) }\n");
+    let link = scratch.join("link");
+    std::os::unix::fs::symlink(scratch.join("real"), &link).expect("symlink");
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_flux"))
+            .current_dir(scratch.path())
+            .args(["link/app.flx", "--native", "--verbose", "--cache-dir"])
+            .arg(link.join("cache"))
+            .env("NO_COLOR", "1")
+            .envs([scratch::NO_VERIFY_EACH])
+            .output()
+            .expect("run flux");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        stderr
+    };
+    run();
+    let stderr = run();
+    assert!(stderr.contains("binary up-to-date"), "{stderr}");
+}
+
 /// `v` is the imported module's highest binder, so the temporary holding the
 /// indexed value used to get the same id, and clang rejected the module as
 /// broken (KI-167).
