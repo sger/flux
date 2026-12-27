@@ -1,0 +1,30 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-270: on the VM a class method given a record field read directly found
+//       no instance and stopped with E1009.
+// parity-expected-stdout-begin
+// "bool"
+// true
+// parity-expected-stdout-end
+
+data Rec { Rec { flag: Bool, n: Int } }
+
+class C<a> {
+    fn m(x: a) -> String
+}
+
+instance C<Bool> {
+    fn m(x) { "bool" }
+}
+
+instance C<String> {
+    fn m(x) { "string" }
+}
+
+fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
+
+fn main() with IO {
+    let r = Rec { flag: true, n: 1 }
+    print(m(r.flag))
+    print(same(r.n, 1))
+}
