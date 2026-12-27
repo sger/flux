@@ -1,0 +1,12 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: compile_error
+// bug: with -O, an effect the function doesn't declare was not reported in a
+//      branch that can't run (KI-105)
+
+fn quiet() -> Int {
+    if true { 1 } else { print("loud"); 2 } //~ E400
+}
+
+fn main() with IO {
+    print(quiet())
+}

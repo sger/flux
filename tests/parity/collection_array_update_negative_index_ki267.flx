@@ -1,0 +1,11 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: runtime_error
+// bug: natively, updating an array at a negative index returned it unchanged,
+//      where the VM stops (KI-267)
+
+import Flow.Array as Array
+
+fn main() with IO {
+    print(Array.update([|"a", "b"|], 0 - 1, "c"))
+    print("not reached")
+}

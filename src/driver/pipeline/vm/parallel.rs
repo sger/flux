@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use crate::{
@@ -20,14 +20,15 @@ use crate::{
 };
 use rayon::prelude::*;
 
+use crate::driver::progress::{self, Phase};
 use crate::driver::{
     artifact_store,
     frontend::extract_module_name_and_sym,
     module_compile::{ModuleBuildState, build_module_compiler, effective_module_strictness},
     pipeline::parallel_shared::{
         ParallelReplayRequest, collect_dependency_fingerprints, dependency_changed_paths,
-        emit_progress, filter_non_error_diagnostics, interfaces_changed, partition_module_batches,
-        progress_name, replay_module_diagnostics_for, save_interface_if_enabled, sort_by_path,
+        filter_non_error_diagnostics, interfaces_changed, partition_module_batches, progress_name,
+        replay_module_diagnostics_for, save_interface_if_enabled, sort_by_path,
     },
     pipeline::vm::{ParallelVmBuild, VmCompileRequest},
 };
@@ -107,13 +108,13 @@ fn compile_parallel_module(
         let _ = artifact_store::hydrate(&local, &unit_hash, crate::driver::backend::Backend::Vm);
     }
     let old_interface = if !request.cache.no_cache {
-        load_cached_interface(request.cache.cache_layout.root(), &node.path).ok()
+        load_cached_interface(request.cache.cache_layout.interfaces_dir(), &node.path).ok()
     } else {
         None
     };
     let (current_interface, interface_miss_reason) = if !request.cache.no_cache {
         match load_valid_interface(
-            request.cache.cache_layout.root(),
+            request.cache.cache_layout.interfaces_dir(),
             &node.path,
             &module_source,
             &semantic_config_hash,
@@ -130,7 +131,7 @@ fn compile_parallel_module(
             &node.path,
             &cache_key,
             crate::shared::cache_paths::compiler_build_id(),
-            request.cache.cache_layout.root(),
+            request.cache.cache_layout.interfaces_dir(),
         )
         .is_some();
 
@@ -166,7 +167,7 @@ fn compile_parallel_module(
             &node.path,
             &cache_key,
             crate::shared::cache_paths::compiler_build_id(),
-            request.cache.cache_layout.root(),
+            request.cache.cache_layout.interfaces_dir(),
         ),
     );
 
@@ -260,7 +261,7 @@ fn compile_parallel_module(
         );
         save_interface_if_enabled(
             request.cache.no_cache,
-            request.cache.cache_layout.root(),
+            request.cache.cache_layout.interfaces_dir(),
             &node.path,
             interface.as_ref(),
         );
@@ -328,27 +329,30 @@ impl VmParallelBuildState {
         }
     }
 
-    fn record_progress(
-        &mut self,
-        path: &Path,
-        interface: Option<&ModuleInterface>,
-        skipped: bool,
-        verbose: bool,
-        miss_reason: Option<&String>,
-    ) {
-        if skipped {
+    fn record_progress(&mut self, result: &ParallelModuleResult, node: Option<&ModuleNode>) {
+        if result.skipped {
             self.cached_count += 1;
         }
         self.completed_modules += 1;
-        let name = progress_name(interface.map(|iface| iface.module_name.as_str()), path);
-        let action = if skipped { "Cached" } else { "Compiling" };
-        emit_progress(
-            self.completed_modules,
-            self.total_modules,
-            action,
-            &name,
-            verbose,
-            miss_reason.map(String::as_str),
+        let interface = result.interface_hit.as_ref();
+        // On a first build every interface is new, which isn't a change.
+        let changed = node.into_iter().flat_map(|node| &node.imports).find(|dep| {
+            self.module_states.get(&dep.target_path).is_some_and(|state| {
+                state.interface_changed && state.old_interface_fingerprint.is_some()
+            })
+        });
+        progress::module(
+            &progress::Module {
+                number: self.completed_modules,
+                total: self.total_modules,
+                path: &result.path,
+                name: &progress_name(interface.map(|i| i.module_name.as_str()), &result.path),
+                declared: None,
+                cached: result.skipped,
+                miss: result.miss_reason.as_deref(),
+                changed: changed.map(|dep| dep.name.as_str()),
+            },
+            "Compiling",
         );
     }
 }
@@ -365,14 +369,16 @@ fn compile_batch(
         .filter(|node| !dependency_changed_paths.contains(&node.path))
         .map(|node| {
             let is_entry = request.entry_canonical.is_some_and(|entry| entry == &node.path);
-            compile_parallel_module(
+            let result = compile_parallel_module(
                 node,
                 nodes_by_path,
                 loaded_interfaces,
                 request,
                 false,
                 is_entry,
-            )
+            );
+            progress::step();
+            result
         })
         .collect();
 
@@ -391,6 +397,7 @@ fn compile_batch(
                 true,
                 is_entry,
             ));
+            progress::step();
         }
     }
     sort_by_path(&mut parallel_results, |result| &result.path);
@@ -459,7 +466,7 @@ fn load_and_link_artifact(
             &result.path,
             &result.cache_key,
             crate::shared::cache_paths::compiler_build_id(),
-            request.cache.cache_layout.root(),
+            request.cache.cache_layout.interfaces_dir(),
         )
         .ok_or_else(|| {
             let reason = module_cache
@@ -467,7 +474,7 @@ fn load_and_link_artifact(
                     &result.path,
                     &result.cache_key,
                     crate::shared::cache_paths::compiler_build_id(),
-                    request.cache.cache_layout.root(),
+                    request.cache.cache_layout.interfaces_dir(),
                 )
                 .unwrap_or_else(|| "unknown".to_string());
             format!("could not load module artifact for {} ({reason})", result.path.display())
@@ -505,13 +512,7 @@ fn handle_result(
 
     replay_warnings_if_needed(&result, nodes_by_path, build_state, request, all_diagnostics);
 
-    build_state.record_progress(
-        &result.path,
-        result.interface_hit.as_ref(),
-        result.skipped,
-        request.runtime.verbose,
-        result.miss_reason.as_ref(),
-    );
+    build_state.record_progress(&result, nodes_by_path.get(&result.path));
 
     if let Some(interface) = result.interface_hit.clone() {
         build_state.loaded_interfaces.insert(result.path.clone(), interface);
@@ -549,6 +550,7 @@ pub(crate) fn compile_vm_modules_parallel(
 
     let module_cache = ModuleBytecodeCache::new(request.cache.cache_layout.vm_dir());
     let mut build_state = VmParallelBuildState::new(&request);
+    progress::phase(Phase::Compile, build_state.total_modules);
 
     for level in request.graph.topo_levels() {
         let mut ready = Vec::new();

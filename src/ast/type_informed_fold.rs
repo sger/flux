@@ -12,7 +12,7 @@ use crate::{
         block::Block,
         effect_expr::EffectExpr,
         expression::Pattern,
-        expression::{ExprId, ExprIdGen, Expression},
+        expression::{ExprIdGen, Expression},
         interner::Interner,
         program::Program,
         statement::Statement,
@@ -32,7 +32,10 @@ use crate::{
 ///
 /// - **T1**: Pure function inlining (zero-arg and single-arg, fully annotated)
 /// - **T2**: Constant propagation for typed `let` bindings
-/// - **T3**: Dead branch elimination on statically-known boolean conditions
+///
+/// @KI-105: it removes no code. The program it returns is the one whose errors
+/// are reported, so a branch dropped here would take its errors with it.
+/// Core's `case_of_known_constructor` drops an `if true` after every check.
 struct TypeInformedFoldCtx<'a> {
     type_env: &'a TypeEnv,
     /// Top-level function bodies eligible for inlining (zero-arg, pure, single-expression).
@@ -197,8 +200,7 @@ impl<'a> TypeInformedFoldCtx<'a> {
     /// removes the redex.
     ///
     /// A zero-argument function whose body is a literal is replaced by the
-    /// literal itself, which is what lets dead-branch elimination (T3) see
-    /// it. The body is a copy, so it gets fresh ids.
+    /// literal itself. The body is a copy, so it gets fresh ids.
     fn try_inline_call(
         &mut self,
         function: &Expression,
@@ -254,40 +256,6 @@ impl Folder for TypeInformedFoldCtx<'_> {
         let expr = fold_expr(self, expr);
 
         match expr {
-            // T3: Dead branch elimination remove branches on literal booleans.
-            Expression::If { ref condition, consequence, alternative, span, id } => {
-                match condition.as_ref() {
-                    Expression::Boolean { value: true, .. }
-                        if opt_bisect::allow("type_informed_fold", || {
-                            "drop the else of `if true`".to_string()
-                        }) =>
-                    {
-                        block_to_expr(consequence, span, id)
-                    }
-                    Expression::Boolean { value: false, .. }
-                        if opt_bisect::allow("type_informed_fold", || {
-                            "drop the then of `if false`".to_string()
-                        }) =>
-                    {
-                        if let Some(alt) = alternative {
-                            block_to_expr(alt, span, id)
-                        } else {
-                            // @KI-305: an `if` with no `else` is `()`, and
-                            // `None` is an Option.
-                            let block = Block { statements: Vec::new(), span };
-                            Expression::DoBlock { block, span, id }
-                        }
-                    }
-                    _ => Expression::If {
-                        condition: condition.clone(),
-                        consequence,
-                        alternative,
-                        span,
-                        id,
-                    },
-                }
-            }
-
             // T2: Constant propagation replace known-literal identifiers.
             Expression::Identifier { name, span, id } => {
                 if let Some(literal) = self.let_literals.get(&name)
@@ -519,21 +487,6 @@ fn stmt_reference_name(stmt: &Statement, target: Symbol) -> bool {
         Statement::Assign { value, .. } => expr_references_name(value, target),
         _ => false,
     }
-}
-
-/// Convert a block to an expression. If the block has a single expression
-/// statement, unwrap it; otherwise wrap in a DoBlock.
-///
-/// The DoBlock takes `id`, the id of the `if` it replaces: the folded program
-/// is inferred again and its types are keyed by id, so blocks sharing one id
-/// were each checked against another's type (KI-174).
-fn block_to_expr(block: Block, span: Span, id: ExprId) -> Expression {
-    if block.statements.len() == 1
-        && let Statement::Expression { expression, has_semicolon: false, .. } = &block.statements[0]
-    {
-        return expression.clone();
-    }
-    Expression::DoBlock { block, span, id }
 }
 
 /// Set the span on an expression top-level only.

@@ -16,13 +16,13 @@ pub(crate) mod manifest_roots;
 pub mod mode;
 pub(crate) mod module_compile;
 pub mod pipeline;
+pub(crate) mod progress;
 pub(crate) mod replay_session;
 pub(crate) mod reporting;
 pub(crate) mod run_program;
 pub(crate) mod run_tests;
 pub mod session;
 pub(crate) mod shared;
-pub(crate) mod spinner;
 pub(crate) mod support;
 #[cfg(test)]
 pub(crate) mod test_support;

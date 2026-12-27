@@ -465,13 +465,14 @@ static inline uint8_t size_class_of(size_t aligned) {
  * is set exactly when flux_heap.owner is, and only on the owner. */
 static inline FluxHeap *owner_heap(void) {
 #if defined(__APPLE__) && defined(__aarch64__)
-    /* Read by asm with no memory clobber, so a function that frees on
-     * several paths reads it once: it changes only in arena_init and
-     * flux_gc_shutdown, which don't free. */
+    /* @KI-283: `Q` tells the compiler what the asm reads. Given only the
+     * address, an optimizer that sees the whole program (`--lto`) could drop
+     * or move the writes in arena_init and flux_gc_shutdown. Not a memory
+     * clobber, so a function that frees on several paths reads it once. */
     uintptr_t thread, owner;
     FluxHeap *heap;
     __asm__("mrs %0, TPIDRRO_EL0" : "=r"(thread));
-    __asm__("ldp %0, %1, [%2]" : "=r"(owner), "=r"(heap) : "r"(&flux_heap_owner));
+    __asm__("ldp %0, %1, %2" : "=r"(owner), "=r"(heap) : "Q"(flux_heap_owner));
     return thread == owner ? heap : NULL;
 #else
     return flux_heap.owner ? &flux_heap : NULL;

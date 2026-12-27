@@ -251,6 +251,93 @@ pub fn pdb_path(exe_path: &Path) -> PathBuf {
     linked_exe_path(exe_path).with_extension("pdb")
 }
 
+/// Link-time optimization of the thin kind. Full LTO dropped runtime functions
+/// that compiled objects call, and failed to link (KI-283).
+const LTO_FLAG: &str = "-flto=thin";
+
+/// Whether this machine can link with `--lto`. It needs a compiler that reads
+/// LLVM IR and a linker that takes bitcode, and has been checked on macOS only.
+pub fn lto_is_supported() -> bool {
+    cfg!(target_os = "macos")
+        && matches!(detect_c_toolchain(), Ok(CToolchain::Gcc { cc, .. }) if cc_is_clang(&cc))
+}
+
+/// The attributes that name the CPU clang compiles C for here, as LLVM IR has
+/// them. Empty if clang gives none.
+fn clang_cpu_attributes() -> Result<&'static str, PipelineError> {
+    static ATTRIBUTES: OnceLock<String> = OnceLock::new();
+    if let Some(attributes) = ATTRIBUTES.get() {
+        return Ok(attributes);
+    }
+    let CToolchain::Gcc { cc, .. } = detect_c_toolchain()? else { return Ok("") };
+    let work_dir = unique_native_work_dir()?;
+    let c_path = work_dir.join("target.c");
+    fs::write(&c_path, "void target(void) {}\n")?;
+    let output =
+        Command::new(cc).args(["-O2", "-S", "-emit-llvm", "-o", "-"]).arg(&c_path).output()?;
+    cleanup_native_work_dir(&work_dir, &[&c_path]);
+    check_output("clang (target attributes)", &output)?;
+    let ir = String::from_utf8_lossy(&output.stdout);
+    Ok(ATTRIBUTES.get_or_init(|| cpu_attributes_in(&ir)))
+}
+
+/// The `"target-cpu"` and `"target-features"` attributes in a module's IR.
+fn cpu_attributes_in(ir: &str) -> String {
+    let attribute = |name: &str| {
+        let start = ir.find(&format!("\"{name}\"=\""))?;
+        let value = start + name.len() + 4;
+        Some(format!(" {}", &ir[start..=value + ir[value..].find('"')?]))
+    };
+    ["target-cpu", "target-features"].into_iter().filter_map(attribute).collect()
+}
+
+/// `ll_text` with `attributes` on every function it defines.
+fn with_function_attributes(ll_text: &str, attributes: &str) -> String {
+    let mut out = String::with_capacity(ll_text.len() * 2);
+    for line in ll_text.split_inclusive('\n') {
+        // The IR printer gives every definition `uwtable`.
+        match line.starts_with("define ").then(|| line.rsplit_once(" uwtable")).flatten() {
+            Some((head, tail)) => out.extend([head, " uwtable", attributes, tail]),
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// Compiles one LLVM IR file to an object that holds bitcode, for a link with
+/// `--lto`.
+///
+/// @KI-283: LLVM inlines a function only into one compiled for the same CPU.
+/// Clang names one on every runtime function, and Flux's IR names none, so the
+/// name is added here; without it no runtime function was inlined.
+pub fn compile_ir_to_lto_object(
+    ll_text: &str,
+    obj_path: &Path,
+    opt_level: u32,
+) -> Result<(), PipelineError> {
+    if let Some(parent) = obj_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let CToolchain::Gcc { cc, .. } = detect_c_toolchain()? else {
+        return Err(PipelineError::ToolNotFound {
+            tool: "clang",
+            detail: "link-time optimization needs clang".into(),
+        });
+    };
+    let work_dir = unique_native_work_dir()?;
+    let ll_path = work_dir.join("module.ll");
+    emit_llvm_ir(&with_function_attributes(ll_text, clang_cpu_attributes()?), &ll_path)?;
+    let output = Command::new(cc)
+        .args(["-c", "-x", "ir", LTO_FLAG])
+        .arg(format!("-O{opt_level}"))
+        .arg(&ll_path)
+        .arg("-o")
+        .arg(obj_path)
+        .output()?;
+    cleanup_native_work_dir(&work_dir, &[&ll_path]);
+    check_output("clang (ir→bitcode)", &output)
+}
+
 /// Which build of the C runtime a program links.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RuntimeVariant {
@@ -271,6 +358,9 @@ pub enum RuntimeVariant {
     /// atomics is a data race it reports. Chosen by `FLUX_RT_SANITIZE=thread`;
     /// it cannot share a build with AddressSanitizer. Not on MSVC.
     Tsan,
+    /// `libflux_rt_lto.a`, compiled to LLVM bitcode, so that linking with
+    /// `--lto` can inline it into Flux code (KI-283).
+    Lto,
 }
 
 impl RuntimeVariant {
@@ -281,6 +371,7 @@ impl RuntimeVariant {
             RuntimeVariant::DebugHeap => "flux_rt_debug",
             RuntimeVariant::Sanitize => "flux_rt_sanitize",
             RuntimeVariant::Tsan => "flux_rt_tsan",
+            RuntimeVariant::Lto => "flux_rt_lto",
         }
     }
 
@@ -293,8 +384,7 @@ impl RuntimeVariant {
     fn defines(self, msvc: bool) -> &'static [&'static str] {
         match (self, msvc) {
             (RuntimeVariant::Plain, _)
-            | (RuntimeVariant::Sanitize, true)
-            | (RuntimeVariant::Tsan, true) => &[],
+            | (RuntimeVariant::Sanitize | RuntimeVariant::Tsan | RuntimeVariant::Lto, true) => &[],
             (RuntimeVariant::DebugHeap, false) => &["-DFLUX_DEBUG_HEAP"],
             (RuntimeVariant::DebugHeap, true) => &["/DFLUX_DEBUG_HEAP"],
             // A report stops the program, so a parity run sees it fail.
@@ -306,6 +396,10 @@ impl RuntimeVariant {
             (RuntimeVariant::Tsan, false) => {
                 &["-fsanitize=thread", "-fno-omit-frame-pointer", "-DFLUX_TSAN_COUNTS"]
             }
+            // @KI-283: the linker gives every object the newest DWARF version
+            // among its inputs. Flux emits version 4, and a trace loses the
+            // names of its frames when the runtime raises that to 5.
+            (RuntimeVariant::Lto, false) => &[LTO_FLAG, "-gdwarf-4"],
         }
     }
 
@@ -315,6 +409,7 @@ impl RuntimeVariant {
         match self {
             RuntimeVariant::Sanitize => &["-fsanitize=address,undefined"],
             RuntimeVariant::Tsan => &["-fsanitize=thread"],
+            RuntimeVariant::Lto => &[LTO_FLAG, "-O2"],
             RuntimeVariant::Plain | RuntimeVariant::DebugHeap => &[],
         }
     }
@@ -333,6 +428,16 @@ impl RuntimeVariant {
         }
     }
 
+    /// The variant for a build that asks for link-time optimization with `lto`.
+    /// The debug heap and the sanitizers are for finding faults, and keep
+    /// their own runtime.
+    pub fn for_build(debug_heap: bool, lto: bool) -> Self {
+        match Self::from_env(debug_heap) {
+            RuntimeVariant::Plain if lto => RuntimeVariant::Lto,
+            variant => variant,
+        }
+    }
+
     /// What this build adds to an object file's name, so two builds never
     /// share one.
     fn object_suffix(self) -> &'static str {
@@ -341,6 +446,7 @@ impl RuntimeVariant {
             RuntimeVariant::DebugHeap => ".debug",
             RuntimeVariant::Sanitize => ".sanitize",
             RuntimeVariant::Tsan => ".tsan",
+            RuntimeVariant::Lto => ".lto",
         }
     }
 }
@@ -383,6 +489,7 @@ fn run_linker(
     runtime_lib_dir: Option<&Path>,
     runtime: RuntimeVariant,
     debug: bool,
+    lto_objects: Option<&Path>,
 ) -> Result<(), PipelineError> {
     if let Some(parent) = exe_path.parent() {
         fs::create_dir_all(parent)?;
@@ -429,6 +536,13 @@ fn run_linker(
                 cmd.arg(format!("-l{}", runtime.stem()));
             }
             cmd.args(runtime.link_flags());
+            // @KI-283: on macOS a program's lines stay in the objects it was
+            // linked from. These the linker makes itself, and it deletes them
+            // unless it is told where to keep them.
+            if let Some(dir) = lto_objects {
+                fs::create_dir_all(dir)?;
+                cmd.arg(format!("-Wl,-object_path_lto,{}", dir.display()));
+            }
             // libflux.a defines the Rust async bridge symbols referenced by
             // libflux_rt.a. Unix archive linkers extract members left-to-right,
             // so the provider archive must follow the C runtime archive.
@@ -715,8 +829,37 @@ pub fn link_objects(
     runtime_lib_dir: Option<&Path>,
     runtime: RuntimeVariant,
     debug: bool,
+    lto_objects: Option<&Path>,
 ) -> Result<(), PipelineError> {
-    run_linker(object_paths, output_path, runtime_lib_dir, runtime, debug)
+    run_linker(object_paths, output_path, runtime_lib_dir, runtime, debug, lto_objects)
+}
+
+/// What a link of `object_paths` reads: each file with its size and time, and
+/// the choices that change the command. Two equal stamps link the same program.
+pub fn link_stamp(
+    object_paths: &[PathBuf],
+    runtime_lib_dir: Option<&Path>,
+    runtime: RuntimeVariant,
+    debug: bool,
+) -> String {
+    let mut stamp = format!(
+        "{}\n{} debug={debug}\n",
+        crate::shared::cache_paths::compiler_build_id(),
+        runtime.stem(),
+    );
+    let runtime_lib = runtime_lib_dir.map(|dir| dir.join(runtime.file_name()));
+    let staticlib = rust_staticlib_path();
+    for path in object_paths.iter().chain(&runtime_lib).chain(&staticlib) {
+        let metadata = fs::metadata(path).ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |age| age.as_nanos());
+        let len = metadata.map_or(0, |m| m.len());
+        stamp.push_str(&format!("{} {len} {modified}\n", path.display()));
+    }
+    stamp
 }
 
 /// Bundle multiple `.o` files into a static archive (`.a` / `.lib`).
@@ -835,6 +978,7 @@ pub fn compile_to_binary(config: &PipelineConfig) -> Result<PipelineResult, Pipe
         config.runtime_lib_dir.as_deref(),
         RuntimeVariant::Plain,
         false,
+        None,
     )?;
 
     // Clean up intermediates (keep the output binary).
@@ -1104,7 +1248,7 @@ pub fn build_c_program(
         compile_c_object(&toolchain, &flags, src, &obj, runtime_c_dir, "C program")?;
         objects.push(obj);
     }
-    let linked = run_linker(&objects, exe_path, Some(runtime_c_dir), variant, false);
+    let linked = run_linker(&objects, exe_path, Some(runtime_c_dir), variant, false, None);
     let staged: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
     cleanup_native_work_dir(&work_dir, &staged);
     linked
@@ -1315,11 +1459,30 @@ fn check_output(tool: &'static str, output: &std::process::Output) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::{
-        CToolchain, RuntimeVariant, archive_is_up_to_date, choose_staticlib, create_archive,
-        detect_c_toolchain, native_build_base_dir, staticlib_candidates,
+        CToolchain, RuntimeVariant, archive_is_up_to_date, choose_staticlib, cpu_attributes_in,
+        create_archive, detect_c_toolchain, native_build_base_dir, staticlib_candidates,
+        with_function_attributes,
     };
     use std::path::{Path, PathBuf};
     use std::process::Command;
+
+    /// Without them LLVM inlines no runtime function into Flux code (KI-283).
+    #[test]
+    fn an_lto_build_names_clangs_cpu_on_every_definition() {
+        let clang = "attributes #0 = { nounwind \"target-cpu\"=\"apple-m1\" \
+                     \"target-features\"=\"+neon,+v8a\" \"tune-cpu\"=\"x\" }";
+        let cpu = cpu_attributes_in(clang);
+        assert_eq!(cpu, " \"target-cpu\"=\"apple-m1\" \"target-features\"=\"+neon,+v8a\"");
+        assert_eq!(cpu_attributes_in("define void @f() {"), "");
+
+        let ir = "declare void @g()\n\
+                  define i64 @f(i64 %a) alwaysinline uwtable personality ptr @p !dbg !4 {\n\
+                  \x20 ret i64 %a\n}\n";
+        assert_eq!(
+            with_function_attributes(ir, " \"target-cpu\"=\"m\""),
+            ir.replace("uwtable", "uwtable \"target-cpu\"=\"m\"")
+        );
+    }
 
     /// Cargo 1.100 builds into target/<profile>/build/<package>/<hash>/out/ and
     /// has no deps/. A test binary lives in such an out/ directory too.

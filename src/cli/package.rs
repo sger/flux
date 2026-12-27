@@ -14,13 +14,16 @@ use sha2::{Digest, Sha256};
 
 use crate::cli::cmdline::PackageAction;
 use crate::cli::render::text::profile_native_without_llvm;
+use crate::debuginfo::DebugLevel;
 use crate::driver::manifest_roots::{FLUX_SKIP_MANIFEST_ENV, flume_path, flume_shim};
 use crate::driver::{
     RunMode,
     backend::Backend,
     backend_policy::validate_flags,
     flags::{DriverFlags, Profile},
+    mode::RunGoal,
     pipeline::RunTarget,
+    progress,
 };
 
 const PACKAGE_FORMAT_VERSION: u64 = 1;
@@ -164,11 +167,17 @@ pub fn new(name: &str, is_lib: bool) -> ExitCode {
     report(call_flume(&["new", &dir, name, if is_lib { "--lib" } else { "" }]))
 }
 
+/// The file a package command compiles, and the name of the program it makes.
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+}
+
 /// Ask the package manager which file this project builds.
 ///
 /// `bin` selects a named `[[bin]]` target; without one the package's
 /// conventional entry point is used.
-pub fn entry_file(project_dir: &Path, bin: Option<&str>) -> Result<PathBuf, String> {
+pub fn entry_file(project_dir: &Path, bin: Option<&str>) -> Result<Entry, String> {
     let dir = flume_path(project_dir);
     let reply = match bin {
         Some(name) => call_flume(&["bin", &dir, name])?,
@@ -177,7 +186,10 @@ pub fn entry_file(project_dir: &Path, bin: Option<&str>) -> Result<PathBuf, Stri
     if reply.failed {
         return Err(reply.message);
     }
-    Ok(PathBuf::from(reply.message))
+    match reply.message.split_once('\t') {
+        Some((path, name)) => Ok(Entry { path: PathBuf::from(path), name: name.to_string() }),
+        None => Err(format!("unexpected reply from the package manager: {}", reply.message)),
+    }
 }
 
 /// The `Flume.Cli` command a manifest-editing action invokes.
@@ -219,8 +231,15 @@ pub fn package_command(
         crate::shared::cache_paths::find_package_root(&cwd).unwrap_or_else(|| project.clone());
 
     let is_plan = action == PackageAction::Build && program_args.iter().any(|arg| arg == "--plan");
+    let builds = matches!(
+        action,
+        PackageAction::Build | PackageAction::Run | PackageAction::Test | PackageAction::Check
+    );
+    if builds && !is_plan {
+        progress::start(&flags);
+    }
     if let Err(message) = apply_package_profile(&project, &mut flags, action, !is_plan) {
-        eprintln!("error: {message}");
+        progress::error(&format!("error: {message}"));
         return ExitCode::FAILURE;
     }
 
@@ -268,7 +287,7 @@ pub fn package_command(
     let entry = match entry_file(&package_project, bin) {
         Ok(entry) => entry,
         Err(message) => {
-            eprintln!("error: {message}");
+            progress::error(&format!("error: {message}"));
             return ExitCode::FAILURE;
         }
     };
@@ -277,16 +296,20 @@ pub fn package_command(
         PackageAction::Test => RunMode::Tests,
         _ => RunMode::Program,
     };
-    // `build` and `check` compile but do not execute. In Phase 1 they do the
-    // same work: the frontend and compilation surface every error, and neither
-    // yet caches artifacts differently from a run.
-    if matches!(action, PackageAction::Build | PackageAction::Check) {
-        flags.runtime.check_only = true;
-    }
+    flags.runtime.goal = match action {
+        PackageAction::Build => RunGoal::Build,
+        PackageAction::Check => RunGoal::Check,
+        _ => RunGoal::Run,
+    };
+    // One folder per profile, so a dev and a release program can stand side by
+    // side, and `flux run` finds what `flux build` linked.
+    let profile = flags.profile.name.as_deref().unwrap_or("dev");
+    flags.backend.program_path =
+        Some(project.join("target").join("bin").join(profile).join(&entry.name));
 
     crate::driver::pipeline::run_pipeline(
         flags,
-        RunTarget { path: entry.to_string_lossy().into_owned(), mode, program_args },
+        RunTarget { path: entry.path.to_string_lossy().into_owned(), mode, program_args },
     );
     ExitCode::SUCCESS
 }
@@ -312,21 +335,27 @@ fn apply_package_profile(
         Some(found) => return Err(format!("invalid backend in profile reply: {found}")),
         None => return Err("profile resolver returned no backend".to_string()),
     };
-    let optimize = match fields.next() {
-        Some("true") => true,
-        Some("false") => false,
-        Some(found) => return Err(format!("invalid optimize value in profile reply: {found}")),
-        None => return Err("profile resolver returned no optimize value".to_string()),
+    let mut switch = |field: &str| match fields.next() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(found) => Err(format!("invalid {field} value in profile reply: {found}")),
+        None => Err(format!("profile resolver returned no {field} value")),
     };
+    let optimize = switch("optimize")?;
+    let debug = switch("debug")?;
+    let lto = switch("lto")?;
     if fields.next().is_some() {
         return Err("profile resolver returned too many fields".to_string());
     }
 
-    let profile = Profile { backend, optimize };
+    let profile = Profile { backend, optimize, debug, lto };
     flags.profile.resolved = Some(profile);
     flags.backend.use_llvm =
         flags.profile.cli_use_llvm.unwrap_or(profile.backend == Backend::Native);
     flags.language.enable_optimize = flags.profile.cli_optimize.unwrap_or(profile.optimize);
+    let debug_level = if profile.debug { DebugLevel::Full } else { DebugLevel::None };
+    flags.language.debug_level = flags.profile.cli_debug.unwrap_or(debug_level);
+    flags.language.lto = flags.profile.cli_lto.unwrap_or(profile.lto);
     *flags = flags.clone().finalize_backend();
 
     if validate_backend
@@ -381,6 +410,8 @@ fn emit_package_metadata(
             "backend": backend,
             "profile": profile_name,
             "optimize": flags.language.enable_optimize,
+            "debug": flags.language.debug_level.is_enabled(),
+            "lto": flags.language.lto,
             "cache_root": crate::shared::cache_paths::resolve_cache_root(project, None),
             "store_root": crate::driver::artifact_store::store_root(),
         }

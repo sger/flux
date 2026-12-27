@@ -18,7 +18,7 @@ impl Compiler {
     ///
     /// Two-phase model (when type_optimize=true, proposal 0077):
     ///   Phase 1: infer on the syntactically-optimized AST → TypeEnv for optimization
-    ///   type_informed_fold: rewrite AST using TypeEnv (dead branch, const prop, inlining)
+    ///   type_informed_fold: rewrite AST using TypeEnv (const prop, inlining)
     ///   Phase 2: infer on the type-optimized AST → pointer-stable maps for codegen
     ///
     /// Single-phase model (when type_optimize=false):

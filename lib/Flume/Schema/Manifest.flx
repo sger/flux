@@ -94,19 +94,27 @@ module Flume.Schema.Manifest {
 
     public data Backend { Vm, Native }
 
-    /// The profile fields written in the manifest. Missing fields inherit the
-    /// built-in defaults for the selected profile.
+    /// What the manifest sets for one profile. The rest comes from the profile
+    /// it inherits from, or from the defaults of `dev` and `release`.
     public data PartialProfile {
-        PartialProfile { backend: Option<Backend>, optimize: Option<Bool> }
+        PartialProfile {
+            inherits: Option<String>,
+            backend: Option<Backend>,
+            optimize: Option<Bool>,
+            debug: Option<Bool>,
+            lto: Option<Bool>,
+        }
     }
 
-    /// The two package profiles, before their fields are resolved.
+    /// The profiles the manifest writes, before their fields are resolved.
     public data Profiles {
-        Profiles { dev: PartialProfile, release: PartialProfile }
+        Profiles { written: List<(String, PartialProfile)> }
     }
 
     /// The concrete settings used by one package build.
-    public data Profile { Profile { backend: Backend, optimize: Bool } }
+    public data Profile {
+        Profile { backend: Backend, optimize: Bool, debug: Bool, lto: Bool }
+    }
 
     public data Workspace {
         Workspace { members: List<String> }
@@ -159,28 +167,34 @@ module Flume.Schema.Manifest {
         match manifest { Manifest { package: _, deps: _, lib: _, bins: _, workspace: _, profiles } -> profiles }
     }
 
-    public fn profiles_dev(profiles: Profiles) -> PartialProfile {
-        match profiles { Profiles { dev, release: _ } -> dev }
-    }
-
-    public fn profiles_release(profiles: Profiles) -> PartialProfile {
-        match profiles { Profiles { dev: _, release } -> release }
-    }
-
-    public fn partial_backend(profile: PartialProfile) -> Option<Backend> {
-        match profile { PartialProfile { backend, optimize: _ } -> backend }
+    /// What the manifest writes for `name`, which may be nothing.
+    public fn partial_profile(profiles: Profiles, name: String) -> PartialProfile {
+        match profiles {
+            Profiles { written } ->
+                Option.unwrap_or(List.lookup(written, name), empty_partial_profile()),
+        }
     }
 
     public fn partial_optimize(profile: PartialProfile) -> Option<Bool> {
-        match profile { PartialProfile { backend: _, optimize } -> optimize }
+        match profile {
+            PartialProfile { inherits: _, backend: _, optimize, debug: _, lto: _ } -> optimize,
+        }
     }
 
     public fn profile_backend(profile: Profile) -> Backend {
-        match profile { Profile { backend, optimize: _ } -> backend }
+        match profile { Profile { backend, optimize: _, debug: _, lto: _ } -> backend }
     }
 
     public fn profile_optimize(profile: Profile) -> Bool {
-        match profile { Profile { backend: _, optimize } -> optimize }
+        match profile { Profile { backend: _, optimize, debug: _, lto: _ } -> optimize }
+    }
+
+    public fn profile_debug(profile: Profile) -> Bool {
+        match profile { Profile { backend: _, optimize: _, debug, lto: _ } -> debug }
+    }
+
+    public fn profile_lto(profile: Profile) -> Bool {
+        match profile { Profile { backend: _, optimize: _, debug: _, lto } -> lto }
     }
 
     public fn parse_backend(text: String) -> Result<Backend, String> {
@@ -201,23 +215,32 @@ module Flume.Schema.Manifest {
     }
 
     fn empty_partial_profile() -> PartialProfile {
-        PartialProfile { backend: None, optimize: None }
+        PartialProfile { inherits: None, backend: None, optimize: None, debug: None, lto: None }
     }
 
-    /// Parse `[profile]`, retaining absent fields so profile defaults can be
-    /// applied only once, at resolution time.
+    /// Parse `[profile]`, and check that each profile in it can be resolved, so
+    /// a mistake is reported whichever profile is being built.
     public fn parse_profiles(root: List<(String, Toml)>) -> Result<Profiles, ParseError> {
         match Value.get(root, "profile") {
-            None -> Ok(Profiles {
-                dev: empty_partial_profile(),
-                release: empty_partial_profile(),
-            }),
-            Some(TTable(fields)) -> parse_profiles_fields(
-                fields,
-                empty_partial_profile(),
-                empty_partial_profile(),
-            ),
+            None -> Ok(Profiles { written: [] }),
+            Some(TTable(fields)) -> match parse_profiles_fields(fields, []) {
+                Err(problem) -> Err(problem),
+                Ok(written) -> check_profiles(written, written),
+            },
             Some(_) -> Err(schema_error("invalid-profile", "`profile` must be a table")),
+        }
+    }
+
+    fn check_profiles(
+        rest: List<(String, PartialProfile)>,
+        written: List<(String, PartialProfile)>,
+    ) -> Result<Profiles, ParseError> {
+        match rest {
+            [] -> Ok(Profiles { written: written }),
+            [(name, _) | others] -> match resolve_from(written, name, []) {
+                Err(problem) -> Err(problem),
+                Ok(_) -> check_profiles(others, written),
+            },
         }
     }
 
@@ -226,119 +249,226 @@ module Flume.Schema.Manifest {
     /// after one of its values has been extracted.
     fn parse_profiles_fields(
         fields: List<(String, Toml)>,
-        dev: PartialProfile,
-        release: PartialProfile,
-    ) -> Result<Profiles, ParseError> {
+        parsed: List<(String, PartialProfile)>,
+    ) -> Result<List<(String, PartialProfile)>, ParseError> {
         match fields {
-            [] -> Ok(Profiles { dev: dev, release: release }),
-            [(name, value) | rest] -> if name == "dev" {
-                match value {
-                    TTable(profile_fields) -> match parse_partial_profile(profile_fields, name) {
-                        Err(problem) -> Err(problem),
-                        Ok(parsed) -> parse_profiles_fields(rest, parsed, release),
-                    },
-                    _ -> Err(schema_error(
-                        "invalid-profile",
-                        "`profile.dev` must be a table",
-                    )),
-                }
-            } else if name == "release" {
-                match value {
-                    TTable(profile_fields) -> match parse_partial_profile(profile_fields, name) {
-                        Err(problem) -> Err(problem),
-                        Ok(parsed) -> parse_profiles_fields(rest, dev, parsed),
-                    },
-                    _ -> Err(schema_error(
-                        "invalid-profile",
-                        "`profile.release` must be a table",
-                    )),
-                }
-            } else {
+            [] -> Ok(List.reverse(parsed)),
+            [(name, value) | rest] -> if !is_profile_name(name) {
                 Err(schema_error(
-                    "unknown-profile",
-                    "unknown profile `" + name + "`; expected `dev` or `release`",
+                    "invalid-profile-name",
+                    "the profile name `" + name
+                        + "` names a folder, so it can only have letters, digits, `-` and `_`",
                 ))
+            } else {
+                match value {
+                    TTable(profile_fields) -> match parse_partial_profile_fields(
+                        profile_fields,
+                        name,
+                        empty_partial_profile(),
+                    ) {
+                        Err(problem) -> Err(problem),
+                        Ok(partial) -> parse_profiles_fields(rest, [(name, partial) | parsed]),
+                    },
+                    _ -> Err(schema_error(
+                        "invalid-profile",
+                        "`profile." + name + "` must be a table",
+                    )),
+                }
             },
         }
     }
 
-    fn parse_partial_profile(
-        fields: List<(String, Toml)>,
-        name: String,
-    ) -> Result<PartialProfile, ParseError> {
-        parse_partial_profile_fields(fields, name, None, None)
+    /// A profile's programs go in `target/bin/<name>`.
+    fn is_profile_name(name: String) -> Bool {
+        name != "" && Array.all(Str.chars(name), is_profile_name_char)
+    }
+
+    fn is_profile_name_char(character: String) -> Bool {
+        Str.str_contains(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_",
+            character,
+        )
     }
 
     /// Read one partial profile in one pass, retaining absent fields as None.
     fn parse_partial_profile_fields(
         fields: List<(String, Toml)>,
         name: String,
-        backend: Option<Backend>,
-        optimize: Option<Bool>,
+        partial: PartialProfile,
     ) -> Result<PartialProfile, ParseError> {
         match fields {
-            [] -> Ok(PartialProfile { backend: backend, optimize: optimize }),
-            [(key, value) | rest] -> if key == "backend" {
-                match reader_read(string_reader(), value) {
-                    None -> Err(schema_error(
-                        "wrong-type",
-                        "`profile." + name + ".backend` must be a string",
-                    )),
-                    Some(text) -> match parse_backend(text) {
-                        Err(_) -> Err(schema_error(
-                            "invalid-backend",
-                            "`profile." + name + ".backend` must be \"vm\" or \"native\"",
-                        )),
-                        Ok(parsed) -> parse_partial_profile_fields(
-                            rest,
-                            name,
-                            Some(parsed),
-                            optimize,
-                        ),
-                    },
-                }
-            } else if key == "optimize" {
-                match reader_read(bool_reader(), value) {
-                    None -> Err(schema_error(
-                        "wrong-type",
-                        "`profile." + name + ".optimize` must be a boolean",
-                    )),
-                    Some(flag) -> parse_partial_profile_fields(
-                        rest,
-                        name,
-                        backend,
-                        Some(flag),
-                    ),
-                }
-            } else {
-                parse_partial_profile_fields(rest, name, backend, optimize)
+            [] -> Ok(partial),
+            [(key, value) | rest] -> match parse_profile_field(key, value, name, partial) {
+                Err(problem) -> Err(problem),
+                Ok(updated) -> parse_partial_profile_fields(rest, name, updated),
             },
         }
     }
 
-    public fn default_profile(name: String) -> Profile {
-        if name == "release" {
-            Profile { backend: Native, optimize: true }
+    fn parse_profile_field(
+        key: String,
+        value: Toml,
+        name: String,
+        partial: PartialProfile,
+    ) -> Result<PartialProfile, ParseError> {
+        if key == "backend" {
+            match reader_read(string_reader(), value) {
+                None -> Err(wrong_profile_type(name, key, "a string")),
+                Some(text) -> match parse_backend(text) {
+                    Err(_) -> Err(schema_error(
+                        "invalid-backend",
+                        "`profile." + name + ".backend` must be \"vm\" or \"native\"",
+                    )),
+                    Ok(found) -> Ok({ ...partial, backend: Some(found) }),
+                },
+            }
+        } else if key == "optimize" {
+            match reader_read(bool_reader(), value) {
+                None -> Err(wrong_profile_type(name, key, "a boolean")),
+                Some(flag) -> Ok({ ...partial, optimize: Some(flag) }),
+            }
+        } else if key == "debug" {
+            match reader_read(bool_reader(), value) {
+                None -> Err(wrong_profile_type(name, key, "a boolean")),
+                Some(flag) -> Ok({ ...partial, debug: Some(flag) }),
+            }
+        } else if key == "lto" {
+            match reader_read(bool_reader(), value) {
+                None -> Err(wrong_profile_type(name, key, "a boolean")),
+                Some(flag) -> Ok({ ...partial, lto: Some(flag) }),
+            }
+        } else if key == "inherits" {
+            match reader_read(string_reader(), value) {
+                None -> Err(wrong_profile_type(name, key, "a string")),
+                Some(_) if is_built_in(name) -> Err(schema_error(
+                    "invalid-inherits",
+                    "`profile." + name + "` is built in and cannot inherit from another profile",
+                )),
+                Some(parent) -> Ok({ ...partial, inherits: Some(parent) }),
+            }
         } else {
-            Profile { backend: Vm, optimize: false }
+            Err(schema_error(
+                "unknown-field",
+                "unknown field `" + key + "` in `profile." + name
+                    + "`; expected `inherits`, `backend`, `optimize`, `debug` or `lto`",
+            ))
         }
     }
 
-    public fn resolve_profile(name: String, partial: PartialProfile) -> Profile {
-        let defaults = default_profile(name)
-        Profile {
-            backend: Option.unwrap_or(partial_backend(partial), profile_backend(defaults)),
-            optimize: Option.unwrap_or(partial_optimize(partial), profile_optimize(defaults)),
+    fn wrong_profile_type(name: String, key: String, expected: String) -> ParseError {
+        schema_error(
+            "wrong-type",
+            "`profile." + name + "." + key + "` must be " + expected,
+        )
+    }
+
+    fn is_built_in(name: String) -> Bool {
+        name == "dev" || name == "release"
+    }
+
+    fn default_profile(name: String) -> Profile {
+        if name == "release" {
+            Profile { backend: Native, optimize: true, debug: false, lto: false }
+        } else {
+            Profile { backend: Vm, optimize: false, debug: false, lto: false }
+        }
+    }
+
+    /// `base`, with the fields that `partial` sets.
+    fn apply_partial(base: Profile, partial: PartialProfile) -> Profile {
+        match partial {
+            PartialProfile { inherits: _, backend, optimize, debug, lto } -> Profile {
+                backend: Option.unwrap_or(backend, profile_backend(base)),
+                optimize: Option.unwrap_or(optimize, profile_optimize(base)),
+                debug: Option.unwrap_or(debug, profile_debug(base)),
+                lto: Option.unwrap_or(lto, profile_lto(base)),
+            },
+        }
+    }
+
+    /// Resolve `name`, following `inherits` down to a built-in profile. `heirs`
+    /// are the profiles already followed, the nearest first.
+    fn resolve_from(
+        written: List<(String, PartialProfile)>,
+        name: String,
+        heirs: List<String>,
+    ) -> Result<Profile, ParseError> {
+        let partial = partial_profile(Profiles { written: written }, name)
+        if is_built_in(name) {
+            Ok(apply_partial(default_profile(name), partial))
+        } else if List.contains(heirs, name) {
+            Err(schema_error("profile-cycle", cycle_message(name, heirs)))
+        } else {
+            match partial {
+                PartialProfile { inherits: None, backend: _, optimize: _, debug: _, lto: _ } ->
+                    Err(schema_error(
+                        "missing-inherits",
+                        "`profile." + name
+                            + "` must name the profile it builds on, as in `inherits = \"dev\"`",
+                    )),
+                PartialProfile { inherits: Some(parent), backend: _, optimize: _, debug: _, lto: _ } ->
+                    if !is_known_profile(written, parent) {
+                        Err(schema_error(
+                            "unknown-profile",
+                            "`profile." + name + "` inherits from `" + parent
+                                + "`, which is not a profile; expected "
+                                + known_profiles(List.delete(profile_names(written), name)),
+                        ))
+                    } else {
+                        match resolve_from(written, parent, [name | heirs]) {
+                            Err(problem) -> Err(problem),
+                            Ok(base) -> Ok(apply_partial(base, partial)),
+                        }
+                    },
+            }
+        }
+    }
+
+    fn cycle_message(name: String, heirs: List<String>) -> String {
+        let path = List.map(List.reverse([name | heirs]), quoted) |> Array.from_list
+        "`profile." + name + "` inherits from itself: " + Str.join(path, " -> ")
+    }
+
+    fn quoted(name: String) -> String { "`" + name + "`" }
+
+    fn is_known_profile(written: List<(String, PartialProfile)>, name: String) -> Bool {
+        is_built_in(name) || List.contains(profile_names(written), name)
+    }
+
+    fn profile_names(written: List<(String, PartialProfile)>) -> List<String> {
+        List.map(written, \entry -> entry.0)
+    }
+
+    /// Every profile a package can name: "`dev`, `release` or `traced`".
+    fn known_profiles(names: List<String>) -> String {
+        let custom = List.filter(names, \name -> !is_built_in(name))
+        alternatives(List.map(["dev" | ["release" | custom]], quoted))
+    }
+
+    fn alternatives(names: List<String>) -> String {
+        match names {
+            [] -> "",
+            [first | rest] -> match rest {
+                [] -> first,
+                [last | more] -> if List.null(more) {
+                    first + " or " + last
+                } else {
+                    first + ", " + alternatives(rest)
+                },
+            },
         }
     }
 
     public fn resolve_named_profile(profiles: Profiles, name: String) -> Result<Profile, String> {
-        if name == "dev" {
-            Ok(resolve_profile(name, profiles_dev(profiles)))
-        } else if name == "release" {
-            Ok(resolve_profile(name, profiles_release(profiles)))
-        } else {
-            Err("unknown profile `" + name + "`; expected `dev` or `release`")
+        match profiles {
+            Profiles { written } -> if is_known_profile(written, name) {
+                match resolve_from(written, name, []) {
+                    Err(problem) -> Err(Parse.error_message(problem)),
+                    Ok(profile) -> Ok(profile),
+                }
+            } else {
+                Err("unknown profile `" + name + "`; expected " + known_profiles(profile_names(written)))
+            },
         }
     }
 

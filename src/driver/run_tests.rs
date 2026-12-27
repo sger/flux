@@ -19,6 +19,7 @@ use super::{
     support::shared::{DiagnosticRenderRequest, emit_diagnostics},
 };
 use crate as flux;
+use crate::driver::progress::{self, Phase};
 use flux::{
     compiler::Compiler,
     diagnostics::{Diagnostic, DiagnosticPhase},
@@ -58,7 +59,7 @@ fn load_test_file(path: &str, request: &TestRunRequest<'_>) -> ParsedTestFile {
     let entry_path = Path::new(path);
     // Package roots, so a test file can import the project's path
     // dependencies exactly as the run path does (KI-021).
-    let cache_layout = crate::shared::cache_paths::resolve_cache_layout(
+    let cache_root = crate::shared::cache_paths::resolve_cache_root(
         entry_path,
         request.session.cache_dir_path(),
     );
@@ -66,11 +67,11 @@ fn load_test_file(path: &str, request: &TestRunRequest<'_>) -> ParsedTestFile {
         entry_path,
         &request.session.roots,
         request.session.roots_only,
-        cache_layout.root(),
+        &cache_root,
     ) {
         Ok(roots) => roots,
         Err(message) => {
-            eprintln!("error: could not resolve the project manifest: {message}");
+            progress::error(&format!("error: could not resolve the project manifest: {message}"));
             std::process::exit(1);
         }
     };
@@ -110,6 +111,7 @@ fn emit_parse_diagnostics_or_exit(
 
 /// Runs the discovered tests on the VM backend.
 fn run_tests_vm(file_name: &str, compiler: &Compiler, tests: Vec<(String, usize)>) -> bool {
+    progress::finish();
     let bytecode = compiler.bytecode();
     let mut vm = VM::new(bytecode);
     if let Err(err) = vm.run() {
@@ -122,6 +124,7 @@ fn run_tests_vm(file_name: &str, compiler: &Compiler, tests: Vec<(String, usize)
 
 /// Prints the empty-test discovery message for the current file.
 fn print_no_tests_message(file_name: &str, filter: Option<&str>) {
+    progress::finish();
     println!("Running tests in {}\n", file_name);
     if let Some(filter) = filter {
         println!("No test functions found matching filter `{}`.", filter);
@@ -429,7 +432,9 @@ pub(crate) fn run_test_file(path: &str, request: TestRunRequest<'_>) {
     let nodes_by_path: std::collections::HashMap<_, _> =
         ordered_nodes.iter().map(|node| (node.path.clone(), node)).collect();
 
+    progress::phase(Phase::Compile, ordered_nodes.len());
     for node in &ordered_nodes {
+        progress::step();
         if node.imports.iter().any(|e| failed.contains(&e.target_path)) {
             continue;
         }
@@ -525,6 +530,7 @@ pub(crate) fn run_test_file(path: &str, request: TestRunRequest<'_>) {
             enable_analyze: request.session.enable_analyze,
             strict_mode: request.session.strict_mode,
             debug_level: request.session.debug_level,
+            lto: request.session.lto,
             use_native: should_use_native_test_backend(request.flags),
         })
     } else {
@@ -551,6 +557,7 @@ struct NativeTestRunConfig<'a> {
     enable_analyze: bool,
     strict_mode: bool,
     debug_level: flux::debuginfo::DebugLevel,
+    lto: bool,
     use_native: bool,
 }
 
@@ -586,6 +593,9 @@ fn append_native_test_command_args(
     if config.debug_level.is_enabled() {
         cmd.arg(format!("--debug={}", config.debug_level.as_str()));
     }
+    if config.lto {
+        cmd.arg("--lto");
+    }
     if config.roots_only {
         cmd.arg("--roots-only");
     }
@@ -617,8 +627,8 @@ fn run_tests_native(config: NativeTestRunConfig<'_>) -> bool {
     // %TEMP%, where a fresh unsigned exe trips Windows Defender's
     // malware-dropper heuristic (`Trojan:Win32/Wacatac.B!ml`).
     let harness_dir =
-        flux::shared::cache_paths::resolve_cache_layout(Path::new(config.source_path), None)
-            .native_dir()
+        flux::shared::cache_paths::resolve_cache_root(Path::new(config.source_path), None)
+            .join("native")
             .join("test-harness");
     let _ = std::fs::create_dir_all(&harness_dir);
     let harness_path =
@@ -640,6 +650,7 @@ fn run_tests_native(config: NativeTestRunConfig<'_>) -> bool {
                     outcome: TestOutcome::Fail(err.clone()),
                 });
             }
+            progress::finish();
             return print_test_report(config.file_name, &results);
         }
     };
@@ -650,7 +661,10 @@ fn run_tests_native(config: NativeTestRunConfig<'_>) -> bool {
     if let NativeTestHarnessSource::Generated(ref source_text) = harness
         && let Err(e) = std::fs::write(&harness_path, source_text)
     {
-        eprintln!("Failed to write native test harness {}: {e}", harness_path.display());
+        progress::error(&format!(
+            "Failed to write native test harness {}: {e}",
+            harness_path.display()
+        ));
         std::process::exit(1);
     }
 
@@ -658,6 +672,7 @@ fn run_tests_native(config: NativeTestRunConfig<'_>) -> bool {
     // invocation compiles and links, the rest hit the compile cache. Isolation
     // is unchanged — a test that panics or aborts still takes down only its own
     // process.
+    progress::phase(Phase::Test, config.tests.len());
     for (idx, (name, _)) in config.tests.iter().enumerate() {
         let start = Instant::now();
         let mut cmd = Command::new(&exe);
@@ -684,6 +699,7 @@ fn run_tests_native(config: NativeTestRunConfig<'_>) -> bool {
         };
 
         results.push(TestResult { name: name.clone(), elapsed_ms, outcome });
+        progress::step();
     }
 
     if generated_harness {
@@ -692,6 +708,7 @@ fn run_tests_native(config: NativeTestRunConfig<'_>) -> bool {
     // The cache exists only to be shared between this file's children.
     let _ = std::fs::remove_dir_all(&child_cache_dir);
 
+    progress::finish();
     print_test_report(config.file_name, &results)
 }
 
@@ -851,7 +868,8 @@ mod tests {
             enable_optimize: true,
             enable_analyze: true,
             strict_mode: true,
-            debug_level: crate::debuginfo::DebugLevel::Lines,
+            debug_level: crate::debuginfo::DebugLevel::Full,
+            lto: true,
             use_native: true,
         };
         let mut cmd = std::process::Command::new("flux");
@@ -876,7 +894,7 @@ mod tests {
                 "--optimize",
                 "--analyze",
                 "--strict",
-                "--debug=lines",
+                "--debug=full",
                 "--roots-only",
                 "--root",
                 "tests",

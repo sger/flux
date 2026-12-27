@@ -272,8 +272,10 @@ fn remove_warm_program_entries(cache: &Path) {
     let native = cache.join("native");
     let _ = std::fs::remove_dir_all(native.join("scratch"));
     let _ = std::fs::remove_dir_all(native.join("program_hash"));
-    for part in ["interfaces", "vm", "native"] {
-        for entry in std::fs::read_dir(cache.join(part)).into_iter().flatten().flatten() {
+    let entries = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let interfaces = entries(&cache.join("interfaces")).map(|settings| settings.path());
+    for dir in interfaces.chain([cache.join("vm"), native]) {
+        for entry in entries(&dir) {
             if entry.file_name().to_string_lossy().starts_with("warm") {
                 let _ = std::fs::remove_file(entry.path());
             }

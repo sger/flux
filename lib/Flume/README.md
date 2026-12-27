@@ -270,23 +270,69 @@ flux run -- --name Flux
 
 ## Build profiles
 
-Profiles choose the compilation backend and its optimization setting. With no
-profile table, package commands use `dev` by default:
+A build profile is a named set of build settings. It may change how fast a
+program runs, how large it is, how long it takes to build and what a debugger
+can see. It doesn't change which programs compile, what they print or how they
+fail.
+
+There are two built-in profiles, and package commands use `dev` by default.
+These are their settings when `flux.toml` says nothing:
 
 ~~~toml
 [profile.dev]
 backend = "vm"
 optimize = false
+debug = false
+lto = false
 
 [profile.release]
 backend = "native"
 optimize = true
+debug = false
+lto = false
 ~~~
 
-`dev` uses the bytecode VM without optimization. `release` selects the native
-LLVM pipeline and enables LLVM optimization. Native optimization is a large
-code-generation tier change; optimization on the VM is a smaller improvement.
-Profiles affect compilation and optimization, not Flux language semantics.
+| Field | Value | What it does |
+|---|---|---|
+| `backend` | `"vm"` or `"native"` | Runs the program on the bytecode VM, or compiles it to machine code with LLVM |
+| `optimize` | `true` or `false` | Optimizes the program. This matters much more on the native backend than on the VM |
+| `debug` | `true` or `false` | Adds the debug information that `flux debug`, lldb and VS Code read |
+| `lto` | `true` or `false` | Optimizes a native program again as a whole when it is linked. It makes some programs faster and linking slower. macOS only; elsewhere the build warns and goes on without it |
+| `inherits` | a profile's name | Takes every setting not written here from that profile |
+
+An unknown field is an error, so a misspelled setting can't go unnoticed.
+
+A package can also name profiles of its own. Each one says which profile it
+starts from:
+
+~~~toml
+[profile.dev-native]
+inherits = "dev"
+backend = "native"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+~~~
+
+A profile's name is also the name of a folder, so it can only have letters,
+digits, `-` and `_`.
+
+A native build writes the program to `target/bin/<profile>/<name>`, or to the
+file that `-o` names:
+
+~~~sh
+flux build --profile release
+./target/bin/release/app
+~~~
+
+On the VM, `flux build` prepares the cache, so that the next `flux run` starts
+sooner.
+
+One limit does depend on the profile: how deep recursion can go when the call
+isn't in tail position. The VM stops first, at between 300,000 and 400,000
+calls. A native program goes deeper, and `optimize` and `lto` change how deep.
+See KI-030 in `docs/known_issues.md`.
 
 Choose a profile for one package command with `--profile`:
 
@@ -302,10 +348,10 @@ The native release profile requires a compiler built with LLVM support:
 cargo build --features llvm
 ~~~
 
-`--native` and `--vm` override the profile backend. Likewise, `--optimize`
-(`-O`) and `--no-optimize` override the profile optimization setting. These
-overrides apply only to the current command. The Flume resolver always runs on
-the VM, regardless of the package profile.
+Flags override the profile for one command: `--native` and `--vm` the backend,
+`--optimize` (`-O`) and `--no-optimize` the optimization, `-g` and `--no-debug`
+the debug information, and `--lto` and `--no-lto` link-time optimization. The
+Flume resolver always runs on the VM, whatever the profile.
 
 Useful flags include:
 

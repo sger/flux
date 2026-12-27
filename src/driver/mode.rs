@@ -23,6 +23,17 @@ pub enum AetherDumpMode {
     Plans,
 }
 
+/// How far an invocation takes a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunGoal {
+    /// Compile it and run it.
+    Run,
+    /// `flux build`: compile it, and link it natively, for a later run.
+    Build,
+    /// `flux check`: report its errors, and leave nothing behind.
+    Check,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunMode {
     Program,

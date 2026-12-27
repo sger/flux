@@ -120,7 +120,7 @@ module Flume.Cli {
     /// `[[bin]]` and `[lib]` targets are honored when declared; otherwise the
     /// conventional layout applies — `src/main.flx` for a binary, and the
     /// namespace root module for a library.
-    public fn entry_file(dir: String) -> Result<String, String> with IO {
+    public fn entry_file(dir: String) -> Result<(String, String), String> with IO {
         match read_manifest(dir) {
             Err(message) -> Err(message),
             Ok(manifest) -> resolve_entry(manifest, dir),
@@ -157,6 +157,10 @@ module Flume.Cli {
                     Manifest.backend_name(Manifest.profile_backend(found))
                         + "\t"
                         + (if Manifest.profile_optimize(found) { "true" } else { "false" })
+                        + "\t"
+                        + (if Manifest.profile_debug(found) { "true" } else { "false" })
+                        + "\t"
+                        + (if Manifest.profile_lto(found) { "true" } else { "false" })
                 ),
             },
         }
@@ -166,57 +170,65 @@ module Flume.Cli {
     /// `[[bin]]`. A package that declares extra binaries still runs its own
     /// `src/main.flx` for a bare `flux run`; the others are reached by name
     /// with `--bin`.
-    fn resolve_entry(manifest: Manifest, dir: String) -> Result<String, String> with IO {
+    fn resolve_entry(manifest: Manifest, dir: String) -> Result<(String, String), String> with IO {
         let main = dir |> Path.join("src") |> Path.join("main.flx")
         if Fs.exists(main) {
-            Ok(main)
+            Ok((main, package_name(manifest)))
         } else {
             first_bin_entry(manifest, dir)
         }
     }
 
-    fn first_bin_entry(manifest: Manifest, dir: String) -> Result<String, String> with IO {
+    fn first_bin_entry(manifest: Manifest, dir: String) -> Result<(String, String), String> with IO {
         match Manifest.manifest_bins(manifest) {
-            [bin | _] -> Ok(Path.join(dir, Manifest.bin_path(bin))),
+            [bin | _] -> Ok((Path.join(dir, Manifest.bin_path(bin)), Manifest.bin_name(bin))),
             [] -> resolve_lib_entry(manifest, dir),
         }
     }
 
-    fn resolve_lib_entry(manifest: Manifest, dir: String) -> Result<String, String> with IO {
+    fn resolve_lib_entry(manifest: Manifest, dir: String) -> Result<(String, String), String> with IO {
         match Manifest.manifest_lib(manifest) {
-            Some(path) -> Ok(Path.join(dir, path)),
+            Some(path) -> Ok((Path.join(dir, path), package_name(manifest))),
             None -> conventional_entry(manifest, dir),
         }
     }
 
-    fn conventional_entry(manifest: Manifest, dir: String) -> Result<String, String> with IO {
+    fn package_name(manifest: Manifest) -> String {
+        Manifest.package_name(Manifest.manifest_package(manifest))
+    }
+
+    fn conventional_entry(manifest: Manifest, dir: String) -> Result<(String, String), String> with IO {
         namespace_entry(manifest, dir)
     }
 
-    fn namespace_entry(manifest: Manifest, dir: String) -> Result<String, String> with IO {
+    fn namespace_entry(manifest: Manifest, dir: String) -> Result<(String, String), String> with IO {
         let namespace = Manifest.package_namespace(Manifest.manifest_package(manifest))
         let candidate = dir |> Path.join("src") |> Path.join(namespace + ".flx")
         if Fs.exists(candidate) {
-            Ok(candidate)
+            Ok((candidate, package_name(manifest)))
         } else {
             Err("no entry point: expected src/main.flx or src/" + namespace + ".flx")
         }
     }
 
     /// Named `[[bin]]` lookup for `flux run --bin <name>`.
-    public fn bin_entry(dir: String, name: String) -> Result<String, String> with IO {
+    public fn bin_entry(dir: String, name: String) -> Result<(String, String), String> with IO {
         match read_manifest(dir) {
             Err(message) -> Err(message),
             Ok(manifest) -> find_bin(Manifest.manifest_bins(manifest), dir, name),
         }
     }
 
-    fn find_bin(bins: List<Bin>, dir: String, name: String) -> Result<String, String> with IO {
+    fn find_bin(
+        bins: List<Bin>,
+        dir: String,
+        name: String,
+    ) -> Result<(String, String), String> with IO {
         match bins {
             [] -> Err("no `[[bin]]` target named `" + name + "`"),
             [bin | rest] ->
                 if Manifest.bin_name(bin) == name {
-                    Ok(Path.join(dir, Manifest.bin_path(bin)))
+                    Ok((Path.join(dir, Manifest.bin_path(bin)), name))
                 } else {
                     find_bin(rest, dir, name)
                 },
@@ -240,10 +252,10 @@ module Flume.Cli {
         }
     }
 
-    fn report_entry(resolved: Result<String, String>) with IO {
+    fn report_entry(resolved: Result<(String, String), String>) with IO {
         match resolved {
             Err(message) -> print("err\t" + message),
-            Ok(path) -> print("ok\t" + path),
+            Ok((path, name)) -> print("ok\t" + path + "\t" + name),
         }
     }
 

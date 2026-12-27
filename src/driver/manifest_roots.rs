@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::bytecode::bytecode_cache::hash_bytes;
-use crate::driver::spinner::Spinner;
+use crate::driver::progress::{self, Spinner};
 use crate::syntax::module_graph::ModuleRoot;
 
 /// Set on the child process that runs the manifest resolver. While it is set,
@@ -193,7 +193,7 @@ pub(crate) fn resolve_project_roots(
 fn report_progress(line: &str, spinner: &mut Option<Spinner>) -> bool {
     let line = unquote_line(line.trim());
     if let Some(url) = line.strip_prefix("fetching\t") {
-        eprintln!("{:>12} {url}", "Updating");
+        progress::note(&format!("{:>12} {url}", "Updating"));
         // Held across the clone, which is the whole silent stretch: the child
         // prints nothing again until the download lands.
         *spinner = Some(Spinner::start("fetching…"));
@@ -205,7 +205,7 @@ fn report_progress(line: &str, spinner: &mut Option<Spinner>) -> bool {
         spinner.take();
         let (url, commit) = rest.split_once('\t').unwrap_or((rest, ""));
         let short = &commit[..commit.len().min(7)];
-        eprintln!("{:>12} {url} ({short})", "Fetched");
+        progress::note(&format!("{:>12} {url} ({short})", "Fetched"));
         return true;
     }
     false

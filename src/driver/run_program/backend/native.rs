@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate as flux;
+#[cfg(feature = "llvm")]
+use crate::driver::progress;
 use crate::driver::shared::{
     DriverCacheConfig, DriverCompileConfig, DriverDiagnosticConfig, DriverRuntimeConfig,
 };
@@ -36,14 +38,15 @@ use std::collections::HashSet;
 use std::os::unix::process::ExitStatusExt;
 
 #[cfg(feature = "llvm")]
-/// Returns whether the cached native binary can be reused without relinking.
-fn should_skip_native_relink(
-    no_cache: bool,
-    emit_binary: bool,
-    any_native_recompiled: bool,
-    binary_exists: bool,
-) -> bool {
-    !no_cache && !emit_binary && !any_native_recompiled && binary_exists
+/// The record of what `binary` was last linked from, in the cache rather than
+/// beside the binary, which may be in a folder the user sees.
+fn link_stamp_path(
+    cache_layout: &flux::shared::cache_paths::CacheLayout,
+    binary: &std::path::Path,
+) -> PathBuf {
+    let absolute = std::path::absolute(binary).unwrap_or_else(|_| binary.to_path_buf());
+    let stem = flux::shared::cache_paths::artifact_stem(&absolute);
+    cache_layout.link_records_dir().join(stem)
 }
 
 #[cfg(feature = "llvm")]
@@ -133,6 +136,12 @@ pub(crate) struct NativeOutputConfig {
     /// Ask the debug heap to report blocks live at exit (0190 S15).
     pub(crate) leak_check: bool,
     pub(crate) output_path: Option<String>,
+    /// Where a package keeps this program (`DriverBackendFlags::program_path`).
+    pub(crate) program_path: Option<PathBuf>,
+    /// Link the program and stop.
+    pub(crate) build_only: bool,
+    /// The entry file has a `main`: a library has none, and isn't linked.
+    pub(crate) has_main: bool,
     pub(crate) stats_json_path: Option<PathBuf>,
 }
 
@@ -160,23 +169,29 @@ pub(crate) struct NativeRunRequest<'a> {
 #[cfg(feature = "llvm")]
 /// Resolves the binary or temporary output path used by the native backend.
 fn native_output_path(request: &NativeRunRequest<'_>) -> PathBuf {
+    // A debug-heap binary links another runtime, so it has a name of its own
+    // (0188 S10c).
+    let kind = match flux::llvm::pipeline::RuntimeVariant::from_env(request.output.debug_heap) {
+        flux::llvm::pipeline::RuntimeVariant::DebugHeap => ".debug-heap",
+        flux::llvm::pipeline::RuntimeVariant::Sanitize => ".sanitize",
+        flux::llvm::pipeline::RuntimeVariant::Tsan => ".tsan",
+        flux::llvm::pipeline::RuntimeVariant::Plain | flux::llvm::pipeline::RuntimeVariant::Lto => {
+            ""
+        }
+    };
     request.output.output_path.as_ref().map(PathBuf::from).unwrap_or_else(|| {
-        if request.output.emit_binary {
+        if let Some(program) = &request.output.program_path
+            && (request.output.build_only || !request.cache.no_cache)
+        {
+            let name = program.file_name().and_then(|name| name.to_str()).unwrap_or("program");
+            program.with_file_name(format!("{name}{kind}"))
+        } else if request.output.emit_binary {
             PathBuf::from(request.program.path.strip_suffix(".flx").unwrap_or(request.program.path))
         } else if !request.cache.no_cache {
             let bin_name = std::path::Path::new(request.program.path)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("program");
-            // A debug-heap binary links another runtime: a plain run
-            // must not reuse it, nor the other way round (0188 S10c).
-            let kind =
-                match flux::llvm::pipeline::RuntimeVariant::from_env(request.output.debug_heap) {
-                    flux::llvm::pipeline::RuntimeVariant::DebugHeap => ".debug-heap",
-                    flux::llvm::pipeline::RuntimeVariant::Sanitize => ".sanitize",
-                    flux::llvm::pipeline::RuntimeVariant::Tsan => ".tsan",
-                    flux::llvm::pipeline::RuntimeVariant::Plain => "",
-                };
             request.cache.cache_layout.native_dir().join(format!("{bin_name}{kind}.bin"))
         } else {
             native_temp_dir(request.cache.cache_layout).join("program")
@@ -229,7 +244,8 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             } else {
                 request.program.compiler.infer_expr_types_for_program(native_program);
             }
-            eprintln!("{}", native_lir_lowering_banner());
+            progress::hide();
+            progress::detail(native_lir_lowering_banner());
             let mut llvm_module = match request
                 .program
                 .compiler
@@ -266,7 +282,10 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         }
 
         let frontend_ms = request.program.compile_start.elapsed().as_secs_f64() * 1000.0;
-        let runtime = flux::llvm::pipeline::RuntimeVariant::from_env(request.output.debug_heap);
+        let runtime = flux::llvm::pipeline::RuntimeVariant::for_build(
+            request.output.debug_heap,
+            request.cache.cache_layout.is_lto(),
+        );
         let runtime_lib_dir = locate_runtime_lib_dir(runtime);
         if request.runtime.verbose {
             eprintln!("[lir→llvm] toolchain: {}", flux::llvm::pipeline::toolchain_info());
@@ -283,9 +302,9 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                 request.diagnostics,
             );
         }
-        eprintln!("{}", native_module_lowering_banner());
+        progress::detail(native_module_lowering_banner());
         let native_modules_start = Instant::now();
-        let (mut object_paths, any_native_recompiled) = match compile_native_modules_parallel(
+        let mut object_paths = match compile_native_modules_parallel(
             NativeParallelCompileRequest {
                 graph: request.program.graph,
                 cache_layout: request.cache.cache_layout,
@@ -294,7 +313,6 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                 enable_optimize: request.compile.enable_optimize,
                 enable_analyze: request.compile.enable_analyze,
                 debug_level: request.compile.debug_level,
-                verbose: request.runtime.verbose,
                 base_interner: &request.program.compiler.interner,
             },
             request.program.all_diagnostics,
@@ -311,7 +329,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                     all_errors: request.diagnostics.all_errors,
                     text_to_stderr: true,
                 });
-                eprintln!("llvm module pipeline failed: {err}");
+                progress::error(&format!("llvm module pipeline failed: {err}"));
                 std::process::exit(1);
             }
         };
@@ -326,7 +344,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                 object_paths.insert(0, support_object);
             }
             Err(err) => {
-                eprintln!("{err}");
+                progress::error(&err);
                 std::process::exit(1);
             }
         }
@@ -367,9 +385,9 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                 if let Err(err) =
                     flux::llvm::pipeline::create_archive(&std_lib_objects, &archive_path)
                 {
-                    eprintln!(
+                    progress::note(&format!(
                         "warning: failed to create libflux_std.a: {err}, falling back to individual .o files"
-                    );
+                    ));
                     object_paths.clone()
                 } else {
                     let std_set: HashSet<PathBuf> = std_lib_objects.iter().cloned().collect();
@@ -395,21 +413,18 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             request.program.graph,
             std::path::Path::new(request.program.path),
         );
-        let program_object_built = match compile_program_object(
+        match compile_program_object(
             request.cache.cache_layout,
             request.cache.no_cache,
             &program_hash,
             &constructor_names(request.program.graph, &request.program.compiler.interner),
         ) {
-            Ok((object, built)) => {
-                link_paths.push(object);
-                built
-            }
+            Ok(object) => link_paths.push(object),
             Err(err) => {
-                eprintln!("{err}");
+                progress::error(&err);
                 std::process::exit(1);
             }
-        };
+        }
         let archive_ms = archive_start.elapsed().as_secs_f64() * 1000.0;
 
         emit_diagnostics_or_exit(
@@ -421,6 +436,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         );
 
         if request.runtime.trace_aether {
+            progress::hide();
             let native_program =
                 native_program.as_ref().expect("native program should exist for Aether tracing");
             emit_native_aether_trace(
@@ -432,6 +448,11 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             );
         }
 
+        if request.output.build_only && !request.output.has_main {
+            progress::finish();
+            return;
+        }
+
         let out = native_output_path(&request);
         // The uncached scratch path now lives under the project build tree, so make
         // sure its directory exists before the linker writes the binary.
@@ -440,26 +461,44 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         }
 
         let link_start = Instant::now();
-        // A run with a tape reuses the binary: it reads the tape at run time,
-        // and every binary in the cache was linked by a compiler that writes
-        // tapes (an older one's objects are recompiled at the next epoch). A
-        // new program hash relinks, since the binary names its program by
-        // it. A `-g` binary on Windows also needs its PDB (0188 S11). A
-        // debug-heap run always relinks, so it never runs with a debug
-        // runtime older than the sources (0188 S10c).
+        // @KI-360: a binary is reused only when it was linked from these very
+        // files. That nothing was compiled now doesn't say so: the objects may
+        // come from a run before the last one, or from other settings.
+        //
+        // A run with a tape reuses the binary, which reads the tape at run
+        // time. A `-g` binary on Windows also needs its PDB (0188 S11).
         let debug = request.compile.debug_level.is_enabled();
         let pdb_ready = !(debug && cfg!(windows)) || flux::llvm::pipeline::pdb_path(&out).exists();
-        let binary_exists = out.exists() && pdb_ready;
-        let binary_up_to_date = should_skip_native_relink(
-            request.cache.no_cache,
-            request.output.emit_binary,
-            any_native_recompiled || program_object_built,
-            binary_exists,
-        ) && runtime == flux::llvm::pipeline::RuntimeVariant::Plain;
+        let stamp_path = link_stamp_path(request.cache.cache_layout, &out);
+        let stamp = flux::llvm::pipeline::link_stamp(
+            &link_paths,
+            runtime_lib_dir.as_deref(),
+            runtime,
+            debug,
+        );
+        let binary_up_to_date = !request.cache.no_cache
+            && !request.output.emit_binary
+            && pdb_ready
+            && flux::llvm::pipeline::linked_exe_path(&out).exists()
+            && std::fs::read_to_string(&stamp_path).is_ok_and(|linked| linked == stamp);
+        if !binary_up_to_date {
+            progress::linking(&out);
+            // A link that fails or is interrupted must not leave the old record.
+            let _ = std::fs::remove_file(&stamp_path);
+        }
 
+        // The linker's own objects hold the lines a stack trace reads, so they
+        // are kept, where the module objects of an ordinary build are.
+        let lto_objects = request.cache.cache_layout.is_lto().then(|| {
+            if request.cache.no_cache {
+                native_temp_dir(request.cache.cache_layout)
+            } else {
+                stamp_path.with_extension("lto")
+            }
+        });
         if binary_up_to_date {
             if request.runtime.verbose {
-                eprintln!("{}", native_binary_up_to_date_banner());
+                progress::detail(native_binary_up_to_date_banner());
             }
         } else if let Err(e) = flux::llvm::pipeline::link_objects(
             &link_paths,
@@ -467,14 +506,21 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             runtime_lib_dir.as_deref(),
             runtime,
             debug,
+            lto_objects.as_deref(),
         ) {
-            eprintln!("llvm linker failed: {e}");
+            progress::error(&format!("llvm linker failed: {e}"));
             std::process::exit(1);
         } else if debug && (request.output.emit_binary || request.output.output_path.is_some()) {
             // A binary the user keeps carries its debug information with
             // it: on macOS that means a .dSYM, since otherwise it lives in
             // object files the cache may remove (proposal 0188 S5).
             flux::llvm::pipeline::write_debug_symbols(&out);
+        }
+        if !binary_up_to_date && !request.cache.no_cache {
+            if let Some(parent) = stamp_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&stamp_path, &stamp);
         }
         let link_ms = link_start.elapsed().as_secs_f64() * 1000.0;
         if request.runtime.verbose {
@@ -483,10 +529,12 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             );
         }
 
-        if request.output.emit_binary {
-            println!("Emitted binary: {}", out.display());
+        progress::finish();
+        if request.output.emit_binary || request.output.build_only {
+            progress::wrote(&out);
             return;
         }
+        progress::running(&out);
 
         let exec_start = Instant::now();
         let fiber_trace = std::env::var("FLUX_FIBER_TRACE").ok();
@@ -671,17 +719,8 @@ fn native_temp_dir(cache_layout: &crate::shared::cache_paths::CacheLayout) -> Pa
 
 #[cfg(all(test, feature = "llvm"))]
 mod tests {
-    use super::{should_skip_native_relink, total_graph_source_lines};
+    use super::total_graph_source_lines;
     use crate::syntax::{lexer::Lexer, module_graph::ModuleGraph, parser::Parser};
-
-    #[test]
-    fn native_relink_skip_requires_cached_non_emitted_unchanged_binary() {
-        assert!(should_skip_native_relink(false, false, false, true));
-        assert!(!should_skip_native_relink(true, false, false, true));
-        assert!(!should_skip_native_relink(false, true, false, true));
-        assert!(!should_skip_native_relink(false, false, true, true));
-        assert!(!should_skip_native_relink(false, false, false, false));
-    }
 
     #[test]
     fn total_graph_source_lines_counts_reachable_module_sources() {

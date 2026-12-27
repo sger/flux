@@ -18,6 +18,7 @@ pub(crate) fn base_flags() -> DriverFlags {
             debug_heap: false,
             leak_check: false,
             output_path: None,
+            program_path: None,
         },
         input: DriverInputFlags {
             input_path: None,
@@ -33,7 +34,7 @@ pub(crate) fn base_flags() -> DriverFlags {
             show_stats: false,
             profiling: false,
             quiet: false,
-            check_only: false,
+            goal: crate::driver::mode::RunGoal::Run,
             tape: None,
             metrics_path: None,
             stats_json_path: None,
@@ -66,6 +67,7 @@ pub(crate) fn base_flags() -> DriverFlags {
             enable_analyze: false,
             strict_mode: false,
             debug_level: crate::debuginfo::DebugLevel::None,
+            lto: false,
         },
         profile: Default::default(),
     }

@@ -110,6 +110,7 @@ still removes a way either way.
 | `vm_opt` | VM, `--optimize` | `vm` | that the optimizer changes nothing a program does |
 | `llvm_opt` | native, `--optimize` | `llvm` | the same, natively; `--optimize` also raises LLVM's level |
 | `vm_verify` | VM, `--optimize --verify-each` | `vm_opt` | that every IR is valid after every pass |
+| `llvm_lto` | native, `--optimize --lto` | `llvm` | linking the program as a whole (macOS only); a skip of `llvm_opt` covers it too |
 | `llvm_verify` | native, `--optimize --verify-each` | `llvm_opt` | the same for the native pipeline, which also checks LIR |
 | `llvm_heap` | native, `--leak-check` | `llvm` | use after free, double release and leaks |
 | `llvm_g` | native, `-g` | the other ways | that debug info changes nothing a program does |

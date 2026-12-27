@@ -20,7 +20,7 @@ use crate::{compiler::module_interface::load_cached_interface, syntax::module_gr
 
 use crate::driver::{
     module_compile::{ModuleReplayRequest, replay_module_diagnostics},
-    support::shared::{module_display_name, progress_line},
+    support::shared::module_display_name,
 };
 
 /// Splits a level of modules into Flow stdlib and user batches, preserving the existing
@@ -59,24 +59,6 @@ pub(crate) fn sort_by_path<T>(items: &mut [T], path_of: impl Fn(&T) -> &PathBuf)
 /// Chooses the user-facing module name for progress output.
 pub(crate) fn progress_name(interface_name: Option<&str>, path: &Path) -> String {
     interface_name.map(str::to_string).unwrap_or_else(|| module_display_name(path))
-}
-
-/// Emits cache miss details and a progress line for the current module.
-pub(crate) fn emit_progress(
-    completed: usize,
-    total: usize,
-    action: &str,
-    name: &str,
-    verbose: bool,
-    miss_reason: Option<&str>,
-) {
-    if action != "Cached"
-        && verbose
-        && let Some(reason) = miss_reason
-    {
-        eprintln!("  cache miss ({name}): {reason}");
-    }
-    eprintln!("{}", progress_line(completed, total, action, name));
 }
 
 /// Removes error diagnostics when only warnings/notes should be replayed.
@@ -134,7 +116,7 @@ pub(crate) fn collect_dependency_fingerprints(
 /// Persists a module interface when caching is enabled and the interface is available.
 pub(crate) fn save_interface_if_enabled(
     no_cache: bool,
-    cache_root: &Path,
+    interfaces_dir: &Path,
     module_path: &Path,
     interface: Option<&ModuleInterface>,
 ) {
@@ -142,7 +124,7 @@ pub(crate) fn save_interface_if_enabled(
         return;
     }
     if let Some(interface) = interface {
-        let iface_path = interface_path(cache_root, module_path);
+        let iface_path = interface_path(interfaces_dir, module_path);
         let _ = save_interface(&iface_path, interface);
     }
 }
@@ -163,11 +145,11 @@ pub(crate) fn interfaces_changed(
 /// Loads cached interfaces for every module in a graph.
 pub(crate) fn load_cached_interfaces_for_graph(
     graph: &ModuleGraph,
-    cache_root: &Path,
+    interfaces_dir: &Path,
 ) -> HashMap<PathBuf, ModuleInterface> {
     let mut loaded_interfaces = HashMap::new();
     for node in graph.topo_order() {
-        if let Ok(interface) = load_cached_interface(cache_root, &node.path) {
+        if let Ok(interface) = load_cached_interface(interfaces_dir, &node.path) {
             loaded_interfaces.insert(node.path.clone(), interface);
         }
     }

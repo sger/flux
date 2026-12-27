@@ -168,9 +168,14 @@ static FluxArray *copy_shared(FluxArray *arr, uint32_t capacity) {
 int64_t flux_array_set(int64_t arr_val, int64_t index_val, int64_t value) {
     FluxArray *arr = array_ptr(arr_val);
     int64_t idx = flux_untag_int(index_val);
-    if (!arr || idx < 0 || idx >= (int64_t)arr->len) {
+    int64_t len = arr ? (int64_t)arr->len : 0;
+    if (idx < 0 || idx >= len) {
+        /* @KI-267: the VM stops here too, with the same message. The array and
+         * the value are this call's own, and a caught panic goes on running. */
         flux_drop(value);
-        return arr_val;
+        flux_drop(arr_val);
+        flux_runtime_error("array_set: index %lld out of bounds for length %lld",
+                           (long long)idx, (long long)len);
     }
     if (!flux_rc_is_unique(arr_val)) arr = copy_shared(arr, arr->len);
     int64_t old = arr->elements[idx];

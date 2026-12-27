@@ -1,9 +1,11 @@
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 use crate as flux;
+use crate::driver::progress;
 use crate::driver::{
-    backend_policy::{compile_backend_label, execute_backend_label, vm_run_banner},
+    backend_policy::{compile_backend_label, execute_backend_label},
     flags::DriverFlags,
+    mode::RunGoal,
     pipeline::vm::{VmCompileRequest, compile_vm_modules_parallel},
     reporting::report::{
         AetherTraceContext, ArtifactStats, CompileStats, ExecuteStats, RunStats, TraceBackend,
@@ -155,6 +157,7 @@ fn write_metrics(metrics: &Metrics, path: &std::path::Path) {
 
 /// Emits the VM Aether trace if the current run requested it.
 fn emit_vm_aether_trace(request: &mut VmRunRequest<'_>) {
+    progress::hide();
     match request.compiler.render_aether_report(
         request.program,
         request.compile.enable_optimize,
@@ -209,13 +212,12 @@ pub(crate) fn try_run_parallel_vm(request: ParallelVmRunRequest<'_>) -> bool {
             graph_interner: request.graph_interner,
             cache: request.cache,
             compile: request.compile,
-            runtime: request.runtime,
         },
         request.all_diagnostics,
     ) {
         Ok(build) => build,
         Err(err) => {
-            eprintln!("parallel VM compilation failed: {err}");
+            progress::error(&format!("parallel VM compilation failed: {err}"));
             std::process::exit(1);
         }
     };
@@ -228,13 +230,18 @@ pub(crate) fn try_run_parallel_vm(request: ParallelVmRunRequest<'_>) -> bool {
         request.diagnostics,
     );
 
+    if request.flags.runtime.goal == RunGoal::Build {
+        progress::finish();
+        return true;
+    }
+
     let compile_ms = request.compile_start.elapsed().as_secs_f64() * 1000.0;
     let bytecode = build.bytecode;
     let globals_count = build.symbol_table.num_definitions;
     let functions_count = count_bytecode_functions(&bytecode.constants);
     let instruction_bytes = bytecode.instructions.len();
 
-    eprintln!("{}", vm_run_banner());
+    progress::run_on_vm(request.path);
     let mut vm = VM::new(bytecode);
     vm.set_trace(request.runtime.trace);
     crate::driver::replay_session::activate_in_process(request.path);
@@ -307,7 +314,7 @@ pub(crate) fn run_vm(mut request: VmRunRequest<'_>) {
     let metrics_path = request.flags.runtime.metrics_path.clone();
     let mut metrics = metrics_path.is_some().then(|| compile_metrics(&mut request, &bytecode));
 
-    eprintln!("{}", vm_run_banner());
+    progress::run_on_vm(request.path);
     let vms_before = VM::vms_created();
     let clock_reads_before = VM::clock_reads();
     let mut vm = VM::new(bytecode);

@@ -6,6 +6,129 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-374 — Going back to other build settings compiles every module again — FIXED 2026-12-27
+
+**Severity:** Medium (build time; the output is right) · **Area:** module interfaces in the cache (`resolve_cache_layout`, `src/shared/cache_paths.rs`) · **Verified:** 2026-12-27 (31e9a2db, `vm` and `llvm`) · **From:** the work on build profiles
+
+```sh
+flux run                      # compiles 18 modules
+flux run --profile release    # compiles 18
+flux run                      # compiles 18 again; nothing was edited
+```
+
+The compiled code of each setting was in the cache. A module's interface was not: there was
+one file per module, with the settings in it, so every build with other settings replaced it
+and the next build found it out of date. Package commands made it worse, because Flume runs
+on the VM without optimization before each one, in the same cache: a release build never
+found its interfaces, and compiled and linked everything each time.
+
+**Fixed 2026-12-27.** Each set of settings has a folder of its own under `interfaces/`.
+
+Tests: `going_back_to_a_setting_compiles_nothing_ki374`,
+`an_edit_reaches_every_setting_ki374` and
+`a_native_run_after_a_build_compiles_and_links_nothing_ki374`
+(`tests/flume/package_profile_tests.rs`).
+
+### KI-373 — `flux build --profile release` leaves no program to run — FIXED 2026-12-27
+
+**Severity:** Medium (loud: there is no file) · **Area:** package commands (`package_command`, `src/cli/package.rs`), the driver (`run_file`, `src/driver/pipeline/program.rs`) · **Verified:** 2026-12-27 (31e9a2db, `llvm`) · **From:** the work on build profiles
+
+`flux build` stopped after it had checked the program, whatever the backend. A native build
+printed that it compiled each module, exited with 0 and wrote no executable. The only way to
+get one from a package was `--native --emit-binary` on its entry file.
+
+**Fixed 2026-12-27.** A native build links `target/bin/<profile>/<name>`, or the file `-o` names, and
+`flux run` with that profile runs the same file. A library has no `main`, so it is compiled and
+not linked. On the VM, a build fills the cache that `flux run` uses.
+
+Tests: the `_ki373` tests in `tests/flume/package_profile_tests.rs`.
+
+### KI-360 — Natively, undoing an edit runs the program as it was before the undo — FIXED 2026-12-27
+
+**Severity:** High (silent wrong output) · **Area:** native backend, reuse of the linked binary (`should_skip_native_relink`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](#ki-145), while checking when a program is linked again
+
+Run a file natively, edit it, run it, undo the edit and run it again. With
+`fn main() with IO { print(1) }`, then `print(2)`, then `print(1)`:
+
+```
+1
+2
+2
+```
+
+The binary is linked again only when this build compiled an object. After the undo
+every object is in the cache from the first run, so nothing is compiled and the
+binary of the second run is used. The binary's name is the file's name, so two
+programs in different directories with one file name and one cache do the same.
+
+**Workaround:** `--no-cache`.
+
+**Fixed 2026-12-27.** The cache records what each binary was linked from: every object, the runtime
+and the settings that change the link. A binary is used again only when that record is the same.
+
+Tests: `undoing_an_edit_runs_the_first_program_again_ki360` and
+`two_files_of_one_name_do_not_share_a_binary_ki360`
+(`tests/native_llvm/native_shared_cache_tests.rs`).
+
+### KI-267 — `Array.update` with an index out of bounds stops the VM, and natively returns the array unchanged — FIXED 2026-12-27
+
+**Severity:** High (silent natively: a wrong index does nothing) · **Area:** `ArraySet` on the VM (`src/vm/core_dispatch.rs`), `flux_array_set` natively (`runtime/c/array.c`) · **Verified:** 2026-12-10, at 4ef8fc03; both behaviours predate T15 · **From:** Perf Gaps task T15
+
+```flux
+import Flow.Array as Array
+
+fn main() with IO {
+    print(Array.update([|1, 2, 3|], 5, 9))
+}
+```
+
+The VM stops with `error[E1009]: array_set: index 5 out of bounds for
+length 3`. Native prints `[|1, 2, 3|]` and exits with 0. A negative index
+takes the same two branches.
+
+**Fixed 2026-12-27.** Native stops too, with the VM's message and the place of the call. A caller
+that isn't sure of its index has `Array.get` and `Array.get_or`.
+
+Tests: the `collection_array_update_*_ki267.flx` fixtures in `tests/parity/`.
+
+### KI-105 — `--optimize` hides type errors in branches it folds away — FIXED 2026-12-27
+
+**Severity:** High (silent: a program with a type error runs) · **Area:** Type inference, AST optimization (`infer_final_program` and `optimize_for_lowering`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) census c1
+
+```flux
+// tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
+fn main() -> Unit {
+    let _x = if true { 42 } else { "nope" }
+}
+```
+
+```
+$ flux --no-cache tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
+error[E300]: Branch Type Mismatch
+$ flux --no-cache --optimize tests/programs/type_system/failing/134_if_concrete_branch_mismatch.flx
+(runs, exit 0)
+```
+
+Whether a program type-checks depends on the optimization level, on both
+backends. With `--optimize`, `infer_final_program` (`src/compiler/mod.rs`)
+folds the AST with `type_informed_fold` and infers the folded program again,
+and `optimize_for_lowering` folds before the final inference; either way the
+dead `else` branch, and its error, is gone before diagnostics are collected.
+Diagnostics should come from inference on the program as written. The same
+holds for:
+
+- `tests/programs/type_system/failing/92_hm_if_branch_contextual_mismatch.flx`
+- `tests/programs/type_system/failing/96_hm_fun_param_mismatch_contextual.flx`
+- `tests/programs/type_system/failing/97_hm_fun_return_mismatch_contextual.flx`
+- `tests/programs/type_system/failing/98_hm_fun_arity_mismatch_contextual.flx`
+- `tests/programs/type_system/failing/133_if_branch_value_span_precision.flx`
+
+**Fixed 2026-12-27.** `type_informed_fold` no longer removes code, so the program whose errors are
+reported has every branch. Core's simplifier drops the dead branch later, after every check.
+
+Tests: the `*_dead_branch_*_ki105.flx` fixtures in `tests/parity/`: a wrong type, an unknown
+name, a wrong call and an undeclared effect.
+
 ### KI-368 — Natively, a lambda in a top-level `let` never releases an argument it only reads — FIXED 2026-12-27
 
 **Severity:** Medium (a leak for each call) · **Area:** native lowering (`lower_program_with_interner_and_externs`, `src/lir/lower.rs`) · **Verified:** 2026-12-27 (fc845b6f, `--native --leak-check`) · **From:** fixing [KI-211](#ki-211)
@@ -6762,8 +6885,8 @@ and `llvm_opt`.
 `--ways vm,llvm,vm_opt,llvm_opt`) and `optimize_types_each_folded_block_on_its_own`
 in `tests/integration/compiler_optimization_tests.rs` failed before this and
 pass now, and all 104 mismatch cases of seeds 1 and 2 compile with `--optimize`.
-Still open: [KI-105](known_issues.md#ki-105), the same second inference accepting a program it
-should reject.
+[KI-105](#ki-105), the same second inference accepting a program it should reject, was
+still open then.
 
 ### KI-172 — A `let` nobody read released a parameter its branch returned, uncounted — FIXED 2026-11-09
 

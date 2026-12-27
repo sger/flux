@@ -12,7 +12,7 @@ use crate::driver::frontend::{
 use crate::driver::shared::tag_and_attach_file;
 use flux::{
     diagnostics::Diagnostic,
-    shared::cache_paths::{CacheLayout, resolve_cache_layout},
+    shared::cache_paths::CacheLayout,
     syntax::{
         lexer::Lexer,
         module_graph::{GraphBuildResult, ModuleGraph},
@@ -36,7 +36,7 @@ pub(crate) fn build_program_context(
     path: &str,
     extra_roots: &[PathBuf],
     roots_only: bool,
-    cache_dir: Option<&Path>,
+    cache_layout: CacheLayout,
     trace_aether: bool,
     use_native_backend: bool,
 ) -> Result<ProgramContext, String> {
@@ -46,7 +46,7 @@ pub(crate) fn build_program_context(
         source,
         extra_roots,
         roots_only,
-        cache_dir,
+        cache_layout,
         trace_aether,
         use_native_backend,
     )
@@ -74,12 +74,11 @@ pub(crate) fn build_program_context_from_source(
     source: String,
     extra_roots: &[PathBuf],
     roots_only: bool,
-    cache_dir: Option<&Path>,
+    cache_layout: CacheLayout,
     trace_aether: bool,
     use_native_backend: bool,
 ) -> Result<ProgramContext, String> {
     let entry_path = Path::new(path).to_path_buf();
-    let cache_layout = resolve_cache_layout(&entry_path, cache_dir);
 
     let parse_start = Instant::now();
     let lexer = Lexer::new(&source);

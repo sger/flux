@@ -1,6 +1,10 @@
 //! Program execution pipeline orchestration shared by VM and native backends.
 
-use std::{collections::HashSet, path::PathBuf, time::Instant};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use crate as flux;
 #[cfg(feature = "llvm")]
@@ -10,6 +14,7 @@ use crate::driver::backend_policy::{
     compile_backend_label, execute_backend_label, should_prewarm_toolchain,
     should_render_native_runtime_error,
 };
+use crate::driver::progress;
 #[cfg(feature = "llvm")]
 use crate::driver::run_program::backend::native::{
     NativeOutputConfig, NativeProgramInput, NativeReportConfig, NativeRunRequest,
@@ -19,7 +24,7 @@ use crate::driver::run_program::backend::native::{
 use crate::driver::support::shared::{DiagnosticRenderRequest, emit_diagnostics};
 use crate::driver::{
     flags::DriverFlags,
-    mode::{AetherDumpMode, CoreDumpMode},
+    mode::{AetherDumpMode, CoreDumpMode, RunGoal},
     reporting::report::print_backend_representation_contract,
     run_program::{
         backend::vm::{ParallelVmRunRequest, VmRunRequest, run_vm, try_run_parallel_vm},
@@ -36,9 +41,12 @@ use crate::driver::{
 #[cfg(feature = "llvm")]
 use flux::llvm::pipeline::toolchain_info;
 use flux::{
-    compiler::Compiler,
+    compiler::{
+        Compiler,
+        module_interface::{compute_artifact_config_hash, compute_semantic_config_hash},
+    },
     diagnostics::{Diagnostic, Severity},
-    shared::cache_paths::CacheLayout,
+    shared::cache_paths::{CacheLayout, resolve_cache_layout},
     syntax::{module_graph::ModuleGraph, program::Program},
 };
 // REPL-only imports (the `:type` query + session bootstrap); excluded from native
@@ -110,13 +118,13 @@ fn should_try_parallel_vm_fast_path(flags: &DriverFlags, is_multimodule: bool) -
 
 /// Whether this run may write VM cache artifacts.
 ///
-/// `flux build` / `flux check` stop before execution, so they take the serial
-/// compile path while a later `flux run` takes the parallel one. The two write
-/// different module artifacts, and a run consuming what a build left behind
-/// fails with "missing global mapping". Until the two paths share a cache
-/// format, a check-only run compiles for its diagnostics and writes nothing.
+/// `flux check` takes the serial compile path while a later `flux run` takes the
+/// parallel one. The two write different module artifacts, and a run consuming
+/// what a check left behind fails with "missing global mapping". Until the two
+/// paths share a cache format, a check compiles for its diagnostics and writes
+/// nothing. `flux build` takes the path a run takes.
 fn may_write_vm_cache(flags: &DriverFlags) -> bool {
-    !flags.runtime.check_only
+    flags.runtime.goal != RunGoal::Check
 }
 
 /// Returns whether the compiled run should dispatch to the native backend.
@@ -138,13 +146,27 @@ fn has_error_diagnostics(diagnostics: &[Diagnostic]) -> bool {
     diagnostics.iter().any(|diagnostic| diagnostic.severity() == Severity::Error)
 }
 
+/// The cache of this build. Without `-g` both backends share their interfaces.
+/// With it the VM exports other globals, so only the VM keys by the debug level.
+fn cache_layout_for(request: &RunProgramRequest<'_>) -> CacheLayout {
+    let DriverSession { strict_mode, enable_optimize, debug_level, lto, .. } = *request.session;
+    let settings = if request.flags.is_native_backend() {
+        compute_semantic_config_hash(strict_mode, enable_optimize)
+    } else {
+        compute_artifact_config_hash(strict_mode, enable_optimize, debug_level)
+    };
+    let layout =
+        resolve_cache_layout(Path::new(request.path), request.session.cache_dir_path(), &settings);
+    if lto { layout.for_lto() } else { layout }
+}
+
 /// Builds the initial run context after frontend parsing and compiler setup.
 fn prepare_run_context(request: RunProgramRequest<'_>) -> Result<RunContext, String> {
     let context = build_program_context(
         request.path,
         &request.session.roots,
         request.session.roots_only,
-        request.session.cache_dir_path(),
+        cache_layout_for(&request),
         request.flags.runtime.trace_aether,
         request.flags.is_native_backend(),
     )?;
@@ -162,7 +184,7 @@ fn prepare_run_context_from_source(
         source,
         &request.session.roots,
         request.session.roots_only,
-        request.session.cache_dir_path(),
+        cache_layout_for(&request),
         request.flags.runtime.trace_aether,
         request.flags.is_native_backend(),
     )?;
@@ -330,6 +352,7 @@ fn handle_dump_requests(
     request: RunProgramRequest<'_>,
     merged_program: &Program,
 ) -> bool {
+    progress::hide();
     if request.flags.dumps.dump_debug_info {
         print_debug_info_dump(ctx);
         return true;
@@ -353,10 +376,21 @@ fn handle_dump_requests(
     })
 }
 
+/// Whether the entry file has a `main`. A library doesn't, so a native build of
+/// one has nothing to link.
+#[cfg(feature = "llvm")]
+fn defines_main(program: &Program, interner: &crate::syntax::interner::Interner) -> bool {
+    program.statements.iter().any(|statement| {
+        matches!(statement, crate::syntax::statement::Statement::Function { name, .. }
+            if interner.resolve(*name) == "main")
+    })
+}
+
 /// Dispatches the compiled program to the selected backend runtime.
 fn dispatch_backend(ctx: &mut RunContext, request: RunProgramRequest<'_>) {
     #[cfg(feature = "llvm")]
     if should_dispatch_native_backend(request.flags) {
+        let has_main = defines_main(&ctx.program, &ctx.compiler.interner);
         run_native_backend(NativeRunRequest {
             program: NativeProgramInput {
                 graph: &ctx.graph,
@@ -382,6 +416,9 @@ fn dispatch_backend(ctx: &mut RunContext, request: RunProgramRequest<'_>) {
                 debug_heap: request.flags.backend.debug_heap,
                 leak_check: request.flags.backend.leak_check,
                 output_path: request.flags.backend.output_path.clone(),
+                program_path: request.flags.backend.program_path.clone(),
+                build_only: request.flags.runtime.goal == RunGoal::Build,
+                has_main,
                 stats_json_path: request.flags.runtime.stats_json_path.clone(),
             },
             report: NativeReportConfig {
@@ -437,9 +474,9 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
                 should_dispatch_native_backend(request.flags),
             );
 
-            // The fast path executes the program, so `build` / `check` must
-            // not take it, and neither may a run with errors still to report.
-            if !request.flags.runtime.check_only
+            // A check reports errors and must write no cache, and a run with
+            // errors still to report must not start.
+            if request.flags.runtime.goal != RunGoal::Check
                 && !frontend_failed
                 && try_run_parallel_vm_fast_path(&mut ctx, request)
             {
@@ -471,10 +508,15 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
                 return;
             }
 
-            // `flux build` / `flux check`: every compile-time error has been
-            // surfaced by this point, so stop before running `main`.
-            if request.flags.runtime.check_only {
-                return;
+            // Every compile-time error has been reported by now. A native build
+            // still has its program to link (KI-373).
+            match request.flags.runtime.goal {
+                RunGoal::Run => {}
+                RunGoal::Build if should_dispatch_native_backend(request.flags) => {}
+                RunGoal::Build | RunGoal::Check => {
+                    progress::finish();
+                    return;
+                }
             }
 
             dispatch_backend(&mut ctx, request);
@@ -483,7 +525,7 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
         // module graph. Printing it and exiting 0 would hide the failure from
         // scripts and CI (KI-019).
         Err(e) => {
-            eprintln!("{e}");
+            progress::error(&e);
             std::process::exit(1);
         }
     }
@@ -496,6 +538,9 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
 /// `emit_compile_diagnostics_or_exit`, so a bad expression reports a diagnostic
 /// rather than a Rust panic.
 pub(crate) fn run_from_source(request: RunProgramRequest<'_>, source: String) {
+    if request.flags.runtime.quiet {
+        progress::silence();
+    }
     match prepare_run_context_from_source(request, source) {
         Ok(mut ctx) => {
             if stops_before_compiling(&ctx) {
@@ -509,7 +554,7 @@ pub(crate) fn run_from_source(request: RunProgramRequest<'_>, source: String) {
         // module graph. Printing it and exiting 0 would hide the failure from
         // scripts and CI (KI-019).
         Err(e) => {
-            eprintln!("{e}");
+            progress::error(&e);
             std::process::exit(1);
         }
     }

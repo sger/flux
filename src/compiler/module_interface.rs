@@ -969,8 +969,8 @@ pub fn module_interface_changed(old: &ModuleInterface, new: &ModuleInterface) ->
 }
 
 /// Compute the centralized `.flxi` cache path for a module source file.
-pub fn interface_path(cache_root: &Path, source_path: &Path) -> PathBuf {
-    cache_paths::interface_cache_path(cache_root, source_path)
+pub fn interface_path(interfaces_dir: &Path, source_path: &Path) -> PathBuf {
+    cache_paths::interface_cache_path(interfaces_dir, source_path)
 }
 
 /// Save a module interface to disk as JSON.
@@ -989,10 +989,10 @@ pub fn load_interface(path: &Path) -> Option<ModuleInterface> {
 }
 
 pub fn load_cached_interface(
-    cache_root: &Path,
+    interfaces_dir: &Path,
     source_path: &Path,
 ) -> Result<ModuleInterface, InterfaceLoadError> {
-    let primary_path = interface_path(cache_root, source_path);
+    let primary_path = interface_path(interfaces_dir, source_path);
     if primary_path.exists() {
         let interface = load_interface(&primary_path).ok_or(InterfaceLoadError::InvalidJson)?;
         if interface.compiler_version != crate::shared::cache_paths::compiler_build_id() {
@@ -1007,10 +1007,10 @@ pub fn load_cached_interface(
     Err(InterfaceLoadError::NotFound)
 }
 
-pub fn dependency_fingerprints_match(interface: &ModuleInterface, cache_root: &Path) -> bool {
+pub fn dependency_fingerprints_match(interface: &ModuleInterface, interfaces_dir: &Path) -> bool {
     interface.dependency_fingerprints.iter().all(|dependency| {
         let dependency_path = PathBuf::from(&dependency.source_path);
-        let Ok(current) = load_cached_interface(cache_root, &dependency_path) else {
+        let Ok(current) = load_cached_interface(interfaces_dir, &dependency_path) else {
             return false;
         };
 
@@ -1022,12 +1022,12 @@ pub fn dependency_fingerprints_match(interface: &ModuleInterface, cache_root: &P
 
 /// Check whether a cached interface is still valid for the given source.
 pub fn load_valid_interface(
-    cache_root: &Path,
+    interfaces_dir: &Path,
     source_path: &Path,
     source: &str,
     semantic_config_hash: &[u8; 32],
 ) -> Result<ModuleInterface, InterfaceLoadError> {
-    let interface = load_cached_interface(cache_root, source_path)?;
+    let interface = load_cached_interface(interfaces_dir, source_path)?;
 
     if interface.compiler_version != crate::shared::cache_paths::compiler_build_id() {
         return Err(InterfaceLoadError::CompilerVersionMismatch);
@@ -1048,7 +1048,7 @@ pub fn load_valid_interface(
 
     for dependency in &interface.dependency_fingerprints {
         let dependency_path = PathBuf::from(&dependency.source_path);
-        let Ok(current) = load_cached_interface(cache_root, &dependency_path) else {
+        let Ok(current) = load_cached_interface(interfaces_dir, &dependency_path) else {
             return Err(InterfaceLoadError::DependencyFingerprintMismatch {
                 module_name: dependency.module_name.clone(),
                 source_path: dependency.source_path.clone(),
@@ -1756,12 +1756,12 @@ mod tests {
     }
 
     #[test]
-    fn interface_path_uses_centralized_cache_root() {
+    fn interface_path_names_the_source() {
         let path = interface_path(
-            Path::new("target/flux"),
+            Path::new("target/flux/interfaces/settings"),
             Path::new("examples/aoc/2024/Day07Solver.flx"),
         );
-        assert_eq!(path.parent().unwrap(), Path::new("target/flux/interfaces"));
+        assert_eq!(path.parent().unwrap(), Path::new("target/flux/interfaces/settings"));
         assert!(path.file_name().unwrap().to_string_lossy().starts_with("Day07Solver-"));
         assert!(path.file_name().unwrap().to_string_lossy().ends_with(".flxi"));
     }
@@ -1779,7 +1779,7 @@ mod tests {
                     .unwrap()
                     .as_nanos()
             ));
-        std::fs::create_dir_all(temp.join("interfaces")).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
 
         let dep_source = temp.join("Dep.flx");
         let dep_hash = hash_bytes(b"dep");
@@ -1828,7 +1828,7 @@ mod tests {
                     .unwrap()
                     .as_nanos()
             ));
-        std::fs::create_dir_all(temp.join("interfaces")).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
 
         let source_path = temp.join("Main.flx");
         let source = "fn main() { 1 }";
@@ -1862,7 +1862,7 @@ mod tests {
                     .unwrap()
                     .as_nanos()
             ));
-        std::fs::create_dir_all(temp.join("interfaces")).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
 
         let source_path = temp.join("Main.flx");
         let source = "fn main() { 1 }";

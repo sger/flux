@@ -14,7 +14,6 @@ use crate::{
     diagnostics::{Diagnostic, DiagnosticPhase},
     llvm::{
         module_cache::{NativeModuleCache, compute_native_cache_key},
-        pipeline::compile_ir_to_object,
         render_module, target,
     },
     shared::cache_paths::{self, CacheLayout},
@@ -28,18 +27,19 @@ use crate::{
 use rayon::prelude::*;
 
 use super::{
-    NativeParallelCompileRequest,
+    NativeParallelCompileRequest, compile_object,
     constructors::{clashes_in_layout_of, layout_clashes},
     native_temp_dir,
 };
+use crate::driver::progress::{self, Phase};
 use crate::driver::{
     frontend::extract_module_name_and_sym,
     module_compile::{build_module_compiler, effective_module_strictness, tag_module_diagnostics},
     pipeline::parallel_shared::{
         ParallelReplayRequest, collect_dependency_fingerprints, dependency_changed_paths,
-        emit_progress, filter_non_error_diagnostics, interfaces_changed,
-        load_cached_interfaces_for_graph, partition_module_batches, progress_name,
-        replay_module_diagnostics_for, save_interface_if_enabled, sort_by_path,
+        filter_non_error_diagnostics, interfaces_changed, load_cached_interfaces_for_graph,
+        partition_module_batches, progress_name, replay_module_diagnostics_for,
+        save_interface_if_enabled, sort_by_path,
     },
 };
 
@@ -124,9 +124,10 @@ fn compile_parallel_native_module(
 
     let native_miss_reason = if !request.no_cache && !request.force_rebuild {
         let native_cache = NativeModuleCache::new(request.cache_layout.native_dir());
-        match native_cache.validate(&node.path, &cache_key, request.cache_layout.root()) {
+        match native_cache.validate(&node.path, &cache_key, request.cache_layout.interfaces_dir()) {
             Ok(object_path) => {
-                let interface = load_cached_interface(request.cache_layout.root(), &node.path).ok();
+                let interface =
+                    load_cached_interface(request.cache_layout.interfaces_dir(), &node.path).ok();
                 if native_cache_hit_is_usable(
                     interface.is_some(),
                     node.kind,
@@ -247,7 +248,7 @@ fn compile_parallel_native_module(
     };
 
     if let Err(err) =
-        compile_ir_to_object(&ll_text, &object_path, if request.enable_optimize { 2 } else { 0 })
+        compile_object(request.cache_layout, &ll_text, &object_path, request.enable_optimize)
     {
         return NativeParallelModuleResult {
             path: node.path.clone(),
@@ -307,7 +308,6 @@ struct NativeParallelBuildState {
     loaded_interfaces: HashMap<PathBuf, ModuleInterface>,
     object_paths: Vec<PathBuf>,
     interface_changed_modules: HashSet<PathBuf>,
-    any_module_recompiled: bool,
     completed_modules: usize,
     total_modules: usize,
 }
@@ -321,43 +321,34 @@ impl NativeParallelBuildState {
         let loaded_interfaces = if no_cache {
             HashMap::new()
         } else {
-            load_cached_interfaces_for_graph(graph, cache_layout.root())
+            load_cached_interfaces_for_graph(graph, cache_layout.interfaces_dir())
         };
 
         NativeParallelBuildState {
             loaded_interfaces,
             object_paths: Vec::new(),
             interface_changed_modules: HashSet::new(),
-            any_module_recompiled: false,
             completed_modules: 0,
             total_modules: graph.topo_order().len(),
         }
     }
 
-    fn record_progress(&mut self, result: &NativeParallelModuleResult, verbose: bool) {
+    fn record_progress(&mut self, result: &NativeParallelModuleResult) {
         self.completed_modules += 1;
-        let name =
-            progress_name(result.interface.as_ref().map(|i| i.module_name.as_str()), &result.path);
-        if result.skipped {
-            emit_progress(
-                self.completed_modules,
-                self.total_modules,
-                "Cached",
-                &name,
-                verbose,
-                None,
-            );
-        } else {
-            self.any_module_recompiled = true;
-            emit_progress(
-                self.completed_modules,
-                self.total_modules,
-                "Linking",
-                &name,
-                verbose,
-                result.miss_reason.as_deref(),
-            );
-        }
+        let interface = result.interface.as_ref();
+        progress::module(
+            &progress::Module {
+                number: self.completed_modules,
+                total: self.total_modules,
+                path: &result.path,
+                name: &progress_name(interface.map(|i| i.module_name.as_str()), &result.path),
+                declared: None,
+                cached: result.skipped,
+                miss: result.miss_reason.as_deref(),
+                changed: None,
+            },
+            "Linking",
+        );
     }
 }
 
@@ -367,7 +358,6 @@ struct NativeResultContext<'a> {
     build_state: &'a mut NativeParallelBuildState,
     cache_layout: &'a CacheLayout,
     no_cache: bool,
-    verbose: bool,
     base_interner: &'a Interner,
     entry_module_kind: ModuleKind,
     strict_mode: bool,
@@ -386,7 +376,6 @@ fn handle_native_result(
         build_state,
         cache_layout,
         no_cache,
-        verbose,
         base_interner,
         entry_module_kind,
         strict_mode,
@@ -431,7 +420,7 @@ fn handle_native_result(
         all_diagnostics.extend(filter_non_error_diagnostics(replayed));
     }
 
-    build_state.record_progress(&result, verbose);
+    build_state.record_progress(&result);
     if result.interface_changed {
         build_state.interface_changed_modules.insert(result.path.clone());
     }
@@ -439,7 +428,7 @@ fn handle_native_result(
         if !result.skipped {
             save_interface_if_enabled(
                 no_cache,
-                cache_layout.root(),
+                cache_layout.interfaces_dir(),
                 &result.path,
                 Some(&interface),
             );
@@ -454,7 +443,7 @@ fn handle_native_result(
 pub(crate) fn compile_native_modules_parallel(
     request: NativeParallelCompileRequest<'_>,
     all_diagnostics: &mut Vec<Diagnostic>,
-) -> Result<(Vec<PathBuf>, bool), String> {
+) -> Result<Vec<PathBuf>, String> {
     let NativeParallelCompileRequest {
         graph,
         cache_layout,
@@ -463,7 +452,6 @@ pub(crate) fn compile_native_modules_parallel(
         enable_optimize,
         enable_analyze,
         debug_level,
-        verbose,
         base_interner,
     } = request;
     let entry_path = graph
@@ -475,6 +463,7 @@ pub(crate) fn compile_native_modules_parallel(
         graph.topo_order().into_iter().map(|node| (node.path.clone(), node.clone())).collect();
     let layout_clashes = layout_clashes(&nodes_by_path, base_interner);
     let mut build_state = NativeParallelBuildState::new(graph, cache_layout, no_cache);
+    progress::phase(Phase::Codegen, build_state.total_modules);
 
     for level in graph.topo_levels() {
         let batches = partition_module_batches(&level, |node: &&ModuleNode| node.kind);
@@ -493,7 +482,7 @@ pub(crate) fn compile_native_modules_parallel(
             let mut results: Vec<_> = batch
                 .par_iter()
                 .map(|node| {
-                    compile_parallel_native_module(NativeModuleCompileRequest {
+                    let result = compile_parallel_native_module(NativeModuleCompileRequest {
                         node,
                         is_entry_module: node.path == entry_path,
                         entry_module_kind,
@@ -508,7 +497,9 @@ pub(crate) fn compile_native_modules_parallel(
                         debug_level,
                         base_interner,
                         layout_clashes: &layout_clashes,
-                    })
+                    });
+                    progress::step();
+                    result
                 })
                 .collect();
             sort_by_path(&mut results, |result| &result.path);
@@ -527,7 +518,6 @@ pub(crate) fn compile_native_modules_parallel(
                         build_state: &mut build_state,
                         cache_layout,
                         no_cache,
-                        verbose,
                         base_interner,
                         entry_module_kind,
                         strict_mode,
@@ -542,7 +532,7 @@ pub(crate) fn compile_native_modules_parallel(
     }
 
     build_state.object_paths.sort();
-    Ok((build_state.object_paths, build_state.any_module_recompiled))
+    Ok(build_state.object_paths)
 }
 
 #[cfg(test)]

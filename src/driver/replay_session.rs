@@ -36,7 +36,7 @@ pub(crate) fn prepare(graph: &ModuleGraph, entry_path: &Path, flags: &DriverFlag
     let Some(request) = &flags.runtime.tape else {
         return;
     };
-    if flags.runtime.check_only {
+    if flags.runtime.goal != crate::driver::mode::RunGoal::Run {
         eprintln!("Error: --record and --replay apply only to running a program.");
         std::process::exit(1);
     }

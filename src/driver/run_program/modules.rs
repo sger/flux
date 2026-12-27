@@ -4,13 +4,14 @@ use std::{
 };
 
 use crate as flux;
+use crate::driver::progress::{self, Phase};
 use crate::driver::{
     artifact_store,
     backend::Backend,
     frontend::extract_module_name_and_sym,
     module_compile::{ModuleBuildState, effective_module_strictness, log_interface_diff},
     shared::{DriverCacheConfig, DriverCompileConfig, DriverRuntimeConfig, sort_stdlib_first},
-    support::shared::{module_display_name, progress_line, short_hash, tag_diagnostics},
+    support::shared::{module_display_name, short_hash, tag_diagnostics},
 };
 use flux::{
     bytecode::bytecode_cache::{hash_bytes, hash_cache_key, module_cache::ModuleBytecodeCache},
@@ -101,8 +102,36 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
 
     let seq_total = ordered_nodes.len();
     let mut seq_completed = 0usize;
+    // The native backend compiles these modules again, to objects.
+    let only_checks = request.backend == Backend::Native;
+    progress::phase(if only_checks { Phase::Check } else { Phase::Compile }, seq_total);
+    let show = |node: &ModuleNode,
+                interner: &flux::syntax::interner::Interner,
+                name: &str,
+                number: usize,
+                cached: bool| {
+        if only_checks {
+            progress::checked_module(number, seq_total, name, cached);
+        } else {
+            let declared = extract_module_name_and_sym(&node.program, interner);
+            progress::module(
+                &progress::Module {
+                    number,
+                    total: seq_total,
+                    path: &node.path,
+                    name,
+                    declared: declared.as_ref().map(|(name, _)| name.as_str()),
+                    cached,
+                    miss: None,
+                    changed: None,
+                },
+                "Compiling",
+            );
+        }
+    };
 
     for node in ordered_nodes {
+        progress::step();
         if request.entry_has_errors
             && let Some(ref canon) = entry_canonical
             && &node.path == canon
@@ -165,7 +194,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                 )
             };
             match flux::compiler::module_interface::load_valid_interface(
-                request.cache.cache_layout.root(),
+                request.cache.cache_layout.interfaces_dir(),
                 &dep.target_path,
                 &dep_source,
                 &dep_semantic_config_hash,
@@ -257,7 +286,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
         }
         let old_interface = if !request.cache.no_cache {
             flux::compiler::module_interface::load_cached_interface(
-                request.cache.cache_layout.root(),
+                request.cache.cache_layout.interfaces_dir(),
                 &node.path,
             )
             .ok()
@@ -269,13 +298,14 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
         });
         let current_interface = if !request.cache.no_cache {
             match flux::compiler::module_interface::load_valid_interface(
-                request.cache.cache_layout.root(),
+                request.cache.cache_layout.interfaces_dir(),
                 &node.path,
                 &module_source,
                 &module_semantic_config_hash,
             ) {
                 Ok(interface) => Some(interface),
                 Err(err) => {
+                    progress::remember_reason(&node.path, err.message());
                     if request.runtime.verbose && !is_entry_module {
                         eprintln!(
                             "interface: miss {} (reason: {})",
@@ -300,7 +330,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                     &node.path,
                     &module_cache_key,
                     crate::shared::cache_paths::compiler_build_id(),
-                    request.cache.cache_layout.root(),
+                    request.cache.cache_layout.interfaces_dir(),
                 )
                 .is_some();
         let has_vm_cache_entry = !request.cache.no_cache
@@ -312,7 +342,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                     &node.path,
                     &module_cache_key,
                     crate::shared::cache_paths::compiler_build_id(),
-                    request.cache.cache_layout.root(),
+                    request.cache.cache_layout.interfaces_dir(),
                 )
                 .is_some();
         let skip_for_llvm = can_skip_semantic && request.backend == Backend::Native;
@@ -337,7 +367,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                     &node.path,
                     &module_cache_key,
                     crate::shared::cache_paths::compiler_build_id(),
-                    request.cache.cache_layout.root(),
+                    request.cache.cache_layout.interfaces_dir(),
                 )
             {
                 request.compiler.hydrate_cached_module_bytecode(&cached);
@@ -348,7 +378,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                 .unwrap_or_else(|| module_display_name(&node.path));
             seq_completed += 1;
             if !request.runtime.quiet {
-                eprintln!("{}", progress_line(seq_completed, seq_total, "Cached", &display_name,));
+                show(node, &request.compiler.interner, &display_name, seq_completed, true);
             }
             module_states.insert(
                 node.path.clone(),
@@ -375,7 +405,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                         &node.path,
                         &module_cache_key,
                         crate::shared::cache_paths::compiler_build_id(),
-                        request.cache.cache_layout.root(),
+                        request.cache.cache_layout.interfaces_dir(),
                     )
                     .unwrap_or_else(|| "not eligible".to_string());
                 eprintln!("module-cache: miss (reason: {reason})");
@@ -420,7 +450,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
             seq_completed += 1;
             if !request.runtime.quiet {
                 let name = module_display_name(&node.path);
-                eprintln!("{}", progress_line(seq_completed, seq_total, "Compiling", &name));
+                show(node, &request.compiler.interner, &name, seq_completed, false);
             }
         }
 
@@ -540,7 +570,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                     );
                     if !request.cache.no_cache {
                         let iface_path = flux::compiler::module_interface::interface_path(
-                            request.cache.cache_layout.root(),
+                            request.cache.cache_layout.interfaces_dir(),
                             &node.path,
                         );
                         if let Err(e) = flux::compiler::module_interface::save_interface(

@@ -15,6 +15,7 @@ mod flume_version_tests;
 mod package_build_tests;
 mod package_cli_tests;
 mod package_git_tests;
+mod package_profile_tests;
 mod package_registry_tests;
 mod package_store_publish_workspace_tests;
 mod package_tree_tests;

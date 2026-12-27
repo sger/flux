@@ -140,7 +140,7 @@ impl NativeModuleCache {
         &self,
         source_path: &Path,
         cache_key: &[u8; 32],
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Result<PathBuf, NativeModuleCacheLoadError> {
         let metadata_path = self.metadata_path(source_path, cache_key);
         let object_path = self.object_path(source_path, cache_key);
@@ -160,7 +160,7 @@ impl NativeModuleCache {
         if metadata.cache_key != hex::encode(cache_key) {
             return Err(NativeModuleCacheLoadError::CacheKeyMismatch);
         }
-        let dependency_statuses = self.inspect_dependency_statuses(&metadata, cache_root);
+        let dependency_statuses = self.inspect_dependency_statuses(&metadata, interfaces_dir);
         if let Some(bad) = dependency_statuses.iter().find(|s| s.status != DependencyStatus::Ok) {
             let reason = match bad.status {
                 DependencyStatus::Ok => unreachable!(),
@@ -180,7 +180,7 @@ impl NativeModuleCache {
         &self,
         source_path: &Path,
         cache_key: &[u8; 32],
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Result<NativeModuleArtifactInfo, NativeModuleCacheLoadError> {
         let metadata_path = self.metadata_path(source_path, cache_key);
         let object_path = self.object_path(source_path, cache_key);
@@ -191,14 +191,14 @@ impl NativeModuleCache {
             &fs::read(&metadata_path).map_err(|_| NativeModuleCacheLoadError::InvalidMetadata)?,
         )
         .map_err(|_| NativeModuleCacheLoadError::InvalidMetadata)?;
-        let dependency_statuses = self.inspect_dependency_statuses(&metadata, cache_root);
+        let dependency_statuses = self.inspect_dependency_statuses(&metadata, interfaces_dir);
         Ok(NativeModuleArtifactInfo { object_path, metadata_path, metadata, dependency_statuses })
     }
 
     fn inspect_dependency_statuses(
         &self,
         metadata: &NativeModuleArtifactMetadata,
-        cache_root: &Path,
+        interfaces_dir: &Path,
     ) -> Vec<DependencyFingerprintStatus> {
         metadata
             .dependency_fingerprints
@@ -206,7 +206,7 @@ impl NativeModuleCache {
             .map(|dependency| {
                 let dependency_path = PathBuf::from(&dependency.source_path);
                 match crate::compiler::module_interface::load_cached_interface(
-                    cache_root,
+                    interfaces_dir,
                     &dependency_path,
                 ) {
                     Ok(current)
@@ -271,7 +271,7 @@ mod tests {
             .join(format!("flux-native-cache-{}", std::process::id()));
         let cache = NativeModuleCache::new(temp.join("native"));
         let cache_root = temp.join("root");
-        fs::create_dir_all(cache_root.join("interfaces")).expect("cache root");
+        fs::create_dir_all(&cache_root).expect("cache root");
         let source = Path::new("examples/aoc/2024/Day06Solver.flx");
         let dep_path = Path::new("lib/Flow/List.flx");
         let dep_interface_path =
@@ -308,7 +308,7 @@ mod tests {
             .join(format!("flux-native-cache-stale-{}", std::process::id()));
         let cache = NativeModuleCache::new(temp.join("native"));
         let cache_root = temp.join("root");
-        fs::create_dir_all(cache_root.join("interfaces")).expect("cache root");
+        fs::create_dir_all(&cache_root).expect("cache root");
         let source = Path::new("examples/aoc/2024/Day06Solver.flx");
         let dep_path = Path::new("lib/Flow/List.flx");
         let dep_interface_path =
