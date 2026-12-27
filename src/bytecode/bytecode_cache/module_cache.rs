@@ -401,7 +401,10 @@ fn read_binding(reader: &mut impl Read) -> Option<CachedModuleBinding> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        io::{Read, Write},
+        path::{Path, PathBuf},
+    };
 
     use crate::{
         bytecode::{
@@ -420,7 +423,7 @@ mod tests {
 
     use super::{
         CachedModuleBinding, CachedModuleBindingKind, CachedModuleBytecode, ModuleBytecodeCache,
-        ModuleDependencyStatus,
+        ModuleDependencyStatus, read_module, write_module,
     };
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -637,5 +640,90 @@ mod tests {
         assert_eq!(loaded, payload);
 
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Counts the calls that would each be a system call on a file.
+    struct Counting<T> {
+        inner: T,
+        calls: usize,
+    }
+
+    impl<T: Read> Read for Counting<T> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.inner.read(buf)
+        }
+    }
+
+    impl<T: Write> Write for Counting<T> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.inner.write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    fn module_with_many_locations() -> CachedModuleBytecode {
+        let locations = (0..300)
+            .map(|offset| InstructionLocation {
+                offset,
+                location: Some(Location {
+                    file_id: 0,
+                    span: Span::new(Position::new(offset + 1, 0), Position::new(offset + 1, 6)),
+                }),
+            })
+            .collect();
+        CachedModuleBytecode {
+            globals: vec![],
+            constants: vec![Value::Integer(42)],
+            instructions: vec![1, 2, 3, 4],
+            debug_info: FunctionDebugInfo::new(None, vec!["Example.flx".to_string()], locations)
+                .with_effect_summary(EffectSummary::Unknown),
+        }
+    }
+
+    const KEY: [u8; 32] = [7; 32];
+
+    fn encode(module: &CachedModuleBytecode) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_module(&mut bytes, Path::new("Example.flx"), &KEY, "build", module, &[]).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn loading_a_module_takes_few_reads_ki381() {
+        let module = module_with_many_locations();
+        let bytes = encode(&module);
+        let mut source = Counting { inner: bytes.as_slice(), calls: 0 };
+
+        let loaded =
+            read_module(&mut source, Path::new("Example.flx"), &KEY, "build", Path::new("."))
+                .expect("the module loads");
+
+        assert_eq!(loaded, module);
+        assert!(source.calls < 32, "{} reads for {} bytes", source.calls, bytes.len());
+    }
+
+    #[test]
+    fn storing_a_module_takes_one_write_ki381() {
+        let module = module_with_many_locations();
+        let mut sink = Counting { inner: Vec::new(), calls: 0 };
+
+        write_module(&mut sink, Path::new("Example.flx"), &KEY, "build", &module, &[]).unwrap();
+
+        assert_eq!(sink.calls, 1, "writes for {} bytes", sink.inner.len());
+    }
+
+    #[test]
+    fn a_cut_off_module_is_a_cache_miss_ki381() {
+        let bytes = encode(&module_with_many_locations());
+        for len in 0..bytes.len() {
+            let loaded =
+                read_module(&bytes[..len], Path::new("Example.flx"), &KEY, "build", Path::new("."));
+            assert!(loaded.is_err(), "loaded from {len} of {} bytes", bytes.len());
+        }
     }
 }
