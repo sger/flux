@@ -1,0 +1,27 @@
+// parity: vm, llvm, vm_cached, llvm_cached
+// expect: success
+// bug: KI-353: a function with a bound couldn't be called when the program didn't
+//       import the class: E000 natively, and on the VM with a cache.
+// parity-expected-stdout-begin
+// 6
+// 8
+// true
+// "mine"
+// 101
+// parity-expected-stdout-end
+import InstanceThrough.Measure as Measure
+
+// The class this program never imports is called `Size` too, with a `size` and
+// a `double`. Its names are not in scope here, so none of these clash.
+class Size<a> { fn size(x: a) -> String }
+instance Size<Int> { fn size(x) { "mine" } }
+fn double(x: Int) -> Int { x + 100 }
+
+fn main() with IO {
+    let box = Measure.box(3)
+    print(Measure.measure(box))                  // 6
+    print(Measure.measure(Measure.wrap(box)))    // 8
+    print(Measure.wrap(box) == Measure.wrap(Measure.box(4)))    // true
+    print(size(1))                               // "mine"
+    print(double(1))                             // 101
+}

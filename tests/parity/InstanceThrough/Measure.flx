@@ -1,0 +1,7 @@
+import InstanceThrough.Sizes exposing (..)
+
+module InstanceThrough.Measure {
+    public fn box(n: Int) -> Box { Box(n) }
+    public fn wrap<a>(x: a) -> Wrap<a> { Wrap(x) }
+    public fn measure<a: Size>(x: a) -> Int { double(x) }
+}
