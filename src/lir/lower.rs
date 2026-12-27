@@ -688,7 +688,7 @@ pub fn lower_program_with_interner_and_externs(
     // Pre-assign LirFuncIds for top-level functions and separately track
     // top-level pure values for native-mode value resolution.
     let mut binder_func_map: HashMap<CoreBinderId, LirFuncId> = HashMap::new();
-    let mut top_level_value_map: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
+    let mut top_level_value_map: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
     for (i, def) in program.defs.iter().enumerate() {
         if main_idx.is_some_and(|idx| i == idx) {
             continue;
@@ -696,7 +696,7 @@ pub fn lower_program_with_interner_and_externs(
         if matches!(def.expr, CoreExpr::Lam { .. }) {
             binder_func_map.insert(def.binder.id, LirFuncId(def.binder.id.0));
         } else {
-            top_level_value_map.insert(def.binder.id, &def.expr);
+            top_level_value_map.insert(def.binder.id, TopLevelValue::Core(&def.expr));
         }
     }
 
@@ -867,17 +867,15 @@ fn lower_aether_program_inner(
     };
 
     let mut binder_func_map: HashMap<CoreBinderId, LirFuncId> = HashMap::new();
-    let mut top_level_value_map: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
+    let mut top_level_value_map: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
     for (i, def) in program.defs().iter().enumerate() {
         if main_idx.is_some_and(|idx| i == idx) {
             continue;
         }
         if matches!(def.expr, crate::aether::AetherExpr::Lam { .. }) {
             binder_func_map.insert(def.binder.id, LirFuncId(def.binder.id.0));
-        } else if let Some(core_def) =
-            core.defs.iter().find(|core_def| core_def.binder.id == def.binder.id)
-        {
-            top_level_value_map.insert(def.binder.id, &core_def.expr);
+        } else {
+            top_level_value_map.insert(def.binder.id, TopLevelValue::Planned(&def.expr));
         }
     }
 
@@ -1160,7 +1158,7 @@ struct FnLower<'a> {
     qualified_names: &'a HashMap<CoreBinderId, String>,
     /// Maps CoreBinderId → top-level non-function rhs so native lowering can
     /// use the value directly instead of fabricating a closure placeholder.
-    top_level_value_map: &'a HashMap<CoreBinderId, &'a CoreExpr>,
+    top_level_value_map: &'a HashMap<CoreBinderId, TopLevelValue<'a>>,
     /// Maps a TagBool destination to its raw i1 source.  When UntagBool is
     /// emitted on a variable in this map, we emit Copy instead of the
     /// full untag, eliminating the TagBool→UntagBool round-trip (Phase 6,
@@ -1236,7 +1234,7 @@ struct FnLowerCtx<'a> {
     name_binder_map: &'a HashMap<crate::syntax::Identifier, Vec<CoreBinderId>>,
     binder_func_id_map: &'a HashMap<CoreBinderId, LirFuncId>,
     qualified_names: &'a HashMap<CoreBinderId, String>,
-    top_level_value_map: &'a HashMap<CoreBinderId, &'a CoreExpr>,
+    top_level_value_map: &'a HashMap<CoreBinderId, TopLevelValue<'a>>,
     /// See `FnLower::raw_ints_enabled`.
     raw_ints_enabled: bool,
     parameterized_effects_in_program: &'a HashSet<Identifier>,
@@ -1748,6 +1746,13 @@ impl<'a> FnLower<'a> {
         self.at_loc(loc, |lower| lower.lower_expr_here(expr))
     }
 
+    fn lower_top_level_value(&mut self, value: TopLevelValue<'_>) -> LirVar {
+        match value {
+            TopLevelValue::Core(expr) => self.lower_expr(expr),
+            TopLevelValue::Planned(expr) => self.lower_expr_aether(expr),
+        }
+    }
+
     fn lower_expr_here(&mut self, expr: &CoreExpr) -> LirVar {
         match expr {
             CoreExpr::Lit(lit, _span) => self.lower_lit(lit),
@@ -1760,8 +1765,8 @@ impl<'a> FnLower<'a> {
                     // Prefer them over any cached env entry so repeated uses
                     // of imported dictionaries/constants cannot be polluted by
                     // later local bindings.
-                    if let Some(value_expr) = self.top_level_value_map.get(&binder) {
-                        let lowered = self.lower_expr(value_expr);
+                    if let Some(&value) = self.top_level_value_map.get(&binder) {
+                        let lowered = self.lower_top_level_value(value);
                         self.bind(binder, lowered);
                         return lowered;
                     }
@@ -1785,8 +1790,8 @@ impl<'a> FnLower<'a> {
                         if let Some(&lir_var) = self.env.get(&binder) {
                             return lir_var;
                         }
-                        if let Some(value_expr) = self.top_level_value_map.get(&binder) {
-                            let lowered = self.lower_expr(value_expr);
+                        if let Some(&value) = self.top_level_value_map.get(&binder) {
+                            let lowered = self.lower_top_level_value(value);
                             self.bind(binder, lowered);
                             return lowered;
                         }
@@ -1828,8 +1833,8 @@ impl<'a> FnLower<'a> {
                     } else if let Some(binders) = self.name_binder_map.get(&var.name) {
                         // Check if it's a top-level function reference.
                         for &bid in binders {
-                            if let Some(value_expr) = self.top_level_value_map.get(&bid) {
-                                let lowered = self.lower_expr(value_expr);
+                            if let Some(&value) = self.top_level_value_map.get(&bid) {
+                                let lowered = self.lower_top_level_value(value);
                                 self.bind(bid, lowered);
                                 return lowered;
                             }
@@ -5930,11 +5935,19 @@ struct LowerDefCtx<'a> {
     interner: Option<&'a Interner>,
     globals_map: Option<&'a HashMap<String, usize>>,
     extern_symbols: Option<&'a HashMap<String, ImportedNativeSymbol>>,
-    top_level_value_map: &'a HashMap<CoreBinderId, &'a CoreExpr>,
+    top_level_value_map: &'a HashMap<CoreBinderId, TopLevelValue<'a>>,
     /// See `FnLower::raw_ints_enabled`.
     raw_ints_enabled: bool,
     parameterized_effects_in_program: &'a HashSet<Identifier>,
     async_effect_binders: &'a HashSet<CoreBinderId>,
+}
+
+/// What a top-level `let` binds, built again at each use.
+#[derive(Clone, Copy)]
+enum TopLevelValue<'a> {
+    Core(&'a CoreExpr),
+    /// @KI-368: from Aether, so a function inside releases what it borrows.
+    Planned(&'a AetherExpr),
 }
 
 fn lir_symbol_name_for_def(
@@ -6237,7 +6250,7 @@ fn lower_synthetic_main_core(
     let synthetic_id = LirFuncId(
         program.defs.iter().map(|def| def.binder.id.0).max().unwrap_or(0).saturating_add(1),
     );
-    let empty_values: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
+    let empty_values: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
     let mut ctx = FnLower::new(
         "main".to_string(),
         synthetic_id,
@@ -6294,7 +6307,7 @@ fn lower_synthetic_main_aether(
     let synthetic_id = LirFuncId(
         program.defs().iter().map(|def| def.binder.id.0).max().unwrap_or(0).saturating_add(1),
     );
-    let empty_values: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
+    let empty_values: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
     let mut ctx = FnLower::new(
         "main".to_string(),
         synthetic_id,
