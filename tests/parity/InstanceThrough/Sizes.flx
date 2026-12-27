@@ -1,0 +1,19 @@
+module InstanceThrough.Sizes {
+    public class Size<a> {
+        fn size(x: a) -> Int
+        fn double(x: a) -> Int { size(x) * 2 }
+    }
+
+    public data Box { Box(Int) }
+    public instance Size<Box> { fn size(x) { match x { Box(n) -> n } } }
+    public instance Eq<Box> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+    public data Wrap<a> { Wrap(a) }
+    public instance Size<a> => Size<Wrap<a>> {
+        fn size(x) { match x { Wrap(inner) -> size(inner) + 1 } }
+    }
+    public instance Eq<a> => Eq<Wrap<a>> {
+        fn eq(x, y) { match x { Wrap(p) -> match y { Wrap(q) -> p == q } } }
+        fn neq(x, y) { !eq(x, y) }
+    }
+}
