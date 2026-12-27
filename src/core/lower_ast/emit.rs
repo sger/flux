@@ -10,8 +10,9 @@
 //! - a call to a constrained function raised its predicates at the callee,
 //!   and passes their dictionaries ahead of its own arguments.
 //!
-//! A constrained function passed as a value raised its predicates at the
-//! name. It becomes a function of its own parameters that calls it.
+//! A constrained function or a class method passed as a value raised its
+//! predicates at the name. It becomes a function of its own parameters that
+//! calls it.
 //!
 //! A site with no usable evidence is an internal error naming it.
 //!
@@ -95,7 +96,7 @@ impl AstLowerer<'_> {
         call_id: ExprId,
         span: Span,
     ) -> (CoreExpr, Vec<CoreExpr>) {
-        let fallback = |this: &mut Self| (this.lower_expr(function), Vec::new());
+        let fallback = |this: &mut Self| (this.lower_callee(function, 0), Vec::new());
         // The callee's own type is the method's at this call, without the
         // dictionaries the instance's method takes.
         let method_ty =
@@ -250,14 +251,19 @@ impl AstLowerer<'_> {
     ///
     /// @KI-090: a constrained function takes its dictionaries first, and what
     /// calls the value doesn't know of them. So the value is
-    /// `\(x) -> dbl(dictionary, x)`.
+    /// `\(x) -> dbl(dictionary, x)`. A class method is a value the same way,
+    /// and the instance's own method when that takes no dictionaries.
     pub(super) fn lower_name_as_value(&mut self, name: &Expression) -> CoreExpr {
         let (id, span) = (name.expr_id(), name.span());
         if self.evidence.is_none_or(|evidence| evidence.raised(id) == 0) {
             return self.lower_callee(name, 0);
         }
         let ty = self.expr_core_type(id);
-        let (func, mut args) = self.constrained_call_from_evidence(name, &[]);
+        let (func, mut args) = if self.raised_method_call(id) {
+            self.method_call_from_evidence(name, id, span)
+        } else {
+            self.constrained_call_from_evidence(name, &[])
+        };
         let Some(CoreType::Function(param_types, _, result)) = ty.filter(|_| !args.is_empty())
         else {
             return func;

@@ -7,8 +7,8 @@
 //! - a call of a class method becomes a call of the instance's method, or of
 //!   the method in a dictionary parameter;
 //! - a call of a constrained function passes the dictionaries it needs;
-//! - a constrained function passed as a value becomes a lambda that passes
-//!   them, since what calls the value doesn't know of them.
+//! - a constrained function or a class method passed as a value becomes a
+//!   lambda that passes them, since what calls the value doesn't know of them.
 
 use crate::{
     ast::type_infer::constraint::WantedClassConstraintOrigin,
@@ -22,8 +22,8 @@ use crate::{
         statement::Statement,
     },
     types::{
-        class_env::ResolvedDictionaryRef, class_id::ClassId, evidence::EvidenceSite,
-        infer_type::InferType, translate::DictArg,
+        class_env::ResolvedDictionaryRef, evidence::EvidenceSite, infer_type::InferType,
+        translate::DictArg,
     },
 };
 
@@ -39,27 +39,9 @@ impl Compiler {
         call: ExprId,
         span: Span,
     ) -> Option<Expression> {
-        let method_class = self
-            .evidence_map
-            .predicate(&EvidenceSite::new(call, 0))
-            .filter(|raised| raised.origin == WantedClassConstraintOrigin::MethodCall)
-            .map(|raised| raised.class_id);
-        let (callee, mut passed) = match method_class {
-            Some(class) => {
-                let method = match function {
-                    Expression::Identifier { name, .. } => *name,
-                    Expression::MemberAccess { member, .. } => *member,
-                    _ => return None,
-                };
-                self.method_from_evidence(class, method, call, function.span())?
-            }
-            None => {
-                let id = function.expr_id();
-                let dictionaries =
-                    self.evidence_map.dict_args_at(id).filter(|args| !args.is_empty())?;
-                let callee = without_evidence(function)?;
-                (callee, self.dictionary_asts(&dictionaries, function.span())?)
-            }
+        let (callee, mut passed) = match self.method_from_evidence(function, call) {
+            Some(method) => method,
+            None => self.function_from_evidence(function)?,
         };
         passed.extend_from_slice(arguments);
         Some(Expression::Call {
@@ -70,15 +52,39 @@ impl Compiler {
         })
     }
 
-    /// The function that implements `method` of `class` at the expression
-    /// `site`, and the dictionaries it takes first.
+    /// The constrained function `name`, and the dictionaries it takes first.
+    fn function_from_evidence(
+        &mut self,
+        name: &Expression,
+    ) -> Option<(Expression, Vec<Expression>)> {
+        let id = name.expr_id();
+        let raised = self.evidence_map.predicate(&EvidenceSite::new(id, 0))?;
+        if raised.origin == WantedClassConstraintOrigin::MethodCall {
+            return None;
+        }
+        let dictionaries = self.evidence_map.dict_args_at(id).filter(|args| !args.is_empty())?;
+        Some((without_evidence(name)?, self.dictionary_asts(&dictionaries, name.span())?))
+    }
+
+    /// The function that implements the class method `name` at the expression
+    /// `site`, and the dictionaries it takes first. `None` when no method was
+    /// used there.
     fn method_from_evidence(
         &mut self,
-        class: ClassId,
-        method: Identifier,
+        name: &Expression,
         site: ExprId,
-        span: Span,
     ) -> Option<(Expression, Vec<Expression>)> {
+        let span = name.span();
+        let method = match name {
+            Expression::Identifier { name, .. } => *name,
+            Expression::MemberAccess { member, .. } => *member,
+            _ => return None,
+        };
+        let class = self
+            .evidence_map
+            .predicate(&EvidenceSite::new(site, 0))
+            .filter(|raised| raised.origin == WantedClassConstraintOrigin::MethodCall)?
+            .class_id;
         let dictionaries = self.evidence_map.dict_args_at(site)?;
         let [dictionary] = dictionaries.as_slice() else {
             return None;
@@ -131,7 +137,8 @@ impl Compiler {
     }
 
     /// `\(x) -> dbl(dictionary, x)` when `name` is a constrained function used
-    /// as a value, or `None` when it is anything else.
+    /// as a value, the instance's method when it is a class method, or `None`
+    /// when it is anything else.
     // @KI-090: it was compiled as the function itself, which takes more
     // arguments than its type says.
     pub(super) fn constrained_fn_as_value(&mut self, name: &Expression) -> Option<Expression> {
@@ -142,7 +149,11 @@ impl Compiler {
         if self.evidence_map.raised(id) == 0 || self.compiling_callee == Some(id) {
             return None;
         }
-        let dictionaries = self.evidence_map.dict_args_at(id).filter(|args| !args.is_empty())?;
+        let (callee, mut arguments) = match self.method_from_evidence(name, id) {
+            Some((method, dictionaries)) if dictionaries.is_empty() => return Some(method),
+            Some(method) => method,
+            None => self.function_from_evidence(name)?,
+        };
         let InferType::Fun(param_types, _, row) = self.hm_expr_types.get(&id)? else {
             return None;
         };
@@ -150,16 +161,11 @@ impl Compiler {
         let mut effects: Vec<Identifier> = row.concrete().iter().copied().collect();
         effects.sort_unstable_by_key(|effect| effect.as_u32());
 
-        let mut arguments = self.dictionary_asts(&dictionaries, span)?;
         let parameters: Vec<_> =
             (0..arity).map(|index| self.interner.intern(&format!("$arg{index}"))).collect();
         arguments.extend(parameters.iter().map(|&parameter| variable(parameter, span)));
-        let call = Expression::Call {
-            function: Box::new(without_evidence(name)?),
-            arguments,
-            span,
-            id: ExprId::UNSET,
-        };
+        let call =
+            Expression::Call { function: Box::new(callee), arguments, span, id: ExprId::UNSET };
         Some(Expression::Function {
             parameter_types: vec![None; arity],
             parameters,

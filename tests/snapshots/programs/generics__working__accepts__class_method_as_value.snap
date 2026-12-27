@@ -1,7 +1,7 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: tests/programs/generics/failing/runtime/ki_327_method_as_value.flx
+Fixture: tests/programs/generics/working/accepts/class_method_as_value.flx
 == compile ==
 ok
 == diagnostics ==

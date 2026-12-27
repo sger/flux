@@ -1,0 +1,21 @@
+// expect: success
+// GAP — owner: KI-366, High.
+// Measured 2026-12-27 on the VM and natively: prints false. It should print
+// true, since the instance says every `W` equals every other.
+//
+// `same` has no annotations, so it has no bound and receives no `Eq`
+// dictionary. Its `==` compares the values field by field instead. With
+// `fn same<a: Eq>(a: a, b: a) -> Bool` the instance is used.
+
+data W { W(Int) }
+
+instance Eq<W> {
+    fn eq(x, y) { true }
+    fn neq(x, y) { false }
+}
+
+fn same(a, b) { a == b }
+
+fn main() with IO {
+    print(same(W(2), W(3)))
+}
