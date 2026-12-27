@@ -1173,11 +1173,11 @@ letrec sort =
 λ__dict_m8_466C6F772E4F7264_Ord, xs.
     let %t275 = (λx.
       x)
-    merge_sort_by(xs, %t275)
+    merge_sort_by(__dict_m8_466C6F772E4F7264_Ord, xs, %t275)
 
 letrec sort_by =
 λ__dict_m8_466C6F772E4F7264_Ord, xs, f.
-    merge_sort_by(xs, f)
+    merge_sort_by(__dict_m8_466C6F772E4F7264_Ord, xs, f)
 
 letrec first =
 λxs.
@@ -1338,26 +1338,27 @@ letrec partition =
 
 letrec delete =
 λ__dict_m7_466C6F772E4571_Eq, xs, x.
-    delete_go(xs, x)
+    delete_go(__dict_m7_466C6F772E4571_Eq, xs, x)
 
 letrec delete_go =
-λxs, x.
+λ__dict_m7_466C6F772E4571_Eq, xs, x.
     let %t302 = []
-    delete_go_acc(xs, x, %t302)
+    delete_go_acc(__dict_m7_466C6F772E4571_Eq, xs, x, %t302)
 
 letrec delete_go_acc =
-λxs, x, acc.
+λ__dict_m7_466C6F772E4571_Eq, xs, x, acc.
     case xs of
       ::(h, t) →
-        let %t303 = Eq(h, x)
+        let %t303 = (let %t304 = __dict_m7_466C6F772E4571_Eq.0
+        %t304(h, x))
         case %t303 of
           true →
-            let %t304 = reverse(acc)
-            let %t305 = clone_list(t)
-            concat_lists(%t304, %t305)
+            let %t305 = reverse(acc)
+            let %t306 = clone_list(t)
+            concat_lists(%t305, %t306)
           _ →
-            let %t306 = ::(h, acc)
-            delete_go_acc(t, x, %t306)
+            let %t307 = ::(h, acc)
+            delete_go_acc(__dict_m7_466C6F772E4571_Eq, t, x, %t307)
       _ →
         reverse(acc)
 
@@ -1365,8 +1366,8 @@ letrec clone_list =
 λxs.
     case xs of
       ::(h, t) →
-        let %t307 = clone_list(t)
-        ::(h, %t307)
+        let %t308 = clone_list(t)
+        ::(h, %t308)
       _ →
         []
 
@@ -1374,15 +1375,15 @@ letrec intersperse =
 λxs, sep.
     case xs of
       ::(h, t) →
-        let %t308 = intersperse_rest(t, sep)
-        ::(h, %t308)
+        let %t309 = intersperse_rest(t, sep)
+        ::(h, %t309)
       _ →
         []
 
 letrec intercalate =
 λxss, sep.
-    let %t309 = intersperse(xss, sep)
-    concat(%t309)
+    let %t310 = intersperse(xss, sep)
+    concat(%t310)
 
 letrec is_prefix =
 λ__dict_m7_466C6F772E4571_Eq, prefix, xs.
@@ -1390,9 +1391,9 @@ letrec is_prefix =
       ::(p, pt) →
         case xs of
           ::(x, xt) →
-            let %t310 = (let %t311 = __dict_m7_466C6F772E4571_Eq.0
-            %t311(p, x))
-            case %t310 of
+            let %t311 = (let %t312 = __dict_m7_466C6F772E4571_Eq.0
+            %t312(p, x))
+            case %t311 of
               true →
                 is_prefix(__dict_m7_466C6F772E4571_Eq, pt, xt)
               _ →
@@ -1404,61 +1405,61 @@ letrec is_prefix =
 
 letrec is_suffix =
 λ__dict_m7_466C6F772E4571_Eq, suffix, xs.
-    let %t312 = reverse(suffix)
-    let %t313 = reverse(xs)
-    is_prefix(__dict_m7_466C6F772E4571_Eq, %t312, %t313)
+    let %t313 = reverse(suffix)
+    let %t314 = reverse(xs)
+    is_prefix(__dict_m7_466C6F772E4571_Eq, %t313, %t314)
 
 letrec nth =
 λxs, n.
-    let %t314 = ICmpLt(n, 0)
-    case %t314 of
+    let %t315 = ICmpLt(n, 0)
+    case %t315 of
       true →
         None
       _ →
         case xs of
           ::(h, t) →
-            let %t315 = ICmpEq(n, 0)
-            case %t315 of
+            let %t316 = ICmpEq(n, 0)
+            case %t316 of
               true →
                 Some(h)
               _ →
-                let %t316 = ISub(n, 1)
-                nth(t, %t316)
+                let %t317 = ISub(n, 1)
+                nth(t, %t317)
           _ →
             None
 
 letrec replicate =
 λn, x.
-    let %t317 = ICmpLe(n, 0)
-    case %t317 of
+    let %t318 = ICmpLe(n, 0)
+    case %t318 of
       true →
         []
       _ →
-        let %t318 = (let %t319 = ISub(n, 1)
-        replicate(%t319, x))
-        ::(x, %t318)
+        let %t319 = (let %t320 = ISub(n, 1)
+        replicate(%t320, x))
+        ::(x, %t319)
 
 letrec iterate =
 λx, f, n.
-    let %t320 = ICmpLe(n, 0)
-    case %t320 of
+    let %t321 = ICmpLe(n, 0)
+    case %t321 of
       true →
         []
       _ →
-        let %t321 = (let %t322 = f(x)
-        let %t323 = ISub(n, 1)
-        iterate(%t322, f, %t323))
-        ::(x, %t321)
+        let %t322 = (let %t323 = f(x)
+        let %t324 = ISub(n, 1)
+        iterate(%t323, f, %t324))
+        ::(x, %t322)
 
 letrec unfold =
 λseed, f.
-    let %t324 = f(seed)
-    case %t324 of
+    let %t325 = f(seed)
+    case %t325 of
       Some(step) →
-        let %t325 = step.0
-        let %t326 = (let %t327 = step.1
-        unfold(%t327, f))
-        ::(%t325, %t326)
+        let %t326 = step.0
+        let %t327 = (let %t328 = step.1
+        unfold(%t328, f))
+        ::(%t326, %t327)
       _ →
         []
 
@@ -1472,17 +1473,17 @@ letrec group_by =
 
 letrec unique_by =
 λ__dict_m7_466C6F772E4571_Eq, xs, f.
-    let %t328 = (let %t329 = []
-    let %t330 = []
-    unique_by_go(__dict_m7_466C6F772E4571_Eq, xs, f, %t329, %t330))
-    reverse(%t328)
+    let %t329 = (let %t330 = []
+    let %t331 = []
+    unique_by_go(__dict_m7_466C6F772E4571_Eq, xs, f, %t330, %t331))
+    reverse(%t329)
 
 letrec maximum =
 λ__dict_m8_466C6F772E4F7264_Ord, xs.
     case xs of
       ::(h, t) →
-        let %t331 = maximum_go(t, h)
-        Some(%t331)
+        let %t332 = maximum_go(__dict_m8_466C6F772E4F7264_Ord, t, h)
+        Some(%t332)
       _ →
         None
 
@@ -1490,8 +1491,8 @@ letrec minimum =
 λ__dict_m8_466C6F772E4F7264_Ord, xs.
     case xs of
       ::(h, t) →
-        let %t332 = minimum_go(t, h)
-        Some(%t332)
+        let %t333 = minimum_go(__dict_m8_466C6F772E4F7264_Ord, t, h)
+        Some(%t333)
       _ →
         None
 
@@ -1500,8 +1501,8 @@ letrec sum =
     letrec sum_go = (λys, acc.
       case ys of
         ::(h, t) →
-          let %t333 = IAdd(acc, h)
-          sum_go(t, %t333)
+          let %t334 = IAdd(acc, h)
+          sum_go(t, %t334)
         _ →
           acc)
     sum_go(xs, 0)
@@ -1511,8 +1512,8 @@ letrec product =
     letrec product_go = (λys, acc.
       case ys of
         ::(h, t) →
-          let %t334 = IMul(acc, h)
-          product_go(t, %t334)
+          let %t335 = IMul(acc, h)
+          product_go(t, %t335)
         _ →
           acc)
     product_go(xs, 1)
@@ -1521,25 +1522,25 @@ letrec concat_lists =
 λxs, ys.
     case xs of
       ::(h, t) →
-        let %t335 = concat_lists(t, ys)
-        ::(h, %t335)
+        let %t336 = concat_lists(t, ys)
+        ::(h, %t336)
       _ →
         ys
 
 letrec break_at =
 λxs, pred.
-    let %t336 = (λx.
-      let %t337 = pred(x)
-      Not(%t337))
-    span(xs, %t336)
+    let %t337 = (λx.
+      let %t338 = pred(x)
+      Not(%t338))
+    span(xs, %t337)
 
 letrec lookup =
 λ__dict_m7_466C6F772E4571_Eq, xs, key.
     case xs of
       ::((k, v), t) →
-        let %t338 = (let %t339 = __dict_m7_466C6F772E4571_Eq.0
-        %t339(k, key))
-        case %t338 of
+        let %t339 = (let %t340 = __dict_m7_466C6F772E4571_Eq.0
+        %t340(k, key))
+        case %t339 of
           true →
             Some(v)
           _ →
@@ -1549,17 +1550,17 @@ letrec lookup =
 
 letrec not_elem =
 λ__dict_m7_466C6F772E4571_Eq, xs, x.
-    let %t340 = contains(__dict_m7_466C6F772E4571_Eq, xs, x)
-    Not(%t340)
+    let %t341 = contains(__dict_m7_466C6F772E4571_Eq, xs, x)
+    Not(%t341)
 
 letrec enumerate_go =
 λxs, i.
     case xs of
       ::(h, t) →
-        let %t341 = MakeTuple(i, h)
-        let %t342 = (let %t343 = IAdd(i, 1)
-        enumerate_go(t, %t343))
-        ::(%t341, %t342)
+        let %t342 = MakeTuple(i, h)
+        let %t343 = (let %t344 = IAdd(i, 1)
+        enumerate_go(t, %t344))
+        ::(%t342, %t343)
       _ →
         []
 
@@ -1567,9 +1568,9 @@ letrec intersperse_rest =
 λxs, sep.
     case xs of
       ::(h, t) →
-        let %t344 = (let %t345 = intersperse_rest(t, sep)
-        ::(h, %t345))
-        ::(sep, %t344)
+        let %t345 = (let %t346 = intersperse_rest(t, sep)
+        ::(h, %t346))
+        ::(sep, %t345)
       _ →
         []
 
@@ -1577,9 +1578,9 @@ letrec intercalate_rest =
 λxss, sep.
     case xss of
       ::(h, t) →
-        let %t346 = (let %t347 = intercalate_rest(t, sep)
-        concat_lists(h, %t347))
-        concat_lists(sep, %t346)
+        let %t347 = (let %t348 = intercalate_rest(t, sep)
+        concat_lists(h, %t348))
+        concat_lists(sep, %t347)
       _ →
         []
 
@@ -1587,45 +1588,45 @@ letrec scanl_rest =
 λxs, acc, f.
     case xs of
       ::(h, t) →
-        let %t348 = f(acc, h)
-        scanl_emit(t, %t348, f)
+        let %t349 = f(acc, h)
+        scanl_emit(t, %t349, f)
       _ →
         []
 
 letrec scanl_emit =
 λxs, next, f.
-    let %t349 = scanl_rest(xs, next, f)
-    ::(next, %t349)
+    let %t350 = scanl_rest(xs, next, f)
+    ::(next, %t350)
 
 letrec unique_by_go =
 λ__dict_m7_466C6F772E4571_Eq, xs, f, seen, acc.
     case xs of
       ::(h, t) →
-        let %t350 = f(h)
-        unique_by_step(__dict_m7_466C6F772E4571_Eq, t, h, %t350, f, seen, acc)
+        let %t351 = f(h)
+        unique_by_step(__dict_m7_466C6F772E4571_Eq, t, h, %t351, f, seen, acc)
       _ →
         acc
 
 letrec unique_by_step =
 λ__dict_m7_466C6F772E4571_Eq, xs, value, key, f, seen, acc.
-    let %t351 = contains(__dict_m7_466C6F772E4571_Eq, seen, key)
-    case %t351 of
+    let %t352 = contains(__dict_m7_466C6F772E4571_Eq, seen, key)
+    case %t352 of
       true →
         unique_by_go(__dict_m7_466C6F772E4571_Eq, xs, f, seen, acc)
       _ →
-        let %t352 = ::(key, seen)
-        let %t353 = ::(value, acc)
-        unique_by_go(__dict_m7_466C6F772E4571_Eq, xs, f, %t352, %t353)
+        let %t353 = ::(key, seen)
+        let %t354 = ::(value, acc)
+        unique_by_go(__dict_m7_466C6F772E4571_Eq, xs, f, %t353, %t354)
 
 letrec scanr_go =
 λxs, acc, f.
     case xs of
       ::(h, t) →
-        let %t354 = scanr_go(t, acc, f)
-        scanr_step(h, %t354, acc, f)
+        let %t355 = scanr_go(t, acc, f)
+        scanr_step(h, %t355, acc, f)
       _ →
-        let %t355 = MakeList(acc)
-        MakeTuple(%t355, acc)
+        let %t356 = MakeList(acc)
+        MakeTuple(%t356, acc)
 
 letrec scanr_step =
 λh, state, acc, f.
@@ -1636,48 +1637,49 @@ letrec scanr_step =
 letrec scanr_finish =
 λrest, next_acc, h, f.
     let current = f(h, next_acc)
-    let %t356 = ::(current, rest)
-    MakeTuple(%t356, current)
+    let %t357 = ::(current, rest)
+    MakeTuple(%t357, current)
 
 letrec merge_sort_by =
-λxs, key_fn.
+λ__dict_m8_466C6F772E4F7264_Ord, xs, key_fn.
     case xs of
       ::(_, t) →
         case t of
           ::(_, _) →
-            merge_sort_do(xs, key_fn)
+            merge_sort_do(__dict_m8_466C6F772E4F7264_Ord, xs, key_fn)
           _ →
             xs
       _ →
         xs
 
 letrec merge_sort_do =
-λxs, key_fn.
-    let mid = (let %t357 = length(xs)
-    IDiv(%t357, 2))
-    let %t358 = split_at(xs, mid)
-    case %t358 of
+λ__dict_m8_466C6F772E4F7264_Ord, xs, key_fn.
+    let mid = (let %t358 = length(xs)
+    IDiv(%t358, 2))
+    let %t359 = split_at(xs, mid)
+    case %t359 of
       (left, right) →
-        let %t359 = merge_sort_by(left, key_fn)
-        let %t360 = merge_sort_by(right, key_fn)
-        merge_by_key(%t359, %t360, key_fn)
+        let %t360 = merge_sort_by(__dict_m8_466C6F772E4F7264_Ord, left, key_fn)
+        let %t361 = merge_sort_by(__dict_m8_466C6F772E4F7264_Ord, right, key_fn)
+        merge_by_key(__dict_m8_466C6F772E4F7264_Ord, %t360, %t361, key_fn)
 
 letrec merge_by_key =
-λleft, right, key_fn.
+λ__dict_m8_466C6F772E4F7264_Ord, left, right, key_fn.
     case left of
       ::(a, at) →
         case right of
           ::(b, bt) →
-            let %t361 = (let %t362 = key_fn(a)
-            let %t363 = key_fn(b)
-            Le(%t362, %t363))
-            case %t361 of
+            let %t362 = (let %t363 = __dict_m8_466C6F772E4F7264_Ord.3
+            let %t364 = key_fn(a)
+            let %t365 = key_fn(b)
+            %t363(%t364, %t365))
+            case %t362 of
               true →
-                let %t364 = merge_by_key(at, right, key_fn)
-                ::(a, %t364)
+                let %t366 = merge_by_key(__dict_m8_466C6F772E4F7264_Ord, at, right, key_fn)
+                ::(a, %t366)
               _ →
-                let %t365 = merge_by_key(left, bt, key_fn)
-                ::(b, %t365)
+                let %t367 = merge_by_key(__dict_m8_466C6F772E4F7264_Ord, left, bt, key_fn)
+                ::(b, %t367)
           _ →
             left
       _ →
@@ -1689,9 +1691,9 @@ letrec zip_go =
       ::(a, at) →
         case ys of
           ::(b, bt) →
-            let %t366 = (let %t367 = MakeTuple(a, b)
-            ::(%t367, acc))
-            zip_go(at, bt, %t366)
+            let %t368 = (let %t369 = MakeTuple(a, b)
+            ::(%t369, acc))
+            zip_go(at, bt, %t368)
           _ →
             acc
       _ →
@@ -1703,9 +1705,9 @@ letrec zip_with_go =
       ::(a, at) →
         case ys of
           ::(b, bt) →
-            let %t368 = (let %t369 = f(a, b)
-            ::(%t369, acc))
-            zip_with_go(at, bt, f, %t368)
+            let %t370 = (let %t371 = f(a, b)
+            ::(%t371, acc))
+            zip_with_go(at, bt, f, %t370)
           _ →
             acc
       _ →
@@ -1713,40 +1715,42 @@ letrec zip_with_go =
 
 letrec group_by_head =
 λh, t, eq.
-    let %t370 = (let %t371 = (λx.
+    let %t372 = (let %t373 = (λx.
       eq(h, x))
-    span(t, %t371))
-    case %t370 of
+    span(t, %t373))
+    case %t372 of
       (prefix, rest) →
-        let %t372 = ::(h, prefix)
-        let %t373 = group_by(rest, eq)
-        ::(%t372, %t373)
+        let %t374 = ::(h, prefix)
+        let %t375 = group_by(rest, eq)
+        ::(%t374, %t375)
 
 letrec maximum_go =
-λxs, best.
+λ__dict_m8_466C6F772E4F7264_Ord, xs, best.
     case xs of
       ::(h, t) →
-        let %t374 = (let %t375 = Gt(h, best)
-        case %t375 of
-          true →
-            h
-          _ →
-            best)
-        maximum_go(t, %t374)
-      _ →
-        best
-
-letrec minimum_go =
-λxs, best.
-    case xs of
-      ::(h, t) →
-        let %t376 = (let %t377 = Lt(h, best)
+        let %t376 = (let %t377 = (let %t378 = __dict_m8_466C6F772E4F7264_Ord.4
+        %t378(h, best))
         case %t377 of
           true →
             h
           _ →
             best)
-        minimum_go(t, %t376)
+        maximum_go(__dict_m8_466C6F772E4F7264_Ord, t, %t376)
+      _ →
+        best
+
+letrec minimum_go =
+λ__dict_m8_466C6F772E4F7264_Ord, xs, best.
+    case xs of
+      ::(h, t) →
+        let %t379 = (let %t380 = (let %t381 = __dict_m8_466C6F772E4F7264_Ord.2
+        %t381(h, best))
+        case %t380 of
+          true →
+            h
+          _ →
+            best)
+        minimum_go(__dict_m8_466C6F772E4F7264_Ord, t, %t379)
       _ →
         best
 
@@ -1755,12 +1759,12 @@ letrec to_array =
     letrec to_array_go = (λys, acc.
       case ys of
         ::(h, t) →
-          let %t378 = Array.push(acc, h)
-          to_array_go(t, %t378)
+          let %t382 = Array.push(acc, h)
+          to_array_go(t, %t382)
         _ →
           acc)
-    let %t379 = MakeArray()
-    to_array_go(xs, %t379)
+    let %t383 = MakeArray()
+    to_array_go(xs, %t383)
 
 letrec either =
 λe, on_left, on_right.
@@ -1775,46 +1779,46 @@ letrec lefts =
     letrec lefts_acc = (λys, acc.
       case ys of
         ::(Left(x), t) →
-          let %t380 = ::(x, acc)
-          lefts_acc(t, %t380)
+          let %t384 = ::(x, acc)
+          lefts_acc(t, %t384)
         ::(Right(_), t) →
           lefts_acc(t, acc)
         _ →
           List.reverse(acc))
-    let %t381 = []
-    lefts_acc(xs, %t381)
+    let %t385 = []
+    lefts_acc(xs, %t385)
 
 letrec rights =
 λxs.
     letrec rights_acc = (λys, acc.
       case ys of
         ::(Right(y), t) →
-          let %t382 = ::(y, acc)
-          rights_acc(t, %t382)
+          let %t386 = ::(y, acc)
+          rights_acc(t, %t386)
         ::(Left(_), t) →
           rights_acc(t, acc)
         _ →
           List.reverse(acc))
-    let %t383 = []
-    rights_acc(xs, %t383)
+    let %t387 = []
+    rights_acc(xs, %t387)
 
 letrec partition_eithers =
 λxs.
     letrec partition_acc = (λys, ls, rs.
       case ys of
         ::(Left(x), t) →
-          let %t384 = ::(x, ls)
-          partition_acc(t, %t384, rs)
+          let %t388 = ::(x, ls)
+          partition_acc(t, %t388, rs)
         ::(Right(y), t) →
-          let %t385 = ::(y, rs)
-          partition_acc(t, ls, %t385)
+          let %t389 = ::(y, rs)
+          partition_acc(t, ls, %t389)
         _ →
-          let %t386 = List.reverse(ls)
-          let %t387 = List.reverse(rs)
-          MakeTuple(%t386, %t387))
-    let %t388 = []
-    let %t389 = []
-    partition_acc(xs, %t388, %t389)
+          let %t390 = List.reverse(ls)
+          let %t391 = List.reverse(rs)
+          MakeTuple(%t390, %t391))
+    let %t392 = []
+    let %t393 = []
+    partition_acc(xs, %t392, %t393)
 
 letrec __tc_m7_466C6F772E4571_Eq_Int_eq =
 λx, y.
@@ -1854,9 +1858,9 @@ letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq =
       ::(h1, t1) →
         case ys of
           ::(h2, t2) →
-            let %t390 = (let %t391 = __dict_m7_466C6F772E4571_Eq.0
-            %t391(h1, h2))
-            case %t390 of
+            let %t394 = (let %t395 = __dict_m7_466C6F772E4571_Eq.0
+            %t395(h1, h2))
+            case %t394 of
               true →
                 __tc_m7_466C6F772E4571_Eq_List<a>_eq(__dict_m7_466C6F772E4571_Eq, t1, t2)
               _ →
@@ -1872,8 +1876,8 @@ letrec __tc_m7_466C6F772E4571_Eq_List<a>_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_List<a>_neq =
 λ__dict_m7_466C6F772E4571_Eq, xs, ys.
-    let %t392 = __tc_m7_466C6F772E4571_Eq_List<a>_eq(__dict_m7_466C6F772E4571_Eq, xs, ys)
-    Not(%t392)
+    let %t396 = __tc_m7_466C6F772E4571_Eq_List<a>_eq(__dict_m7_466C6F772E4571_Eq, xs, ys)
+    Not(%t396)
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq =
 λ__dict_m7_466C6F772E4571_Eq, x, y.
@@ -1881,8 +1885,8 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq =
       Some(u) →
         case y of
           Some(v) →
-            let %t393 = __dict_m7_466C6F772E4571_Eq.0
-            %t393(u, v)
+            let %t397 = __dict_m7_466C6F772E4571_Eq.0
+            %t397(u, v)
           _ →
             false
       _ →
@@ -1894,15 +1898,15 @@ letrec __tc_m7_466C6F772E4571_Eq_Option<a>_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_Option<a>_neq =
 λ__dict_m7_466C6F772E4571_Eq, x, y.
-    let %t394 = __tc_m7_466C6F772E4571_Eq_Option<a>_eq(__dict_m7_466C6F772E4571_Eq, x, y)
-    Not(%t394)
+    let %t398 = __tc_m7_466C6F772E4571_Eq_Option<a>_eq(__dict_m7_466C6F772E4571_Eq, x, y)
+    Not(%t398)
 
 letrec __tc_m7_466C6F772E4571_Eq_Array<a>_eq =
 λ__dict_m7_466C6F772E4571_Eq, xs, ys.
-    let %t395 = (let %t396 = Len(xs)
-    let %t397 = Len(ys)
-    ICmpEq(%t396, %t397))
-    case %t395 of
+    let %t399 = (let %t400 = Len(xs)
+    let %t401 = Len(ys)
+    ICmpEq(%t400, %t401))
+    case %t399 of
       true →
         array_eq_from(__dict_m7_466C6F772E4571_Eq, xs, ys, 0)
       _ →
@@ -1910,8 +1914,8 @@ letrec __tc_m7_466C6F772E4571_Eq_Array<a>_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_Array<a>_neq =
 λ__dict_m7_466C6F772E4571_Eq, xs, ys.
-    let %t398 = __tc_m7_466C6F772E4571_Eq_Array<a>_eq(__dict_m7_466C6F772E4571_Eq, xs, ys)
-    Not(%t398)
+    let %t402 = __tc_m7_466C6F772E4571_Eq_Array<a>_eq(__dict_m7_466C6F772E4571_Eq, xs, ys)
+    Not(%t402)
 
 letrec __tc_m7_466C6F772E4571_Eq_Either<a, b>_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y.
@@ -1919,22 +1923,22 @@ letrec __tc_m7_466C6F772E4571_Eq_Either<a, b>_eq =
       Left(u) →
         case y of
           Left(v) →
-            let %t399 = __dict_m7_466C6F772E4571_Eq.0
-            %t399(u, v)
+            let %t403 = __dict_m7_466C6F772E4571_Eq.0
+            %t403(u, v)
           _ →
             false
       Right(u) →
         case y of
           Right(v) →
-            let %t400 = __dict_m7_466C6F772E4571_Eq_1.0
-            %t400(u, v)
+            let %t404 = __dict_m7_466C6F772E4571_Eq_1.0
+            %t404(u, v)
           _ →
             false
 
 letrec __tc_m7_466C6F772E4571_Eq_Either<a, b>_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y.
-    let %t401 = __tc_m7_466C6F772E4571_Eq_Either<a, b>_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y)
-    Not(%t401)
+    let %t405 = __tc_m7_466C6F772E4571_Eq_Either<a, b>_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y)
+    Not(%t405)
 
 letrec __tc_m7_466C6F772E4571_Eq_Unit_eq =
 λx, y.
@@ -1946,42 +1950,42 @@ letrec __tc_m7_466C6F772E4571_Eq_Unit_neq =
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b)_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y.
-    let %t402 = (let %t403 = __dict_m7_466C6F772E4571_Eq.0
-    let %t404 = x.0
-    let %t405 = y.0
-    %t403(%t404, %t405))
-    case %t402 of
+    let %t406 = (let %t407 = __dict_m7_466C6F772E4571_Eq.0
+    let %t408 = x.0
+    let %t409 = y.0
+    %t407(%t408, %t409))
+    case %t406 of
       true →
-        let %t406 = __dict_m7_466C6F772E4571_Eq_1.0
-        let %t407 = x.1
-        let %t408 = y.1
-        %t406(%t407, %t408)
+        let %t410 = __dict_m7_466C6F772E4571_Eq_1.0
+        let %t411 = x.1
+        let %t412 = y.1
+        %t410(%t411, %t412)
       _ →
         false
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b)_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y.
-    let %t409 = __tc_m7_466C6F772E4571_Eq_(a, b)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y)
-    Not(%t409)
+    let %t413 = __tc_m7_466C6F772E4571_Eq_(a, b)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, x, y)
+    Not(%t413)
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c)_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, x, y.
-    let %t410 = (let %t411 = __dict_m7_466C6F772E4571_Eq.0
-    let %t412 = x.0
-    let %t413 = y.0
-    %t411(%t412, %t413))
-    case %t410 of
+    let %t414 = (let %t415 = __dict_m7_466C6F772E4571_Eq.0
+    let %t416 = x.0
+    let %t417 = y.0
+    %t415(%t416, %t417))
+    case %t414 of
       true →
-        let %t414 = (let %t415 = __dict_m7_466C6F772E4571_Eq_1.0
-        let %t416 = x.1
-        let %t417 = y.1
-        %t415(%t416, %t417))
-        case %t414 of
+        let %t418 = (let %t419 = __dict_m7_466C6F772E4571_Eq_1.0
+        let %t420 = x.1
+        let %t421 = y.1
+        %t419(%t420, %t421))
+        case %t418 of
           true →
-            let %t418 = __dict_m7_466C6F772E4571_Eq_2.0
-            let %t419 = x.2
-            let %t420 = y.2
-            %t418(%t419, %t420)
+            let %t422 = __dict_m7_466C6F772E4571_Eq_2.0
+            let %t423 = x.2
+            let %t424 = y.2
+            %t422(%t423, %t424)
           _ →
             false
       _ →
@@ -1989,33 +1993,33 @@ letrec __tc_m7_466C6F772E4571_Eq_(a, b, c)_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c)_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, x, y.
-    let %t421 = __tc_m7_466C6F772E4571_Eq_(a, b, c)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, x, y)
-    Not(%t421)
+    let %t425 = __tc_m7_466C6F772E4571_Eq_(a, b, c)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, x, y)
+    Not(%t425)
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d)_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, x, y.
-    let %t422 = (let %t423 = __dict_m7_466C6F772E4571_Eq.0
-    let %t424 = x.0
-    let %t425 = y.0
-    %t423(%t424, %t425))
-    case %t422 of
+    let %t426 = (let %t427 = __dict_m7_466C6F772E4571_Eq.0
+    let %t428 = x.0
+    let %t429 = y.0
+    %t427(%t428, %t429))
+    case %t426 of
       true →
-        let %t426 = (let %t427 = __dict_m7_466C6F772E4571_Eq_1.0
-        let %t428 = x.1
-        let %t429 = y.1
-        %t427(%t428, %t429))
-        case %t426 of
+        let %t430 = (let %t431 = __dict_m7_466C6F772E4571_Eq_1.0
+        let %t432 = x.1
+        let %t433 = y.1
+        %t431(%t432, %t433))
+        case %t430 of
           true →
-            let %t430 = (let %t431 = __dict_m7_466C6F772E4571_Eq_2.0
-            let %t432 = x.2
-            let %t433 = y.2
-            %t431(%t432, %t433))
-            case %t430 of
+            let %t434 = (let %t435 = __dict_m7_466C6F772E4571_Eq_2.0
+            let %t436 = x.2
+            let %t437 = y.2
+            %t435(%t436, %t437))
+            case %t434 of
               true →
-                let %t434 = __dict_m7_466C6F772E4571_Eq_3.0
-                let %t435 = x.3
-                let %t436 = y.3
-                %t434(%t435, %t436)
+                let %t438 = __dict_m7_466C6F772E4571_Eq_3.0
+                let %t439 = x.3
+                let %t440 = y.3
+                %t438(%t439, %t440)
               _ →
                 false
           _ →
@@ -2025,39 +2029,39 @@ letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d)_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d)_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, x, y.
-    let %t437 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, x, y)
-    Not(%t437)
+    let %t441 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, x, y)
+    Not(%t441)
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e)_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, x, y.
-    let %t438 = (let %t439 = __dict_m7_466C6F772E4571_Eq.0
-    let %t440 = x.0
-    let %t441 = y.0
-    %t439(%t440, %t441))
-    case %t438 of
+    let %t442 = (let %t443 = __dict_m7_466C6F772E4571_Eq.0
+    let %t444 = x.0
+    let %t445 = y.0
+    %t443(%t444, %t445))
+    case %t442 of
       true →
-        let %t442 = (let %t443 = __dict_m7_466C6F772E4571_Eq_1.0
-        let %t444 = x.1
-        let %t445 = y.1
-        %t443(%t444, %t445))
-        case %t442 of
+        let %t446 = (let %t447 = __dict_m7_466C6F772E4571_Eq_1.0
+        let %t448 = x.1
+        let %t449 = y.1
+        %t447(%t448, %t449))
+        case %t446 of
           true →
-            let %t446 = (let %t447 = __dict_m7_466C6F772E4571_Eq_2.0
-            let %t448 = x.2
-            let %t449 = y.2
-            %t447(%t448, %t449))
-            case %t446 of
+            let %t450 = (let %t451 = __dict_m7_466C6F772E4571_Eq_2.0
+            let %t452 = x.2
+            let %t453 = y.2
+            %t451(%t452, %t453))
+            case %t450 of
               true →
-                let %t450 = (let %t451 = __dict_m7_466C6F772E4571_Eq_3.0
-                let %t452 = x.3
-                let %t453 = y.3
-                %t451(%t452, %t453))
-                case %t450 of
+                let %t454 = (let %t455 = __dict_m7_466C6F772E4571_Eq_3.0
+                let %t456 = x.3
+                let %t457 = y.3
+                %t455(%t456, %t457))
+                case %t454 of
                   true →
-                    let %t454 = __dict_m7_466C6F772E4571_Eq_4.0
-                    let %t455 = x.4
-                    let %t456 = y.4
-                    %t454(%t455, %t456)
+                    let %t458 = __dict_m7_466C6F772E4571_Eq_4.0
+                    let %t459 = x.4
+                    let %t460 = y.4
+                    %t458(%t459, %t460)
                   _ →
                     false
               _ →
@@ -2069,45 +2073,45 @@ letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e)_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e)_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, x, y.
-    let %t457 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, x, y)
-    Not(%t457)
+    let %t461 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, x, y)
+    Not(%t461)
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f)_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, x, y.
-    let %t458 = (let %t459 = __dict_m7_466C6F772E4571_Eq.0
-    let %t460 = x.0
-    let %t461 = y.0
-    %t459(%t460, %t461))
-    case %t458 of
+    let %t462 = (let %t463 = __dict_m7_466C6F772E4571_Eq.0
+    let %t464 = x.0
+    let %t465 = y.0
+    %t463(%t464, %t465))
+    case %t462 of
       true →
-        let %t462 = (let %t463 = __dict_m7_466C6F772E4571_Eq_1.0
-        let %t464 = x.1
-        let %t465 = y.1
-        %t463(%t464, %t465))
-        case %t462 of
+        let %t466 = (let %t467 = __dict_m7_466C6F772E4571_Eq_1.0
+        let %t468 = x.1
+        let %t469 = y.1
+        %t467(%t468, %t469))
+        case %t466 of
           true →
-            let %t466 = (let %t467 = __dict_m7_466C6F772E4571_Eq_2.0
-            let %t468 = x.2
-            let %t469 = y.2
-            %t467(%t468, %t469))
-            case %t466 of
+            let %t470 = (let %t471 = __dict_m7_466C6F772E4571_Eq_2.0
+            let %t472 = x.2
+            let %t473 = y.2
+            %t471(%t472, %t473))
+            case %t470 of
               true →
-                let %t470 = (let %t471 = __dict_m7_466C6F772E4571_Eq_3.0
-                let %t472 = x.3
-                let %t473 = y.3
-                %t471(%t472, %t473))
-                case %t470 of
+                let %t474 = (let %t475 = __dict_m7_466C6F772E4571_Eq_3.0
+                let %t476 = x.3
+                let %t477 = y.3
+                %t475(%t476, %t477))
+                case %t474 of
                   true →
-                    let %t474 = (let %t475 = __dict_m7_466C6F772E4571_Eq_4.0
-                    let %t476 = x.4
-                    let %t477 = y.4
-                    %t475(%t476, %t477))
-                    case %t474 of
+                    let %t478 = (let %t479 = __dict_m7_466C6F772E4571_Eq_4.0
+                    let %t480 = x.4
+                    let %t481 = y.4
+                    %t479(%t480, %t481))
+                    case %t478 of
                       true →
-                        let %t478 = __dict_m7_466C6F772E4571_Eq_5.0
-                        let %t479 = x.5
-                        let %t480 = y.5
-                        %t478(%t479, %t480)
+                        let %t482 = __dict_m7_466C6F772E4571_Eq_5.0
+                        let %t483 = x.5
+                        let %t484 = y.5
+                        %t482(%t483, %t484)
                       _ →
                         false
                   _ →
@@ -2121,51 +2125,51 @@ letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f)_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f)_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, x, y.
-    let %t481 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, x, y)
-    Not(%t481)
+    let %t485 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, x, y)
+    Not(%t485)
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f, g)_eq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, __dict_m7_466C6F772E4571_Eq_6, x, y.
-    let %t482 = (let %t483 = __dict_m7_466C6F772E4571_Eq.0
-    let %t484 = x.0
-    let %t485 = y.0
-    %t483(%t484, %t485))
-    case %t482 of
+    let %t486 = (let %t487 = __dict_m7_466C6F772E4571_Eq.0
+    let %t488 = x.0
+    let %t489 = y.0
+    %t487(%t488, %t489))
+    case %t486 of
       true →
-        let %t486 = (let %t487 = __dict_m7_466C6F772E4571_Eq_1.0
-        let %t488 = x.1
-        let %t489 = y.1
-        %t487(%t488, %t489))
-        case %t486 of
+        let %t490 = (let %t491 = __dict_m7_466C6F772E4571_Eq_1.0
+        let %t492 = x.1
+        let %t493 = y.1
+        %t491(%t492, %t493))
+        case %t490 of
           true →
-            let %t490 = (let %t491 = __dict_m7_466C6F772E4571_Eq_2.0
-            let %t492 = x.2
-            let %t493 = y.2
-            %t491(%t492, %t493))
-            case %t490 of
+            let %t494 = (let %t495 = __dict_m7_466C6F772E4571_Eq_2.0
+            let %t496 = x.2
+            let %t497 = y.2
+            %t495(%t496, %t497))
+            case %t494 of
               true →
-                let %t494 = (let %t495 = __dict_m7_466C6F772E4571_Eq_3.0
-                let %t496 = x.3
-                let %t497 = y.3
-                %t495(%t496, %t497))
-                case %t494 of
+                let %t498 = (let %t499 = __dict_m7_466C6F772E4571_Eq_3.0
+                let %t500 = x.3
+                let %t501 = y.3
+                %t499(%t500, %t501))
+                case %t498 of
                   true →
-                    let %t498 = (let %t499 = __dict_m7_466C6F772E4571_Eq_4.0
-                    let %t500 = x.4
-                    let %t501 = y.4
-                    %t499(%t500, %t501))
-                    case %t498 of
+                    let %t502 = (let %t503 = __dict_m7_466C6F772E4571_Eq_4.0
+                    let %t504 = x.4
+                    let %t505 = y.4
+                    %t503(%t504, %t505))
+                    case %t502 of
                       true →
-                        let %t502 = (let %t503 = __dict_m7_466C6F772E4571_Eq_5.0
-                        let %t504 = x.5
-                        let %t505 = y.5
-                        %t503(%t504, %t505))
-                        case %t502 of
+                        let %t506 = (let %t507 = __dict_m7_466C6F772E4571_Eq_5.0
+                        let %t508 = x.5
+                        let %t509 = y.5
+                        %t507(%t508, %t509))
+                        case %t506 of
                           true →
-                            let %t506 = __dict_m7_466C6F772E4571_Eq_6.0
-                            let %t507 = x.6
-                            let %t508 = y.6
-                            %t506(%t507, %t508)
+                            let %t510 = __dict_m7_466C6F772E4571_Eq_6.0
+                            let %t511 = x.6
+                            let %t512 = y.6
+                            %t510(%t511, %t512)
                           _ →
                             false
                       _ →
@@ -2181,23 +2185,23 @@ letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f, g)_eq =
 
 letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f, g)_neq =
 λ__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, __dict_m7_466C6F772E4571_Eq_6, x, y.
-    let %t509 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f, g)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, __dict_m7_466C6F772E4571_Eq_6, x, y)
-    Not(%t509)
+    let %t513 = __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f, g)_eq(__dict_m7_466C6F772E4571_Eq, __dict_m7_466C6F772E4571_Eq_1, __dict_m7_466C6F772E4571_Eq_2, __dict_m7_466C6F772E4571_Eq_3, __dict_m7_466C6F772E4571_Eq_4, __dict_m7_466C6F772E4571_Eq_5, __dict_m7_466C6F772E4571_Eq_6, x, y)
+    Not(%t513)
 
 letrec array_eq_from =
 λ__dict_m7_466C6F772E4571_Eq, xs, ys, i.
-    let %t510 = Index(xs, i)
-    case %t510 of
+    let %t514 = Index(xs, i)
+    case %t514 of
       Some(x) →
-        let %t511 = Index(ys, i)
-        case %t511 of
+        let %t515 = Index(ys, i)
+        case %t515 of
           Some(y) →
-            let %t512 = (let %t513 = __dict_m7_466C6F772E4571_Eq.0
-            %t513(x, y))
-            case %t512 of
+            let %t516 = (let %t517 = __dict_m7_466C6F772E4571_Eq.0
+            %t517(x, y))
+            case %t516 of
               true →
-                let %t514 = IAdd(i, 1)
-                array_eq_from(__dict_m7_466C6F772E4571_Eq, xs, ys, %t514)
+                let %t518 = IAdd(i, 1)
+                array_eq_from(__dict_m7_466C6F772E4571_Eq, xs, ys, %t518)
               _ →
                 false
           _ →
@@ -2328,41 +2332,41 @@ letrec __tc_m7_466C6F772E4571_Eq_(a, b, c, d, e, f, g)_neq =
 letrec print_all =
 λarr.
     letrec pa_go = (λi.
-      let %t515 = (let %t516 = Len(arr)
-      ICmpLt(i, %t516))
-      case %t515 of
+      let %t519 = (let %t520 = Len(arr)
+      ICmpLt(i, %t520))
+      case %t519 of
         true →
-          let %t517 = (let %t518 = Index(arr, i)
-          case %t518 of
+          let %t521 = (let %t522 = Index(arr, i)
+          case %t522 of
             Some(v) →
               perform Console.print(v)
             _ →
               perform Console.print(""))
-          let %t519 = IAdd(i, 1)
-          pa_go(%t519)
+          let %t523 = IAdd(i, 1)
+          pa_go(%t523)
         _ →
           ())
-    let %t520 = pa_go(0)
+    let %t524 = pa_go(0)
     ()
 
 letrec println_all =
 λarr.
     letrec pla_go = (λi.
-      let %t521 = (let %t522 = Len(arr)
-      ICmpLt(i, %t522))
-      case %t521 of
+      let %t525 = (let %t526 = Len(arr)
+      ICmpLt(i, %t526))
+      case %t525 of
         true →
-          let %t523 = (let %t524 = Index(arr, i)
-          case %t524 of
+          let %t527 = (let %t528 = Index(arr, i)
+          case %t528 of
             Some(v) →
               perform Console.println(v)
             _ →
               perform Console.println(""))
-          let %t525 = IAdd(i, 1)
-          pla_go(%t525)
+          let %t529 = IAdd(i, 1)
+          pla_go(%t529)
         _ →
           ())
-    let %t526 = pla_go(0)
+    let %t530 = pla_go(0)
     ()
 
 letrec read_lines =
@@ -2373,24 +2377,24 @@ letrec read_lines =
 letrec parse_ints =
 λarr.
     letrec pi_go = (λi, result.
-      let %t527 = (let %t528 = Len(arr)
-      ICmpGe(i, %t528))
-      case %t527 of
+      let %t531 = (let %t532 = Len(arr)
+      ICmpGe(i, %t532))
+      case %t531 of
         true →
           result
         _ →
-          let %t529 = Index(arr, i)
-          case %t529 of
+          let %t533 = Index(arr, i)
+          case %t533 of
             Some(s) →
-              let %t530 = IAdd(i, 1)
-              let %t531 = (let %t532 = ParseInt(s)
-              Array.push(result, %t532))
-              pi_go(%t530, %t531)
+              let %t534 = IAdd(i, 1)
+              let %t535 = (let %t536 = ParseInt(s)
+              Array.push(result, %t536))
+              pi_go(%t534, %t535)
             _ →
-              let %t533 = IAdd(i, 1)
-              pi_go(%t533, result))
-    let %t534 = MakeArray()
-    pi_go(0, %t534)
+              let %t537 = IAdd(i, 1)
+              pi_go(%t537, result))
+    let %t538 = MakeArray()
+    pi_go(0, %t538)
 
 letrec split_ints =
 λs, sep.
@@ -2514,70 +2518,70 @@ letrec __tc_m8_466C6F772E4E756D_Num_Float_div =
 
 letrec even =
 λn.
-    let %t535 = IMod(n, 2)
-    ICmpEq(%t535, 0)
+    let %t539 = IMod(n, 2)
+    ICmpEq(%t539, 0)
 
 letrec odd =
 λn.
-    let %t536 = IMod(n, 2)
-    ICmpNe(%t536, 0)
+    let %t540 = IMod(n, 2)
+    ICmpNe(%t540, 0)
 
 letrec gcd =
 λa, b.
-    let aa = (let %t537 = ICmpLt(a, 0)
-    case %t537 of
+    let aa = (let %t541 = ICmpLt(a, 0)
+    case %t541 of
       true →
         ISub(0, a)
       _ →
         a)
-    let bb = (let %t538 = ICmpLt(b, 0)
-    case %t538 of
+    let bb = (let %t542 = ICmpLt(b, 0)
+    case %t542 of
       true →
         ISub(0, b)
       _ →
         b)
     letrec gcd_go = (λx, y.
-      let %t539 = ICmpEq(y, 0)
-      case %t539 of
+      let %t543 = ICmpEq(y, 0)
+      case %t543 of
         true →
           x
         _ →
-          let %t540 = IMod(x, y)
-          gcd_go(y, %t540))
+          let %t544 = IMod(x, y)
+          gcd_go(y, %t544))
     gcd_go(aa, bb)
 
 letrec lcm =
 λa, b.
-    let %t541 = ICmpEq(a, 0)
-    case %t541 of
+    let %t545 = ICmpEq(a, 0)
+    case %t545 of
       true →
         0
       _ →
-        let %t542 = ICmpEq(b, 0)
-        case %t542 of
+        let %t546 = ICmpEq(b, 0)
+        case %t546 of
           true →
             0
           _ →
             let g = gcd(a, b)
             let q = IDiv(a, g)
-            let %t543 = (let %t544 = IMul(q, b)
-            ICmpLt(%t544, 0))
-            case %t543 of
+            let %t547 = (let %t548 = IMul(q, b)
+            ICmpLt(%t548, 0))
+            case %t547 of
               true →
-                let %t545 = IMul(q, b)
-                ISub(0, %t545)
+                let %t549 = IMul(q, b)
+                ISub(0, %t549)
               _ →
                 IMul(q, b)
 
 letrec signum =
 λn.
-    let %t546 = ICmpGt(n, 0)
-    case %t546 of
+    let %t550 = ICmpGt(n, 0)
+    case %t550 of
       true →
         1
       _ →
-        let %t547 = ICmpLt(n, 0)
-        case %t547 of
+        let %t551 = ICmpLt(n, 0)
+        case %t551 of
           true →
             -1
           _ →
@@ -2587,13 +2591,13 @@ letrec floor_div =
 λa, b.
     let q = IDiv(a, b)
     let r = IMod(a, b)
-    let %t548 = ICmpNe(r, 0)
-    case %t548 of
+    let %t552 = ICmpNe(r, 0)
+    case %t552 of
       true →
-        let %t549 = (let %t550 = ICmpLt(a, 0)
-        let %t551 = ICmpLt(b, 0)
-        NEq(%t550, %t551))
-        case %t549 of
+        let %t553 = (let %t554 = ICmpLt(a, 0)
+        let %t555 = ICmpLt(b, 0)
+        NEq(%t554, %t555))
+        case %t553 of
           true →
             ISub(q, 1)
           _ →
@@ -2604,13 +2608,13 @@ letrec floor_div =
 letrec mod =
 λa, b.
     let r = IMod(a, b)
-    let %t552 = ICmpNe(r, 0)
-    case %t552 of
+    let %t556 = ICmpNe(r, 0)
+    case %t556 of
       true →
-        let %t553 = (let %t554 = ICmpLt(r, 0)
-        let %t555 = ICmpLt(b, 0)
-        NEq(%t554, %t555))
-        case %t553 of
+        let %t557 = (let %t558 = ICmpLt(r, 0)
+        let %t559 = ICmpLt(b, 0)
+        NEq(%t558, %t559))
+        case %t557 of
           true →
             IAdd(r, b)
           _ →
@@ -2638,8 +2642,8 @@ letrec map_option =
 λopt, f.
     case opt of
       Some(v) →
-        let %t556 = f(v)
-        Some(%t556)
+        let %t560 = f(v)
+        Some(%t560)
       _ →
         None
 
@@ -2669,13 +2673,13 @@ letrec is_none_opt =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Int_compare =
 λ__dict_m7_466C6F772E4571_Eq, x, y.
-    let %t557 = ICmpLt(x, y)
-    case %t557 of
+    let %t561 = ICmpLt(x, y)
+    case %t561 of
       true →
         Neg(1)
       _ →
-        let %t558 = ICmpGt(x, y)
-        case %t558 of
+        let %t562 = ICmpGt(x, y)
+        case %t562 of
           true →
             1
           _ →
@@ -2699,13 +2703,13 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Int_gte =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Float_compare =
 λ__dict_m7_466C6F772E4571_Eq, x, y.
-    let %t559 = FCmpLt(x, y)
-    case %t559 of
+    let %t563 = FCmpLt(x, y)
+    case %t563 of
       true →
         Neg(1)
       _ →
-        let %t560 = FCmpGt(x, y)
-        case %t560 of
+        let %t564 = FCmpGt(x, y)
+        case %t564 of
           true →
             1
           _ →
@@ -2729,13 +2733,13 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Float_gte =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_String_compare =
 λ__dict_m7_466C6F772E4571_Eq, x, y.
-    let %t561 = Lt(x, y)
-    case %t561 of
+    let %t565 = Lt(x, y)
+    case %t565 of
       true →
         Neg(1)
       _ →
-        let %t562 = Gt(x, y)
-        case %t562 of
+        let %t566 = Gt(x, y)
+        case %t566 of
           true →
             1
           _ →
@@ -2763,10 +2767,10 @@ letrec __tc_m8_466C6F772E4F7264_Ord_List<a>_compare =
       ::(h1, t1) →
         case ys of
           ::(h2, t2) →
-            let order = (let %t563 = __dict_m8_466C6F772E4F7264_Ord.1
-            %t563(h1, h2))
-            let %t564 = ICmpNe(order, 0)
-            case %t564 of
+            let order = (let %t567 = __dict_m8_466C6F772E4F7264_Ord.1
+            %t567(h1, h2))
+            let %t568 = ICmpNe(order, 0)
+            case %t568 of
               true →
                 order
               _ →
@@ -2782,23 +2786,23 @@ letrec __tc_m8_466C6F772E4F7264_Ord_List<a>_compare =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_List<a>_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t565 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpLt(%t565, 0)
+    let %t569 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpLt(%t569, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_List<a>_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t566 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpLe(%t566, 0)
+    let %t570 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpLe(%t570, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_List<a>_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t567 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpGt(%t567, 0)
+    let %t571 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpGt(%t571, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_List<a>_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t568 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpGe(%t568, 0)
+    let %t572 = __tc_m8_466C6F772E4F7264_Ord_List<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpGe(%t572, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
@@ -2806,8 +2810,8 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare =
       Some(u) →
         case y of
           Some(v) →
-            let %t569 = __dict_m8_466C6F772E4F7264_Ord.1
-            %t569(u, v)
+            let %t573 = __dict_m8_466C6F772E4F7264_Ord.1
+            %t573(u, v)
           _ →
             1
       _ →
@@ -2819,23 +2823,23 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t570 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpLt(%t570, 0)
+    let %t574 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpLt(%t574, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t571 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpLe(%t571, 0)
+    let %t575 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpLe(%t575, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t572 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpGt(%t572, 0)
+    let %t576 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpGt(%t576, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Option<a>_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t573 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpGe(%t573, 0)
+    let %t577 = __tc_m8_466C6F772E4F7264_Ord_Option<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpGe(%t577, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, xs, ys.
@@ -2843,23 +2847,23 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Array<a>_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t574 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpLt(%t574, 0)
+    let %t578 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpLt(%t578, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Array<a>_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t575 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpLe(%t575, 0)
+    let %t579 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpLe(%t579, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Array<a>_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t576 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpGt(%t576, 0)
+    let %t580 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpGt(%t580, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Array<a>_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, x, y.
-    let %t577 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
-    ICmpGe(%t577, 0)
+    let %t581 = __tc_m8_466C6F772E4F7264_Ord_Array<a>_compare(__dict_m8_466C6F772E4F7264_Ord, x, y)
+    ICmpGe(%t581, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
@@ -2867,37 +2871,37 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare =
       Left(u) →
         case y of
           Left(v) →
-            let %t578 = __dict_m8_466C6F772E4F7264_Ord.1
-            %t578(u, v)
+            let %t582 = __dict_m8_466C6F772E4F7264_Ord.1
+            %t582(u, v)
           _ →
             Neg(1)
       Right(u) →
         case y of
           Right(v) →
-            let %t579 = __dict_m8_466C6F772E4F7264_Ord_1.1
-            %t579(u, v)
+            let %t583 = __dict_m8_466C6F772E4F7264_Ord_1.1
+            %t583(u, v)
           _ →
             1
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t580 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpLt(%t580, 0)
+    let %t584 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpLt(%t584, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t581 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpLe(%t581, 0)
+    let %t585 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpLe(%t585, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t582 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpGt(%t582, 0)
+    let %t586 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpGt(%t586, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t583 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpGe(%t583, 0)
+    let %t587 = __tc_m8_466C6F772E4F7264_Ord_Either<a, b>_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpGe(%t587, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Unit_compare =
 λx, y.
@@ -2905,398 +2909,398 @@ letrec __tc_m8_466C6F772E4F7264_Ord_Unit_compare =
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Unit_lt =
 λx, y.
-    let %t584 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
-    ICmpLt(%t584, 0)
+    let %t588 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
+    ICmpLt(%t588, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Unit_lte =
 λx, y.
-    let %t585 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
-    ICmpLe(%t585, 0)
+    let %t589 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
+    ICmpLe(%t589, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Unit_gt =
 λx, y.
-    let %t586 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
-    ICmpGt(%t586, 0)
+    let %t590 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
+    ICmpGt(%t590, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_Unit_gte =
 λx, y.
-    let %t587 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
-    ICmpGe(%t587, 0)
+    let %t591 = __tc_m8_466C6F772E4F7264_Ord_Unit_compare(x, y)
+    ICmpGe(%t591, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let c0 = (let %t588 = __dict_m8_466C6F772E4F7264_Ord.1
-    let %t589 = x.0
-    let %t590 = y.0
-    %t588(%t589, %t590))
-    let %t591 = ICmpNe(c0, 0)
-    case %t591 of
+    let c0 = (let %t592 = __dict_m8_466C6F772E4F7264_Ord.1
+    let %t593 = x.0
+    let %t594 = y.0
+    %t592(%t593, %t594))
+    let %t595 = ICmpNe(c0, 0)
+    case %t595 of
       true →
         c0
       _ →
-        let %t592 = __dict_m8_466C6F772E4F7264_Ord_1.1
-        let %t593 = x.1
-        let %t594 = y.1
-        %t592(%t593, %t594)
+        let %t596 = __dict_m8_466C6F772E4F7264_Ord_1.1
+        let %t597 = x.1
+        let %t598 = y.1
+        %t596(%t597, %t598)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b)_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t595 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpLt(%t595, 0)
+    let %t599 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpLt(%t599, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b)_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t596 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpLe(%t596, 0)
+    let %t600 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpLe(%t600, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b)_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t597 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpGt(%t597, 0)
+    let %t601 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpGt(%t601, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b)_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y.
-    let %t598 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
-    ICmpGe(%t598, 0)
+    let %t602 = __tc_m8_466C6F772E4F7264_Ord_(a, b)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, x, y)
+    ICmpGe(%t602, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y.
-    let c0 = (let %t599 = __dict_m8_466C6F772E4F7264_Ord.1
-    let %t600 = x.0
-    let %t601 = y.0
-    %t599(%t600, %t601))
-    let %t602 = ICmpNe(c0, 0)
-    case %t602 of
+    let c0 = (let %t603 = __dict_m8_466C6F772E4F7264_Ord.1
+    let %t604 = x.0
+    let %t605 = y.0
+    %t603(%t604, %t605))
+    let %t606 = ICmpNe(c0, 0)
+    case %t606 of
       true →
         c0
       _ →
-        let c1 = (let %t603 = __dict_m8_466C6F772E4F7264_Ord_1.1
-        let %t604 = x.1
-        let %t605 = y.1
-        %t603(%t604, %t605))
-        let %t606 = ICmpNe(c1, 0)
-        case %t606 of
+        let c1 = (let %t607 = __dict_m8_466C6F772E4F7264_Ord_1.1
+        let %t608 = x.1
+        let %t609 = y.1
+        %t607(%t608, %t609))
+        let %t610 = ICmpNe(c1, 0)
+        case %t610 of
           true →
             c1
           _ →
-            let %t607 = __dict_m8_466C6F772E4F7264_Ord_2.1
-            let %t608 = x.2
-            let %t609 = y.2
-            %t607(%t608, %t609)
+            let %t611 = __dict_m8_466C6F772E4F7264_Ord_2.1
+            let %t612 = x.2
+            let %t613 = y.2
+            %t611(%t612, %t613)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y.
-    let %t610 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
-    ICmpLt(%t610, 0)
+    let %t614 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
+    ICmpLt(%t614, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y.
-    let %t611 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
-    ICmpLe(%t611, 0)
+    let %t615 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
+    ICmpLe(%t615, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y.
-    let %t612 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
-    ICmpGt(%t612, 0)
+    let %t616 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
+    ICmpGt(%t616, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y.
-    let %t613 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
-    ICmpGe(%t613, 0)
+    let %t617 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, x, y)
+    ICmpGe(%t617, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y.
-    let c0 = (let %t614 = __dict_m8_466C6F772E4F7264_Ord.1
-    let %t615 = x.0
-    let %t616 = y.0
-    %t614(%t615, %t616))
-    let %t617 = ICmpNe(c0, 0)
-    case %t617 of
+    let c0 = (let %t618 = __dict_m8_466C6F772E4F7264_Ord.1
+    let %t619 = x.0
+    let %t620 = y.0
+    %t618(%t619, %t620))
+    let %t621 = ICmpNe(c0, 0)
+    case %t621 of
       true →
         c0
       _ →
-        let c1 = (let %t618 = __dict_m8_466C6F772E4F7264_Ord_1.1
-        let %t619 = x.1
-        let %t620 = y.1
-        %t618(%t619, %t620))
-        let %t621 = ICmpNe(c1, 0)
-        case %t621 of
+        let c1 = (let %t622 = __dict_m8_466C6F772E4F7264_Ord_1.1
+        let %t623 = x.1
+        let %t624 = y.1
+        %t622(%t623, %t624))
+        let %t625 = ICmpNe(c1, 0)
+        case %t625 of
           true →
             c1
           _ →
-            let c2 = (let %t622 = __dict_m8_466C6F772E4F7264_Ord_2.1
-            let %t623 = x.2
-            let %t624 = y.2
-            %t622(%t623, %t624))
-            let %t625 = ICmpNe(c2, 0)
-            case %t625 of
+            let c2 = (let %t626 = __dict_m8_466C6F772E4F7264_Ord_2.1
+            let %t627 = x.2
+            let %t628 = y.2
+            %t626(%t627, %t628))
+            let %t629 = ICmpNe(c2, 0)
+            case %t629 of
               true →
                 c2
               _ →
-                let %t626 = __dict_m8_466C6F772E4F7264_Ord_3.1
-                let %t627 = x.3
-                let %t628 = y.3
-                %t626(%t627, %t628)
+                let %t630 = __dict_m8_466C6F772E4F7264_Ord_3.1
+                let %t631 = x.3
+                let %t632 = y.3
+                %t630(%t631, %t632)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y.
-    let %t629 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
-    ICmpLt(%t629, 0)
+    let %t633 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
+    ICmpLt(%t633, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y.
-    let %t630 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
-    ICmpLe(%t630, 0)
+    let %t634 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
+    ICmpLe(%t634, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y.
-    let %t631 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
-    ICmpGt(%t631, 0)
+    let %t635 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
+    ICmpGt(%t635, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y.
-    let %t632 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
-    ICmpGe(%t632, 0)
+    let %t636 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, x, y)
+    ICmpGe(%t636, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y.
-    let c0 = (let %t633 = __dict_m8_466C6F772E4F7264_Ord.1
-    let %t634 = x.0
-    let %t635 = y.0
-    %t633(%t634, %t635))
-    let %t636 = ICmpNe(c0, 0)
-    case %t636 of
+    let c0 = (let %t637 = __dict_m8_466C6F772E4F7264_Ord.1
+    let %t638 = x.0
+    let %t639 = y.0
+    %t637(%t638, %t639))
+    let %t640 = ICmpNe(c0, 0)
+    case %t640 of
       true →
         c0
       _ →
-        let c1 = (let %t637 = __dict_m8_466C6F772E4F7264_Ord_1.1
-        let %t638 = x.1
-        let %t639 = y.1
-        %t637(%t638, %t639))
-        let %t640 = ICmpNe(c1, 0)
-        case %t640 of
+        let c1 = (let %t641 = __dict_m8_466C6F772E4F7264_Ord_1.1
+        let %t642 = x.1
+        let %t643 = y.1
+        %t641(%t642, %t643))
+        let %t644 = ICmpNe(c1, 0)
+        case %t644 of
           true →
             c1
           _ →
-            let c2 = (let %t641 = __dict_m8_466C6F772E4F7264_Ord_2.1
-            let %t642 = x.2
-            let %t643 = y.2
-            %t641(%t642, %t643))
-            let %t644 = ICmpNe(c2, 0)
-            case %t644 of
+            let c2 = (let %t645 = __dict_m8_466C6F772E4F7264_Ord_2.1
+            let %t646 = x.2
+            let %t647 = y.2
+            %t645(%t646, %t647))
+            let %t648 = ICmpNe(c2, 0)
+            case %t648 of
               true →
                 c2
               _ →
-                let c3 = (let %t645 = __dict_m8_466C6F772E4F7264_Ord_3.1
-                let %t646 = x.3
-                let %t647 = y.3
-                %t645(%t646, %t647))
-                let %t648 = ICmpNe(c3, 0)
-                case %t648 of
+                let c3 = (let %t649 = __dict_m8_466C6F772E4F7264_Ord_3.1
+                let %t650 = x.3
+                let %t651 = y.3
+                %t649(%t650, %t651))
+                let %t652 = ICmpNe(c3, 0)
+                case %t652 of
                   true →
                     c3
                   _ →
-                    let %t649 = __dict_m8_466C6F772E4F7264_Ord_4.1
-                    let %t650 = x.4
-                    let %t651 = y.4
-                    %t649(%t650, %t651)
+                    let %t653 = __dict_m8_466C6F772E4F7264_Ord_4.1
+                    let %t654 = x.4
+                    let %t655 = y.4
+                    %t653(%t654, %t655)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y.
-    let %t652 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
-    ICmpLt(%t652, 0)
+    let %t656 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
+    ICmpLt(%t656, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y.
-    let %t653 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
-    ICmpLe(%t653, 0)
+    let %t657 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
+    ICmpLe(%t657, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y.
-    let %t654 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
-    ICmpGt(%t654, 0)
+    let %t658 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
+    ICmpGt(%t658, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y.
-    let %t655 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
-    ICmpGe(%t655, 0)
+    let %t659 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, x, y)
+    ICmpGe(%t659, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y.
-    let c0 = (let %t656 = __dict_m8_466C6F772E4F7264_Ord.1
-    let %t657 = x.0
-    let %t658 = y.0
-    %t656(%t657, %t658))
-    let %t659 = ICmpNe(c0, 0)
-    case %t659 of
+    let c0 = (let %t660 = __dict_m8_466C6F772E4F7264_Ord.1
+    let %t661 = x.0
+    let %t662 = y.0
+    %t660(%t661, %t662))
+    let %t663 = ICmpNe(c0, 0)
+    case %t663 of
       true →
         c0
       _ →
-        let c1 = (let %t660 = __dict_m8_466C6F772E4F7264_Ord_1.1
-        let %t661 = x.1
-        let %t662 = y.1
-        %t660(%t661, %t662))
-        let %t663 = ICmpNe(c1, 0)
-        case %t663 of
+        let c1 = (let %t664 = __dict_m8_466C6F772E4F7264_Ord_1.1
+        let %t665 = x.1
+        let %t666 = y.1
+        %t664(%t665, %t666))
+        let %t667 = ICmpNe(c1, 0)
+        case %t667 of
           true →
             c1
           _ →
-            let c2 = (let %t664 = __dict_m8_466C6F772E4F7264_Ord_2.1
-            let %t665 = x.2
-            let %t666 = y.2
-            %t664(%t665, %t666))
-            let %t667 = ICmpNe(c2, 0)
-            case %t667 of
+            let c2 = (let %t668 = __dict_m8_466C6F772E4F7264_Ord_2.1
+            let %t669 = x.2
+            let %t670 = y.2
+            %t668(%t669, %t670))
+            let %t671 = ICmpNe(c2, 0)
+            case %t671 of
               true →
                 c2
               _ →
-                let c3 = (let %t668 = __dict_m8_466C6F772E4F7264_Ord_3.1
-                let %t669 = x.3
-                let %t670 = y.3
-                %t668(%t669, %t670))
-                let %t671 = ICmpNe(c3, 0)
-                case %t671 of
+                let c3 = (let %t672 = __dict_m8_466C6F772E4F7264_Ord_3.1
+                let %t673 = x.3
+                let %t674 = y.3
+                %t672(%t673, %t674))
+                let %t675 = ICmpNe(c3, 0)
+                case %t675 of
                   true →
                     c3
                   _ →
-                    let c4 = (let %t672 = __dict_m8_466C6F772E4F7264_Ord_4.1
-                    let %t673 = x.4
-                    let %t674 = y.4
-                    %t672(%t673, %t674))
-                    let %t675 = ICmpNe(c4, 0)
-                    case %t675 of
+                    let c4 = (let %t676 = __dict_m8_466C6F772E4F7264_Ord_4.1
+                    let %t677 = x.4
+                    let %t678 = y.4
+                    %t676(%t677, %t678))
+                    let %t679 = ICmpNe(c4, 0)
+                    case %t679 of
                       true →
                         c4
                       _ →
-                        let %t676 = __dict_m8_466C6F772E4F7264_Ord_5.1
-                        let %t677 = x.5
-                        let %t678 = y.5
-                        %t676(%t677, %t678)
+                        let %t680 = __dict_m8_466C6F772E4F7264_Ord_5.1
+                        let %t681 = x.5
+                        let %t682 = y.5
+                        %t680(%t681, %t682)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y.
-    let %t679 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
-    ICmpLt(%t679, 0)
+    let %t683 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
+    ICmpLt(%t683, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y.
-    let %t680 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
-    ICmpLe(%t680, 0)
+    let %t684 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
+    ICmpLe(%t684, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y.
-    let %t681 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
-    ICmpGt(%t681, 0)
+    let %t685 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
+    ICmpGt(%t685, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y.
-    let %t682 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
-    ICmpGe(%t682, 0)
+    let %t686 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, x, y)
+    ICmpGe(%t686, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y.
-    let c0 = (let %t683 = __dict_m8_466C6F772E4F7264_Ord.1
-    let %t684 = x.0
-    let %t685 = y.0
-    %t683(%t684, %t685))
-    let %t686 = ICmpNe(c0, 0)
-    case %t686 of
+    let c0 = (let %t687 = __dict_m8_466C6F772E4F7264_Ord.1
+    let %t688 = x.0
+    let %t689 = y.0
+    %t687(%t688, %t689))
+    let %t690 = ICmpNe(c0, 0)
+    case %t690 of
       true →
         c0
       _ →
-        let c1 = (let %t687 = __dict_m8_466C6F772E4F7264_Ord_1.1
-        let %t688 = x.1
-        let %t689 = y.1
-        %t687(%t688, %t689))
-        let %t690 = ICmpNe(c1, 0)
-        case %t690 of
+        let c1 = (let %t691 = __dict_m8_466C6F772E4F7264_Ord_1.1
+        let %t692 = x.1
+        let %t693 = y.1
+        %t691(%t692, %t693))
+        let %t694 = ICmpNe(c1, 0)
+        case %t694 of
           true →
             c1
           _ →
-            let c2 = (let %t691 = __dict_m8_466C6F772E4F7264_Ord_2.1
-            let %t692 = x.2
-            let %t693 = y.2
-            %t691(%t692, %t693))
-            let %t694 = ICmpNe(c2, 0)
-            case %t694 of
+            let c2 = (let %t695 = __dict_m8_466C6F772E4F7264_Ord_2.1
+            let %t696 = x.2
+            let %t697 = y.2
+            %t695(%t696, %t697))
+            let %t698 = ICmpNe(c2, 0)
+            case %t698 of
               true →
                 c2
               _ →
-                let c3 = (let %t695 = __dict_m8_466C6F772E4F7264_Ord_3.1
-                let %t696 = x.3
-                let %t697 = y.3
-                %t695(%t696, %t697))
-                let %t698 = ICmpNe(c3, 0)
-                case %t698 of
+                let c3 = (let %t699 = __dict_m8_466C6F772E4F7264_Ord_3.1
+                let %t700 = x.3
+                let %t701 = y.3
+                %t699(%t700, %t701))
+                let %t702 = ICmpNe(c3, 0)
+                case %t702 of
                   true →
                     c3
                   _ →
-                    let c4 = (let %t699 = __dict_m8_466C6F772E4F7264_Ord_4.1
-                    let %t700 = x.4
-                    let %t701 = y.4
-                    %t699(%t700, %t701))
-                    let %t702 = ICmpNe(c4, 0)
-                    case %t702 of
+                    let c4 = (let %t703 = __dict_m8_466C6F772E4F7264_Ord_4.1
+                    let %t704 = x.4
+                    let %t705 = y.4
+                    %t703(%t704, %t705))
+                    let %t706 = ICmpNe(c4, 0)
+                    case %t706 of
                       true →
                         c4
                       _ →
-                        let c5 = (let %t703 = __dict_m8_466C6F772E4F7264_Ord_5.1
-                        let %t704 = x.5
-                        let %t705 = y.5
-                        %t703(%t704, %t705))
-                        let %t706 = ICmpNe(c5, 0)
-                        case %t706 of
+                        let c5 = (let %t707 = __dict_m8_466C6F772E4F7264_Ord_5.1
+                        let %t708 = x.5
+                        let %t709 = y.5
+                        %t707(%t708, %t709))
+                        let %t710 = ICmpNe(c5, 0)
+                        case %t710 of
                           true →
                             c5
                           _ →
-                            let %t707 = __dict_m8_466C6F772E4F7264_Ord_6.1
-                            let %t708 = x.6
-                            let %t709 = y.6
-                            %t707(%t708, %t709)
+                            let %t711 = __dict_m8_466C6F772E4F7264_Ord_6.1
+                            let %t712 = x.6
+                            let %t713 = y.6
+                            %t711(%t712, %t713)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_lt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y.
-    let %t710 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
-    ICmpLt(%t710, 0)
+    let %t714 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
+    ICmpLt(%t714, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_lte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y.
-    let %t711 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
-    ICmpLe(%t711, 0)
+    let %t715 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
+    ICmpLe(%t715, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_gt =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y.
-    let %t712 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
-    ICmpGt(%t712, 0)
+    let %t716 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
+    ICmpGt(%t716, 0)
 
 letrec __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_gte =
 λ__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y.
-    let %t713 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
-    ICmpGe(%t713, 0)
+    let %t717 = __tc_m8_466C6F772E4F7264_Ord_(a, b, c, d, e, f, g)_compare(__dict_m8_466C6F772E4F7264_Ord, __dict_m8_466C6F772E4F7264_Ord_1, __dict_m8_466C6F772E4F7264_Ord_2, __dict_m8_466C6F772E4F7264_Ord_3, __dict_m8_466C6F772E4F7264_Ord_4, __dict_m8_466C6F772E4F7264_Ord_5, __dict_m8_466C6F772E4F7264_Ord_6, x, y)
+    ICmpGe(%t717, 0)
 
 letrec array_compare_from =
 λ__dict_m8_466C6F772E4F7264_Ord, xs, ys, i.
-    let %t714 = Index(xs, i)
-    case %t714 of
+    let %t718 = Index(xs, i)
+    case %t718 of
       Some(x) →
-        let %t715 = Index(ys, i)
-        case %t715 of
+        let %t719 = Index(ys, i)
+        case %t719 of
           Some(y) →
-            let order = (let %t716 = __dict_m8_466C6F772E4F7264_Ord.1
-            %t716(x, y))
-            let %t717 = ICmpNe(order, 0)
-            case %t717 of
+            let order = (let %t720 = __dict_m8_466C6F772E4F7264_Ord.1
+            %t720(x, y))
+            let %t721 = ICmpNe(order, 0)
+            case %t721 of
               true →
                 order
               _ →
-                let %t718 = IAdd(i, 1)
-                array_compare_from(__dict_m8_466C6F772E4F7264_Ord, xs, ys, %t718)
+                let %t722 = IAdd(i, 1)
+                array_compare_from(__dict_m8_466C6F772E4F7264_Ord, xs, ys, %t722)
           _ →
             1
       _ →
-        let %t719 = (let %t720 = Len(ys)
-        ICmpLt(i, %t720))
-        case %t719 of
+        let %t723 = (let %t724 = Len(ys)
+        ICmpLt(i, %t724))
+        case %t723 of
           true →
             Neg(1)
           _ →
@@ -3688,9 +3692,9 @@ letrec __tc_m14_466C6F772E53656D6967726F7570_Semigroup_Option<a>_append =
       Some(u) →
         case y of
           Some(v) →
-            let %t721 = (let %t722 = __dict_m14_466C6F772E53656D6967726F7570_Semigroup.0
-            %t722(u, v))
-            Some(%t721)
+            let %t725 = (let %t726 = __dict_m14_466C6F772E53656D6967726F7570_Semigroup.0
+            %t726(u, v))
+            Some(%t725)
           _ →
             x
       _ →
@@ -3708,8 +3712,8 @@ letrec append_lists =
 λxs, ys.
     case xs of
       ::(h, t) →
-        let %t723 = append_lists(t, ys)
-        ::(h, %t723)
+        let %t727 = append_lists(t, ys)
+        ::(h, %t727)
       _ →
         ys
 
@@ -3764,72 +3768,72 @@ letrec __tc_m9_466C6F772E53686F77_Show_Bool_show =
 letrec starts_with =
 λs, prefix.
     let plen = Len(prefix)
-    let %t724 = (let %t725 = Len(s)
-    ICmpGt(plen, %t725))
-    case %t724 of
+    let %t728 = (let %t729 = Len(s)
+    ICmpGt(plen, %t729))
+    case %t728 of
       true →
         false
       _ →
-        let %t726 = Substring(s, 0, plen)
-        Eq(%t726, prefix)
+        let %t730 = Substring(s, 0, plen)
+        Eq(%t730, prefix)
 
 letrec ends_with =
 λs, suffix.
     let slen = Len(s)
     let plen = Len(suffix)
-    let %t727 = ICmpGt(plen, slen)
-    case %t727 of
+    let %t731 = ICmpGt(plen, slen)
+    case %t731 of
       true →
         false
       _ →
-        let %t728 = (let %t729 = ISub(slen, plen)
-        Substring(s, %t729, slen))
-        Eq(%t728, suffix)
+        let %t732 = (let %t733 = ISub(slen, plen)
+        Substring(s, %t733, slen))
+        Eq(%t732, suffix)
 
 letrec chars =
 λs.
     letrec chars_go = (λi, result.
-      let %t730 = (let %t731 = Len(s)
-      ICmpGe(i, %t731))
-      case %t730 of
+      let %t734 = (let %t735 = Len(s)
+      ICmpGe(i, %t735))
+      case %t734 of
         true →
           result
         _ →
-          let %t732 = IAdd(i, 1)
-          let %t733 = (let %t734 = (let %t735 = IAdd(i, 1)
-          Substring(s, i, %t735))
-          Array.push(result, %t734))
-          chars_go(%t732, %t733))
-    let %t736 = MakeArray()
-    chars_go(0, %t736)
+          let %t736 = IAdd(i, 1)
+          let %t737 = (let %t738 = (let %t739 = IAdd(i, 1)
+          Substring(s, i, %t739))
+          Array.push(result, %t738))
+          chars_go(%t736, %t737))
+    let %t740 = MakeArray()
+    chars_go(0, %t740)
 
 letrec join =
 λarr, sep.
-    let %t737 = (let %t738 = Len(arr)
-    ICmpEq(%t738, 0))
-    case %t737 of
+    let %t741 = (let %t742 = Len(arr)
+    ICmpEq(%t742, 0))
+    case %t741 of
       true →
         ""
       _ →
         letrec join_go = (λi, result.
-          let %t739 = (let %t740 = Len(arr)
-          ICmpGe(i, %t740))
-          case %t739 of
+          let %t743 = (let %t744 = Len(arr)
+          ICmpGe(i, %t744))
+          case %t743 of
             true →
               result
             _ →
-              let %t741 = Index(arr, i)
-              case %t741 of
+              let %t745 = Index(arr, i)
+              case %t745 of
                 Some(v) →
-                  let %t742 = IAdd(i, 1)
-                  let %t743 = (let %t744 = Add(result, sep)
-                  Add(%t744, v))
-                  join_go(%t742, %t743)
+                  let %t746 = IAdd(i, 1)
+                  let %t747 = (let %t748 = Add(result, sep)
+                  Add(%t748, v))
+                  join_go(%t746, %t747)
                 _ →
-                  let %t745 = IAdd(i, 1)
-                  join_go(%t745, result))
-        let %t746 = Index(arr, 0)
-        case %t746 of
+                  let %t749 = IAdd(i, 1)
+                  join_go(%t749, result))
+        let %t750 = Index(arr, 0)
+        case %t750 of
           Some(first_val) →
             join_go(1, first_val)
           _ →
@@ -3851,126 +3855,126 @@ letrec str_contains =
 λs, needle.
     let slen = Len(s)
     let nlen = Len(needle)
-    let %t747 = ICmpGt(nlen, slen)
-    case %t747 of
+    let %t751 = ICmpGt(nlen, slen)
+    case %t751 of
       true →
         false
       _ →
         letrec sc_go = (λi.
-          let %t748 = (let %t749 = IAdd(i, nlen)
-          ICmpGt(%t749, slen))
-          case %t748 of
+          let %t752 = (let %t753 = IAdd(i, nlen)
+          ICmpGt(%t753, slen))
+          case %t752 of
             true →
               false
             _ →
-              let %t750 = (let %t751 = (let %t752 = IAdd(i, nlen)
-              Substring(s, i, %t752))
-              Eq(%t751, needle))
-              case %t750 of
+              let %t754 = (let %t755 = (let %t756 = IAdd(i, nlen)
+              Substring(s, i, %t756))
+              Eq(%t755, needle))
+              case %t754 of
                 true →
                   true
                 _ →
-                  let %t753 = IAdd(i, 1)
-                  sc_go(%t753))
+                  let %t757 = IAdd(i, 1)
+                  sc_go(%t757))
         sc_go(0)
 
 letrec total_size =
 λa, b.
-    let %t754 = __tc_Sizeable_Int_size(a)
-    let %t755 = __tc_Sizeable_String_size(b)
-    IAdd(%t754, %t755)
+    let %t758 = __tc_Sizeable_Int_size(a)
+    let %t759 = __tc_Sizeable_String_size(b)
+    IAdd(%t758, %t759)
 
 letrec size_twice =
 λx.
-    let %t756 = __tc_Sizeable_String_size(x)
-    let %t757 = __tc_Sizeable_String_size(x)
-    IAdd(%t756, %t757)
+    let %t760 = __tc_Sizeable_String_size(x)
+    let %t761 = __tc_Sizeable_String_size(x)
+    IAdd(%t760, %t761)
 
 def main =
-let %t758 = (λ__resume_default, __arg0, __arg1.
-    let %t759 = ProcRun(__arg0, __arg1)
-    __resume_default(%t759))
+let %t762 = (λ__resume_default, __arg0, __arg1.
+    let %t763 = ProcRun(__arg0, __arg1)
+    __resume_default(%t763))
   handle Process {
     proc_run(__arg0, __arg1; __resume_default) →
-      let %t760 = ProcRun(__arg0, __arg1)
-      __resume_default(%t760)
+      let %t764 = ProcRun(__arg0, __arg1)
+      __resume_default(%t764)
   } with
-    let %t761 = (λ__resume_default, __arg0.
-      let %t762 = EnvVar(__arg0)
-      __resume_default(%t762))
-    let %t763 = (λ__resume_default.
-      let %t764 = EnvArgs()
-      __resume_default(%t764))
-    let %t765 = (λ__resume_default.
-      let %t766 = EnvCwd()
+    let %t765 = (λ__resume_default, __arg0.
+      let %t766 = EnvVar(__arg0)
       __resume_default(%t766))
     let %t767 = (λ__resume_default.
-      let %t768 = EnvHomeDir()
+      let %t768 = EnvArgs()
       __resume_default(%t768))
+    let %t769 = (λ__resume_default.
+      let %t770 = EnvCwd()
+      __resume_default(%t770))
+    let %t771 = (λ__resume_default.
+      let %t772 = EnvHomeDir()
+      __resume_default(%t772))
     handle Env {
       env_var(__arg0; __resume_default) →
-        let %t769 = EnvVar(__arg0)
-        __resume_default(%t769)
+        let %t773 = EnvVar(__arg0)
+        __resume_default(%t773)
       env_args(; __resume_default) →
-        let %t770 = EnvArgs()
-        __resume_default(%t770)
+        let %t774 = EnvArgs()
+        __resume_default(%t774)
       env_cwd(; __resume_default) →
-        let %t771 = EnvCwd()
-        __resume_default(%t771)
+        let %t775 = EnvCwd()
+        __resume_default(%t775)
       env_home_dir(; __resume_default) →
-        let %t772 = EnvHomeDir()
-        __resume_default(%t772)
+        let %t776 = EnvHomeDir()
+        __resume_default(%t776)
     } with
-      let %t773 = (λ__resume_default.
-        let %t774 = __primop_read_stdin()
-        __resume_default(%t774))
+      let %t777 = (λ__resume_default.
+        let %t778 = __primop_read_stdin()
+        __resume_default(%t778))
       handle Stdin {
         read_stdin(; __resume_default) →
-          let %t775 = __primop_read_stdin()
-          __resume_default(%t775)
+          let %t779 = __primop_read_stdin()
+          __resume_default(%t779)
       } with
-        let %t776 = (λ__resume_default, __arg0.
-          let %t777 = __primop_read_file(__arg0)
-          __resume_default(%t777))
-        let %t778 = (λ__resume_default, __arg0.
-          let %t779 = __primop_read_lines(__arg0)
-          __resume_default(%t779))
-        let %t780 = (λ__resume_default, __arg0, __arg1.
-          let %t781 = __primop_write_file(__arg0, __arg1)
+        let %t780 = (λ__resume_default, __arg0.
+          let %t781 = __primop_read_file(__arg0)
+          __resume_default(%t781))
+        let %t782 = (λ__resume_default, __arg0.
+          let %t783 = __primop_read_lines(__arg0)
+          __resume_default(%t783))
+        let %t784 = (λ__resume_default, __arg0, __arg1.
+          let %t785 = __primop_write_file(__arg0, __arg1)
           __resume_default(()))
         handle FileSystem {
           read_file(__arg0; __resume_default) →
-            let %t782 = __primop_read_file(__arg0)
-            __resume_default(%t782)
+            let %t786 = __primop_read_file(__arg0)
+            __resume_default(%t786)
           read_lines(__arg0; __resume_default) →
-            let %t783 = __primop_read_lines(__arg0)
-            __resume_default(%t783)
+            let %t787 = __primop_read_lines(__arg0)
+            __resume_default(%t787)
           write_file(__arg0, __arg1; __resume_default) →
-            let %t781 = __primop_write_file(__arg0, __arg1)
+            let %t785 = __primop_write_file(__arg0, __arg1)
             __resume_default(())
         } with
-          let %t784 = (λ__resume_default, __arg0.
-            let %t785 = __primop_print(__arg0)
+          let %t788 = (λ__resume_default, __arg0.
+            let %t789 = __primop_print(__arg0)
             __resume_default(()))
-          let %t786 = (λ__resume_default, __arg0.
-            let %t787 = __primop_println(__arg0)
+          let %t790 = (λ__resume_default, __arg0.
+            let %t791 = __primop_println(__arg0)
             __resume_default(()))
           handle Console {
             print(__arg0; __resume_default) →
-              let %t785 = __primop_print(__arg0)
+              let %t789 = __primop_print(__arg0)
               __resume_default(())
             println(__arg0; __resume_default) →
-              let %t787 = __primop_println(__arg0)
+              let %t791 = __primop_println(__arg0)
               __resume_default(())
           } with
-            let %t788 = (let %t789 = (λ%t790.
-              %t790)
-            let %t791 = total_size(42, "hello")
-            %t784(%t789, %t791))
-            let %t792 = (λ%t793.
-              %t793)
-            let %t794 = size_twice("world")
-            %t784(%t792, %t794)
+            let %t792 = (let %t793 = (λ%t794.
+              %t794)
+            let %t795 = total_size(42, "hello")
+            %t788(%t793, %t795))
+            let %t796 = (λ%t797.
+              %t797)
+            let %t798 = size_twice("world")
+            %t788(%t796, %t798)
 
 [ 1 of 18] Compiling  Add
 [ 2 of 18] Compiling  Assert
