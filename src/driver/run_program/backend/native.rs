@@ -40,12 +40,21 @@ use std::os::unix::process::ExitStatusExt;
 #[cfg(feature = "llvm")]
 /// The record of what `binary` was last linked from, in the cache rather than
 /// beside the binary, which may be in a folder the user sees.
+///
+/// `artifact_stem` hashes a file's real path, or the path as given when there
+/// is no file. Only the folder exists before the first link, so its real path
+/// is taken here: otherwise the name changes once the binary is there.
 fn link_stamp_path(
     cache_layout: &flux::shared::cache_paths::CacheLayout,
     binary: &std::path::Path,
 ) -> PathBuf {
     let absolute = std::path::absolute(binary).unwrap_or_else(|_| binary.to_path_buf());
-    let stem = flux::shared::cache_paths::artifact_stem(&absolute);
+    let real = absolute
+        .parent()
+        .and_then(|folder| folder.canonicalize().ok())
+        .zip(absolute.file_name())
+        .map_or_else(|| absolute.clone(), |(folder, name)| folder.join(name));
+    let stem = flux::shared::cache_paths::artifact_stem(&real);
     cache_layout.link_records_dir().join(stem)
 }
 
