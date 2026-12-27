@@ -1,0 +1,46 @@
+// parity: vm, llvm, vm_cached, llvm_cached
+// expect: success
+// bug: KI-086: the default methods of an imported class, for the kinds of class
+//       and instance: a superclass, a condition, a type constructor, two types.
+// parity-expected-stdout-begin
+// 6
+// [1, 2]
+// "size 8"
+// 15
+// 5
+// 6
+// [1, 5]
+// Pair(100, 200)
+// ["#1", "#2"]
+// parity-expected-stdout-end
+import DefaultMethods.Shapes exposing (..)
+
+data Box { Box(Int) }
+
+instance Size<Box> { fn size(x) { match x { Box(n) -> n } } }
+instance Shape<Box> { }
+
+// The default gets the dictionary of the whole list, built from the element's.
+instance Size<a> => Size<List<a>> {
+    fn size(x) { match x { [h | t] -> size(h) + size(t), _ -> 0 } }
+}
+
+data Pair<a> { Pair(a, a) }
+instance Over<Pair> { fn over(x, g) { match x { Pair(a, b) -> Pair(g(a), g(b)) } } }
+
+instance Conv<Int, String> { fn conv(x) { "#" + to_string(x) } }
+
+fn doubled<a: Shape>(x: a) -> Int { double(x) + total(x) }
+
+fn main() with IO {
+    print(double(Box(3)))             // 6
+    print(sizes([Box(1), Box(2)]))    // [1, 2]
+    report(Box(4))                    // "size 8"
+    print(total(Box(5)))              // 15
+    print(doubled(Box(1)))            // 5
+    print(double([Box(1), Box(2)]))   // 6
+    print(sizes([[Box(1)], [Box(2), Box(3)]]))    // [1, 5]
+    print(over_twice(Pair(1, 2), \n -> n * 10))   // Pair(100, 200)
+    let shown: List<String> = conv_all([1, 2])
+    print(shown)                      // ["#1", "#2"]
+}
