@@ -1404,6 +1404,10 @@ pub struct Compiler {
         HashMap<crate::types::class_id::ClassId, crate::types::class_env::ClassDef>,
     /// Imported `public instance` entries reconstructed from preloaded module interfaces.
     imported_public_instances: Vec<crate::types::class_env::InstanceDef>,
+    /// The public classes and instances of the modules this one reaches only
+    /// through its imports.
+    reached_classes: Vec<crate::types::class_env::ClassDef>,
+    reached_instances: Vec<crate::types::class_env::InstanceDef>,
     /// Imported `public instance` entries waiting for their class interface to load.
     pending_imported_public_instance_entries:
         Vec<crate::types::module_interface::PublicInstanceEntry>,
@@ -2005,6 +2009,8 @@ impl Compiler {
             generated_dispatch_stub_names: HashSet::new(),
             user_function_names: HashSet::new(),
             imported_public_instances: Vec::new(),
+            reached_classes: Vec::new(),
+            reached_instances: Vec::new(),
             pending_imported_public_instance_entries: Vec::new(),
             imported_instance_method_schemes: HashMap::new(),
             imported_instance_method_native_symbols: HashMap::new(),
@@ -2970,6 +2976,67 @@ impl Compiler {
         }
     }
 
+    /// Learn the public classes and instances of `reachable`, the modules this
+    /// one reaches only through its imports.
+    ///
+    /// @KI-353: `Mid.point()` can return a type of `Lib`, and `Mid.measure`
+    /// can ask for a class of `Lib`, that this module never imports. The
+    /// instances are found; the classes get no name here.
+    ///
+    /// Call this after the imports are preloaded.
+    pub fn preload_reachable_instances(
+        &mut self,
+        reachable: &[&crate::types::module_interface::ModuleInterface],
+    ) {
+        let mut known = self.imported_public_classes.clone();
+        let mut entries = std::mem::take(&mut self.pending_imported_public_instance_entries);
+        for interface in reachable {
+            let remap = interface.build_symbol_remap(&mut self.interner);
+            for entry in &interface.public_classes {
+                // An incomplete entry is reported where the class is imported.
+                if let Ok(class) = imported_class_def_from_entry(entry, &remap, &mut self.interner)
+                    && !known.contains_key(&class.class_id())
+                {
+                    known.insert(class.class_id(), class.clone());
+                    self.reached_classes.push(class);
+                }
+            }
+            entries.extend(
+                interface
+                    .public_instances
+                    .iter()
+                    .map(|entry| remap_public_instance_entry(entry, &remap)),
+            );
+            for (name, signature) in in_name_order(&interface.borrow_signatures) {
+                if crate::types::class_env::is_generated_instance_method(name) {
+                    let name = self.interner.intern(name);
+                    self.imported_instance_method_borrow_signatures.insert(name, signature.clone());
+                }
+            }
+        }
+        for entry in entries {
+            let Some(instance) = imported_instance_def_from_entry(
+                &entry,
+                &HashMap::new(),
+                &mut self.interner,
+                &known,
+            ) else {
+                self.pending_imported_public_instance_entries.push(entry);
+                continue;
+            };
+            preload_imported_instance_schemes(
+                &mut self.symbol_table,
+                &mut self.preloaded_imported_globals,
+                &mut self.imported_instance_method_schemes,
+                &mut self.imported_instance_method_native_symbols,
+                &instance,
+                &known[&instance.class_id],
+                &mut self.interner,
+            );
+            self.reached_instances.push(instance);
+        }
+    }
+
     /// Recover a dependency's public classes and instances from its AST.
     ///
     /// A no-cache build has no module interface to carry that metadata across
@@ -3837,6 +3904,9 @@ impl Compiler {
                 "the class prelude must collect cleanly: {prelude_diagnostics:?}"
             );
         }
+        for class in &self.reached_classes {
+            env.add_reached_class(class.clone());
+        }
         // REPL (0176): snapshot what's already in scope (builtins + earlier
         // session/imported classes, and the imported instances about to be
         // merged) so we can capture *only* this line's new declarations below.
@@ -3874,6 +3944,21 @@ impl Compiler {
             &mut self.warnings,
             &self.interner,
         );
+        // The class prelude is registered from its source, so its instances
+        // may be here already.
+        let reached: Vec<_> = self
+            .reached_instances
+            .iter()
+            .filter(|instance| {
+                !env.instances.iter().any(|existing| {
+                    existing.class_id == instance.class_id
+                        && existing.instance_module == instance.instance_module
+                        && existing.has_same_head(&instance.type_args, &instance.head_modules)
+                })
+            })
+            .cloned()
+            .collect();
+        merge_imported_public_instances(&mut env, &reached, &mut self.warnings, &self.interner);
         env.mark_own_comparisons(&program.statements, &[], &self.interner);
         diagnostics.extend(validate_imported_associated_types(
             &self.imported_public_classes,

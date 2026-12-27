@@ -5,7 +5,7 @@
 //! environment will later be used by the constraint solver to resolve
 //! type class constraints and by dictionary elaboration to generate code.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     diagnostics::{Diagnostic, DiagnosticBuilder, diagnostic_for, position::Span},
@@ -448,6 +448,12 @@ pub struct ClassEnv {
     pub classes: HashMap<ClassId, ClassDef>,
     /// All instance definitions (validated against their class)
     pub instances: Vec<InstanceDef>,
+    /// The classes in `classes` that this module reaches only through the
+    /// modules it imports.
+    ///
+    /// @KI-353: their instances answer the predicates of an imported function,
+    /// but no name here means one of them, nor clashes with one.
+    reached: HashSet<ClassId>,
 }
 
 /// A resolved dictionary reference for a concrete class application.
@@ -1041,18 +1047,22 @@ impl ClassEnv {
     /// `None` when no class declares it, and also when several do: an
     /// ambiguous name is left as an ordinary type constructor rather than
     /// resolved to an arbitrary class.
+    ///
+    /// A class this module can name comes before one it only reaches, whose
+    /// associated type is still in the types of imported functions.
     pub fn associated_type_class(&self, name: Identifier) -> Option<ClassId> {
-        let mut found: Option<ClassId> = None;
-        for class_def in self.classes.values() {
-            if !class_def.associated_types.iter().any(|declaration| declaration.name == name) {
-                continue;
+        let declares = |class: &&ClassDef| {
+            class.associated_types.iter().any(|declaration| declaration.name == name)
+        };
+        let mut found = self.nameable_classes().filter(declares);
+        let class = match found.next() {
+            Some(class) => found.next().is_none().then_some(class),
+            None => {
+                let mut reached = self.classes.values().filter(declares);
+                reached.next().filter(|_| reached.next().is_none())
             }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(class_def.class_id());
-        }
-        found
+        };
+        class.map(ClassDef::class_id)
     }
 
     /// The equation defining `name` for the instance of `class_id` whose head
@@ -1175,15 +1185,23 @@ impl ClassEnv {
     /// module block of the same program, say — records
     /// [`ClassId::from_local_name`], which matches no instance and reports the
     /// superclass as unsatisfied. Order of declaration should not decide that.
+    ///
+    /// A class this module only reaches has no name here, so the identity its
+    /// own module recorded is kept.
     fn resolve_superclass_ids(&mut self) {
         let resolved: Vec<(ClassId, Vec<ClassId>)> = self
             .classes
             .values()
+            .filter(|class| !self.reached.contains(&class.class_id()))
             .map(|class| {
                 let ids = class
                     .superclasses
                     .iter()
-                    .map(|constraint| {
+                    .zip(&class.superclass_class_ids)
+                    .map(|(constraint, recorded)| {
+                        if self.reached.contains(recorded) {
+                            return *recorded;
+                        }
                         self.resolve_class_id(class.module, constraint.class_name)
                             .unwrap_or_else(|| ClassId::from_local_name(constraint.class_name))
                     })
@@ -2382,7 +2400,7 @@ impl ClassEnv {
     ///
     /// Returns a definition only when the short name is unique.
     pub fn lookup_class(&self, name: Identifier) -> Option<&ClassDef> {
-        let mut matches = self.classes.values().filter(|def| def.name == name);
+        let mut matches = self.nameable_classes().filter(|def| def.name == name);
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
@@ -2404,7 +2422,7 @@ impl ClassEnv {
         // Same-module preference: walk only classes whose owning module
         // matches `current_module`.
         if let Some(def) =
-            self.classes.values().find(|def| def.name == name && def.module == current_module)
+            self.nameable_classes().find(|def| def.name == name && def.module == current_module)
         {
             return Some(def);
         }
@@ -2426,8 +2444,7 @@ impl ClassEnv {
     /// should use [`resolve_method_class_id`](Self::resolve_method_class_id).
     pub fn method_to_class(&self, method_name: Identifier) -> Option<(Identifier, &ClassDef)> {
         let mut matches = self
-            .classes
-            .values()
+            .nameable_classes()
             .filter(|class| class.methods.iter().any(|m| m.name == method_name));
         let first = matches.next()?;
         matches.next().is_none().then_some((first.name, first))
@@ -2450,8 +2467,7 @@ impl ClassEnv {
     /// All class definitions declaring `method_name`, used by the source
     /// resolver to distinguish an unknown method from an ambiguous one.
     pub fn method_class_ids(&self, method_name: Identifier) -> Vec<&ClassDef> {
-        self.classes
-            .values()
+        self.nameable_classes()
             .filter(|class| class.methods.iter().any(|method| method.name == method_name))
             .collect()
     }
@@ -2468,8 +2484,7 @@ impl ClassEnv {
     ) -> Option<ClassId> {
         let qualifier = interner.resolve(qualifier);
         let matches: Vec<_> = self
-            .classes
-            .values()
+            .nameable_classes()
             .filter(|class| class.methods.iter().any(|method| method.name == method_name))
             .filter(|class| {
                 class.module.as_identifier().is_some_and(|module| {
@@ -2518,6 +2533,24 @@ impl ClassEnv {
         })
     }
 
+    /// The classes a name in this module may mean.
+    pub fn nameable_classes(&self) -> impl Iterator<Item = &ClassDef> {
+        self.classes
+            .iter()
+            .filter(|(class_id, _)| !self.reached.contains(class_id))
+            .map(|(_, class)| class)
+    }
+
+    /// Add a class this module reaches only through its imports. One it can
+    /// name already stays as it is.
+    pub fn add_reached_class(&mut self, class: ClassDef) {
+        let class_id = class.class_id();
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.classes.entry(class_id) {
+            entry.insert(class);
+            self.reached.insert(class_id);
+        }
+    }
+
     /// Look up a class definition by its canonical `ClassId`.
     pub fn lookup_class_by_id(&self, id: ClassId) -> Option<&ClassDef> {
         self.classes.get(&id)
@@ -2526,7 +2559,7 @@ impl ClassEnv {
     /// Resolve a short source name only when it identifies one class. Semantic
     /// consumers must use the returned identity rather than `lookup_class`.
     pub fn unique_class_id(&self, name: Identifier) -> Option<ClassId> {
-        let mut matches = self.classes.values().filter(|class| class.name == name);
+        let mut matches = self.nameable_classes().filter(|class| class.name == name);
         let first = matches.next()?.class_id();
         matches.next().is_none().then_some(first)
     }
@@ -2539,8 +2572,9 @@ impl ClassEnv {
         current_module: ModulePath,
         name: Identifier,
     ) -> Option<ClassId> {
-        if let Some(class) =
-            self.classes.values().find(|class| class.module == current_module && class.name == name)
+        if let Some(class) = self
+            .nameable_classes()
+            .find(|class| class.module == current_module && class.name == name)
         {
             return Some(class.class_id());
         }
