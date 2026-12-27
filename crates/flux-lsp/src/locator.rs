@@ -970,4 +970,17 @@ mod tests {
             "the context constraint position must not resolve to the head name"
         );
     }
+
+    #[test]
+    fn instance_head_name_resolves_after_several_conditions() {
+        let (program, interner) = parse(
+            "class Eq<a> { fn eq(x: a, y: a) -> Bool }\n\
+             instance (Eq<a>, Eq<b>) => Eq<(a, b)> { fn eq(x, y) { true } }\n",
+        );
+        let node = find_at(&program, &interner, pos(2, 27)).expect("instance head name");
+        assert!(
+            matches!(node, NodeRef::DataName { name, .. } if interner.try_resolve(name) == Some("Eq")),
+            "expected the instance head, got {node:?}"
+        );
+    }
 }

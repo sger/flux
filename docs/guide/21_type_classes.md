@@ -74,8 +74,8 @@ see what a real instance looks like.
 
 | Class | Methods | Instances |
 |---|---|---|
-| `Eq` | `eq` `neq` | `Int` `Float` `String` `Bool`, `List<a>`, `Option<a>` |
-| `Ord` | `compare` `lt` `lte` `gt` `gte` | `Int` `Float` `String` |
+| `Eq` | `eq` `neq` | `Int` `Float` `String` `Bool` `Unit`, `List<a>`, `Option<a>`, `Array<a>`, `Either<a, b>`, tuples of 2 to 7 |
+| `Ord` | `compare` `lt` `lte` `gt` `gte` | `Int` `Float` `String` `Unit`, `List<a>`, `Option<a>`, `Array<a>`, `Either<a, b>`, tuples of 2 to 7 |
 | `Num` | `add` `sub` `mul` `div` | `Int` `Float` |
 | `Show` | `show` | `Int` `Float` `String` `Bool` |
 | `Semigroup` | `append` | `String`, `List<a>`, `Array<a>`, `Option<a>` |
@@ -93,8 +93,11 @@ constrained by nothing in particular is what puts an `Eq` obligation on it:
 fn same<a: Eq>(x: a, y: a) -> Bool { x == y }
 ```
 
-On a concrete type the compiler skips the dictionary entirely and emits the
-machine comparison, so `1 == 2` costs nothing extra.
+On a built-in type the compiler skips the dictionary entirely and emits the
+machine comparison, so `1 == 2` costs nothing extra. On a type of your own,
+`==` runs the `eq` you wrote, also when the value is inside a list or a tuple.
+So `x == y` on the instance's own type inside its `eq` calls that same `eq`:
+match on the values there, or use `deriving (Eq)`.
 
 `append` has no operator — `++` is not a Flux operator — so `Semigroup` is
 always reached by calling `append(x, y)`.
@@ -164,6 +167,20 @@ instance Eq<a> => Eq<List<a>> {
 
 `eq([1, 2], [1, 2])` works because `Eq<Int>` exists. `eq` over a list of some
 type with no `Eq` instance is rejected, naming the element type.
+
+An instance that needs several classes lists them in parentheses:
+
+```flux
+instance (Eq<a>, Eq<b>) => Eq<Pair<a, b>> {
+    fn eq(x, y) {
+        match (x, y) { (Pair(a, b), Pair(c, d)) -> a == c && b == d }
+    }
+    fn neq(x, y) { !eq(x, y) }
+}
+```
+
+The standard library compares tuples this way. Tuples, lists and arrays are
+ordered from the left, `None` comes before `Some`, and `Left` before `Right`.
 
 ## Three ways an instance gets chosen
 
@@ -237,10 +254,11 @@ reach yours, not `Num`'s — silently.
 
 ## Current limits
 
-- One superclass per class, and one context constraint per instance.
-- `Eq` and `Ord` over `Either` are structural rather than instances, so you
-  cannot name that evidence in a bound: the instance head would need two
-  context constraints, one per parameter, and only one is allowed.
+- One superclass per class.
+- A tuple of 8 or more has no `Eq` or `Ord` instance. `==` works on one, but it
+  can't be ordered or passed where a bound asks for either class (**E444**).
+- A function without a declared bound, such as `fn same(a, b) { a == b }`,
+  compares with the built-in rule and not the type's instance. Write the bound.
 
 ---
 

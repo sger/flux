@@ -172,6 +172,14 @@ Key ideas:
   all go through Aether summary plumbing
 - unknown or opaque callees stay conservative
 
+A call through a closure doesn't know its callee, so it owns every argument. A
+native function that borrows a parameter therefore can't be the closure itself,
+or nobody would release the argument. Where such a function is used as a value,
+or fills a dictionary, the value is a wrapper, `<fn>$value`, that owns its
+parameters, calls the function and then releases them
+(`src/aether/owned_values.rs`). The VM needs none, since its values release
+themselves.
+
 Important types:
 
 - `BorrowMode`
