@@ -117,7 +117,7 @@ Codes were measured on 2026-09-11, not copied from the roadmap.
 | `failing/compile/ki_074_lowercase_class_in_where.flx` | `E034` | a lowercase class name is declarable but unusable in `where` | KI-074 |
 | `failing/compile/ki_075_inline_bound_multiparam_class.flx` | `E489`, `E444` | `<a: C>` on a multi-parameter class, with a hint that cannot be followed | KI-075 |
 | `failing/compile/grammar_0182_multiple_superclasses.flx` | `E034` | more than one superclass | proposal 0182 |
-| `failing/runtime/ki_366_unannotated_operator.flx` | none | an operator in a function without annotations ignores the type's instance: it prints `false` for `true` | KI-366, High, 0.0.8 |
+| `failing/runtime/ki_366_unannotated_operator.flx` | none | an operator in an imported function without annotations ignores the type's instance: it prints `false` for `true` | KI-366, High, 0.0.8 |
 | `failing/compile/Ki086Greet.flx` | `E004` | a class default body cannot call a sibling method inside a `module` | KI-086, High, 0.0.8 |
 | `failing/degraded/ki_098_despecialised_two_instantiations.flx` | none | a generalized helper used at **two** types loses its representation | KI-098, Low, 0.0.8 |
 
