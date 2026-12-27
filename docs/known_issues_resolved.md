@@ -6,6 +6,59 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-327 — A class method passed as a value panics — FIXED 2026-12-27
+
+**Severity:** High (a correct program compiles and then fails; a lambda works around it) · **Area:** `infer_identifier_expression` (`src/ast/type_infer/expression/mod.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`, `vm` and `llvm`) · **From:** [KI-090](#ki-090)
+
+```flux
+fn main() with IO { print(map([1, 2], show)) }
+```
+
+```
+native, and the VM with the cache:  error[E1009]: No instance of Show.show for the given type
+VM without the cache:               error[E1000]: wrong number of arguments: want=2, got=1
+```
+
+A call of a class method raises the predicate its dictionary comes from. The
+bare name raises none, so the value is the method's dispatch stub, which only
+panics. A constrained function used as a value raises its predicates since it
+was written, and KI-090 gave it its dictionaries; a method needs the predicate
+too.
+
+**Workaround:** `map([1, 2], \x -> show(x))`.
+
+**Fixed 2026-12-27.** A method's name that isn't being called raises the method's
+predicate (`emit_method_value_constraint`, `src/ast/type_infer/expression/calls.rs`).
+Lowering then uses the instance's own method, or a lambda that passes it the
+dictionaries it takes, on both paths. The value has the type the class declares; the
+stub's own type also has a `Panic` effect. A name whose instance nothing fixes, such
+as `let f = show` with no use, is now `E459` when it compiles. Every test of a class
+method called it.
+
+Tests: `tests/parity/closure_class_method_as_value_ki327.flx` and
+`tests/parity/class_method_value_kinds_ki327.flx`.
+
+### KI-364 — A `let` annotated `with IO` refuses a function that does IO — FIXED 2026-12-27
+
+**Severity:** Medium (a correct program is refused; leaving the annotation out works) · **Area:** effect aliases (`expand_stmt`, `src/ast/expand_effect_aliases.rs`) · **Verified:** 2026-12-27 (97a69c0d, `vm` and `llvm`) · **From:** the fix of [KI-327](#ki-327)
+
+```flux
+fn show_it(x: Int) -> Unit with IO { print(x) }
+
+fn main() with IO {
+    let f: (Int) -> Unit with IO = show_it    // E300
+    f(4)
+}
+```
+
+`IO` is an alias for several effects. It was replaced by them everywhere a type can
+be written but in a `let`'s annotation, so the two types differed. An alias a
+program declares itself did the same.
+
+**Fixed 2026-12-27.** The annotation is expanded like the rest. The tests with an
+alias had it on a function or a parameter. Test:
+`tests/parity/effect_alias_in_let_annotation_ki364.flx`.
+
 ### KI-326 — On the VM, a nested function with a class constraint gets no dictionary — FIXED 2026-12-27
 
 **Severity:** High (a correct program compiles and then fails) · **Area:** the AST compiler, `compile_function_statement` (`src/compiler/statement.rs`) and `build_dictionary_elaborated_call` (`src/compiler/expression.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`); natively both programs are right · **From:** [KI-090](#ki-090)
@@ -50,7 +103,9 @@ evidence, as Core lowering does (`call_with_evidence`,
 `src/compiler/constrained_value.rs`), and the code that looked them up by name
 and type is gone. A nested function's dictionary parameters come from its own
 definition, and each has a name of its own, so an inner one no longer hides an
-outer one. The same change fixed [KI-178](#ki-178) and [KI-363](#ki-363).
+outer one. The same change fixed [KI-178](#ki-178) and [KI-363](#ki-363). Every
+fixture with a class bound had it on a top-level function, and the fuzzer writes no
+nested ones.
 
 Tests: `tests/parity/closure_nested_constrained_function_ki326.flx` and
 `tests/programs/generics/working/accepts/constraint_nested_function.flx`.
@@ -72,7 +127,8 @@ it prints `203`. The AST compiler asked only whether a class has a method of tha
 name, not whether the name was bound to something else.
 
 **Fixed 2026-12-27** with [KI-326](#ki-326). A call is a method's only when type
-inference recorded it as one. Test:
+inference recorded it as one. The tests for a function named like a method all had
+it at the top level or in a module. Test:
 `tests/parity/closure_nested_function_named_like_method_ki363.flx`.
 
 ### KI-178 — On the VM, a class method named like a prelude function panics when `main` calls it — FIXED 2026-12-27
@@ -115,7 +171,8 @@ The fuzz generator names its methods `m<n>`, so it can't produce this.
 
 **Fixed 2026-12-27** with [KI-326](#ki-326). The VM's own path chose what
 `first` means again from its name. It now follows the evidence type inference
-recorded for the call. Test:
+recorded for the call. No fixture had a method named like a prelude function, and
+the fuzzer calls its methods `m1`, `m2` and so on. Test:
 `tests/parity/class_method_named_like_prelude_function_ki178.flx`.
 
 ### KI-270 — On the VM, a class method given a record field read directly finds no instance — FIXED 2026-12-27
