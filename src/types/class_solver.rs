@@ -451,7 +451,14 @@ fn classify_constraint(
         };
     }
 
-    if let Some(evidence) = evidence {
+    // An operator on a type only the built-in rule covers, such as a tuple of
+    // eight, compares the values itself. Anything else is handed a dictionary,
+    // and there is none.
+    // @KI-162: it was accepted here and stopped lowering with E000.
+    if let Some(evidence) = evidence
+        && (constraint.origin == WantedClassConstraintOrigin::InferredOperator
+            || evidence.has_dictionary())
+    {
         return Disposition::Solved { evidence };
     }
 

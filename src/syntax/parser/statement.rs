@@ -1875,12 +1875,23 @@ impl Parser {
     pub(super) fn parse_instance_statement(&mut self, is_public: bool) -> Option<Statement> {
         let start = self.current_token.position;
 
+        // `(Eq<a>, Eq<b>) => ` is several conditions.
+        let conditions = if self.is_peek_token(TokenType::LParen) {
+            Some(self.parse_instance_conditions()?)
+        } else {
+            None
+        };
+
         // Parse first name + type args. Could be the class name or a context constraint.
         if !self.expect_peek_context_with_details(
             TokenType::Ident,
             "Missing Instance Class Name",
             DiagnosticCategory::ParserDeclaration,
-            "Expected class name after `instance`.".to_string(),
+            if conditions.is_some() {
+                "Expected class name after `=>`.".to_string()
+            } else {
+                "Expected class name after `instance`.".to_string()
+            },
             "Instance declarations use `instance ClassName<Type> { ... }`.".to_string(),
         ) {
             return None;
@@ -1890,8 +1901,9 @@ impl Parser {
         let first_type_args = self.parse_instance_type_args();
 
         // Check for `=>` — if present, first_name was a context constraint.
-        let (context, class_name, type_args, name_span) = if self.is_peek_token(TokenType::FatArrow)
-        {
+        let (context, class_name, type_args, name_span) = if let Some(conditions) = conditions {
+            (conditions, first_name, first_type_args, first_name_span)
+        } else if self.is_peek_token(TokenType::FatArrow) {
             let constraint_span = self.span_from(start);
             let ctx_constraint = ClassConstraint {
                 class_name: first_name,
@@ -1961,6 +1973,43 @@ impl Parser {
     }
 
     /// Parse `<TypeArgs>` for an instance declaration head.
+    /// Parse the conditions of an instance in parentheses,
+    /// `(Eq<a>, Eq<b>) =>`, up to and including the arrow.
+    fn parse_instance_conditions(&mut self) -> Option<Vec<ClassConstraint>> {
+        const HINT: &str = "Write several conditions as \
+             `instance (Eq<a>, Eq<b>) => Eq<(a, b)> { ... }`.";
+        self.next_token(); // move to `(`
+        let mut conditions = Vec::new();
+        loop {
+            if !self.expect_peek_context_with_details(
+                TokenType::Ident,
+                "Missing Constraint Class Name",
+                DiagnosticCategory::ParserDeclaration,
+                "Expected a type class name in the instance's conditions.".to_string(),
+                HINT.to_string(),
+            ) {
+                return None;
+            }
+            let start = self.current_token.position;
+            let class_name = self.current_token.symbol.expect("ident should have symbol");
+            let type_args = self.parse_instance_type_args();
+            conditions.push(ClassConstraint { class_name, type_args, span: self.span_from(start) });
+            if !self.is_peek_token(TokenType::Comma) {
+                break;
+            }
+            self.next_token(); // move to `,`
+        }
+        for (token, message) in [
+            (TokenType::RParen, "Expected `)` after the instance's conditions."),
+            (TokenType::FatArrow, "Expected `=>` after the instance's conditions."),
+        ] {
+            if !self.expect_peek_context(token, message.to_string(), HINT.to_string()) {
+                return None;
+            }
+        }
+        Some(conditions)
+    }
+
     fn parse_instance_type_args(&mut self) -> Vec<TypeExpr> {
         if self.is_peek_token(TokenType::Lt) {
             self.next_token(); // consume `<`

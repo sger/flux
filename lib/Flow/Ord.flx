@@ -10,6 +10,7 @@
 /// names that evidence explicitly (`Eq<Int> => Ord<Int>`); leaving it to be
 /// solved from `Flow.Eq` instead sends the solver into a loop that overflows
 /// the compiler's stack. (Proposal 0179 Stage 8.)
+import Flow.Add
 import Flow.Eq
 
 module Flow.Ord {
@@ -43,5 +44,217 @@ module Flow.Ord {
         fn lte(x, y) { x <= y }
         fn gt(x, y) { x > y }
         fn gte(x, y) { x >= y }
+    }
+
+    public instance Ord<a> => Ord<List<a>> {
+        fn compare(xs, ys) {
+            match xs {
+                [h1 | t1] -> match ys {
+                    [h2 | t2] -> do {
+                        let order = compare(h1, h2)
+                        if order != 0 { order } else { compare(t1, t2) }
+                    },
+                    _ -> 1
+                },
+                _ -> match ys {
+                    [h | t] -> -1,
+                    _ -> 0
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance Ord<a> => Ord<Option<a>> {
+        fn compare(x, y) {
+            match x {
+                Some(u) -> match y {
+                    Some(v) -> compare(u, v),
+                    _ -> 1
+                },
+                _ -> match y {
+                    Some(v) -> -1,
+                    _ -> 0
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance Ord<a> => Ord<Array<a>> {
+        fn compare(xs, ys) { array_compare_from(xs, ys, 0) }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    fn array_compare_from<a: Ord>(xs: Array<a>, ys: Array<a>, i: Int) -> Int {
+        match xs[i] {
+            Some(x) -> match ys[i] {
+                Some(y) -> do {
+                    let order = compare(x, y)
+                    if order != 0 { order } else { array_compare_from(xs, ys, i + 1) }
+                },
+                _ -> 1
+            },
+            _ -> if i < len(ys) { -1 } else { 0 }
+        }
+    }
+
+    public instance (Ord<a>, Ord<b>) => Ord<Either<a, b>> {
+        fn compare(x, y) {
+            match x {
+                Left(u) -> match y {
+                    Left(v) -> compare(u, v),
+                    _ -> -1
+                },
+                Right(u) -> match y {
+                    Right(v) -> compare(u, v),
+                    _ -> 1
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance Ord<Unit> {
+        fn compare(x, y) { 0 }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance (Ord<a>, Ord<b>) => Ord<(a, b)> {
+        fn compare(x, y) {
+            let c0 = compare(x.0, y.0)
+            if c0 != 0 { c0 } else {
+                compare(x.1, y.1)
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance (Ord<a>, Ord<b>, Ord<c>) => Ord<(a, b, c)> {
+        fn compare(x, y) {
+            let c0 = compare(x.0, y.0)
+            if c0 != 0 { c0 } else {
+                let c1 = compare(x.1, y.1)
+                if c1 != 0 { c1 } else {
+                    compare(x.2, y.2)
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance (Ord<a>, Ord<b>, Ord<c>, Ord<d>) => Ord<(a, b, c, d)> {
+        fn compare(x, y) {
+            let c0 = compare(x.0, y.0)
+            if c0 != 0 { c0 } else {
+                let c1 = compare(x.1, y.1)
+                if c1 != 0 { c1 } else {
+                    let c2 = compare(x.2, y.2)
+                    if c2 != 0 { c2 } else {
+                        compare(x.3, y.3)
+                    }
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance (Ord<a>, Ord<b>, Ord<c>, Ord<d>, Ord<e>) => Ord<(a, b, c, d, e)> {
+        fn compare(x, y) {
+            let c0 = compare(x.0, y.0)
+            if c0 != 0 { c0 } else {
+                let c1 = compare(x.1, y.1)
+                if c1 != 0 { c1 } else {
+                    let c2 = compare(x.2, y.2)
+                    if c2 != 0 { c2 } else {
+                        let c3 = compare(x.3, y.3)
+                        if c3 != 0 { c3 } else {
+                            compare(x.4, y.4)
+                        }
+                    }
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance (Ord<a>, Ord<b>, Ord<c>, Ord<d>, Ord<e>, Ord<f>) => Ord<(a, b, c, d, e, f)> {
+        fn compare(x, y) {
+            let c0 = compare(x.0, y.0)
+            if c0 != 0 { c0 } else {
+                let c1 = compare(x.1, y.1)
+                if c1 != 0 { c1 } else {
+                    let c2 = compare(x.2, y.2)
+                    if c2 != 0 { c2 } else {
+                        let c3 = compare(x.3, y.3)
+                        if c3 != 0 { c3 } else {
+                            let c4 = compare(x.4, y.4)
+                            if c4 != 0 { c4 } else {
+                                compare(x.5, y.5)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
+    }
+
+    public instance (Ord<a>, Ord<b>, Ord<c>, Ord<d>, Ord<e>, Ord<f>, Ord<g>) => Ord<(a, b, c, d, e, f, g)> {
+        fn compare(x, y) {
+            let c0 = compare(x.0, y.0)
+            if c0 != 0 { c0 } else {
+                let c1 = compare(x.1, y.1)
+                if c1 != 0 { c1 } else {
+                    let c2 = compare(x.2, y.2)
+                    if c2 != 0 { c2 } else {
+                        let c3 = compare(x.3, y.3)
+                        if c3 != 0 { c3 } else {
+                            let c4 = compare(x.4, y.4)
+                            if c4 != 0 { c4 } else {
+                                let c5 = compare(x.5, y.5)
+                                if c5 != 0 { c5 } else {
+                                    compare(x.6, y.6)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fn lt(x, y) { compare(x, y) < 0 }
+        fn lte(x, y) { compare(x, y) <= 0 }
+        fn gt(x, y) { compare(x, y) > 0 }
+        fn gte(x, y) { compare(x, y) >= 0 }
     }
 }
