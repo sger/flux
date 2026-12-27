@@ -331,6 +331,69 @@ mod native {
         assert_eq!(targets["optimize"], false);
     }
 
+    /// A program copied to another machine has no cache beside it (KI-380).
+    #[test]
+    fn a_built_program_names_the_line_of_an_error_without_the_cache_ki380() {
+        let scratch = Scratch::new("profile-native-moved");
+        app(&scratch, "", "fn main() with IO {\n    print(1)\n    panic(\"too big\")\n}\n");
+        flux_ok(&["build", "--profile", "release"], scratch.path());
+        for cache in ["target/flux", "flux-home"] {
+            std::fs::remove_dir_all(scratch.path().join(cache)).expect("remove the cache");
+        }
+        let ran = Command::new(program(&scratch, "release", "app")).output().expect("run app");
+        assert_eq!(ran.status.code(), Some(1));
+        assert!(stderr(&ran).contains("main.flx:3:5"), "{}", stderr(&ran));
+    }
+
+    #[cfg(target_os = "macos")]
+    const TRACED_NATIVE: &str =
+        "[profile.traced]\ninherits = \"dev\"\nbackend = \"native\"\ndebug = true\n";
+
+    /// The id the linker gave `file`. A debugger reads a `.dSYM` only when
+    /// its id is the program's.
+    #[cfg(target_os = "macos")]
+    fn uuid(file: &Path) -> String {
+        let output =
+            Command::new("dwarfdump").arg("--uuid").arg(file).output().expect("run dwarfdump");
+        let text = stdout(&output);
+        text.split_whitespace()
+            .nth(1)
+            .unwrap_or_else(|| panic!("no UUID in {}: {text}{}", file.display(), stderr(&output)))
+            .to_string()
+    }
+
+    /// Without a `.dSYM` a debugger needs the objects in the cache, which the
+    /// user may remove.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_debug_build_leaves_its_debug_information_beside_the_program() {
+        let scratch = Scratch::new("profile-native-dsym");
+        app(&scratch, TRACED_NATIVE, HELLO);
+        flux_ok(&["build", "--profile", "traced"], scratch.path());
+        let program = program(&scratch, "traced", "app");
+        assert_eq!(uuid(&program.with_extension("dSYM")), uuid(&program));
+    }
+
+    /// A run links the same file and leaves the `.dSYM` to the next build,
+    /// which then has nothing to link.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_debug_build_after_a_run_has_the_debug_information_of_that_program() {
+        let scratch = Scratch::new("profile-native-dsym-run");
+        app(&scratch, TRACED_NATIVE, HELLO);
+        let program = program(&scratch, "traced", "app");
+        let dsym = program.with_extension("dSYM");
+        flux_ok(&["run", "--profile", "traced"], scratch.path());
+        flux_ok(&["build", "--profile", "traced"], scratch.path());
+        assert_eq!(uuid(&dsym), uuid(&program));
+
+        scratch.write("src/main.flx", "fn main() with IO {\n    print(\"edited\")\n}\n");
+        flux_ok(&["run", "--profile", "traced"], scratch.path());
+        assert!(!dsym.exists(), "the .dSYM of the program before the edit was kept");
+        flux_ok(&["build", "--profile", "traced"], scratch.path());
+        assert_eq!(uuid(&dsym), uuid(&program));
+    }
+
     #[test]
     fn a_named_bin_and_an_output_path_name_the_executable_ki373() {
         let scratch = Scratch::new("profile-native-bin");
