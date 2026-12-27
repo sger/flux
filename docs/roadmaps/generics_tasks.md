@@ -945,7 +945,7 @@ Ranked by severity; complete as of this writing.
 
 ### High — blockers for calling type classes finished
 
-- [ ] **D1. [KI-071](../known_issues.md#ki-071)** — an instance method captures
+- [ ] **D1. [KI-071](../known_issues_resolved.md#ki-071)** — an instance method captures
       unqualified calls to a module-level function of the same name.
       *Name resolution.*
 - [ ] **D2. [KI-073](../known_issues_resolved.md#ki-073)** — result-directed selection is

@@ -1,0 +1,33 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: Natively a match compares the low byte of a constructor's tag when the
+//      constructors of the type differ in it. The tags of Lemon and Sloe
+//      end in the same byte, so a match here must compare the whole tag, also
+//      when only one of the two is named.
+// parity-expected-stdout-begin
+// ["Lemon 1", "Sloe 2", "Moss"]
+// ["other", "Sloe 2", "other"]
+// parity-expected-stdout-end
+
+type Plant = Lemon(Int) | Sloe(Int) | Moss
+
+fn both(p: Plant) -> String {
+    match p {
+        Lemon(n) -> "Lemon " + to_string(n),
+        Sloe(n) -> "Sloe " + to_string(n),
+        Moss -> "Moss",
+    }
+}
+
+fn one(p: Plant) -> String {
+    match p {
+        Sloe(n) -> "Sloe " + to_string(n),
+        _ -> "other",
+    }
+}
+
+fn main() with IO {
+    let plants = [Lemon(1), Sloe(2), Moss]
+    print(map(plants, both))
+    print(map(plants, one))
+}

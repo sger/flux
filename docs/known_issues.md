@@ -166,6 +166,106 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-362 — An operator on two values of a user type ignores the type's instance
+
+**Severity:** High (`==` gives a silent wrong answer; `<` compiles and then fails) · **Area:** operator desugaring (`is_concrete_operand`, `src/ast/desugar.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fixture for [KI-071](known_issues_resolved.md#ki-071)
+
+```flux
+data W { W(Int) }
+
+instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+fn main() with IO { print(W(2) == W(3)) }
+```
+
+This prints `false`, though the instance says every `W` equals every other. With
+an `Ord<W>` instance, `W(2) < W(3)` stops with `E1009`, "cannot compare Adt with
+OpGreaterThan". An imported type does the same, in its own module too.
+
+An operator becomes a call of its class's method only when the type of an operand
+isn't known. When both are known, it is left as the comparison of built-in values,
+which is right for `Int`, `Float` and `String` but not for a type with an instance.
+In a function with a bound, such as `fn bigger<a: Ord>(x: a, y: a)`, the instance
+is used.
+
+**Workaround:** call the method, `eq(a, b)` or `lt(a, b)`.
+
+### KI-361 — Natively, a program that declares its own `JsonFloat` crashes when it reads a parsed Float
+
+**Severity:** Medium (a crash; it takes a constructor named `JsonFloat`) · **Area:** native backend, C runtime (`flux_json_parse`, `runtime/c/json.c`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fix of [KI-357](known_issues_resolved.md#ki-357)
+
+```flux
+import Flow.Json as Json
+
+type Mine = JsonFloat(Int) | Other
+
+fn main() with IO { print(Json.as_float(Json.parse("1.5"), "x")) }
+```
+
+The VM prints `JsonOk(1.5)`. The native program stops with signal 11, with and
+without the cache.
+
+Two types that share a constructor name and disagree about its Float fields both
+store them boxed. The C runtime builds `JsonFloat` itself and always stores the
+Float raw, so the compiled code reads raw bits as a boxed value.
+
+**Workaround:** name the constructor something else.
+
+### KI-360 — Natively, undoing an edit runs the program as it was before the undo
+
+**Severity:** High (silent wrong output) · **Area:** native backend, reuse of the linked binary (`should_skip_native_relink`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](known_issues_resolved.md#ki-145), while checking when a program is linked again
+
+Run a file natively, edit it, run it, undo the edit and run it again. With
+`fn main() with IO { print(1) }`, then `print(2)`, then `print(1)`:
+
+```
+1
+2
+2
+```
+
+The binary is linked again only when this build compiled an object. After the undo
+every object is in the cache from the first run, so nothing is compiled and the
+binary of the second run is used. The binary's name is the file's name, so two
+programs in different directories with one file name and one cache do the same.
+
+**Workaround:** `--no-cache`.
+
+### KI-358 — Natively, a field read fails when a type in another module shares the constructor's name
+
+**Severity:** High (a correct program compiles and then stops; there is a workaround) · **Area:** native backend, field access across modules; the cause isn't traced · **Verified:** 2026-12-26 (7fb4ad42, `vm`, `vm_opt` and `llvm`) · **From:** the programs for [KI-357](known_issues_resolved.md#ki-357)
+
+```flux
+// Shapes.flx
+module Shapes {
+    public data Shape { Point { x: Int, y: Int } }
+
+    public fn make(x: Int) -> Shape { Point { x: x, y: x + 1 } }
+}
+```
+
+```flux
+// main.flx
+import Shapes
+
+data Cell { Point { a: Int, b: Int } }
+
+fn total(c: Cell) -> Int { c.a + c.b }
+
+fn main() with IO {
+    print(total(Point { a: 1, b: 2 }))
+    let p = Shapes.make(2)
+    print(p.x + p.y)
+}
+```
+
+The VM prints 3 and 5. The native program prints 3 and stops with `E1009`,
+"unwrap called on None", at `p.x + p.y`. The cache plays no part: it fails with
+`--no-cache` too. When `Cell` has no field names, `type Cell = Point(Int, Int)`,
+the read of `p.y` works.
+
+**Workaround:** give the two constructors different names.
+
 ### KI-354 — Natively, `read_stdin` reads one line, where the VM reads all the input
 
 **Severity:** High (a silent wrong answer) · **Area:** native input (`flux_read_line_untaped`, `runtime/c/flux_rt.c`; `read_stdin` maps to it in `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-26 (7abecd7b) · **From:** fixing [KI-352](known_issues_resolved.md#ki-352)
@@ -3050,59 +3150,6 @@ primop does and makes `array_get` a second name for `Flow.Array.get`.
 the bare element and fails out of range. Either is a typing change, so the
 fix needs `cargo xtask verify`.
 
-### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it
-
-**Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
-
-Every program in a project shares one cache, and a module's native object
-is reused by its cache key. The object for `Flow.Result` compiles the
-tags of `Ok` and `Err` into its code, and those tags depend on the whole
-program, not on the module, so a later program can link an object whose
-tags disagree with its own. Built natively one after the other into the
-same cache:
-
-```flux
-// first.flx
-import Flow.Channel as C
-import Flow.Result as R
-
-fn main() with IO {
-    print(1)
-}
-```
-
-```flux
-// second.flx
-import Flow.Fs as Fs
-
-fn main() with IO {
-    let _ = Fs.write_file("f.txt", "payload")
-    println(Fs.read_file_or("f.txt", "MISSING"))
-}
-```
-
-`second.flx` prints `"MISSING"` for a file it has just written. Built on a
-cold cache, with `--no-cache`, or on the VM over the same cache, it prints
-`"payload"`. The second build recompiles `Flow.IoError` and `Flow.Fs` and
-reuses `first.flx`'s `Flow.Result` object. That object has the same file
-name and symbols as the one a cold build of `second.flx` makes, but its
-code compares tags against 6 where the cold one compares against 15
-(`objdump -d` of the two `Result-1528a147….o`). Nothing reports an error.
-
-The tests did not notice because they all ran with `--no-cache` or on an
-empty private cache, so no object was ever built by another program.
-
-Repro: `native_shared_cache_tests::a_program_reads_its_file_after_another_built_the_stdlib`
-(`tests/native_llvm/native_shared_cache_tests.rs`) is ignored for this
-issue. Run it with `--run-ignored only`; un-ignoring it is the failing test
-for a fix. The replay tests stay on a cold cache for the same reason
-(`tests/replay/replay_cli_tests.rs`, `Case::run`): their `fs_writes`
-fixture records `"MISSING"` natively on a seeded one.
-
-Not yet known: which other ADTs' tags move with the program, and whether
-the VM's cached bytecode can disagree the same way. It printed the right
-answer here.
-
 ### KI-144 — On the VM, a fiber on a second worker cannot perform a builtin effect
 
 **Severity:** Medium (loud, and only with more than one worker) · **Area:** VM runtime, async scheduler, effect handlers (`worker_dispatch_loop`, `src/vm/core_dispatch.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** rewriting the flaky `multiworker_sleep_both_overlaps` test
@@ -4246,61 +4293,6 @@ Restoring the capability means making the prelude modules' instance statements
 available to a unit that has no imported implementation — not reinstating the
 Rust bodies, which Stage 8 removed deliberately so there is one source of
 truth.
-
-### KI-071 — An instance method captures unqualified calls to a module-level function of the same name
-
-**Severity:** High (a silent wrong answer, and a crash natively) · **Area:** Type classes / name resolution; the cause isn't traced · **Verified:** 2026-09-03 · **From:** Flume typeclass conversion
-
-> **Re-measured 2026-10-13: does not reproduce.** The program above, with
-> `Ver` wrapping an `Int` and `Ord<Ver>`'s `compare` returning `Int`, prints
-> `true` on the VM and on native, with no crash (checked at `a0111491`).
-> Which change stopped it was not bisected. The likely one is 0.0.8's step 1e:
-> lowering now builds a class-method call only where inference raised a
-> `MethodCall` predicate, and inference resolves the bare `compare` to the
-> module's own function. It stays open until Phase 3 pins it with a fixture.
-
-Declaring an instance inside a module silently rebinds every *unqualified* call
-to a module-level function whose name matches one of the instance's methods.
-
-```flux
-module M {
-    public data Ordering { Lt, Eq, Gt }
-
-    public fn compare(a: Ver, b: Ver) -> Ordering { ... }
-
-    public fn equals(a: Ver, b: Ver) -> Bool {
-        match compare(a, b) { Eq -> true, _ -> false }   // resolves to Ord.compare
-    }
-
-    public instance Eq<Ver> => Ord<Ver> {
-        fn compare(x, y) { ... }                          // returns Int
-    }
-}
-```
-
-`equals(a, a)` returns `false`. The bare `compare(a, b)` reaches the `Ord`
-dispatch stub, which returns `Int`, and the `Ordering` constructor patterns then
-never match. Deleting the `Ord` instance restores the correct answer, which is
-how the capture was isolated.
-
-The two backends do not agree: the VM produces the wrong answer, and **the
-native backend terminates with SIGSEGV**. So this is a parity break and a
-memory-safety failure, not only a scoping defect.
-
-**The capture happens after type checking**, which is why nothing reports it.
-Inference resolves the bare `compare` to the module's own function and types the
-scrutinee as `Ordering`, so the arms check out; the rebinding to the class
-dispatch stub is introduced during lowering, when the `Int` it actually returns
-is no longer checked against anything. Re-verified 2026-09-03 against the fix for
-[KI-072](known_issues_resolved.md#ki-072): that check now reports a constructor pattern from the wrong
-type, including inside a `module` block, and this program is still silent —
-confirming the defect is in lowering, not inference.
-
-**Workaround:** qualify the call (`M.compare(a, b)`), or route internal callers
-to a differently named private helper. Qualified calls are unaffected.
-
-Found by adding `Eq`/`Ord` instances to `Flume.Resolve.Version`, which turned 21
-of its 60 tests red.
 
 ### KI-074 — A lowercase class name is declarable but unusable in a `where` clause
 

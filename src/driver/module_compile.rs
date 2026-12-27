@@ -29,24 +29,6 @@ pub(crate) struct ModuleBuildState {
     pub(crate) skipped: bool,
 }
 
-pub(crate) fn program_has_user_adt_declarations(program: &Program) -> bool {
-    fn block_has_user_adt_declarations(block: &flux::syntax::block::Block) -> bool {
-        block.statements.iter().any(statement_has_user_adt_declarations)
-    }
-
-    fn statement_has_user_adt_declarations(statement: &flux::syntax::statement::Statement) -> bool {
-        match statement {
-            flux::syntax::statement::Statement::Data { .. } => true,
-            flux::syntax::statement::Statement::Module { body, .. } => {
-                block_has_user_adt_declarations(body)
-            }
-            _ => false,
-        }
-    }
-
-    program.statements.iter().any(statement_has_user_adt_declarations)
-}
-
 pub(crate) fn tag_module_diagnostics(
     diags: &mut Vec<Diagnostic>,
     phase: DiagnosticPhase,
@@ -75,12 +57,7 @@ pub(crate) fn build_module_compiler(
     compiler.set_current_module_kind(node.kind);
     compiler.set_strict_require_main(is_entry_module);
     compiler.set_strict_mode(strict_mode);
-    // Number every module's constructors before compiling this one, in a
-    // fixed path order. Each module is compiled by its own `Compiler`, so
-    // without a shared numbering the same constructor is tagged differently
-    // in different objects and a value built in one module fails to match in
-    // another.
-    seed_native_constructor_tags(&mut compiler, nodes_by_path);
+    note_whole_build(&mut compiler, nodes_by_path);
     for dep in &node.imports {
         if let Some(interface) = loaded_interfaces.get(&dep.target_path) {
             compiler.preload_module_interface(interface);
@@ -134,20 +111,14 @@ fn indirect_imports<'a>(
         .collect()
 }
 
-/// Give `compiler` one constructor-tag numbering covering every module in the
-/// build, assigned in sorted path order so it does not depend on map iteration
-/// order or on which modules a given module imports.
-fn seed_native_constructor_tags(
-    compiler: &mut Compiler,
-    nodes_by_path: &HashMap<PathBuf, ModuleNode>,
-) {
-    let mut paths: Vec<&PathBuf> = nodes_by_path.keys().collect();
-    paths.sort();
-    for path in paths {
-        if let Some(node) = nodes_by_path.get(path) {
-            compiler.seed_native_constructor_tags(&node.program);
-            compiler.note_private_types(&node.program);
-        }
+/// Tells `compiler` what it takes from every module of the build, imported or
+/// not, in path order so that the result never depends on a map's order.
+fn note_whole_build(compiler: &mut Compiler, nodes_by_path: &HashMap<PathBuf, ModuleNode>) {
+    let mut nodes: Vec<&ModuleNode> = nodes_by_path.values().collect();
+    nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    for node in nodes {
+        compiler.note_native_constructors(&node.program);
+        compiler.note_private_types(&node.program);
     }
 }
 
@@ -239,68 +210,8 @@ pub(crate) fn log_interface_diff(
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_module_strictness, program_has_user_adt_declarations};
-    use crate::{
-        diagnostics::position::Span,
-        syntax::{
-            Identifier, block::Block, module_graph::ModuleKind, program::Program,
-            statement::Statement, symbol::Symbol,
-        },
-    };
-
-    fn sentinel() -> Identifier {
-        Symbol::SENTINEL
-    }
-
-    #[test]
-    fn detects_top_level_data_declaration() {
-        let program = Program {
-            statements: vec![Statement::Data {
-                is_public: false,
-                name: sentinel(),
-                type_params: Vec::new(),
-                variants: Vec::new(),
-                deriving: Vec::new(),
-                span: Span::default(),
-            }],
-            span: Span::default(),
-            ..Default::default()
-        };
-
-        assert!(program_has_user_adt_declarations(&program));
-    }
-
-    #[test]
-    fn detects_nested_module_data_declaration() {
-        let program = Program {
-            statements: vec![Statement::Module {
-                name: sentinel(),
-                body: Block {
-                    statements: vec![Statement::Data {
-                        is_public: true,
-                        name: sentinel(),
-                        type_params: Vec::new(),
-                        variants: Vec::new(),
-                        deriving: Vec::new(),
-                        span: Span::default(),
-                    }],
-                    span: Span::default(),
-                },
-                span: Span::default(),
-            }],
-            span: Span::default(),
-            ..Default::default()
-        };
-
-        assert!(program_has_user_adt_declarations(&program));
-    }
-
-    #[test]
-    fn ignores_program_without_data_declarations() {
-        let program = Program::new();
-
-        assert!(!program_has_user_adt_declarations(&program));
-    }
+    use super::effective_module_strictness;
+    use crate::syntax::module_graph::ModuleKind;
 
     #[test]
     fn user_entry_disables_strictness_for_flow_stdlib_dependencies() {

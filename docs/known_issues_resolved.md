@@ -6,6 +6,216 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-145 — Natively, a cached stdlib object keeps the constructor tags of the program that built it — FIXED 2026-12-26
+
+**Severity:** High (a silent wrong answer natively) · **Area:** native backend, module cache (`collect_native_constructor_tags`, `src/compiler/mod.rs`) · **Verified:** 2026-12-26 (c45a4907, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** seeding each test's cache with a pre-built stdlib
+
+Every program in a project shares one cache, and a module's native object
+is reused by its cache key. The object for `Flow.Result` compiles the
+tags of `Ok` and `Err` into its code, and those tags depend on the whole
+program, not on the module, so a later program can link an object whose
+tags disagree with its own. Built natively one after the other into the
+same cache:
+
+```flux
+// first.flx
+import Flow.Channel as C
+import Flow.Result as R
+
+fn main() with IO {
+    print(1)
+}
+```
+
+```flux
+// second.flx
+import Flow.Fs as Fs
+
+fn main() with IO {
+    let _ = Fs.write_file("f.txt", "payload")
+    println(Fs.read_file_or("f.txt", "MISSING"))
+}
+```
+
+`second.flx` prints `"MISSING"` for a file it has just written. Built on a
+cold cache, with `--no-cache`, or on the VM over the same cache, it prints
+`"payload"`. The second build recompiles `Flow.IoError` and `Flow.Fs` and
+reuses `first.flx`'s `Flow.Result` object. That object has the same file
+name and symbols as the one a cold build of `second.flx` makes, but its
+code compares tags against 6 where the cold one compares against 15
+(`objdump -d` of the two `Result-1528a147….o`). Nothing reports an error.
+
+The tests did not notice because they all ran with `--no-cache` or on an
+empty private cache, so no object was ever built by another program.
+
+Every declared type was affected; only `None`, `Some`, `Left`, `Right` and lists
+have fixed tags. The VM compares constructors by name, so it can't go wrong this
+way.
+
+**Fixed 2026-12-26.** A constructor's tag is now a hash of its name
+(`constructor_tag`, `src/lir/tags.rs`), so every object agrees on it whichever
+program builds it. OCaml does the same for polymorphic variants, and like OCaml,
+two names with one hash are an error: `E493`, on a native build only.
+
+A match compares only the low byte of the tag when the constructors of the type
+differ in it, since a compare instruction can hold a byte but not a whole tag.
+Without that, `deriv` ran 12.5% more instructions and `rbtree` 6.9%; with it, no
+match-heavy benchmark runs 1% more.
+
+Tests, all in `tests/native_llvm/native_shared_cache_tests.rs` but the last:
+`a_program_reads_its_file_after_another_built_the_stdlib`,
+`a_module_compiles_to_the_same_object_in_any_program_ki145`, which compares the
+objects two programs cache byte for byte, and
+`tests/parity/adt_match_low_byte_clash_ki145.flx`. The replay tests use the
+seeded cache again.
+
+### KI-356 — Natively, a program prints another program's constructor names, or `<adt tag=5>` — FIXED 2026-12-26
+
+**Severity:** High (silent wrong output) · **Area:** native backend, module cache (`emit_user_ctor_name_helper`, `src/lir/emit_llvm.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
+
+```flux
+import Flow.Result as R
+
+type Colour = Red | Green(Int)
+
+fn main() with IO { print([Red, Green(1)]) }
+```
+
+The native program prints `[<adt tag=5>, <adt tag=6>(1)]`, on a cold cache too.
+With `--no-cache` it prints `[Red, Green(1)]`.
+
+The table from tags to names covers the whole program, and it is compiled into the
+first module of the build that declares a type.
+
+- When that is a stdlib module, its object is in the stdlib's archive. The linker
+  finds the runtime's own empty table first and never takes the archive's.
+- When it is a module of the project, its cached object keeps the names of the
+  program that built it. The next program, which declares other types, prints
+  `[Apple, Pear(1)]` for `[Red, Green(1)]`.
+
+Repro: the two `_ki356` tests in `tests/native_llvm/native_shared_cache_tests.rs`.
+
+**Fixed 2026-12-26.** The table is in the small object made for each program, which
+is linked directly (`compile_program_object`, `src/driver/pipeline/native/mod.rs`),
+and no module's object has it. No test had caught this because the native tests
+that print constructors ran with `--no-cache`.
+
+### KI-357 — Natively, a cached module reads or writes a constructor's Float fields in the wrong form — FIXED 2026-12-26
+
+**Severity:** High (a correct program crashes) · **Area:** native backend, module cache (`record_raw_float_fields`, `src/core/mod.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the fix of [KI-145](#ki-145), by reading what a cached object holds
+
+A constructor stores its last fields declared `Float` as raw bits. Constructors
+are known by name, so when two types in a program share a constructor name and
+disagree about its Float fields, both store them boxed. That depends on the whole
+program, and a cached module's key doesn't say so.
+
+Built natively one after the other into the same cache, with a module `Shapes`
+whose `Point` has two Floats: `first.flx` only prints `Shapes.make(2.5).y`.
+`second.flx` prints the same and also declares `type Cell = Point(Int, Int)`. It
+reuses the `Shapes` object of `first.flx`, which stores the Floats raw, reads
+them as boxed and stops with signal 11. On a cold cache it prints `3.5`.
+
+Repro: `a_shared_constructor_name_rebuilds_a_module_with_raw_floats_ki357` in
+`tests/native_llvm/native_shared_cache_tests.rs`.
+
+**Fixed 2026-12-26.** When such a disagreement changes the layout of a constructor
+that a module can reach, the constructor's name is part of the key of that module's
+object (`clashes_in_layout_of`, `src/driver/pipeline/native/constructors.rs`).
+Without one the key is as before, so programs still share the standard library. No
+test had caught this because none built two programs that disagree into one cache.
+
+### KI-359 — Natively, a cached module's effect isn't handled by another program — FIXED 2026-12-26
+
+**Severity:** High (a correct program stops) · **Area:** native backend, module cache (`lower_perform_aether`, `src/lir/lower.rs`) · **Verified:** 2026-12-26 (7fb4ad42, `vm` and `llvm`) · **From:** the object test of [KI-145](#ki-145), which compares what two programs cache
+
+```flux
+// Logs.flx
+module Logs {
+    effect Log { emit: String -> Int }
+
+    public fn note(s: String) -> Int with Log { perform Log.emit(s) }
+}
+```
+
+Two programs handle `Log` around `Logs.note("a")`. The second also declares a type
+and imports `Flow.Fs`. Built natively after the first into the same cache, it
+stops with `flux_perform: unhandled effect`. On a cold cache, and on the VM, it
+prints its result.
+
+An effect and its operations are known at run time by the numbers of their names in
+the compiler's table of names, which depend on everything the program names. The
+cached `Logs` performs the first program's number and the second program handles
+another one. A number that belongs to another effect would run the wrong handler.
+[KI-025](known_issues.md#ki-025) is the same mistake in the VM's cache.
+
+Repro: `a_program_handles_an_effect_of_a_shared_module_ki359` in
+`tests/native_llvm/native_shared_cache_tests.rs`.
+
+**Fixed 2026-12-26.** Natively, effects and operations are known by a hash of their
+names (`effect_tag`, `src/lir/tags.rs`). No test had caught this because the tests
+of effects across modules built one program for each cache.
+
+### KI-071 — An instance method captures unqualified calls to a module-level function of the same name — NOT REPRODUCIBLE 2026-12-26
+
+**Severity:** High (a silent wrong answer, and a crash natively) · **Area:** Type classes / name resolution; the cause isn't traced · **Verified:** 2026-09-03 · **From:** Flume typeclass conversion
+
+> **Re-measured 2026-10-13: does not reproduce.** The program above, with
+> `Ver` wrapping an `Int` and `Ord<Ver>`'s `compare` returning `Int`, prints
+> `true` on the VM and on native, with no crash (checked at `a0111491`).
+> Which change stopped it was not bisected. The likely one is 0.0.8's step 1e:
+> lowering now builds a class-method call only where inference raised a
+> `MethodCall` predicate, and inference resolves the bare `compare` to the
+> module's own function. It stays open until Phase 3 pins it with a fixture.
+
+Declaring an instance inside a module silently rebinds every *unqualified* call
+to a module-level function whose name matches one of the instance's methods.
+
+```flux
+module M {
+    public data Ordering { Lt, Eq, Gt }
+
+    public fn compare(a: Ver, b: Ver) -> Ordering { ... }
+
+    public fn equals(a: Ver, b: Ver) -> Bool {
+        match compare(a, b) { Eq -> true, _ -> false }   // resolves to Ord.compare
+    }
+
+    public instance Eq<Ver> => Ord<Ver> {
+        fn compare(x, y) { ... }                          // returns Int
+    }
+}
+```
+
+`equals(a, a)` returns `false`. The bare `compare(a, b)` reaches the `Ord`
+dispatch stub, which returns `Int`, and the `Ordering` constructor patterns then
+never match. Deleting the `Ord` instance restores the correct answer, which is
+how the capture was isolated.
+
+The two backends do not agree: the VM produces the wrong answer, and **the
+native backend terminates with SIGSEGV**. So this is a parity break and a
+memory-safety failure, not only a scoping defect.
+
+**The capture happens after type checking**, which is why nothing reports it.
+Inference resolves the bare `compare` to the module's own function and types the
+scrutinee as `Ordering`, so the arms check out; the rebinding to the class
+dispatch stub is introduced during lowering, when the `Int` it actually returns
+is no longer checked against anything. Re-verified 2026-09-03 against the fix for
+[KI-072](#ki-072): that check now reports a constructor pattern from the wrong
+type, including inside a `module` block, and this program is still silent —
+confirming the defect is in lowering, not inference.
+
+**Workaround:** qualify the call (`M.compare(a, b)`), or route internal callers
+to a differently named private helper. Qualified calls are unaffected.
+
+Found by adding `Eq`/`Ord` instances to `Flume.Resolve.Version`, which turned 21
+of its 60 tests red.
+
+**Closed 2026-12-26.** `tests/parity/method_named_like_a_module_function_ki071.flx`
+has the program above as a module of its own, where `equals` calls the bare
+`compare` and the module's `Ord` instance has a method of that name. It prints the
+right answers on `vm`, `vm_opt`, `llvm` and `llvm_opt`, and with the cache. The
+change that stopped it wasn't looked for.
+
 ### KI-286 — A call to a function with a class bound is refused with E056 when its body compares the values with an operator — FIXED 2026-12-23
 
 **Severity:** Medium (loud: a valid program doesn't compile; there is a workaround) · **Area:** the arity check (`check_known_call_arity` in `src/compiler/expression.rs`) after operators become method calls (`src/ast/desugar.rs`); the cause isn't proven · **Verified:** 2026-12-11 (0d5d14a2), and as far back as e1f1a90b · **From:** writing the `rbtree_poly` benchmark

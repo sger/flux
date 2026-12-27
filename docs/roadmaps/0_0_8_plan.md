@@ -671,7 +671,7 @@ show_all = λ__dict_Enc. λxs. enc(__dict_Enc_List(__dict_Enc), xs)
 | KI | VM | LLVM | Moved |
 |---|---|---|---|
 | [KI-073](../known_issues_resolved.md#ki-073) | `"42"` | `"42"` | **Fixed** by `997aa0ea`. `syntax_tour` passes parity. |
-| [KI-071](../known_issues.md#ki-071) | `true` | `true` | **Does not reproduce.** No crash, and both backends agree. |
+| [KI-071](../known_issues_resolved.md#ki-071) | `true` | `true` | **Does not reproduce.** No crash, and both backends agree. |
 | [KI-076](../known_issues_resolved.md#ki-076) | E1000 | `9` | **LLVM only.** The VM still fails; see the KI. |
 
 KI-076's evidence is right on the VM too: the `<=` in `bigger` is a
@@ -847,7 +847,7 @@ let s: String = via(42)                               // native prints "42"
   - Verify on the VM first, then native.
 - [ ] **3b. KI-076.** Expected to be fixed by Phase 1. If it isn't, make the
   operator path read evidence.
-- [ ] **3c. KI-071.** Lowering must not rebind a name that inference resolved to
+- [x] **3c. KI-071.** Lowering must not rebind a name that inference resolved to
   the module function. Consume inference's resolution instead of re-resolving.
 - [ ] **3d. KI-086 — default methods as ordinary functions** (GHC's `$dm`,
   [§3](../internals/typeclass_ghc_analysis.md)).

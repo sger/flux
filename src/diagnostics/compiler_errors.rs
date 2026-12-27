@@ -1128,6 +1128,20 @@ pub const TUPLE_INDEX_OUT_OF_RANGE: ErrorCode = ErrorCode {
     hint: Some("Tuple indices start at 0 and stop one short of the tuple's width."),
 };
 
+/// Two constructors of a native program hash to the same tag (KI-145).
+///
+/// The VM compares constructors by name, so only a native build reports it.
+pub const CONSTRUCTOR_TAG_CLASH: ErrorCode = ErrorCode {
+    code: "E493",
+    title: "CONSTRUCTOR TAG CLASH",
+    error_type: ErrorType::Compiler,
+    message: "A native build can't tell the constructors `{}` and `{}` apart.",
+    hint: Some(
+        "Rename one of them. Your program is correct: natively a constructor is known by a \
+         number made from its name, and these two names give the same number.",
+    ),
+};
+
 /// Proposal 0183 R3: dictionary resolution ran out of budget.
 ///
 /// An instance context that grows its argument at every step —

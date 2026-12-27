@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::core::CorePrimOp;
+use crate::lir::tags::{CONS_TAG, LEFT_TAG, RIGHT_TAG, SOME_TAG, constructor_tag};
 use crate::lir::*;
 use crate::llvm::codegen::builtins;
 use crate::llvm::ir::{
@@ -41,10 +42,6 @@ const FLUX_YIELD_FINAL: i64 = 26;
 const FLUX_OBJ_FLOAT: i64 = 0xF8;
 /// Object tag of an Int's box (must match FLUX_OBJ_BIGINT in flux_rt.h).
 const FLUX_OBJ_BIGINT: i64 = 0xF6;
-
-// ADT constructor tag IDs (must match lir/lower.rs and llvm/codegen/adt.rs)
-const SOME_TAG: i32 = 1;
-const LEFT_TAG: i32 = 2;
 
 /// True when the yield-based algebraic-effect runtime is active (Proposal
 /// 0162 Phase 3). Enabled by default since the program-level gate in
@@ -114,8 +111,6 @@ fn is_dict_lir_function(func: &LirFunction) -> bool {
 fn is_module_local_copy(func: &LirFunction) -> bool {
     crate::core::passes::spec_args::is_copy_name(&func.qualified_name)
 }
-const RIGHT_TAG: i32 = 3;
-const CONS_TAG: i32 = 4;
 
 // ── Public entry point ──────────────────────────────────────────────────────
 
@@ -223,8 +218,7 @@ pub fn emit_llvm_module_with_debug(
     // Emit prelude (pointer-tag helpers, dup/drop declarations, arithmetic).
     crate::llvm::codegen::emit_prelude_and_arith(&mut module);
     // Emit ADT/tuple/closure support types and helpers.
-    let empty_metadata = crate::llvm::codegen::AdtMetadata::default();
-    crate::llvm::codegen::emit_adt_support(&mut module, &empty_metadata);
+    crate::llvm::codegen::emit_adt_support(&mut module);
     crate::llvm::codegen::emit_closure_support(&mut module);
     let support_function_count = module.functions.len();
 
@@ -340,7 +334,7 @@ pub fn emit_llvm_module_with_debug(
     statics.emit(&mut module);
 
     if export_user_ctor_name_helper {
-        emit_user_ctor_name_helper(&mut module, program);
+        emit_user_ctor_name_helper(&mut module, &program.constructors);
     }
 
     if INLINE_SHELL_FREE && needed_decls.contains("flux_free_shell") {
@@ -437,13 +431,18 @@ pub fn emit_llvm_module_with_debug(
     module
 }
 
-fn emit_user_ctor_name_helper(module: &mut LlvmModule, program: &LirProgram) {
-    let mut ctor_entries: Vec<(i32, String)> = program
-        .constructor_tags
-        .iter()
-        .filter_map(|(name, &tag)| (tag > CONS_TAG).then_some((tag, name.clone())))
-        .collect();
-    ctor_entries.sort_by_key(|(tag, _)| *tag);
+/// Adds `flux_user_ctor_name`, by which the C runtime prints a value: a
+/// constructor's name from its tag.
+///
+/// @KI-356: the table names the constructors of the whole program, so it
+/// can't go in an object that another program links.
+pub fn emit_user_ctor_name_helper<'a>(
+    module: &mut LlvmModule,
+    constructors: impl IntoIterator<Item = &'a String>,
+) {
+    let mut ctor_entries: Vec<(i32, &String)> =
+        constructors.into_iter().map(|name| (constructor_tag(name), name)).collect();
+    ctor_entries.sort();
 
     if ctor_entries.is_empty() {
         return;
@@ -461,7 +460,7 @@ fn emit_user_ctor_name_helper(module: &mut LlvmModule, program: &LirProgram) {
 
     for (index, (tag, name)) in ctor_entries.iter().enumerate() {
         let bytes = {
-            let mut raw = name.clone().into_bytes();
+            let mut raw = String::clone(name).into_bytes();
             raw.push(0);
             raw
         };
@@ -936,30 +935,25 @@ impl<'a> FnEmitter<'a> {
     /// Constructor tags for `Result` / `IoError`, in the order the C runtime's
     /// recoverable-I/O functions expect them.
     ///
-    /// Tags are assigned per compilation from the program's data
-    /// declarations, so they cannot be fixed in the runtime. The fallbacks
-    /// only apply when a program never declares the constructor, in which case
-    /// the value is unreachable anyway.
+    /// The runtime takes tags as arguments, so it never has to repeat how the
+    /// compiler makes one from a name.
     fn io_result_tag_args(&self) -> Vec<(LlvmType, LlvmOperand)> {
-        let tag = |name: &str, fallback: i32| {
-            self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-        };
         // Every IoErrorKind variant declared in Flow.IoError must appear here.
         // A kind that is missing is one the native backend can never report,
         // which surfaces as a VM/native parity divergence rather than a build
         // error. Order must match FLUX_IO_TAGS_DECL in flux_rt.h.
         vec![
-            (LlvmType::i32(), self.i32_const(tag("Ok", 16))),
-            (LlvmType::i32(), self.i32_const(tag("Err", 17))),
-            (LlvmType::i32(), self.i32_const(tag("IoError", 18))),
-            (LlvmType::i32(), self.i32_const(tag("NotFound", 19))),
-            (LlvmType::i32(), self.i32_const(tag("PermissionDenied", 20))),
-            (LlvmType::i32(), self.i32_const(tag("AlreadyExists", 21))),
-            (LlvmType::i32(), self.i32_const(tag("NotADirectory", 22))),
-            (LlvmType::i32(), self.i32_const(tag("IsADirectory", 23))),
-            (LlvmType::i32(), self.i32_const(tag("DirectoryNotEmpty", 24))),
-            (LlvmType::i32(), self.i32_const(tag("Interrupted", 25))),
-            (LlvmType::i32(), self.i32_const(tag("Other", 26))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("Ok"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("Err"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("IoError"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("NotFound"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("PermissionDenied"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("AlreadyExists"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("NotADirectory"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("IsADirectory"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("DirectoryNotEmpty"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("Interrupted"))),
+            (LlvmType::i32(), self.i32_const(constructor_tag("Other"))),
         ]
     }
 
@@ -2334,10 +2328,10 @@ impl<'a> FnEmitter<'a> {
             }
             return;
         }
-        // Some fiber shims need program-specific constructor tags. The LLVM
-        // emitter supplies them because the C runtime cannot know those tags.
+        // Some fiber shims build Flux values, so they take the tags of the
+        // constructors they build.
         if let CorePrimOp::FiberNewScope = op {
-            let tag = self.program.constructor_tags.get("Scope").copied().unwrap_or(5); // 5 = first user ADT tag (matches lir/lower.rs)
+            let tag = constructor_tag("Scope");
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
@@ -2350,9 +2344,9 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::FiberTry = op {
-            let ok_tag = self.program.constructor_tags.get("Ok").copied().unwrap_or(5);
-            let err_tag = self.program.constructor_tags.get("Err").copied().unwrap_or(6);
-            let panicked_tag = self.program.constructor_tags.get("Panicked").copied().unwrap_or(7);
+            let ok_tag = constructor_tag("Ok");
+            let err_tag = constructor_tag("Err");
+            let panicked_tag = constructor_tag("Panicked");
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
@@ -2370,8 +2364,8 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::EventPoll = op {
-            let ready_tag = self.program.constructor_tags.get("Ready").copied().unwrap_or(5);
-            let pending_tag = self.program.constructor_tags.get("Pending").copied().unwrap_or(6);
+            let ready_tag = constructor_tag("Ready");
+            let pending_tag = constructor_tag("Pending");
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
@@ -2388,26 +2382,23 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::HttpParseRequest = op {
-            let tag = |name: &str, fallback: i32| {
-                self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-            };
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
                 dst_local,
                 "flux_http_parse_request",
                 vec![
-                    (LlvmType::i32(), self.i32_const(tag("HttpNeedMore", 5))),
-                    (LlvmType::i32(), self.i32_const(tag("HttpParsed", 6))),
-                    (LlvmType::i32(), self.i32_const(tag("HttpParseFailure", 7))),
-                    (LlvmType::i32(), self.i32_const(tag("Request", 8))),
-                    (LlvmType::i32(), self.i32_const(tag("Get", 9))),
-                    (LlvmType::i32(), self.i32_const(tag("Post", 10))),
-                    (LlvmType::i32(), self.i32_const(tag("Put", 11))),
-                    (LlvmType::i32(), self.i32_const(tag("Delete", 12))),
-                    (LlvmType::i32(), self.i32_const(tag("Patch", 13))),
-                    (LlvmType::i32(), self.i32_const(tag("Head", 14))),
-                    (LlvmType::i32(), self.i32_const(tag("Options", 15))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpNeedMore"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpParsed"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpParseFailure"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Request"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Get"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Post"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Put"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Delete"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Patch"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Head"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Options"))),
                     (LlvmType::i64(), self.var(args[0])),
                     (LlvmType::i64(), self.var(args[1])),
                 ],
@@ -2417,17 +2408,14 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::HttpParseUrl = op {
-            let tag = |name: &str, fallback: i32| {
-                self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-            };
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
                 dst_local,
                 "flux_http_parse_url",
                 vec![
-                    (LlvmType::i32(), self.i32_const(tag("HttpUrlParsed", 5))),
-                    (LlvmType::i32(), self.i32_const(tag("HttpUrlFailure", 6))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpUrlParsed"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpUrlFailure"))),
                     (LlvmType::i64(), self.var(args[0])),
                 ],
                 ret_ty,
@@ -2436,22 +2424,19 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::HttpWriteRequest = op {
-            let tag = |name: &str, fallback: i32| {
-                self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-            };
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
                 dst_local,
                 "flux_http_write_request",
                 vec![
-                    (LlvmType::i32(), self.i32_const(tag("Get", 5))),
-                    (LlvmType::i32(), self.i32_const(tag("Post", 6))),
-                    (LlvmType::i32(), self.i32_const(tag("Put", 7))),
-                    (LlvmType::i32(), self.i32_const(tag("Delete", 8))),
-                    (LlvmType::i32(), self.i32_const(tag("Patch", 9))),
-                    (LlvmType::i32(), self.i32_const(tag("Head", 10))),
-                    (LlvmType::i32(), self.i32_const(tag("Options", 11))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Get"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Post"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Put"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Delete"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Patch"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Head"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Options"))),
                     (LlvmType::i64(), self.var(args[0])),
                     (LlvmType::i64(), self.var(args[1])),
                     (LlvmType::i64(), self.var(args[2])),
@@ -2464,19 +2449,16 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::HttpParseResponse = op {
-            let tag = |name: &str, fallback: i32| {
-                self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-            };
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
                 dst_local,
                 "flux_http_parse_response",
                 vec![
-                    (LlvmType::i32(), self.i32_const(tag("HttpResponseNeedMore", 5))),
-                    (LlvmType::i32(), self.i32_const(tag("HttpResponseParsed", 6))),
-                    (LlvmType::i32(), self.i32_const(tag("HttpResponseFailure", 7))),
-                    (LlvmType::i32(), self.i32_const(tag("Response", 8))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpResponseNeedMore"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpResponseParsed"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("HttpResponseFailure"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("Response"))),
                     (LlvmType::i64(), self.var(args[0])),
                 ],
                 ret_ty,
@@ -2484,11 +2466,9 @@ impl<'a> FnEmitter<'a> {
             return;
         }
 
-        // TryReadFile builds Ok/Err/IoError values, so the C runtime needs
-        // this program's constructor tags. Tags are assigned per compilation.
-        // Fs mutations return Result<Unit, IoError>, so the C runtime needs
-        // this program's constructor tags. Predicates return Bool and are
-        // plain calls handled by the generic path.
+        // Fs mutations return Result<Unit, IoError>, so the C runtime takes the
+        // tags of those constructors. Predicates return Bool and are plain
+        // calls handled by the generic path.
         if matches!(
             op,
             CorePrimOp::FsWriteFile
@@ -2523,8 +2503,7 @@ impl<'a> FnEmitter<'a> {
         // FsMetadata builds a FileMeta record, so it needs that constructor's
         // tag in addition to the shared Result/IoError ones.
         if let CorePrimOp::FsMetadata = op {
-            let file_meta_tag =
-                self.program.constructor_tags.get("FileMeta").copied().unwrap_or(27);
+            let file_meta_tag = constructor_tag("FileMeta");
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             let mut call_args = self.io_result_tag_args();
@@ -2537,8 +2516,7 @@ impl<'a> FnEmitter<'a> {
         // ProcRun builds a ProcOutput record, so like FsMetadata it needs that
         // constructor's tag alongside the shared Result/IoError ones.
         if let CorePrimOp::ProcRun = op {
-            let proc_output_tag =
-                self.program.constructor_tags.get("ProcOutput").copied().unwrap_or(28);
+            let proc_output_tag = constructor_tag("ProcOutput");
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             let mut call_args = self.io_result_tag_args();
@@ -2559,26 +2537,23 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::JsonParse = op {
-            let tag = |name: &str, fallback: i32| {
-                self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-            };
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
                 dst_local,
                 "flux_json_parse",
                 vec![
-                    (LlvmType::i32(), self.i32_const(tag("JsonNull", 5))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonBool", 6))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonNumber", 7))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonInt", 8))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonFloat", 9))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonString", 10))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonArray", 11))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonObject", 12))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonError", 13))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonOk", 14))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonErr", 15))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonNull"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonBool"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonNumber"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonInt"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonFloat"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonString"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonArray"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonObject"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonError"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonOk"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonErr"))),
                     (LlvmType::i64(), self.var(args[0])),
                 ],
                 ret_ty,
@@ -2587,23 +2562,20 @@ impl<'a> FnEmitter<'a> {
         }
 
         if let CorePrimOp::JsonStringify = op {
-            let tag = |name: &str, fallback: i32| {
-                self.program.constructor_tags.get(name).copied().unwrap_or(fallback)
-            };
             let dst_local = dst.map(|d| self.var_local(d));
             let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
             self.call_c(
                 dst_local,
                 "flux_json_stringify",
                 vec![
-                    (LlvmType::i32(), self.i32_const(tag("JsonNull", 5))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonBool", 6))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonNumber", 7))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonInt", 8))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonFloat", 9))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonString", 10))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonArray", 11))),
-                    (LlvmType::i32(), self.i32_const(tag("JsonObject", 12))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonNull"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonBool"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonNumber"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonInt"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonFloat"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonString"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonArray"))),
+                    (LlvmType::i32(), self.i32_const(constructor_tag("JsonObject"))),
                     (LlvmType::i64(), self.var(args[0])),
                 ],
                 ret_ty,
@@ -3962,6 +3934,14 @@ impl<'a> FnEmitter<'a> {
             extract_label
         };
 
+        // The low byte is enough when the constructors of the type differ in
+        // it. Every target is little-endian, so it is the tag's first byte.
+        let by_byte = adt_arms.iter().all(
+            |arm| matches!(&arm.tag, CtorTag::Named(name) if self.program.byte_tags.contains(name)),
+        );
+        let (tag_ty, tag_bits, tag_align) =
+            if by_byte { (LlvmType::i8(), 8, 1) } else { (LlvmType::i32(), 32, 4) };
+
         // Build ADT dispatch cases.
         let mut adt_cases: Vec<(LlvmConst, LabelId)> = Vec::new();
         for arm in &adt_arms {
@@ -3970,18 +3950,17 @@ impl<'a> FnEmitter<'a> {
                 CtorTag::Left => LEFT_TAG,
                 CtorTag::Right => RIGHT_TAG,
                 CtorTag::Cons => CONS_TAG,
-                CtorTag::Named(name) => {
-                    self.program.constructor_tags.get(name.as_str()).copied().unwrap_or(5)
-                }
+                CtorTag::Named(name) => constructor_tag(name),
                 _ => continue,
             };
             let target = emit_extract_block(self, arm, false);
-            adt_cases.push((LlvmConst::Int { bits: 32, value: tag_val as i128 }, target));
+            let tag_val = if by_byte { tag_val & 0xff } else { tag_val };
+            adt_cases.push((LlvmConst::Int { bits: tag_bits, value: tag_val as i128 }, target));
         }
 
         // The ADT dispatch block: extract ctor_tag THEN switch.
         // Inline ADT tag extraction (Phase 4, Proposal 0140):
-        // inttoptr → GEP %FluxAdt field 0 → load i32
+        // inttoptr → GEP %FluxAdt field 0 → load
         let adt_dispatch_label = LabelId(format!("match.adt.{}", self.next_tmp));
         self.next_tmp += 1;
         let adt_ptr = LlvmLocal(format!("match.adtptr.{}", self.next_tmp));
@@ -4008,16 +3987,16 @@ impl<'a> FnEmitter<'a> {
             },
             LlvmInstr::Load {
                 dst: adt_tag.clone(),
-                ty: LlvmType::i32(),
+                ty: tag_ty.clone(),
                 ptr: LlvmOperand::Local(adt_tag_ptr),
-                align: Some(4),
+                align: Some(tag_align),
             },
         ];
         self.extra_blocks.push(LlvmBlock {
             label: adt_dispatch_label.clone(),
             instrs: adt_tag_instrs,
             term: LlvmTerminator::Switch {
-                ty: LlvmType::i32(),
+                ty: tag_ty,
                 scrutinee: LlvmOperand::Local(adt_tag),
                 default: self.label(default),
                 cases: adt_cases,
