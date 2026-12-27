@@ -1,0 +1,23 @@
+// parity: vm, llvm, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-368: natively, a lambda in a top-level `let` never released an argument it
+//       only reads.
+// parity-expected-stdout-begin
+// 22
+// 22
+// (101, "hundred")
+// parity-expected-stdout-end
+import Flow.Array as Array
+
+let measures = [\(xs: Array<Int>) -> Array.length(xs), \(xs: Array<Int>) -> Array.length(xs) * 10]
+let named = (\(xs: Array<Int>) -> Array.length(xs) + 100, "hundred")
+
+fn total(fs: List<(Array<Int>) -> Int>, n: Int) -> Int {
+    match fs { [f | rest] -> f([|n, n|]) + total(rest, n), _ -> 0 }
+}
+
+fn main() with IO {
+    print(total(measures, 3))
+    print(total(measures, 4))
+    match named { (f, label) -> print((f([|1|]), label)) }
+}

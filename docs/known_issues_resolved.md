@@ -6,6 +6,24 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-368 — Natively, a lambda in a top-level `let` never releases an argument it only reads — FIXED 2026-12-27
+
+**Severity:** Medium (a leak for each call) · **Area:** native lowering (`lower_program_with_interner_and_externs`, `src/lir/lower.rs`) · **Verified:** 2026-12-27 (fc845b6f, `--native --leak-check`) · **From:** fixing [KI-211](#ki-211)
+
+```flux
+import Flow.Array as Array
+let measures = [\(xs: Array<Int>) -> Array.length(xs)]
+fn first(fs: List<(Array<Int>) -> Int>, n: Int) -> Int { match fs { [f | _] -> f([|n, n|]), _ -> 0 } }
+fn main() with IO { print(first(measures, 3)) }   // 2, and 1 Array live at exit
+```
+
+**Fixed 2026-12-27.** Native code builds a top-level value again where it is used
+([KI-290](known_issues.md#ki-290)), and built it from the program as it was before the
+releases were placed. It now uses the planned form (`TopLevelValue`, `src/lir/lower.rs`). The
+top-level `let`s in the tests held data and no functions.
+
+Test: `tests/parity/top_level_lambda_argument_ki368.flx`.
+
 ### KI-353 — A class instance isn't found in a file that doesn't import the type's module — FIXED 2026-12-27
 
 **Severity:** Medium (loud, with a workaround) · **Area:** module compilation (`build_module_compiler`, `src/driver/module_compile.rs`), instance collection · **Verified:** 2026-12-26 (0f142ee5, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-344](known_issues_resolved.md#ki-344)
