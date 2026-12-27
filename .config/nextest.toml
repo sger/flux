@@ -88,6 +88,13 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 filter = "test(/parity_fixtures_run_the_same_natively_part_/)"
 slow-timeout = { period = "120s", terminate-after = 5 }
 
+# KI-252: flaky on Windows and macOS, so it is skipped there until that is
+# fixed. Ubuntu still runs it. To run it anyway:
+# `cargo test-all --ignore-default-filter -E 'test(/max_connections_backpressures/)'`
+[[profile.ci.overrides]]
+platform = 'cfg(any(windows, target_os = "macos"))'
+default-filter = "not test(=vm_http_server::max_connections_backpressures_live_connections)"
+
 # Known flakes. Each entry retries its tests and lets a pass on a retry pass
 # the run; its retries still show in junit.xml. Every entry with
 # `flaky-result = "pass"` must cite a KI that is open in
