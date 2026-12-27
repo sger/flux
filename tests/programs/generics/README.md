@@ -24,7 +24,7 @@ The release split this corpus is measured against
 The split between the last two is not taxonomy for its own sake. The
 `examples/` snapshot harness is compile-only, so a gap whose symptom is at run
 time records as `ok` with no diagnostics and pins nothing — compare
-`generics__failing__runtime__ki_326_nested_constrained_fn.snap`, which says
+`generics__failing__runtime__ki_366_unannotated_operator.snap`, which says
 `ok`, with the real symptom in `tests/snapshots/generics_runtime/`.
 
 ### Files whose name starts with a capital
@@ -66,6 +66,7 @@ compiles clean on its own, and only misbehaves once something calls into it.
 | `constraint_where_single.flx` | `where Show<a>` |
 | `constraint_where_multiple.flx` | `where Eq<a>, Show<a>` |
 | `constrained_fn_as_value.flx` | **KI-090:** a constrained function passed as a value keeps its dictionary |
+| `class_method_as_value.flx` | **KI-327:** a class method passed as a value is its instance's method |
 | `constraint_nested_function.flx` | **KI-326:** a nested function with a constraint gets its dictionary |
 
 The four constraint files keep near-identical bodies so the diff between them
@@ -116,7 +117,7 @@ Codes were measured on 2026-09-11, not copied from the roadmap.
 | `failing/compile/ki_074_lowercase_class_in_where.flx` | `E034` | a lowercase class name is declarable but unusable in `where` | KI-074 |
 | `failing/compile/ki_075_inline_bound_multiparam_class.flx` | `E489`, `E444` | `<a: C>` on a multi-parameter class, with a hint that cannot be followed | KI-075 |
 | `failing/compile/grammar_0182_multiple_superclasses.flx` | `E034` | more than one superclass | proposal 0182 |
-| `failing/runtime/ki_327_method_as_value.flx` | `E1000` | a class method passed as a value has no dictionary | KI-327, High |
+| `failing/runtime/ki_366_unannotated_operator.flx` | none | an operator in a function without annotations ignores the type's instance: it prints `false` for `true` | KI-366, High, 0.0.8 |
 | `failing/compile/Ki086Greet.flx` | `E004` | a class default body cannot call a sibling method inside a `module` | KI-086, High, 0.0.8 |
 | `failing/degraded/ki_098_despecialised_two_instantiations.flx` | none | a generalized helper used at **two** types loses its representation | KI-098, Low, 0.0.8 |
 

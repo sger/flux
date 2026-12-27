@@ -1,11 +1,11 @@
 ---
 source: tests/error_fixtures/runtime_error_fixtures_snapshots.rs
 ---
-Fixture: tests/programs/generics/failing/runtime/ki_327_method_as_value.flx
+Fixture: tests/programs/generics/failing/runtime/ki_366_unannotated_operator.flx
 == vm ==
-status: 1
+status: 0
 stdout:
-<empty>
+false
 stderr:
 [ 1 of 18] Compiling  Add
 [ 2 of 18] Compiling  Assert
@@ -24,16 +24,5 @@ stderr:
 [15 of 18] Compiling  Semigroup
 [16 of 18] Compiling  Show
 [17 of 18] Compiling  String
-[18 of 18] Compiling  ki_327_method_as_value
+[18 of 18] Compiling  ki_366_unannotated_operator
 [cfg→vm] Running via CFG → bytecode VM backend...
-• 1 error • tests/programs/generics/failing/runtime/ki_327_method_as_value.flx
-error[E1000]: wrong number of arguments: want=2, got=1
-
-  tests/programs/generics/failing/runtime/ki_327_method_as_value.flx:13:11
-   |
-13 |     print(f(1))
-   |           ^^^^
-
-Stack trace:
-  at main (tests/programs/generics/failing/runtime/ki_327_method_as_value.flx:13:11)
-  at <main>
