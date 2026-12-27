@@ -1769,13 +1769,27 @@ Three tests failed once and passed on their retry, each on `windows-latest`:
   but that is fixed, and a taken port fails at once rather than hanging.
 
 In each the client got an empty response or none. Ubuntu and macOS passed
-the same commits. Whether `main` flakes the same way on Windows isn't
-known yet: `bench/effects` changes how the VM runs effect handlers (KI-227,
-KI-233, KI-237, KI-238, KI-243, KI-248), and VM async runs on them, so this
-may be a regression of that branch.
+the same commits.
+
+`max_connections_backpressures_live_connections` is the worst of them, and
+`bench/effects` didn't cause it: `main` had failed the same way on 2026-11-09,
+after pull request #75. It failed in 12 CI jobs from then to 2026-12-27, for
+two reasons:
+
+- On Windows, in 8 jobs, the second connection got an empty response. It
+  passed on the retry each time. The cause is unknown.
+- On macOS, in 4 jobs, the first connection was refused for 3 seconds, the
+  test's limit. The test runs its program with `--no-cache`, so the standard
+  library is compiled before the server starts, and a loaded runner needs
+  about that long. Two of the four failed on the retry too. A longer limit
+  that stops early when the program exits should fix this one.
+
+CI skips that test on Windows and macOS until both are fixed
+(`.config/nextest.toml`); Ubuntu runs it.
 
 `handler_timeout_does_not_break_graceful_shutdown_drain` is ignored on
-Windows until this is understood. The other two still run.
+Windows until this is understood. `empty_streaming_response_writes_only_terminator`
+still runs everywhere.
 
 ### KI-247 — A perform to a clause that runs in place costs about 340 instructions natively, where OCaml 5's costs about 136
 
