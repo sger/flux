@@ -6,7 +6,7 @@
 // true
 // true
 // false
-// false
+// true
 // true
 // parity-expected-stdout-end
 
@@ -32,7 +32,7 @@ fn main() with IO {
     print(Down(3) < Down(1))    // true
     print(Down(3) <= Down(3))   // true
     print(Down(3) > Down(1))    // false
-    print(Down(3) >= Down(5))   // false
+    print(Down(3) >= Down(5))   // true
     let first = \d -> d < Down(2)
     print(first(Down(9)))       // true
 }
