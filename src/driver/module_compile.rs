@@ -108,7 +108,6 @@ pub(crate) fn build_module_interface(
     program: &Program,
     source_hash: &[u8; 32],
     semantic_config_hash: &[u8; 32],
-    optimize: bool,
     dependency_fingerprints: Vec<DependencyFingerprint>,
 ) -> Result<Option<ModuleInterface>, Diagnostic> {
     let Some((module_name, module_sym)) = extract_module_name_and_sym(program, &compiler.interner)
@@ -116,13 +115,13 @@ pub(crate) fn build_module_interface(
         return Ok(None);
     };
     let runtime_contracts = compiler.exported_runtime_contracts();
-    let aether = compiler.lower_aether_report_program(program, optimize)?;
+    let core = compiler.core_for_interface(program)?;
     Ok(Some(build_interface(
         &module_name,
         module_sym,
         source_hash,
         semantic_config_hash,
-        aether.as_core(),
+        &core,
         compiler.cached_member_schemes(),
         &runtime_contracts,
         &compiler.module_function_visibility,
@@ -283,8 +282,7 @@ mod tests {
     /// it lowered the module to Core.
     fn interface_of(compiler: &mut Compiler, program: &Program) -> (usize, ModuleInterface) {
         let (lowerings, interface) = count_lowerings(|| {
-            build_module_interface(compiler, program, &[0; 32], &[0; 32], false, Vec::new())
-                .unwrap()
+            build_module_interface(compiler, program, &[0; 32], &[0; 32], Vec::new()).unwrap()
         });
         (lowerings, interface.expect("the program declares a module"))
     }

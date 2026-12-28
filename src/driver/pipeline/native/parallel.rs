@@ -271,7 +271,6 @@ fn compile_parallel_native_module(
         &node.program,
         &source_hash,
         &semantic_config_hash,
-        request.enable_optimize,
         dependency_fingerprints,
     )
     .ok()

@@ -212,7 +212,6 @@ fn compile_parallel_module(
         &node.program,
         &source_hash,
         &semantic_config_hash,
-        request.compile.enable_optimize,
         dependency_fingerprints,
     )
     .ok()

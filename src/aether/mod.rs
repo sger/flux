@@ -1098,6 +1098,86 @@ pub fn lower_core_to_aether_program(
     lower_with_clone_names(core, interner, preloaded_registry, None, None, Default::default())
 }
 
+/// Core with its boxing explicit and what each function borrows inferred: all
+/// that the planning of a definition reads.
+struct BoxedCore {
+    core: CoreProgram,
+    borrow_registry: borrow_infer::BorrowRegistry,
+    worker_map: workers::WorkerMap,
+    cannot_yield: std::collections::HashSet<CoreBinderId>,
+}
+
+#[allow(clippy::result_large_err)]
+fn box_and_infer_borrows(
+    core: &CoreProgram,
+    interner: Option<&Interner>,
+    preloaded_registry: borrow_infer::BorrowRegistry,
+    value_names: Option<&owned_values::WrapperNames>,
+    workers: Option<&workers::PureImports>,
+    constructor_raw: &std::collections::HashMap<crate::syntax::Identifier, u8>,
+) -> Result<BoxedCore, crate::diagnostics::Diagnostic> {
+    // A failure kept by an earlier pipeline run that nobody reported must
+    // not be blamed on this program.
+    let _ = take_pass_failure();
+    let mut semantic_core = core.clone();
+    // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
+    let worker_map = match (workers, interner) {
+        (Some(imports), Some(interner)) => {
+            workers::choose(&semantic_core, interner, imports, constructor_raw)
+        }
+        _ => workers::WorkerMap::new(),
+    };
+    let mut cannot_yield = match (workers, interner) {
+        (Some(imports), Some(interner)) => {
+            workers::returning_functions(&semantic_core, interner, imports)
+        }
+        _ => std::collections::HashSet::new(),
+    };
+    explicit_boxing::run(&mut semantic_core, interner, &worker_map, constructor_raw)?;
+    let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
+        &mut semantic_core,
+        interner,
+        preloaded_registry,
+    );
+    workers::own_raw_params(&mut semantic_core, &mut borrow_registry, &worker_map);
+    // The VM's values are `Rc`s, which release themselves.
+    if let Some(value_names) = value_names {
+        let wrappers = owned_values::wrap_borrowing_values(
+            &mut semantic_core,
+            &mut borrow_registry,
+            &worker_map,
+            value_names,
+        );
+        for (wrapper, function) in wrappers {
+            if cannot_yield.contains(&function) {
+                cannot_yield.insert(wrapper);
+            }
+        }
+    }
+    Ok(BoxedCore { core: semantic_core, borrow_registry, worker_map, cannot_yield })
+}
+
+/// `core` as [`lower_core_to_native_aether_program`] returns it without raw Int
+/// workers, but with no definition planned: enough for a module's interface.
+#[allow(clippy::result_large_err)]
+pub fn core_with_borrow_signatures(
+    core: &CoreProgram,
+    interner: &Interner,
+    preloaded_registry: borrow_infer::BorrowRegistry,
+    value_names: &owned_values::WrapperNames,
+    constructor_raw: &std::collections::HashMap<crate::syntax::Identifier, u8>,
+) -> Result<CoreProgram, crate::diagnostics::Diagnostic> {
+    box_and_infer_borrows(
+        core,
+        Some(interner),
+        preloaded_registry,
+        Some(value_names),
+        None,
+        constructor_raw,
+    )
+    .map(|boxed| boxed.core)
+}
+
 #[allow(clippy::result_large_err)]
 fn lower_with_clone_names(
     core: &CoreProgram,
@@ -1111,44 +1191,15 @@ fn lower_with_clone_names(
     constructor_raw: std::collections::HashMap<crate::syntax::Identifier, u8>,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
     let mut warnings = Vec::new();
-    // A failure kept by an earlier pipeline run that nobody reported must
-    // not be blamed on this program.
-    let _ = take_pass_failure();
-    let mut semantic_core = core.clone();
-    // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
-    let mut worker_map = match (workers, interner) {
-        (Some(imports), Some(interner)) => {
-            workers::choose(&semantic_core, interner, imports, &constructor_raw)
-        }
-        _ => workers::WorkerMap::new(),
-    };
-    let mut cannot_yield = match (workers, interner) {
-        (Some(imports), Some(interner)) => {
-            workers::returning_functions(&semantic_core, interner, imports)
-        }
-        _ => std::collections::HashSet::new(),
-    };
-    explicit_boxing::run(&mut semantic_core, interner, &worker_map, &constructor_raw)?;
-    let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
-        &mut semantic_core,
-        interner,
-        preloaded_registry,
-    );
-    workers::own_raw_params(&mut semantic_core, &mut borrow_registry, &worker_map);
-    // The VM's values are `Rc`s, which release themselves.
-    if let Some((_, value_names)) = native_names {
-        let wrappers = owned_values::wrap_borrowing_values(
-            &mut semantic_core,
-            &mut borrow_registry,
-            &worker_map,
-            value_names,
-        );
-        for (wrapper, function) in wrappers {
-            if cannot_yield.contains(&function) {
-                cannot_yield.insert(wrapper);
-            }
-        }
-    }
+    let BoxedCore { core: semantic_core, mut borrow_registry, mut worker_map, mut cannot_yield } =
+        box_and_infer_borrows(
+            core,
+            interner,
+            preloaded_registry,
+            native_names.map(|(_, value_names)| value_names),
+            workers,
+            &constructor_raw,
+        )?;
     // A raw result boxed into a uniform temporary would be unboxed again
     // and the box never released: a Float's is a heap cell.
     // @KI-346: known before the clones are planned, since a clone's shared
