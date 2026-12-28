@@ -4,27 +4,24 @@ use sha2::{Digest, Sha256};
 
 use super::cache_serialization::{read_string, read_u16};
 
-pub(super) fn validate_magic(reader: &mut std::fs::File, magic: &[u8; 4]) -> Option<()> {
+pub(super) fn validate_magic(reader: &mut impl Read, magic: &[u8; 4]) -> Option<()> {
     let mut buf = [0u8; 4];
     reader.read_exact(&mut buf).ok()?;
     if &buf == magic { Some(()) } else { None }
 }
 
-pub(super) fn validate_format_version(reader: &mut std::fs::File, expected: u16) -> Option<u16> {
+pub(super) fn validate_format_version(reader: &mut impl Read, expected: u16) -> Option<u16> {
     let version = read_u16(reader)?;
     if version == expected { Some(version) } else { None }
 }
 
-pub(super) fn validate_cache_key(
-    reader: &mut std::fs::File,
-    expected: &[u8; 32],
-) -> Option<[u8; 32]> {
+pub(super) fn validate_cache_key(reader: &mut impl Read, expected: &[u8; 32]) -> Option<[u8; 32]> {
     let mut cached_key = [0u8; 32];
     reader.read_exact(&mut cached_key).ok()?;
     if &cached_key == expected { Some(cached_key) } else { None }
 }
 
-pub(super) fn read_deps_and_validate(reader: &mut std::fs::File, deps_count: usize) -> Option<()> {
+pub(super) fn read_deps_and_validate(reader: &mut impl Read, deps_count: usize) -> Option<()> {
     for _ in 0..deps_count {
         let dep_path = read_string(reader)?;
         let mut dep_hash = [0u8; 32];
@@ -37,7 +34,7 @@ pub(super) fn read_deps_and_validate(reader: &mut std::fs::File, deps_count: usi
 }
 
 pub(super) fn read_deps_with_status(
-    reader: &mut std::fs::File,
+    reader: &mut impl Read,
     deps_count: usize,
 ) -> Option<Vec<(String, [u8; 32], bool)>> {
     let mut deps = Vec::with_capacity(deps_count);

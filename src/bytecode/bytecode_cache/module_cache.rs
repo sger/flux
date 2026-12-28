@@ -139,50 +139,8 @@ impl ModuleBytecodeCache {
         interfaces_dir: &Path,
     ) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
         let path = self.cache_path(source_path, cache_key);
-        let mut file = File::open(path).map_err(|_| ModuleCacheLoadError::NotFound)?;
-        let own_file = source_path.to_string_lossy();
-
-        validate_magic(&mut file, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
-        validate_format_version(&mut file, FORMAT_VERSION)
-            .ok_or(ModuleCacheLoadError::FormatVersionMismatch)?;
-
-        let cached_compiler_version =
-            read_string(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)?;
-        if cached_compiler_version != compiler_version {
-            return Err(ModuleCacheLoadError::CompilerVersionMismatch);
-        }
-
-        validate_cache_key(&mut file, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
-
-        let deps_count = read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        read_interface_deps_and_validate(&mut file, deps_count, interfaces_dir)?;
-
-        let globals_count =
-            read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        let mut globals = Vec::with_capacity(globals_count);
-        for _ in 0..globals_count {
-            globals.push(read_binding(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)?);
-        }
-
-        let constants_count =
-            read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        let mut constants = Vec::with_capacity(constants_count);
-        for _ in 0..constants_count {
-            constants.push(
-                read_object_naming(&mut file, Some(&own_file))
-                    .ok_or(ModuleCacheLoadError::CorruptPayload)?,
-            );
-        }
-
-        let instructions_len =
-            read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        let mut instructions = vec![0u8; instructions_len];
-        file.read_exact(&mut instructions).map_err(|_| ModuleCacheLoadError::CorruptPayload)?;
-
-        let debug_info = read_function_debug_info_naming(&mut file, Some(&own_file))
-            .ok_or(ModuleCacheLoadError::CorruptPayload)?;
-
-        Ok(CachedModuleBytecode { globals, constants, instructions, debug_info })
+        let file = File::open(path).map_err(|_| ModuleCacheLoadError::NotFound)?;
+        read_module(file, source_path, cache_key, compiler_version, interfaces_dir)
     }
 
     pub fn store(
@@ -200,32 +158,7 @@ impl ModuleBytecodeCache {
             path.extension().and_then(|ext| ext.to_str()).unwrap_or("fxm")
         ));
         let mut file = File::create(&tmp_path)?;
-
-        file.write_all(MAGIC)?;
-        write_u16(&mut file, FORMAT_VERSION)?;
-        write_string(&mut file, compiler_version)?;
-        file.write_all(cache_key)?;
-
-        write_u32(&mut file, deps.len() as u32)?;
-        for (dep_path, dep_fingerprint) in deps {
-            write_string(&mut file, dep_path)?;
-            write_string(&mut file, dep_fingerprint)?;
-        }
-
-        write_u32(&mut file, bytecode.globals.len() as u32)?;
-        for binding in &bytecode.globals {
-            write_binding(&mut file, binding)?;
-        }
-
-        let own_file = source_path.to_string_lossy();
-        write_u32(&mut file, bytecode.constants.len() as u32)?;
-        for constant in &bytecode.constants {
-            write_object_naming(&mut file, constant, Some(&own_file))?;
-        }
-
-        write_u32(&mut file, bytecode.instructions.len() as u32)?;
-        file.write_all(&bytecode.instructions)?;
-        write_function_debug_info_naming(&mut file, Some(&bytecode.debug_info), Some(&own_file))?;
+        write_module(&mut file, source_path, cache_key, compiler_version, bytecode, deps)?;
         file.sync_all()?;
         drop(file);
         fs::rename(tmp_path, path)?;
@@ -245,22 +178,24 @@ impl ModuleBytecodeCache {
         interfaces_dir: &Path,
     ) -> Result<ModuleCacheInspectInfo, ModuleCacheLoadError> {
         let path = self.cache_path(source_path, cache_key);
-        let mut file = File::open(&path).map_err(|_| ModuleCacheLoadError::NotFound)?;
+        let bytes = fs::read(&path).map_err(|_| ModuleCacheLoadError::NotFound)?;
+        let mut reader = bytes.as_slice();
 
-        validate_magic(&mut file, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
-        validate_format_version(&mut file, FORMAT_VERSION)
+        validate_magic(&mut reader, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
+        validate_format_version(&mut reader, FORMAT_VERSION)
             .ok_or(ModuleCacheLoadError::FormatVersionMismatch)?;
 
         let cached_compiler_version =
-            read_string(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)?;
+            read_string(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
         if cached_compiler_version != compiler_version {
             return Err(ModuleCacheLoadError::CompilerVersionMismatch);
         }
 
-        validate_cache_key(&mut file, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
+        validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
 
-        let deps_count = read_u32(&mut file).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-        let dependency_statuses = read_interface_deps(reader_ref(&mut file), deps_count)?
+        let deps_count =
+            read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
+        let dependency_statuses = read_interface_deps(&mut reader, deps_count)?
             .into_iter()
             .map(|(dep_path, expected_fingerprint)| {
                 let dep_source_path = Path::new(&dep_path);
@@ -299,8 +234,102 @@ impl ModuleBytecodeCache {
     }
 }
 
+/// Decodes the module `store` saved, or says why it can't be used.
+fn read_module(
+    mut source: impl Read,
+    source_path: &Path,
+    cache_key: &[u8; 32],
+    compiler_version: &str,
+    interfaces_dir: &Path,
+) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
+    // @KI-381: decode from memory, because each read from a file is a system call.
+    let mut bytes = Vec::new();
+    source.read_to_end(&mut bytes).map_err(|_| ModuleCacheLoadError::CorruptPayload)?;
+    let mut reader = bytes.as_slice();
+    let own_file = source_path.to_string_lossy();
+
+    validate_magic(&mut reader, MAGIC).ok_or(ModuleCacheLoadError::BadMagic)?;
+    validate_format_version(&mut reader, FORMAT_VERSION)
+        .ok_or(ModuleCacheLoadError::FormatVersionMismatch)?;
+
+    let cached_compiler_version =
+        read_string(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
+    if cached_compiler_version != compiler_version {
+        return Err(ModuleCacheLoadError::CompilerVersionMismatch);
+    }
+
+    validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
+
+    let deps_count = read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
+    read_interface_deps_and_validate(&mut reader, deps_count, interfaces_dir)?;
+
+    let globals_count = read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
+    let mut globals = Vec::with_capacity(globals_count);
+    for _ in 0..globals_count {
+        globals.push(read_binding(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?);
+    }
+
+    let constants_count =
+        read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
+    let mut constants = Vec::with_capacity(constants_count);
+    for _ in 0..constants_count {
+        constants.push(
+            read_object_naming(&mut reader, Some(&own_file))
+                .ok_or(ModuleCacheLoadError::CorruptPayload)?,
+        );
+    }
+
+    let instructions_len =
+        read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
+    let mut instructions = vec![0u8; instructions_len];
+    reader.read_exact(&mut instructions).map_err(|_| ModuleCacheLoadError::CorruptPayload)?;
+
+    let debug_info = read_function_debug_info_naming(&mut reader, Some(&own_file))
+        .ok_or(ModuleCacheLoadError::CorruptPayload)?;
+
+    Ok(CachedModuleBytecode { globals, constants, instructions, debug_info })
+}
+
+fn write_module(
+    mut sink: impl Write,
+    source_path: &Path,
+    cache_key: &[u8; 32],
+    compiler_version: &str,
+    bytecode: &CachedModuleBytecode,
+    deps: &[(String, String)],
+) -> std::io::Result<()> {
+    // @KI-381: encode in memory and write once, because each write is a system call.
+    let mut writer = Vec::new();
+    writer.write_all(MAGIC)?;
+    write_u16(&mut writer, FORMAT_VERSION)?;
+    write_string(&mut writer, compiler_version)?;
+    writer.write_all(cache_key)?;
+
+    write_u32(&mut writer, deps.len() as u32)?;
+    for (dep_path, dep_fingerprint) in deps {
+        write_string(&mut writer, dep_path)?;
+        write_string(&mut writer, dep_fingerprint)?;
+    }
+
+    write_u32(&mut writer, bytecode.globals.len() as u32)?;
+    for binding in &bytecode.globals {
+        write_binding(&mut writer, binding)?;
+    }
+
+    let own_file = source_path.to_string_lossy();
+    write_u32(&mut writer, bytecode.constants.len() as u32)?;
+    for constant in &bytecode.constants {
+        write_object_naming(&mut writer, constant, Some(&own_file))?;
+    }
+
+    write_u32(&mut writer, bytecode.instructions.len() as u32)?;
+    writer.write_all(&bytecode.instructions)?;
+    write_function_debug_info_naming(&mut writer, Some(&bytecode.debug_info), Some(&own_file))?;
+    sink.write_all(&writer)
+}
+
 fn read_interface_deps_and_validate(
-    reader: &mut File,
+    reader: &mut impl Read,
     deps_count: usize,
     interfaces_dir: &Path,
 ) -> Result<(), ModuleCacheLoadError> {
@@ -325,7 +354,7 @@ fn read_interface_deps_and_validate(
 }
 
 fn read_interface_deps(
-    reader: &mut File,
+    reader: &mut impl Read,
     deps_count: usize,
 ) -> Result<Vec<(String, String)>, ModuleCacheLoadError> {
     let mut deps = Vec::with_capacity(deps_count);
@@ -338,11 +367,7 @@ fn read_interface_deps(
     Ok(deps)
 }
 
-fn reader_ref(reader: &mut File) -> &mut File {
-    reader
-}
-
-fn write_binding(writer: &mut File, binding: &CachedModuleBinding) -> std::io::Result<()> {
+fn write_binding(writer: &mut impl Write, binding: &CachedModuleBinding) -> std::io::Result<()> {
     write_string(writer, &binding.name)?;
     write_u32(writer, binding.index as u32)?;
     write_u32(writer, binding.span.start.line as u32)?;
@@ -354,7 +379,7 @@ fn write_binding(writer: &mut File, binding: &CachedModuleBinding) -> std::io::R
     Ok(())
 }
 
-fn read_binding(reader: &mut File) -> Option<CachedModuleBinding> {
+fn read_binding(reader: &mut impl Read) -> Option<CachedModuleBinding> {
     let name = read_string(reader)?;
     let index = read_u32(reader)? as usize;
     let start_line = read_u32(reader)? as usize;
@@ -384,7 +409,10 @@ fn read_binding(reader: &mut File) -> Option<CachedModuleBinding> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        io::{Read, Write},
+        path::{Path, PathBuf},
+    };
 
     use crate::{
         bytecode::{
@@ -403,7 +431,7 @@ mod tests {
 
     use super::{
         CachedModuleBinding, CachedModuleBindingKind, CachedModuleBytecode, ModuleBytecodeCache,
-        ModuleDependencyStatus,
+        ModuleDependencyStatus, read_module, write_module,
     };
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -620,5 +648,90 @@ mod tests {
         assert_eq!(loaded, payload);
 
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Counts the calls that would each be a system call on a file.
+    struct Counting<T> {
+        inner: T,
+        calls: usize,
+    }
+
+    impl<T: Read> Read for Counting<T> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.inner.read(buf)
+        }
+    }
+
+    impl<T: Write> Write for Counting<T> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.inner.write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    fn module_with_many_locations() -> CachedModuleBytecode {
+        let locations = (0..300)
+            .map(|offset| InstructionLocation {
+                offset,
+                location: Some(Location {
+                    file_id: 0,
+                    span: Span::new(Position::new(offset + 1, 0), Position::new(offset + 1, 6)),
+                }),
+            })
+            .collect();
+        CachedModuleBytecode {
+            globals: vec![],
+            constants: vec![Value::Integer(42)],
+            instructions: vec![1, 2, 3, 4],
+            debug_info: FunctionDebugInfo::new(None, vec!["Example.flx".to_string()], locations)
+                .with_effect_summary(EffectSummary::Unknown),
+        }
+    }
+
+    const KEY: [u8; 32] = [7; 32];
+
+    fn encode(module: &CachedModuleBytecode) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_module(&mut bytes, Path::new("Example.flx"), &KEY, "build", module, &[]).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn loading_a_module_takes_few_reads_ki381() {
+        let module = module_with_many_locations();
+        let bytes = encode(&module);
+        let mut source = Counting { inner: bytes.as_slice(), calls: 0 };
+
+        let loaded =
+            read_module(&mut source, Path::new("Example.flx"), &KEY, "build", Path::new("."))
+                .expect("the module loads");
+
+        assert_eq!(loaded, module);
+        assert!(source.calls < 32, "{} reads for {} bytes", source.calls, bytes.len());
+    }
+
+    #[test]
+    fn storing_a_module_takes_one_write_ki381() {
+        let module = module_with_many_locations();
+        let mut sink = Counting { inner: Vec::new(), calls: 0 };
+
+        write_module(&mut sink, Path::new("Example.flx"), &KEY, "build", &module, &[]).unwrap();
+
+        assert_eq!(sink.calls, 1, "writes for {} bytes", sink.inner.len());
+    }
+
+    #[test]
+    fn a_cut_off_module_is_a_cache_miss_ki381() {
+        let bytes = encode(&module_with_many_locations());
+        for len in 0..bytes.len() {
+            let loaded =
+                read_module(&bytes[..len], Path::new("Example.flx"), &KEY, "build", Path::new("."));
+            assert!(loaded.is_err(), "loaded from {len} of {} bytes", bytes.len());
+        }
     }
 }

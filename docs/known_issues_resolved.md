@@ -6,6 +6,33 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-381 — Loading a cached module makes a system call for every number in it — FIXED 2026-12-27
+
+**Severity:** Low (speed only) · **Area:** the module cache (`ModuleBytecodeCache`, `src/bytecode/bytecode_cache/module_cache.rs`; `read_u32`, `src/bytecode/bytecode_cache/cache_serialization.rs`) · **Verified:** 2026-12-27 (aacce506, `vm`) · **From:** comparing the compiler with Mojo's
+
+```flux
+fn main() with IO { print("hello") }
+```
+
+With everything cached, this takes 86 ms on the VM, and nearly all of it goes into loading
+the library's modules. The cache reads each field straight from the file, so every number,
+flag and string length is a system call. Saving a module does the same with writes. A module
+of 7,613 bytes takes 2,123 calls each way.
+
+**Fixed 2026-12-27.** The cache reads a whole file into memory and decodes it there, and it
+encodes a module in memory and writes it once. The file format is the same. Release builds of
+the compiler on macOS, on the VM, with the benchmarks cut to almost no work so that only
+compiling and loading are timed:
+
+| Program | Cached | After an edit | Empty cache |
+|---|---|---|---|
+| the one above | 86 → 25 ms | 112 → 31 ms | 622 → 288 ms |
+| `nbody` | 99 → 26 ms | 149 → 44 ms | 688 → 310 ms |
+| `boyer` | 108 → 26 ms | 267 → 109 ms | 814 → 370 ms |
+
+Tests: `loading_a_module_takes_few_reads_ki381`, `storing_a_module_takes_one_write_ki381` and
+`a_cut_off_module_is_a_cache_miss_ki381` (`src/bytecode/bytecode_cache/module_cache.rs`).
+
 ### KI-380 — On macOS, a native program loses its stack trace when it is moved to another machine or the cache is deleted — FIXED 2026-12-27
 
 **Severity:** Medium (the error and exit code stay) · **Area:** where a native build leaves its line table (`run_native_backend`, `src/driver/run_program/backend/native.rs`) · **Verified:** 2026-12-27 (cd7a148c, native on macOS) · **From:** comparing build profiles with Mojo's
