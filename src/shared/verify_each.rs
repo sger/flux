@@ -3,9 +3,10 @@
 //!
 //! With the hidden `--verify-each` (or `FLUX_VERIFY_EACH=1`), each IR's
 //! checker runs after every pass rather than at a few points: Core lint after
-//! each Core pass, Aether's contract after each Aether pass, and
-//! `lir::verify` after lowering and after each LIR pass. A failure names the
-//! pass that ran last, so a broken pass is found where it breaks the IR.
+//! each Core pass, Aether's contract after each Aether pass, `validate_ir`
+//! after each CFG pass, and `lir::verify` after lowering and after each LIR
+//! pass. A failure names the pass that ran last, so a broken pass is found
+//! where it breaks the IR.
 //! It is off by default, since it multiplies the cost of checking.
 
 use std::sync::OnceLock;
