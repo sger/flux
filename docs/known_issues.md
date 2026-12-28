@@ -2853,36 +2853,6 @@ Decided (2026-11-02): reject such keys in the types, with a `Hash` class as
 Haskell, Rust, Swift and Lean do, rather than hash them by structure in C as
 OCaml does; see proposal 0194.
 
-### KI-154 — Compiling a module with about 1,000 functions or more takes time that grows with the square of their number
-
-**Severity:** Low · **Area:** CFG passes, compiler performance (`validate_ir`, `src/cfg/validate.rs`); the cause isn't traced · **Verified:** 2026-10-31 (a016592f) · **From:** the `many_fns` test of `cargo xtask scale`
-
-A module of `n` one-line functions, `fn f0(x) { x + 0 }` up to
-`fn f<n-1>(x) { x + <n-1> }`, with a `main` that calls the last one. Compiled
-and run on the VM against a cache that already holds the stdlib (release
-`flux`; allocations from `--metrics`, the empty program's taken off):
-
-| Functions | `compiler_allocs` | Wall time |
-|---:|---:|---:|
-| 250 | 2.40 M | 0.28 s |
-| 500 | 4.81 M | 0.53 s |
-| 1,000 | 17.63 M | 1.63 s |
-| 2,000 | 67.31 M | 5.89 s |
-| 3,000 | 149.0 M | 11.82 s |
-
-Up to 500 functions both grow in step with `n`; from 1,000 on, doubling `n`
-nearly quadruples both. Unlike KI-151, the wall time grows as fast as the
-allocations, so a generated module of a few thousand functions takes seconds
-to compile.
-
-A `sample` profile of the 3,000-function compile puts most of the time in
-`run_ir_pass_pipeline` (`src/cfg/passes.rs`), which runs `validate_ir`
-(`src/cfg/validate.rs`) seven times, and in inserts into, and growth of, a
-`HashSet<IrVar>`, the validator's set of variables defined so far. One
-function in the IR, probably the module's top level, likely has a block or a
-set of defined variables that grows with the number of functions, and the
-validator copies it per block. Not yet confirmed with `--dump-cfg`.
-
 ### KI-153 — With a warm cache, `--native --emit-llvm` fails with an internal compiler error
 
 **Severity:** Medium · **Area:** native backend, module cache; the cause isn't traced · **Verified:** 2026-10-31 (b3e762da) · **From:** inspecting the LLVM for KI-148
