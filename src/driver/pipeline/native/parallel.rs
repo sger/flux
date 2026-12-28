@@ -524,8 +524,64 @@ pub(crate) fn compile_native_modules_parallel(
 
 #[cfg(test)]
 mod tests {
-    use super::{native_cache_hit_is_usable, native_miss_reason};
-    use crate::syntax::module_graph::ModuleKind;
+    use std::{collections::HashMap, path::Path};
+
+    use super::{
+        NativeParallelBuildState, NativeParallelModuleResult, NativeResultContext,
+        handle_native_result, native_cache_hit_is_usable, native_miss_reason,
+    };
+    use crate::{
+        core::lower_ast::count_lowerings,
+        shared::cache_paths::resolve_cache_layout,
+        syntax::{
+            interner::Interner,
+            lexer::Lexer,
+            module_graph::{ModuleGraph, ModuleKind},
+            parser::Parser,
+        },
+    };
+
+    #[test]
+    fn a_compiled_module_is_not_compiled_again_for_its_warnings() {
+        let path = Path::new("compiled.flx");
+        let mut parser = Parser::new(Lexer::new_with_interner("fn main() { 1 }", Interner::new()));
+        let program = parser.parse_program();
+        let built =
+            ModuleGraph::build_with_entry_and_roots(path, &program, parser.take_interner(), &[]);
+        let node = built.graph.entry_node().expect("the graph has its entry").clone();
+        let nodes_by_path = HashMap::from([(node.path.clone(), node.clone())]);
+        let cache_layout = resolve_cache_layout(path, None, &[0; 32]);
+        let mut build_state = NativeParallelBuildState::new(&built.graph, &cache_layout, true);
+        let mut all_diagnostics = Vec::new();
+
+        let result = NativeParallelModuleResult {
+            path: node.path.clone(),
+            object_path: "compiled.o".into(),
+            compile_failed: false,
+            error_message: None,
+            interface: None,
+            skipped: false,
+            interface_changed: false,
+            miss_reason: None,
+        };
+        let context = NativeResultContext {
+            nodes_by_path: &nodes_by_path,
+            build_state: &mut build_state,
+            cache_layout: &cache_layout,
+            no_cache: true,
+            base_interner: &built.interner,
+            entry_module_kind: ModuleKind::User,
+            strict_mode: false,
+            enable_optimize: false,
+            enable_analyze: false,
+            debug_level: Default::default(),
+            all_diagnostics: &mut all_diagnostics,
+        };
+        let (lowerings, handled) = count_lowerings(|| handle_native_result(result, context));
+
+        handled.unwrap();
+        assert_eq!(lowerings, 0);
+    }
 
     #[test]
     fn native_cache_hit_requires_interface_except_for_entry_module() {
