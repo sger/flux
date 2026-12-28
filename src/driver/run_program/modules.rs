@@ -9,7 +9,10 @@ use crate::driver::{
     artifact_store,
     backend::Backend,
     frontend::extract_module_name_and_sym,
-    module_compile::{ModuleBuildState, effective_module_strictness, log_interface_diff},
+    module_compile::{
+        ModuleBuildState, build_module_interface, effective_module_strictness, log_interface_diff,
+    },
+    pipeline::parallel_shared::collect_dependency_fingerprints,
     shared::{DriverCacheConfig, DriverCompileConfig, DriverRuntimeConfig, sort_stdlib_first},
     support::shared::{module_display_name, short_hash, tag_diagnostics},
 };
@@ -504,43 +507,17 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
             let _ = std::fs::write(&marker_path, b"");
         }
 
-        if let Some((module_name, module_sym)) =
-            extract_module_name_and_sym(&node.program, &request.compiler.interner)
-        {
-            match request
-                .compiler
-                .lower_aether_report_program(&node.program, request.compile.enable_optimize)
-            {
-                Ok(core) => {
-                    let dependency_fingerprints = node
-                        .imports
-                        .iter()
-                        .filter_map(|dep| {
-                            loaded_interfaces.get(&dep.target_path).map(|interface| {
-                                flux::types::module_interface::DependencyFingerprint {
-                                    module_name: interface.module_name.clone(),
-                                    source_path: dep.target_path.to_string_lossy().to_string(),
-                                    interface_fingerprint: interface.interface_fingerprint.clone(),
-                                    types_fingerprint: interface.types_fingerprint.clone(),
-                                }
-                            })
-                        })
-                        .collect();
-                    let exported_runtime_contracts = request.compiler.exported_runtime_contracts();
-                    let interface = flux::compiler::module_interface::build_interface(
-                        &module_name,
-                        module_sym,
-                        &module_source_hash,
-                        &module_semantic_config_hash,
-                        core.as_core(),
-                        request.compiler.cached_member_schemes(),
-                        &exported_runtime_contracts,
-                        &request.compiler.module_function_visibility,
-                        Some(request.compiler.class_env()),
-                        dependency_fingerprints,
-                        &request.compiler.interner,
-                        Some(&node.program),
-                    );
+        let built = build_module_interface(
+            request.compiler,
+            &node.program,
+            &module_source_hash,
+            &module_semantic_config_hash,
+            request.compile.enable_optimize,
+            collect_dependency_fingerprints(&node.imports, &loaded_interfaces),
+        );
+        if let Some(built) = built.transpose() {
+            match built {
+                Ok(interface) => {
                     request.compiler.preload_module_interface(&interface);
                     loaded_interfaces.insert(node.path.clone(), interface.clone());
                     preloaded_interfaces.insert(node.path.clone());

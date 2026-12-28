@@ -8,8 +8,7 @@ use std::{
 use crate::{
     bytecode::bytecode_cache::hash_bytes,
     compiler::module_interface::{
-        build_interface, compute_artifact_config_hash, compute_semantic_config_hash,
-        load_cached_interface,
+        compute_artifact_config_hash, compute_semantic_config_hash, load_cached_interface,
     },
     diagnostics::{Diagnostic, DiagnosticPhase},
     llvm::{
@@ -33,8 +32,10 @@ use super::{
 };
 use crate::driver::progress::{self, Phase};
 use crate::driver::{
-    frontend::extract_module_name_and_sym,
-    module_compile::{build_module_compiler, effective_module_strictness, tag_module_diagnostics},
+    module_compile::{
+        build_module_compiler, build_module_interface, effective_module_strictness,
+        tag_module_diagnostics,
+    },
     pipeline::parallel_shared::{
         ParallelReplayRequest, collect_dependency_fingerprints, dependency_changed_paths,
         filter_non_error_diagnostics, interfaces_changed, load_cached_interfaces_for_graph,
@@ -265,29 +266,16 @@ fn compile_parallel_native_module(
         };
     }
 
-    let exported_runtime_contracts = compiler.exported_runtime_contracts();
-    let interface = extract_module_name_and_sym(&node.program, &compiler.interner).and_then(
-        |(module_name, module_sym)| {
-            compiler.lower_aether_report_program(&node.program, request.enable_optimize).ok().map(
-                |core| {
-                    build_interface(
-                        &module_name,
-                        module_sym,
-                        &source_hash,
-                        &semantic_config_hash,
-                        core.as_core(),
-                        compiler.cached_member_schemes(),
-                        &exported_runtime_contracts,
-                        &compiler.module_function_visibility,
-                        Some(compiler.class_env()),
-                        dependency_fingerprints,
-                        &compiler.interner,
-                        Some(&node.program),
-                    )
-                },
-            )
-        },
-    );
+    let interface = build_module_interface(
+        &mut compiler,
+        &node.program,
+        &source_hash,
+        &semantic_config_hash,
+        request.enable_optimize,
+        dependency_fingerprints,
+    )
+    .ok()
+    .flatten();
 
     let interface_changed =
         interfaces_changed(request.loaded_interfaces.get(&node.path), interface.as_ref());

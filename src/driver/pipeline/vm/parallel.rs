@@ -9,8 +9,7 @@ use crate::{
     bytecode::bytecode_cache::{hash_bytes, hash_cache_key, module_cache::ModuleBytecodeCache},
     compiler::{
         module_interface::{
-            build_interface, compute_artifact_config_hash, load_cached_interface,
-            load_valid_interface,
+            compute_artifact_config_hash, load_cached_interface, load_valid_interface,
         },
         module_linker::{LinkedVmProgram, VmAssemblyContext},
     },
@@ -23,8 +22,10 @@ use rayon::prelude::*;
 use crate::driver::progress::{self, Phase};
 use crate::driver::{
     artifact_store,
-    frontend::extract_module_name_and_sym,
-    module_compile::{ModuleBuildState, build_module_compiler, effective_module_strictness},
+    module_compile::{
+        ModuleBuildState, build_module_compiler, build_module_interface,
+        effective_module_strictness,
+    },
     pipeline::parallel_shared::{
         ParallelReplayRequest, collect_dependency_fingerprints, dependency_changed_paths,
         filter_non_error_diagnostics, interfaces_changed, partition_module_batches, progress_name,
@@ -206,31 +207,16 @@ fn compile_parallel_module(
     }
 
     let dependency_fingerprints = collect_dependency_fingerprints(&node.imports, loaded_interfaces);
-    let exported_runtime_contracts = compiler.exported_runtime_contracts();
-
-    let interface = extract_module_name_and_sym(&node.program, &compiler.interner).and_then(
-        |(module_name, module_sym)| {
-            compiler
-                .lower_aether_report_program(&node.program, request.compile.enable_optimize)
-                .ok()
-                .map(|core| {
-                    build_interface(
-                        &module_name,
-                        module_sym,
-                        &source_hash,
-                        &semantic_config_hash,
-                        core.as_core(),
-                        compiler.cached_member_schemes(),
-                        &exported_runtime_contracts,
-                        &compiler.module_function_visibility,
-                        Some(compiler.class_env()),
-                        dependency_fingerprints,
-                        &compiler.interner,
-                        Some(&node.program),
-                    )
-                })
-        },
-    );
+    let interface = build_module_interface(
+        &mut compiler,
+        &node.program,
+        &source_hash,
+        &semantic_config_hash,
+        request.compile.enable_optimize,
+        dependency_fingerprints,
+    )
+    .ok()
+    .flatten();
 
     let artifact = compiler.build_relocatable_module_bytecode();
     let module_deps = node

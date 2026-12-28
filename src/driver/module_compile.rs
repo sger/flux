@@ -7,16 +7,17 @@ use std::{
 
 use crate as flux;
 use crate::{
-    compiler::Compiler,
+    compiler::{Compiler, module_interface::build_interface},
     diagnostics::{Diagnostic, DiagnosticPhase},
     syntax::{
         interner::Interner,
         module_graph::{ModuleKind, ModuleNode},
         program::Program,
     },
-    types::module_interface::ModuleInterface,
+    types::module_interface::{DependencyFingerprint, ModuleInterface},
 };
 
+use super::frontend::extract_module_name_and_sym;
 use super::support::shared::{format_scheme_for_cli, tag_diagnostics};
 
 #[allow(dead_code)]
@@ -97,6 +98,39 @@ pub(crate) fn build_module_compiler(
         .collect();
     compiler.preload_reachable_instances(&interfaces);
     compiler
+}
+
+/// The interface of `program`, which `compiler` has just compiled. A program
+/// that declares no module has none.
+#[allow(clippy::result_large_err)]
+pub(crate) fn build_module_interface(
+    compiler: &mut Compiler,
+    program: &Program,
+    source_hash: &[u8; 32],
+    semantic_config_hash: &[u8; 32],
+    optimize: bool,
+    dependency_fingerprints: Vec<DependencyFingerprint>,
+) -> Result<Option<ModuleInterface>, Diagnostic> {
+    let Some((module_name, module_sym)) = extract_module_name_and_sym(program, &compiler.interner)
+    else {
+        return Ok(None);
+    };
+    let runtime_contracts = compiler.exported_runtime_contracts();
+    let aether = compiler.lower_aether_report_program(program, optimize)?;
+    Ok(Some(build_interface(
+        &module_name,
+        module_sym,
+        source_hash,
+        semantic_config_hash,
+        aether.as_core(),
+        compiler.cached_member_schemes(),
+        &runtime_contracts,
+        &compiler.module_function_visibility,
+        Some(compiler.class_env()),
+        dependency_fingerprints,
+        &compiler.interner,
+        Some(program),
+    )))
 }
 
 /// The modules `node` reaches through its imports but doesn't import itself,
