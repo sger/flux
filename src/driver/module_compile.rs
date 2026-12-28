@@ -255,8 +255,91 @@ pub(crate) fn log_interface_diff(
 
 #[cfg(test)]
 mod tests {
-    use super::effective_module_strictness;
-    use crate::syntax::module_graph::ModuleKind;
+    use super::{build_module_interface, effective_module_strictness};
+    use crate::{
+        aether::borrow_infer::BorrowMode,
+        compiler::Compiler,
+        core::lower_ast::count_lowerings,
+        syntax::{
+            interner::Interner, lexer::Lexer, module_graph::ModuleKind, parser::Parser,
+            program::Program,
+        },
+        types::module_interface::ModuleInterface,
+    };
+
+    const LIB: &str = "module Lib {\n    \
+        public fn size(xs: Array<Int>) -> Int { len(xs) }\n}\n";
+    const MID: &str = "import Lib\nmodule Mid {\n    \
+        public fn twice(xs: Array<Int>) -> Int { Lib.size(xs) + Lib.size(xs) }\n}\n";
+
+    fn parse(source: &str, interner: Interner) -> (Program, Interner) {
+        let mut parser = Parser::new(Lexer::new_with_interner(source, interner));
+        let program = parser.parse_program();
+        assert!(parser.errors.is_empty(), "{:?}", parser.errors);
+        (program, parser.take_interner())
+    }
+
+    /// The interface of the module just compiled, and how many times building
+    /// it lowered the module to Core.
+    fn interface_of(compiler: &mut Compiler, program: &Program) -> (usize, ModuleInterface) {
+        let (lowerings, interface) = count_lowerings(|| {
+            build_module_interface(compiler, program, &[0; 32], &[0; 32], false, Vec::new())
+                .unwrap()
+        });
+        (lowerings, interface.expect("the program declares a module"))
+    }
+
+    fn compile(program: &Program, interner: Interner, imports: &[&ModuleInterface]) -> Compiler {
+        let mut compiler = Compiler::new_with_interner("test.flx".to_string(), interner);
+        for interface in imports {
+            compiler.preload_module_interface(interface);
+        }
+        compiler.compile_with_opts(program, false, false).unwrap();
+        compiler
+    }
+
+    #[test]
+    fn build_module_interface_lowers_nothing_after_a_vm_compile() {
+        let (program, interner) = parse(LIB, Interner::new());
+        let mut compiler = compile(&program, interner, &[]);
+        assert_eq!(interface_of(&mut compiler, &program).0, 0);
+    }
+
+    #[cfg(feature = "llvm")]
+    #[test]
+    fn build_module_interface_lowers_nothing_after_a_native_compile() {
+        let (program, interner) = parse(LIB, Interner::new());
+        let mut compiler = compile(&program, interner, &[]);
+        compiler.lower_to_lir_llvm_module_per_module(&program, false, false).unwrap();
+        assert_eq!(interface_of(&mut compiler, &program).0, 0);
+    }
+
+    /// `Num` stores its Float raw, so `number` only reads the box it is given.
+    #[test]
+    fn build_module_interface_borrows_a_float_that_a_constructor_stores_raw() {
+        let source = "module Lib {\n    public data Num { Num(Float) }\n    \
+            public fn number(x: Float) -> Num { Num(x) }\n}\n";
+        let (program, interner) = parse(source, Interner::new());
+        let mut compiler = compile(&program, interner, &[]);
+        let interface = interface_of(&mut compiler, &program).1;
+        assert_eq!(interface.borrow_signatures["number"].params, [BorrowMode::Borrowed]);
+    }
+
+    /// The VM plans `twice` without knowing that `Lib.size` only borrows. A
+    /// native importer of `Mid` reads this interface too, so it must say what
+    /// a native `twice` does.
+    #[test]
+    fn build_module_interface_borrows_what_an_imported_function_borrows() {
+        let (lib, interner) = parse(LIB, Interner::new());
+        let mut compiler = compile(&lib, interner, &[]);
+        let lib = interface_of(&mut compiler, &lib).1;
+        assert_eq!(lib.borrow_signatures["size"].params, [BorrowMode::Borrowed]);
+
+        let (mid, interner) = parse(MID, compiler.interner.clone());
+        let mut compiler = compile(&mid, interner, &[&lib]);
+        let mid = interface_of(&mut compiler, &mid).1;
+        assert_eq!(mid.borrow_signatures["twice"].params, [BorrowMode::Borrowed]);
+    }
 
     #[test]
     fn user_entry_disables_strictness_for_flow_stdlib_dependencies() {

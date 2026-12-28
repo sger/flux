@@ -115,6 +115,20 @@ pub fn lower_program_ast_with_class_env(
     .0
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many programs this test thread has lowered to Core.
+    static LOWERINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many programs `f` lowers to Core, and what it returns.
+#[cfg(test)]
+pub(crate) fn count_lowerings<R>(f: impl FnOnce() -> R) -> (usize, R) {
+    let before = LOWERINGS.with(std::cell::Cell::get);
+    let result = f();
+    (LOWERINGS.with(std::cell::Cell::get) - before, result)
+}
+
 /// The complete entry point: everything above, plus the solver's evidence.
 ///
 /// `evidence` is the whole-program [`EvidenceMap`](crate::types::evidence::EvidenceMap).
@@ -133,6 +147,8 @@ pub fn lower_program_ast_with_evidence(
     evidence: Option<&crate::types::evidence::EvidenceMap>,
     member_schemes: Option<ModuleMemberSchemes<'_>>,
 ) -> (CoreProgram, Vec<crate::diagnostics::Diagnostic>) {
+    #[cfg(test)]
+    LOWERINGS.with(|count| count.set(count.get() + 1));
     let mut lowerer =
         AstLowerer::new(hm_expr_types, interner, type_env, records, class_env, evidence);
     lowerer.member_schemes = member_schemes;
