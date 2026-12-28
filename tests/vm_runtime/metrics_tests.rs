@@ -190,3 +190,29 @@ fn main() with IO {
     assert!(metrics.contains_key("core_size"));
     assert!(!metrics.contains_key("vm_instructions"), "{metrics:?}");
 }
+
+/// Four times the functions should take about four times the allocations. A
+/// pass that looks at every other function for each one takes about sixteen.
+#[test]
+fn compiler_allocations_grow_with_the_number_of_functions_ki154() {
+    let scratch = Scratch::new("metrics");
+    let allocations = |name: &str, functions: usize| {
+        let mut source = String::new();
+        for i in 0..functions {
+            source.push_str(&format!("fn f{i}(x) {{\n    x + {i}\n}}\n\n"));
+        }
+        source.push_str(&format!("fn main() with IO {{\n    print(f{}(1))\n}}\n", functions - 1));
+        let program = scratch.write(&format!("{name}.flx"), &source);
+        let metrics = scratch.join(&format!("{name}.tsv"));
+        let output = run(&scratch, &program, &metrics, &[]);
+        assert!(output.status.success(), "flux: {}", String::from_utf8_lossy(&output.stderr));
+        read(&metrics)["compiler_allocs"]
+    };
+
+    // The first run fills the cache with the library, so the others count only the program.
+    allocations("warm_up", 1);
+    let one = allocations("one", 1);
+    let few = allocations("few", 250) - one;
+    let many = allocations("many", 1000) - one;
+    assert!(many < few * 6, "250 functions take {few} allocations and 1,000 take {many}");
+}
