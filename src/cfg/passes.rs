@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::shared::int_arith;
+use crate::shared::{int_arith, verify_each};
 use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
 
 use super::{
@@ -44,25 +44,37 @@ pub fn run_ir_pass_pipeline(
     intern_unit_adts(program);
     validate_after(program, "intern_unit_adts")?;
     type_directed_unboxing(program);
-    validate_after(program, "type_directed_unboxing")?;
-    Ok(())
+    // Without the checks above, any of the passes could be the broken one.
+    let last = if verify_each::is_active() { "`type_directed_unboxing`" } else { "the last pass" };
+    validate(program, last)
 }
 
-/// [`validate_ir`] after `pass`. An invalid CFG is the compiler's bug, so it
-/// is an internal error naming the pass (0190 §14); parity counts its code as
-/// a crash.
+/// Under `--verify-each`, checks the CFG after `pass`. The check costs more
+/// than most of the passes on a large function, so an ordinary compile makes
+/// it only once, at the end.
 #[allow(clippy::result_large_err)]
 fn validate_after(
     program: &IrProgram,
     pass: &'static str,
 ) -> Result<(), crate::diagnostics::Diagnostic> {
+    if !verify_each::is_active() {
+        return Ok(());
+    }
+    validate(program, &format!("`{pass}`"))
+}
+
+/// [`validate_ir`], where `after` says what ran before it. An invalid CFG is
+/// the compiler's bug, so it is an internal error (0190 §14); parity counts
+/// its code as a crash.
+#[allow(clippy::result_large_err)]
+fn validate(program: &IrProgram, after: &str) -> Result<(), crate::diagnostics::Diagnostic> {
     use crate::diagnostics::{
         DiagnosticBuilder, DiagnosticPhase, compiler_errors::IR_VERIFY_FAILURE, diagnostic_for,
     };
     validate_ir(program).map_err(|invalid| {
         let detail = invalid.message().unwrap_or(invalid.title()).to_string();
         let error = diagnostic_for(&IR_VERIFY_FAILURE)
-            .with_message(format!("The CFG IR is invalid after `{pass}`: {detail}"))
+            .with_message(format!("The CFG IR is invalid after {after}: {detail}"))
             .with_phase(DiagnosticPhase::Validation);
         match invalid.span() {
             Some(span) => error.with_span(span),
@@ -576,6 +588,17 @@ mod tests {
             hm_expr_types: HashMap::new(),
             core: None,
         }
+    }
+
+    #[test]
+    fn the_cfg_is_checked_once_unless_every_pass_is() {
+        use crate::cfg::validate::count_validations;
+        let compile = || {
+            let mut program = single_block_program(Vec::new());
+            run_ir_pass_pipeline(&mut program, &IrPassContext).unwrap();
+        };
+        assert_eq!(verify_each::with_enabled(|| count_validations(compile)), 8);
+        assert_eq!(verify_each::with_disabled(|| count_validations(compile)), 1);
     }
 
     #[test]

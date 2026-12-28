@@ -9,8 +9,24 @@ use super::{
     BlockId, FunctionId, IrCallTarget, IrExpr, IrInstr, IrProgram, IrTerminator, IrType, IrVar,
 };
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this test thread has run [`validate_ir`].
+    static VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times `f` runs [`validate_ir`].
+#[cfg(test)]
+pub(crate) fn count_validations(f: impl FnOnce()) -> usize {
+    let before = VALIDATIONS.with(std::cell::Cell::get);
+    f();
+    VALIDATIONS.with(std::cell::Cell::get) - before
+}
+
 #[allow(clippy::result_large_err)]
 pub fn validate_ir(program: &IrProgram) -> Result<(), Diagnostic> {
+    #[cfg(test)]
+    VALIDATIONS.with(|count| count.set(count.get() + 1));
     let function_ids: HashSet<FunctionId> =
         program.functions.iter().map(|function| function.id).collect();
     for function in &program.functions {
@@ -340,6 +356,8 @@ mod tests {
         IrTerminator, IrType, IrVar,
     };
 
+    use crate::shared::verify_each;
+
     use super::validate_ir;
 
     #[test]
@@ -379,11 +397,11 @@ mod tests {
     }
 
     /// An invalid CFG is the compiler's bug: an error with an internal code,
-    /// so parity counts it as a crash, naming the pass that ran last (0190
-    /// §14). It was a warning with neither.
+    /// so parity counts it as a crash (0190 §14). Only `--verify-each` can name
+    /// the pass, since an ordinary compile checks once, at the end.
     #[test]
     fn an_invalid_cfg_is_an_internal_error_naming_the_pass() {
-        let mut program = IrProgram {
+        let invalid = || IrProgram {
             top_level_items: Vec::new(),
             functions: vec![IrFunction {
                 id: FunctionId(0),
@@ -414,18 +432,18 @@ mod tests {
             core: None,
         };
 
-        let error = crate::cfg::passes::run_ir_pass_pipeline(
-            &mut program,
-            &crate::cfg::passes::IrPassContext,
-        )
-        .unwrap_err();
-        assert_eq!(error.code(), Some("E997"));
-        assert_eq!(error.severity(), crate::diagnostics::types::Severity::Error);
-        assert!(
-            error.message().is_some_and(|m| m.contains("after `dead_block_elimination`")),
-            "{:?}",
-            error.message()
-        );
+        let assert_fails_after = |after: &str| {
+            let error = crate::cfg::passes::run_ir_pass_pipeline(
+                &mut invalid(),
+                &crate::cfg::passes::IrPassContext,
+            )
+            .unwrap_err();
+            assert_eq!(error.code(), Some("E997"));
+            assert_eq!(error.severity(), crate::diagnostics::types::Severity::Error);
+            assert!(error.message().is_some_and(|m| m.contains(after)), "{:?}", error.message());
+        };
+        verify_each::with_enabled(|| assert_fails_after("after `dead_block_elimination`"));
+        verify_each::with_disabled(|| assert_fails_after("after the last pass"));
     }
 
     #[test]

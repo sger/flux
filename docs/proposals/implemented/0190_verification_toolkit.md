@@ -1284,7 +1284,9 @@ the IR rather than seen later as wrong output.
   - CFG: `validate_ir` already ran after every CFG pass. Its failure was a
     warning with no code and no pass, which parity did not count as a crash.
     It is now an error on every build, `E997` "The CFG IR is invalid after
-    `<pass>`", and parity counts `E997` as a crash.
+    `<pass>`", and parity counts `E997` as a crash. Since 2026-12-28 an
+    ordinary compile checks the CFG once, after the last pass, and only
+    `--verify-each` checks it after every pass and names the one that broke it.
   - LIR: `lir::verify` after lowering, `promote_tail_calls`,
     `run_async_outline` and `cont_split`, `E997` "The LIR is invalid after
     `<stage>`". The compiler stops before emitting LLVM from a broken LIR.

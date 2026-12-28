@@ -887,7 +887,7 @@ pub const IR_VERIFY_FAILURE: ErrorCode = ErrorCode {
     title: "IR VERIFICATION FAILED",
     error_type: ErrorType::Compiler,
     message: "The {} IR is invalid after `{}`.",
-    hint: Some("This is a compiler bug. The pass named ran last before the IR broke."),
+    hint: Some("This is a compiler bug. `--verify-each` names the pass that broke the IR."),
 };
 
 // Type class errors (E440–E449)
