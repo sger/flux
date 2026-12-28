@@ -693,13 +693,22 @@ impl<'a> InferCtx<'a> {
         if self.body_facts.arity_mismatches.iter().any(|&position| position >= window.simple) {
             return;
         }
+        let constraints = self.class_constraints.captured_since(window);
+        // @KI-154: check the constraints first, because collecting the environment's variables
+        // for every definition takes time that grows with the square of their number.
+        if !crate::types::quantify::may_have_ambiguous_uses(
+            &constraints,
+            &self.subst,
+            self.class_env.as_ref(),
+        ) {
+            return;
+        }
         let also_determined: HashSet<TypeVarId> = self
             .body_facts
             .mono_definition_types
             .iter()
             .flat_map(|ty| ty.apply_type_subst(&self.subst).free_vars())
             .collect();
-        let constraints = self.class_constraints.captured_since(window);
         let ambiguous = crate::types::quantify::ambiguous_uses(
             &constraints,
             fn_ty,

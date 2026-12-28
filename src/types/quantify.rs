@@ -560,6 +560,48 @@ fn reduce_one(
         .collect()
 }
 
+/// Whether [`ambiguous_uses`] could report any of `constraints`, whatever the
+/// environment holds.
+///
+/// `ambiguous_uses` also applies numeric defaulting, which only replaces
+/// variables with types, so it can't judge a constraint this leaves out.
+pub(crate) fn may_have_ambiguous_uses(
+    constraints: &[WantedClassConstraint],
+    current_subst: &TypeSubst,
+    class_env: Option<&ClassEnv>,
+) -> bool {
+    class_env.is_some_and(|class_env| {
+        apply_wanted_constraints_subst(constraints, current_subst)
+            .iter()
+            .any(|c| is_judged_for_ambiguity(c, class_env))
+    })
+}
+
+/// Whether [`ambiguous_uses`] judges `constraint`, whose substitution is
+/// already applied. Its documentation says why the others are left out.
+fn is_judged_for_ambiguity(constraint: &WantedClassConstraint, class_env: &ClassEnv) -> bool {
+    !matches!(
+        constraint.origin,
+        WantedClassConstraintOrigin::ExplicitBound | WantedClassConstraintOrigin::InferredOperator
+    ) && !is_projection(constraint)
+        // A predicate the call fixed in part (`Convert<Int, ?b>`) is the
+        // solver's: improved from a sole candidate, or E459 with the
+        // candidates named, or E444. Only one with nothing fixed is judged.
+        && constraint.type_args.iter().all(|arg| matches!(arg, InferType::Var(_)))
+        && class_env
+            .lookup_class_by_id(constraint.class_id)
+            .is_some_and(|class| !class.methods.is_empty())
+}
+
+/// Whether `constraint` came from reading a field or a tuple element.
+fn is_projection(constraint: &WantedClassConstraint) -> bool {
+    matches!(
+        constraint.origin,
+        WantedClassConstraintOrigin::FieldAccess
+            | WantedClassConstraintOrigin::TupleProjection { .. }
+    )
+}
+
 /// Diagnostics for declared bounds whose variables no call can determine.
 ///
 /// Implements the Haskell Report 4.3.4 ambiguity rule (Proposal 0179 Stage 4).
@@ -623,19 +665,12 @@ pub(crate) fn ambiguous_uses(
         build_numeric_default_subst(&resolved, &public_vars, Some(class_env), interner);
     let constraints = apply_wanted_constraints_subst(&resolved, &default_subst);
 
-    let is_functional = |c: &WantedClassConstraint| {
-        matches!(
-            c.origin,
-            WantedClassConstraintOrigin::FieldAccess
-                | WantedClassConstraintOrigin::TupleProjection { .. }
-        )
-    };
     let mut determined: HashSet<TypeVarId> = resolved_type.free_vars();
     determined.extend(env_free_vars.iter().copied());
     determined.extend(also_determined.iter().copied());
     loop {
         let before = determined.len();
-        for c in constraints.iter().filter(|c| is_functional(c)) {
+        for c in constraints.iter().filter(|c| is_projection(c)) {
             let Some(receiver) = c.type_args.first() else {
                 continue;
             };
@@ -650,20 +685,7 @@ pub(crate) fn ambiguous_uses(
 
     constraints
         .into_iter()
-        .filter(|c| {
-            !matches!(
-                c.origin,
-                WantedClassConstraintOrigin::ExplicitBound
-                    | WantedClassConstraintOrigin::InferredOperator
-            ) && !is_functional(c)
-        })
-        .filter(|c| {
-            class_env.lookup_class_by_id(c.class_id).is_some_and(|class| !class.methods.is_empty())
-        })
-        // A predicate the call fixed in part (`Convert<Int, ?b>`) is the
-        // solver's: improved from a sole candidate, or E459 with the
-        // candidates named, or E444. Only one with nothing fixed is judged.
-        .filter(|c| c.type_args.iter().all(|arg| matches!(arg, InferType::Var(_))))
+        .filter(|c| is_judged_for_ambiguity(c, class_env))
         .filter(|c| {
             c.type_args.iter().flat_map(InferType::free_vars).any(|var| !determined.contains(&var))
         })
