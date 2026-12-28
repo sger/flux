@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::aether::borrow_infer::{BorrowRegistry, BorrowSignature};
 use crate::ast::type_infer::InferProgramConfig;
@@ -1199,6 +1200,19 @@ pub(super) struct HandlerScope {
 /// Public and private member schemes, keyed by `(module, member)`.
 type LoweringMemberSchemes = (HashMap<(Symbol, Symbol), Scheme>, HashMap<(Symbol, Symbol), Scheme>);
 
+/// The Core a compile leaves for [`Compiler::core_for_interface`]. Shared,
+/// because the REPL clones the compiler for every line.
+#[derive(Clone)]
+pub(super) enum KeptCore {
+    /// As the Core passes left it.
+    // The VM's own Aether won't do: it is planned without what imported
+    // functions borrow, so its signatures are not those a native importer needs.
+    Simplified(Rc<crate::core::CoreProgram>),
+    /// With the borrow signatures a native build planned with.
+    #[cfg(feature = "llvm")]
+    WithSignatures(Rc<crate::core::CoreProgram>),
+}
+
 #[derive(Clone)]
 pub struct Compiler {
     constants: Vec<Value>,
@@ -1359,6 +1373,8 @@ pub struct Compiler {
     /// the unit's own errors are. Lowering from evidence fails on a site an
     /// error left without an answer; that error is the one to report.
     pub(super) deferred_lowering_error: Option<Diagnostic>,
+    /// The Core of the unit just compiled, until its interface is built.
+    pub(super) kept_core: Option<KeptCore>,
     pub(super) ir_function_symbols: HashMap<FunctionId, Symbol>,
     pub(super) inferred_function_effects: HashMap<ContractKey, HashSet<Symbol>>,
     strict_mode: bool,
@@ -1988,6 +2004,7 @@ impl Compiler {
             has_hm_diagnostics: false,
             miscounted_calls: HashSet::new(),
             deferred_lowering_error: None,
+            kept_core: None,
             ir_function_symbols: HashMap::new(),
             inferred_function_effects: HashMap::new(),
             strict_mode: false,
@@ -6931,6 +6948,7 @@ impl Compiler {
         if let Some(error) = crate::lir::verify::take_stage_failure() {
             return Err(error);
         }
+        self.kept_core = Some(KeptCore::WithSignatures(Rc::new(aether.into_core())));
         // Name the module after its source, which the object file records.
         module.source_filename = Some(self.file_path.clone());
         Ok(module)
@@ -7003,6 +7021,35 @@ impl Compiler {
             }
         }
         map
+    }
+
+    /// The Core of `program`, the unit just compiled, with the borrow
+    /// signatures its interface exports. It is there to take once, after a
+    /// compile that succeeded.
+    #[allow(clippy::result_large_err)]
+    pub(crate) fn core_for_interface(
+        &mut self,
+        program: &Program,
+    ) -> Result<Rc<crate::core::CoreProgram>, Diagnostic> {
+        let kept = self.kept_core.take().expect("a compile that succeeds keeps its Core");
+        let core = match kept {
+            #[cfg(feature = "llvm")]
+            KeptCore::WithSignatures(core) => return Ok(core),
+            KeptCore::Simplified(core) => core,
+        };
+        // A field stored raw is only read, so the signatures depend on it.
+        // Modules compiled one by one haven't noted their own constructors.
+        self.collect_native_constructor_layouts(program);
+        let preloaded_registry = self.build_preloaded_borrow_registry(program);
+        let value_names = crate::aether::owned_values::intern_names(&core, &mut self.interner);
+        crate::aether::core_with_borrow_signatures(
+            &core,
+            &self.interner,
+            preloaded_registry,
+            &value_names,
+            &self.native_constructor_raw,
+        )
+        .map(Rc::new)
     }
 
     #[allow(clippy::result_large_err)]

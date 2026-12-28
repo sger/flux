@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::cfg::{
     IrPassContext, IrProgram, lower_core_to_ir, lower_program_to_core_typed, run_ir_pass_pipeline,
 };
@@ -9,7 +11,7 @@ use crate::core::passes::{
 use crate::diagnostics::Diagnostic;
 use crate::syntax::program::Program;
 
-use super::super::Compiler;
+use super::super::{Compiler, KeptCore};
 
 impl Compiler {
     /// Phase 4: Lower AST to backend IR and run IR pass pipeline.
@@ -114,6 +116,8 @@ impl Compiler {
         } else {
             run_core_passes_making_copies(&mut core, &mut self.interner, self.type_optimize)?
         };
-        lower_core_to_ir(&core, &self.hm_expr_types, Some(&self.interner), warnings)
+        let lowered = lower_core_to_ir(&core, &self.hm_expr_types, Some(&self.interner), warnings)?;
+        self.kept_core = Some(KeptCore::Simplified(Rc::new(core)));
+        Ok(lowered)
     }
 }
