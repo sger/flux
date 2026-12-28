@@ -579,6 +579,17 @@ mod tests {
     }
 
     #[test]
+    fn the_cfg_is_checked_once_unless_every_pass_is() {
+        use crate::{cfg::validate::count_validations, shared::verify_each};
+        let compile = || {
+            let mut program = single_block_program(Vec::new());
+            run_ir_pass_pipeline(&mut program, &IrPassContext).unwrap();
+        };
+        assert_eq!(verify_each::with_enabled(|| count_validations(compile)), 8);
+        assert_eq!(verify_each::with_disabled(|| count_validations(compile)), 1);
+    }
+
+    #[test]
     fn folds_integer_addition_constants() {
         let mut program = single_block_program(vec![
             IrInstr::Assign {

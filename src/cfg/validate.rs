@@ -9,8 +9,24 @@ use super::{
     BlockId, FunctionId, IrCallTarget, IrExpr, IrInstr, IrProgram, IrTerminator, IrType, IrVar,
 };
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this test thread has run [`validate_ir`].
+    static VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times `f` runs [`validate_ir`].
+#[cfg(test)]
+pub(crate) fn count_validations(f: impl FnOnce()) -> usize {
+    let before = VALIDATIONS.with(std::cell::Cell::get);
+    f();
+    VALIDATIONS.with(std::cell::Cell::get) - before
+}
+
 #[allow(clippy::result_large_err)]
 pub fn validate_ir(program: &IrProgram) -> Result<(), Diagnostic> {
+    #[cfg(test)]
+    VALIDATIONS.with(|count| count.set(count.get() + 1));
     let function_ids: HashSet<FunctionId> =
         program.functions.iter().map(|function| function.id).collect();
     for function in &program.functions {
