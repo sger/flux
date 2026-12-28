@@ -6,6 +6,39 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-154 — Compiling a module with about 1,000 functions or more takes time that grows with the square of their number — FIXED 2026-12-28
+
+**Severity:** Low · **Area:** type inference (`report_ambiguous_uses`, `src/ast/type_infer/function.rs`; `ambiguous_uses`, `src/types/quantify.rs`) · **Verified:** 2026-12-28 (c88fd2a0, `vm`) · **From:** the `many_fns` test of `cargo xtask scale`
+
+A module of `n` one-line functions, `fn f0(x) { x + 0 }` up to
+`fn f<n-1>(x) { x + <n-1> }`, with a `main` that calls the last one. Four times the
+functions took about nine times the compiler's allocations.
+
+After each definition, inference looks for class constraints that nothing can determine
+(E459). To judge them it collected the free type variables of every name in scope and of every
+definition bound at a monotype, even when the definition had no constraint that could be
+ambiguous.
+
+This entry used to suspect the CFG validator. It isn't the cause: with only the scan skipped,
+the allocations grow in step with `n`.
+
+**Fixed 2026-12-28.** `report_ambiguous_uses` looks at the constraints first and returns if none
+could be ambiguous. The check and the error use the same filter, `is_judged_for_ambiguity`.
+Release builds on macOS, recompiling the module after an edit with the library cached:
+
+| Functions | Before | After |
+|---:|---:|---:|
+| 1,000 | 231 ms | 102 ms |
+| 2,000 | 689 ms | 197 ms |
+| 4,000 | 2,357 ms | 437 ms |
+| 8,000 | 9,155 ms | 1,468 ms |
+
+The `many_fns` test had caught this, but it was marked as a known failure, and it only runs by
+hand. A test in the suite now checks it too.
+
+Test: `compiler_allocations_grow_with_the_number_of_functions_ki154`
+(`tests/vm_runtime/metrics_tests.rs`).
+
 ### KI-381 — Loading a cached module makes a system call for every number in it — FIXED 2026-12-27
 
 **Severity:** Low (speed only) · **Area:** the module cache (`ModuleBytecodeCache`, `src/bytecode/bytecode_cache/module_cache.rs`; `read_u32`, `src/bytecode/bytecode_cache/cache_serialization.rs`) · **Verified:** 2026-12-27 (aacce506, `vm`) · **From:** comparing the compiler with Mojo's

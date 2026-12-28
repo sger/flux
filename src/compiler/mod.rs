@@ -7392,7 +7392,7 @@ impl Compiler {
         self.drain_def_log();
         self.scopes.push(CompilationScope::new());
         self.scope_index += 1;
-        self.symbol_table = SymbolTable::new_enclosed(self.symbol_table.clone());
+        self.symbol_table = SymbolTable::new_enclosed(std::mem::take(&mut self.symbol_table));
         self.start_def_log();
         if let Some(span) = self.current_span {
             self.emit_site(crate::bytecode::debug_info::SiteKind::FnEntry, span);
@@ -7420,9 +7420,9 @@ impl Compiler {
         self.drain_def_log();
         let mark = self.scopes[self.scope_index].locals.len();
         self.scopes[self.scope_index].block_marks.push(mark);
-        let mut block_table = SymbolTable::new_block(self.symbol_table.clone());
-        block_table.num_definitions = self.symbol_table.num_definitions;
-        self.symbol_table = block_table;
+        let num_definitions = self.symbol_table.num_definitions;
+        self.symbol_table = SymbolTable::new_block(std::mem::take(&mut self.symbol_table));
+        self.symbol_table.num_definitions = num_definitions;
         self.start_def_log();
         self.static_type_scopes.push(HashMap::new());
         self.effect_alias_scopes.push(HashMap::new());

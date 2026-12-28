@@ -56,7 +56,7 @@ const TESTS: [ScaleTest; 2] = [
         name: "many_fns",
         metric: "compiler_allocs",
         limit: LIMIT,
-        known: Some("KI-154"),
+        known: None,
         generate: many_fns,
     },
 ];
