@@ -372,6 +372,7 @@ fn merge_effect_summary(left: EffectSummary, right: EffectSummary) -> EffectSumm
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::ctor_id::CtorId;
     use crate::{
         bytecode::bytecode_cache::module_cache::CachedModuleBindingKind,
         diagnostics::position::{Position, Span},
@@ -484,8 +485,8 @@ mod tests {
         );
         let mod_b = module_with(
             vec![global_def("B.y", 0)],
-            vec![Value::String("Cons".to_string().into())], // const 0 = constructor name
-            make(OpCode::OpGetLocalIsAdt, &[5, 0]),         // local 5, const 0
+            vec![Value::AdtUnit(CtorId::new("Cons"))], // const 0 = constructor name
+            make(OpCode::OpGetLocalIsAdt, &[5, 0]),    // local 5, const 0
         );
 
         let linked = link_two_modules(mod_a, mod_b);
@@ -507,7 +508,7 @@ mod tests {
         );
         let mod_b = module_with(
             vec![global_def("B.y", 0)],
-            vec![Value::String("MyAdt".to_string().into())],
+            vec![Value::AdtUnit(CtorId::new("MyAdt"))],
             make(OpCode::OpReuseAdt, &[0, 2, 0xFF]), // const 0, arity 2, mask 0xFF
         );
 

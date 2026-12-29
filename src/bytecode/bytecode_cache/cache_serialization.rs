@@ -9,6 +9,7 @@ use crate::{
     runtime::{
         compiled_function::CompiledFunction,
         cons_cell::ConsCell,
+        ctor_id::CtorId,
         handler_descriptor::HandlerDescriptor,
         perform_descriptor::PerformDescriptor,
         value::{AdtFields, AdtValue, Value},
@@ -151,7 +152,7 @@ pub(super) fn write_object_naming(
         }
         Value::AdtUnit(name) => {
             writer.write_all(&[13])?;
-            write_string(writer, name)
+            write_string(writer, name.name())
         }
         Value::Cons(cell) => {
             writer.write_all(&[14])?;
@@ -160,7 +161,7 @@ pub(super) fn write_object_naming(
         }
         Value::Adt(adt) => {
             writer.write_all(&[15])?;
-            write_string(writer, &adt.constructor)?;
+            write_string(writer, adt.constructor.name())?;
             write_u32(writer, adt.fields.len() as u32)?;
             for field in adt.fields.iter() {
                 write_object_naming(writer, field, own_file)?;
@@ -252,14 +253,14 @@ pub(super) fn read_object_naming(reader: &mut impl Read, own_file: Option<&str>)
             }
             Some(Value::Tuple(std::rc::Rc::new(values)))
         }
-        13 => Some(Value::AdtUnit(std::rc::Rc::new(read_string(reader)?))),
+        13 => Some(Value::AdtUnit(CtorId::new(&read_string(reader)?))),
         14 => {
             let head = read_object_naming(reader, own_file)?;
             let tail = read_object_naming(reader, own_file)?;
             Some(ConsCell::cons(head, tail))
         }
         15 => {
-            let constructor = std::rc::Rc::new(read_string(reader)?);
+            let constructor = CtorId::new(&read_string(reader)?);
             let len = read_u32(reader)? as usize;
             let mut fields = Vec::with_capacity(len);
             for _ in 0..len {

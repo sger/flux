@@ -2,8 +2,9 @@ use std::{cell::RefCell, fmt, rc::Rc, sync::Arc};
 
 use crate::runtime::{
     closure::Closure, compiled_function::CompiledFunction, cons_cell::ConsCell,
-    continuation::Continuation, hamt::HamtNode, handler_descriptor::HandlerDescriptor,
-    hash_key::HashKey, perform_descriptor::PerformDescriptor,
+    continuation::Continuation, ctor_id::CtorId, hamt::HamtNode,
+    handler_descriptor::HandlerDescriptor, hash_key::HashKey,
+    perform_descriptor::PerformDescriptor,
 };
 
 /// Inner data for an ADT constructor value, boxed behind a single `Rc` so that
@@ -11,7 +12,7 @@ use crate::runtime::{
 /// thin-pointer pair (24 bytes), keeping `size_of::<Value>() <= 16`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdtValue {
-    pub constructor: Rc<String>,
+    pub constructor: CtorId,
     pub fields: AdtFields,
 }
 
@@ -201,8 +202,8 @@ impl std::ops::Index<usize> for AdtFields {
 pub struct AdtRef<'a>(pub &'a AdtValue);
 
 impl<'a> AdtRef<'a> {
-    pub fn constructor(&self) -> &str {
-        self.0.constructor.as_ref()
+    pub fn constructor(&self) -> CtorId {
+        self.0.constructor
     }
 
     pub fn fields(&self) -> &'a AdtFields {
@@ -286,7 +287,7 @@ pub enum Value {
     Adt(Rc<AdtValue>),
     /// Zero-field ADT constructor: `Tip`, `Red`, `None` (user-defined).
     /// Avoids heap-allocating an `Rc<AdtValue>` + empty `Vec` for nullary constructors.
-    AdtUnit(Rc<String>),
+    AdtUnit(CtorId),
     /// A captured delimited continuation (result of `OpPerform`).
     /// Calling this value with one argument resumes the suspended computation.
     Continuation(Rc<RefCell<Continuation>>),
@@ -447,9 +448,10 @@ impl Value {
         }
     }
 
-    pub fn adt_constructor(&self) -> Option<&str> {
+    /// The constructor of a value that has fields.
+    pub fn adt_constructor(&self) -> Option<CtorId> {
         match self {
-            Value::Adt(adt) => Some(adt.constructor.as_ref()),
+            Value::Adt(adt) => Some(adt.constructor),
             _ => None,
         }
     }
@@ -772,7 +774,7 @@ pub struct ArcClosure {
 /// Arc-based ADT value — mirrors [`AdtValue`] with `Arc` pointers.
 #[derive(Clone)]
 pub struct ArcAdtValue {
-    pub constructor: Arc<String>,
+    pub constructor: CtorId,
     pub fields: Vec<ArcValue>,
 }
 
@@ -829,7 +831,7 @@ pub enum ArcValue {
     Array(Arc<Vec<ArcValue>>),
     Tuple(Arc<Vec<ArcValue>>),
     Adt(Arc<ArcAdtValue>),
-    AdtUnit(Arc<String>),
+    AdtUnit(CtorId),
     Continuation(Arc<std::sync::Mutex<ArcContinuation>>),
     HandlerDescriptor(Arc<HandlerDescriptor>),
     PerformDescriptor(Arc<PerformDescriptor>),
@@ -951,10 +953,10 @@ pub fn promote_value(value: &Value) -> Result<ArcValue, String> {
             ArcValue::Tuple(Arc::new(v.iter().map(promote_value).collect::<Result<Vec<_>, _>>()?))
         }
         Value::Adt(adt) => ArcValue::Adt(Arc::new(ArcAdtValue {
-            constructor: Arc::new((*adt.constructor).clone()),
+            constructor: adt.constructor,
             fields: adt.fields.iter().map(promote_value).collect::<Result<Vec<_>, _>>()?,
         })),
-        Value::AdtUnit(name) => ArcValue::AdtUnit(Arc::new((**name).clone())),
+        Value::AdtUnit(name) => ArcValue::AdtUnit(*name),
         Value::Continuation(cont) => {
             let cont = cont.borrow();
             ArcValue::Continuation(Arc::new(std::sync::Mutex::new(promote_continuation(&cont)?)))
@@ -1102,11 +1104,11 @@ pub fn demote_value(value: ArcValue) -> Value {
         ArcValue::Adt(adt) => {
             let adt = (*adt).clone();
             Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new((*adt.constructor).clone()),
+                constructor: adt.constructor,
                 fields: AdtFields::from_vec(adt.fields.into_iter().map(demote_value).collect()),
             }))
         }
-        ArcValue::AdtUnit(name) => Value::AdtUnit(Rc::new((*name).clone())),
+        ArcValue::AdtUnit(name) => Value::AdtUnit(name),
         ArcValue::Continuation(arc_cont) => {
             let cont = arc_cont.lock().expect("ArcContinuation poisoned").clone();
             Value::Continuation(Rc::new(RefCell::new(demote_continuation(cont))))

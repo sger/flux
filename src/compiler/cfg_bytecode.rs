@@ -10,7 +10,7 @@ use crate::{
     compiler::binding::Binding,
     core::CorePrimOp,
     diagnostics::{Diagnostic, DiagnosticBuilder},
-    runtime::{perform_descriptor::PerformDescriptor, value::Value},
+    runtime::{ctor_id::CtorId, perform_descriptor::PerformDescriptor, value::Value},
     syntax::symbol::Symbol,
 };
 
@@ -319,8 +319,8 @@ impl Compiler {
     }
 
     fn add_constructor_name(&mut self, constructor: Symbol) -> usize {
-        let name = self.sym(constructor).to_string();
-        self.add_constant(Value::String(name.into()))
+        let id = CtorId::new(self.sym(constructor));
+        self.add_constant(Value::AdtUnit(id))
     }
 
     /// Emits `expr`, whose operands are on the stack.

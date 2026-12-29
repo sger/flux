@@ -14,6 +14,7 @@ use crate::runtime::r#async::backend::{
     AsyncBackend, FsCompletion, FsError, FsErrorKind, FsOperation,
 };
 use crate::runtime::r#async::fiber_trace::{self, FiberEvent};
+use crate::runtime::ctor_id::CtorId;
 use crate::runtime::hamt as rc_hamt;
 use crate::runtime::hash_key::HashKey;
 use crate::runtime::value::{Value, format_value};
@@ -380,6 +381,7 @@ mod vm_fibers {
     use crate::runtime::r#async::fiber::{Fiber, FiberId, FiberState};
     use crate::runtime::r#async::fiber_trace::{self, FiberEvent};
     use crate::runtime::r#async::scheduler::FiberScheduler;
+    use crate::runtime::ctor_id::CtorId;
     use crate::runtime::value::Value;
     use crate::runtime::value::{demote_value, promote_value};
     use crate::vm::fiber_debug::{self, Blocked};
@@ -494,7 +496,7 @@ mod vm_fibers {
     fn adt1(name: &str, value: Value) -> Value {
         use crate::runtime::value::{AdtFields, AdtValue};
         Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new(name.to_string()),
+            constructor: CtorId::new(name),
             fields: AdtFields::One(value),
         }))
     }
@@ -574,7 +576,7 @@ mod vm_fibers {
     }
 
     pub fn async_canceled() -> Value {
-        Value::AdtUnit(Rc::new("Canceled".to_string()))
+        Value::AdtUnit(CtorId::new("Canceled"))
     }
 
     /// Signal an automatic cancellation error for the current fiber.
@@ -3586,7 +3588,7 @@ pub fn execute_core_primop(
         }
         TaskSpawnScoped | TaskSpawnScopedMove => {
             let scope_id = match &args[0] {
-                Value::Adt(a) if a.constructor.as_ref() == "Scope" => match &a.fields {
+                Value::Adt(a) if a.constructor.name() == "Scope" => match &a.fields {
                     crate::runtime::value::AdtFields::One(Value::Integer(n)) => *n as u64,
                     _ => return Err("task_spawn_scoped: malformed Scope ADT".to_string()),
                 },
@@ -3976,7 +3978,7 @@ pub fn execute_core_primop(
             use crate::runtime::value::{AdtFields, AdtValue};
             let id = vm_fibers::new_scope();
             Ok(Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("Scope".to_string()),
+                constructor: CtorId::new("Scope"),
                 fields: AdtFields::One(Value::Integer(id as i64)),
             })))
         }
@@ -3984,7 +3986,7 @@ pub fn execute_core_primop(
         // fiber_fork_scoped: spawn a child fiber and register it under the scope.
         FiberForkScoped => {
             let scope_id = match &args[0] {
-                Value::Adt(a) if a.constructor.as_ref() == "Scope" => match &a.fields {
+                Value::Adt(a) if a.constructor.name() == "Scope" => match &a.fields {
                     crate::runtime::value::AdtFields::One(Value::Integer(n)) => *n as u64,
                     _ => return Err("fiber_fork_scoped: malformed Scope ADT".to_string()),
                 },
@@ -4000,7 +4002,7 @@ pub fn execute_core_primop(
         // under the scope.
         FiberCancelScope => {
             let scope_id = match &args[0] {
-                Value::Adt(a) if a.constructor.as_ref() == "Scope" => match &a.fields {
+                Value::Adt(a) if a.constructor.name() == "Scope" => match &a.fields {
                     crate::runtime::value::AdtFields::One(Value::Integer(n)) => *n as u64,
                     _ => return Err("fiber_cancel_scope: malformed Scope ADT".to_string()),
                 },
@@ -4633,7 +4635,7 @@ fn http_server_config(value: &Value) -> Result<crate::runtime::http::BlockingSer
             value.type_name()
         ));
     };
-    if adt.constructor.as_ref() != "ServerConfig" {
+    if adt.constructor.name() != "ServerConfig" {
         return Err(format!(
             "http_serve_config: config expected ServerConfig, got {}",
             adt.constructor
@@ -4641,7 +4643,7 @@ fn http_server_config(value: &Value) -> Result<crate::runtime::http::BlockingSer
     }
     let fields = match &adt.fields {
         crate::runtime::value::AdtFields::One(Value::Adt(inner))
-            if inner.constructor.as_ref() == "ServerConfig" =>
+            if inner.constructor.name() == "ServerConfig" =>
         {
             &inner.fields
         }
@@ -4702,7 +4704,7 @@ fn vm_http_parse_request(args: &[Value]) -> Result<Value, String> {
         Ok((req, used)) => {
             let request_value = http_request_value(&req);
             Ok(Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("HttpParsed".to_string()),
+                constructor: CtorId::new("HttpParsed"),
                 fields: AdtFields::from_vec(vec![
                     request_value,
                     Value::Integer(used as i64),
@@ -4710,13 +4712,13 @@ fn vm_http_parse_request(args: &[Value]) -> Result<Value, String> {
                 ]),
             })))
         }
-        Err(HttpError::NeedMore) => Ok(Value::AdtUnit(Rc::new("HttpNeedMore".to_string()))),
+        Err(HttpError::NeedMore) => Ok(Value::AdtUnit(CtorId::new("HttpNeedMore"))),
         Err(HttpError::PayloadTooLarge(msg)) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpParseFailure".to_string()),
+            constructor: CtorId::new("HttpParseFailure"),
             fields: AdtFields::Two(Value::Integer(413), Value::String(Rc::new(msg))),
         }))),
         Err(HttpError::BadRequest(msg)) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpParseFailure".to_string()),
+            constructor: CtorId::new("HttpParseFailure"),
             fields: AdtFields::Two(Value::Integer(400), Value::String(Rc::new(msg))),
         }))),
     }
@@ -4773,7 +4775,7 @@ fn vm_http_parse_url(args: &[Value]) -> Result<Value, String> {
     let url = estr(&args[0], "http_parse_url")?;
     match parse_url(url) {
         Ok(parsed) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpUrlParsed".to_string()),
+            constructor: CtorId::new("HttpUrlParsed"),
             fields: AdtFields::from_vec(vec![
                 Value::String(parsed.host.into()),
                 Value::Integer(parsed.port as i64),
@@ -4782,12 +4784,12 @@ fn vm_http_parse_url(args: &[Value]) -> Result<Value, String> {
         }))),
         Err(HttpError::BadRequest(msg) | HttpError::PayloadTooLarge(msg)) => {
             Ok(Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("HttpUrlFailure".to_string()),
+                constructor: CtorId::new("HttpUrlFailure"),
                 fields: AdtFields::Two(Value::Integer(0), Value::String(msg.into())),
             })))
         }
         Err(HttpError::NeedMore) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpUrlFailure".to_string()),
+            constructor: CtorId::new("HttpUrlFailure"),
             fields: AdtFields::Two(
                 Value::Integer(0),
                 Value::String("incomplete URL".to_string().into()),
@@ -4815,16 +4817,16 @@ fn vm_http_parse_response(args: &[Value]) -> Result<Value, String> {
     let raw = estr(&args[0], "http_parse_response")?;
     match parse_response(raw.as_bytes(), ParseLimits::default()) {
         Ok((resp, consumed)) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpResponseParsed".to_string()),
+            constructor: CtorId::new("HttpResponseParsed"),
             fields: AdtFields::Two(http_response_value(&resp), Value::Integer(consumed as i64)),
         }))),
-        Err(HttpError::NeedMore) => Ok(Value::AdtUnit(Rc::new("HttpResponseNeedMore".to_string()))),
+        Err(HttpError::NeedMore) => Ok(Value::AdtUnit(CtorId::new("HttpResponseNeedMore"))),
         Err(HttpError::PayloadTooLarge(msg)) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpResponseFailure".to_string()),
+            constructor: CtorId::new("HttpResponseFailure"),
             fields: AdtFields::Two(Value::Integer(413), Value::String(msg.into())),
         }))),
         Err(HttpError::BadRequest(msg)) => Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("HttpResponseFailure".to_string()),
+            constructor: CtorId::new("HttpResponseFailure"),
             fields: AdtFields::Two(Value::Integer(0), Value::String(msg.into())),
         }))),
     }
@@ -4862,10 +4864,7 @@ pub(super) fn render_console(op: CorePrimOp, args: &[Value]) -> String {
 /// wrong-typed argument.
 pub(super) fn vm_io_ok(value: Value) -> Value {
     use crate::runtime::value::{AdtFields, AdtValue};
-    Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("Ok".to_string()),
-        fields: AdtFields::One(value),
-    }))
+    Value::Adt(Rc::new(AdtValue { constructor: CtorId::new("Ok"), fields: AdtFields::One(value) }))
 }
 
 fn dispatch_fs(ctx: &mut dyn RuntimeContext, operation: FsOperation) -> Result<Value, String> {
@@ -4925,7 +4924,7 @@ fn vm_fs_completion(completion: FsCompletion) -> Value {
             Ok(meta) => {
                 use crate::runtime::value::{AdtFields, AdtValue};
                 vm_io_ok(Value::Adt(Rc::new(AdtValue {
-                    constructor: Rc::new("FileMeta".to_string()),
+                    constructor: CtorId::new("FileMeta"),
                     fields: AdtFields::from_vec(vec![
                         Value::Integer(meta.size as i64),
                         Value::Integer(meta.modified),
@@ -4951,9 +4950,9 @@ pub(super) fn vm_fs_error(error: &FsError) -> Value {
         FsErrorKind::Interrupted => "Interrupted",
         FsErrorKind::Other => "Other",
     };
-    let kind = Value::AdtUnit(Rc::new(kind_name.to_string()));
+    let kind = Value::AdtUnit(CtorId::new(kind_name));
     let io_error = Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("IoError".to_string()),
+        constructor: CtorId::new("IoError"),
         fields: AdtFields::Three(
             kind,
             Value::String(error.message.clone().into()),
@@ -4961,7 +4960,7 @@ pub(super) fn vm_fs_error(error: &FsError) -> Value {
         ),
     }));
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("Err".to_string()),
+        constructor: CtorId::new("Err"),
         fields: AdtFields::One(io_error),
     }))
 }
@@ -4996,9 +4995,9 @@ fn vm_io_err(err: &std::io::Error, path: &str) -> Value {
         ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock => "Interrupted",
         _ => "Other",
     };
-    let kind = Value::AdtUnit(Rc::new(kind_name.to_string()));
+    let kind = Value::AdtUnit(CtorId::new(kind_name));
     let io_error = Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("IoError".to_string()),
+        constructor: CtorId::new("IoError"),
         fields: AdtFields::Three(
             kind,
             Value::String(err.to_string().into()),
@@ -5006,7 +5005,7 @@ fn vm_io_err(err: &std::io::Error, path: &str) -> Value {
         ),
     }));
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("Err".to_string()),
+        constructor: CtorId::new("Err"),
         fields: AdtFields::One(io_error),
     }))
 }
@@ -5150,7 +5149,7 @@ fn vm_fs_metadata(path: &str) -> Value {
         .unwrap_or(0);
 
     vm_io_ok(Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("FileMeta".to_string()),
+        constructor: CtorId::new("FileMeta"),
         fields: AdtFields::from_vec(vec![
             Value::Integer(meta.len() as i64),
             Value::Integer(modified),
@@ -5183,7 +5182,7 @@ fn vm_proc_run(cmd: &str, argv: &[String]) -> Value {
     let status = output.status.code().unwrap_or(-1) as i64;
 
     vm_io_ok(Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("ProcOutput".to_string()),
+        constructor: CtorId::new("ProcOutput"),
         fields: AdtFields::from_vec(vec![
             Value::Integer(status),
             Value::String(String::from_utf8_lossy(&output.stdout).into_owned().into()),
@@ -5196,7 +5195,7 @@ fn json_ok_value(value: Value) -> Value {
     use crate::runtime::value::{AdtFields, AdtValue};
 
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("JsonOk".to_string()),
+        constructor: CtorId::new("JsonOk"),
         fields: AdtFields::One(value),
     }))
 }
@@ -5205,14 +5204,14 @@ fn json_err_value(err: &crate::runtime::json::JsonError) -> Value {
     use crate::runtime::value::{AdtFields, AdtValue};
 
     let error = Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("JsonError".to_string()),
+        constructor: CtorId::new("JsonError"),
         fields: AdtFields::Two(
             Value::String(err.path.clone().into()),
             Value::String(err.message.clone().into()),
         ),
     }));
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("JsonErr".to_string()),
+        constructor: CtorId::new("JsonErr"),
         fields: AdtFields::One(error),
     }))
 }
@@ -5222,33 +5221,33 @@ fn json_to_value(value: &crate::runtime::json::JsonValue) -> Value {
     use crate::runtime::value::{AdtFields, AdtValue};
 
     match value {
-        JsonValue::Null => Value::AdtUnit(Rc::new("JsonNull".to_string())),
+        JsonValue::Null => Value::AdtUnit(CtorId::new("JsonNull")),
         JsonValue::Bool(v) => Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("JsonBool".to_string()),
+            constructor: CtorId::new("JsonBool"),
             fields: AdtFields::One(Value::Boolean(*v)),
         })),
         JsonValue::Number(number) => {
             let payload = match number {
                 JsonNumber::Int(v) => Value::Adt(Rc::new(AdtValue {
-                    constructor: Rc::new("JsonInt".to_string()),
+                    constructor: CtorId::new("JsonInt"),
                     fields: AdtFields::One(Value::Integer(*v)),
                 })),
                 JsonNumber::Float(v) => Value::Adt(Rc::new(AdtValue {
-                    constructor: Rc::new("JsonFloat".to_string()),
+                    constructor: CtorId::new("JsonFloat"),
                     fields: AdtFields::One(Value::Float(*v)),
                 })),
             };
             Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("JsonNumber".to_string()),
+                constructor: CtorId::new("JsonNumber"),
                 fields: AdtFields::One(payload),
             }))
         }
         JsonValue::String(v) => Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("JsonString".to_string()),
+            constructor: CtorId::new("JsonString"),
             fields: AdtFields::One(Value::String(v.clone().into())),
         })),
         JsonValue::Array(values) => Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("JsonArray".to_string()),
+            constructor: CtorId::new("JsonArray"),
             fields: AdtFields::One(Value::Array(Rc::new(
                 values.iter().map(json_to_value).collect(),
             ))),
@@ -5259,7 +5258,7 @@ fn json_to_value(value: &crate::runtime::json::JsonValue) -> Value {
                 map = rc_hamt::hamt_insert(&map, HashKey::String(key.clone()), json_to_value(item));
             }
             Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("JsonObject".to_string()),
+                constructor: CtorId::new("JsonObject"),
                 fields: AdtFields::One(Value::HashMap(map)),
             }))
         }
@@ -5270,22 +5269,22 @@ fn value_to_json(value: &Value) -> Result<crate::runtime::json::JsonValue, Strin
     use crate::runtime::json::{JsonNumber, JsonValue};
 
     match value {
-        Value::AdtUnit(name) if name.as_ref() == "JsonNull" => Ok(JsonValue::Null),
-        Value::Adt(adt) => match adt.constructor.as_str() {
+        Value::AdtUnit(name) if name.name() == "JsonNull" => Ok(JsonValue::Null),
+        Value::Adt(adt) => match adt.constructor.name() {
             "JsonBool" => match adt.fields.get(0) {
                 Some(Value::Boolean(v)) => Ok(JsonValue::Bool(*v)),
                 Some(other) => Err(terr("json_stringify(JsonBool)", "Bool", other)),
                 None => Err("JsonBool missing value".into()),
             },
             "JsonNumber" => match adt.fields.get(0) {
-                Some(Value::Adt(payload)) if payload.constructor.as_str() == "JsonInt" => {
+                Some(Value::Adt(payload)) if payload.constructor.name() == "JsonInt" => {
                     match payload.fields.get(0) {
                         Some(Value::Integer(v)) => Ok(JsonValue::Number(JsonNumber::Int(*v))),
                         Some(other) => Err(terr("json_stringify(JsonInt)", "Int", other)),
                         None => Err("JsonInt missing value".into()),
                     }
                 }
-                Some(Value::Adt(payload)) if payload.constructor.as_str() == "JsonFloat" => {
+                Some(Value::Adt(payload)) if payload.constructor.name() == "JsonFloat" => {
                     match payload.fields.get(0) {
                         Some(Value::Float(v)) => Ok(JsonValue::Number(JsonNumber::Float(*v))),
                         Some(other) => Err(terr("json_stringify(JsonFloat)", "Float", other)),
@@ -5333,9 +5332,9 @@ fn value_to_json(value: &Value) -> Result<crate::runtime::json::JsonValue, Strin
 fn http_request_value(req: &crate::runtime::http::HttpRequest) -> Value {
     use crate::runtime::value::{AdtFields, AdtValue};
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("Request".to_string()),
+        constructor: CtorId::new("Request"),
         fields: AdtFields::from_vec(vec![
-            Value::AdtUnit(Rc::new(method_constructor(&req.method).to_string())),
+            Value::AdtUnit(CtorId::new(method_constructor(&req.method))),
             Value::String(req.target.clone().into()),
             Value::HashMap(rc_hamt::hamt_empty()),
             Value::String(String::from_utf8_lossy(&req.body).to_string().into()),
@@ -5355,7 +5354,7 @@ fn http_response_value(resp: &crate::runtime::http::HttpResponse) -> Value {
         );
     }
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("Response".to_string()),
+        constructor: CtorId::new("Response"),
         fields: AdtFields::from_vec(vec![
             Value::Integer(resp.status as i64),
             Value::HashMap(headers),
@@ -5366,11 +5365,11 @@ fn http_response_value(resp: &crate::runtime::http::HttpResponse) -> Value {
 
 fn http_method_name(value: &Value) -> Result<&'static str, String> {
     let name = match value {
-        Value::AdtUnit(name) => name.as_ref(),
-        Value::Adt(adt) if adt.fields.is_empty() => adt.constructor.as_ref(),
+        Value::AdtUnit(name) => name.name(),
+        Value::Adt(adt) if adt.fields.is_empty() => adt.constructor.name(),
         other => return Err(terr("http_write_request(method)", "Method", other)),
     };
-    Ok(match name.as_str() {
+    Ok(match name {
         "Post" => "POST",
         "Put" => "PUT",
         "Delete" => "DELETE",
@@ -5455,7 +5454,7 @@ fn response_parts(value: &Value) -> Result<(i64, String), String> {
     let Value::Adt(adt) = value else {
         return Err(format!("http handler returned {}, expected Response", value.type_name()));
     };
-    if adt.constructor.as_ref() != "Response" {
+    if adt.constructor.name() != "Response" {
         return Err(format!("http handler returned {}, expected Response", adt.constructor));
     }
     let status = match adt.fields.get(0) {
@@ -5482,7 +5481,7 @@ fn stream_response_head_parts(value: &Value) -> Result<(i64, Vec<(String, String
             value.type_name()
         ));
     };
-    if adt.constructor.as_ref() != "StreamResponse" {
+    if adt.constructor.name() != "StreamResponse" {
         return Err(format!(
             "http streaming handler returned {}, expected StreamResponse",
             adt.constructor
@@ -5525,7 +5524,7 @@ mod http_config_tests {
 
     fn server_config_value(worker_count: Value) -> Value {
         Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("ServerConfig".to_string()),
+            constructor: CtorId::new("ServerConfig"),
             fields: AdtFields::from_vec(vec![
                 Value::Integer(11),
                 Value::Integer(22),

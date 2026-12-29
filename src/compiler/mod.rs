@@ -7745,7 +7745,7 @@ impl Compiler {
                 self.remap_cached_constant_symbols(&cell.tail),
             ),
             Value::Adt(adt) => Value::Adt(std::rc::Rc::new(crate::runtime::value::AdtValue {
-                constructor: adt.constructor.clone(),
+                constructor: adt.constructor,
                 fields: crate::runtime::value::AdtFields::from_vec(
                     adt.fields
                         .iter()

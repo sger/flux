@@ -967,8 +967,8 @@ fn classify_error(error: &str) -> Option<(ExceptionKind, String)> {
     }
     let failed = super::core_dispatch::debug_pending_fiber_error()?;
     match &failed {
-        crate::runtime::value::Value::AdtUnit(name) if name.as_str() == "Canceled" => None,
-        crate::runtime::value::Value::Adt(adt) if adt.constructor.as_str() == "Panicked" => {
+        crate::runtime::value::Value::AdtUnit(name) if name.name() == "Canceled" => None,
+        crate::runtime::value::Value::Adt(adt) if adt.constructor.name() == "Panicked" => {
             let message = match &adt.fields {
                 crate::runtime::value::AdtFields::One(crate::runtime::value::Value::String(
                     text,

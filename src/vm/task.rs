@@ -9,6 +9,7 @@ use crate::bytecode::op_code::Instructions;
 use crate::runtime::r#async::context::EffectContext;
 use crate::runtime::r#async::fiber_trace::{self, FiberEvent};
 use crate::runtime::r#async::task_scheduler::{TaskHandle, TaskJoinError, TaskScheduler};
+use crate::runtime::ctor_id::CtorId;
 use crate::runtime::frame::Frame;
 use crate::runtime::replay::{self, EffectRequest, Outcome};
 use crate::runtime::{
@@ -42,8 +43,8 @@ pub(super) enum VmSendValue {
     Closure(Box<VmSendClosure>),
     Array(Vec<VmSendValue>),
     Tuple(Vec<VmSendValue>),
-    Adt { constructor: String, fields: Vec<VmSendValue> },
-    AdtUnit(String),
+    Adt { constructor: CtorId, fields: Vec<VmSendValue> },
+    AdtUnit(CtorId),
     Cons(Box<VmSendValue>, Box<VmSendValue>),
     HashMap(Vec<(HashKey, VmSendValue)>),
 }
@@ -677,14 +678,14 @@ impl VmSendValue {
                 Self::Tuple(v.iter().map(Self::try_from_value).collect::<Result<Vec<_>, _>>()?)
             }
             Value::Adt(adt) => Self::Adt {
-                constructor: (*adt.constructor).clone(),
+                constructor: adt.constructor,
                 fields: adt
                     .fields
                     .iter()
                     .map(Self::try_from_value)
                     .collect::<Result<Vec<_>, _>>()?,
             },
-            Value::AdtUnit(name) => Self::AdtUnit((**name).clone()),
+            Value::AdtUnit(name) => Self::AdtUnit(*name),
             Value::Continuation(_) => {
                 return Err("Task.spawn cannot transfer VM continuations".to_string());
             }
@@ -764,10 +765,7 @@ impl VmSendValue {
             },
             Value::Adt(adt) => match Rc::try_unwrap(adt) {
                 Ok(adt) => Self::Adt {
-                    constructor: match Rc::try_unwrap(adt.constructor) {
-                        Ok(name) => name,
-                        Err(name) => (*name).clone(),
-                    },
+                    constructor: adt.constructor,
                     fields: adt
                         .fields
                         .into_iter()
@@ -776,10 +774,7 @@ impl VmSendValue {
                 },
                 Err(adt) => return Err(MoveValueError::Shared(Value::Adt(adt))),
             },
-            Value::AdtUnit(name) => match Rc::try_unwrap(name) {
-                Ok(name) => Self::AdtUnit(name),
-                Err(name) => Self::AdtUnit((*name).clone()),
-            },
+            Value::AdtUnit(name) => Self::AdtUnit(name),
             Value::Continuation(_) => {
                 return Err(MoveValueError::Unsupported(
                     "Task.spawn cannot transfer VM continuations".to_string(),
@@ -827,12 +822,12 @@ impl VmSendValue {
                 v.into_iter().map(Self::into_value).collect::<Result<Vec<_>, _>>()?,
             )),
             Self::Adt { constructor, fields } => Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new(constructor),
+                constructor,
                 fields: AdtFields::from_vec(
                     fields.into_iter().map(Self::into_value).collect::<Result<Vec<_>, _>>()?,
                 ),
             })),
-            Self::AdtUnit(name) => Value::AdtUnit(Rc::new(name)),
+            Self::AdtUnit(name) => Value::AdtUnit(name),
             Self::Cons(head, tail) => {
                 Value::Cons(Rc::new(ConsCell::new(head.into_value()?, tail.into_value()?)))
             }

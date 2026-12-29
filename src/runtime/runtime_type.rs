@@ -267,14 +267,14 @@ impl RuntimeType {
             RuntimeType::Adt { constructors, .. } => {
                 match value {
                     Value::Adt(adt) => constructors.iter().any(|ctor| {
-                        ctor.display_name.as_str() == adt.constructor.as_ref()
+                        ctor.display_name.as_str() == adt.constructor.name()
                             && ctor.fields.len() == adt.fields.len()
                             && ctor.fields.iter().zip(adt.fields.iter()).all(
                                 |(field_ty, field_value)| field_ty.matches_value(field_value, ctx),
                             )
                     }),
                     Value::AdtUnit(constructor) => constructors.iter().any(|ctor| {
-                        ctor.fields.is_empty() && ctor.display_name.as_str() == constructor.as_ref()
+                        ctor.fields.is_empty() && ctor.display_name.as_str() == constructor.name()
                     }),
                     _ => false,
                 }
@@ -360,7 +360,7 @@ mod tests {
     use super::{AdtConstructorContract, RuntimeType};
     use crate::runtime::{
         RuntimeContext, closure::Closure, compiled_function::CompiledFunction, cons_cell::ConsCell,
-        function_contract::FunctionContract, value::Value,
+        ctor_id::CtorId, function_contract::FunctionContract, value::Value,
     };
     use std::{rc::Rc, sync::Arc};
 
@@ -506,11 +506,11 @@ mod tests {
         let ctx = TestCtx::new();
 
         let good = Value::Adt(Rc::new(crate::runtime::value::AdtValue {
-            constructor: Rc::new("Just".to_string()),
+            constructor: CtorId::new("Just"),
             fields: crate::runtime::value::AdtFields::One(Value::Integer(7)),
         }));
         let bad = Value::Adt(Rc::new(crate::runtime::value::AdtValue {
-            constructor: Rc::new("Just".to_string()),
+            constructor: CtorId::new("Just"),
             fields: crate::runtime::value::AdtFields::One(Value::String(Rc::new("x".to_string()))),
         }));
 

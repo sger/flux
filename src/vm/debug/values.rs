@@ -175,7 +175,7 @@ fn render_into(value: &Value, out: &mut String) {
             out.push(']');
         }
         Value::Adt(adt) => {
-            out.push_str(&adt.constructor);
+            out.push_str(adt.constructor.name());
             out.push('(');
             seq(&mut adt.fields.iter(), out);
             out.push(')');

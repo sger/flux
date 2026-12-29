@@ -38,7 +38,7 @@ use crate::{
         types::ErrorType,
     },
     runtime::{
-        compiled_function::CompiledFunction, function_contract::FunctionContract,
+        compiled_function::CompiledFunction, ctor_id::CtorId, function_contract::FunctionContract,
         handler_descriptor::HandlerDescriptor, perform_descriptor::PerformDescriptor,
         runtime_type::RuntimeType, value::Value,
     },
@@ -157,7 +157,7 @@ impl Compiler {
         // constructors whose arity equals `fields.len()` (checked via
         // `is_known_simple_adt_arm` before this call).
 
-        let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+        let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
 
         self.load_symbol(scrutinee);
         let jump_pos = self.emit(OpCode::OpIsAdtJump, &[const_idx, 9999]);
@@ -252,7 +252,7 @@ impl Compiler {
             ));
         }
 
-        let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+        let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
 
         // Peek at the local slot without cloning (no stack push).
         // On match: fall through; on mismatch: jump (local unchanged, nothing on stack).
@@ -558,7 +558,7 @@ impl Compiler {
                         if info.arity == 0 {
                             let constructor_name = self.interner.resolve(name).to_string();
                             let const_idx =
-                                self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                                self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                             self.emit(OpCode::OpMakeAdt, &[const_idx, 0]);
                         } else {
                             let name_str = self.interner.resolve(name).to_string();
@@ -610,7 +610,7 @@ impl Compiler {
 
                         let constructor_name = self.interner.resolve(name).to_string();
                         let const_idx =
-                            self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                            self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                         self.emit(OpCode::OpMakeAdt, &[const_idx, 0]);
                     } else {
                         if let Some((member_name, qualifier)) =
@@ -663,7 +663,7 @@ impl Compiler {
                     }
                     let constructor_name = self.interner.resolve(name).to_string();
                     let const_idx =
-                        self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                        self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                     self.emit(OpCode::OpMakeAdt, &[const_idx, 0]);
                 } else {
                     if let Some((member_name, qualifier)) =
@@ -3230,7 +3230,7 @@ impl Compiler {
                 // 2. Load scrutinee, emit OpIsAdt with constructor name constant
                 self.load_symbol(scrutinee);
                 let constructor_name = self.interner.resolve(*name).to_string();
-                let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                 self.emit(OpCode::OpIsAdt, &[const_idx]);
 
                 let mut jumps = vec![ConditionalJump {
@@ -4571,7 +4571,7 @@ impl Compiler {
                 for arg in arguments {
                     self.compile_non_tail_expression(arg)?;
                 }
-                let const_idx = self.add_constant(Value::String(Rc::new(member_name.clone())));
+                let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&member_name)));
                 self.emit(OpCode::OpMakeAdt, &[const_idx, arguments.len()]);
                 return Ok(true);
             }
@@ -4624,7 +4624,7 @@ impl Compiler {
 
         // Add constructor name as a string constant
         let constructor_name = self.interner.resolve(name).to_string();
-        let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+        let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
         self.emit(OpCode::OpMakeAdt, &[const_idx, actual_arity]);
 
         Ok(true)

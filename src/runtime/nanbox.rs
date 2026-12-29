@@ -50,7 +50,10 @@ mod inner {
     use std::mem::ManuallyDrop;
     use std::rc::Rc;
 
-    use crate::runtime::value::{Value, drop_value_stackless};
+    use crate::runtime::{
+        ctor_id::CtorId,
+        value::{Value, drop_value_stackless},
+    };
 
     // ── Bit-layout constants ──────────────────────────────────────────────────
 
@@ -104,7 +107,9 @@ mod inner {
         Uninit = 0x3,
         /// `Value::EmptyList`.
         EmptyList = 0x4,
-        // 0x5 was BaseFunction (removed). Tag value reserved.
+        /// `Value::AdtUnit`. Payload holds the constructor's address (>> 3).
+        /// Names are never freed, so there is nothing to count.
+        AdtUnit = 0x5,
         /// Trampoline thunk for mutual tail-call optimization (llvm only).
         /// Payload holds a heap pointer (>> 3) to `{i8 fn_index, i8[3] _pad, i32 nargs, i64 args[]}`.
         Thunk = 0x6,
@@ -125,7 +130,7 @@ mod inner {
                 0x2 => NanTag::None,
                 0x3 => NanTag::Uninit,
                 0x4 => NanTag::EmptyList,
-                0x5 => NanTag::BoxedValue, // was BaseFunction (removed)
+                0x5 => NanTag::AdtUnit,
                 0x6 => NanTag::Thunk,
                 0x7 => NanTag::Unit,
                 0x8 => NanTag::BoxedValue,
@@ -339,7 +344,7 @@ mod inner {
         /// Encode a [`Value`] as a [`NanBox`].
         ///
         /// All Value variants are handled. Immediate types (Int, Float, Bool,
-        /// None, Unit, Uninit, EmptyList) are encoded inline. All other
+        /// None, Unit, Uninit, EmptyList, AdtUnit) are encoded inline. All other
         /// variants are heap-boxed via [`NanBox::box_value`].
         pub fn from_value(v: Value) -> Self {
             match v {
@@ -350,6 +355,7 @@ mod inner {
                 Value::Unit => NanBox::from_unit(),
                 Value::Uninit => NanBox::from_uninit(),
                 Value::EmptyList => NanBox::from_empty_list(),
+                Value::AdtUnit(id) => NanBox::from_tag_payload(NanTag::AdtUnit, id.address() >> 3),
                 // Everything else goes through the boxed path.
                 other => NanBox::box_value(other),
             }
@@ -385,6 +391,10 @@ mod inner {
                 NanTag::Unit => Value::Unit,
                 NanTag::Uninit => Value::Uninit,
                 NanTag::EmptyList => Value::EmptyList,
+                // SAFETY: only `from_value` makes this tag, from an id's address.
+                NanTag::AdtUnit => {
+                    Value::AdtUnit(unsafe { CtorId::from_address(self.payload() << 3) })
+                }
                 NanTag::Thunk => {
                     // Thunks are llvm-only trampoline values. They should
                     // never appear in the VM. Treat as None if encountered.
@@ -553,14 +563,15 @@ mod inner {
 
         #[test]
         fn adt_unit_roundtrip() {
-            let v = Value::AdtUnit(Rc::new("Red".to_string()));
+            let v = Value::AdtUnit(CtorId::new("Red"));
             assert_eq!(roundtrip(v.clone()), v);
+            assert!(NanBox::from_value(v).boxed().is_none());
         }
 
         #[test]
         fn adt_roundtrip() {
             let v = Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("Node".to_string()),
+                constructor: CtorId::new("Node"),
                 fields: AdtFields::from_vec(vec![Value::Integer(1), Value::Integer(2)]),
             }));
             assert_eq!(roundtrip(v.clone()), v);

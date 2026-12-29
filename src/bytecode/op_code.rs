@@ -83,7 +83,7 @@ pub enum OpCode {
     /// Construct a user-defined ADT value.
     /// Operands: `[const_idx: u16, arity: u8]`.
     /// Pops `arity` values (the constructor fields), then pushes `Value::Adt { constructor, fields }`.
-    /// `constants[const_idx]` must be a `Value::String` containing the constructor name.
+    /// `constants[const_idx]` must be a `Value::AdtUnit` naming the constructor.
     OpMakeAdt = 64,
     /// Test whether top-of-stack is a `Value::Adt` with a specific constructor name.
     /// Operand: `[const_idx: u16]`. Replaces top-of-stack with a boolean.
@@ -124,7 +124,7 @@ pub enum OpCode {
     /// Peek at TOS; if it is a `Value::Adt` or `Value::AdtUnit` with a matching constructor,
     /// fall through (ADT stays on stack). Otherwise jump to `jump_offset` (ADT stays on stack).
     /// Operands: `[const_idx: u16, jump_offset: u16]`.
-    /// `constants[const_idx]` must be a `Value::String` containing the constructor name.
+    /// `constants[const_idx]` must be a `Value::AdtUnit` naming the constructor.
     OpIsAdtJump = 78,
     /// Pop TOS (must be `Value::Adt` with exactly 2 fields), push `fields[0]` then `fields[1]`.
     /// No operands.

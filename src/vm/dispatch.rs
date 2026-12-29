@@ -5,6 +5,7 @@ use crate::{
     runtime::{
         closure::Closure,
         cons_cell::ConsCell,
+        ctor_id::CtorId,
         handler_arm::HandlerArm,
         handler_frame::HandlerFrame,
         leak_detector,
@@ -17,7 +18,32 @@ use crate::{
 use super::VM;
 use super::slot;
 
+/// Whether `value` was made by `constructor`.
+#[inline(always)]
+fn has_constructor(value: &Value, constructor: CtorId) -> bool {
+    match value {
+        Value::Adt(adt) => adt.constructor == constructor,
+        Value::AdtUnit(id) => *id == constructor,
+        _ => false,
+    }
+}
+
 impl VM {
+    /// The constructor named by constant `idx`, an opcode's operand.
+    #[inline(always)]
+    fn constructor_const(&self, idx: usize) -> Result<CtorId, String> {
+        match self.const_get(idx) {
+            Value::AdtUnit(id) => Ok(id),
+            other => Err(Self::expected_constructor_err(&other)),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn expected_constructor_err(found: &Value) -> String {
+        format!("expected a constructor constant, got {}", found.type_name())
+    }
+
     #[inline(always)]
     fn read_u8_fast(instructions: &[u8], offset: usize) -> usize {
         debug_assert!(offset < instructions.len());
@@ -1001,16 +1027,7 @@ impl VM {
                 // Stack after:  [..., Adt { constructor, fields }]
                 let const_idx = Self::read_u16_fast(instructions, ip + 1);
                 let arity = Self::read_u8_fast(instructions, ip + 3);
-                let const_val = self.const_get(const_idx);
-                let constructor_name = match const_val {
-                    Value::String(s) => s,
-                    other => {
-                        return Err(format!(
-                            "OpMakeAdt: expected string constant for constructor name, got {}",
-                            other
-                        ));
-                    }
-                };
+                let constructor = self.constructor_const(const_idx)?;
 
                 let mut fields = Vec::with_capacity(arity);
 
@@ -1021,10 +1038,10 @@ impl VM {
 
                 self.reset_sp(self.sp - arity)?;
                 if arity == 0 {
-                    self.push(Value::AdtUnit(constructor_name))?;
+                    self.push(Value::AdtUnit(constructor))?;
                 } else {
                     self.push(Value::Adt(Rc::new(crate::runtime::value::AdtValue {
-                        constructor: constructor_name,
+                        constructor,
                         fields: AdtFields::from_vec(fields),
                     })))?;
                 }
@@ -1035,20 +1052,7 @@ impl VM {
                 // Stack before: [..., value]
                 // Stack after:  [..., bool]  (peek-and-replace, value stays for next ops)
                 let const_idx = Self::read_u16_fast(instructions, ip + 1);
-                let const_val = self.const_get(const_idx);
-                let construct_name_owned;
-                let construct_name = match &const_val {
-                    Value::String(s) => {
-                        construct_name_owned = s.as_ref().to_string();
-                        construct_name_owned.as_str()
-                    }
-                    other => {
-                        return Err(format!(
-                            "OpIsAdt: expected string constant for constructor name, got {}",
-                            other
-                        ));
-                    }
-                };
+                let constructor = self.constructor_const(const_idx)?;
 
                 if self.sp == 0 {
                     return Err(Self::stack_underflow_err());
@@ -1056,11 +1060,7 @@ impl VM {
 
                 let idx = self.sp - 1;
                 let slot_val = self.stack_get(idx);
-                let is_adt = match &slot_val {
-                    value if value.adt_constructor() == Some(construct_name) => true,
-                    Value::AdtUnit(name) => name.as_ref() == construct_name,
-                    _ => false,
-                };
+                let is_adt = has_constructor(&slot_val, constructor);
 
                 self.stack_set(idx, Value::Boolean(is_adt));
                 Ok(3) // 1 opcode + 2 const_idx
@@ -1068,28 +1068,11 @@ impl VM {
             OpCode::OpGetLocalIsAdt => {
                 let local_idx = Self::read_u8_fast(instructions, ip + 1);
                 let const_idx = Self::read_u16_fast(instructions, ip + 2);
-                let const_val = self.const_get(const_idx);
-                let construct_name_owned;
-                let construct_name = match &const_val {
-                    Value::String(s) => {
-                        construct_name_owned = s.as_ref().to_string();
-                        construct_name_owned.as_str()
-                    }
-                    other => {
-                        return Err(format!(
-                            "OpGetLocalIsAdt: expected string constant for constructor name, got {}",
-                            other
-                        ));
-                    }
-                };
+                let constructor = self.constructor_const(const_idx)?;
 
                 let bp = self.frames[self.frame_index].base_pointer;
                 let local_val = self.stack_get(bp + local_idx);
-                let is_adt = match &local_val {
-                    value if value.adt_constructor() == Some(construct_name) => true,
-                    Value::AdtUnit(name) => name.as_ref() == construct_name,
-                    _ => false,
-                };
+                let is_adt = has_constructor(&local_val, constructor);
                 self.push(Value::Boolean(is_adt))?;
                 Ok(4)
             }
@@ -1128,26 +1111,9 @@ impl VM {
                 // On mismatch: jump to jump_offset, ADT stays on stack (caller must OpPop)
                 let const_idx = Self::read_u16_fast(instructions, ip + 1);
                 let jump_pos = Self::read_u16_fast(instructions, ip + 3);
-                let const_val = self.const_get(const_idx);
-                let constructor_name_owned;
-                let constructor_name = match &const_val {
-                    Value::String(s) => {
-                        constructor_name_owned = s.as_ref().to_string();
-                        constructor_name_owned.as_str()
-                    }
-                    other => {
-                        return Err(format!(
-                            "OpIsAdtJump: expected string constant for constructor name, got {}",
-                            other
-                        ));
-                    }
-                };
+                let constructor = self.constructor_const(const_idx)?;
                 let peek_val = self.peek(0)?;
-                let is_match = match &peek_val {
-                    value if value.adt_constructor() == Some(constructor_name) => true,
-                    Value::AdtUnit(name) => name.as_ref() == constructor_name,
-                    _ => false,
-                };
+                let is_match = has_constructor(&peek_val, constructor);
                 if is_match {
                     Ok(5) // 1 opcode + 2 const_idx + 2 jump_offset
                 } else {
@@ -1165,27 +1131,10 @@ impl VM {
                 let local_idx = Self::read_u8_fast(instructions, ip + 1);
                 let const_idx = Self::read_u16_fast(instructions, ip + 2);
                 let jump_pos = Self::read_u16_fast(instructions, ip + 4);
-                let const_val = self.const_get(const_idx);
-                let constructor_name_owned;
-                let constructor_name = match &const_val {
-                    Value::String(s) => {
-                        constructor_name_owned = s.as_ref().to_string();
-                        constructor_name_owned.as_str()
-                    }
-                    other => {
-                        return Err(format!(
-                            "OpIsAdtJumpLocal: expected string constant for constructor name, got {}",
-                            other
-                        ));
-                    }
-                };
+                let constructor = self.constructor_const(const_idx)?;
                 let bp = self.frames[self.frame_index].base_pointer;
                 let local_val = self.stack_get(bp + local_idx);
-                let is_match = match &local_val {
-                    value if value.adt_constructor() == Some(constructor_name) => true,
-                    Value::AdtUnit(name) => name.as_ref() == constructor_name,
-                    _ => false,
-                };
+                let is_match = has_constructor(&local_val, constructor);
                 if is_match {
                     Ok(6) // 1 opcode + 1 local_idx + 2 const_idx + 2 jump_offset
                 } else {
@@ -1737,13 +1686,7 @@ impl VM {
                 let arity = Self::read_u8_fast(instructions, ip + 3);
                 let field_mask = Self::read_u8_fast(instructions, ip + 4) as u8;
 
-                let const_val = self.const_get(const_idx);
-                let constructor_name = match const_val {
-                    Value::String(s) => s,
-                    other => {
-                        return Err(format!("OpReuseAdt: expected string constant, got {}", other));
-                    }
-                };
+                let constructor = self.constructor_const(const_idx)?;
 
                 // Pop fields from stack (same order as OpMakeAdt)
                 let mut fields = Vec::with_capacity(arity);
@@ -1757,7 +1700,7 @@ impl VM {
                 let result = match token {
                     Value::Adt(mut rc) => {
                         if let Some(adt) = Rc::get_mut(&mut rc) {
-                            adt.constructor = constructor_name;
+                            adt.constructor = constructor;
                             if field_mask == 0xFF {
                                 adt.fields = AdtFields::from_vec(fields);
                             } else {
@@ -1770,13 +1713,13 @@ impl VM {
                             Value::Adt(rc)
                         } else {
                             Value::Adt(Rc::new(AdtValue {
-                                constructor: constructor_name,
+                                constructor,
                                 fields: AdtFields::from_vec(fields),
                             }))
                         }
                     }
                     _ => Value::Adt(Rc::new(AdtValue {
-                        constructor: constructor_name,
+                        constructor,
                         fields: AdtFields::from_vec(fields),
                     })),
                 };

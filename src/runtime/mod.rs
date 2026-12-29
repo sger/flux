@@ -22,6 +22,7 @@ pub mod closure;
 pub mod compiled_function;
 pub mod cons_cell;
 pub mod continuation;
+pub mod ctor_id;
 pub mod evidence;
 pub mod frame;
 pub mod function_contract;

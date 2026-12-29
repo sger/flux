@@ -10,6 +10,7 @@ use crate::runtime::{
 };
 
 use crate::runtime::r#async::backend::{AsyncBackend, RequestId};
+use crate::runtime::ctor_id::CtorId;
 use crate::runtime::replay;
 
 use super::task::VmSendValue;
@@ -147,11 +148,11 @@ pub(super) fn poll_value(ctx: &mut dyn RuntimeContext, id: i64) -> Result<Value,
     if let Some(value) = poll(ctx, id)? {
         remove_tree(id);
         Ok(Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("Ready".to_string()),
+            constructor: CtorId::new("Ready"),
             fields: AdtFields::One(value),
         })))
     } else {
-        Ok(Value::AdtUnit(Rc::new("Pending".to_string())))
+        Ok(Value::AdtUnit(CtorId::new("Pending")))
     }
 }
 
