@@ -6,6 +6,60 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn — FIXED 2026-12-29
+
+**Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](#ki-250)
+
+```flux
+fn turn(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { turn(n - 1, acc + 1) }
+}
+
+fn main() with IO { print(turn(1000000, 0)) }
+```
+
+This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
+per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
+the closure from the frame. A tail call has no such opcode, so the closure is
+pushed, which boxes it ([KI-276](known_issues.md#ki-276)), and then read back and replaced by
+itself.
+
+In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
+uses stack for each queen it checks, but nqueens now makes 58.8 million
+allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
+and 4% of tak's.
+
+**Fixed 2026-12-29.** A self tail call has its own instruction, `OpTailCallSelf`, which both of
+the VM's compilers emit. It moves the arguments into the frame's first slots and starts the
+function again, without pushing a closure. Any other tail call moves its arguments too, where
+it used to copy them.
+
+It doesn't check the arguments against the contract again. The first call checked them, the
+return is still checked, and typed Core lint has checked the types of every turn at compile
+time. GHC, Koka and OCaml don't check types when a function is entered at all. The cost is that
+if the compiler wrongly accepts a bad argument, the VM no longer stops at that turn with
+E1004.
+
+Skipping the check also makes the loops of [KI-268](known_issues.md#ki-268) linear when they
+are self tail calls.
+
+Against the commit before, with a `profiling` build on macOS arm64, smoke sizes:
+
+| | Allocations before | after | CPU instructions |
+|---|---:|---:|---:|
+| tak | 7,920,660 | 5,815 | −16% |
+| nqueens | 45,404,578 | 33,042,835 | −14% |
+| knights | 43,797,845 | 36,370,246 | −13% |
+| mandelbrot | 4,148,724 | 163,350 | −11% |
+| sfib | 27,783,593 | 17,783,592 | −11% |
+
+Over all 49 benchmarks the CPU runs 5% fewer instructions on average, and no count of allocations went up.
+
+Tests: `a_self_tail_call_allocates_nothing_ki278` in `tests/vm_runtime/metrics_tests.rs`,
+`compile_function_calls_itself_in_tail_position_without_its_closure_ki278` in
+`src/compiler/compiler_test.rs`, and
+`tests/parity/self_tail_call_moves_its_arguments_ki278.flx`.
+
 ### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text — FIXED 2026-12-29
 
 **Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 25db54ed, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](#ki-250)

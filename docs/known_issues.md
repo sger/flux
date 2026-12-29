@@ -1476,29 +1476,6 @@ source to fall back on, so one with a handler, or whose lambda reads a
 module, isn't compiled. Its callers then fall back to the AST compiler and
 call the function it was copied from (`src/compiler/spec_copies.rs`).
 
-### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn
-
-**Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](known_issues_resolved.md#ki-250)
-
-```flux
-fn turn(n: Int, acc: Int) -> Int {
-    if n == 0 { acc } else { turn(n - 1, acc + 1) }
-}
-
-fn main() with IO { print(turn(1000000, 0)) }
-```
-
-This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
-per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
-the closure from the frame. A tail call has no such opcode, so the closure is
-pushed, which boxes it ([KI-276](#ki-276)), and then read back and replaced by
-itself.
-
-In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
-uses stack for each queen it checks, but nqueens now makes 58.8 million
-allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
-and 4% of tak's.
-
 ### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time
 
 **Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
@@ -1611,44 +1588,46 @@ array for every second partition, so `benchmarks/flux/qsort.flx` uses the
 helper (`qsort_sides`). A fix would take every field out of a pair that isn't
 used again when it is matched, and release the pair there.
 
-### KI-268 — On the VM, a loop that passes an `Array<Int>` or a `List<Int>` along takes time that grows with the square of its length, because each call checks every element
+### KI-268 — On the VM, a recursion that isn't a loop takes time that grows with the square of its list's or array's length, because each call checks every element
 
-**Severity:** Medium (silent, and only slow; a generic signature avoids it) · **Area:** the VM's runtime contract checks (`RuntimeType::matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-12-10, at 4ef8fc03, with a release build, for arrays and lists · **From:** Perf Gaps task T15
+**Severity:** Medium (silent, and only slow; a generic signature avoids it) · **Area:** the VM's runtime contract checks (`RuntimeType::matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-12-29, on top of 3e02beba, with a `profiling` build and no cache · **From:** Perf Gaps task T15
 
 ```flux
-import Flow.Array as Array
-
-fn fill(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
-    if i >= n { arr } else { fill(Array.update(arr, i, i), i + 1, n) }
+fn build<a>(n: Int, acc: List<a>, x: a) -> List<a> {
+    if n == 0 { acc } else { build(n - 1, [x | acc], x) }
 }
 
-fn build(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
-    if i >= n { arr } else { build(Array.push(arr, 0), i + 1, n) }
+fn size(xs: List<Int>) -> Int {
+    match xs { [_ | rest] -> 1 + size(rest), _ -> 0 }
 }
 
-fn main() with IO {
-    print(len(fill(build([||], 0, 8000), 0, 8000)))
-}
+fn main() with IO { print(size(build(32000, [], 1))) }
 ```
 
-| Elements | `Array<Int>` | The same loop over `Array<a>` |
+| Elements | `size` over `List<Int>` | The same over `List<a>` |
 |---:|---:|---:|
-| 8,000 | 0.22 s | 0.10 s |
-| 16,000 | 0.59 s | 0.11 s |
-| 32,000 | 1.91 s | 0.12 s |
+| 8,000 | 0.23 s | 0.16 s |
+| 16,000 | 0.44 s | 0.16 s |
+| 32,000 | 1.34 s | 0.18 s |
 
-Nothing is copied: since [KI-261](known_issues_resolved.md#ki-261) both loops change one array in
-place. The time is the contract check. A function whose parameter or result
-is an `Array<Int>`, declared or inferred, has the value checked at each call
-and return, and `matches_value` walks all of it. A list is walked the same
-way: consing 32,000 elements onto a `List<Int>` parameter takes 0.80 s, and
-onto a `List<a>` 0.10 s. A type parameter has nothing to check, so the
-generic loops are linear. Natively there is no such check.
+A function whose parameter or result is a `List<Int>` or an `Array<Int>`,
+declared or inferred, has the value checked at each call and return, and
+`matches_value` walks all of it. A type parameter has nothing to check, so the
+generic recursion is linear. Natively there is no such check.
+
+A function that calls itself in tail position is no longer affected. Since
+[KI-278](known_issues_resolved.md#ki-278) a turn doesn't check its arguments
+again. Filling an `Array<Int>` of 32,000 elements in place, this entry's first
+example, went from 3.5 s to 0.18 s. What is left is a call that isn't in tail
+position, like `size`'s, and a loop made of two functions that call each other
+or that calls a helper with the whole list.
 
 Since proposal 0213's Phase 2 (2026-12-23) inference finds the element type of
 more recursive functions over lists, where it used to leave a variable, so more
-of them have this check. One over 20,000 elements went from 0.41 s to 0.71 s in
-an uncached run.
+of them have this check. A program can also be fast from the cache and slow
+without it: before KI-278's fix, `benchmarks/flux/lookup.flx` took 2.5 s from
+the cache and hadn't finished after nine minutes without it. Why the two
+differ hasn't been looked into.
 
 Checking less, for example only the outer constructor, also changes what the
 VM catches at run time when a value's type is wrong, so it is a decision to
