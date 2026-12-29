@@ -253,3 +253,21 @@ fn main() with IO {
     );
     assert!(more < 100, "1,000 more turns make {more} more allocations");
 }
+
+/// A function that calls itself in tail position is a loop: a turn moves the
+/// arguments and starts again.
+#[test]
+fn a_self_tail_call_allocates_nothing_ki278() {
+    let more = allocations_of_1000_more_turns(
+        r#"
+fn turn(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { turn(n - 1, acc + 1) }
+}
+
+fn main() with IO {
+    print(turn(TURNS, 0))
+}
+"#,
+    );
+    assert!(more < 100, "1,000 more turns make {more} more allocations");
+}

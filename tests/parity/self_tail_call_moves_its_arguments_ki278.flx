@@ -1,0 +1,47 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-278, a self tail call pushed the closure and copied its arguments
+// parity-expected-stdout-begin
+// "bca"
+// ([1, 0], [0])
+// "yy"
+// 3000
+// [10, 20, 30]
+// "bca"
+// parity-expected-stdout-end
+
+// Each argument is another parameter, so moving one must not lose the next.
+fn rotate(n: Int, a: String, b: String, c: String) -> String {
+    if n == 0 { a + b + c } else { rotate(n - 1, b, c, a) }
+}
+
+// One parameter given twice.
+fn copy(n: Int, a: List<Int>, b: List<Int>) -> (List<Int>, List<Int>) {
+    if n == 0 { (a, b) } else { copy(n - 1, [n | b], b) }
+}
+
+fn twice(n: Int, a: String, b: String) -> String {
+    if n == 0 { a + b } else { twice(n - 1, b, b) }
+}
+
+// The loop reads a capture, so its closure must stay the frame's own.
+fn outer(step: Int) -> Int {
+    fn loop(n: Int, acc: Int) -> Int {
+        if n == 0 { acc } else { loop(n - 1, acc + step) }
+    }
+    loop(1000, 0)
+}
+
+// A closure made in one turn keeps that turn's arguments.
+fn collect(n: Int, fs: List<(Int) -> Int>) -> List<(Int) -> Int> {
+    if n == 0 { fs } else { collect(n - 1, [\(x: Int) -> x * n | fs]) }
+}
+
+fn main() with IO {
+    print(rotate(4, "a", "b", "c"))
+    print(copy(3, [], [0]))
+    print(twice(2, "x", "y"))
+    print(outer(3))
+    print(map(collect(3, []), \f -> f(10)))
+    print(rotate(100000, "a", "b", "c"))
+}
