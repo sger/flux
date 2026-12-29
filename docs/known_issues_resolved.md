@@ -6,6 +6,34 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-383 — Natively, a function can replace one of the C runtime's that has the same symbol — FIXED 2026-12-29
+
+**Severity:** High (a silent wrong answer) · **Area:** native symbol names (`build_qualified_names`, `src/lir/lower.rs`) · **Verified:** 2026-12-29 (058b794a, `vm` and `llvm`), macOS arm64 only · **From:** compiling the C runtime as one file ([KI-283](known_issues.md#ki-283))
+
+```flux
+// string.flx
+fn concat(a: String, b: String) -> String {
+    if a == "" { b } else { "mine" }
+}
+
+fn main() with IO { println("joined " + to_string(2)) }
+```
+
+The VM prints `"joined 2"` and native code printed `"mine"`. A function in the entry file gets
+the file's stem in its symbol, so `concat` in `string.flx` is `flux_string_concat`, which is
+also the runtime's string join. Apple's linker only warns about the second definition, a
+warning nobody saw, and keeps the program's. Every join then called it, in the program and
+in the library's modules. Under any other file name the program was right.
+
+**Fixed 2026-12-29.** Lowering knows the runtime's symbols from `runtime/c/flux_rt.h`, and gives
+a function that would have one of them a number at the end, as it does when two functions of a
+program would share a symbol.
+
+Tests: `a_function_never_replaces_the_runtimes_of_the_same_symbol_ki383` and
+`a_function_with_the_symbol_of_an_unused_runtime_function_links_ki383`
+(`tests/native_llvm/native_resolution_tests.rs`),
+`lowering_knows_every_symbol_the_runtime_defines_ki383` (`src/llvm/pipeline.rs`).
+
 ### KI-154 — Compiling a module with about 1,000 functions or more takes time that grows with the square of their number — FIXED 2026-12-28
 
 **Severity:** Low · **Area:** type inference (`report_ambiguous_uses`, `src/ast/type_infer/function.rs`; `ambiguous_uses`, `src/types/quantify.rs`) · **Verified:** 2026-12-28 (c88fd2a0, `vm`) · **From:** the `many_fns` test of `cargo xtask scale`

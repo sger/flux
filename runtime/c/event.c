@@ -63,7 +63,7 @@ static uint64_t *active_waits = NULL;
 static size_t active_wait_len = 0;
 static size_t active_wait_cap = 0;
 
-static int64_t retain_value(int64_t value) {
+static int64_t event_retain_value(int64_t value) {
     flux_dup(value);
     return value;
 }
@@ -302,7 +302,7 @@ static int poll_event(int64_t id, int64_t *out) {
         }
         return 0;
     case EV_ALWAYS:
-        *out = retain_value(ev->a);
+        *out = event_retain_value(ev->a);
         return 1;
     case EV_NEVER:
         return 0;
@@ -507,7 +507,7 @@ int64_t flux_event_recv(int64_t ch) {
 }
 
 int64_t flux_event_send(int64_t ch, int64_t value) {
-    FluxEvent ev = { EV_SEND, flux_untag_int(ch), retain_value(value), NULL, 0 };
+    FluxEvent ev = { EV_SEND, flux_untag_int(ch), event_retain_value(value), NULL, 0 };
     return insert_event(ev);
 }
 
@@ -526,7 +526,7 @@ int64_t flux_event_after(int64_t ms_val) {
 }
 
 int64_t flux_event_always(int64_t value) {
-    FluxEvent ev = { EV_ALWAYS, retain_value(value), 0, NULL, 0 };
+    FluxEvent ev = { EV_ALWAYS, event_retain_value(value), 0, NULL, 0 };
     return insert_event(ev);
 }
 
@@ -547,7 +547,7 @@ int64_t flux_event_choose(int64_t ids_list) {
 }
 
 int64_t flux_event_wrap(int64_t id_val, int64_t closure) {
-    FluxEvent ev = { EV_WRAP, flux_untag_int(id_val), retain_value(closure), NULL, 0 };
+    FluxEvent ev = { EV_WRAP, flux_untag_int(id_val), event_retain_value(closure), NULL, 0 };
     return insert_event(ev);
 }
 

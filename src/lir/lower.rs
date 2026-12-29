@@ -402,6 +402,24 @@ fn is_generated_symbol_name(name: &str) -> bool {
         || crate::types::class_env::is_dictionary_name(name)
 }
 
+/// Whether the C runtime defines `flux_<name>`, the symbol a function called
+/// `name` would get. A name that only a comment in the header mentions counts
+/// too, which costs that function a suffix and nothing else.
+pub(crate) fn is_runtime_symbol(name: &str) -> bool {
+    static NAMES: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
+    // Shared with compiled code only, so the header doesn't declare them.
+    const UNDECLARED: [&str; 4] = ["heap", "heap_owner", "program_hash", "user_ctor_name"];
+    NAMES
+        .get_or_init(|| {
+            include_str!("../../runtime/c/flux_rt.h")
+                .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                .filter_map(|word| word.strip_prefix("flux_"))
+                .chain(UNDECLARED)
+                .collect()
+        })
+        .contains(name)
+}
+
 /// Build a map from `CoreBinderId` → module-qualified name by cross-referencing
 /// the module tree (`top_level_items`) with the flat def list (`defs`).
 ///
@@ -448,7 +466,10 @@ fn build_qualified_names(
                       qualified_name: &str| {
         let mut candidate = qualified_name.to_string();
         let mut suffix = 1usize;
-        while used_names.contains(&candidate) {
+        // @KI-383: the file's stem doesn't always keep a function's symbol
+        // apart from the runtime's: `concat` in `string.flx` is
+        // `flux_string_concat`, and the linker let it replace the runtime's.
+        while used_names.contains(&candidate) || is_runtime_symbol(&candidate) {
             candidate = format!("{qualified_name}_{suffix}");
             suffix += 1;
         }
@@ -499,7 +520,8 @@ fn build_qualified_names(
         };
         let mut candidate = base.clone();
         let mut suffix = 1usize;
-        while used_names.contains(&candidate) {
+        // @KI-383: as in `claim_name` above.
+        while used_names.contains(&candidate) || is_runtime_symbol(&candidate) {
             candidate = format!("{base}_{suffix}");
             suffix += 1;
         }

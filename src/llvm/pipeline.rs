@@ -1170,63 +1170,25 @@ pub fn ensure_runtime_lib(
         }
     }
 
-    let c_files = [
-        "rc.c",
-        "flux_rt.c",
-        "string.c",
-        "hamt.c",
-        "effects.c",
-        "array.c",
-        "tasks.c",
-        "channel.c",
-        "event.c",
-        "tcp.c",
-        "json.c",
-        "sha256.c",
-        "tape.c",
-    ];
     let obj_ext = match &toolchain {
         CToolchain::Msvc { .. } => ".obj",
         CToolchain::Gcc { .. } if cfg!(windows) => ".obj",
         CToolchain::Gcc { .. } => ".o",
     };
-    let mut obj_files = Vec::new();
-    for c_file in &c_files {
-        let src = runtime_c_dir.join(c_file);
-        if !src.exists() {
-            continue;
-        }
-        let obj = runtime_c_dir
-            .join(c_file.replace(".c", &format!("{}{obj_ext}", variant.object_suffix())));
-        compile_c_object(&toolchain, &flags, &src, &obj, runtime_c_dir, "runtime")?;
-        obj_files.push(obj);
-    }
-
-    match &toolchain {
-        CToolchain::Msvc { lib_tool, .. } => {
-            let mut cmd = Command::new(lib_tool);
-            cmd.args(["/nologo"]).arg(format!("/OUT:{}", lib_path.display()));
-            for obj in &obj_files {
-                cmd.arg(obj);
-            }
-            let output = cmd.output()?;
-            check_output("lib (runtime)", &output)?;
-        }
-        CToolchain::Gcc { ar, .. } => {
-            let mut cmd = Command::new(ar);
-            cmd.args(["rcs"]).arg(&lib_path);
-            for obj in &obj_files {
-                cmd.arg(obj);
-            }
-            let output = cmd.output()?;
-            check_output("ar", &output)?;
-        }
-    }
-
-    // Clean up object files
-    for obj in &obj_files {
-        let _ = std::fs::remove_file(obj);
-    }
+    // @KI-283: every variant is built from the one file, so the debug heap and
+    // the sanitizers check the runtime as programs link it.
+    let obj = runtime_c_dir.join(format!("runtime{}{obj_ext}", variant.object_suffix()));
+    compile_c_object(
+        &toolchain,
+        &flags,
+        &runtime_c_dir.join("runtime.c"),
+        &obj,
+        runtime_c_dir,
+        "runtime",
+    )?;
+    let archived = create_archive(std::slice::from_ref(&obj), &lib_path);
+    let _ = std::fs::remove_file(&obj);
+    archived?;
     std::fs::write(&flags_path, flags_stamp)?;
 
     Ok(())
@@ -1269,6 +1231,12 @@ fn runtime_compile_flags(toolchain: &CToolchain, variant: RuntimeVariant) -> Vec
         CToolchain::Msvc { .. } => vec!["/nologo", "/c", "/O2", "/W3", "/Z7"],
         CToolchain::Gcc { .. } => vec!["-std=c11", "-Wall", "-O2", "-g", "-c"],
     };
+    // @KI-283: a block is written as one struct and read as another: a closure
+    // in effects.c and flux_rt.c, a freed block on rc.c's free lists. Compiled
+    // as one file, the compiler sees both sides, and could reorder them.
+    if matches!(toolchain, CToolchain::Gcc { .. }) {
+        flags.push("-fno-strict-aliasing");
+    }
     // A caught panic unwinds through the runtime's own frames between a try
     // and the Flux code it calls (KI-126), which needs their unwind tables.
     // `-fexceptions` makes that unwind release what an effect prompt holds
@@ -1464,9 +1432,9 @@ fn check_output(tool: &'static str, output: &std::process::Output) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::{
-        CToolchain, RuntimeVariant, archive_is_up_to_date, choose_staticlib, cpu_attributes_in,
-        create_archive, detect_c_toolchain, native_build_base_dir, staticlib_candidates,
-        with_function_attributes,
+        CToolchain, RuntimeVariant, archive_is_up_to_date, archive_members, choose_staticlib,
+        cpu_attributes_in, create_archive, detect_c_toolchain, ensure_runtime_lib,
+        native_build_base_dir, staticlib_candidates, with_function_attributes,
     };
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -1617,6 +1585,98 @@ mod tests {
         let fresh = archive_is_up_to_date(&members, &archive);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(fresh, "an archive built from these members just now reads as stale");
+    }
+
+    /// The C files the runtime is made of, by name. `runtime.c` includes them, and
+    /// `test_*.c` are programs of their own.
+    fn runtime_c_files(dir: &Path) -> Vec<String> {
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .expect("list the runtime's sources")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| {
+                name.ends_with(".c") && name != "runtime.c" && !name.starts_with("test_")
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// A file left out of `runtime.c` would fail much later, as a missing symbol
+    /// in the programs that use it.
+    #[test]
+    fn the_runtime_is_one_file_that_includes_every_other() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").join("c");
+        let runtime = std::fs::read_to_string(dir.join("runtime.c")).expect("read runtime.c");
+        let mut included: Vec<String> = runtime
+            .lines()
+            .filter_map(|line| line.strip_prefix("#include \"")?.strip_suffix('"'))
+            .map(str::to_owned)
+            .collect();
+        included.sort();
+        assert_eq!(included, runtime_c_files(&dir));
+    }
+
+    /// Built over a library that an older compiler left there, as after
+    /// switching branches: `ar` keeps the members it isn't given.
+    #[test]
+    fn the_runtime_library_holds_one_object_even_over_an_old_library() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").join("c");
+        let dir = native_build_base_dir().join(format!("one_runtime_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        for entry in std::fs::read_dir(&source).expect("list the runtime's sources").flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "c" || ext == "h") {
+                std::fs::copy(&path, dir.join(entry.file_name())).expect("copy a source");
+            }
+        }
+        let old = detect_c_toolchain()
+            .ok()
+            .and_then(|toolchain| compile_member(&toolchain, &dir, "old_member"));
+        let Some(old) = old else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        let library = dir.join(RuntimeVariant::Plain.file_name());
+        create_archive(&[old], &library).expect("build the old library");
+        let built = ensure_runtime_lib(&dir, RuntimeVariant::Plain);
+        let members = archive_members(&library);
+        let _ = std::fs::remove_dir_all(&dir);
+        built.expect("build the runtime");
+        // macOS's `ar` lists the symbol table as a member too.
+        let mut objects = members.expect("list the library");
+        objects.retain(|name| name.ends_with(".o") || name.ends_with(".obj"));
+        assert_eq!(objects.len(), 1, "{objects:?}");
+    }
+
+    /// Lowering keeps a program's functions off the runtime's symbols
+    /// (KI-383), so it has to know them all.
+    #[cfg(unix)]
+    #[test]
+    fn lowering_knows_every_symbol_the_runtime_defines_ki383() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").join("c");
+        ensure_runtime_lib(&dir, RuntimeVariant::Plain).expect("build the runtime");
+        let output = Command::new("nm")
+            .arg("-g")
+            .arg(dir.join(RuntimeVariant::Plain.file_name()))
+            .output()
+            .expect("run nm");
+        let listing = String::from_utf8_lossy(&output.stdout);
+        let defined: Vec<&str> = listing
+            .lines()
+            .filter_map(|line| {
+                let [_address, kind, symbol] = line.split_whitespace().collect::<Vec<_>>()[..]
+                else {
+                    return None;
+                };
+                (kind != "U").then(|| symbol.trim_start_matches('_').strip_prefix("flux_"))?
+            })
+            // A closure entry's name has a dot, which a function's can't.
+            .filter(|name| !name.contains('.'))
+            .collect();
+        assert!(defined.len() > 300, "nm listed only {} symbols", defined.len());
+        let unknown: Vec<_> =
+            defined.iter().filter(|name| !crate::lir::lower::is_runtime_symbol(name)).collect();
+        assert!(unknown.is_empty(), "declare these in flux_rt.h: {unknown:?}");
     }
 
     #[test]

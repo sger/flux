@@ -1320,6 +1320,26 @@ machine, rec_fib took 0.84× the CPU time and ran 0.89× the instructions, and c
 This entry stays open for builds without `--lto`, and for Linux and Windows, where `--lto` gives
 a warning and builds without it because it hasn't been checked there.
 
+**Since 2026-12-29 the runtime itself is compiled as one file**, `runtime/c/runtime.c`, in every build,
+so its functions are inlined into each other. That needs no `--lto` and works with any C
+compiler. Runtime calls from Flux code still stay calls. Cycles with `-O`, against the same
+files compiled apart, each averaged over 6 random orders of the runtime's functions
+(macOS arm64 only):
+
+| | Cycles | Instructions |
+|---|---|---|
+| qsort | 0.678× | 0.846× |
+| fannkuch_redux | 0.710× | 0.822× |
+| parsing_dollars | 0.794× | 0.971× |
+| rec_fib | 0.982× | 0.995× |
+| rec_tak | 0.981× | 0.995× |
+| 47 benchmarks, geomean | 0.956× | 0.981× |
+
+The slowest, nbody, takes 1.004×. The order of the functions alone moves some programs by more
+than 5%, so one build against another says little about a small difference. With
+`flux_gc_alloc_filled` inlined too, rec_fib and rec_tak took 6 to 8% more cycles on average, so
+it is kept a call.
+
 What stood in the way, and what was done:
 
 - **Error locations.** 10 of the 270 native fixtures in `tests/parity` reported a

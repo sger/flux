@@ -1017,6 +1017,13 @@ int64_t flux_parse_ints(int64_t arr);
 int64_t flux_to_string(int64_t val);
 int64_t flux_to_string_value(int64_t val);
 
+/* Called by compiled code only. */
+int64_t flux_safe_div(int64_t a, int64_t b);
+int64_t flux_safe_mod(int64_t a, int64_t b);
+int64_t flux_box_big_int(int64_t raw);
+int64_t flux_box_float_rt(double f);
+double  flux_unbox_float_rt(int64_t val);
+
 /* ── Collection helpers ─────────────────────────────────────────────── */
 
 int64_t flux_rt_len(int64_t collection);
@@ -1079,6 +1086,7 @@ int64_t flux_yield_extend(int64_t cont);
 int64_t flux_yield_prompt(int64_t marker, int64_t saved_evv, int64_t body_result,
                           int64_t own_evv);
 int64_t flux_compose_conts(void);
+int64_t flux_compose_resume(void);
 int32_t flux_is_yielding(void);
 void   *flux_effect_context_capture(void);
 void    flux_effect_context_restore(void *snapshot);

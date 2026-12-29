@@ -683,8 +683,13 @@ void *flux_bump_alloc_slow_filled(uint32_t payload_size, uint8_t scan_fsize, uin
 
 /* @KI-254: for the runtime's own blocks and compiled code's closures, whose
  * callers write every word. Through flux_gc_alloc_header each paid a memset
- * call, since the size isn't a constant there. */
-void *flux_gc_alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag) {
+ * call, since the size isn't a constant there.
+ *
+ * @KI-283: kept a call. Inlined where a handle installs its evidence, it made
+ * programs that install a handler at every call, rec_fib and rec_tak, take 6
+ * to 8% more cycles on average over random function orders, with fewer
+ * instructions. */
+__attribute__((noinline)) void *flux_gc_alloc_filled(uint32_t payload_size, uint8_t scan_fsize, uint8_t obj_tag) {
     return alloc_filled(payload_size, scan_fsize, obj_tag, "flux_gc_alloc");
 }
 
