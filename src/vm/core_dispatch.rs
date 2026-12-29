@@ -3465,8 +3465,10 @@ pub fn execute_core_primop(
 
         // ── Control ───────────────────────────────────────────────────
         Unwrap => match &args[0] {
+            // @KI-385: the result is what the option holds, not the option.
+            Value::Some(value) => Ok(value.as_ref().clone()),
             Value::None => Err("unwrap called on None".into()),
-            other => Ok(other.clone()),
+            other => Err(format!("unwrap expected an Option, got {}", other.type_name())),
         },
         Panic => {
             if vm_fibers::boundary().is_some() {

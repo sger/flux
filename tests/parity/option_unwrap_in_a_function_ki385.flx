@@ -1,0 +1,24 @@
+// parity: vm, llvm, vm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: On the VM, `unwrap(Some(1))` in a function gave `Some(1)` (KI-385).
+// parity-expected-stdout-begin
+// 1
+// ([2, 3], Some([2, 3]))
+// Some(3)
+// "in main"
+// parity-expected-stdout-end
+fn direct(n: Int) -> Int { unwrap(Some(n)) }
+
+fn kept(n: Int) -> (List<Int>, Option<List<Int>>) {
+    let o = Some([n, n + 1])
+    (unwrap(o), o)
+}
+
+fn nested(n: Int) -> Option<Int> { unwrap(Some(Some(n))) }
+
+fn main() with IO {
+    print(direct(1))
+    print(kept(2))
+    print(nested(3))
+    print(unwrap(Some("in main")))
+}
