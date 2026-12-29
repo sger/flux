@@ -485,8 +485,8 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
 
             compile_modules_for_run(&mut ctx, request);
 
-            // When the native backend will handle execution, it replays module
-            // diagnostics itself and emits them.  Printing warnings here would
+            // When the native backend will handle execution, it compiles the
+            // modules again and emits their diagnostics itself.  Printing warnings here would
             // cause them to appear twice.  We still need to exit on errors
             // before handing off to the native pipeline.
             #[cfg(feature = "llvm")]

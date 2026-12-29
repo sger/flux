@@ -66,8 +66,7 @@ pub(crate) fn filter_non_error_diagnostics(diags: Vec<Diagnostic>) -> Vec<Diagno
     diags.into_iter().filter(|diag| diag.severity() != Severity::Error).collect()
 }
 
-/// Replays module diagnostics using the shared compiler replay path.
-/// Grouped replay inputs shared by the VM and native parallel backends.
+/// Grouped inputs for replaying one module's diagnostics.
 pub(crate) struct ParallelReplayRequest<'a> {
     pub(crate) node: &'a ModuleNode,
     pub(crate) nodes_by_path: &'a HashMap<PathBuf, ModuleNode>,

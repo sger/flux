@@ -37,10 +37,9 @@ use crate::driver::{
         tag_module_diagnostics,
     },
     pipeline::parallel_shared::{
-        ParallelReplayRequest, collect_dependency_fingerprints, dependency_changed_paths,
-        filter_non_error_diagnostics, interfaces_changed, load_cached_interfaces_for_graph,
-        partition_module_batches, progress_name, replay_module_diagnostics_for,
-        save_interface_if_enabled, sort_by_path,
+        collect_dependency_fingerprints, dependency_changed_paths, filter_non_error_diagnostics,
+        interfaces_changed, load_cached_interfaces_for_graph, partition_module_batches,
+        progress_name, save_interface_if_enabled, sort_by_path,
     },
 };
 
@@ -55,6 +54,8 @@ struct NativeParallelModuleResult {
     skipped: bool,
     interface_changed: bool,
     miss_reason: Option<String>,
+    /// The module's warnings, then its errors if it failed to compile.
+    diagnostics: Vec<Diagnostic>,
 }
 
 fn native_cache_hit_is_usable(
@@ -143,6 +144,7 @@ fn compile_parallel_native_module(
                         skipped: true,
                         interface_changed: false,
                         miss_reason: None,
+                        diagnostics: Vec::new(),
                     };
                 }
                 Some("interface missing for library module".to_string())
@@ -167,9 +169,11 @@ fn compile_parallel_native_module(
 
     let compile_result =
         compiler.compile_with_opts(&node.program, request.enable_optimize, request.enable_analyze);
-    let _ = compiler.take_warnings();
+    let mut diagnostics = compiler.take_warnings();
+    tag_module_diagnostics(&mut diagnostics, DiagnosticPhase::Validation, &node.path);
     if let Err(mut diags) = compile_result {
         tag_module_diagnostics(&mut diags, DiagnosticPhase::TypeCheck, &node.path);
+        diagnostics.extend(diags);
         return NativeParallelModuleResult {
             path: node.path.clone(),
             object_path: PathBuf::new(),
@@ -179,6 +183,7 @@ fn compile_parallel_native_module(
             skipped: false,
             interface_changed: true,
             miss_reason: native_miss_reason,
+            diagnostics,
         };
     }
 
@@ -211,6 +216,7 @@ fn compile_parallel_native_module(
                 skipped: false,
                 interface_changed: true,
                 miss_reason: native_miss_reason,
+                diagnostics,
             };
         }
     };
@@ -263,6 +269,7 @@ fn compile_parallel_native_module(
             skipped: false,
             interface_changed: true,
             miss_reason: native_miss_reason,
+            diagnostics,
         };
     }
 
@@ -288,6 +295,7 @@ fn compile_parallel_native_module(
         skipped: false,
         interface_changed,
         miss_reason: native_miss_reason,
+        diagnostics,
     }
 }
 
@@ -341,71 +349,28 @@ impl NativeParallelBuildState {
 
 /// Grouped inputs used to serially apply one native parallel compilation result.
 struct NativeResultContext<'a> {
-    nodes_by_path: &'a HashMap<PathBuf, ModuleNode>,
     build_state: &'a mut NativeParallelBuildState,
     cache_layout: &'a CacheLayout,
     no_cache: bool,
-    base_interner: &'a Interner,
-    entry_module_kind: ModuleKind,
-    strict_mode: bool,
-    enable_optimize: bool,
-    enable_analyze: bool,
-    debug_level: crate::debuginfo::DebugLevel,
     all_diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 fn handle_native_result(
-    result: NativeParallelModuleResult,
+    mut result: NativeParallelModuleResult,
     context: NativeResultContext<'_>,
 ) -> Result<(), String> {
-    let NativeResultContext {
-        nodes_by_path,
-        build_state,
-        cache_layout,
-        no_cache,
-        base_interner,
-        entry_module_kind,
-        strict_mode,
-        enable_optimize,
-        enable_analyze,
-        debug_level,
-        all_diagnostics,
-    } = context;
+    let NativeResultContext { build_state, cache_layout, no_cache, all_diagnostics } = context;
+    let diagnostics = std::mem::take(&mut result.diagnostics);
     if result.compile_failed {
-        if let Some(node) = nodes_by_path.get(&result.path) {
-            all_diagnostics.extend(replay_module_diagnostics_for(ParallelReplayRequest {
-                node,
-                loaded_interfaces: &build_state.loaded_interfaces,
-                nodes_by_path,
-                base_interner,
-                entry_module_kind,
-                strict_mode,
-                enable_optimize,
-                enable_analyze,
-                debug_level,
-            }));
-        }
+        all_diagnostics.extend(diagnostics);
         return Err(result.error_message.unwrap_or_else(|| {
             format!("native module compilation failed for {}", result.path.display())
         }));
     }
 
-    if !result.skipped
-        && let Some(node) = nodes_by_path.get(&result.path)
-    {
-        let replayed = replay_module_diagnostics_for(ParallelReplayRequest {
-            node,
-            loaded_interfaces: &build_state.loaded_interfaces,
-            nodes_by_path,
-            base_interner,
-            entry_module_kind,
-            strict_mode,
-            enable_optimize,
-            enable_analyze,
-            debug_level,
-        });
-        all_diagnostics.extend(filter_non_error_diagnostics(replayed));
-    }
+    // @KI-382: a module that compiles can still have a false duplicate
+    // instance error among its warnings.
+    all_diagnostics.extend(filter_non_error_diagnostics(diagnostics));
 
     build_state.record_progress(&result);
     if result.interface_changed {
@@ -501,16 +466,9 @@ pub(crate) fn compile_native_modules_parallel(
                 handle_native_result(
                     result,
                     NativeResultContext {
-                        nodes_by_path: &nodes_by_path,
                         build_state: &mut build_state,
                         cache_layout,
                         no_cache,
-                        base_interner,
-                        entry_module_kind,
-                        strict_mode,
-                        enable_optimize,
-                        enable_analyze,
-                        debug_level,
                         all_diagnostics,
                     },
                 )?;
@@ -524,8 +482,73 @@ pub(crate) fn compile_native_modules_parallel(
 
 #[cfg(test)]
 mod tests {
-    use super::{native_cache_hit_is_usable, native_miss_reason};
-    use crate::syntax::module_graph::ModuleKind;
+    use std::path::Path;
+
+    use super::{
+        NativeParallelBuildState, NativeParallelModuleResult, NativeResultContext,
+        handle_native_result, native_cache_hit_is_usable, native_miss_reason,
+    };
+    use crate::{
+        core::lower_ast::count_lowerings,
+        diagnostics::{Diagnostic, Severity},
+        shared::cache_paths::resolve_cache_layout,
+        syntax::{
+            interner::Interner,
+            lexer::Lexer,
+            module_graph::{ModuleGraph, ModuleKind},
+            parser::Parser,
+        },
+    };
+
+    /// Handles the result of a module that compiled and left `diagnostics`.
+    /// Returns how many programs that lowered, and what is reported.
+    fn handle_compiled(diagnostics: Vec<Diagnostic>) -> (usize, Vec<Diagnostic>) {
+        let path = Path::new("compiled.flx");
+        let mut parser = Parser::new(Lexer::new_with_interner("fn main() { 1 }", Interner::new()));
+        let program = parser.parse_program();
+        let built =
+            ModuleGraph::build_with_entry_and_roots(path, &program, parser.take_interner(), &[]);
+        let node = built.graph.entry_node().expect("the graph has its entry").clone();
+        let cache_layout = resolve_cache_layout(path, None, &[0; 32]);
+        let mut build_state = NativeParallelBuildState::new(&built.graph, &cache_layout, true);
+        let mut all_diagnostics = Vec::new();
+
+        let result = NativeParallelModuleResult {
+            path: node.path.clone(),
+            object_path: "compiled.o".into(),
+            compile_failed: false,
+            error_message: None,
+            interface: None,
+            skipped: false,
+            interface_changed: false,
+            miss_reason: None,
+            diagnostics,
+        };
+        let context = NativeResultContext {
+            build_state: &mut build_state,
+            cache_layout: &cache_layout,
+            no_cache: true,
+            all_diagnostics: &mut all_diagnostics,
+        };
+        let (lowerings, handled) = count_lowerings(|| handle_native_result(result, context));
+        handled.unwrap();
+        (lowerings, all_diagnostics)
+    }
+
+    #[test]
+    fn a_compiled_module_is_not_compiled_again_for_its_warnings() {
+        let (lowerings, reported) = handle_compiled(vec![Diagnostic::warning("a warning")]);
+        assert_eq!(lowerings, 0);
+        assert_eq!(reported.len(), 1);
+    }
+
+    #[test]
+    fn a_compiled_module_reports_only_its_warnings() {
+        let (_, reported) =
+            handle_compiled(vec![crate::ice!("not reported"), Diagnostic::warning("a warning")]);
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].severity(), Severity::Warning);
+    }
 
     #[test]
     fn native_cache_hit_requires_interface_except_for_entry_module() {

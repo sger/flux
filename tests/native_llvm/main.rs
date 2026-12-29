@@ -18,6 +18,7 @@ mod native_async_sleep_tests;
 mod native_constructor_tag_tests;
 mod native_cross_module_effect_tests;
 mod native_cross_module_worker_tests;
+mod native_diagnostics_tests;
 mod native_http_client_tests;
 mod native_http_server_tests;
 mod native_json_tests;
