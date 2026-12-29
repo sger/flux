@@ -517,6 +517,8 @@ impl Compiler {
                 let member = self.sym(*member).to_string();
                 self.emit_constant_value(Value::String(Rc::new(member)));
                 self.emit(OpCode::OpIndex, &[]);
+                // @KI-384: a lookup gives an `Option`, and the member is there.
+                self.emit(OpCode::OpUnwrapSome, &[]);
             }
 
             IrExpr::Some(_) => {
