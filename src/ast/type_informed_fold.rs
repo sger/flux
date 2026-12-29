@@ -3,7 +3,8 @@ use std::collections::{HashMap, HashSet};
 use crate::shared::opt_bisect;
 use crate::{
     ast::{
-        Folder, fold_expr,
+        Folder, fold_expr, fold_stmt,
+        free_vars::{collect_outside_names, collect_pattern_bindings},
         shift_expr_ids::fresh_expr_ids,
         visit::{Visitor, walk_expr, walk_pat, walk_stmt},
     },
@@ -44,6 +45,9 @@ struct TypeInformedFoldCtx<'a> {
     ids: ExprIdGen,
     /// Typed literal bindings eligible for constant propagation.
     let_literals: HashMap<Symbol, Expression>,
+    /// What the module being folded declares: there, these names aren't the
+    /// top-level ones.
+    module_names: HashSet<Symbol>,
 }
 
 #[derive(Clone)]
@@ -53,11 +57,19 @@ struct InlinebleBody {
     return_type: TypeExpr,
     effects: Vec<EffectExpr>,
     body_expr: Expression,
+    /// The names the body takes from the top level.
+    outside_names: HashSet<Symbol>,
 }
 
 impl<'a> TypeInformedFoldCtx<'a> {
     fn new(type_env: &'a TypeEnv, ids: ExprIdGen) -> Self {
-        Self { type_env, fn_bodies: HashMap::new(), ids, let_literals: HashMap::new() }
+        Self {
+            type_env,
+            fn_bodies: HashMap::new(),
+            ids,
+            let_literals: HashMap::new(),
+            module_names: HashSet::new(),
+        }
     }
 
     /// Collect top-level functions eligible for inlining.
@@ -69,6 +81,8 @@ impl<'a> TypeInformedFoldCtx<'a> {
     /// 4. It is not recursive (its body does not reference its own name)
     /// 5. Every parameter and the result are annotated, and every parameter
     ///    is used
+    /// 6. No local anywhere in the program has the function's name, or a name
+    ///    its body takes from outside
     ///
     /// The annotations are kept on the inlined copy (see
     /// [`Self::try_inline_call`]). Without them, inlining changed what the
@@ -131,6 +145,13 @@ impl<'a> TypeInformedFoldCtx<'a> {
             if expr_references_name(body_expr, *name) {
                 continue;
             }
+            // @KI-281: in the copy, a local of the caller would replace a name
+            // the body takes from the top level.
+            let mut outside_names = collect_outside_names(body_expr);
+            outside_names.retain(|name| !parameters.contains(name));
+            if !outside_names.is_disjoint(&local_names) {
+                continue;
+            }
             // A handler or a `perform` depends on the effects of where it
             // runs, and a copy runs somewhere else: `run()`'s `handle Logger
             // { print(..) }` moved into a `with IO` caller stopped discharging
@@ -150,6 +171,7 @@ impl<'a> TypeInformedFoldCtx<'a> {
                     return_type: return_type.clone(),
                     effects: effects.clone(),
                     body_expr: body_expr.clone(),
+                    outside_names,
                 },
             );
         }
@@ -211,7 +233,12 @@ impl<'a> TypeInformedFoldCtx<'a> {
             return None;
         };
 
-        let body = self.fn_bodies.get(name)?.clone();
+        let body = self.fn_bodies.get(name)?;
+        // @KI-281: inside a module, its own declarations come first.
+        if self.module_names.contains(name) || !body.outside_names.is_disjoint(&self.module_names) {
+            return None;
+        }
+        let body = body.clone();
 
         // Arity must match.
         if arguments.len() != body.params.len() {
@@ -251,6 +278,28 @@ impl<'a> TypeInformedFoldCtx<'a> {
 }
 
 impl Folder for TypeInformedFoldCtx<'_> {
+    fn fold_stmt(&mut self, stmt: Statement) -> Statement {
+        let Statement::Module { body, .. } = &stmt else {
+            return fold_stmt(self, stmt);
+        };
+        let mut names = self.module_names.clone();
+        for member in &body.statements {
+            match member {
+                Statement::Function { name, .. } | Statement::Let { name, .. } => {
+                    names.insert(*name);
+                }
+                Statement::LetDestructure { pattern, .. } => {
+                    names.extend(collect_pattern_bindings(pattern));
+                }
+                _ => {}
+            }
+        }
+        let outer = std::mem::replace(&mut self.module_names, names);
+        let stmt = fold_stmt(self, stmt);
+        self.module_names = outer;
+        stmt
+    }
+
     fn fold_expr(&mut self, expr: Expression) -> Expression {
         // Fold children first (bottom-up).
         let expr = fold_expr(self, expr);
@@ -259,6 +308,7 @@ impl Folder for TypeInformedFoldCtx<'_> {
             // T2: Constant propagation replace known-literal identifiers.
             Expression::Identifier { name, span, id } => {
                 if let Some(literal) = self.let_literals.get(&name)
+                    && !self.module_names.contains(&name)
                     && opt_bisect::allow("type_informed_fold", || {
                         "replace a name with its literal".to_string()
                     })
@@ -314,11 +364,21 @@ fn handles_effects(expr: &Expression) -> bool {
 }
 
 /// Every name the program binds below the top level: `let` names, pattern
-/// variables, function and lambda parameters, and nested function names.
+/// variables, the parameters of functions, lambdas, methods and handler
+/// clauses, and nested function names. A module's own declarations are not
+/// among them: they hide a top-level name only inside the module.
 fn local_binder_names(program: &Program) -> HashSet<Symbol> {
     struct Binders {
         names: HashSet<Symbol>,
         depth: usize,
+    }
+
+    impl Binders {
+        fn walk_below(&mut self, stmt: &Statement) {
+            self.depth += 1;
+            walk_stmt(self, stmt);
+            self.depth -= 1;
+        }
     }
 
     impl<'ast> Visitor<'ast> for Binders {
@@ -332,10 +392,16 @@ fn local_binder_names(program: &Program) -> HashSet<Symbol> {
                         self.names.insert(*name);
                     }
                     self.names.extend(parameters.iter().copied());
-                    self.depth += 1;
-                    walk_stmt(self, stmt);
-                    self.depth -= 1;
-                    return;
+                    return self.walk_below(stmt);
+                }
+                // @KI-281: a method's parameters and `let`s are local too.
+                Statement::Class { methods, .. } => {
+                    self.names.extend(methods.iter().flat_map(|method| &method.params));
+                    return self.walk_below(stmt);
+                }
+                Statement::Instance { methods, .. } => {
+                    self.names.extend(methods.iter().flat_map(|method| &method.params));
+                    return self.walk_below(stmt);
                 }
                 _ => {}
             }
@@ -343,15 +409,33 @@ fn local_binder_names(program: &Program) -> HashSet<Symbol> {
         }
 
         fn visit_expr(&mut self, expr: &'ast Expression) {
-            if let Expression::Function { parameters, .. } = expr {
-                self.names.extend(parameters.iter().copied());
+            match expr {
+                Expression::Function { parameters, .. } => {
+                    self.names.extend(parameters.iter().copied());
+                }
+                // @KI-281: a clause binds its parameters and its `resume`.
+                Expression::Handle { arms, .. } => {
+                    for arm in arms {
+                        self.names.insert(arm.resume_param);
+                        self.names.extend(arm.params.iter().copied());
+                    }
+                }
+                _ => {}
             }
             walk_expr(self, expr);
         }
 
         fn visit_pat(&mut self, pat: &'ast Pattern) {
-            if let Pattern::Identifier { name, .. } = pat {
-                self.names.insert(*name);
+            match pat {
+                Pattern::Identifier { name, .. } => {
+                    self.names.insert(*name);
+                }
+                // @KI-281: `Point { x }` binds `x`.
+                Pattern::NamedConstructor { fields, .. } => {
+                    let short = fields.iter().filter(|field| field.pattern.is_none());
+                    self.names.extend(short.map(|field| field.name));
+                }
+                _ => {}
             }
             walk_pat(self, pat);
         }
