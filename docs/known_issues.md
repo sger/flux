@@ -166,6 +166,60 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-382 — A module imported on two lines adds a false duplicate instance error to a real one
+
+**Severity:** Low (an extra error on a program that is wrong anyway) · **Area:** reading a module's interface (`preload_module_interface` and `merge_imported_public_instances`, `src/compiler/mod.rs`) · **Verified:** 2026-12-28 (1de058b8, `vm` and `llvm`) · **From:** making native builds compile each module once less, where the error stopped 11 tests
+
+```flux
+// Lib/Ver.flx
+import Flow.Eq
+
+module Lib.Ver {
+    public data V { V(Int) }
+    public instance Eq<V> {
+        fn eq(a, b) { match a { V(x) -> match b { V(y) -> x == y } } }
+        fn neq(a, b) { !eq(a, b) }
+    }
+}
+```
+
+```flux
+// main.flx
+import Lib.Ver as Ver
+import Lib.Ver exposing (V)
+
+fn main() with IO { print(1 + "a") }
+```
+
+The VM reports the real error, E300, and then one that isn't true:
+
+```text
+error[E443]: Duplicate Instance
+
+Duplicate instance for `Eq<V>`.
+
+Hint:
+  Another instance of `Eq<V>` already lives in module `Lib.Ver`; imported public instance came from `Lib.Ver`.
+```
+
+With `--no-cache`, and natively, only E300 is reported. So it is when `Lib.Ver` is imported
+on one line, or reached a second time through another module.
+
+A module compiled in parallel gets the interface of each import line in turn
+(`build_module_compiler`, `src/driver/module_compile.rs`). `preload_module_interface` adds
+the interface's instances every time without looking for them first, so two lines add
+each one twice, and `merge_imported_public_instances` takes the second for a rival.
+`preload_dependency_class_metadata`, which adds instances from a module's source, does look
+first.
+
+The false error is put among the module's warnings, so it never makes a compile fail. When a
+module compiles, the driver drops every error found there (`filter_non_error_diagnostics`,
+`src/driver/pipeline/parallel_shared.rs`), and a right program shows nothing. Without that
+filter, natively, the library's own `lib/Flume/Schema/Lock.flx` is refused. The filter would
+hide any other error left among the warnings too.
+
+**Workaround:** use one line, `import Lib.Ver as Ver exposing (V)`.
+
 ### KI-379 — `verify`'s behaviour step compares nothing when the library uses new syntax
 
 **Severity:** Low (a check fails for every file and says nothing about the change) · **Area:** the behaviour step of `cargo xtask verify` (`behaviour_step`, `xtask/src/verify.rs`) · **Verified:** 2026-12-27 (95355a91) · **From:** `cargo xtask verify class-instances --base ki145`

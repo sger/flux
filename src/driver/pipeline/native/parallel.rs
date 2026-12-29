@@ -368,8 +368,8 @@ fn handle_native_result(
         }));
     }
 
-    // A module can compile and still leave an error among its warnings: an
-    // imported instance that arrives twice is noted as a duplicate (E443).
+    // @KI-382: a module that compiles can still have a false duplicate
+    // instance error among its warnings.
     all_diagnostics.extend(filter_non_error_diagnostics(diagnostics));
 
     build_state.record_progress(&result);
