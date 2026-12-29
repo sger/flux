@@ -1994,8 +1994,8 @@ impl Compiler {
             // for: (a) functions with pre-validation errors (incl. strict-mode
             // typed-let errors — see `block_has_typed_let_error`),
             // (b) HM type errors, (c) CFG-incompatible statements such as
-            // module/import statements, (d) functions with a handler
-            // (`can_compile_ir_cfg_function`).
+            // module/import statements, (d) functions that return from
+            // inside a handled body (`can_compile_ir_cfg_function`).
             //
             // Well-typed strict-mode annotated lets now stay on the CFG path
             // (Proposal 0167 Part 4).
@@ -2008,11 +2008,12 @@ impl Compiler {
             let use_ast_path = if requires_ir_only {
                 ir_function.is_none_or(|function| {
                     self.debug_tables_enabled()
-                        && (function.makes_closures() || function.reads_members())
+                        && (function.has_inner_functions() || function.reads_members())
                 }) || Self::block_contains_cfg_incompatible_statements_ast(body)
             } else {
                 self.debug_tables_enabled()
-                    || has_body_errors
+                    || (has_body_errors
+                        && !ir_function.is_some_and(IrFunction::has_inner_functions))
                     || self.has_hm_diagnostics
                     || ir_function.is_none()
                     || Self::block_contains_cfg_incompatible_statements_ast(body)
@@ -2023,7 +2024,7 @@ impl Compiler {
             // function that has one, and reports them, and if there are none
             // the CFG path's code replaces its code.
             let cfg_replaces =
-                ir.filter(|(_, function)| !use_ast_path && function.makes_closures());
+                ir.filter(|(_, function)| !use_ast_path && function.has_inner_functions());
             let before = cfg_replaces.map(|_| self.function_code_so_far());
             let errors_before = self.errors.len();
 
@@ -2062,7 +2063,7 @@ impl Compiler {
                         self.scopes[self.scope_index] = scope_snapshot;
                         self.constants.truncate(const_len);
                     }
-                    // The gate refused it: it has a handler.
+                    // The gate refused it.
                     None => {}
                 }
             }

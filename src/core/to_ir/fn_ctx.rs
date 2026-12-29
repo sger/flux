@@ -428,6 +428,7 @@ impl<'a> FnCtx<'a> {
                     // As the native backend's Core path: every resume is
                     // delimited, which is right for any clause.
                     kind: crate::aether::tail_resumptive::HandleKind::Captured,
+                    never_resumes: false,
                     body_entry: body_block_id,
                     body_result: dest, // will be set below via jump arg
                     dest,
@@ -675,6 +676,7 @@ impl<'a> FnCtx<'a> {
                         handlers,
                         parameter.is_some(),
                     ),
+                    never_resumes: crate::aether::tail_resumptive::never_resumes(handlers),
                     body_entry: body_block_id,
                     body_result: dest,
                     dest,

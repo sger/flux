@@ -21,8 +21,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
     cfg::{
-        BlockId, IrBinaryOp, IrBlock, IrCallTarget, IrConst, IrExpr, IrFunction, IrInstr,
-        IrMetadata, IrStringPart, IrTagTest, IrTerminator, IrType, IrVar,
+        BlockId, FunctionId, HandleScopeArm, IrBinaryOp, IrBlock, IrCallTarget, IrConst, IrExpr,
+        IrFunction, IrInstr, IrMetadata, IrStringPart, IrTagTest, IrTerminator, IrType, IrVar,
     },
     core::{CorePrimOp, CoreType},
     diagnostics::position::Span,
@@ -99,6 +99,12 @@ pub(super) enum StackOp<'a> {
     /// Replace an expression's operands, which are on the stack, with its
     /// value.
     Apply(&'a IrExpr),
+    /// Replace a handler clause's captures with its closure.
+    Clause(FunctionId, usize),
+    /// Install a `HandleScope`'s clauses, which are on the stack, with its
+    /// state above them.
+    Handle(&'a IrInstr),
+    EndHandle,
     /// Push the array an `Index` reads, or nothing if `Index` can read it in
     /// place.
     LoadIndexed {
@@ -202,6 +208,8 @@ struct Planner<'a> {
     copies: HashMap<IrVar, IrVar>,
     pushed_again: HashMap<IrVar, Pushed<'a>>,
     uses: HashMap<IrVar, usize>,
+    /// The parameters of the blocks that end a `HandleScope`.
+    handle_results: HashSet<IrVar>,
     /// The block being planned, whose instructions before `cursor` aren't
     /// planned yet.
     instrs: &'a [IrInstr],
@@ -219,6 +227,7 @@ impl<'a> Planner<'a> {
             copies: HashMap::new(),
             pushed_again: HashMap::new(),
             uses: HashMap::new(),
+            handle_results: function.handle_results().collect(),
             instrs: &[],
             cursor: 0,
             stack_param: None,
@@ -294,6 +303,12 @@ impl<'a> Planner<'a> {
                         self.add_uses(&expr.operands());
                     }
                     IrInstr::Call { target, args, .. } => self.add_call_uses(target, args),
+                    IrInstr::HandleScope { arms, initial_state, .. } => {
+                        for arm in arms {
+                            self.add_uses(&arm.capture_vars);
+                        }
+                        self.add_uses(initial_state.as_slice());
+                    }
                     _ => {}
                 }
             }
@@ -374,6 +389,10 @@ impl<'a> Planner<'a> {
                 span: None,
             });
             pieces.push(stores.collect());
+        }
+        // The handled body jumps here with its value, which stays on the stack.
+        if block.params.iter().any(|param| self.handle_results.contains(&param.var)) {
+            pieces.push(vec![Step { op: StackOp::EndHandle, span: None }]);
         }
         let steps = pieces.into_iter().rev().flatten().collect();
         Ok(StackBlock { id: block.id, steps, exit, exit_span })
@@ -461,12 +480,36 @@ impl<'a> Planner<'a> {
                 }
                 *dest
             }
-            IrInstr::Call { dest, .. } | IrInstr::HandleScope { dest, .. } => *dest,
+            IrInstr::Call { dest, .. } => *dest,
+            IrInstr::HandleScope { arms, initial_state, .. } => {
+                return Ok(Some(self.handle(instr, arms, *initial_state, span, names)?));
+            }
         };
         let mut steps = self.result(instr, true, names)?;
         let op = if self.uses(dest) == 0 { StackOp::Discard } else { StackOp::Store(dest) };
         steps.push(Step { op, span });
         Ok(Some(steps))
+    }
+
+    /// A handler's clauses and state, and its installation.
+    fn handle(
+        &mut self,
+        instr: &'a IrInstr,
+        arms: &[HandleScopeArm],
+        state: Option<IrVar>,
+        span: Option<Span>,
+        names: &mut dyn Names,
+    ) -> CompileResult<Vec<Step<'a>>> {
+        let mut pieces = vec![vec![Step { op: StackOp::Handle(instr), span }]];
+        if let Some(state) = state {
+            pieces.push(self.operand(state, false, span, names)?);
+        }
+        for (index, arm) in arms.iter().enumerate().rev() {
+            let captures = &arm.capture_vars;
+            pieces.push(vec![Step { op: StackOp::Clause(arm.function_id, captures.len()), span }]);
+            pieces.push(self.operands(captures, index == 0, span, names)?);
+        }
+        Ok(pieces.into_iter().rev().flatten().collect())
     }
 
     /// Fields 0 and 1 of an ADT, read one after the other, in one step.
@@ -596,7 +639,7 @@ impl<'a> Planner<'a> {
                 Ok(steps)
             }
             IrInstr::HandleScope { .. } | IrInstr::AetherDrop { .. } => {
-                unreachable!("the gate refuses a `handle`, and a drop has no result")
+                unreachable!("neither a handler nor a drop has a result of its own")
             }
         }
     }

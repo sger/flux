@@ -219,15 +219,7 @@ fn tail_call_introduction(program: &mut IrProgram) {
 fn tail_return_summaries(function: &IrFunction) -> HashMap<BlockId, TailReturnSummary> {
     // The block after a `handle` ends it, so it does more than return, and a
     // call before it isn't in tail position.
-    let handle_results: HashSet<IrVar> = function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instrs)
-        .filter_map(|instr| match instr {
-            IrInstr::HandleScope { dest, .. } => Some(*dest),
-            _ => None,
-        })
-        .collect();
+    let handle_results: HashSet<IrVar> = function.handle_results().collect();
     function
         .blocks
         .iter()

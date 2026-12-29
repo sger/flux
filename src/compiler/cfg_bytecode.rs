@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,16 +7,17 @@ use crate::cfg::{
     IrListTest, IrProgram, IrTagTest, IrTerminator, IrVar,
 };
 use crate::{
+    aether::tail_resumptive::HandleKind,
     bytecode::{
         debug_info::{FunctionDebugInfo, Location},
         op_code::{MAX_SHORT_LOCAL, OpCode},
     },
     compiler::binding::{Binding, ModuleMember},
-    core::CorePrimOp,
+    core::{CorePrimOp, to_ir::primop::primop_name},
     diagnostics::{Diagnostic, DiagnosticBuilder, position::Span},
     runtime::{
         compiled_function::CompiledFunction, ctor_id::CtorId,
-        perform_descriptor::PerformDescriptor, value::Value,
+        handler_descriptor::HandlerDescriptor, perform_descriptor::PerformDescriptor, value::Value,
     },
     syntax::symbol::Symbol,
 };
@@ -28,8 +29,9 @@ use super::{
 
 impl Compiler {
     /// Whether the CFG path can compile `function`, not counting the functions
-    /// inside it. It can't yet compile a handler, and it needs every block to
-    /// come after its predecessors, as `order_blocks` leaves them.
+    /// inside it. It needs every block to come after its predecessors, as
+    /// `order_blocks` leaves them, and can't compile a `return` inside a
+    /// handled body, which would leave the handler installed.
     pub(super) fn can_compile_ir_cfg_function(function: &IrFunction) -> bool {
         let Some(entry) = function.blocks.first() else { return false };
         if entry.id != function.entry {
@@ -46,7 +48,9 @@ impl Compiler {
             block.instrs.iter().all(|instr| match instr {
                 IrInstr::Assign { expr, .. } => !matches!(expr, IrExpr::Handle { .. }),
                 IrInstr::Call { .. } | IrInstr::AetherDrop { .. } => true,
-                IrInstr::HandleScope { .. } => false,
+                IrInstr::HandleScope { body_entry, dest, .. } => {
+                    Self::handled_body_ends(function, &block_indices, *body_entry, *dest)
+                }
             }) && match &block.terminator {
                 IrTerminator::Jump(target, args, _) => goes_forward(index, target, args.len()),
                 IrTerminator::Branch { then_block, else_block, .. } => {
@@ -57,6 +61,39 @@ impl Compiler {
                 | IrTerminator::Unreachable(_) => true,
             }
         })
+    }
+
+    /// Whether every way through a handled body comes out at the block that
+    /// takes its value, `result`.
+    fn handled_body_ends(
+        function: &IrFunction,
+        block_indices: &HashMap<BlockId, usize>,
+        body_entry: BlockId,
+        result: IrVar,
+    ) -> bool {
+        let mut seen = HashSet::new();
+        let mut to_visit = vec![body_entry];
+        let mut ends = false;
+        while let Some(id) = to_visit.pop() {
+            let Some(&index) = block_indices.get(&id) else { return false };
+            let block = &function.blocks[index];
+            if block.params.iter().any(|param| param.var == result) {
+                ends = true;
+                continue;
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            match &block.terminator {
+                IrTerminator::Jump(target, ..) => to_visit.push(*target),
+                IrTerminator::Branch { then_block, else_block, .. } => {
+                    to_visit.extend([*then_block, *else_block]);
+                }
+                IrTerminator::Return(..) | IrTerminator::TailCall { .. } => return false,
+                IrTerminator::Unreachable(_) => {}
+            }
+        }
+        ends
     }
 
     /// Compiles `function`'s body from its CFG, or returns `None` if the AST
@@ -153,7 +190,11 @@ impl Compiler {
         let code = cfg_stack_code::plan(
             function,
             param_slots,
-            &mut CfgNames { compiler: self, current_name },
+            &mut CfgNames {
+                compiler: self,
+                current_name,
+                effects_checked: current_name.is_none() || function.has_inner_functions(),
+            },
             &mut || {
                 new_slots += 1;
                 first_slot + new_slots - 1
@@ -322,6 +363,14 @@ impl Compiler {
             StackOp::Apply(IrExpr::MakeClosure(id, captures)) => {
                 let index = self.inner_function_constant(*id, inner)?;
                 self.emit_closure_index(index, captures.len());
+            }
+            StackOp::Clause(id, captures) => {
+                let index = self.inner_function_constant(*id, inner)?;
+                self.emit_closure_index(index, *captures);
+            }
+            StackOp::Handle(handler) => self.encode_handle(handler),
+            StackOp::EndHandle => {
+                self.emit(OpCode::OpEndHandle, &[]);
             }
             StackOp::Apply(expr) => return self.encode_expr(expr),
             StackOp::LoadIndexed { var, last, in_place } => {
@@ -600,6 +649,29 @@ impl Compiler {
         Ok(())
     }
 
+    fn encode_handle(&mut self, handler: &IrInstr) {
+        let IrInstr::HandleScope { effect, arms, initial_state, kind, never_resumes, .. } = handler
+        else {
+            unreachable!("only a `HandleScope` installs a handler")
+        };
+        let has_state = initial_state.is_some();
+        // @KI-243: a direct clause is called under the perform's evidence, so
+        // it must read none.
+        let is_direct = !has_state && *kind == HandleKind::InPlacePure;
+        let descriptor = HandlerDescriptor {
+            effect: *effect,
+            effect_name: self.sym(*effect).into(),
+            ops: arms.iter().map(|arm| arm.operation_name).collect(),
+            op_names: arms.iter().map(|arm| self.sym(arm.operation_name).into()).collect(),
+            has_state,
+            is_discard: !has_state && *never_resumes,
+            kind: *kind,
+        };
+        let descriptor = self.add_constant(Value::HandlerDescriptor(Rc::new(descriptor)));
+        let opcode = if is_direct { OpCode::OpHandleDirect } else { OpCode::OpHandle };
+        self.emit(opcode, &[descriptor]);
+    }
+
     fn emit_counted(&mut self, short: OpCode, long: OpCode, count: usize) {
         let opcode = if u16::try_from(count).is_ok() { short } else { long };
         self.emit(opcode, &[count]);
@@ -645,6 +717,9 @@ struct CfgNames<'a> {
     /// The name calls to this function use. An inner function is called
     /// through a variable instead.
     current_name: Option<Symbol>,
+    /// Whether the AST compiler has checked this function's effects. It knows
+    /// which ones a handler provides.
+    effects_checked: bool,
 }
 
 impl Names for CfgNames<'_> {
@@ -655,7 +730,10 @@ impl Names for CfgNames<'_> {
     fn callee(&mut self, target: &IrCallTarget, arity: usize) -> CompileResult<Callee> {
         let (name, text) = match target {
             IrCallTarget::Named(name) => (*name, self.compiler.sym(*name).to_string()),
-            IrCallTarget::Builtin(name) => (self.compiler.interner.intern(name), name.to_string()),
+            IrCallTarget::Primop(op) => {
+                self.check_effect(*op, primop_name(op))?;
+                return Ok(Callee::Primop(*op));
+            }
             IrCallTarget::Direct(id) => {
                 let binding = self
                     .compiler
@@ -708,7 +786,7 @@ impl CfgNames<'_> {
         let required = crate::syntax::builtin_effects::primop_fine_effect_label(primop)
             .filter(|label| *label != crate::syntax::builtin_effects::PANIC);
         let Some(required) = required else { return Ok(()) };
-        if self.compiler.is_effect_available_name(required) {
+        if self.effects_checked || self.compiler.is_effect_available_name(required) {
             return Ok(());
         }
         Err(Compiler::boxed(
