@@ -1476,46 +1476,6 @@ source to fall back on, so one with a handler, or whose lambda reads a
 module, isn't compiled. Its callers then fall back to the AST compiler and
 call the function it was copied from (`src/compiler/spec_copies.rs`).
 
-### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time
-
-**Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
-
-A slot is a `NanBox`, eight bytes. Every instruction works on `Value`, a
-larger enum. So `OpGetLocal0` clones the slot, decodes it to a `Value`,
-encodes that again and stores it. For a list, an ADT or a closure, encoding
-allocates a new box, though the value was already in one.
-
-Where the VM spends its time, after [KI-250](known_issues_resolved.md#ki-250)'s fix:
-
-| | tak | nqueens |
-|---|---:|---:|
-| Instruction dispatch (`dispatch_instruction`, `run_inner`) | 50% | 34% |
-| Converting, cloning and dropping `Value`s and slots | 34% | 35% |
-| `malloc` and `free` | 4% | 21% |
-| Calls and frames | 10% | 5% |
-
-The VM against CPython 3.9.6, macOS arm64, smoke sizes, both with their
-startup:
-
-| | VM | CPython | Ratio |
-|---|---:|---:|---:|
-| tak | 1,208 ms | 590 ms | 2.1× |
-| cfold | 367 ms | 168 ms | 2.2× |
-| fibonacci_recursive | 1,078 ms | 476 ms | 2.3× |
-| deriv | 692 ms | 258 ms | 2.7× |
-| sfib | 2,071 ms | 635 ms | 3.3× |
-| binarytrees | 329 ms | 100 ms | 3.3× |
-| nqueens | 2,029 ms | 536 ms | 3.8× |
-| rbtree | 1,427 ms | 228 ms | 6.3× |
-| qsort | 337 ms | 40 ms | 8.4× |
-| generator | 311 ms | 27 ms | 11× |
-| countdown | 1,340 ms | 49 ms | 27× |
-| triples | 1,430 ms | 49 ms | 29× |
-
-The conversion is the largest cost that isn't an instruction's own work.
-Copying a slot as it is, for an instruction that only moves a value, would
-avoid both the conversion and the box.
-
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at e0a71844, on both backends · **From:** writing the probes for [KI-271](known_issues_resolved.md#ki-271)

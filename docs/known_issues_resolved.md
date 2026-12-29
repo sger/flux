@@ -6,6 +6,85 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time — FIXED 2026-12-29
+
+**Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
+
+A slot is a `NanBox`, eight bytes. Every instruction works on `Value`, a
+larger enum. So `OpGetLocal0` clones the slot, decodes it to a `Value`,
+encodes that again and stores it. For a list, an ADT or a closure, encoding
+allocates a new box, though the value was already in one.
+
+Where the VM spends its time, after [KI-250](#ki-250)'s fix:
+
+| | tak | nqueens |
+|---|---:|---:|
+| Instruction dispatch (`dispatch_instruction`, `run_inner`) | 50% | 34% |
+| Converting, cloning and dropping `Value`s and slots | 34% | 35% |
+| `malloc` and `free` | 4% | 21% |
+| Calls and frames | 10% | 5% |
+
+The VM against CPython 3.9.6, macOS arm64, smoke sizes, both with their
+startup:
+
+| | VM | CPython | Ratio |
+|---|---:|---:|---:|
+| tak | 1,208 ms | 590 ms | 2.1× |
+| cfold | 367 ms | 168 ms | 2.2× |
+| fibonacci_recursive | 1,078 ms | 476 ms | 2.3× |
+| deriv | 692 ms | 258 ms | 2.7× |
+| sfib | 2,071 ms | 635 ms | 3.3× |
+| binarytrees | 329 ms | 100 ms | 3.3× |
+| nqueens | 2,029 ms | 536 ms | 3.8× |
+| rbtree | 1,427 ms | 228 ms | 6.3× |
+| qsort | 337 ms | 40 ms | 8.4× |
+| generator | 311 ms | 27 ms | 11× |
+| countdown | 1,340 ms | 49 ms | 27× |
+| triples | 1,430 ms | 49 ms | 29× |
+
+The conversion is the largest cost that isn't an instruction's own work.
+Copying a slot as it is, for an instruction that only moves a value, would
+avoid both the conversion and the box.
+
+**Fixed 2026-12-29.** A slot now holds a common heap value's own pointer: strings, `Some`,
+closures, arrays, tuples, ADTs, lists and maps each have a tag in the slot. Putting such a
+value in a slot allocates nothing, and a slot counts as one reference to it. Rare values
+(`Left`, `Right`, continuations and integers too large for a slot) still get a box.
+
+Three more things follow from that:
+
+- An instruction that only moves a value copies or takes the slot, and never builds a `Value`.
+- One that only looks at a value, such as a constructor test or a contract check, reads the
+  slot in place and doesn't touch the reference count.
+- Arithmetic and comparisons on two small integers read them straight from their slots.
+
+Freeing a value also used to allocate a list of its parts each time. It now does so only when
+a second part has to be freed too.
+
+Against the commit before, with a `profiling` build on macOS arm64, smoke sizes:
+
+| | Allocations before | after | CPU instructions | Time |
+|---|---:|---:|---:|---:|
+| boyer | 46,378,201 | 1,471,731 | −64% | −66% |
+| knights | 36,370,246 | 9,175 | −60% | −63% |
+| rbtree | 37,724,111 | 2,899,963 | −56% | −55% |
+| nqueens | 33,042,835 | 167,862 | −48% | −58% |
+| sfib | 17,783,592 | 925 | −38% | −48% |
+| tak | 5,815 | 930 | −27% | −35% |
+| countdown | 34,005,835 | 22,000,941 | −24% | −22% |
+| k_nucleotide | 9,448,526 | 3,509,224 | −5% | −2% |
+
+Over all 49 benchmarks the CPU runs 45% fewer instructions on average, and none runs more.
+What `countdown` still allocates comes from its effect handler.
+
+The debugger's reference counts subtract the references its checkpoints hold, for a part of a
+value as well as for the whole.
+
+Tests: `moving_a_value_allocates_nothing_ki276` in `tests/vm_runtime/metrics_tests.rs`, and
+`a_slot_counts_one_reference_for_every_heap_tag_ki276` and its neighbours in
+`src/runtime/nanbox.rs`. The VM also ran every parity fixture under AddressSanitizer with no
+report.
+
 ### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn — FIXED 2026-12-29
 
 **Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](#ki-250)
@@ -21,7 +100,7 @@ fn main() with IO { print(turn(1000000, 0)) }
 This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
 per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
 the closure from the frame. A tail call has no such opcode, so the closure is
-pushed, which boxes it ([KI-276](known_issues.md#ki-276)), and then read back and replaced by
+pushed, which boxes it ([KI-276](#ki-276)), and then read back and replaced by
 itself.
 
 In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
