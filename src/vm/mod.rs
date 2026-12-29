@@ -10,6 +10,7 @@ use crate::{
         hamt,
         handler_frame::HandlerFrame,
         leak_detector,
+        nanbox::SlotView,
         value::{ArcValue, Value, demote_value},
     },
 };
@@ -47,15 +48,13 @@ static CLOCK_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 
 // ── Slot-type abstraction ─────────────────────────────────────────────────────
 //
-// `Slot` is the element type used in the VM's stack, globals, and constants.
+// `Slot` is the element type of the VM's stack, globals and constants: a
+// `NanBox`, eight bytes.
 //
-// When `nan-boxing` is enabled every slot is a `NanBox` (8 bytes).
-// When `nan-boxing` is disabled every slot is a `Value` (no overhead).
-//
-// All conversions between `Value` and `Slot` go through `slot::to_slot` /
-// `slot::from_slot` / `slot::from_slot_ref`.  Callers that only need to
-// read-then-own a slot should use `from_slot`; callers that need a clone
-// without consuming the slot should use `from_slot_ref`.
+// @KI-276: an instruction that only moves a value copies or takes the slot
+// (`copy_slot`, `take_slot`, `push_slot`), and one that only looks at a value
+// reads the slot in place (`view`). The others take the value out with
+// `slot::from_slot`, or a copy of it with `slot::from_slot_ref`.
 
 mod slot {
     use crate::runtime::nanbox::NanBox;
@@ -578,25 +577,30 @@ impl VM {
 
     #[inline(always)]
     fn push(&mut self, obj: Value) -> Result<(), String> {
+        self.push_slot(slot::to_slot(obj))
+    }
+
+    #[inline(always)]
+    fn push_slot(&mut self, slot: Slot) -> Result<(), String> {
         #[cfg(debug_assertions)]
         {
             debug_assert!(self.sp <= self.stack.len());
         }
         if self.sp < self.stack.len() {
-            self.stack[self.sp] = slot::to_slot(obj);
+            self.stack[self.sp] = slot;
             self.sp += 1;
             #[cfg(debug_assertions)]
             self.debug_assert_stack_invariant();
             return Ok(());
         }
-        self.push_slow(obj)
+        self.push_slow(slot)
     }
 
     #[cold]
     #[inline(never)]
-    fn push_slow(&mut self, obj: Value) -> Result<(), String> {
+    fn push_slow(&mut self, slot: Slot) -> Result<(), String> {
         self.ensure_stack_capacity(self.sp + 1)?;
-        self.stack[self.sp] = slot::to_slot(obj);
+        self.stack[self.sp] = slot;
         self.sp += 1;
         #[cfg(debug_assertions)]
         self.debug_assert_stack_invariant();
@@ -630,41 +634,32 @@ impl VM {
 
     #[inline(always)]
     fn pop(&mut self) -> Result<Value, String> {
+        Ok(slot::from_slot(self.pop_slot()?))
+    }
+
+    #[inline(always)]
+    fn pop_slot(&mut self) -> Result<Slot, String> {
         if self.sp == 0 {
             return Err("stack underflow".to_string());
         }
-        let new_sp = self.sp - 1;
-        self.sp = new_sp;
-        // Move out + overwrite without drop glue on the hot pop path.
-        let value = unsafe {
-            let slot_ptr = self.stack.as_mut_ptr().add(new_sp);
-            let out = std::ptr::read(slot_ptr);
-            std::ptr::write(slot_ptr, slot::uninit());
-            slot::from_slot(out)
-        };
+        self.sp -= 1;
+        let slot = self.take_slot(self.sp);
         #[cfg(debug_assertions)]
         self.debug_assert_stack_invariant();
-        Ok(value)
+        Ok(slot)
     }
 
+    /// Whether the value on top counts as true.
     #[inline(always)]
-    fn pop_and_track(&mut self) -> Result<Value, String> {
-        let value = self.pop()?;
-        self.last_popped = slot::to_slot(value.clone());
-        Ok(value)
-    }
-
-    #[inline(always)]
-    fn peek(&self, back: usize) -> Result<Value, String> {
-        if back >= self.sp {
+    fn top_is_truthy(&self) -> Result<bool, String> {
+        if self.sp == 0 {
             return Err("stack underflow".to_string());
         }
-        let idx = self.sp - 1 - back;
-        let value = slot::from_slot_ref(&self.stack[idx]);
-        if matches!(value, Value::Uninit) {
+        let top = &self.stack[self.sp - 1];
+        if top.is_uninit() {
             return Err("read from uninitialized stack slot".to_string());
         }
-        Ok(value)
+        Ok(top.view().is_truthy())
     }
 
     fn pop_untracked(&mut self) -> Result<Value, String> {
@@ -737,18 +732,45 @@ impl VM {
         slot::from_slot(std::mem::replace(&mut self.stack[idx], slot::uninit()))
     }
 
-    /// Take the raw `Slot` at stack index `idx`, leaving `Uninit` in its place.
-    ///
-    /// Unlike [`stack_take`], this does NOT decode the slot to a [`Value`].
+    /// Take the slot at stack index `idx`, leaving `Uninit` in its place.
+    #[inline(always)]
+    fn take_slot(&mut self, idx: usize) -> Slot {
+        std::mem::replace(&mut self.stack[idx], slot::uninit())
+    }
+
+    /// Copy the slot at stack index `idx`.
+    #[inline(always)]
+    fn copy_slot(&self, idx: usize) -> Slot {
+        self.stack[idx].clone()
+    }
+
+    /// Look at the value at stack index `idx` without adding a reference.
+    #[inline(always)]
+    fn view(&self, idx: usize) -> SlotView<'_> {
+        self.stack[idx].view()
+    }
+
+    /// The two inline integers at stack indices `left` and `right`, if both
+    /// are.
+    #[inline(always)]
+    fn inline_ints(&self, left: usize, right: usize) -> Option<(i64, i64)> {
+        Some((self.stack[left].as_inline_int()?, self.stack[right].as_inline_int()?))
+    }
+
     /// Clone the Value at constants index `idx`.
     #[inline(always)]
     fn const_get(&self, idx: usize) -> Value {
+        slot::from_slot(self.const_slot(idx))
+    }
+
+    #[inline(always)]
+    fn const_slot(&self, idx: usize) -> Slot {
         if let Some(constants) = &self.shared_constants
             && let Some(value) = constants.get(idx)
         {
-            return demote_value(value.clone());
+            return slot::to_slot(demote_value(value.clone()));
         }
-        slot::from_slot_ref(&self.constants[idx])
+        self.constants[idx].clone()
     }
 
     /// Read the `Value` currently stored at globals slot `idx` (the persistent
@@ -761,20 +783,25 @@ impl VM {
     /// Clone the Value at globals index `idx`.
     #[inline(always)]
     fn global_get(&self, idx: usize) -> Value {
+        slot::from_slot(self.global_slot(idx))
+    }
+
+    #[inline(always)]
+    fn global_slot(&self, idx: usize) -> Slot {
         if !self.global_overrides.get(idx).copied().unwrap_or(false)
             && let Some(globals) = &self.shared_globals
             && let Some(value) = globals.get(idx)
         {
-            return demote_value(value.clone());
+            return slot::to_slot(demote_value(value.clone()));
         }
-        slot::from_slot_ref(&self.globals[idx])
+        self.globals[idx].clone()
     }
 
-    /// Store `v` at globals index `idx`.
+    /// Store `slot` at globals index `idx`.
     #[inline(always)]
-    fn global_set(&mut self, idx: usize, v: Value) {
+    fn global_set(&mut self, idx: usize, slot: Slot) {
         self.mark_global_dirty(idx);
-        self.globals[idx] = slot::to_slot(v);
+        self.globals[idx] = slot;
     }
 
     #[inline(always)]

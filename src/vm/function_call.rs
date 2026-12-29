@@ -63,9 +63,12 @@ impl VM {
         shell.frames.clear();
         shell.frames.push(frame);
         shell.stack.clear();
-        shell
-            .stack
-            .extend(self.stack[entry_sp..resume_slot].iter().map(super::slot::from_slot_ref));
+        // The caller drops these slots next, so their references move.
+        shell.stack.extend(
+            self.stack[entry_sp..resume_slot]
+                .iter_mut()
+                .map(|slot| super::slot::from_slot(std::mem::replace(slot, super::slot::uninit()))),
+        );
         shell.sp = resume_slot;
         shell.entry_sp = entry_sp;
         shell.entry_frame_index = frame_index.saturating_sub(1);
@@ -139,7 +142,7 @@ impl VM {
             if argument_index >= num_args {
                 break;
             }
-            let actual = self.stack_get(args_start + argument_index);
+            let actual = self.view(args_start + argument_index);
             if !expected.matches_value(&actual, self) {
                 let expected_name = expected.type_name();
                 let actual_type = actual.type_name();
@@ -205,7 +208,8 @@ impl VM {
     pub(super) fn execute_call(&mut self, num_args: usize) -> Result<(), String> {
         let callee_idx = self.sp - 1 - num_args;
 
-        match self.stack_get(callee_idx) {
+        // The frame takes over the slot's reference.
+        match self.stack_take(callee_idx) {
             Value::Closure(closure) => self.call_closure(closure, num_args),
             other => Err(self.runtime_error_enhanced(&NOT_A_FUNCTION, &[other.type_name()])),
         }
@@ -251,8 +255,7 @@ impl VM {
             let extras = num_args - expected;
             if expected > 0 {
                 for i in 1..expected {
-                    let value = self.stack_get(args_start + extras + i);
-                    self.stack_set(args_start + i, value);
+                    self.stack[args_start + i] = self.copy_slot(args_start + extras + i);
                 }
                 self.reset_sp(self.sp - extras)?;
                 num_args = expected;
@@ -282,9 +285,8 @@ impl VM {
             self.exit_cost_centre();
         }
         let callee_idx = self.sp - 1 - num_args;
-        let callee_val = self.stack_get(callee_idx);
-        match &callee_val {
-            Value::Closure(closure) => self.tail_call_closure(closure.clone(), num_args),
+        match self.stack_take(callee_idx) {
+            Value::Closure(closure) => self.tail_call_closure(closure, num_args),
             other => Err(self.runtime_error_enhanced(&NOT_A_FUNCTION, &[other.type_name()])),
         }
     }
@@ -364,7 +366,7 @@ impl VM {
                 let func = func.clone();
                 let mut free = Vec::with_capacity(num_free);
                 for i in 0..num_free {
-                    free.push(self.stack_get(self.sp - num_free + i));
+                    free.push(self.stack_take(self.sp - num_free + i));
                 }
                 self.reset_sp(self.sp - num_free)?;
                 let closure = Closure::new(func, free);

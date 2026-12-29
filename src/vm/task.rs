@@ -1092,7 +1092,7 @@ mod tests {
 
         vm.prepare_for_task(Arc::clone(&constants), &globals);
         vm.push(Value::Integer(99)).expect("push");
-        vm.global_set(9, Value::Integer(100));
+        vm.global_set(9, slot::to_slot(Value::Integer(100)));
         vm.handler_stack.push(crate::runtime::handler_frame::HandlerFrame {
             effect: crate::syntax::symbol::Symbol::SENTINEL,
             arms: Rc::new(vec![]),

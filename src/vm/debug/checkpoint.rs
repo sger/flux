@@ -18,6 +18,8 @@ use crate::runtime::handler_frame::HandlerFrame;
 use crate::runtime::nanbox::NanTag;
 use crate::runtime::replay::{self, TapeMark};
 
+use crate::runtime::value::Value;
+
 use super::super::{VM, slot, slot::Slot};
 use super::effects::Suspension;
 use super::{DebugControl, TailCalls};
@@ -124,15 +126,10 @@ impl Checkpoint {
         crate::vm::event::rewind_ids(events);
     }
 
-    /// How many of this checkpoint's slots are copies of `slot`'s box: a
-    /// debugger's own references to the value in it (0188 S10b).
-    fn copies_of(&self, slot: &Slot) -> usize {
-        self.stack
-            .iter()
-            .chain(&self.globals)
-            .chain(std::iter::once(&self.last_popped))
-            .filter(|copy| slot.same_box(copy))
-            .count()
+    /// The slots this checkpoint holds copies of: the debugger's own
+    /// references to the values in them (0188 S10b).
+    fn slots(&self) -> impl Iterator<Item = &Slot> {
+        self.stack.iter().chain(&self.globals).chain(std::iter::once(&self.last_popped))
     }
 
     /// About how much memory the checkpoint holds itself: its copies of the
@@ -178,9 +175,15 @@ pub(super) struct Checkpoints {
 }
 
 impl Checkpoints {
-    /// How many slots of all the checkpoints are copies of `slot`'s box.
-    pub(super) fn copies_of(&self, slot: &Slot) -> usize {
-        self.list.iter().map(|checkpoint| checkpoint.copies_of(slot)).sum()
+    /// How many slots of all the checkpoints share `slot`'s box.
+    pub(super) fn boxes_shared_with(&self, slot: &Slot) -> usize {
+        let slots = self.list.iter().flat_map(Checkpoint::slots);
+        slots.filter(|copy| slot.same_pointer(copy)).count()
+    }
+
+    /// How many slots of all the checkpoints refer to `value` directly.
+    pub(super) fn references_to(&self, value: &Value) -> usize {
+        self.list.iter().flat_map(Checkpoint::slots).filter(|slot| slot.refers_to(value)).count()
     }
 
     pub(super) fn new() -> Self {

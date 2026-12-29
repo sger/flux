@@ -44,6 +44,24 @@ impl VM {
         format!("expected a constructor constant, got {}", found.type_name())
     }
 
+    /// Takes the `count` values on top of the stack as a constructor's fields.
+    #[inline(always)]
+    fn take_fields(&mut self, count: usize) -> Result<AdtFields, String> {
+        let first = self.sp.checked_sub(count).ok_or_else(Self::stack_underflow_err)?;
+        let fields = match count {
+            1 => AdtFields::One(self.stack_take(first)),
+            2 => AdtFields::Two(self.stack_take(first), self.stack_take(first + 1)),
+            3 => AdtFields::Three(
+                self.stack_take(first),
+                self.stack_take(first + 1),
+                self.stack_take(first + 2),
+            ),
+            _ => AdtFields::Many((first..self.sp).map(|idx| self.stack_take(idx)).collect()),
+        };
+        self.sp = first;
+        Ok(fields)
+    }
+
     #[inline(always)]
     fn read_u8_fast(instructions: &[u8], offset: usize) -> usize {
         debug_assert!(offset < instructions.len());
@@ -158,28 +176,22 @@ impl VM {
 
         let l_idx = self.sp - 2;
         let r_idx = self.sp - 1;
-        let l_val = self.stack_get(l_idx);
-        let r_val = self.stack_get(r_idx);
-        let result = match (&l_val, &r_val) {
-            (Value::Integer(l), Value::Integer(r)) => match op {
-                OpCode::OpCmpEqJumpNotTruthy => l == r,
-                OpCode::OpCmpNeJumpNotTruthy => l != r,
-                OpCode::OpCmpGtJumpNotTruthy => l > r,
-                OpCode::OpCmpLeJumpNotTruthy => l <= r,
-                OpCode::OpCmpGeJumpNotTruthy => l >= r,
-                _ => unreachable!(),
-            },
-            _ => {
-                drop(l_val);
-                drop(r_val);
-                let (left, right) = self.pop_pair_untracked()?;
-                let result = self.compare_values(&left, &right, Self::fused_cmp_base_opcode(op))?;
-                if !result {
-                    self.current_frame_mut().ip = jump_pos;
-                    return Ok(0);
-                }
-                return Ok(3);
+        let Some((l, r)) = self.inline_ints(l_idx, r_idx) else {
+            let (left, right) = self.pop_pair_untracked()?;
+            let result = self.compare_values(&left, &right, Self::fused_cmp_base_opcode(op))?;
+            if !result {
+                self.current_frame_mut().ip = jump_pos;
+                return Ok(0);
             }
+            return Ok(3);
+        };
+        let result = match op {
+            OpCode::OpCmpEqJumpNotTruthy => l == r,
+            OpCode::OpCmpNeJumpNotTruthy => l != r,
+            OpCode::OpCmpGtJumpNotTruthy => l > r,
+            OpCode::OpCmpLeJumpNotTruthy => l <= r,
+            OpCode::OpCmpGeJumpNotTruthy => l >= r,
+            _ => unreachable!(),
         };
 
         self.stack[l_idx] = slot::uninit();
@@ -212,18 +224,19 @@ impl VM {
                 if self.profiling {
                     self.exit_cost_centre();
                 }
-                let mut return_value = self.pop()?;
+                let mut return_value = self.pop_slot()?;
                 // Internal sentinel values must not escape to user-observable results.
-                if matches!(return_value, Value::Uninit) {
-                    return_value = Value::None;
+                if return_value.is_uninit() {
+                    return_value = slot::to_slot(Value::None);
                 }
                 if let Some(contract) = self.current_frame().closure.function.contract.as_ref()
                     && let Some(expected) = contract.ret.as_ref()
-                    && !expected.matches_value(&return_value, self)
+                    && let actual = return_value.view()
+                    && !expected.matches_value(&actual, self)
                 {
                     let expected_name = expected.type_name();
-                    let actual_type = return_value.type_name();
-                    let value_preview = format_value(&return_value);
+                    let actual_type = actual.type_name();
+                    let value_preview = format_value(&actual);
                     if let Some((file, span)) = self.function_boundary_location() {
                         return Err(self.runtime_type_error_at_location(
                             &expected_name,
@@ -242,7 +255,7 @@ impl VM {
                 let return_slot = self.pop_frame_return_slot();
                 self.leave_resume_boundaries();
                 self.reset_sp(return_slot)?;
-                self.push(return_value)?;
+                self.push_slot(return_value)?;
                 Ok(0)
             }
             OpCode::OpReturn => {
@@ -281,46 +294,41 @@ impl VM {
                 let idx = Self::read_u8_fast(instructions, ip + 1);
                 let frame_index = self.frame_index;
                 let bp = self.frames[frame_index].base_pointer;
-                let value = self.stack_get(bp + idx);
-                self.push(value)?;
+                self.push_slot(self.copy_slot(bp + idx))?;
                 Ok(2)
             }
             OpCode::OpGetLocal0 => {
                 let bp = self.frames[self.frame_index].base_pointer;
-                let value = self.stack_get(bp);
-                self.push(value)?;
+                self.push_slot(self.copy_slot(bp))?;
                 Ok(1)
             }
             OpCode::OpGetLocal1 => {
                 let bp = self.frames[self.frame_index].base_pointer;
-                let value = self.stack_get(bp + 1);
-                self.push(value)?;
+                self.push_slot(self.copy_slot(bp + 1))?;
                 Ok(1)
             }
             OpCode::OpGetLocalGetLocal => {
                 let bp = self.frames[self.frame_index].base_pointer;
                 let a = Self::read_u8_fast(instructions, ip + 1);
                 let b = Self::read_u8_fast(instructions, ip + 2);
-                self.push(self.stack_get(bp + a))?;
-                self.push(self.stack_get(bp + b))?;
+                self.push_slot(self.copy_slot(bp + a))?;
+                self.push_slot(self.copy_slot(bp + b))?;
                 Ok(3)
             }
             OpCode::OpSetLocal => {
                 let idx = Self::read_u8_fast(instructions, ip + 1);
                 let bp = self.current_frame().base_pointer;
-                let val = self.pop()?;
-                let slot = bp + idx;
-                self.stack_set(slot, val);
-                if self.sp <= slot {
-                    self.reset_sp(slot + 1)?;
+                let value = self.pop_slot()?;
+                self.stack[bp + idx] = value;
+                if self.sp <= bp + idx {
+                    self.reset_sp(bp + idx + 1)?;
                 }
                 Ok(2)
             }
             OpCode::OpSetLocalPop => {
                 let idx = Self::read_u8_fast(instructions, ip + 1);
                 let bp = self.current_frame().base_pointer;
-                let val = self.pop()?;
-                self.stack_set(bp + idx, val);
+                self.stack[bp + idx] = self.pop_slot()?;
                 self.discard_top()?;
                 Ok(2)
             }
@@ -329,7 +337,7 @@ impl VM {
                 let bp = self.current_frame().base_pointer;
                 let slot_idx = bp + idx;
                 let should_clear = !matches!(
-                    self.stack_get(slot_idx),
+                    *self.view(slot_idx),
                     Value::Integer(_) | Value::Float(_) | Value::Boolean(_)
                 );
                 if should_clear {
@@ -340,45 +348,43 @@ impl VM {
             OpCode::OpConsumeLocal => {
                 let idx = Self::read_u8_fast(instructions, ip + 1);
                 let bp = self.current_frame().base_pointer;
-                let value = self.stack_take(bp + idx);
-                self.push(value)?;
+                let value = self.take_slot(bp + idx);
+                self.push_slot(value)?;
                 Ok(2)
             }
             OpCode::OpConsumeLocal0 => {
                 let bp = self.current_frame().base_pointer;
-                let value = self.stack_take(bp);
-                self.push(value)?;
+                let value = self.take_slot(bp);
+                self.push_slot(value)?;
                 Ok(1)
             }
             OpCode::OpConsumeLocal1 => {
                 let bp = self.current_frame().base_pointer;
-                let value = self.stack_take(bp + 1);
-                self.push(value)?;
+                let value = self.take_slot(bp + 1);
+                self.push_slot(value)?;
                 Ok(1)
             }
             OpCode::OpGetLocalLong => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
                 let bp = self.current_frame().base_pointer;
-                let value = self.stack_get(bp + idx);
-                self.push(value)?;
+                self.push_slot(self.copy_slot(bp + idx))?;
                 Ok(3)
             }
             OpCode::OpSetLocalLong => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
                 let bp = self.current_frame().base_pointer;
-                let val = self.pop()?;
-                let slot = bp + idx;
-                self.stack_set(slot, val);
-                if self.sp <= slot {
-                    self.reset_sp(slot + 1)?;
+                let value = self.pop_slot()?;
+                self.stack[bp + idx] = value;
+                if self.sp <= bp + idx {
+                    self.reset_sp(bp + idx + 1)?;
                 }
                 Ok(3)
             }
             OpCode::OpConsumeLocalLong => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
                 let bp = self.current_frame().base_pointer;
-                let value = self.stack_take(bp + idx);
-                self.push(value)?;
+                let value = self.take_slot(bp + idx);
+                self.push_slot(value)?;
                 Ok(3)
             }
             OpCode::OpAetherDropLocalLong => {
@@ -386,7 +392,7 @@ impl VM {
                 let bp = self.current_frame().base_pointer;
                 let slot_idx = bp + idx;
                 let should_clear = !matches!(
-                    self.stack_get(slot_idx),
+                    *self.view(slot_idx),
                     Value::Integer(_) | Value::Float(_) | Value::Boolean(_)
                 );
                 if should_clear {
@@ -432,7 +438,7 @@ impl VM {
             OpCode::OpJumpNotTruthy => {
                 let pos = Self::read_u16_fast(instructions, ip + 1);
                 // Peek instead of pop - value stays on stack for short-circuit operators
-                if !self.peek(0)?.is_truthy() {
+                if !self.top_is_truthy()? {
                     self.current_frame_mut().ip = pos;
                     Ok(0)
                 } else {
@@ -444,7 +450,7 @@ impl VM {
             OpCode::OpJumpTruthy => {
                 let pos = Self::read_u16_fast(instructions, ip + 1);
                 // Peek instead of pop - value stays on stack for short-circuit operators
-                if self.peek(0)?.is_truthy() {
+                if self.top_is_truthy()? {
                     self.current_frame_mut().ip = pos;
                     Ok(0)
                 } else {
@@ -462,32 +468,28 @@ impl VM {
             }
             OpCode::OpGetGlobal => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
-                let value = self.global_get(idx);
-                self.push(value)?;
+                self.push_slot(self.global_slot(idx))?;
                 Ok(3)
             }
             OpCode::OpSetGlobal => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
-                let val = self.pop()?;
-                self.global_set(idx, val);
+                let value = self.pop_slot()?;
+                self.global_set(idx, value);
                 Ok(3)
             }
             OpCode::OpConstant => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
-                let value = self.const_get(idx);
-                self.push(value)?;
+                self.push_slot(self.const_slot(idx))?;
                 Ok(3)
             }
             OpCode::OpConstantLong => {
                 let idx = Self::read_u32_fast(instructions, ip + 1);
-                let value = self.const_get(idx);
-                self.push(value)?;
+                self.push_slot(self.const_slot(idx))?;
                 Ok(5)
             }
             OpCode::OpConstantAdd => {
                 let idx = Self::read_u16_fast(instructions, ip + 1);
-                let value = self.const_get(idx);
-                self.push(value)?;
+                self.push_slot(self.const_slot(idx))?;
                 self.execute_binary_operation(OpCode::OpAdd)?;
                 Ok(3)
             }
@@ -495,8 +497,8 @@ impl VM {
                 let bp = self.frames[self.frame_index].base_pointer;
                 let a = Self::read_u8_fast(instructions, ip + 1);
                 let b = Self::read_u8_fast(instructions, ip + 2);
-                self.push(self.stack_get(bp + a))?;
-                self.push(self.stack_get(bp + b))?;
+                self.push_slot(self.copy_slot(bp + a))?;
+                self.push_slot(self.copy_slot(bp + b))?;
                 let base = match op {
                     OpCode::OpAddLocals => OpCode::OpAdd,
                     OpCode::OpSubLocals => OpCode::OpSub,
@@ -510,35 +512,20 @@ impl VM {
                 if self.sp >= 2 {
                     let l_idx = self.sp - 2;
                     let r_idx = self.sp - 1;
-                    let l_val = self.stack_get(l_idx);
-                    let r_val = self.stack_get(r_idx);
-                    let fast = match (&l_val, &r_val) {
-                        (Value::Integer(l), Value::Integer(r)) => match op {
-                            OpCode::OpAdd => Some(Value::Integer(int_arith::add(*l, *r))),
-                            OpCode::OpSub => Some(Value::Integer(int_arith::sub(*l, *r))),
-                            OpCode::OpMul => Some(Value::Integer(int_arith::mul(*l, *r))),
-                            OpCode::OpDiv => {
-                                if *r == 0 {
-                                    None // fall through to full handler for error
-                                } else {
-                                    // @KI-040: MIN / -1 is MIN.
-                                    Some(Value::Integer(int_arith::div(*l, *r)))
-                                }
-                            }
-                            OpCode::OpMod => {
-                                if *r == 0 {
-                                    None
-                                } else {
-                                    Some(Value::Integer(int_arith::rem(*l, *r)))
-                                }
-                            }
-                            _ => None,
-                        },
+                    let fast = match (op, self.inline_ints(l_idx, r_idx)) {
+                        (OpCode::OpAdd, Some((l, r))) => Some(int_arith::add(l, r)),
+                        (OpCode::OpSub, Some((l, r))) => Some(int_arith::sub(l, r)),
+                        (OpCode::OpMul, Some((l, r))) => Some(int_arith::mul(l, r)),
+                        // Division by zero goes to the full handler for its
+                        // error.
+                        // @KI-040: MIN / -1 is MIN.
+                        (OpCode::OpDiv, Some((l, r))) if r != 0 => Some(int_arith::div(l, r)),
+                        (OpCode::OpMod, Some((l, r))) if r != 0 => Some(int_arith::rem(l, r)),
                         _ => None,
                     };
                     if let Some(result) = fast {
                         // Overwrite left slot with result, clear right slot.
-                        self.stack_set(l_idx, result);
+                        self.stack_set(l_idx, Value::Integer(result));
                         self.stack[r_idx] = slot::uninit();
                         self.sp -= 1;
                         self.last_popped = slot::to_slot(Value::None);
@@ -557,23 +544,15 @@ impl VM {
                 if self.sp >= 2 {
                     let l_idx = self.sp - 2;
                     let r_idx = self.sp - 1;
-                    let l_val = self.stack_get(l_idx);
-                    let r_val = self.stack_get(r_idx);
-                    let fast = match (&l_val, &r_val) {
-                        (Value::Integer(l), Value::Integer(r)) => {
-                            let result = match op {
-                                OpCode::OpEqual => l == r,
-                                OpCode::OpNotEqual => l != r,
-                                OpCode::OpGreaterThan => l > r,
-                                OpCode::OpLessThanOrEqual => l <= r,
-                                OpCode::OpGreaterThanOrEqual => l >= r,
-                                _ => unreachable!(),
-                            };
-                            Some(result)
-                        }
-                        _ => None,
-                    };
-                    if let Some(result) = fast {
+                    if let Some((l, r)) = self.inline_ints(l_idx, r_idx) {
+                        let result = match op {
+                            OpCode::OpEqual => l == r,
+                            OpCode::OpNotEqual => l != r,
+                            OpCode::OpGreaterThan => l > r,
+                            OpCode::OpLessThanOrEqual => l <= r,
+                            OpCode::OpGreaterThanOrEqual => l >= r,
+                            _ => unreachable!(),
+                        };
                         self.stack_set(l_idx, Value::Boolean(result));
                         self.stack[r_idx] = slot::uninit();
                         self.sp -= 1;
@@ -589,7 +568,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let result = !self.stack_get(idx).is_truthy();
+                let result = !self.view(idx).is_truthy();
                 self.stack_set(idx, Value::Boolean(result));
                 Ok(1)
             }
@@ -623,7 +602,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let is_some = matches!(self.stack_get(idx), Value::Some(_));
+                let is_some = matches!(*self.view(idx), Value::Some(_));
                 self.stack_set(idx, Value::Boolean(is_some));
                 Ok(1)
             }
@@ -658,7 +637,7 @@ impl VM {
                     (Self::read_u16_fast(instructions, ip + 1), 3)
                 };
                 let callee_idx = self.sp - 1 - num_args;
-                if matches!(self.stack_get(callee_idx), Value::Continuation(_)) {
+                if matches!(*self.view(callee_idx), Value::Continuation(_)) {
                     // `resume(val)` call: restore the captured continuation.
                     // Returns ip_delta = 0 so apply_ip_delta leaves the
                     // newly-restored frame's IP untouched.
@@ -677,7 +656,7 @@ impl VM {
                     _ => unreachable!(),
                 };
                 let callee_idx = self.sp - 1 - num_args;
-                if matches!(self.stack_get(callee_idx), Value::Continuation(_)) {
+                if matches!(*self.view(callee_idx), Value::Continuation(_)) {
                     self.execute_resume(num_args, Some(1))?;
                     Ok(0)
                 } else {
@@ -691,17 +670,17 @@ impl VM {
                 }
                 let idx = Self::read_u8_fast(instructions, ip + 1);
                 let bp = self.frames[self.frame_index].base_pointer;
-                let arg = self.pop_untracked()?;
-                let callee = self.stack_get(bp + idx);
-                self.push(callee.clone())?;
-                self.push(arg)?;
+                let arg = self.pop_slot()?;
+                self.last_popped = slot::to_slot(Value::None);
+                self.push_slot(self.copy_slot(bp + idx))?;
+                self.push_slot(arg)?;
                 // Proposal 0162 Phase 3 (continuation of 2026-04-22 fix):
                 // non-tail `resume(v)` calls can be emitted as `OpGetLocalCall1`
                 // when `resume` is a local and the single argument has been
                 // pushed. Mirror `OpCall` / `OpTailCall1`: dispatch Continuation
                 // callees to `execute_resume` so multi-shot / general resume
                 // shapes are handled uniformly.
-                if matches!(callee, Value::Continuation(_)) {
+                if matches!(*self.view(self.sp - 2), Value::Continuation(_)) {
                     self.execute_resume(1, Some(2))?;
                     Ok(0)
                 } else {
@@ -734,7 +713,7 @@ impl VM {
                     Self::read_u16_fast(instructions, ip + 1)
                 };
                 let callee_idx = self.sp - 1 - num_args;
-                if matches!(self.stack_get(callee_idx), Value::Continuation(_)) {
+                if matches!(*self.view(callee_idx), Value::Continuation(_)) {
                     // `resume(v)` in tail position — e.g. a handler arm of the
                     // shape `pick(resume, n) -> if cond { resume(v) } else { … }`
                     // where the resume call is tail-emitted by the compiler.
@@ -761,7 +740,7 @@ impl VM {
             }
             OpCode::OpTailCall1 => {
                 let callee_idx = self.sp - 2;
-                if matches!(self.stack_get(callee_idx), Value::Continuation(_)) {
+                if matches!(*self.view(callee_idx), Value::Continuation(_)) {
                     self.execute_resume(1, None)?;
                 } else {
                     self.execute_tail_call(1)?;
@@ -769,7 +748,7 @@ impl VM {
                 Ok(0)
             }
             OpCode::OpPop => {
-                self.pop_and_track()?;
+                self.last_popped = self.pop_slot()?;
                 Ok(1)
             }
             OpCode::OpArray => {
@@ -825,7 +804,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let is_tuple = matches!(self.stack_get(idx), Value::Tuple(_));
+                let is_tuple = matches!(*self.view(idx), Value::Tuple(_));
                 self.stack_set(idx, Value::Boolean(is_tuple));
                 Ok(1)
             }
@@ -899,7 +878,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let is_left = matches!(self.stack_get(idx), Value::Left(_));
+                let is_left = matches!(*self.view(idx), Value::Left(_));
                 self.stack_set(idx, Value::Boolean(is_left));
                 Ok(1)
             }
@@ -908,7 +887,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let is_right = matches!(self.stack_get(idx), Value::Right(_));
+                let is_right = matches!(*self.view(idx), Value::Right(_));
                 self.stack_set(idx, Value::Boolean(is_right));
                 Ok(1)
             }
@@ -963,8 +942,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let slot_val = self.stack_get(idx);
-                let is_cons = matches!(&slot_val, Value::Cons(_));
+                let is_cons = matches!(*self.view(idx), Value::Cons(_));
                 self.stack_set(idx, Value::Boolean(is_cons));
                 Ok(1)
             }
@@ -973,7 +951,7 @@ impl VM {
                     return Err(Self::stack_underflow_err());
                 }
                 let idx = self.sp - 1;
-                let is_empty = matches!(self.stack_get(idx), Value::None | Value::EmptyList);
+                let is_empty = matches!(*self.view(idx), Value::None | Value::EmptyList);
                 self.stack_set(idx, Value::Boolean(is_empty));
                 Ok(1)
             }
@@ -1023,14 +1001,14 @@ impl VM {
                 // Avoids clone + push + pop cycle, and can move because the frame is discarded.
                 let idx = Self::read_u8_fast(instructions, ip + 1);
                 let bp = self.frames[self.frame_index].base_pointer;
-                let mut return_value = self.stack_take(bp + idx);
-                if matches!(return_value, Value::Uninit) {
-                    return_value = Value::None;
+                let mut return_value = self.take_slot(bp + idx);
+                if return_value.is_uninit() {
+                    return_value = slot::to_slot(Value::None);
                 }
                 let return_slot = self.pop_frame_return_slot();
                 self.leave_resume_boundaries();
                 self.reset_sp(return_slot)?;
-                self.push(return_value)?;
+                self.push_slot(return_value)?;
                 Ok(0)
             }
             OpCode::OpMakeAdt => {
@@ -1041,21 +1019,11 @@ impl VM {
                 let arity = Self::read_u8_fast(instructions, ip + 3);
                 let constructor = self.constructor_const(const_idx)?;
 
-                let mut fields = Vec::with_capacity(arity);
-
-                for i in 0..arity {
-                    let val = self.stack_take(self.sp - arity + i);
-                    fields.push(val);
-                }
-
-                self.reset_sp(self.sp - arity)?;
                 if arity == 0 {
                     self.push(Value::AdtUnit(constructor))?;
                 } else {
-                    self.push(Value::Adt(Rc::new(crate::runtime::value::AdtValue {
-                        constructor,
-                        fields: AdtFields::from_vec(fields),
-                    })))?;
+                    let fields = self.take_fields(arity)?;
+                    self.push(Value::Adt(Rc::new(AdtValue { constructor, fields })))?;
                 }
                 Ok(4) // 1 opcode + 2 const_idx + 1 arity
             }
@@ -1071,8 +1039,7 @@ impl VM {
                 }
 
                 let idx = self.sp - 1;
-                let slot_val = self.stack_get(idx);
-                let is_adt = has_constructor(&slot_val, constructor);
+                let is_adt = has_constructor(&self.view(idx), constructor);
 
                 self.stack_set(idx, Value::Boolean(is_adt));
                 Ok(3) // 1 opcode + 2 const_idx
@@ -1083,8 +1050,7 @@ impl VM {
                 let constructor = self.constructor_const(const_idx)?;
 
                 let bp = self.frames[self.frame_index].base_pointer;
-                let local_val = self.stack_get(bp + local_idx);
-                let is_adt = has_constructor(&local_val, constructor);
+                let is_adt = has_constructor(&self.view(bp + local_idx), constructor);
                 self.push(Value::Boolean(is_adt))?;
                 Ok(4)
             }
@@ -1124,8 +1090,10 @@ impl VM {
                 let const_idx = Self::read_u16_fast(instructions, ip + 1);
                 let jump_pos = Self::read_u16_fast(instructions, ip + 3);
                 let constructor = self.constructor_const(const_idx)?;
-                let peek_val = self.peek(0)?;
-                let is_match = has_constructor(&peek_val, constructor);
+                if self.sp == 0 {
+                    return Err(Self::stack_underflow_err());
+                }
+                let is_match = has_constructor(&self.view(self.sp - 1), constructor);
                 if is_match {
                     Ok(5) // 1 opcode + 2 const_idx + 2 jump_offset
                 } else {
@@ -1145,8 +1113,7 @@ impl VM {
                 let jump_pos = Self::read_u16_fast(instructions, ip + 4);
                 let constructor = self.constructor_const(const_idx)?;
                 let bp = self.frames[self.frame_index].base_pointer;
-                let local_val = self.stack_get(bp + local_idx);
-                let is_match = has_constructor(&local_val, constructor);
+                let is_match = has_constructor(&self.view(bp + local_idx), constructor);
                 if is_match {
                     Ok(6) // 1 opcode + 1 local_idx + 2 const_idx + 2 jump_offset
                 } else {
@@ -1700,41 +1667,34 @@ impl VM {
 
                 let constructor = self.constructor_const(const_idx)?;
 
-                // Pop fields from stack (same order as OpMakeAdt)
-                let mut fields = Vec::with_capacity(arity);
-                for i in 0..arity {
-                    let val = self.stack_take(self.sp - arity + i);
-                    fields.push(val);
+                if self.sp <= arity {
+                    return Err(Self::stack_underflow_err());
                 }
-                self.reset_sp(self.sp - arity)?;
-                let token = self.pop()?;
-
-                let result = match token {
-                    Value::Adt(mut rc) => {
-                        if let Some(adt) = Rc::get_mut(&mut rc) {
-                            adt.constructor = constructor;
-                            if field_mask == 0xFF {
-                                adt.fields = AdtFields::from_vec(fields);
-                            } else {
-                                for (i, val) in fields.into_iter().enumerate() {
-                                    if field_mask as u64 & (1u64 << i) != 0 {
-                                        adt.fields.set_field(i, val);
-                                    }
-                                }
-                            }
-                            Value::Adt(rc)
-                        } else {
-                            Value::Adt(Rc::new(AdtValue {
-                                constructor,
-                                fields: AdtFields::from_vec(fields),
-                            }))
-                        }
-                    }
-                    _ => Value::Adt(Rc::new(AdtValue {
-                        constructor,
-                        fields: AdtFields::from_vec(fields),
-                    })),
+                // The token is below the fields.
+                let mut token = self.stack_take(self.sp - arity - 1);
+                let unique = match &mut token {
+                    Value::Adt(rc) => Rc::get_mut(rc),
+                    _ => None,
                 };
+                let result = if let Some(adt) = unique {
+                    adt.constructor = constructor;
+                    if field_mask == 0xFF {
+                        adt.fields = self.take_fields(arity)?;
+                    } else {
+                        for i in 0..arity {
+                            if field_mask as u64 & (1u64 << i) != 0 {
+                                let value = self.stack_take(self.sp - arity + i);
+                                adt.fields.set_field(i, value);
+                            }
+                        }
+                        self.reset_sp(self.sp - arity)?;
+                    }
+                    token
+                } else {
+                    let fields = self.take_fields(arity)?;
+                    Value::Adt(Rc::new(AdtValue { constructor, fields }))
+                };
+                self.reset_sp(self.sp - 1)?;
                 self.push(result)?;
                 Ok(5) // 1 opcode + 2 const_idx + 1 arity + 1 field_mask
             }

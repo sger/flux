@@ -518,14 +518,14 @@ impl<'a> Inspector<'a> {
         let parts: Vec<&str> = parts.collect();
         let missing = || format!("no variable `{name}` here");
         let (source, _) = self.layout().into_iter().nth(index).ok_or_else(missing)?;
-        // A value among a frame's locals, `locals` starting at its first;
-        // `copies` of it are the debugger's.
-        let in_locals = |locals: &[Value], closure: &Closure, ip: usize, copies| match local_slot(
-            closure, ip, name,
-        ) {
-            Some(slot) => Some(counted(locals.get(slot)?, copies, path, &parts)),
-            None => captured_value(closure, name).map(|value| counted(value, 0, path, &parts)),
-        };
+        // A value among a frame's locals, `locals` starting at its first.
+        let in_locals =
+            |locals: &[Value], closure: &Closure, ip: usize| match local_slot(closure, ip, name) {
+                Some(slot) => Some(self.counted(locals.get(slot)?, path, &parts)),
+                None => {
+                    captured_value(closure, name).map(|value| self.counted(value, path, &parts))
+                }
+            };
         let found = match source {
             FrameSource::Live(frame_index) => {
                 let frame = self.vm.frames.get(frame_index).ok_or_else(missing)?;
@@ -537,11 +537,12 @@ impl<'a> Inspector<'a> {
                         .get(frame.base_pointer + slot)
                         .map(|slot| self.counted_slot(slot, path, &parts)),
                     None => captured_value(&frame.closure, name)
-                        .map(|value| counted(value, 0, path, &parts)),
+                        .map(|value| self.counted(value, path, &parts)),
                 }
             }
-            FrameSource::Suspended { .. } | FrameSource::Parked { .. } => self
-                .in_continuation(&source, |locals, closure, ip| in_locals(locals, closure, ip, 0)),
+            FrameSource::Suspended { .. } | FrameSource::Parked { .. } => {
+                self.in_continuation(&source, |locals, closure, ip| in_locals(locals, closure, ip))
+            }
             FrameSource::Label => None,
         };
         found.ok_or_else(missing)?
@@ -579,22 +580,39 @@ impl<'a> Inspector<'a> {
         f(values, &captured.closure, captured.ip.saturating_sub(1))
     }
 
-    /// [`counted`] for a VM stack slot: every slot sharing its box counts,
-    /// less the checkpoints' copies of it.
+    /// [`counted`] for a VM stack slot, less the checkpoints' copies of it.
     fn counted_slot(&self, slot: &slot::Slot, path: &str, parts: &[&str]) -> Result<Refs, String> {
-        let Some((value, slots)) = slot.boxed() else {
-            let value = slot::from_slot_ref(slot);
-            return counted(&value, 0, path, parts);
-        };
-        if !parts.is_empty() {
-            return counted(value, 0, path, parts);
+        let value = slot.view();
+        match slot.sharers() {
+            // The slots that share a box hold one reference between them, and
+            // each of them stands for one.
+            Some(sharers) if parts.is_empty() => {
+                let copies = self.control.checkpoints.boxes_shared_with(slot);
+                Ok(Refs {
+                    count: owners(&value).map(|inner| inner - 1 + sharers - copies),
+                    type_name: value.type_name(),
+                })
+            }
+            _ => self.counted(&value, path, parts),
         }
-        let copies = self.control.checkpoints.copies_of(slot);
+    }
+
+    /// The references of the part `parts` of `value`, less the checkpoints'
+    /// own.
+    fn counted(&self, value: &Value, path: &str, parts: &[&str]) -> Result<Refs, String> {
+        if matches!(value, Value::Uninit) {
+            let name = path.split('.').next().unwrap_or(path);
+            return Err(format!("no variable `{name}` here"));
+        }
+        let mut current = value;
+        for part in parts {
+            current =
+                child_ref(current, part).ok_or_else(|| format!("`{path}` has no part `{part}`"))?;
+        }
+        let copies = self.control.checkpoints.references_to(current);
         Ok(Refs {
-            // The box is one of the value's references; the slots holding
-            // the box are the references it stands for.
-            count: owners(value).map(|inner| inner - 1 + slots - copies),
-            type_name: value.type_name(),
+            count: owners(current).map(|count| count - copies),
+            type_name: current.type_name(),
         })
     }
 
@@ -937,24 +955,6 @@ fn captured_value<'a>(closure: &'a Closure, name: &str) -> Option<&'a Value> {
         .zip(closure.free.iter())
         .find(|(free, _)| *free == name)
         .map(|(_, value)| value)
-}
-
-/// The references of the part `parts` of `value`, less `copies` the
-/// debugger holds of `value` itself.
-fn counted(value: &Value, copies: usize, path: &str, parts: &[&str]) -> Result<Refs, String> {
-    if matches!(value, Value::Uninit) {
-        let name = path.split('.').next().unwrap_or(path);
-        return Err(format!("no variable `{name}` here"));
-    }
-    let mut current = value;
-    let mut copies = copies;
-    for part in parts {
-        current =
-            child_ref(current, part).ok_or_else(|| format!("`{path}` has no part `{part}`"))?;
-        // A copy of the whole holds the whole, not each part.
-        copies = 0;
-    }
-    Ok(Refs { count: owners(current).map(|count| count - copies), type_name: current.type_name() })
 }
 
 #[cfg(test)]

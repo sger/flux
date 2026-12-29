@@ -556,34 +556,54 @@ pub fn cons_list_len(value: &Value) -> Option<usize> {
 /// `Value` destructors can overflow the host stack during VM teardown. This
 /// helper consumes unique wrapper/collection nodes iteratively and falls back
 /// to normal `Rc` decrement semantics when a node is shared.
+///
+/// @KI-276: most values it frees have at most one part that is freed with them,
+/// so it makes no list until there is a second.
 pub fn drop_value_stackless(value: Value) {
-    let mut pending = vec![value];
-
-    while let Some(value) = pending.pop() {
+    let mut next = Some(value);
+    let mut pending = Vec::new();
+    while let Some(value) = next.take().or_else(|| pending.pop()) {
+        // A part that lives on, or has no parts, goes at the end of `add`.
+        let mut add = |part: Value| {
+            if frees_parts(&part) {
+                if next.is_none() {
+                    next = Some(part);
+                } else {
+                    pending.push(part);
+                }
+            }
+        };
         match value {
             Value::Some(rc) | Value::Left(rc) | Value::Right(rc) | Value::ReturnValue(rc) => {
-                if Rc::strong_count(&rc) == 1
-                    && let Ok(inner) = Rc::try_unwrap(rc)
-                {
-                    pending.push(inner);
+                if let Some(inner) = Rc::into_inner(rc) {
+                    add(inner);
                 }
             }
             Value::Array(rc) | Value::Tuple(rc) => {
-                if Rc::strong_count(&rc) == 1
-                    && let Ok(values) = Rc::try_unwrap(rc)
-                {
-                    pending.extend(values);
+                if let Some(values) = Rc::into_inner(rc) {
+                    values.into_iter().for_each(add);
                 }
             }
             Value::Adt(rc) => {
-                if Rc::strong_count(&rc) == 1
-                    && let Ok(adt) = Rc::try_unwrap(rc)
-                {
-                    pending.extend(adt.fields.into_iter());
+                if let Some(adt) = Rc::into_inner(rc) {
+                    adt.fields.into_iter().for_each(add);
                 }
             }
             other => drop(other),
         }
+    }
+}
+
+/// Whether dropping `value` frees it, and [`drop_value_stackless`] then has to
+/// look at its parts.
+fn frees_parts(value: &Value) -> bool {
+    match value {
+        Value::Some(rc) | Value::Left(rc) | Value::Right(rc) | Value::ReturnValue(rc) => {
+            Rc::strong_count(rc) == 1
+        }
+        Value::Array(rc) | Value::Tuple(rc) => Rc::strong_count(rc) == 1,
+        Value::Adt(rc) => Rc::strong_count(rc) == 1,
+        _ => false,
     }
 }
 
