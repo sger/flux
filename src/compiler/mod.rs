@@ -6583,36 +6583,41 @@ impl Compiler {
         }
     }
 
+    /// The module that `name`, in front of a `.`, refers to.
+    pub(super) fn module_called(&self, name: Symbol) -> Option<Symbol> {
+        // A name the program binds is a value, not a module qualifier —
+        // `let Math = { .. }` then `Math.square(5)` means the binding, not
+        // `Flow.Math`. Modules are not entered in the symbol table, so a hit
+        // here is always a real binding. See KI-093.
+        if self.symbol_table.is_bound(name) {
+            return None;
+        }
+        if let Some(target) = self.import_aliases.get(&name) {
+            return Some(*target);
+        }
+        if self.imported_modules.contains(&name) || self.current_module_prefix == Some(name) {
+            return Some(name);
+        }
+        let short = self.sym(name);
+        if let Some(found) = self
+            .imported_modules
+            .iter()
+            .copied()
+            .find(|module| self.sym(*module).rsplit('.').next() == Some(short))
+        {
+            return Some(found);
+        }
+        if let Some(current) = self.current_module_prefix
+            && self.sym(current).rsplit('.').next() == Some(short)
+        {
+            return Some(current);
+        }
+        None
+    }
+
     pub(super) fn resolve_module_name_from_expr(&self, expr: &Expression) -> Option<Symbol> {
         if let Expression::Identifier { name, .. } = expr {
-            // A name the program binds is a value, not a module qualifier —
-            // `let Math = { .. }` then `Math.square(5)` means the binding, not
-            // `Flow.Math`. Modules are not entered in the symbol table, so a hit
-            // here is always a real binding. See KI-093.
-            if self.symbol_table.is_bound(*name) {
-                return None;
-            }
-            if let Some(target) = self.import_aliases.get(name) {
-                return Some(*target);
-            }
-            if self.imported_modules.contains(name) || self.current_module_prefix == Some(*name) {
-                return Some(*name);
-            }
-            let short = self.sym(*name);
-            if let Some(found) = self
-                .imported_modules
-                .iter()
-                .copied()
-                .find(|module| self.sym(*module).rsplit('.').next() == Some(short))
-            {
-                return Some(found);
-            }
-            if let Some(current) = self.current_module_prefix
-                && self.sym(current).rsplit('.').next() == Some(short)
-            {
-                return Some(current);
-            }
-            return None;
+            return self.module_called(*name);
         }
 
         let qualifier = self.module_qualifier_text(expr)?;

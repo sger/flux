@@ -7,9 +7,9 @@ use crate::cfg::{
 };
 use crate::{
     bytecode::op_code::{MAX_SHORT_LOCAL, OpCode},
-    compiler::binding::Binding,
+    compiler::binding::{Binding, ModuleMember},
     core::CorePrimOp,
-    diagnostics::{Diagnostic, DiagnosticBuilder},
+    diagnostics::{Diagnostic, DiagnosticBuilder, position::Span},
     runtime::{ctor_id::CtorId, perform_descriptor::PerformDescriptor, value::Value},
     syntax::symbol::Symbol,
 };
@@ -239,6 +239,7 @@ impl Compiler {
             StackOp::Copy(var) => self.emit_cfg_load(slots[var], false),
             StackOp::Push(expr) => return self.encode_expr(expr),
             StackOp::PushBinding(binding) => self.load_symbol(binding),
+            StackOp::PushValue(value) => self.emit_constant_value(value.clone()),
             StackOp::Apply(expr) => return self.encode_expr(expr),
             StackOp::LoadIndexed { var, last, in_place } => {
                 if !*in_place || slots[var] > MAX_SHORT_LOCAL {
@@ -587,6 +588,17 @@ impl Names for CfgNames<'_> {
         }
         Self::resolved(self.compiler.resolve_ir_name(name))
     }
+
+    /// The AST compiler reports why, if `module` doesn't have it.
+    fn module_member(&mut self, module: Symbol, member: Symbol) -> Option<ModuleMember> {
+        let name = self.compiler.module_called(module)?;
+        let found =
+            self.compiler.resolve_module_member(Some(module), name, member, Span::default());
+        found.ok().flatten().filter(|member| match member {
+            ModuleMember::Constant(_) => true,
+            ModuleMember::Binding(binding) => self.compiler.is_callable_copy(binding),
+        })
+    }
 }
 
 impl CfgNames<'_> {
@@ -615,7 +627,7 @@ impl CfgNames<'_> {
                 ),
                 Some(format!("Add `with {required}` to the enclosing function.")),
                 self.compiler.file_path.clone(),
-                crate::diagnostics::position::Span::default(),
+                Span::default(),
             )
             .with_display_title("Missing Ambient Effect"),
         ))

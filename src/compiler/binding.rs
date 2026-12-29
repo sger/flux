@@ -1,5 +1,6 @@
 use crate::compiler::symbol_scope::SymbolScope;
 use crate::diagnostics::position::Span;
+use crate::runtime::value::Value;
 use crate::syntax::symbol::Symbol;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,4 +20,12 @@ impl Binding {
     pub fn mark_assigned(&mut self) {
         self.is_assigned = true;
     }
+}
+
+/// What a module-qualified name refers to.
+#[derive(Debug, Clone)]
+pub(super) enum ModuleMember {
+    /// A module constant, whose value the code holds itself.
+    Constant(Value),
+    Binding(Binding),
 }

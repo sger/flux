@@ -13,7 +13,7 @@ use crate::{
     },
     compiler::{
         Compiler,
-        binding::Binding,
+        binding::{Binding, ModuleMember},
         contracts::{ContractLoweringIssue, FnContract, convert_type_expr_checked},
         effect_rows::{EffectRow, RowConstraint, RowConstraintViolation, solve_row_constraints},
         hm_expr_typer::HmExprTypeResult,
@@ -1002,70 +1002,21 @@ impl Compiler {
                 }
 
                 if let Some(module_name) = module_name {
-                    if let Some(binding_name) = module_binding_name
-                        && self
-                            .imported_module_exclusions
-                            .get(&binding_name)
-                            .is_some_and(|excluded| excluded.contains(&member))
-                    {
-                        let module_name_str = self.sym(module_name);
-                        let member_str = self.sym(member);
-                        return Err(Self::boxed(Diagnostic::make_error(
-                            &UNKNOWN_MODULE_MEMBER,
-                            &[module_name_str, member_str],
-                            self.file_path.clone(),
-                            expr_span,
-                        )));
-                    }
-
-                    let member_str = self.sym(member);
-                    // Module-owned generated methods are private implementation
-                    // details, but their synthetic bare-name forwarding alias
-                    // must reach them from file scope so VM dispatch can keep
-                    // using the canonical name.
-                    //
-                    // The final test asks the class environment whether this
-                    // symbol really is one the compiler generated for this
-                    // module, rather than trusting the name to look generated.
-                    // A user may write a function whose name carries the
-                    // reserved prefix, and privacy must not turn on spelling.
-                    // The cheap tests come first so the instance walk runs only
-                    // for a name that could plausibly be an alias.
-                    let generated_alias =
-                        crate::types::class_env::is_generated_instance_method(member_str)
-                            && self.current_function_name == Some(member)
-                            && self
-                                .generated_instance_methods_for_module(module_name)
-                                .contains(&member);
-                    if !generated_alias {
-                        self.check_private_member(
-                            member_str,
-                            expr_span,
-                            Some(self.sym(module_name)),
-                        )?;
-                    }
-                    if self.current_module_prefix != Some(module_name)
-                        && self.module_member_function_is_public(module_name, member) == Some(false)
-                    {
-                        return Err(Self::boxed(Diagnostic::make_error(
-                            &PRIVATE_MEMBER,
-                            &[member_str],
-                            self.file_path.clone(),
-                            expr_span,
-                        )));
-                    }
-
-                    let qualified = self.interner.intern_join(module_name, member);
-                    // Module Constants check if this is a compile-time constant
-                    // If so, inline the constant value directly instead of loading from symbol
-                    if let Some(constant_value) = self.module_constants.get(&qualified) {
-                        self.emit_constant_value(constant_value.clone());
-                        return Ok(());
-                    }
-
-                    if let Some(symbol) = self.resolve_visible_symbol(qualified) {
-                        self.load_symbol(&symbol);
-                        return Ok(());
+                    match self.resolve_module_member(
+                        module_binding_name,
+                        module_name,
+                        member,
+                        expr_span,
+                    )? {
+                        Some(ModuleMember::Constant(value)) => {
+                            self.emit_constant_value(value);
+                            return Ok(());
+                        }
+                        Some(ModuleMember::Binding(binding)) => {
+                            self.load_symbol(&binding);
+                            return Ok(());
+                        }
+                        None => {}
                     }
 
                     let module_name_str = self.sym(module_name).to_string();
@@ -1599,6 +1550,68 @@ impl Compiler {
             )?;
         }
         Ok(())
+    }
+
+    /// What `member` of `module_name` is, or `None` if it has no value: the
+    /// caller then finds out why. `qualifier` is the module as the program
+    /// writes it, if that is one name.
+    pub(super) fn resolve_module_member(
+        &mut self,
+        qualifier: Option<Symbol>,
+        module_name: Symbol,
+        member: Symbol,
+        span: Span,
+    ) -> CompileResult<Option<ModuleMember>> {
+        if let Some(binding_name) = qualifier
+            && self
+                .imported_module_exclusions
+                .get(&binding_name)
+                .is_some_and(|excluded| excluded.contains(&member))
+        {
+            let module_name_str = self.sym(module_name);
+            let member_str = self.sym(member);
+            return Err(Self::boxed(Diagnostic::make_error(
+                &UNKNOWN_MODULE_MEMBER,
+                &[module_name_str, member_str],
+                self.file_path.clone(),
+                span,
+            )));
+        }
+
+        let member_str = self.sym(member);
+        // Module-owned generated methods are private implementation details, but
+        // their synthetic bare-name forwarding alias must reach them from file
+        // scope so VM dispatch can keep using the canonical name.
+        //
+        // The final test asks the class environment whether this symbol really
+        // is one the compiler generated for this module, rather than trusting
+        // the name to look generated. A user may write a function whose name
+        // carries the reserved prefix, and privacy must not turn on spelling.
+        // The cheap tests come first so the instance walk runs only for a name
+        // that could plausibly be an alias.
+        let generated_alias = crate::types::class_env::is_generated_instance_method(member_str)
+            && self.current_function_name == Some(member)
+            && self.generated_instance_methods_for_module(module_name).contains(&member);
+        if !generated_alias {
+            self.check_private_member(member_str, span, Some(self.sym(module_name)))?;
+        }
+        if self.current_module_prefix != Some(module_name)
+            && self.module_member_function_is_public(module_name, member) == Some(false)
+        {
+            return Err(Self::boxed(Diagnostic::make_error(
+                &PRIVATE_MEMBER,
+                &[member_str],
+                self.file_path.clone(),
+                span,
+            )));
+        }
+
+        let qualified = self.interner.intern_join(module_name, member);
+        if let Some(constant_value) = self.module_constants.get(&qualified) {
+            return Ok(Some(ModuleMember::Constant(constant_value.clone())));
+        }
+
+        Ok(self.resolve_visible_symbol(qualified).map(ModuleMember::Binding))
     }
 
     fn call_function_name(&self, function: &Expression) -> String {

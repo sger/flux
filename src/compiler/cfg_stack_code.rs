@@ -26,10 +26,14 @@ use crate::{
     },
     core::{CorePrimOp, CoreType},
     diagnostics::position::Span,
+    runtime::value::Value,
     syntax::Identifier,
 };
 
-use super::{CompileResult, binding::Binding};
+use super::{
+    CompileResult,
+    binding::{Binding, ModuleMember},
+};
 
 /// What a call's target turned out to be.
 pub(super) enum Callee {
@@ -45,6 +49,28 @@ pub(super) enum Callee {
 pub(super) trait Names {
     fn is_current_function(&mut self, name: Identifier) -> bool;
     fn callee(&mut self, target: &IrCallTarget, arity: usize) -> CompileResult<Callee>;
+    /// What `module.member` refers to, if `module` names a module that has it.
+    fn module_member(&mut self, module: Identifier, member: Identifier) -> Option<ModuleMember>;
+}
+
+/// A value with no code of its own, pushed again at each use.
+#[derive(Debug, Clone)]
+enum Pushed<'a> {
+    /// A constant or a top-level name.
+    Expr(&'a IrExpr),
+    // @KI-279: a module has no value on the VM, so its member is looked up
+    // here, and the module is never read.
+    Member(ModuleMember),
+}
+
+impl<'a> Pushed<'a> {
+    fn op(&self) -> StackOp<'a> {
+        match self {
+            Pushed::Expr(expr) => StackOp::Push(expr),
+            Pushed::Member(ModuleMember::Constant(value)) => StackOp::PushValue(value.clone()),
+            Pushed::Member(ModuleMember::Binding(binding)) => StackOp::PushBinding(binding.clone()),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -59,6 +85,7 @@ pub(super) enum StackOp<'a> {
     /// Push a constant or a top-level name.
     Push(&'a IrExpr),
     PushBinding(Binding),
+    PushValue(Value),
     /// Replace an expression's operands, which are on the stack, with its
     /// value.
     Apply(&'a IrExpr),
@@ -145,7 +172,7 @@ pub(super) fn plan<'a>(
     names: &mut dyn Names,
     new_slot: &mut dyn FnMut() -> usize,
 ) -> CompileResult<StackCode<'a>> {
-    let mut planner = Planner::new(function);
+    let mut planner = Planner::new(function, names);
     planner.count_uses();
     let mut blocks = function
         .blocks
@@ -161,8 +188,7 @@ struct Planner<'a> {
     function: &'a IrFunction,
     /// The variable each copy stands for.
     copies: HashMap<IrVar, IrVar>,
-    /// The constants and top-level names, pushed again at each use.
-    pushed_again: HashMap<IrVar, &'a IrExpr>,
+    pushed_again: HashMap<IrVar, Pushed<'a>>,
     uses: HashMap<IrVar, usize>,
     /// The block being planned, whose instructions before `cursor` aren't
     /// planned yet.
@@ -175,7 +201,7 @@ struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
-    fn new(function: &'a IrFunction) -> Self {
+    fn new(function: &'a IrFunction, names: &mut dyn Names) -> Self {
         let mut planner = Planner {
             function,
             copies: HashMap::new(),
@@ -200,11 +226,19 @@ impl<'a> Planner<'a> {
                         planner.copies.insert(*dest, param);
                     }
                     None => {
-                        planner.pushed_again.insert(*dest, expr);
+                        planner.pushed_again.insert(*dest, Pushed::Expr(expr));
                     }
                 },
                 IrExpr::Const(_) | IrExpr::None | IrExpr::EmptyList => {
-                    planner.pushed_again.insert(*dest, expr);
+                    planner.pushed_again.insert(*dest, Pushed::Expr(expr));
+                }
+                IrExpr::MemberAccess { object, member, .. } => {
+                    if let Some(Pushed::Expr(IrExpr::LoadName(module))) =
+                        planner.pushed_again.get(object)
+                        && let Some(member) = names.module_member(*module, *member)
+                    {
+                        planner.pushed_again.insert(*dest, Pushed::Member(member));
+                    }
                 }
                 _ => {}
             }
@@ -506,8 +540,8 @@ impl<'a> Planner<'a> {
         names: &mut dyn Names,
     ) -> CompileResult<Vec<Step<'a>>> {
         let var = self.original(var);
-        if let Some(expr) = self.pushed_again.get(&var) {
-            return Ok(vec![Step { op: StackOp::Push(expr), span }]);
+        if let Some(pushed) = self.pushed_again.get(&var) {
+            return Ok(vec![Step { op: pushed.op(), span }]);
         }
         if let Some((instr, drops)) = self.take_if_last(var) {
             let mut steps = self.result(instr, bottom, names)?;
@@ -616,7 +650,7 @@ impl<'a> Planner<'a> {
     fn read_only(&self, var: IrVar, span: Option<Span>) -> Step<'a> {
         let var = self.original(var);
         let op = match self.pushed_again.get(&var) {
-            Some(expr) => StackOp::Push(expr),
+            Some(pushed) => pushed.op(),
             None => StackOp::Load { var, last: false },
         };
         Step { op, span }
@@ -661,7 +695,7 @@ impl<'a> Planner<'a> {
     ) -> CompileResult<(Vec<Step<'a>>, StackOp<'a>)> {
         if let Some(callee) = self.callee_var(target) {
             let callee = self.original(callee);
-            if let Some(IrExpr::LoadName(name)) = self.pushed_again.get(&callee)
+            if let Some(Pushed::Expr(IrExpr::LoadName(name))) = self.pushed_again.get(&callee)
                 && names.is_current_function(*name)
             {
                 let steps = self.operands(args, bottom, span, names)?;
