@@ -216,3 +216,40 @@ fn compiler_allocations_grow_with_the_number_of_functions_ki154() {
     let many = allocations("many", 1000) - one;
     assert!(many < few * 6, "250 functions take {few} allocations and 1,000 take {many}");
 }
+
+/// The VM's allocations for `source`, with `TURNS` replaced by a small number
+/// and by one that is 1,000 larger.
+fn allocations_of_1000_more_turns(source: &str) -> u64 {
+    let allocations = |turns: &str| {
+        let metrics = metrics_of(&source.replace("TURNS", turns), &["--no-cache"]);
+        metrics["vm_allocs"]
+    };
+    let few = allocations("1000");
+    allocations("2000").saturating_sub(few)
+}
+
+/// Finding the matching arm compares constructors, and a constructor without
+/// fields needs no memory.
+#[test]
+fn a_constructor_test_allocates_nothing_ki277() {
+    let more = allocations_of_1000_more_turns(
+        r#"
+data Color { Red, Green, Blue }
+
+fn total(n: Int, color: Color) -> Int {
+    if n == 0 { 0 } else {
+        match color {
+            Red -> 1 + total(n - 1, Green),
+            Green -> 2 + total(n - 1, Blue),
+            Blue -> 3 + total(n - 1, Red),
+        }
+    }
+}
+
+fn main() with IO {
+    print(total(TURNS, Red))
+}
+"#,
+    );
+    assert!(more < 100, "1,000 more turns make {more} more allocations");
+}
