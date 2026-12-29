@@ -525,3 +525,74 @@ fn set_expr_span(expr: &mut Expression, span: Span) {
         | Expression::Spread { span: s, .. } => *s = span,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::type_informed_fold;
+    use crate::{
+        ast::{
+            type_infer::infer_program,
+            visit::{Visitor, walk_expr},
+        },
+        compiler::Compiler,
+        syntax::{
+            expression::Expression, interner::Interner, lexer::Lexer, parser::Parser,
+            program::Program,
+        },
+    };
+
+    fn count_lambdas(program: &Program) -> usize {
+        struct Lambdas(usize);
+
+        impl<'ast> Visitor<'ast> for Lambdas {
+            fn visit_expr(&mut self, expr: &'ast Expression) {
+                self.0 += usize::from(matches!(expr, Expression::Function { .. }));
+                walk_expr(self, expr);
+            }
+        }
+
+        let mut lambdas = Lambdas(0);
+        lambdas.visit_program(program);
+        lambdas.0
+    }
+
+    /// How many calls the pass inlines in `source`: each becomes a lambda.
+    fn inlined_calls(source: &str) -> usize {
+        let mut parser = Parser::new(Lexer::new_with_interner(source, Interner::new()));
+        let program = parser.parse_program();
+        assert!(parser.errors.is_empty(), "{:?}", parser.errors);
+        let mut compiler =
+            Compiler::new_with_interner("test.flx".to_string(), parser.take_interner());
+        let config = compiler.build_infer_config(&program);
+        let hm = infer_program(&program, &compiler.interner, config);
+        let folded = type_informed_fold(&program, &hm.type_env, &compiler.interner);
+        count_lambdas(&folded) - count_lambdas(&program)
+    }
+
+    const DOUBLE_AND_QUAD: &str = "fn double(n: Int) -> Int { n }\n\
+        fn quad(x: Int) -> Int { double(x) * 2 }\n";
+
+    #[test]
+    fn a_function_is_inlined_when_no_local_has_a_name_it_uses() {
+        // `double(x)` in `quad`, and `quad(y)` in `run`.
+        let source = format!("{DOUBLE_AND_QUAD}fn run(y: Int) -> Int {{ quad(y) }}\n");
+        assert_eq!(inlined_calls(&source), 2);
+    }
+
+    #[test]
+    fn a_function_is_not_inlined_when_a_local_has_a_name_it_uses_ki281() {
+        let source = format!("{DOUBLE_AND_QUAD}fn run(double: Int) -> Int {{ quad(double) }}\n");
+        assert_eq!(inlined_calls(&source), 0);
+    }
+
+    #[test]
+    fn a_function_is_not_inlined_inside_a_module_that_declares_a_name_it_uses_ki281() {
+        let source = format!(
+            "{DOUBLE_AND_QUAD}module M {{\n\
+             fn double(n: Int) -> Int {{ n + 100 }}\n\
+             public fn run(y: Int) -> Int {{ quad(y) + double(y) }}\n}}\n"
+        );
+        // Only the `double(x)` in the top-level `quad`.
+        assert_eq!(inlined_calls(&source), 1);
+    }
+}

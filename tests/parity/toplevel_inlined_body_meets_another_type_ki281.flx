@@ -1,0 +1,15 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-281. Where the local has another type than the name an inlined body
+//      uses, -O stopped the compiler or reported an E300 that isn't there.
+// parity-expected-stdout-begin
+// 11
+// parity-expected-stdout-end
+
+fn two(n: Int) -> Int { n * 2 }
+fn after_two(x: Int) -> Int { two(x) + 1 }
+fn clash(two: Int) -> Int { after_two(two) }
+
+fn main() with IO {
+    print(clash(5))
+}

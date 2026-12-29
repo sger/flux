@@ -1,0 +1,116 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-281. With -O, an inlined function's body took a name it uses from
+//      the function it was copied into, when a local there has the same name.
+//      Each case below has its own names, so none hides another. A function
+//      that holds a clash takes two parameters, or it would be inlined too,
+//      from its own correct body.
+// parity-expected-stdout-begin
+// 60
+// 120
+// 14
+// 53
+// 116
+// 72
+// 9
+// 43
+// 81
+// 119
+// 127
+// parity-expected-stdout-end
+
+// A parameter.
+fn double(n: Int) -> Int { n * 2 }
+fn quad(x: Int) -> Int { double(x) * 2 }
+fn by_parameter(double: (Int) -> Int, n: Int) -> Int { quad(n) + double(0) }
+
+// A `let`.
+fn step(n: Int) -> Int { n + 1 }
+fn climb(x: Int) -> Int { step(x) * 10 }
+fn by_let() -> Int {
+    let step = \(n: Int) -> n + 100
+    climb(1) + step(0)
+}
+
+// A lambda's parameter.
+let bias = 4
+fn biased(x: Int) -> Int { x * 10 + bias }
+fn by_lambda(n: Int) -> Int {
+    let run = \(bias: Int) -> biased(bias)
+    run(n)
+}
+
+// A `match` variable.
+let rate = 3
+fn rated(x: Int) -> Int { x * 10 + rate }
+fn by_match(o: Option<Int>, other: Int) -> Int {
+    match o { Some(rate) -> rated(rate), None -> other }
+}
+
+// A field's name, bound by the short form of a record pattern.
+data Size { Size { width: Int } }
+let width = 6
+fn widened(x: Int) -> Int { x * 10 + width }
+fn by_field(s: Size, more: Int) -> Int {
+    match s { Size { width } -> widened(width) + more }
+}
+
+// A handler clause's parameter.
+effect Ask { ask : (Int) -> Int }
+let base = 2
+fn scaled(x: Int) -> Int { x * 10 + base }
+fn asked(n: Int) -> Int with Ask { perform Ask.ask(n) }
+fn by_clause(n: Int) -> Int {
+    asked(n) handle Ask { ask(resume, base) -> resume(scaled(base)) }
+}
+
+// The same, where nothing is inlined: the constant's value replaced the
+// parameter.
+let limit = 5
+fn constant_by_clause(n: Int) -> Int {
+    asked(n) handle Ask { ask(resume, limit) -> resume(limit + 1) }
+}
+
+// The parameters of an instance's method and of a class's default method.
+class Weigh<a> {
+    fn weigh(x: a, y: Int) -> Int
+    fn padded(x: a, pad: Int) -> Int { padding(pad) }
+}
+let tare = 3
+fn tared(x: Int) -> Int { x * 10 + tare }
+let pad = 1
+fn padding(x: Int) -> Int { x * 10 + pad }
+instance Weigh<Bool> {
+    fn weigh(x, tare) { if x { tared(tare) } else { 0 } }
+}
+
+// The body binds the name in one branch and uses the outer one in the other.
+let seed = 9
+fn grown(x: Int) -> Int {
+    if x > 5 {
+        let seed = x + 1
+        seed
+    } else {
+        x * 10 + seed
+    }
+}
+fn by_branch(seed: Int, more: Int) -> Int { grown(seed) + more }
+
+// Control: no local has these names.
+let offset = 7
+fn moved(x: Int) -> Int { x * 10 + offset }
+fn nothing_clashes(n: Int, more: Int) -> Int { moved(n) + more }
+
+fn main() with IO {
+    print(by_parameter(\n -> n + 48, 3))
+    print(by_let())
+    print(by_lambda(1))
+    print(by_match(Some(5), 0))
+    print(by_field(Size { width: 1 }, 100))
+    print(by_clause(7))
+    print(constant_by_clause(8))
+    print(weigh(true, 4))
+    print(padded(true, 8))
+    print(by_branch(1, 100))
+    print(nothing_clashes(2, 100))
+}
