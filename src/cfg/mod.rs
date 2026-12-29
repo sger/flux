@@ -775,6 +775,36 @@ pub struct IrFunction {
     pub inferred_return_type: Option<CoreType>,
 }
 
+impl IrFunction {
+    /// The parameters a caller passes. A lifted function's captures come
+    /// before them.
+    pub fn explicit_params(&self) -> &[IrParam] {
+        &self.params[self.captured_params().len()..]
+    }
+
+    /// The parameters that stand for what the function's closure captured.
+    pub fn captured_params(&self) -> &[IrParam] {
+        match self.origin {
+            IrFunctionOrigin::FunctionLiteral => &self.params[..self.captures.len()],
+            _ => &[],
+        }
+    }
+
+    pub fn makes_closures(&self) -> bool {
+        self.blocks
+            .iter()
+            .flat_map(|block| &block.instrs)
+            .any(|instr| matches!(instr, IrInstr::Assign { expr: IrExpr::MakeClosure(..), .. }))
+    }
+
+    pub fn reads_members(&self) -> bool {
+        self.blocks
+            .iter()
+            .flat_map(|block| &block.instrs)
+            .any(|instr| matches!(instr, IrInstr::Assign { expr: IrExpr::MemberAccess { .. }, .. }))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum IrTopLevelItem {
     Let {

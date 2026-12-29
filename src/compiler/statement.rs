@@ -7,13 +7,18 @@ use crate::ast::free_vars::collect_free_vars_in_function_body;
 use crate::cfg::{IrFunction, IrProgram};
 use crate::{
     ast::type_infer::display_infer_type,
-    bytecode::{debug_info::FunctionDebugInfo, op_code::OpCode},
+    bytecode::{
+        debug_info::{CostCentreInfo, FunctionDebugInfo},
+        op_code::OpCode,
+    },
     compiler::{
         Compiler,
+        compilation_scope::CompilationScope,
         contracts::{FnContract, convert_type_expr_checked},
         module_constants::compile_module_constants,
         suggestions::suggest_effect_name,
         symbol_scope::SymbolScope,
+        symbol_table::SymbolTable,
     },
     core::CoreType,
     diagnostics::{
@@ -48,6 +53,17 @@ use super::{
 };
 
 type CompileResult<T> = Result<T, Box<Diagnostic>>;
+
+/// One function's code while it is being compiled, with what it added to the
+/// tables all functions share.
+struct FunctionCode {
+    scope: CompilationScope,
+    locals: SymbolTable,
+    constants_start: usize,
+    constants: Vec<Value>,
+    cost_centres_start: usize,
+    cost_centres: Vec<CostCentreInfo>,
+}
 
 impl Compiler {
     pub(super) fn find_ir_function_by_symbol<'a>(
@@ -1701,10 +1717,11 @@ impl Compiler {
         effects: &[EffectExpr],
         body: &Block,
         intrinsic: Option<crate::core::CorePrimOp>,
-        ir_function: Option<&IrFunction>,
+        ir: Option<(&IrProgram, &IrFunction)>,
         function_span: Span,
         function_id: crate::syntax::expression::ExprId,
     ) -> CompileResult<()> {
+        let ir_function = ir.map(|(_, function)| function);
         let nested = self.scope_index > 0;
         let definition_span = Span::new(function_span.start, function_span.start);
 
@@ -1859,13 +1876,7 @@ impl Compiler {
 
         // Emit cost centre entry when profiling is enabled.
         if self.profiling {
-            let module_name = self
-                .current_module_prefix
-                .map(|s| self.sym(s).to_string())
-                .unwrap_or_else(|| "<main>".to_string());
-            let fn_name = self.sym(name).to_string();
-            let cc_idx = self.register_cost_centre(&fn_name, &module_name);
-            self.emit(OpCode::OpEnterCC, &[cc_idx as usize]);
+            self.emit_enter_cost_centre(name);
         }
 
         // Track the runtime-facing IR parameter count when CFG path succeeds.
@@ -1983,17 +1994,22 @@ impl Compiler {
             // for: (a) functions with pre-validation errors (incl. strict-mode
             // typed-let errors — see `block_has_typed_let_error`),
             // (b) HM type errors, (c) CFG-incompatible statements such as
-            // module/import statements, (d) functions with a lambda or a
-            // handler (`can_compile_ir_cfg_function`).
+            // module/import statements, (d) functions with a handler
+            // (`can_compile_ir_cfg_function`).
             //
             // Well-typed strict-mode annotated lets now stay on the CFG path
             // (Proposal 0167 Part 4).
             // Under `-g` the AST compiler, which knows each local's name and
             // where statements start, compiles every function it can
             // (proposal 0188 S2). Functions that take dictionaries from
-            // evidence still need the CFG path.
+            // evidence still need the CFG path, unless they have a lambda, a
+            // nested function or a member read, which the AST compiler has
+            // always compiled.
             let use_ast_path = if requires_ir_only {
-                ir_function.is_none() || Self::block_contains_cfg_incompatible_statements_ast(body)
+                ir_function.is_none_or(|function| {
+                    self.debug_tables_enabled()
+                        && (function.makes_closures() || function.reads_members())
+                }) || Self::block_contains_cfg_incompatible_statements_ast(body)
             } else {
                 self.debug_tables_enabled()
                     || has_body_errors
@@ -2002,8 +2018,17 @@ impl Compiler {
                     || Self::block_contains_cfg_incompatible_statements_ast(body)
             };
 
-            if !use_ast_path {
-                let ir_function = ir_function.unwrap();
+            // @KI-279: a lambda's or nested function's body has errors that the
+            // checks above don't look for. So the AST compiler compiles a
+            // function that has one, and reports them, and if there are none
+            // the CFG path's code replaces its code.
+            let cfg_replaces =
+                ir.filter(|(_, function)| !use_ast_path && function.makes_closures());
+            let before = cfg_replaces.map(|_| self.function_code_so_far());
+            let errors_before = self.errors.len();
+
+            if !use_ast_path && cfg_replaces.is_none() {
+                let (ir_program, ir_function) = ir.unwrap();
                 // @KI-271, @KI-273: only the CFG path compiles this function,
                 // and it reports none of the errors the checks look for.
                 if has_body_errors {
@@ -2020,7 +2045,7 @@ impl Compiler {
                 }
                 let scope_snapshot = self.scopes[self.scope_index].clone();
                 let const_len = self.constants.len();
-                match self.try_compile_ir_cfg_function_body(ir_function, name) {
+                match self.try_compile_ir_cfg_function_body(ir_program, ir_function, name) {
                     Some(Ok(())) => {
                         let explicit_param_count = match ir_function.origin {
                             crate::cfg::IrFunctionOrigin::FunctionLiteral => {
@@ -2037,7 +2062,7 @@ impl Compiler {
                         self.scopes[self.scope_index] = scope_snapshot;
                         self.constants.truncate(const_len);
                     }
-                    // The gate refused it: it has a lambda or a handler.
+                    // The gate refused it: it has a handler.
                     None => {}
                 }
             }
@@ -2090,6 +2115,15 @@ impl Compiler {
                     diag.set_phase(DiagnosticPhase::TypeCheck);
                 }
                 self.errors.push(diag);
+            }
+            if let (Some((ir_program, ir_function)), Some(before)) = (cfg_replaces, before)
+                && self.errors.len() == errors_before
+            {
+                let from_ast = self.swap_function_code(before);
+                let compiled = self.try_compile_ir_cfg_function_body(ir_program, ir_function, name);
+                if !matches!(compiled, Some(Ok(()))) {
+                    self.swap_function_code(from_ast);
+                }
             }
             Ok(())
         })();
@@ -2164,6 +2198,29 @@ impl Compiler {
             _ => 0,
         };
         Ok(())
+    }
+
+    /// What compiling the current function has produced so far, to go back to.
+    fn function_code_so_far(&self) -> FunctionCode {
+        FunctionCode {
+            scope: self.scopes[self.scope_index].clone(),
+            locals: self.symbol_table.own_scope(),
+            constants_start: self.constants.len(),
+            constants: Vec::new(),
+            cost_centres_start: self.cost_centre_infos.len(),
+            cost_centres: Vec::new(),
+        }
+    }
+
+    /// Puts `code` in place of what the current function has, which it returns.
+    fn swap_function_code(&mut self, code: FunctionCode) -> FunctionCode {
+        let scope = std::mem::replace(&mut self.scopes[self.scope_index], code.scope);
+        let locals = self.symbol_table.replace_own_scope(code.locals);
+        let constants = self.constants.split_off(code.constants_start);
+        self.constants.extend(code.constants);
+        let cost_centres = self.cost_centre_infos.split_off(code.cost_centres_start);
+        self.cost_centre_infos.extend(code.cost_centres);
+        FunctionCode { scope, locals, constants, cost_centres, ..code }
     }
 
     /// Compile a group of mutually recursive nested functions using sibling
@@ -2538,8 +2595,10 @@ impl Compiler {
                     fn_body,
                     *intrinsic,
                     ir_program.and_then(|program| {
-                        self.find_ir_function_by_symbol(program, qualified_name)
-                            .or_else(|| Self::find_ir_module_function(program, name, *fn_name))
+                        let function = self
+                            .find_ir_function_by_symbol(program, qualified_name)
+                            .or_else(|| Self::find_ir_module_function(program, name, *fn_name))?;
+                        Some((program, function))
                     }),
                     *span,
                     *id,

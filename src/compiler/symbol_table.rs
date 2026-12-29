@@ -50,6 +50,34 @@ impl SymbolTable {
         }
     }
 
+    /// This scope's own part of the table, without the scopes around it.
+    pub fn own_scope(&self) -> SymbolTable {
+        SymbolTable {
+            outer: None,
+            store: self.store.clone(),
+            num_definitions: self.num_definitions,
+            free_symbols: self.free_symbols.clone(),
+            allow_free: self.allow_free,
+            def_log: self.def_log.clone(),
+        }
+    }
+
+    /// Replaces this scope's own part, and returns what it was.
+    pub fn replace_own_scope(&mut self, own: SymbolTable) -> SymbolTable {
+        let outer = self.outer.take();
+        let previous = std::mem::replace(self, own);
+        self.outer = outer;
+        previous
+    }
+
+    /// The table that holds the globals.
+    pub fn globals_mut(&mut self) -> &mut SymbolTable {
+        match self.outer {
+            Some(ref mut outer) => outer.globals_mut(),
+            None => self,
+        }
+    }
+
     pub fn define(&mut self, name: Symbol, span: Span) -> Binding {
         let scope = if self.outer.is_none() { SymbolScope::Global } else { SymbolScope::Local };
 

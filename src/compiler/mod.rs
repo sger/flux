@@ -2624,6 +2624,17 @@ impl Compiler {
         idx
     }
 
+    /// Counts a function's calls and time under `name` (`--prof`).
+    pub(super) fn emit_enter_cost_centre(&mut self, name: Symbol) {
+        let module = self
+            .current_module_prefix
+            .map(|module| self.sym(module).to_string())
+            .unwrap_or_else(|| "<main>".to_string());
+        let name = self.sym(name).to_string();
+        let index = self.register_cost_centre(&name, &module);
+        self.emit(OpCode::OpEnterCC, &[index as usize]);
+    }
+
     pub fn set_strict_require_main(&mut self, strict_require_main: bool) {
         self.strict_require_main = strict_require_main;
     }

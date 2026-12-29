@@ -1,16 +1,23 @@
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::cfg::{
-    BlockId, IrBinaryOp, IrCallTarget, IrConst, IrExpr, IrFunction, IrInstr, IrListTest, IrTagTest,
-    IrTerminator, IrVar,
+    BlockId, FunctionId, IrBinaryOp, IrCallTarget, IrConst, IrExpr, IrFunction, IrInstr,
+    IrListTest, IrProgram, IrTagTest, IrTerminator, IrVar,
 };
 use crate::{
-    bytecode::op_code::{MAX_SHORT_LOCAL, OpCode},
+    bytecode::{
+        debug_info::{FunctionDebugInfo, Location},
+        op_code::{MAX_SHORT_LOCAL, OpCode},
+    },
     compiler::binding::{Binding, ModuleMember},
     core::CorePrimOp,
     diagnostics::{Diagnostic, DiagnosticBuilder, position::Span},
-    runtime::{ctor_id::CtorId, perform_descriptor::PerformDescriptor, value::Value},
+    runtime::{
+        compiled_function::CompiledFunction, ctor_id::CtorId,
+        perform_descriptor::PerformDescriptor, value::Value,
+    },
     syntax::symbol::Symbol,
 };
 
@@ -20,9 +27,9 @@ use super::{
 };
 
 impl Compiler {
-    /// Whether the CFG path can compile `function`. It has no function
-    /// constants for lambdas and handler clauses (KI-088), and it needs every
-    /// block to come after its predecessors, as `order_blocks` leaves them.
+    /// Whether the CFG path can compile `function`, not counting the functions
+    /// inside it. It can't yet compile a handler, and it needs every block to
+    /// come after its predecessors, as `order_blocks` leaves them.
     pub(super) fn can_compile_ir_cfg_function(function: &IrFunction) -> bool {
         let Some(entry) = function.blocks.first() else { return false };
         if entry.id != function.entry {
@@ -37,9 +44,7 @@ impl Compiler {
         };
         function.blocks.iter().enumerate().all(|(index, block)| {
             block.instrs.iter().all(|instr| match instr {
-                IrInstr::Assign { expr, .. } => {
-                    !matches!(expr, IrExpr::MakeClosure(..) | IrExpr::Handle { .. })
-                }
+                IrInstr::Assign { expr, .. } => !matches!(expr, IrExpr::Handle { .. }),
                 IrInstr::Call { .. } | IrInstr::AetherDrop { .. } => true,
                 IrInstr::HandleScope { .. } => false,
             }) && match &block.terminator {
@@ -58,6 +63,7 @@ impl Compiler {
     /// compiler has to.
     pub(super) fn try_compile_ir_cfg_function_body(
         &mut self,
+        program: &IrProgram,
         function: &IrFunction,
         current_name: Symbol,
     ) -> Option<CompileResult<()>> {
@@ -68,14 +74,79 @@ impl Compiler {
         for param in &function.params {
             param_slots.push(self.symbol_table.resolve(param.name)?.index);
         }
-        Some(self.compile_ir_cfg_function_body(function, &param_slots, current_name))
+        let mut inner = InnerFunctions { program, constants: HashMap::new() };
+        Some(self.compile_ir_cfg_function_body(
+            function,
+            &param_slots,
+            Some(current_name),
+            &mut inner,
+        ))
+    }
+
+    /// The constant that holds the lambda or nested function `id`, compiled
+    /// the first time it is asked for.
+    fn inner_function_constant(
+        &mut self,
+        id: FunctionId,
+        inner: &mut InnerFunctions<'_>,
+    ) -> CompileResult<usize> {
+        if let Some(&index) = inner.constants.get(&id) {
+            return Ok(index);
+        }
+        let program = inner.program;
+        let function =
+            program.function(id).filter(|function| Self::can_compile_ir_cfg_function(function));
+        let Some(function) = function else {
+            return Err(Self::boxed(Diagnostic::warning("the CFG path can't compile a lambda")));
+        };
+        // Functions that call each other each need the other's constant.
+        let index = self.add_constant(Value::None);
+        inner.constants.insert(id, index);
+
+        // @KI-279: Core has resolved every local name, so a name left in the
+        // body is a global. The enclosing function's own names must not hide
+        // it.
+        let mut enclosing = std::mem::take(&mut self.symbol_table);
+        self.symbol_table = std::mem::take(enclosing.globals_mut());
+        self.enter_scope();
+        if self.profiling
+            && let Some(name) = function.name
+        {
+            self.emit_enter_cost_centre(name);
+        }
+        let param_slots: Vec<usize> = function
+            .explicit_params()
+            .iter()
+            .map(|_| self.symbol_table.define_temp().index)
+            .collect();
+        let result = self.compile_ir_cfg_function_body(function, &param_slots, None, inner);
+        let num_locals = self.symbol_table.num_definitions;
+        let (instructions, locations, mut files, effect_summary) = self.leave_scope();
+        *enclosing.globals_mut() = std::mem::take(&mut self.symbol_table);
+        self.symbol_table = enclosing;
+        result?;
+
+        let file_id = files.iter().position(|file| *file == self.file_path).unwrap_or_else(|| {
+            files.push(self.file_path.clone());
+            files.len() - 1
+        });
+        let boundary = Location { file_id: file_id as u32, span: function.body_span };
+        let name = function.name.map(|name| self.sym(name).to_string());
+        let debug_info = FunctionDebugInfo::new(name, files, locations)
+            .with_boundary_location(Some(boundary))
+            .with_effect_summary(effect_summary);
+        let arity = param_slots.len();
+        let compiled = CompiledFunction::new(instructions, num_locals, arity, Some(debug_info));
+        self.constants[index] = Value::Function(Arc::new(compiled));
+        Ok(index)
     }
 
     fn compile_ir_cfg_function_body(
         &mut self,
         function: &IrFunction,
         param_slots: &[usize],
-        current_name: Symbol,
+        current_name: Option<Symbol>,
+        inner: &mut InnerFunctions<'_>,
     ) -> CompileResult<()> {
         let mut new_slots = 0;
         let first_slot = self.symbol_table.num_definitions;
@@ -112,7 +183,7 @@ impl Compiler {
             }
             self.patch_jumps(&plain);
 
-            self.encode_steps(&block.steps, &code.slots)?;
+            self.encode_steps(&block.steps, &code.slots, inner)?;
 
             let next = code.blocks.get(index + 1).map(|next| next.id);
             falls_into = None;
@@ -217,11 +288,12 @@ impl Compiler {
         &mut self,
         steps: &[Step<'_>],
         slots: &HashMap<IrVar, usize>,
+        inner: &mut InnerFunctions<'_>,
     ) -> CompileResult<()> {
         let mut skips = Vec::new();
         for step in steps {
             let previous_span = std::mem::replace(&mut self.current_span, step.span);
-            let result = self.encode_step(&step.op, slots, &mut skips);
+            let result = self.encode_step(&step.op, slots, &mut skips, inner);
             self.current_span = previous_span;
             result?;
         }
@@ -233,6 +305,7 @@ impl Compiler {
         op: &StackOp<'_>,
         slots: &HashMap<IrVar, usize>,
         skips: &mut Vec<usize>,
+        inner: &mut InnerFunctions<'_>,
     ) -> CompileResult<()> {
         match op {
             StackOp::Load { var, last } => self.emit_cfg_load(slots[var], *last),
@@ -240,6 +313,16 @@ impl Compiler {
             StackOp::Push(expr) => return self.encode_expr(expr),
             StackOp::PushBinding(binding) => self.load_symbol(binding),
             StackOp::PushValue(value) => self.emit_constant_value(value.clone()),
+            StackOp::PushCapture(index) => {
+                self.emit(OpCode::OpGetFree, &[*index]);
+            }
+            StackOp::PushItself => {
+                self.emit(OpCode::OpCurrentClosure, &[]);
+            }
+            StackOp::Apply(IrExpr::MakeClosure(id, captures)) => {
+                let index = self.inner_function_constant(*id, inner)?;
+                self.emit_closure_index(index, captures.len());
+            }
             StackOp::Apply(expr) => return self.encode_expr(expr),
             StackOp::LoadIndexed { var, last, in_place } => {
                 if !*in_place || slots[var] > MAX_SHORT_LOCAL {
@@ -548,14 +631,23 @@ struct PendingJump {
     leaves_value: bool,
 }
 
+/// The lambdas and nested functions of one function, at any depth.
+struct InnerFunctions<'a> {
+    program: &'a IrProgram,
+    /// Where each one compiled so far is in the constants.
+    constants: HashMap<FunctionId, usize>,
+}
+
 struct CfgNames<'a> {
     compiler: &'a mut Compiler,
-    current_name: Symbol,
+    /// The name calls to this function use. An inner function is called
+    /// through a variable instead.
+    current_name: Option<Symbol>,
 }
 
 impl Names for CfgNames<'_> {
     fn is_current_function(&mut self, name: Symbol) -> bool {
-        name == self.current_name
+        self.current_name == Some(name)
     }
 
     fn callee(&mut self, target: &IrCallTarget, arity: usize) -> CompileResult<Callee> {

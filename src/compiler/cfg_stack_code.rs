@@ -61,6 +61,11 @@ enum Pushed<'a> {
     // @KI-279: a module has no value on the VM, so its member is looked up
     // here, and the module is never read.
     Member(ModuleMember),
+    // @KI-279: the closure owns what it captured, so a capture is copied from
+    // it at each use, and never moved or released.
+    Capture(usize),
+    /// The function being compiled.
+    Itself,
 }
 
 impl<'a> Pushed<'a> {
@@ -69,6 +74,8 @@ impl<'a> Pushed<'a> {
             Pushed::Expr(expr) => StackOp::Push(expr),
             Pushed::Member(ModuleMember::Constant(value)) => StackOp::PushValue(value.clone()),
             Pushed::Member(ModuleMember::Binding(binding)) => StackOp::PushBinding(binding.clone()),
+            Pushed::Capture(index) => StackOp::PushCapture(*index),
+            Pushed::Itself => StackOp::PushItself,
         }
     }
 }
@@ -86,6 +93,9 @@ pub(super) enum StackOp<'a> {
     Push(&'a IrExpr),
     PushBinding(Binding),
     PushValue(Value),
+    PushCapture(usize),
+    /// Push the closure being run.
+    PushItself,
     /// Replace an expression's operands, which are on the stack, with its
     /// value.
     Apply(&'a IrExpr),
@@ -164,7 +174,7 @@ pub(super) struct StackCode<'a> {
     pub(super) slots: HashMap<IrVar, usize>,
 }
 
-/// Plans `function`, whose parameters are in `param_slots`. `new_slot` adds a
+/// Plans `function`, whose explicit parameters are in `param_slots`. `new_slot` adds a
 /// local to its frame.
 pub(super) fn plan<'a>(
     function: &'a IrFunction,
@@ -179,7 +189,9 @@ pub(super) fn plan<'a>(
         .iter()
         .map(|block| planner.plan_block(block, names))
         .collect::<CompileResult<Vec<_>>>()?;
+    return_at_once(&mut blocks);
     find_last_reads(&mut blocks, function);
+    add_tail_calls(&mut blocks);
     let slots = assign_slots(&blocks, function, param_slots, new_slot);
     Ok(StackCode { blocks, slots })
 }
@@ -212,6 +224,9 @@ impl<'a> Planner<'a> {
             stack_param: None,
             param_taken: false,
         };
+        for (index, param) in function.captured_params().iter().enumerate() {
+            planner.pushed_again.insert(param.var, Pushed::Capture(index));
+        }
         for instr in function.blocks.iter().flat_map(|block| &block.instrs) {
             let IrInstr::Assign { dest, expr, .. } = instr else { continue };
             match expr {
@@ -231,6 +246,9 @@ impl<'a> Planner<'a> {
                 },
                 IrExpr::Const(_) | IrExpr::None | IrExpr::EmptyList => {
                     planner.pushed_again.insert(*dest, Pushed::Expr(expr));
+                }
+                IrExpr::MakeClosure(id, _) if *id == function.id => {
+                    planner.pushed_again.insert(*dest, Pushed::Itself);
                 }
                 IrExpr::MemberAccess { object, member, .. } => {
                     if let Some(Pushed::Expr(IrExpr::LoadName(module))) =
@@ -258,8 +276,8 @@ impl<'a> Planner<'a> {
         self.uses.get(&var).copied().unwrap_or(0)
     }
 
-    /// Counts each variable's reads, leaving out those of unused field reads
-    /// and tests, which aren't compiled.
+    /// Counts each variable's reads, leaving out those of unused field reads,
+    /// tests and closures, which aren't compiled.
     fn count_uses(&mut self) {
         for block in self.function.blocks.iter().rev() {
             match &block.terminator {
@@ -311,7 +329,8 @@ impl<'a> Planner<'a> {
             || self.uses(*dest) == 0
                 && matches!(
                     expr,
-                    IrExpr::TagTest { .. }
+                    IrExpr::MakeClosure(..)
+                        | IrExpr::TagTest { .. }
                         | IrExpr::ListTest { .. }
                         | IrExpr::AdtTagTest { .. }
                         | IrExpr::TupleArityTest { .. }
@@ -471,7 +490,7 @@ impl<'a> Planner<'a> {
                 }
             };
         let ops = [
-            StackOp::Load { var: adt, last: false },
+            self.read_only(adt, span).op,
             StackOp::TwoFields,
             StackOp::Store(second),
             StackOp::Store(first),
@@ -695,9 +714,12 @@ impl<'a> Planner<'a> {
     ) -> CompileResult<(Vec<Step<'a>>, StackOp<'a>)> {
         if let Some(callee) = self.callee_var(target) {
             let callee = self.original(callee);
-            if let Some(Pushed::Expr(IrExpr::LoadName(name))) = self.pushed_again.get(&callee)
-                && names.is_current_function(*name)
-            {
+            let calls_itself = match self.pushed_again.get(&callee) {
+                Some(Pushed::Itself) => true,
+                Some(Pushed::Expr(IrExpr::LoadName(name))) => names.is_current_function(*name),
+                _ => false,
+            };
+            if calls_itself {
                 let steps = self.operands(args, bottom, span, names)?;
                 return Ok((steps, StackOp::CallSelf(args.len())));
             }
@@ -764,11 +786,49 @@ fn terminator_metadata(terminator: &IrTerminator) -> &IrMetadata {
     }
 }
 
+/// Turns a jump to a block that only returns the value left on the stack into
+/// that return, and removes such blocks.
+fn return_at_once(blocks: &mut Vec<StackBlock<'_>>) {
+    let only_return: HashMap<BlockId, Option<Span>> = blocks
+        .iter()
+        .skip(1)
+        .filter(|block| block.steps.is_empty() && matches!(block.exit, Exit::Return))
+        .map(|block| (block.id, block.exit_span))
+        .collect();
+    for block in blocks.iter_mut() {
+        if let Exit::Jump(target) = &block.exit
+            && let Some(span) = only_return.get(target)
+        {
+            block.exit_span = *span;
+            block.exit = Exit::Return;
+        }
+    }
+    blocks.retain(|block| !only_return.contains_key(&block.id));
+}
+
+/// Makes a call whose value is returned a tail call.
+///
+/// @KI-279: `tail_call_introduction` leaves out a call with drops after it,
+/// such as one that was lent a closure. The return releases those locals, so
+/// by now their drops are gone, and the call is the last step.
+fn add_tail_calls(blocks: &mut [StackBlock<'_>]) {
+    for block in blocks.iter_mut().filter(|block| matches!(block.exit, Exit::Return)) {
+        let exit = match block.steps.last().map(|step| &step.op) {
+            Some(StackOp::Call(arity)) => Exit::TailCall(*arity),
+            Some(StackOp::CallSelf(arity)) => Exit::TailCallSelf(*arity),
+            _ => continue,
+        };
+        block.exit = exit;
+        block.exit_span = block.steps.pop().and_then(|step| step.span);
+    }
+}
+
 /// Marks each local's last reads, and removes the drops of locals that are
 /// still read or already moved.
 fn find_last_reads(blocks: &mut [StackBlock<'_>], function: &IrFunction) {
     let scalars = scalar_vars(function);
-    let mut locals: HashSet<IrVar> = function.params.iter().map(|param| param.var).collect();
+    let mut locals: HashSet<IrVar> =
+        function.explicit_params().iter().map(|param| param.var).collect();
     for step in blocks.iter().flat_map(|block| &block.steps) {
         if let StackOp::Store(var) = &step.op {
             locals.insert(*var);
@@ -894,7 +954,7 @@ fn assign_slots(
     // The slots in use, by the position after which each is free.
     let mut busy: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut free: BTreeSet<usize> = BTreeSet::new();
-    for (param, &slot) in function.params.iter().zip(param_slots) {
+    for (param, &slot) in function.explicit_params().iter().zip(param_slots) {
         slots.insert(param.var, slot);
         busy.insert((last_position.get(&param.var).copied().unwrap_or(0), slot));
     }
