@@ -1443,15 +1443,12 @@ still adds its fields as columns, so the two no longer line up.
 
 Until this is fixed, end a match on one of these with a `_` arm.
 
-### KI-279 — The VM still compiles a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler
+### KI-279 — The VM still compiles a function with a lambda or a handler, and every nested function, through its AST compiler
 
 **Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a temporary probe on the choice · **From:** what [KI-250](known_issues_resolved.md#ki-250)'s fix leaves
 
 ```flux
-import Flow.List as List
-
 fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
-fn qualified(xs: List<Int>) -> List<Int> { List.reverse(xs) }
 fn outer(n: Int) -> Int {
     fn inner(k: Int) -> Int { if k == 0 { n } else { inner(k - 1) } }
     inner(n)
@@ -1463,17 +1460,17 @@ the VM. The reasons differ:
 
 - a **lambda** or a **handler** needs function constants that the CFG emitter
   can't build yet ([KI-088](known_issues_resolved.md#ki-088)), so the gate refuses the function;
-- a **nested function** has no IR function under its own name;
-- a **module-qualified name** is a read of a module in the IR, which has no
-  value on the VM, so the compile fails and starts again in the AST compiler.
+- a **nested function** has no IR function under its own name.
 
-Over the fixtures of `tests/parity` that is 46% of the functions, prelude
-included. It is also why the effects benchmarks gained less from KI-250 than
+A function with a module-qualified name (`List.reverse(xs)`) was a third
+case until 2026-12-29. With it, 46% of the functions in the fixtures of
+`tests/parity` went to the AST compiler, prelude included.
+
+The handlers are also why the effects benchmarks gained less from KI-250 than
 the others: countdown and counter run 3 to 4% faster.
 
 The same holds for a copy that proposal 0212 makes with `-O`. A copy has no
-source to fall back on, so one with a handler, or whose lambda reads a
-module, isn't compiled. Its callers then fall back to the AST compiler and
+source to fall back on, so one with a lambda or a handler isn't compiled. Its callers then fall back to the AST compiler and
 call the function it was copied from (`src/compiler/spec_copies.rs`).
 
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
