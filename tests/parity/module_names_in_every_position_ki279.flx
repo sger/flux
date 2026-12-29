@@ -1,0 +1,45 @@
+// parity: vm, llvm, vm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: A module-qualified name called, passed as a value, read as a constant,
+//      and called last. The VM compiled such a function with its AST compiler
+//      (KI-279).
+// parity-expected-stdout-begin
+// [8, 1, 2, 3]
+// [3, 2, 1]
+// ([2, 4, 6], 4)
+// 100000
+// true
+// true
+// ["a", "b"]
+// parity-expected-stdout-end
+import Flow.List as List
+import QualifiedNames.Sizes as Sizes
+
+fn apply(f: (Int) -> Int, n: Int) -> Int { f(n) }
+
+fn called(keep: Bool, xs: List<Int>) -> List<Int> {
+    if keep { [Sizes.double(4) | xs] } else { List.reverse(xs) }
+}
+
+fn as_values(xs: List<Int>) -> (List<Int>, Int) {
+    (List.map(xs, Sizes.double), apply(Sizes.double, Sizes.least))
+}
+
+fn called_last(xs: List<Int>) -> Int { Sizes.count(xs, 0) }
+
+fn read_twice(n: Int) -> Bool {
+    n > Sizes.least && Sizes.double(n) > Sizes.least + n
+}
+
+fn with_a_dictionary(xs: List<Int>, n: Int) -> Bool { List.contains(xs, n) }
+
+fn main() with IO {
+    let xs = [1, 2, 3]
+    print(called(true, xs))
+    print(called(false, xs))
+    print(as_values(xs))
+    print(called_last(List.range(0, 100000)))
+    print(read_twice(3))
+    print(with_a_dictionary(xs, 3))
+    print(Sizes.names)
+}

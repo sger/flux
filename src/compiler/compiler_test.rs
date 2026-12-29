@@ -348,6 +348,23 @@ fn a_constructor_call_is_compiled_by_the_cfg_path_ki250() {
 }
 
 #[test]
+fn a_module_qualified_name_is_compiled_by_the_cfg_path_ki279() {
+    let asm = compile_function_asm(
+        "module Sizes {\n\
+             public let least = 1\n\
+             public fn of(n: Int) -> Int { n }\n\
+         }\n\
+         fn apply(f: (Int) -> Int) -> Int { f(1) }\n\
+         fn push_or_size(keep: Bool, xs: List<Int>) -> List<Int> {\n\
+             if keep { [Sizes.least | xs] } else { [Sizes.of(2), apply(Sizes.of)] }\n\
+         }",
+        "push_or_size",
+    );
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(!asm.contains("OpIndex"), "the module is read as a value in:\n{asm}");
+}
+
+#[test]
 fn a_value_used_once_takes_no_local_ki250() {
     let asm =
         compile_function_asm("fn f(a: Int, b: Int, c: Int) -> Int { (a + b) * (b - c) }", "f");

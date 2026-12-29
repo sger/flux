@@ -1,0 +1,10 @@
+// Imported by module_names_in_every_position_ki279.flx.
+module QualifiedNames.Sizes {
+    public let least = 2
+    public let names = ["a", "b"]
+
+    public fn double(n: Int) -> Int { n * least }
+    public fn count(xs: List<Int>, acc: Int) -> Int {
+        match xs { [_ | rest] -> Sizes.count(rest, acc + 1), _ -> acc }
+    }
+}
