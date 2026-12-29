@@ -233,10 +233,20 @@ pub enum OpCode {
     ///
     /// @KI-307: not `OpNone`, whose value is Option's `None`.
     OpUnit = 115,
+    /// A call in tail position to the function that is running: the arguments
+    /// on the stack become its parameters and it starts again. No callee is
+    /// pushed. Operand: `[num_args: u8]`.
+    ///
+    /// @KI-278: a separate instruction, because the frame already holds the
+    /// closure, and pushing it takes memory.
+    OpTailCallSelf = 116,
+    /// `OpTailCallSelf` for more than `MAX_SHORT_LOCAL` arguments.
+    /// Operand: `[num_args: u16]`.
+    OpTailCallSelfLong = 117,
 }
 
 /// Maximum valid opcode value (inclusive). Must be updated when adding new opcodes.
-pub const MAX_OPCODE: u8 = OpCode::OpUnit as u8;
+pub const MAX_OPCODE: u8 = OpCode::OpTailCallSelfLong as u8;
 
 /// The highest slot, capture or argument count a one-byte operand can hold.
 /// A function can need more slots than this, since each `let` and each
@@ -364,6 +374,8 @@ impl From<u8> for OpCode {
             113 => OpCode::OpCallSelfLong,
             114 => OpCode::OpTailCallLong,
             115 => OpCode::OpUnit,
+            116 => OpCode::OpTailCallSelf,
+            117 => OpCode::OpTailCallSelfLong,
             _ => panic!("Unknown opcode {}", byte),
         }
     }
@@ -398,7 +410,8 @@ pub fn operand_widths(op: OpCode) -> Vec<usize> {
         | OpCode::OpGetFreeLong
         | OpCode::OpCallLong
         | OpCode::OpCallSelfLong
-        | OpCode::OpTailCallLong => vec![2],
+        | OpCode::OpTailCallLong
+        | OpCode::OpTailCallSelfLong => vec![2],
         OpCode::OpConstantLong | OpCode::OpArrayLong | OpCode::OpHashLong | OpCode::OpTupleLong => {
             vec![4]
         }
@@ -408,6 +421,7 @@ pub fn operand_widths(op: OpCode) -> Vec<usize> {
         | OpCode::OpCall
         | OpCode::OpCallSelf
         | OpCode::OpTailCall
+        | OpCode::OpTailCallSelf
         | OpCode::OpGetFree
         | OpCode::OpGetBase
         | OpCode::OpReturnLocal

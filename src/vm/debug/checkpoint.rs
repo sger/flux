@@ -105,7 +105,6 @@ impl Checkpoint {
         vm.handler_stack.clone_from(&self.handler_stack);
         vm.context = self.context.clone();
         vm.cont_pieces.clear();
-        vm.tail_arg_scratch.clear();
         vm.nested_runs = 0;
 
         control.position = self.position;

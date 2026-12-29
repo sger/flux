@@ -201,6 +201,8 @@ mod tests {
         assert_eq!(operand_widths(OpCode::OpCallLong), vec![2]);
         assert_eq!(operand_widths(OpCode::OpCallSelfLong), vec![2]);
         assert_eq!(operand_widths(OpCode::OpTailCallLong), vec![2]);
+        assert_eq!(operand_widths(OpCode::OpTailCallSelf), vec![1]);
+        assert_eq!(operand_widths(OpCode::OpTailCallSelfLong), vec![2]);
         assert_eq!(operand_widths(OpCode::OpAdd), Vec::<usize>::new());
     }
 
@@ -209,7 +211,7 @@ mod tests {
         // Ensure MAX_OPCODE stays in sync when new opcodes are added.
         assert_eq!(
             flux::bytecode::op_code::MAX_OPCODE,
-            OpCode::OpUnit as u8,
+            OpCode::OpTailCallSelfLong as u8,
             "MAX_OPCODE must equal the last OpCode variant"
         );
     }

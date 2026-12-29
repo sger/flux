@@ -509,8 +509,24 @@ fn main() { zero(); one(1); two(1, 2); 0 }
 
 #[test]
 fn compile_function_fuses_tail_call1() {
-    let asm = compile_function_asm("fn f(n) { if n == 0 { 0 } else { return f(n - 1); } }", "f");
+    let source = "fn g(n) { if n == 0 { 0 } else { f(n - 1) } }\nfn f(n) { g(n) }";
+    let asm = compile_function_asm(source, "f");
     assert!(asm.contains("OpTailCall1"), "expected OpTailCall1:\n{asm}");
+}
+
+/// The frame already holds the closure, so a turn doesn't push it. `return`
+/// and a nested function reach the instruction through the AST compiler.
+#[test]
+fn compile_function_calls_itself_in_tail_position_without_its_closure_ki278() {
+    for source in [
+        "fn f(n, m) { if n == 0 { m } else { f(n - 1, m) } }",
+        "fn f(n, m) { if n == 0 { m } else { return f(n - 1, m); } }",
+        "fn f(n, m) { let g = \\x -> x + m; if n == 0 { g(m) } else { f(n - 1, m) } }",
+    ] {
+        let asm = compile_function_asm(source, "f");
+        assert!(asm.contains("OpTailCallSelf 2"), "expected OpTailCallSelf:\n{asm}");
+        assert!(!asm.contains("OpCurrentClosure"), "expected no closure:\n{asm}");
+    }
 }
 
 // Base function registry tests removed — Proposal 0120 replaced

@@ -100,7 +100,6 @@ pub struct VM {
     frames: Vec<Frame>,
     frame_index: usize,
     trace: bool,
-    tail_arg_scratch: Vec<Slot>,
     /// Reused scratch buffer holding the per-frame pieces accumulated while a
     /// continuation capture unwinds toward its boundary (see
     /// `capture_to_boundary`). Cleared between captures, never shrunk — keeps
@@ -156,7 +155,6 @@ impl VM {
             frames: vec![main_frame],
             frame_index: 0,
             trace: false,
-            tail_arg_scratch: Vec::new(),
             cont_pieces: Vec::new(),
             cont_pool: Vec::new(),
             handler_stack: Vec::new(),

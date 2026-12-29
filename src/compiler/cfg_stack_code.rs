@@ -59,7 +59,6 @@ pub(super) enum StackOp<'a> {
     /// Push a constant or a top-level name.
     Push(&'a IrExpr),
     PushBinding(Binding),
-    PushCurrentClosure,
     /// Replace an expression's operands, which are on the stack, with its
     /// value.
     Apply(&'a IrExpr),
@@ -113,6 +112,9 @@ pub(super) enum Exit {
     Return,
     /// To the callee below the arguments.
     TailCall(usize),
+    /// Back to the start of this function, with the arguments as its
+    /// parameters.
+    TailCallSelf(usize),
     Jump(BlockId),
     Branch {
         test: Test,
@@ -336,12 +338,14 @@ impl<'a> Planner<'a> {
                 (self.operands(args, true, span, names)?, Exit::Jump(*target))
             }
             IrTerminator::TailCall { callee, args, .. } => {
-                let (mut steps, call) = self.call(callee, args, true, true, span, names)?;
-                if matches!(call, StackOp::CallPrimop(..) | StackOp::MakeAdt(..)) {
-                    steps.push(Step { op: call, span });
-                    (steps, Exit::Return)
-                } else {
-                    (steps, Exit::TailCall(args.len()))
+                let (mut steps, call) = self.call(callee, args, true, span, names)?;
+                match call {
+                    StackOp::CallPrimop(..) | StackOp::MakeAdt(..) => {
+                        steps.push(Step { op: call, span });
+                        (steps, Exit::Return)
+                    }
+                    StackOp::CallSelf(arity) => (steps, Exit::TailCallSelf(arity)),
+                    _ => (steps, Exit::TailCall(args.len())),
                 }
             }
             IrTerminator::Branch { cond, then_block, else_block, .. } => {
@@ -534,7 +538,7 @@ impl<'a> Planner<'a> {
         match instr {
             IrInstr::Assign { expr, .. } => self.value(expr, bottom, span, names),
             IrInstr::Call { target, args, .. } => {
-                let (mut steps, call) = self.call(target, args, bottom, false, span, names)?;
+                let (mut steps, call) = self.call(target, args, bottom, span, names)?;
                 steps.push(Step { op: call, span });
                 Ok(steps)
             }
@@ -646,14 +650,12 @@ impl<'a> Planner<'a> {
         Ok(pieces.into_iter().rev().flatten().collect())
     }
 
-    /// A call's operands and the call itself. A tail call needs its callee on
-    /// the stack even when that is the function itself.
+    /// A call's operands and the call itself.
     fn call(
         &mut self,
         target: &'a IrCallTarget,
         args: &[IrVar],
         bottom: bool,
-        is_tail: bool,
         span: Option<Span>,
         names: &mut dyn Names,
     ) -> CompileResult<(Vec<Step<'a>>, StackOp<'a>)> {
@@ -662,7 +664,8 @@ impl<'a> Planner<'a> {
             if let Some(IrExpr::LoadName(name)) = self.pushed_again.get(&callee)
                 && names.is_current_function(*name)
             {
-                return self.call_itself(args, bottom, is_tail, span, names);
+                let steps = self.operands(args, bottom, span, names)?;
+                return Ok((steps, StackOp::CallSelf(args.len())));
             }
             let vars: Vec<IrVar> = std::iter::once(callee).chain(args.iter().copied()).collect();
             let steps = self.operands(&vars, bottom, span, names)?;
@@ -675,28 +678,15 @@ impl<'a> Planner<'a> {
             Callee::Constructor(name) => {
                 (self.operands(args, bottom, span, names)?, StackOp::MakeAdt(name, args.len()))
             }
-            Callee::Itself => self.call_itself(args, bottom, is_tail, span, names)?,
+            Callee::Itself => {
+                (self.operands(args, bottom, span, names)?, StackOp::CallSelf(args.len()))
+            }
             Callee::Value(binding) => {
                 let mut steps = self.operands(args, false, span, names)?;
                 steps.insert(0, Step { op: StackOp::PushBinding(binding), span });
                 (steps, StackOp::Call(args.len()))
             }
         })
-    }
-
-    fn call_itself(
-        &mut self,
-        args: &[IrVar],
-        bottom: bool,
-        is_tail: bool,
-        span: Option<Span>,
-        names: &mut dyn Names,
-    ) -> CompileResult<(Vec<Step<'a>>, StackOp<'a>)> {
-        let mut steps = self.operands(args, bottom && !is_tail, span, names)?;
-        if is_tail {
-            steps.insert(0, Step { op: StackOp::PushCurrentClosure, span });
-        }
-        Ok((steps, StackOp::CallSelf(args.len())))
     }
 }
 
@@ -765,7 +755,7 @@ fn find_last_reads(blocks: &mut [StackBlock<'_>], function: &IrFunction) {
                     live.insert(*var);
                 }
             }
-            Exit::Return | Exit::TailCall(_) | Exit::Unreachable => {}
+            Exit::Return | Exit::TailCall(_) | Exit::TailCallSelf(_) | Exit::Unreachable => {}
         }
 
         // Until a step that could see a released value, the return that

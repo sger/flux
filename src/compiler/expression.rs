@@ -924,7 +924,7 @@ impl Compiler {
                     return Ok(());
                 }
 
-                if !is_self_non_tail_call {
+                if !is_direct_self_call {
                     self.compile_callee(function)?;
                 }
 
@@ -968,12 +968,14 @@ impl Compiler {
                     compile_result?;
                 }
 
-                // Emit OpTailCall for tail-position calls (self or sibling),
-                // otherwise OpCall. OpTailCall reuses the current stack frame
-                // and works for any callee (self-recursive, mutual, or any
-                // known function).
+                // A call in tail position reuses the current stack frame, for
+                // any callee.
+                // @KI-278: a function that calls itself doesn't push its own
+                // closure, because the frame holds it.
                 self.emit_pending_pipe_site();
-                if is_self_tail_call || self.in_tail_position {
+                if is_self_tail_call {
+                    self.emit(OpCode::OpTailCallSelf, &[arguments.len()]);
+                } else if self.in_tail_position {
                     self.emit(OpCode::OpTailCall, &[arguments.len()]);
                 } else if is_self_non_tail_call {
                     self.emit(OpCode::OpCallSelf, &[arguments.len()]);

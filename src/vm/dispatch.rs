@@ -747,6 +747,18 @@ impl VM {
                 }
                 Ok(0)
             }
+            // @KI-278: the run loop keeps the instructions it has, since the
+            // function doesn't change.
+            OpCode::OpTailCallSelf => {
+                let num_args = Self::read_u8_fast(instructions, ip + 1);
+                self.execute_tail_call_self(num_args)?;
+                Ok(0)
+            }
+            OpCode::OpTailCallSelfLong => {
+                let num_args = Self::read_u16_fast(instructions, ip + 1);
+                self.execute_tail_call_self(num_args)?;
+                Ok(0)
+            }
             OpCode::OpTailCall1 => {
                 let callee_idx = self.sp - 2;
                 if matches!(self.stack_get(callee_idx), Value::Continuation(_)) {

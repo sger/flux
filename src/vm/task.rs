@@ -332,7 +332,6 @@ impl VM {
                 self.global_overrides[idx] = false;
             }
         }
-        self.tail_arg_scratch.clear();
         self.cont_pieces.clear();
         self.cont_pool.clear();
         self.handler_stack.clear();

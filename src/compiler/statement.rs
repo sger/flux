@@ -1348,11 +1348,17 @@ impl Compiler {
                 Statement::Return { value, .. } => match value {
                     Some(expr) => {
                         self.compile_expression(expr)?;
-                        // Don't emit OpReturnValue if we just emitted OpTailCall
+                        // Don't emit OpReturnValue if we just emitted a tail call
                         // because the tail call will loop back instead of returning
-                        if !self.is_last_instruction(OpCode::OpTailCall)
-                            && !self.is_last_instruction(OpCode::OpTailCallLong)
-                        {
+                        let is_tail_call = [
+                            OpCode::OpTailCall,
+                            OpCode::OpTailCallLong,
+                            OpCode::OpTailCallSelf,
+                            OpCode::OpTailCallSelfLong,
+                        ]
+                        .into_iter()
+                        .any(|op| self.is_last_instruction(op));
+                        if !is_tail_call {
                             self.emit(OpCode::OpReturnCheck, &[]);
                             self.emit(OpCode::OpReturnValue, &[]);
                         }

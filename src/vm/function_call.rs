@@ -301,31 +301,55 @@ impl VM {
             self.debug_note_tail_call();
         }
 
+        self.restart_frame(num_args, closure.function.max_stack, closure.function.num_locals)?;
+        self.current_frame_mut().closure = closure;
+        Ok(())
+    }
+
+    /// A tail call from the running function to itself.
+    ///
+    /// @KI-278: it doesn't check the arguments against the function's
+    /// contract. The first call did that, and a turn passes what the typed
+    /// program computed from checked values. The check takes time on every
+    /// turn, and for a list it takes as long as the list.
+    pub(super) fn execute_tail_call_self(&mut self, num_args: usize) -> Result<(), String> {
+        if self.profiling {
+            self.exit_cost_centre();
+        }
+        let function = &self.current_frame().closure.function;
+        let (parameters, max_stack, num_locals) =
+            (function.num_parameters, function.max_stack, function.num_locals);
+        if num_args != parameters {
+            return Err(format!("wrong number of arguments: want={parameters}, got={num_args}"));
+        }
+        if self.debugger.is_some() {
+            self.debug_note_tail_call();
+        }
+        self.restart_frame(num_args, max_stack, num_locals)
+    }
+
+    /// Moves the arguments on top of the stack into the current frame's first
+    /// slots, and goes to its first instruction.
+    fn restart_frame(
+        &mut self,
+        num_args: usize,
+        max_stack: usize,
+        num_locals: usize,
+    ) -> Result<(), String> {
         let base_pointer = self.current_frame().base_pointer;
-
-        // CRITICAL: Pre-copy arguments to handle cases like f(x, x) where
-        // multiple arguments reference the same local
-        self.tail_arg_scratch.clear();
-        self.tail_arg_scratch.reserve(num_args);
+        let first_arg = self.sp - num_args;
+        // An argument is never below its parameter's slot, so writing the
+        // parameters in order can't lose one that is still to be moved.
+        debug_assert!(base_pointer <= first_arg);
         for i in 0..num_args {
-            self.tail_arg_scratch.push(self.stack[self.sp - num_args + i].clone());
+            self.stack.swap(base_pointer + i, first_arg + i);
         }
-
-        // Overwrite old locals with new arguments
-        for (i, arg) in self.tail_arg_scratch.drain(..).enumerate() {
-            self.stack[base_pointer + i] = arg;
-        }
-
-        // Reset stack pointer and instruction pointer
-        let max_stack = closure.function.max_stack;
         self.ensure_stack_capacity_with_headroom(
             base_pointer + max_stack,
             super::STACK_PREGROW_HEADROOM,
         )?;
-        self.reset_sp(base_pointer + closure.function.num_locals)?;
+        self.reset_sp(base_pointer + num_locals)?;
         self.current_frame_mut().ip = 0;
-        self.current_frame_mut().closure = closure;
-
         Ok(())
     }
 

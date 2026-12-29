@@ -125,6 +125,9 @@ impl Compiler {
                 Exit::TailCall(arity) => {
                     self.emit(OpCode::OpTailCall, &[*arity]);
                 }
+                Exit::TailCallSelf(arity) => {
+                    self.emit(OpCode::OpTailCallSelf, &[*arity]);
+                }
                 Exit::Jump(target) => {
                     if next == Some(*target) {
                         falls_into = next;
@@ -236,9 +239,6 @@ impl Compiler {
             StackOp::Copy(var) => self.emit_cfg_load(slots[var], false),
             StackOp::Push(expr) => return self.encode_expr(expr),
             StackOp::PushBinding(binding) => self.load_symbol(binding),
-            StackOp::PushCurrentClosure => {
-                self.emit(OpCode::OpCurrentClosure, &[]);
-            }
             StackOp::Apply(expr) => return self.encode_expr(expr),
             StackOp::LoadIndexed { var, last, in_place } => {
                 if !*in_place || slots[var] > MAX_SHORT_LOCAL {
