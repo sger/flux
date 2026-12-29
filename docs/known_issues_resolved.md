@@ -6,9 +6,107 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-385 — On the VM, `unwrap` in a function gives back the option — FIXED 2026-12-29
+
+**Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's `Unwrap` primop (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with handlers from their CFG ([KI-279](#ki-279))
+
+```flux
+fn direct(n: Int) -> Int { unwrap(Some(n)) }
+
+fn main() with IO { print(direct(1)) }
+```
+
+The VM stops with E1004: `direct` should return an `Int`, but returns
+`Some(1)`. Without the annotations it prints `Some(1)`. The native backend
+prints `1`.
+
+The CFG path compiles the prelude's `unwrap` to a primop. The primop stopped on
+`None`, but otherwise returned its argument as it was. The AST compiler calls the
+function in `lib/Flow/Option.flx`, so `main` worked until its handlers moved to
+the CFG path.
+
+**Fixed 2026-12-29.** The primop returns what the option holds.
+
+Tests: `tests/parity/option_unwrap_in_a_function_ki385.flx`.
+
+### KI-279 — The VM compiled a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler — FIXED 2026-12-29
+
+**Severity:** Low (VM speed and memory; the output was right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a temporary probe on the choice · **From:** what [KI-250](#ki-250)'s fix leaves
+
+```flux
+import Flow.List as List
+
+effect Ask { ask: () -> Int }
+
+fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
+fn qualified(xs: List<Int>) -> List<Int> { List.reverse(xs) }
+fn outer(n: Int) -> Int {
+    fn inner(k: Int) -> Int { if k == 0 { n } else { inner(k - 1) } }
+    inner(n)
+}
+fn answered(n: Int) -> Int { perform Ask.ask() + n handle Ask { ask(resume) -> resume(40) } }
+```
+
+None of these functions, `inner` included, got Aether's reuse and drops on
+the VM. Over the fixtures of `tests/parity` that was 46% of the functions,
+prelude included. A copy that proposal 0212 makes with `-O` has no source for
+the AST compiler, so one with a handler wasn't compiled at all.
+
+**Fixed 2026-12-29.** The CFG path compiles all of them:
+
+- A module-qualified name is looked up when the function is planned, so the
+  module itself is never read.
+- A lambda, a nested function or a handler's clause is compiled when the code
+  that makes its closure is.
+- A handler installs its clauses before the handled body, and the block after
+  the body removes it.
+
+A call with only drops after it, such as one that is lent a closure, is now a
+tail call on this path too. Without that, a long loop through a lambda
+overflowed the stack.
+
+Three kinds of function still get the AST compiler's code:
+
+- one that has a `return` inside a handled body;
+- any function that the AST compiler can compile, with `-g`;
+- one with an error.
+
+The AST compiler also still compiles a function with a lambda, a nested
+function or a handler first, because it alone reports some of the errors in
+their bodies. The CFG path's code then replaces its code.
+
+Handlers gain the most. Against the commit before handlers, with a `profiling`
+build on macOS arm64, smoke sizes:
+
+| | CPU instructions | Time |
+|---|---:|---:|
+| tree_explore | −39% | −43% |
+| iterator | −33% | −45% |
+| countdown | −27% | −38% |
+| counter | −27% | −37% |
+| triples | −21% | −21% |
+| parsing_dollars | −17% | −20% |
+| resume_nontail | −10% | −12% |
+
+Over all 49 benchmarks the CPU runs 4% fewer instructions on average. Two run
+more:
+
+- `pyth` runs 11% more since lambdas moved. Core moves `x * x` into the inner
+  lambda, so it is computed again at every turn, as it already was natively.
+- `handler_sieve` runs 3% more. Its clause passes an `if` to `resume`, and the
+  CFG joins the two branches before the call, so the value goes through a local.
+
+What was wrong only in the AST compiler's code is now wrong only with `-g`:
+[KI-221](known_issues.md#ki-221), [KI-240](known_issues.md#ki-240) and
+[KI-288](known_issues.md#ki-288).
+
+Tests: `tests/parity/module_names_in_every_position_ki279.flx`,
+`closure_every_shape_ki279.flx` and `handler_every_shape_ki279.flx`, and the
+`_ki279` tests in `src/compiler/compiler_test.rs`.
+
 ### KI-384 — On the VM, `m.a` in a function gives `Some(1)` in place of `1` — FIXED 2026-12-29
 
-**Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's CFG path (`encode_expr` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with lambdas from their CFG ([KI-279](known_issues.md#ki-279))
+**Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's CFG path (`encode_expr` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with lambdas from their CFG ([KI-279](#ki-279))
 
 ```flux
 fn read(n: Int) -> Int {
@@ -1101,7 +1199,7 @@ Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
 function the VM's CFG path compiles. Since [KI-250](#ki-250)'s fix that is most
 functions, and a helper with either call above works. `main` still fails,
 because its `print` puts a handler in it and the AST compiler takes it
-([KI-279](known_issues.md#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
+([KI-279](#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
 suggest it doesn't have the field read's type, finds no single instance, and
 calls the class's panicking stub. A class with one instance needs no type.
 Where the type is lost hasn't been traced. This isn't
@@ -3760,7 +3858,7 @@ temporary probe:
 | AST: a module-qualified name, nearly all of them one-line aliases of the prelude's instance methods | 13,079 |
 | AST: an error | 184 |
 
-What still goes to the AST compiler is [KI-279](known_issues.md#ki-279). All 31 benchmarks
+What still goes to the AST compiler is [KI-279](#ki-279). All 31 benchmarks
 print the same output and take less time on the VM, at the smoke sizes:
 
 | | Before | After | | Before | After |

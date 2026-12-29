@@ -1256,9 +1256,9 @@ out of its sequence, so its VM time is quadratic in the sequence's length.
 Deciding the fix means choosing the unit: bytes, as `string_len` and the C
 runtime use, or characters, as the VM's slice uses.
 
-### KI-288 — On the VM, a panic inside a lambda is reported at `<unknown>:0:1`
+### KI-288 — With `-g` on the VM, a panic inside a lambda is reported at `<unknown>:0:1`
 
-**Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-12 (30d72a40), with and without `-O` · **From:** proposal 0212 on the VM
+**Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-29 · **From:** proposal 0212 on the VM
 
 ```flux
 fn apply(f, x) { f(x) }
@@ -1268,20 +1268,18 @@ fn main() with IO {
 }
 ```
 
-The VM prints `error[E1009]: panic: too big` at `<unknown>:0:1`, and its
-stack trace starts `at Flow.Primops.panic`. Natively the error is placed at
-the `panic` call, 4:36. The same `panic` in a named function is placed at its
-call on the VM too.
+With `-g` the VM prints `error[E1009]: panic: too big` at `<unknown>:0:1`, and
+its stack trace starts `at Flow.Primops.panic`. Natively the error is placed at
+the `panic` call, 4:36.
 
-A function with a lambda is compiled by the AST compiler
-([KI-279](#ki-279)), which calls `panic` through the `Flow.Primops.panic`
-function. The error is raised in that function's frame, which has no place.
-The CFG compiler emits the primop where the call is, with its span.
+The AST compiler calls `panic` through the `Flow.Primops.panic` function. The
+error is raised in that function's frame, which has no place. The CFG compiler
+emits the primop where the call is, with its span.
 
-With `-O`, a copy (proposal 0212) can move a lambda's body into a function
-the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
-not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
-fixed.
+Until 2026-12-29 the place was missing without `-g` too, because the AST compiler
+compiled every function with a lambda
+([KI-279](known_issues_resolved.md#ki-279)).
+`tests/parity/closure_copied_lambda_panics.flx` covers the VM without `-g`.
 
 ### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
 
@@ -1442,38 +1440,6 @@ fn g(e: Expr) -> Int {
 still adds its fields as columns, so the two no longer line up.
 
 Until this is fixed, end a match on one of these with a `_` arm.
-
-### KI-279 — The VM still compiles a function with a handler through its AST compiler
-
-**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a temporary probe on the choice · **From:** what [KI-250](known_issues_resolved.md#ki-250)'s fix leaves
-
-```flux
-effect Ask { ask: () -> Int }
-
-fn answered(n: Int) -> Int {
-    perform Ask.ask() + n handle Ask { ask(resume) -> resume(40) }
-}
-```
-
-Such a function doesn't get Aether's reuse and drops on the VM. The gate
-refuses it, because the CFG emitter can't compile a `HandleScope` yet
-([KI-088](known_issues_resolved.md#ki-088)). Most programs have one such
-function, `main`, which the default handlers wrap.
-
-The handlers are also why the effects benchmarks gained less from KI-250 than
-the others: countdown and counter run 3 to 4% faster.
-
-The same holds for a copy that proposal 0212 makes with `-O`. A copy has no
-source to fall back on, so one with a handler isn't compiled. Its callers then
-fall back to the AST compiler and call the function it was copied from
-(`src/compiler/spec_copies.rs`).
-
-Until 2026-12-29 a function with a module-qualified name (`List.reverse(xs)`)
-or a lambda, and every nested function, went to the AST compiler too. That
-compiler still compiles a function that has a lambda or a nested function
-first, because it alone reports some of the errors in their bodies. The CFG
-path's code then replaces its code. With `-g` it doesn't, and the AST
-compiler's code stays.
 
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
 
@@ -1876,9 +1842,9 @@ program prints what it did. countdown's samples are now 56%
 open: a perform costs more than OCaml 5's 136 and Koka's 85. The
 trampoline's frame that every other closure call pays is KI-262.
 
-### KI-240 — On the VM, a handler clause that ends in a `match` binding a name fails after `resume`
+### KI-240 — With `-g` on the VM, a handler clause that ends in a `match` binding a name fails after `resume`
 
-**Severity:** Medium (loud, with a workaround) · **Area:** the VM's effects lowering; the cause isn't traced · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** filing KI-239
+**Severity:** Medium (loud, with a workaround) · **Area:** the VM's AST compiler (`compile_handle` in `src/compiler/expression.rs`); the cause isn't traced · **Verified:** 2026-12-29 · **From:** filing KI-239
 
 ```flux
 effect Choose {
@@ -1895,10 +1861,16 @@ fn main() with IO {
 }
 ```
 
-It should print `1`, and does natively. The VM stops with `error[E1001]: Not A
-Function`, "Cannot call non-function value (got None)", with and without `-O`.
+It should print `1`, and does natively. With `-g` the VM stops with
+`error[E1001]: Not A Function`, "Cannot call non-function value (got None)".
 
-| The clause | VM |
+Until 2026-12-29 it did so without `-g` too. The mistake is in the VM's AST
+compiler, which now compiles a function with a handler only with `-g`, or if
+a `return` leaves the handled body ([KI-279](known_issues_resolved.md#ki-279)).
+`tests/parity/effect_clause_ends_in_a_match_ki240.flx` covers the VM without
+`-g`.
+
+| The clause | VM, with `-g` |
 |---|---|
 | `match resume(true) { p -> p }` | `E1001` |
 | `match resume(true) { p -> id_of(p) }` | `E1001` |
@@ -2060,9 +2032,9 @@ A loop under another handler stayed quadratic for another reason: its
 clause's `resume` kept a continuation that only returned the result
 ([KI-241](known_issues_resolved.md#ki-241), fixed).
 
-### KI-221 — On the VM, a function whose body is a `handle` with a computed initial state returns the state
+### KI-221 — With `-g` on the VM, a function whose body is a `handle` with a computed initial state returns the state
 
-**Severity:** High (a wrong answer, silently) · **Area:** VM lowering of `handle`; the cause isn't traced · **Verified:** 2026-11-24 (6c552a05) · **From:** the KI-039 plan's `explicit_boxing` step, while writing the KI-220 fixture
+**Severity:** High (a wrong answer, silently) · **Area:** the VM's AST compiler (`compile_handle` in `src/compiler/expression.rs`); the cause isn't traced · **Verified:** 2026-12-29 · **From:** the KI-039 plan's `explicit_boxing` step, while writing the KI-220 fixture
 
 ```flux
 effect Counter {
@@ -2089,10 +2061,16 @@ fn main() with IO {
 }
 ```
 
-Native code prints `4`. The VM prints `[1, 2]`, the handler's initial state,
-with or without `--optimize`. The VM prints `4` when the state is a literal
-(`Counter([1, 2])`), and when the `handle` is bound with `let` rather than
-being the function's result. The cause is not investigated yet.
+Native code prints `4`. With `-g` the VM prints `[1, 2]`, the handler's initial
+state. It prints `4` when the state is a literal (`Counter([1, 2])`), and when
+the `handle` is bound with `let` rather than being the function's result. The
+cause is not investigated yet.
+
+Until 2026-12-29 the VM printed `[1, 2]` without `-g` too. The mistake is in its
+AST compiler, which now compiles a function with a handler only with `-g`, or if
+a `return` leaves the handled body ([KI-279](known_issues_resolved.md#ki-279)).
+`tests/parity/effect_handler_with_a_computed_state_ki221.flx` covers the VM
+without `-g`.
 
 ### KI-176 — An uppercase type parameter breaks `deriving` on a generic type and an instance's context
 

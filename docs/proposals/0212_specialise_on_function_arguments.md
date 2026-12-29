@@ -296,10 +296,12 @@ runs, each run of the build before alternating with one of the build after:
 Every benchmark's output is unchanged. The others run up to 0.8% more
 instructions, and `rec_evenodd` 1.3%, all of it in compiling the program,
 which a run of the VM does each time: with an input of 1, `pyth` runs 0.5% to
-1% more instructions. `pyth` doesn't gain because the AST pass T1
+1% more instructions. `pyth` didn't gain because the AST pass T1
 (`src/ast/type_informed_fold.rs`) inlines `pyth` into `main`, and the VM
-compiles `main` with the AST compiler (KI-279), which calls `fold_int` with
-its closures. The copies that `pyth` itself calls are never reached.
+compiled `main` with the AST compiler (KI-279), which calls `fold_int` with
+its closures. The copies that `pyth` itself calls were never reached. Since
+KI-279's fix `main` calls them, and `pyth` runs 30% fewer instructions than
+just before it.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
