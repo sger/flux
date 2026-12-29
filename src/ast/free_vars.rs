@@ -17,11 +17,20 @@ use crate::syntax::{
 struct FreeVarCollector {
     bound: HashMap<Symbol, usize>,
     free: HashSet<Symbol>,
+    /// Report every name that may come from outside, for
+    /// [`collect_outside_names`].
+    report_all_outside: bool,
 }
 
 impl FreeVarCollector {
     fn new() -> Self {
-        Self { bound: HashMap::new(), free: HashSet::new() }
+        Self { bound: HashMap::new(), free: HashSet::new(), report_all_outside: false }
+    }
+
+    fn reference(&mut self, name: Symbol) {
+        if !self.is_bound(name) {
+            self.free.insert(name);
+        }
     }
 
     fn define(&mut self, name: Symbol) {
@@ -133,6 +142,17 @@ impl FreeVarCollector {
 }
 
 impl<'ast> Visitor<'ast> for FreeVarCollector {
+    fn visit_block(&mut self, block: &'ast Block) {
+        if self.report_all_outside {
+            // A `let` in one branch of an `if` isn't bound in the other.
+            let outer = self.bound.clone();
+            visit::walk_block(self, block);
+            self.bound = outer;
+        } else {
+            visit::walk_block(self, block);
+        }
+    }
+
     fn visit_stmt(&mut self, stmt: &'ast Statement) {
         match stmt {
             Statement::Let { name, value, .. } => {
@@ -153,9 +173,7 @@ impl<'ast> Visitor<'ast> for FreeVarCollector {
                 });
             }
             Statement::Assign { name, value, span: _ } => {
-                if !self.is_bound(*name) {
-                    self.free.insert(*name);
-                }
+                self.reference(*name);
                 self.visit_expr(value);
             }
             _ => visit::walk_stmt(self, stmt),
@@ -164,10 +182,16 @@ impl<'ast> Visitor<'ast> for FreeVarCollector {
 
     fn visit_expr(&mut self, expr: &'ast Expression) {
         match expr {
-            Expression::Identifier { name, .. } => {
-                if !self.is_bound(*name) {
-                    self.free.insert(*name);
+            Expression::Identifier { name, .. } => self.reference(*name),
+            // `Point { x }` reads the variable `x`.
+            Expression::NamedConstructor { fields, .. }
+            | Expression::Spread { overrides: fields, .. }
+                if self.report_all_outside =>
+            {
+                for field in fields.iter().filter(|field| field.value.is_none()) {
+                    self.reference(field.name);
                 }
+                visit::walk_expr(self, expr);
             }
             Expression::Function { parameters, body, .. } => {
                 let params: Vec<Symbol> = parameters.to_vec();
@@ -197,6 +221,18 @@ impl<'ast> Visitor<'ast> for FreeVarCollector {
 /// Collect free variables in an expression.
 pub fn collect_free_vars(expr: &Expression) -> HashSet<Symbol> {
     let mut collector = FreeVarCollector::new();
+    collector.visit_expr(expr);
+    collector.free
+}
+
+/// Every name `expr` may take from outside itself, for a caller that moves
+/// `expr` somewhere else.
+///
+/// Unlike [`collect_free_vars`], it never misses one: a block's bindings end
+/// with the block, and a field written without a value counts as a use of the
+/// variable it names. It may report a name `expr` does bind.
+pub fn collect_outside_names(expr: &Expression) -> HashSet<Symbol> {
+    let mut collector = FreeVarCollector { report_all_outside: true, ..FreeVarCollector::new() };
     collector.visit_expr(expr);
     collector.free
 }

@@ -6,6 +6,49 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-281 — With `-O`, a parameter named like a top-level function replaces it in a function that is inlined — FIXED 2026-12-29
+
+**Severity:** High (a silent wrong answer on both backends) · **Area:** source-level inlining (`try_inline_call` in `src/ast/type_informed_fold.rs`) · **Verified:** 2026-12-10, at 66d1f4d1, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
+
+```flux
+fn double(n: Int) -> Int { n * 2 }
+fn quad(x: Int) -> Int { double(x) * 2 }
+fn apply(double: (Int) -> Int) -> Int { quad(3) }
+
+fn main() with IO { print(apply(\n -> n + 48)) }
+```
+
+This prints 12, and 102 with `-O`. The inliner copies `quad`'s body into
+`apply`, and there `double` is the parameter. It leaves out a function whose
+own name is bound locally somewhere, but doesn't check the names its body
+uses.
+
+When the types differ, the failure is loud. With `fn f(two: Int) -> Int { g(two) }`
+and a `g` that calls the function `two`, the compiler panics at
+`src/aether/mod.rs:481`, "Aether-only expressions cannot be projected back
+into semantic Core", or reports a false E300 inside `g`.
+
+**Fixed 2026-12-29.** A function isn't inlined when its body takes a name from outside
+that is bound locally anywhere in the file. That is how the pass already treated the
+function's own name. The list of local names (`local_binder_names`) was also incomplete. It
+missed the parameters of handler clauses and of class and instance methods, and a field bound by
+the short pattern `Point { x }`. Constant propagation uses the same list. So with a top-level
+`let limit = 5`, a clause's parameter named `limit` was read as 5 with `-O`, with nothing
+inlined at all. Inside a `module` block, a name the module declares counts as local too.
+
+The names a body takes from outside come from `collect_outside_names`
+(`src/ast/free_vars.rs`). `collect_free_vars` can miss one: a `let` in one branch of an `if`
+still counts as bound in the other.
+
+No test had caught this, because none that runs with `-O` gave a local the name of something
+an inlined function uses. A function with one parameter and a one-expression body also hides
+the bug, because it is inlined itself, from its own correct body.
+
+Tests: `tests/parity/toplevel_inlined_body_keeps_its_names_ki281.flx` and
+`toplevel_inlined_body_meets_another_type_ki281.flx`, two unit tests ending in `_ki281` in
+`src/ast/type_informed_fold.rs`, and four for `collect_outside_names` in
+`tests/ast_passes/free_vars_tests.rs`.
+
 ### KI-383 — Natively, a function can replace one of the C runtime's that has the same symbol — FIXED 2026-12-29
 
 **Severity:** High (a silent wrong answer) · **Area:** native symbol names (`build_qualified_names`, `src/lir/lower.rs`) · **Verified:** 2026-12-29 (058b794a, `vm` and `llvm`), macOS arm64 only · **From:** compiling the C runtime as one file ([KI-283](known_issues.md#ki-283))

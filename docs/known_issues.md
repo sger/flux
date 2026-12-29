@@ -1390,28 +1390,6 @@ place of `map`, or with a higher-order function the program defines itself.
 [KI-130](known_issues_resolved.md#ki-130) was the opposite case: there the call through the alias
 leaked. The leak is older than KI-250's fix, which changed no native code.
 
-### KI-281 — With `-O`, a parameter named like a top-level function replaces it in a function that is inlined
-
-**Severity:** High (a silent wrong answer on both backends) · **Area:** source-level inlining (`try_inline_call` in `src/ast/type_informed_fold.rs`) · **Verified:** 2026-12-10, at 66d1f4d1, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](known_issues_resolved.md#ki-250)
-
-```flux
-fn double(n: Int) -> Int { n * 2 }
-fn quad(x: Int) -> Int { double(x) * 2 }
-fn apply(double: (Int) -> Int) -> Int { quad(3) }
-
-fn main() with IO { print(apply(\n -> n + 48)) }
-```
-
-This prints 12, and 102 with `-O`. The inliner copies `quad`'s body into
-`apply`, and there `double` is the parameter. It leaves out a function whose
-own name is bound locally somewhere, but doesn't check the names its body
-uses.
-
-When the types differ, the failure is loud. With `fn f(two: Int) -> Int { g(two) }`
-and a `g` that calls the function `two`, the compiler panics at
-`src/aether/mod.rs:481`, "Aether-only expressions cannot be projected back
-into semantic Core", or reports a false E300 inside `g`.
-
 ### KI-280 — A match that misses a case is accepted when the case is inside a recursive type, or when a pattern has `...` or a Float
 
 **Severity:** High (native gives a silent wrong answer) · **Area:** the exhaustiveness check (`src/ast/type_infer/pattern_coverage.rs`, `pattern_coverage_adapter.rs`) · **Verified:** 2026-12-10, at 66d1f4d1, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](known_issues_resolved.md#ki-250)
