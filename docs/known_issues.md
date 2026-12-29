@@ -1499,25 +1499,6 @@ uses stack for each queen it checks, but nqueens now makes 58.8 million
 allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
 and 4% of tak's.
 
-### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text
-
-**Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 25db54ed, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](known_issues_resolved.md#ki-250)
-
-```flux
-data Tree { Leaf, Node(Tree, Int, Tree) }
-
-fn size(t: Tree) -> Int {
-    match t { Leaf -> 0, Node(l, _, r) -> size(l) + 1 + size(r) }
-}
-```
-
-The opcode's operand is a string constant, and the handler calls `to_string`
-on it before it compares it with the value's constructor. So `size` allocates
-and frees a string for each arm it tries, and compares the names byte by
-byte. Natively a constructor is a number. The string's share of the time
-hasn't been measured apart from other allocation, which is about 29% of
-rbtree's.
-
 ### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time
 
 **Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6

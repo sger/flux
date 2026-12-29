@@ -6,6 +6,49 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text — FIXED 2026-12-29
+
+**Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 25db54ed, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](#ki-250)
+
+```flux
+data Tree { Leaf, Node(Tree, Int, Tree) }
+
+fn size(t: Tree) -> Int {
+    match t { Leaf -> 0, Node(l, _, r) -> size(l) + 1 + size(r) }
+}
+```
+
+The opcode's operand is a string constant, and the handler calls `to_string`
+on it before it compares it with the value's constructor. So `size` allocates
+and frees a string for each arm it tries, and compares the names byte by
+byte. Natively a constructor is a number. The string's share of the time
+hasn't been measured apart from other allocation, which is about 29% of
+rbtree's.
+
+**Fixed 2026-12-29.** A constructor's name is now stored once per process, as a `CtorId`
+(`src/runtime/ctor_id.rs`), and a test compares two addresses. The opcodes' operand is a
+`Value::AdtUnit` constant that holds the id, and so does every ADT value. A slot holds a
+constructor without fields inline, so `Leaf` or `Red` takes no memory. The bytecode cache
+still writes the name, because an id means nothing in another process.
+
+Constructors that share a name share an id, so the VM tells them apart exactly as it did
+before.
+
+Against the same compiler without the fix, with a `profiling` build on macOS arm64, smoke sizes:
+
+| | Allocations before | after | CPU instructions |
+|---|---:|---:|---:|
+| binarytrees | 10,863,421 | 5,429,391 | −28% |
+| deriv | 27,179,002 | 19,298,390 | −21% |
+| rbtree | 55,641,383 | 37,875,766 | −21% |
+| exp3_8 | 69,912,429 | 53,163,829 | −18% |
+| nqueens | 58,841,617 | 45,404,578 | −12% |
+| tak | 7,920,660 | 7,920,660 | −4% |
+
+Over all 49 benchmarks the CPU runs 7% fewer instructions on average, and no count of allocations went up.
+
+Test: `a_constructor_test_allocates_nothing_ki277` in `tests/vm_runtime/metrics_tests.rs`.
+
 ### KI-281 — With `-O`, a parameter named like a top-level function replaces it in a function that is inlined — FIXED 2026-12-29
 
 **Severity:** High (a silent wrong answer on both backends) · **Area:** source-level inlining (`try_inline_call` in `src/ast/type_informed_fold.rs`) · **Verified:** 2026-12-10, at 66d1f4d1, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
