@@ -6,6 +6,30 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-384 — On the VM, `m.a` in a function gives `Some(1)` in place of `1` — FIXED 2026-12-29
+
+**Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's CFG path (`encode_expr` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with lambdas from their CFG ([KI-279](known_issues.md#ki-279))
+
+```flux
+fn read(n: Int) -> Int {
+    let m = { "a": n, "b": 2 }
+    m.a
+}
+
+fn main() with IO { print(read(1)) }
+```
+
+The VM stops with E1004: `read` should return an `Int`, but returns `Some(1)`.
+The native backend prints `1`.
+
+A member is read by looking its name up in the map, which gives an `Option`.
+The AST compiler takes the value out of it. The CFG path left that out, so the
+program worked only in a function that it didn't compile.
+
+**Fixed 2026-12-29.** The CFG path takes the value out too.
+
+Tests: `tests/parity/record_member_in_a_function_ki384.flx`.
+
 ### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time — FIXED 2026-12-29
 
 **Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6

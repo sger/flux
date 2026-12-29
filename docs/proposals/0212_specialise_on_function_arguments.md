@@ -224,12 +224,11 @@ before any statement of that scope, so before its callers. A copy is
 compiled by the CFG compiler only, as it has no source for the AST compiler
 to fall back on.
 
-The CFG compiler can't compile every copy: one that keeps a handler, or
-whose lambda reads a module, is refused (KI-279). Such a copy isn't
-compiled, the copies of its scope are compiled again without it, and a
-caller that names it can't resolve it, so the caller falls back to the AST
-compiler and calls the function it was copied from. That caller runs as it
-did before 0212.
+The CFG compiler can't compile every copy: one that keeps a handler is
+refused (KI-279). Such a copy isn't compiled, the copies of its scope are
+compiled again without it, and a caller that names it can't resolve it, so
+the caller falls back to the AST compiler and calls the function it was
+copied from. That caller runs as it did before 0212.
 
 ### Tests
 
