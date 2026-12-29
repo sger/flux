@@ -1177,11 +1177,11 @@ pub fn ensure_runtime_lib(
     };
     // @KI-283: every variant is built from the one file, so the debug heap and
     // the sanitizers check the runtime as programs link it.
-    let obj = runtime_c_dir.join(format!("all{}{obj_ext}", variant.object_suffix()));
+    let obj = runtime_c_dir.join(format!("runtime{}{obj_ext}", variant.object_suffix()));
     compile_c_object(
         &toolchain,
         &flags,
-        &runtime_c_dir.join("all.c"),
+        &runtime_c_dir.join("runtime.c"),
         &obj,
         runtime_c_dir,
         "runtime",
@@ -1587,25 +1587,27 @@ mod tests {
         assert!(fresh, "an archive built from these members just now reads as stale");
     }
 
-    /// The C files the runtime is made of, by name. `all.c` includes them, and
+    /// The C files the runtime is made of, by name. `runtime.c` includes them, and
     /// `test_*.c` are programs of their own.
     fn runtime_c_files(dir: &Path) -> Vec<String> {
         let mut files: Vec<String> = std::fs::read_dir(dir)
             .expect("list the runtime's sources")
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| name.ends_with(".c") && name != "all.c" && !name.starts_with("test_"))
+            .filter(|name| {
+                name.ends_with(".c") && name != "runtime.c" && !name.starts_with("test_")
+            })
             .collect();
         files.sort();
         files
     }
 
-    /// A file left out of `all.c` would fail much later, as a missing symbol
+    /// A file left out of `runtime.c` would fail much later, as a missing symbol
     /// in the programs that use it.
     #[test]
     fn the_runtime_is_one_file_that_includes_every_other() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").join("c");
-        let all = std::fs::read_to_string(dir.join("all.c")).expect("read all.c");
-        let mut included: Vec<String> = all
+        let runtime = std::fs::read_to_string(dir.join("runtime.c")).expect("read runtime.c");
+        let mut included: Vec<String> = runtime
             .lines()
             .filter_map(|line| line.strip_prefix("#include \"")?.strip_suffix('"'))
             .map(str::to_owned)

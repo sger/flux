@@ -16,9 +16,9 @@ AR      ?= ar
 CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic -O2 -g -fno-strict-aliasing -funwind-tables -fexceptions
 LDFLAGS ?=
 
-# all.c includes every other file of the runtime.
-SRCS    = $(filter-out all.c test_%,$(wildcard *.c))
-OBJS    = all.o
+# runtime.c includes every other file of the runtime.
+SRCS    = $(filter-out runtime.c test_%,$(wildcard *.c))
+OBJS    = runtime.o
 LIB     = libflux_rt.a
 
 # Detect OS for shared library extension.
@@ -50,7 +50,7 @@ shared: CFLAGS += -fPIC
 shared: $(OBJS)
 	$(CC) $(SHARED_FLAGS) -o $(SHARED_LIB) $(OBJS) $(LDFLAGS)
 
-all.o: all.c $(SRCS) flux_rt.h
+runtime.o: runtime.c $(SRCS) flux_rt.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:

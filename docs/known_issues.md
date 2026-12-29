@@ -1320,7 +1320,7 @@ machine, rec_fib took 0.84× the CPU time and ran 0.89× the instructions, and c
 This entry stays open for builds without `--lto`, and for Linux and Windows, where `--lto` gives
 a warning and builds without it because it hasn't been checked there.
 
-**Since 2026-12-29 the runtime itself is compiled as one file**, `runtime/c/all.c`, in every build,
+**Since 2026-12-29 the runtime itself is compiled as one file**, `runtime/c/runtime.c`, in every build,
 so its functions are inlined into each other. That needs no `--lto` and works with any C
 compiler. Runtime calls from Flux code still stay calls. Cycles with `-O`, against the same
 files compiled apart, each averaged over 6 random orders of the runtime's functions

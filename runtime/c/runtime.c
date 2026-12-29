@@ -1,5 +1,5 @@
 /*
- * all.c — the C runtime as one file, which is how it is compiled.
+ * runtime.c — the C runtime as one file, which is how it is compiled.
  *
  * @KI-283: compiled apart, no file could inline another's functions, and
  * nearly all of them call rc.c's flux_dup and flux_drop. A new file of the
