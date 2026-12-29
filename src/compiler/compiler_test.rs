@@ -406,6 +406,38 @@ fn nested_functions_that_call_each_other_are_compiled_by_the_cfg_path_ki279() {
     assert_eq!(asm.matches("OpClosure").count(), 1, "expected only `even`'s closure in:\n{asm}");
 }
 
+#[test]
+fn a_function_with_a_handler_is_compiled_by_the_cfg_path_ki279() {
+    let source = "effect Pick { pick: () -> Bool }\n\
+         fn push_or_pick(keep: Bool, n: Int, xs: List<Int>) -> List<Int> {\n\
+             if keep { [n | xs] } else {\n\
+                 (if perform Pick.pick() { [n] } else { [] }) handle Pick {\n\
+                     pick(resume) -> match resume(true) { [h | _] -> [h | resume(false)], _ -> [] }\n\
+                 }\n\
+             }\n\
+         }";
+    let asm = compile_function_asm(source, "push_or_pick");
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpHandle "), "expected the handler in:\n{asm}");
+    assert!(asm.contains("OpEndHandle"), "expected the handler's end in:\n{asm}");
+}
+
+/// A clause that resumes at once and performs nothing is called where the
+/// perform is, and so is not captured.
+#[test]
+fn a_clause_that_resumes_at_once_is_installed_as_direct_ki279() {
+    let source = "effect Ask { ask: () -> Int }\n\
+         fn asked() -> Int with Ask { perform Ask.ask() }\n\
+         fn push_or_ask(keep: Bool, n: Int, xs: List<Int>) -> List<Int> {\n\
+             if keep { [n | xs] } else {\n\
+                 [asked()] handle Ask { ask(resume) -> resume(n) }\n\
+             }\n\
+         }";
+    let asm = compile_function_asm(source, "push_or_ask");
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpHandleDirect"), "expected a direct handler in:\n{asm}");
+}
+
 /// Each closure below is lent, so it is dropped after the call. With a frame
 /// left behind at every turn, a long loop would overflow the stack.
 #[test]
@@ -551,12 +583,13 @@ fn compile_function_fuses_get_local_index() {
 
 #[test]
 fn compile_function_fuses_get_local_call1() {
-    // Only the AST path fuses the call, and the handler puts `f` there. The
-    // call isn't in tail position, where it would be an OpTailCall.
+    // Only the AST path fuses the call, and the `return` inside a handled body
+    // puts `f` there. The call isn't in tail position, where it would be an
+    // OpTailCall.
     let source = "effect Ask { ask: () -> Int }\n\
          fn f(x) {\n\
              let g = fn(n) { n }\n\
-             let one = 1 handle Ask { ask(resume) -> resume(1) }\n\
+             let one = do { if x < 0 { return 0 }; 1 } handle Ask { ask(resume) -> resume(1) }\n\
              g(x) + one\n\
          }";
     let asm = compile_function_asm(source, "f");

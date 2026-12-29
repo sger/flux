@@ -1,0 +1,22 @@
+// parity: vm, llvm, vm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: On the VM, a clause that ends in a `match` binding a name after
+//      `resume` stopped with E1001 (KI-240).
+// parity-expected-stdout-begin
+// (1, 2, 6)
+// parity-expected-stdout-end
+effect Choose { choose: () -> Bool }
+
+fn only_choose() -> Int with Choose { if perform Choose.choose() { 1 } else { 2 } }
+fn id_of(n: Int) -> Int { n }
+
+fn main() with IO {
+    let bound = only_choose() handle Choose { choose(resume) -> match resume(true) { p -> p } }
+    let passed_on = only_choose() handle Choose {
+        choose(resume) -> match resume(false) { p -> id_of(p) }
+    }
+    let in_a_tuple = only_choose() handle Choose {
+        choose(resume) -> match (resume(true), 5) { (p, q) -> p + q }
+    }
+    print((bound, passed_on, in_a_tuple))
+}

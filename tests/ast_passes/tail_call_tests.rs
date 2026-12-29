@@ -352,12 +352,13 @@ fn test_emits_consume_local_for_accumulator_tail_call() {
 
 #[test]
 fn test_does_not_consume_captured_accumulator_parameter() {
-    // The handler keeps `build` on the AST path, whose rule this is.
+    // The `return` inside a handled body keeps `build` on the AST path, whose
+    // rule this is.
     let input = r#"
         effect Ask { ask: () -> Int }
         fn build(n, acc) {
             let get = fn() { acc };
-            let one = 1 handle Ask { ask(resume) -> resume(1) };
+            let one = do { if n < 0 { return [] }; 1 } handle Ask { ask(resume) -> resume(1) };
             if n == 0 {
                 return get();
             } else {
