@@ -269,17 +269,18 @@ step([1, 2, 3], 1);
 
 /// `OpGetLocalCall1` reads a local callee after its argument, so an argument
 /// that passes the same function on doesn't move it. The AST path fuses the
-/// call, and the lambda puts `step` there.
+/// call, and the handler puts `step` there.
 #[test]
 fn a_local_callee_read_by_its_argument_is_copied_ki261() {
     let input = r#"
+effect Ask { ask: () -> Int }
 fn apply(f, n) { f(n) }
 fn add_two(x: Int) -> Int { x + 2 }
 fn step(f, n) {
     if n > 0 {
-        let zero = fn() { 0 };
+        let zero = 0 handle Ask { ask(resume) -> resume(0) };
         let a = f(apply(f, n));
-        a + 1 + zero()
+        a + 1 + zero
     } else {
         0
     }

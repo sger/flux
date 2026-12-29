@@ -1,0 +1,82 @@
+// parity: vm, llvm, vm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: Every shape of lambda and nested function that the VM compiled with
+//      its AST compiler (KI-279): captures read more than once, read last and
+//      held by two closures, a function called by itself with and without
+//      captures, functions that call each other, and a nested function with
+//      the name of a top-level one.
+// parity-expected-stdout-begin
+// ([4, 5], [7, 8])
+// (4, 4, [4, 5, 6])
+// 32
+// 499999500000
+// [10, 2, 30, 4]
+// "top-level other of 2"
+// false
+// ([|7, 2|], [|8, 2|])
+// 1234
+// parity-expected-stdout-end
+import Flow.Array as Array
+
+data Shape { Dot, Box(Int, Shape) }
+
+fn other(n: Int) -> String { "top-level other of #{n}" }
+fn size(s: Shape) -> Int { match s { Dot -> 0, Box(n, rest) -> n + size(rest) } }
+
+fn adders(n: Int, xs: List<Int>) -> (List<Int>, List<Int>) {
+    let plus_n = \x -> x + n
+    let twice = \x -> plus_n(plus_n(x))
+    (map(xs, plus_n), map(xs, twice))
+}
+
+// The list is captured by two closures and read after both are made.
+fn shared(xs: List<Int>) -> (Int, Int, List<Int>) {
+    let first = \() -> match xs { [h | _] -> h, _ -> 0 }
+    let longer = \y -> [y | xs]
+    (first(), len(longer(first())), xs)
+}
+
+fn matched(s: Shape) -> Int {
+    let read = \k -> match s { Dot -> k, Box(n, rest) -> n * k + size(rest) }
+    read(1) + read(10)
+}
+
+fn counted(limit: Int, step: Int) -> Int {
+    fn go(i: Int, acc: Int) -> Int { if i >= limit { acc } else { go(i + step, acc + i) } }
+    go(0, 0)
+}
+
+fn alternating(xs: List<Int>, by: Int) -> List<Int> {
+    fn first(ys: List<Int>) -> List<Int> { match ys { [h | t] -> [h * by | other(t)], _ -> [] } }
+    fn other(ys: List<Int>) -> List<Int> { match ys { [h | t] -> [h | first(t)], _ -> [] } }
+    first(xs)
+}
+
+fn far_apart(n: Int) -> Bool {
+    fn is_even(k: Int) -> Bool { if k == 0 { true } else { is_odd(k - 1) } }
+    fn is_odd(k: Int) -> Bool { if k == 0 { false } else { is_even(k - 1) } }
+    is_even(n)
+}
+
+// A captured array must not be changed in place: the closure still holds it.
+fn updated_twice(xs: Array<Int>) -> (Array<Int>, Array<Int>) {
+    let put = \v -> Array.update(xs, 0, v)
+    (put(7), put(8))
+}
+
+fn nested_lambdas(a: Int) -> Int {
+    let f = \b -> \c -> \d -> a * 1000 + b * 100 + c * 10 + d
+    f(2)(3)(4)
+}
+
+fn main() with IO {
+    print(adders(3, [1, 2]))
+    print(shared([4, 5, 6]))
+    print(matched(Box(2, Box(5, Dot))))
+    print(counted(1000000, 1))
+    print(alternating([1, 2, 3, 4], 10))
+    print(other(2))
+    print(far_apart(100001))
+    print(updated_twice([|1, 2|]))
+    print(nested_lambdas(1))
+}
