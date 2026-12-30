@@ -564,7 +564,8 @@ fn a_cached_start_reports_an_import_that_has_become_ambiguous() {
     let start = CachedStart::new("cached-start-ambiguous");
     start.write("extra/Base.flx", START_BASE);
     let shown = start.run(&[]);
-    assert!(shown.contains("extra/Base.flx") && !shown.contains("exit Some(0)"), "{shown}");
+    assert!(shown.contains("Duplicate module declaration: `Base`"), "{shown}");
+    assert!(!shown.contains("exit Some(0)"), "{shown}");
 }
 
 #[test]
