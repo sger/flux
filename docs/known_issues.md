@@ -166,6 +166,76 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-399 — On the VM, `Array.slice` with a negative end stops with a Rust panic
+
+**Severity:** Medium (the program stops, with a message about the compiler's own code) · **Area:** the VM's `ArraySlice` primop (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-30 (35412675, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** the trial reviews for `docs/internals/reviewing.md`
+
+```flux
+import Flow.Array as Array
+
+fn main() with IO { print(Array.take([|1, 2|], -1)) }
+```
+
+Natively it prints `[||]`. The VM stops with exit code 101 and
+`range end index 18446744073709551615 out of range for slice of length 2`.
+`Array.slice([|1, 2|], 0, -1)`, which `take` calls, does the same.
+
+The VM turns a negative start into 0, but casts the end to `usize` as it is, so
+-1 becomes the largest index there is. Its `StringSlice` primop turns both into
+0, and so does the C runtime.
+
+### KI-398 — Natively, `Array.slice` and `string_slice` cut a bound to 32 bits before checking it
+
+**Severity:** High (a silent wrong answer, or a read outside the array) · **Area:** native slices (`flux_array_slice`, `runtime/c/array.c`; `flux_string_slice`, `runtime/c/string.c`) · **Verified:** 2026-12-30 (35412675, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** the trial reviews for `docs/internals/reviewing.md`
+
+```flux
+import Flow.Array as Array
+import Flow.String as String
+
+fn main() with IO {
+    print(Array.slice([|1, 2, 3|], 0, 4294967298))
+    print(String.string_slice("abc", 0, 4294967298))
+}
+```
+
+The VM prints `[|1, 2, 3|]` and `"abc"`, as it should. Natively it prints
+`[|1, 2|]` and `"ab"`. The end is 2^32 + 2, and both functions compare
+`(uint32_t)end` with the length, so it passes as 2.
+
+An end whose low 32 bits are below the start is worse. The length of
+`Array.slice([|1, 2, 3|], 1, 4294967296)` is 2 on the VM. Natively the end isn't
+clamped, the slice gets a length of 2^32 - 1, and the program crashes with a
+signal.
+
+**Workaround:** keep the bounds within the length.
+
+### KI-397 — Natively, a `None` stored in a map reads as a missing key
+
+**Severity:** High (a silent wrong answer) · **Area:** native map lookup (`flux_hamt_get`, `runtime/c/hamt.c`; `flux_hamt_get_option`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-30 (35412675, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** the trial reviews for `docs/internals/reviewing.md`
+
+```flux
+import Flow.Map as Map
+
+fn main() with IO {
+    let m = Map.set({}, 1, None)
+    print(Map.get(m, 1))
+    print(Map.has(m, 1))
+}
+```
+
+The VM prints `Some(None)` and `true`, as it should. Natively it prints `None`
+and `false`. `m[1]` gives `None` too, while `Map.size(m)` is right.
+
+`flux_hamt_get` answers `FLUX_NONE` for a key it doesn't find, and also when the
+value it finds is `None`. `flux_hamt_get_option` takes either for a missing key.
+[KI-307](known_issues_resolved.md#ki-307) was the same mistake with unit, which
+was fixed by giving unit a value of its own.
+
+`tests/parity/collection_map_stored_none_ki397.flx` shows it, with the native
+ways skipped.
+
+**Workaround:** store a value of a type other than `Option`, such as `Either`.
+
 ### KI-396 — Natively, a binding that is an existing value on one path and a new one on another is never released
 
 **Severity:** Medium (a leak for each such binding; the output is right) · **Area:** Aether, drop insertion (`fresh_result` and `release_owner`, `src/aether/insert.rs`) · **Verified:** 2026-12-30, at ba414dd8 with KI-121's fix, with `--native --leak-check`, with and without `-O` · **From:** fixing [KI-121](known_issues_resolved.md#ki-121)
