@@ -351,9 +351,10 @@ fn invalid_ir(span: Option<Span>, message: &str) -> Diagnostic {
 mod tests {
     use std::collections::HashMap;
 
+    use crate::aether::tail_resumptive::HandleKind;
     use crate::cfg::{
-        BlockId, FunctionId, IrBlock, IrFunction, IrFunctionOrigin, IrMetadata, IrProgram,
-        IrTerminator, IrType, IrVar,
+        BlockId, FunctionId, IrBlock, IrBlockParam, IrCallTarget, IrConst, IrExpr, IrFunction,
+        IrFunctionOrigin, IrInstr, IrMetadata, IrProgram, IrTerminator, IrType, IrVar,
     };
 
     use crate::shared::verify_each;
@@ -572,5 +573,196 @@ mod tests {
         };
 
         assert!(validate_ir(&program).is_err());
+    }
+
+    fn block(id: u32, params: &[u32], instrs: Vec<IrInstr>, terminator: IrTerminator) -> IrBlock {
+        IrBlock {
+            id: BlockId(id),
+            params: params
+                .iter()
+                .map(|&var| IrBlockParam { var: IrVar(var), ty: IrType::Tagged, inferred_ty: None })
+                .collect(),
+            instrs,
+            terminator,
+        }
+    }
+
+    /// `var = 7`.
+    fn define(var: u32) -> IrInstr {
+        IrInstr::Assign {
+            dest: IrVar(var),
+            expr: IrExpr::Const(IrConst::Int(7)),
+            metadata: IrMetadata::empty(),
+        }
+    }
+
+    /// A handler with no clauses, whose body starts in block `body`.
+    fn handle(result: u32, body: u32) -> IrInstr {
+        IrInstr::HandleScope {
+            effect: crate::syntax::interner::Interner::new().intern("E"),
+            arms: Vec::new(),
+            initial_state: None,
+            kind: HandleKind::default(),
+            never_resumes: true,
+            body_entry: BlockId(body),
+            body_result: IrVar(result),
+            dest: IrVar(result),
+            metadata: IrMetadata::empty(),
+        }
+    }
+
+    fn jump(target: u32, args: &[u32]) -> IrTerminator {
+        IrTerminator::Jump(
+            BlockId(target),
+            args.iter().copied().map(IrVar).collect(),
+            IrMetadata::empty(),
+        )
+    }
+
+    fn branch(cond: u32, then_block: u32, else_block: u32) -> IrTerminator {
+        IrTerminator::Branch {
+            cond: IrVar(cond),
+            then_block: BlockId(then_block),
+            else_block: BlockId(else_block),
+            metadata: IrMetadata::empty(),
+        }
+    }
+
+    fn ret(var: u32) -> IrTerminator {
+        IrTerminator::Return(IrVar(var), IrMetadata::empty())
+    }
+
+    /// Checks one function that has no parameters and starts at the first of
+    /// `blocks`. The error is the message.
+    fn check(blocks: Vec<IrBlock>) -> Result<(), String> {
+        let program = IrProgram {
+            top_level_items: Vec::new(),
+            functions: vec![IrFunction {
+                id: FunctionId(0),
+                name: None,
+                params: Vec::new(),
+                parameter_types: Vec::new(),
+                return_type_annotation: None,
+                effects: Vec::new(),
+                captures: Vec::new(),
+                body_span: crate::diagnostics::position::Span::default(),
+                ret_type: IrType::Tagged,
+                entry: blocks[0].id,
+                blocks,
+                origin: IrFunctionOrigin::NamedFunction,
+                metadata: IrMetadata::empty(),
+                inferred_param_types: Vec::new(),
+                inferred_return_type: None,
+            }],
+            entry: FunctionId(0),
+            globals: Vec::new(),
+            global_bindings: Vec::new(),
+            hm_expr_types: HashMap::new(),
+            core: None,
+        };
+        validate_ir(&program).map_err(|error| error.message().unwrap_or_default().to_string())
+    }
+
+    #[track_caller]
+    fn assert_undefined(blocks: Vec<IrBlock>, var: u32, read_in: u32) {
+        let expected =
+            format!("v{var} is read in block {read_in} on a path where nothing defined it");
+        assert_eq!(check(blocks), Err(expected));
+    }
+
+    #[test]
+    fn a_variable_defined_on_one_side_of_a_branch_is_undefined_after_it() {
+        assert_undefined(
+            vec![
+                block(0, &[], vec![define(1)], branch(1, 1, 2)),
+                block(1, &[], vec![define(2)], jump(3, &[])),
+                block(2, &[], vec![], jump(3, &[])),
+                block(3, &[], vec![], ret(2)),
+            ],
+            2,
+            3,
+        );
+    }
+
+    /// A clause that never resumes leaves the body where it performed, so what
+    /// the body defines after that may not exist.
+    #[test]
+    fn a_variable_of_a_handled_body_is_undefined_after_the_handle() {
+        assert_undefined(
+            vec![
+                block(0, &[], vec![handle(9, 1)], jump(1, &[])),
+                block(1, &[], vec![define(2)], jump(2, &[2])),
+                block(2, &[9], vec![], ret(2)),
+            ],
+            2,
+            2,
+        );
+    }
+
+    #[test]
+    fn the_result_of_a_handle_is_undefined_in_its_body() {
+        assert_undefined(
+            vec![
+                block(0, &[], vec![handle(9, 1)], jump(1, &[])),
+                block(1, &[], vec![], jump(2, &[9])),
+                block(2, &[9], vec![], ret(9)),
+            ],
+            9,
+            1,
+        );
+    }
+
+    #[test]
+    fn a_callee_nothing_defines_is_undefined() {
+        let call = IrInstr::Call {
+            dest: IrVar(1),
+            target: IrCallTarget::Var(IrVar(5)),
+            args: Vec::new(),
+            metadata: IrMetadata::empty(),
+        };
+        assert_undefined(vec![block(0, &[], vec![call], ret(1))], 5, 0);
+    }
+
+    #[test]
+    fn a_tail_callee_nothing_defines_is_undefined() {
+        let tail_call = IrTerminator::TailCall {
+            callee: IrCallTarget::Var(IrVar(5)),
+            args: Vec::new(),
+            metadata: IrMetadata::empty(),
+        };
+        assert_undefined(vec![block(0, &[], vec![], tail_call)], 5, 0);
+    }
+
+    #[test]
+    fn a_variable_defined_on_every_path_is_accepted() {
+        // v1 is defined before the branch, and v4 joins what each side made.
+        let joined = vec![
+            block(0, &[], vec![define(1)], branch(1, 1, 2)),
+            block(1, &[], vec![define(2)], jump(3, &[2])),
+            block(2, &[], vec![define(3)], jump(3, &[3])),
+            block(3, &[4], vec![], branch(4, 4, 5)),
+            block(4, &[], vec![], ret(1)),
+            block(5, &[], vec![], ret(4)),
+        ];
+        assert_eq!(check(joined), Ok(()));
+
+        // Block 1 is a loop that reads v1 from before it.
+        let looped = vec![
+            block(0, &[], vec![define(1)], jump(1, &[1])),
+            block(1, &[2], vec![define(3)], branch(1, 2, 3)),
+            block(2, &[], vec![], jump(1, &[3])),
+            block(3, &[], vec![], ret(2)),
+        ];
+        assert_eq!(check(looped), Ok(()));
+
+        // The body and what follows it both read v1 from before the handle.
+        let handled = vec![
+            block(0, &[], vec![define(1), handle(9, 1)], jump(1, &[])),
+            block(1, &[], vec![], jump(2, &[1])),
+            block(2, &[9], vec![], branch(1, 3, 4)),
+            block(3, &[], vec![], ret(1)),
+            block(4, &[], vec![], ret(9)),
+        ];
+        assert_eq!(check(handled), Ok(()));
     }
 }
