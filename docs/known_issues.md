@@ -166,6 +166,75 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-396 — Natively, a binding that is an existing value on one path and a new one on another is never released
+
+**Severity:** Medium (a leak for each such binding; the output is right) · **Area:** Aether, drop insertion (`fresh_result` and `release_owner`, `src/aether/insert.rs`) · **Verified:** 2026-12-30, at ba414dd8 with KI-121's fix, with `--native --leak-check`, with and without `-O` · **From:** fixing [KI-121](known_issues_resolved.md#ki-121)
+
+```flux
+fn numbers(n) { [n, n + 1, n + 2] }
+
+fn bump(xs) { match xs { [h | t] -> [h + 1 | t], _ -> xs } }
+
+fn made(n, keep) {
+    let xs = numbers(n)
+    let ys = if keep { xs } else { numbers(n + 5) }
+    len(ys)
+}
+
+fn given(n, keep) {
+    let xs = numbers(n)
+    let ys = if keep { xs } else { bump(xs) }
+    len(ys)
+}
+
+fn main() { print((made(1, false), given(1, true), given(1, false))) }
+```
+
+It prints `(3, 3, 3)`, as it should, and each call leaves 3 cells live.
+`made(1, true)` leaves none.
+
+A binding is released only when every path makes a new value (`fresh_result`).
+Here one path hands back `xs`, so `ys` is taken for another name for `xs` and
+is never released, and the list another path makes is lost. In `given`, `xs`
+isn't released either: the walk that would do it leaves the binding alone, since
+the code after it still reads `ys`, which may be `xs`.
+
+With `-O` it also happens where the source has no such binding, because an
+inlined function that ends in `_ -> xs`, as `bump` does, leaves one behind.
+
+A likely fix is to count a path that ends in a variable as one that can give the
+binding a reference of its own. That adds a copy where the variable is read
+again, so it needs measuring.
+
+### KI-395 — Natively, a field of a field copied before a balancing release is never released
+
+**Severity:** Low (a leak in an uncommon shape; the output is right) · **Area:** Aether, drop insertion (`plan_expr`, `src/aether/insert.rs`) · **Verified:** 2026-12-30, at ba414dd8 with KI-121's fix, with `--native --leak-check`, with and without `-O` · **From:** fixing [KI-121](known_issues_resolved.md#ki-121)
+
+```flux
+fn numbers(n) { [n, n + 1, n + 2] }
+
+fn bump(xs) { match xs { [h | t] -> [h + 1 | t], _ -> xs } }
+
+fn f(xs, c) {
+    match xs {
+        [_ | t] -> match t {
+            [_ | r] -> if c { bump(xs) } else { [len(r) | []] },
+            _ -> [],
+        },
+        _ -> [],
+    }
+}
+
+fn main() { print(len(f(numbers(1), false))) }
+```
+
+It prints `1`, as it should, and leaves 1 cell live.
+
+One arm gives `xs` away, so the other releases it to balance. That arm still
+reads `r`, which is inside `xs`, so it copies `r` first, and nothing releases the
+copy. A field read straight out of `xs` is planned as owned (`owned_views`) and
+is released, but `r` is a field of `t`, which is itself a field.
+
 ### KI-393 — A call to a local or a parameter named like a class method calls the method instead
 
 **Severity:** High (a silent wrong answer on every backend, and a native crash) · **Area:** type inference of calls (`class_method_call_info`, `src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing lambdas for [KI-279](known_issues_resolved.md#ki-279)
@@ -3235,29 +3304,6 @@ is how the difference went unseen.
 Repro: `tests/parity/json_escapes_and_malformed_input.flx` skips its
 `llvm` and `llvm_opt` ways for this issue. Deleting that `skip-way:` line is
 the failing test for a fix.
-
-### KI-121 — Natively, a `let` value read in one branch and dead in the other is never dropped
-
-**Severity:** Medium · **Area:** Aether, drop insertion (`plan_expr`, `src/aether/insert.rs`) · **Verified:** 2026-10-18 · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S15, the first `--leak-check` runs
-
-```flux
-fn churn(n, keep) {
-    let xs = if n > 5 { twelve(n) } else { numbers(n) }
-    if keep { len(xs) } else { 0 }
-}
-```
-
-`churn(1, false)` leaks the whole list (`flux --native --leak-check` reports
-its 3 cells, allocated at `numbers`). Aether gives `churn` no Drop at all:
-not after `len(xs)`, which only borrows `xs`, and not on the `else` branch,
-where `xs` is dead. A `let` dead right after it is bound is dropped, and so
-is an owned parameter dead on one branch (`fn discard(xs, keep) { if keep {
-xs } else { [] } }` drops `xs`).
-
-Also leaking, cause not yet split from this one: a list matched with `[h |
-_]` in `main` (3 cells) and a tuple destructured with `let (a, b) = t` (1
-block). A variable passed twice in one call, owned first and borrowed
-second (`f(xs, xs)`), leaks the reference the borrowed position holds. Not checked on the VM, which frees through Rust's `Rc`.
 
 ### KI-118 — On the VM, `main`'s own body is not run through the Core simplifier
 
