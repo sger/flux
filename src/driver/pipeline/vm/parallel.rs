@@ -14,6 +14,7 @@ use crate::{
         module_linker::{LinkedVmProgram, VmAssemblyContext},
     },
     diagnostics::{Diagnostic, quality::module_skipped_note, render_display_path},
+    shared::pass_times,
     syntax::module_graph::ModuleNode,
     types::module_interface::ModuleInterface,
 };
@@ -79,6 +80,7 @@ fn compile_parallel_module(
     force_rebuild: bool,
     is_entry: bool,
 ) -> ParallelModuleResult {
+    let _timer = pass_times::start_module("compile", &node.path);
     let module_source = std::fs::read_to_string(&node.path).unwrap_or_default();
     let source_hash = hash_bytes(module_source.as_bytes());
     let entry_module_kind = request.graph.entry_node().map(|node| node.kind).unwrap_or_default();
@@ -447,6 +449,7 @@ fn load_and_link_artifact(
     module_cache: &ModuleBytecodeCache,
     linker: &mut VmAssemblyContext,
 ) -> Result<(), String> {
+    let _timer = pass_times::start_module("compile", &result.path);
     let artifact = module_cache
         .load(
             &result.path,
@@ -465,7 +468,7 @@ fn load_and_link_artifact(
                 .unwrap_or_else(|| "unknown".to_string());
             format!("could not load module artifact for {} ({reason})", result.path.display())
         })?;
-    linker.assemble_module(&artifact)?;
+    pass_times::time("link bytecode", || linker.assemble_module(&artifact))?;
     Ok(())
 }
 
@@ -527,6 +530,7 @@ pub(crate) fn compile_vm_modules_parallel(
     request: VmCompileRequest<'_>,
     all_diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<ParallelVmBuild, String> {
+    let _timer = pass_times::start("compile modules");
     let nodes_by_path: HashMap<PathBuf, ModuleNode> = request
         .graph
         .topo_order()

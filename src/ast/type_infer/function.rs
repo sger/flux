@@ -690,6 +690,7 @@ impl<'a> InferCtx<'a> {
         fn_ty: &InferType,
         window: constraint::CaptureWindow,
     ) {
+        let _timer = crate::shared::pass_times::start("ambiguous uses");
         if self.body_facts.arity_mismatches.iter().any(|&position| position >= window.simple) {
             return;
         }

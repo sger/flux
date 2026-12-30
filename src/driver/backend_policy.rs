@@ -86,6 +86,14 @@ pub fn validate_flags(flags: &DriverFlags, is_test_mode: bool) -> Result<(), &'s
         return Err("Error: --metrics applies to a program run on the VM.");
     }
 
+    // A dump lowers the program again, and native tests compile in other
+    // processes, so the times would be of something else.
+    if flags.runtime.pass_times && (is_test_mode || has_dump_requests(flags)) {
+        return Err(
+            "Error: --pass-times applies to building or running a program, without tests or dumps.",
+        );
+    }
+
     validate_dump_flags(flags)?;
     Ok(())
 }
@@ -207,6 +215,16 @@ mod tests {
             validate_flags(&flags.finalize_backend(), false),
             Err("Error: --metrics applies to a program run on the VM.")
         );
+    }
+
+    #[test]
+    fn validate_flags_keeps_pass_times_from_tests_and_dumps() {
+        let mut flags = base_flags();
+        flags.runtime.pass_times = true;
+        assert!(validate_flags(&flags, false).is_ok());
+        assert!(validate_flags(&flags, true).is_err());
+        flags.dumps.dump_core = CoreDumpMode::Readable;
+        assert!(validate_flags(&flags, false).is_err());
     }
 
     #[test]

@@ -32,6 +32,7 @@ pub(crate) fn base_flags() -> DriverFlags {
             trace: false,
             trace_aether: false,
             show_stats: false,
+            pass_times: false,
             profiling: false,
             quiet: false,
             goal: crate::driver::mode::RunGoal::Run,

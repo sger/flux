@@ -93,6 +93,7 @@ fn compile_object(
     object_path: &Path,
     enable_optimize: bool,
 ) -> Result<(), crate::llvm::pipeline::PipelineError> {
+    let _timer = crate::shared::pass_times::start("compile object");
     let opt_level = if enable_optimize { 2 } else { 0 };
     if cache_layout.is_lto() {
         crate::llvm::pipeline::compile_ir_to_lto_object(ll_text, object_path, opt_level)

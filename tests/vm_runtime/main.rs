@@ -10,6 +10,7 @@ mod generics_tests;
 mod map_contract_tests;
 mod match_arm_outer_binding_tests;
 mod metrics_tests;
+mod pass_times_tests;
 mod program_tests;
 mod runtime_list_index_tests;
 mod stats_json_tests;

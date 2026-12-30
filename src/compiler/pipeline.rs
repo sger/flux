@@ -5,6 +5,7 @@ use crate::ast::expand_type_aliases::expand_type_aliases_in_program;
 use crate::ast::route_effectful_primops::route_effectful_primops_and_synthesize_handlers;
 use crate::core::passes::lint::LintFlags;
 use crate::diagnostics::{Diagnostic, Severity};
+use crate::shared::pass_times::time;
 use crate::syntax::program::Program;
 use crate::syntax::statement::Statement;
 use crate::syntax::symbol::Symbol;
@@ -38,12 +39,14 @@ impl Compiler {
         // through `perform` and wrap entrypoints with compiler-provided
         // default handlers before collection/inference see the program.
         let imported_effects = self.imported_default_effects();
-        let routing = route_effectful_primops_and_synthesize_handlers(
-            program,
-            &mut self.interner,
-            &self.user_declared_effect_names,
-            &imported_effects,
-        );
+        let routing = time("route primops", || {
+            route_effectful_primops_and_synthesize_handlers(
+                program,
+                &mut self.interner,
+                &self.user_declared_effect_names,
+                &imported_effects,
+            )
+        });
         self.routed_call_perform_ids = routing.routed_call_perform_ids;
         let routed_program = routing.program;
         let program = &routed_program;
@@ -53,7 +56,7 @@ impl Compiler {
         self.unit_function_names = collect_unit_function_names(program);
 
         // Phase 1: Collect definitions + validate structure
-        let collection = self.phase_collection(program);
+        let collection = time("collection", || self.phase_collection(program));
 
         // Phase 1b: Generate dispatch functions for type class instances.
         // This injects mangled instance methods + dispatch functions into the
@@ -68,13 +71,15 @@ impl Compiler {
             let dispatch_options = crate::types::class_dispatch::DispatchGenerationOptions {
                 include_builtin_instances: !self.is_flow_library_file(),
             };
-            let extra = generate_dispatch_functions(
-                &program.statements,
-                &self.class_env,
-                &mut self.interner,
-                &additional_reserved_names,
-                dispatch_options,
-            );
+            let extra = time("class dispatch", || {
+                generate_dispatch_functions(
+                    &program.statements,
+                    &self.class_env,
+                    &mut self.interner,
+                    &additional_reserved_names,
+                    dispatch_options,
+                )
+            });
             if !extra.is_empty() {
                 class_augmented = self.inject_generated_dispatch_functions(program, extra);
                 &class_augmented
@@ -86,14 +91,14 @@ impl Compiler {
         };
 
         // Phase 1c: replace aliases, so later phases never see one.
-        let alias_expanded = self.expand_aliases(program);
+        let alias_expanded = time("expand aliases", || self.expand_aliases(program));
         let program = alias_expanded.as_ref();
 
         // Phase 2: Predeclare function names
-        self.phase_predeclaration(program, &collection);
+        time("predeclaration", || self.phase_predeclaration(program, &collection));
 
         // Phase 3: Type inference
-        let ti = self.phase_type_inference(program);
+        let ti = time("type inference", || self.phase_type_inference(program));
 
         // Phase 4: IR lowering (uses the possibly-optimized program)
         let effective_program = ti.final_program.as_ref();
@@ -109,10 +114,10 @@ impl Compiler {
         let ir_program = self.phase_ir_lowering(effective_program, flags)?;
 
         // Phase 5: Code generation
-        self.phase_codegen(effective_program, &ir_program);
+        time("bytecode codegen", || self.phase_codegen(effective_program, &ir_program));
 
         // Phase 6: Finalization
-        self.phase_finalization(program, &collection, ti.hm_diagnostics)
+        time("finalization", || self.phase_finalization(program, &collection, ti.hm_diagnostics))
     }
 
     /// `program` with each type alias and effect alias replaced by what it

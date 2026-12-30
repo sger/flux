@@ -106,6 +106,7 @@ fn compile_parallel_native_module(
     request: NativeModuleCompileRequest<'_>,
 ) -> NativeParallelModuleResult {
     let node = request.node;
+    let _timer = crate::shared::pass_times::start_module("compile", &node.path);
     let module_source = std::fs::read_to_string(&node.path).unwrap_or_default();
     let source_hash = hash_bytes(module_source.as_bytes());
     let strict_mode =
@@ -167,8 +168,9 @@ fn compile_parallel_native_module(
     compiler.set_debug_level(request.debug_level);
     compiler.set_file_path(node.path.to_string_lossy().to_string());
 
-    let compile_result =
-        compiler.compile_with_opts(&node.program, request.enable_optimize, request.enable_analyze);
+    let compile_result = crate::shared::pass_times::time("vm compile", || {
+        compiler.compile_with_opts(&node.program, request.enable_optimize, request.enable_analyze)
+    });
     let mut diagnostics = compiler.take_warnings();
     tag_module_diagnostics(&mut diagnostics, DiagnosticPhase::Validation, &node.path);
     if let Err(mut diags) = compile_result {
@@ -187,11 +189,14 @@ fn compile_parallel_native_module(
         };
     }
 
-    let llvm_module = match compiler.lower_to_lir_llvm_module_per_module(
+    let lowering = crate::shared::pass_times::start("native lowering");
+    let lowered = compiler.lower_to_lir_llvm_module_per_module(
         &node.program,
         request.enable_optimize,
         request.is_entry_module,
-    ) {
+    );
+    drop(lowering);
+    let llvm_module = match lowered {
         Ok(module) => module,
         Err(mut diag) => {
             diag.set_file(node.path.to_string_lossy().to_string());
@@ -222,8 +227,10 @@ fn compile_parallel_native_module(
     };
 
     let mut llvm_module = llvm_module;
-    llvm_module.target_triple = Some(target::host_triple());
-    llvm_module.data_layout = target::host_data_layout();
+    crate::shared::pass_times::time("find target", || {
+        llvm_module.target_triple = Some(target::host_triple());
+        llvm_module.data_layout = target::host_data_layout();
+    });
     let ll_text = render_module(&llvm_module);
 
     let dependency_fingerprints =
@@ -360,6 +367,7 @@ fn handle_native_result(
     mut result: NativeParallelModuleResult,
     context: NativeResultContext<'_>,
 ) -> Result<(), String> {
+    let _timer = crate::shared::pass_times::start_module("compile", &result.path);
     let NativeResultContext { build_state, cache_layout, no_cache, all_diagnostics } = context;
     let diagnostics = std::mem::take(&mut result.diagnostics);
     if result.compile_failed {
@@ -397,6 +405,7 @@ pub(crate) fn compile_native_modules_parallel(
     request: NativeParallelCompileRequest<'_>,
     all_diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Vec<PathBuf>, String> {
+    let _timer = crate::shared::pass_times::start("compile modules");
     let NativeParallelCompileRequest {
         graph,
         cache_layout,

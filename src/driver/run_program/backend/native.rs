@@ -22,13 +22,15 @@ use crate::driver::{
     reporting::{
         report::{
             AetherTraceContext, ArtifactStats, CompileStats, ExecuteStats, Phase, RunStats,
-            TraceBackend, print_aether_trace, print_stats, write_stats_json,
+            TraceBackend, print_aether_trace, print_pass_times, print_stats, write_stats_json,
         },
         runtime_errors::render_native_runtime_error,
     },
     shared::emit_diagnostics_or_exit,
     support::shared::{DiagnosticRenderRequest, emit_diagnostics},
 };
+#[cfg(feature = "llvm")]
+use flux::shared::pass_times;
 #[cfg(feature = "llvm")]
 use flux::syntax::{module_graph::ModuleKind, program::Program};
 use flux::{diagnostics::Diagnostic, syntax::module_graph::ModuleGraph};
@@ -255,6 +257,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             }
             progress::hide();
             progress::detail(native_lir_lowering_banner());
+            let lowering = pass_times::start("native lowering");
             let mut llvm_module = match request
                 .program
                 .compiler
@@ -278,6 +281,8 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             llvm_module.target_triple = Some(flux::llvm::target::host_triple());
             llvm_module.data_layout = flux::llvm::target::host_data_layout();
             let ll_text = flux::llvm::render_module(&llvm_module);
+            drop(lowering);
+            print_pass_times();
             if let Some(ref out) = request.output.output_path {
                 if let Err(e) = std::fs::write(out, &ll_text) {
                     eprintln!("Failed to write LLVM IR: {e}");
@@ -295,7 +300,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             request.output.debug_heap,
             request.cache.cache_layout.is_lto(),
         );
-        let runtime_lib_dir = locate_runtime_lib_dir(runtime);
+        let runtime_lib_dir = pass_times::time("c runtime", || locate_runtime_lib_dir(runtime));
         if request.runtime.verbose {
             eprintln!("[lir→llvm] toolchain: {}", flux::llvm::pipeline::toolchain_info());
         }
@@ -338,17 +343,21 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                     all_errors: request.diagnostics.all_errors,
                     text_to_stderr: true,
                 });
+                print_pass_times();
                 progress::error(&format!("llvm module pipeline failed: {err}"));
                 std::process::exit(1);
             }
         };
         let native_modules_ms = native_modules_start.elapsed().as_secs_f64() * 1000.0;
         let support_start = Instant::now();
-        match compile_native_support_object(
-            request.cache.cache_layout,
-            request.cache.no_cache,
-            request.compile.enable_optimize,
-        ) {
+        let support_object = pass_times::time("support object", || {
+            compile_native_support_object(
+                request.cache.cache_layout,
+                request.cache.no_cache,
+                request.compile.enable_optimize,
+            )
+        });
+        match support_object {
             Ok(support_object) => {
                 object_paths.insert(0, support_object);
             }
@@ -360,6 +369,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         let support_ms = support_start.elapsed().as_secs_f64() * 1000.0;
 
         let archive_start = Instant::now();
+        let archiving = pass_times::start("archive");
         let flow_object_paths: HashSet<PathBuf> = request
             .program
             .graph
@@ -434,6 +444,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
                 std::process::exit(1);
             }
         }
+        drop(archiving);
         let archive_ms = archive_start.elapsed().as_secs_f64() * 1000.0;
 
         emit_diagnostics_or_exit(
@@ -458,6 +469,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         }
 
         if request.output.build_only && !request.output.has_main {
+            print_pass_times();
             progress::finish();
             return;
         }
@@ -470,6 +482,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
         }
 
         let link_start = Instant::now();
+        let linking = pass_times::start("link");
         // @KI-360: a binary is reused only when it was linked from these very
         // files. That nothing was compiled now doesn't say so: the objects may
         // come from a run before the last one, or from other settings.
@@ -539,6 +552,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             }
             let _ = std::fs::write(&stamp_path, &stamp);
         }
+        drop(linking);
         let link_ms = link_start.elapsed().as_secs_f64() * 1000.0;
         if request.runtime.verbose {
             eprintln!(
@@ -546,6 +560,7 @@ pub(crate) fn run_native_backend(request: NativeRunRequest<'_>) {
             );
         }
 
+        print_pass_times();
         progress::finish();
         if request.output.emit_binary || request.output.build_only {
             progress::wrote(&out);

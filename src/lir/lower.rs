@@ -794,7 +794,7 @@ pub fn lower_program_with_interner_and_externs(
     // Post-pass: promote Call → TailCall where the result flows directly
     // to a Return with no intervening side effects.
     super::verify::check_stage(&lir, "lowering");
-    promote_tail_calls(&mut lir);
+    crate::shared::pass_times::time("promote_tail_calls", || promote_tail_calls(&mut lir));
     super::verify::check_stage(&lir, "promote_tail_calls");
 
     lir
@@ -811,6 +811,7 @@ pub fn lower_aether_program_with_interner_and_externs(
     emit_main: bool,
     entry_qualifier: Option<&str>,
 ) -> LirProgram {
+    let _timer = crate::shared::pass_times::start("aether to lir");
     with_inline_sites(&program.inline_sites, || {
         lower_aether_program_inner(
             program,
@@ -995,7 +996,7 @@ fn lower_aether_program_inner(
     }
 
     super::verify::check_stage(&lir, "lowering");
-    promote_tail_calls(&mut lir);
+    crate::shared::pass_times::time("promote_tail_calls", || promote_tail_calls(&mut lir));
     super::verify::check_stage(&lir, "promote_tail_calls");
     // @KI-256: a worker's result word is never the yield sentinel, so a
     // worker that could yield would hand a yield on as a value. The choice of

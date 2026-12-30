@@ -135,6 +135,7 @@ fn artifact_path(hash: &str, backend: Backend) -> PathBuf {
 
 /// Hydrate a project-local cache entry from an immutable store entry.
 pub(crate) fn hydrate(local: &Path, hash: &str, backend: Backend) -> bool {
+    let _timer = crate::shared::pass_times::start("find artifact");
     let source = artifact_path(hash, backend);
     if !source.is_file() || local.is_file() {
         return false;
@@ -149,6 +150,7 @@ pub(crate) fn hydrate(local: &Path, hash: &str, backend: Backend) -> bool {
 /// no-replace: if another process won, its artifact is adopted and ours is
 /// discarded. This also avoids assuming builds are bit-for-bit reproducible.
 pub(crate) fn publish(local: &Path, hash: &str, backend: Backend, reason: &str) {
+    let _timer = crate::shared::pass_times::start("publish artifact");
     if !local.is_file() {
         return;
     }

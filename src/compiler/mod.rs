@@ -2175,6 +2175,7 @@ impl Compiler {
         define_dictionaries: bool,
         flags: LintFlags,
     ) -> Result<crate::core::CoreProgram, Diagnostic> {
+        let _timer = crate::shared::pass_times::start("ast to core");
         let class_env_ref =
             if self.class_env.classes.is_empty() { None } else { Some(&self.class_env) };
         // 0.0.8 plan step 1e: dictionary parameters, arguments and method
@@ -2396,6 +2397,7 @@ impl Compiler {
         program: &'a Program,
         mode: LoweringPreparationMode,
     ) -> FinalInferenceResult<'a> {
+        let _timer = crate::shared::pass_times::start("prepare for lowering");
         #[cfg(test)]
         {
             self.hm_infer_runs = 0;
@@ -6747,10 +6749,12 @@ impl Compiler {
         // Apply optimizations only when requested.
         if optimize {
             use crate::ast::{constant_fold_with_interner, desugar, rename};
+            let folding = crate::shared::pass_times::start("ast passes");
             let desugared = desugar(program.clone());
             let optimized = constant_fold_with_interner(desugared, &self.interner);
             // Rename pass (currently no-op, reserved for future alpha-conversion)
             let program_to_compile = rename(optimized, HashMap::new());
+            drop(folding);
 
             // Collect analysis data if requested.
             if analyze {
@@ -6897,7 +6901,7 @@ impl Compiler {
         optimize: bool,
         emit_entry_main: bool,
     ) -> Result<crate::llvm::LlvmModule, Diagnostic> {
-        let _ = self.phase_collection(program);
+        let _ = crate::shared::pass_times::time("collection", || self.phase_collection(program));
         let effective_program = self.program_to_lower_with_preloaded(program, optimize);
         let mut pre_pass_core = None;
         let capture = self.debug_level.is_enabled().then_some(&mut pre_pass_core);
@@ -7047,6 +7051,7 @@ impl Compiler {
         &mut self,
         program: &Program,
     ) -> Result<Rc<crate::core::CoreProgram>, Diagnostic> {
+        let _timer = crate::shared::pass_times::start("interface core");
         let kept = self.kept_core.take().expect("a compile that succeeds keeps its Core");
         let core = match kept {
             #[cfg(feature = "llvm")]
@@ -7609,6 +7614,7 @@ impl Compiler {
     }
 
     pub fn build_relocatable_module_bytecode(&self) -> CachedModuleBytecode {
+        let _timer = crate::shared::pass_times::start("relocatable bytecode");
         let scope = &self.scopes[self.scope_index];
         let constants = self.constants.clone();
         let instructions = scope.instructions.clone();

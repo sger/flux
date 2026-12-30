@@ -11,7 +11,7 @@ use crate::driver::frontend::{
 use crate::driver::shared::tag_and_attach_file;
 use flux::{
     diagnostics::Diagnostic,
-    shared::cache_paths::CacheLayout,
+    shared::{cache_paths::CacheLayout, pass_times},
     syntax::{
         interner::Interner,
         lexer::Lexer,
@@ -78,7 +78,7 @@ pub(crate) fn parse_entry(
     let parse_start = Instant::now();
     let lexer = Lexer::new(&source);
     let mut parser = Parser::new(lexer);
-    let program = parser.parse_program();
+    let program = pass_times::time("parse", || parser.parse_program());
 
     let mut all_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut parse_warnings = parser.take_warnings();
@@ -114,6 +114,7 @@ pub(crate) fn parse_entry(
     let mut manifest_failed = false;
     // Package roots come from the Flux manifest resolver when the entry file
     // belongs to a project; otherwise these are the unscoped script-mode roots.
+    let finding_roots = pass_times::start("module roots");
     let roots =
         match collect_module_roots(&entry_path, extra_roots, roots_only, cache_layout.root()) {
             Ok(roots) => roots,
@@ -129,6 +130,7 @@ pub(crate) fn parse_entry(
                     .collect()
             }
         };
+    drop(finding_roots);
 
     ParsedEntry {
         source,
@@ -149,13 +151,15 @@ impl ParsedEntry {
     /// Parses every module the entry reaches.
     pub(crate) fn build_graph(self) -> ProgramContext {
         let mut all_diagnostics = self.all_diagnostics;
-        let mut graph_result = ModuleGraph::build_with_prelude(
-            &self.entry_path,
-            &self.program,
-            self.interner,
-            &self.roots,
-            &self.prelude,
-        );
+        let mut graph_result = pass_times::time("module graph", || {
+            ModuleGraph::build_with_prelude(
+                &self.entry_path,
+                &self.program,
+                self.interner,
+                &self.roots,
+                &self.prelude,
+            )
+        });
         // A manifest that doesn't resolve leaves the roots unknown, so the graph
         // can't be trusted either (proposal 0203).
         graph_result.graph_failed |= self.manifest_failed;

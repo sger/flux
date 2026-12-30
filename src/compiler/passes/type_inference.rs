@@ -59,6 +59,7 @@ impl Compiler {
 
         // Authoritative static-typing gate: reject any binding whose
         // resolved scheme still contains unresolved fallback type variables.
+        let checking = crate::shared::pass_times::start("static types");
         let mut strict_diags = validate_static_types(
             final_program.as_ref(),
             &StaticTypeValidationCtx {
@@ -72,6 +73,7 @@ impl Compiler {
                 interner: &self.interner,
             },
         );
+        drop(checking);
         tag_diagnostics(&mut strict_diags, DiagnosticPhase::TypeInference);
         hm_diagnostics.extend(strict_diags);
 
@@ -136,6 +138,7 @@ impl Compiler {
         class_constraints: &WantedConstraints,
         class_method_calls: &std::collections::HashSet<crate::syntax::expression::ExprId>,
     ) -> Vec<crate::diagnostics::Diagnostic> {
+        let _timer = crate::shared::pass_times::start("solve classes");
         self.evidence_map = crate::types::evidence::EvidenceMap::new();
         let mut solver_diags = Vec::new();
 
