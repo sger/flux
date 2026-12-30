@@ -110,6 +110,111 @@ fn a_value_moved_on_one_path_is_released_on_the_others() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+const READ_OR_DEAD: &str = r"fn numbers(n) {
+    [n, n + 1, n + 2]
+}
+
+fn turn(n, keep) {
+    let xs = numbers(n)
+    if keep { len(xs) } else { 0 }
+}
+
+fn count(n, total) {
+    if n == 0 { total } else {
+        count(n - 1, total + turn(n, n % 2 == 0))
+    }
+}
+
+fn main() {
+    print(count(SIZE, 0))
+}
+";
+
+const GIVEN_OR_READ_IN_A_LET: &str = r"fn numbers(n) {
+    [n, n + 1, n + 2]
+}
+
+fn bump(xs) {
+    match xs {
+        [h | t] -> [h + 1 | t],
+        _ -> xs,
+    }
+}
+
+fn turn(n, give) {
+    let xs = numbers(n)
+    let a = if give { len(bump(xs)) } else { len(xs) }
+    a + 1
+}
+
+fn count(n, total) {
+    if n == 0 { total } else {
+        count(n - 1, total + turn(n, n % 2 == 0))
+    }
+}
+
+fn main() {
+    print(count(SIZE, 0))
+}
+";
+
+const GIVEN_OR_READ_IN_A_MATCHED_VALUE: &str = r"fn numbers(n) {
+    [n, n + 1, n + 2]
+}
+
+fn bump(xs) {
+    match xs {
+        [h | t] -> [h + 1 | t],
+        _ -> xs,
+    }
+}
+
+fn show(n, k) {
+    len(numbers(n)) + k * 3
+}
+
+fn turn(n, give) {
+    let xs = numbers(n)
+    match (if give { len(bump(xs)) } else { len(xs) }) {
+        1 -> show(n, 1) + show(n, 2) * show(n, 3) + show(n, 4) * show(n, 5),
+        2 -> show(n, 6) + show(n, 7) * show(n, 8) + show(n, 9) * show(n, 10),
+        3 -> show(n, 11) + show(n, 12) * show(n, 13) + show(n, 14) * show(n, 15),
+        _ -> show(n, 16) + show(n, 17) * show(n, 18) + show(n, 19) * show(n, 20),
+    }
+}
+
+fn count(n, total) {
+    if n == 0 { total } else {
+        count(n - 1, total + turn(n, n % 2 == 0))
+    }
+}
+
+fn main() {
+    print(count(SIZE, 0))
+}
+";
+
+/// A list read in one branch and dead in the other is released on both. So is
+/// one that a branch inside a binding gives away and the other branch only
+/// reads: the code after the binding never sees the list, so the release has
+/// to be in the branch that reads it.
+#[test]
+fn a_value_given_away_or_read_inside_a_binding_is_released_ki121() {
+    let scratch = Scratch::new("debug-heap-given-or-read-ki121");
+    let failures: Vec<String> = [
+        ("read_or_dead", READ_OR_DEAD),
+        ("given_or_read_in_a_let", GIVEN_OR_READ_IN_A_LET),
+        ("given_or_read_in_a_matched_value", GIVEN_OR_READ_IN_A_MATCHED_VALUE),
+    ]
+    .into_iter()
+    .filter_map(|(name, program)| {
+        let (_, _, live) = per_thousand_cells(&scratch, name, program);
+        (live != 0).then(|| format!("{name}: {live} blocks left live per 1000 turns"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 const LENS_OF_ROWS: &str = r"fn numbers(n) {
     [n, n + 1, n + 2]
 }

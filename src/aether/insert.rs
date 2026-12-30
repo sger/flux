@@ -909,8 +909,8 @@ fn plan_expr(
                         // A view read out of a released value, at any depth, is
                         // still used below the release, so it takes its own
                         // reference first. Unless the arm planned it as owned,
-                        // its uses keep their own copies, so this one is never
-                        // paired: it leaks (KI-121).
+                        // its uses keep their own copies.
+                        // @KI-395: then nothing releases this one, and it leaks.
                         let children_kept: Vec<Vec<CoreBinder>> = compensation
                             .iter()
                             .map(|binder| {
@@ -2354,6 +2354,20 @@ impl Release<'_> {
         match body {
             CoreExpr::Let { var, rhs, body, span } => {
                 let gives = gives_away(&rhs, &path.whole, false);
+                // @KI-121: given away here on some path, the owner is dead in
+                // the body, so a path that only reads it is released inside the
+                // right-hand side. Not when the bound value may point into the
+                // owner: the body would read it after the release.
+                if gives
+                    && !mentions(&body, &path.aliases)
+                    && alias_of(&var, &rhs, &path.aliases, self.registry).is_none()
+                {
+                    let mut value = path.clone();
+                    value.lent_result = true;
+                    value.position = TailPosition::NonTail;
+                    let rhs = Box::new(self.after(*rhs, &value, scope));
+                    return CoreExpr::Let { var, rhs, body, span };
+                }
                 // A return in the right-hand side leaves before the body,
                 // where the walk puts the release.
                 let rhs = if returns_early(&rhs) {
@@ -2361,8 +2375,6 @@ impl Release<'_> {
                 } else {
                     rhs
                 };
-                // Given away here on some path: those paths need no release,
-                // and the walk keeps out of the others it cannot tell apart.
                 if gives {
                     return CoreExpr::Let { var, rhs, body, span };
                 }
@@ -4394,6 +4406,76 @@ mod tests {
 
         let rewritten = insert_dup_drop_with_registry(expr, &registry);
         assert_eq!(drops_of(&rewritten, xs.id), 1, "{rewritten:?}");
+        assert_contract(&rewritten);
+    }
+
+    /// The two arms of the match a `let` of `a` binds.
+    fn bound_arms(expr: &CoreExpr, a: CoreBinderId) -> [&CoreExpr; 2] {
+        match expr {
+            CoreExpr::Let { var, rhs, .. } if var.id == a => match rhs.as_ref() {
+                CoreExpr::Case { alts, .. } => [&alts[0].rhs, &alts[1].rhs],
+                other => panic!("no match bound in {other:?}"),
+            },
+            CoreExpr::Lam { body, .. }
+            | CoreExpr::Let { body, .. }
+            | CoreExpr::Dup { body, .. }
+            | CoreExpr::Drop { body, .. } => bound_arms(body, a),
+            other => panic!("no binding in {other:?}"),
+        }
+    }
+
+    /// `let xs = g(); let a = (case true of true -> own(xs), _ -> <other>) in
+    /// let t = len(ys) in t`, the other arm reading `xs` or not. Only that arm
+    /// releases `xs`, once, inside the match: `a`'s body never sees it.
+    #[test]
+    fn a_value_given_away_in_one_arm_of_a_binding_is_released_in_the_other_ki121() {
+        for reads in [true, false] {
+            let mut interner = Interner::new();
+            let xs = binder(&mut interner, 1, "xs");
+            let ys = binder(&mut interner, 2, "ys");
+            let [a, t] = [(3, "a"), (4, "t")].map(|(id, name)| {
+                CoreBinder::with_rep(CoreBinderId(id), interner.intern(name), FluxRep::IntRep)
+            });
+            let registry = release_registry(&mut interner);
+            let g = call(interner.intern("g"), vec![]);
+            let give = call(interner.intern("own"), vec![var(xs)]);
+            let other = if reads {
+                call(interner.intern("len"), vec![var(xs)])
+            } else {
+                CoreExpr::Lit(CoreLit::Int(0), Span::default())
+            };
+            let read = call(interner.intern("len"), vec![var(ys)]);
+            let body = let_in(a, on_true(give, other), let_in(t, read, var(t)));
+            let expr = lam(vec![ys], let_in(xs, g, body));
+            let rewritten = insert_dup_drop_with_registry(expr, &registry);
+
+            let [then, other] = bound_arms(&rewritten, a.id);
+            assert_eq!(drops_of(then, xs.id), 0, "reads: {reads}: {rewritten:?}");
+            assert_eq!(drops_of(other, xs.id), 1, "reads: {reads}: {rewritten:?}");
+            assert_eq!(drops_of(&rewritten, xs.id), 1, "reads: {reads}: {rewritten:?}");
+            assert_contract(&rewritten);
+        }
+    }
+
+    /// As above, but the other arm hands back a runtime result that may point
+    /// into `xs`, and the body reads it. Releasing `xs` in that arm could free what the
+    /// body reads, so it is left alone.
+    #[test]
+    fn a_binding_that_may_point_into_the_value_keeps_it_ki121() {
+        let mut interner = Interner::new();
+        let xs = binder(&mut interner, 1, "xs");
+        let a = binder(&mut interner, 2, "a");
+        let t = CoreBinder::with_rep(CoreBinderId(3), interner.intern("t"), FluxRep::IntRep);
+        let registry = release_registry(&mut interner);
+        let g = call(interner.intern("g"), vec![]);
+        let give = call(interner.intern("own"), vec![var(xs)]);
+        let view = call(interner.intern("len"), vec![var(xs)]);
+        let read = call(interner.intern("len"), vec![var(a)]);
+        let body = let_in(a, on_true(give, view), let_in(t, read, var(t)));
+        let expr = lam(vec![], let_in(xs, g, body));
+
+        let rewritten = insert_dup_drop_with_registry(expr, &registry);
+        assert_eq!(drops_of(&rewritten, xs.id), 0, "{rewritten:?}");
         assert_contract(&rewritten);
     }
 

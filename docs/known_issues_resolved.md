@@ -6,6 +6,61 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-121 — Natively, a value read in one branch and dead or given away in the other is never released — FIXED 2026-12-30
+
+**Severity:** Medium (a leak for each such value; the output is right) · **Area:** Aether, drop insertion (`Release::after_last_use`, `src/aether/insert.rs`) · **Verified:** 2026-12-30, at ba414dd8, with `--native --leak-check`, with and without `-O` · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S15, the first `--leak-check` runs
+
+```flux
+fn numbers(n) { [n, n + 1, n + 2] }
+
+fn bump(xs) { match xs { [h | t] -> [h + 1 | t], _ -> xs } }
+
+fn churn(n, keep) {
+    let xs = numbers(n)
+    if keep { len(xs) } else { 0 }
+}
+
+fn f(n, give) {
+    let xs = numbers(n)
+    let a = if give { len(bump(xs)) } else { len(xs) }
+    a + 1
+}
+
+fn main() { print((churn(1, false), f(1, false))) }
+```
+
+It prints `(0, 4)`, as it should. Each call used to leave the 3 cells of `xs` live.
+
+**`churn` was fixed in October 2026** (79680750, f6341736, 8fa9a04e and f4001c21),
+and this entry wasn't updated. An owned value is released after its last read on
+each path, and at the head of an arm that never reads it. That also fixed the
+other cases listed here: a list matched with `[h | _]` in `main`, a tuple taken
+apart by a `let`, and a variable passed twice in one call.
+
+**`f` was left.** `xs` is given away in one arm and read in the other, inside a
+binding. The walk that places the releases stopped at any binding whose value
+gives the owner away on some path. An arm there that never mentioned `xs` was
+balanced by another step, but an arm that read it was not. A match on such an
+`if` leaked in the same way, since the matched value gets a binding too.
+
+**Fixed 2026-12-30.** The walk now goes into the binding's value, where the owner
+is dead in the code after it, and releases it in the arms that only read it. It
+still stays out when the bound value may point into the owner, because the code
+after the binding would read freed memory. That case is
+[KI-396](known_issues.md#ki-396). [KI-395](known_issues.md#ki-395) is a third
+leak, found on the way.
+
+No test had caught it because every test for a value given away on one path had
+its branch at the end of the function, never inside a binding.
+
+Tests:
+
+- `a_value_given_away_or_read_inside_a_binding_is_released_ki121` in
+  `tests/debug/native_debug_heap_tests/reuse.rs`.
+- `a_value_given_away_in_one_arm_of_a_binding_is_released_in_the_other_ki121` and
+  `a_binding_that_may_point_into_the_value_keeps_it_ki121` in
+  `src/aether/insert.rs`.
+
 ### KI-394 — Natively with `-O`, a caught panic leaks what the frames it unwound through held — FIXED 2026-12-30
 
 **Severity:** Medium (a leak for each caught panic; the output is right) · **Area:** the native backend's declarations of the C runtime (`known_c_decl`, `src/lir/emit_llvm.rs`; `ensure_builtin_declared`, `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-30, at e7d7e72a, with `--native --leak-check`, with and without `-O` · **From:** comparing Flux's LLVM declarations with Mojo's
