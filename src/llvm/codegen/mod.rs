@@ -3,6 +3,7 @@ mod arith;
 pub(crate) mod builtins;
 mod closure;
 mod prelude;
+pub(crate) mod unwind;
 
 pub use adt::{
     FLUX_ADT_TYPE_NAME, FLUX_OBJ_ADT, FLUX_OBJ_TUPLE, FLUX_TUPLE_TYPE_NAME, emit_adt_support,

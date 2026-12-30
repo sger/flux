@@ -14,6 +14,7 @@ use crate::core::CorePrimOp;
 use crate::lir::tags::{CONS_TAG, LEFT_TAG, RIGHT_TAG, SOME_TAG, constructor_tag};
 use crate::lir::*;
 use crate::llvm::codegen::builtins;
+use crate::llvm::codegen::unwind::{UNWIND_CLEANUP, flux_fn_attrs, runtime_decl_attrs};
 use crate::llvm::ir::{
     CallConv, GlobalId, LabelId, Linkage, LlvmBlock, LlvmCmpOp, LlvmConst, LlvmDecl, LlvmFunction,
     LlvmFunctionSig, LlvmGlobal, LlvmInstr, LlvmLocal, LlvmModule, LlvmOperand, LlvmTerminator,
@@ -82,18 +83,6 @@ fn program_has_yield_sites(program: &LirProgram) -> bool {
 
 fn program_has_direct_async_calls(program: &LirProgram) -> bool {
     !crate::lir::direct_async_func_ids(program).is_empty()
-}
-
-/// A caught panic unwinds to its catch point through landing pads that
-/// release what each frame held (KI-126). Windows catches a panic with SEH
-/// instead and keeps its frames `nounwind`.
-const UNWIND_CLEANUP: bool = !cfg!(windows);
-
-/// The attributes of a Flux function and of anything a Flux call reaches:
-/// not `nounwind` where a panic unwinds through them, or LLVM would turn
-/// the `invoke`s that call them back into calls and drop their landing pads.
-fn flux_fn_attrs() -> Vec<String> {
-    if UNWIND_CLEANUP { Vec::new() } else { vec!["nounwind".to_string()] }
 }
 
 fn sanitize_llvm_symbol_fragment(name: &str) -> String {
@@ -605,7 +594,8 @@ fn emit_closure_wrapper(func: &LirFunction, linkage: Linkage) -> LlvmFunction {
             call_conv: CallConv::Ccc,
         },
         params: vec![closure_param, args_param, nargs_param],
-        attrs: vec!["nounwind".to_string()],
+        // @KI-394: a panic in the function unwinds through its wrapper.
+        attrs: flux_fn_attrs(),
         blocks: vec![LlvmBlock {
             label: LabelId("entry".into()),
             instrs,
@@ -4908,14 +4898,13 @@ fn known_c_decl(name: &str) -> Option<LlvmDecl> {
         ),
         _ => return None,
     };
-    // @KI-244: `flux_perform` runs a clause in place, Flux code a panic can
-    // unwind through.
-    let attrs = if name == "flux_perform" { flux_fn_attrs() } else { vec!["nounwind".to_string()] };
     Some(LlvmDecl {
         linkage: Linkage::External,
         name: GlobalId(name.to_string()),
         sig: LlvmFunctionSig { ret, params, varargs: false, call_conv: CallConv::Ccc },
-        attrs,
+        // @KI-244, @KI-394: a call that can panic or run Flux code must not be
+        // `nounwind`, or LLVM drops the landing pads around it.
+        attrs: runtime_decl_attrs(name),
     })
 }
 
