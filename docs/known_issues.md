@@ -166,46 +166,6 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
-### KI-394 — Natively with `-O`, a caught panic leaks what the frames it unwound through held
-
-**Severity:** Medium (a leak for each caught panic; the output is right) · **Area:** the native backend's declarations of the C runtime (`known_c_decl`, `src/lir/emit_llvm.rs`; `ensure_builtin_declared`, `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-30, at e7d7e72a, with `--native --leak-check`, with and without `-O` · **From:** comparing Flux's LLVM declarations with Mojo's
-
-```flux
-import Flow.Assert exposing (try_catch)
-
-fn risky(n: Int) -> Int { if n > 0 { risky(n - 1) } else { parse_int("x") } }
-
-fn total(xs: List<Int>, acc: Int) -> Int {
-    match xs { [h | t] -> total(t, acc + h), _ -> acc }
-}
-
-fn holds(xs: List<Int>, n: Int) -> Int {
-    let r = risky(n)
-    total(xs, r)
-}
-
-fn attempt(n: Int) -> Int {
-    let caught = try_catch(\() -> holds([n, n + 1, n + 2], n))
-    1
-}
-
-fn turn(k: Int, acc: Int) -> Int {
-    if k == 0 { acc } else { turn(k - 1, acc + attempt(k)) }
-}
-
-fn main() with IO { print(turn(1000, 0)) }
-```
-
-It prints `1000`, as it should. With `-O` it leaves 3,000 blocks live at exit,
-the list of each turn. Without `-O` it leaves none. `panic` and `unwrap` in
-place of `parse_int` do the same.
-
-A caught panic unwinds, and a landing pad in each frame releases what the frame
-held ([KI-126](known_issues_resolved.md#ki-126)). Flux declares nearly every C
-runtime function `nounwind`, those that panic included, and also the
-`.closure_entry` wrappers it writes itself. LLVM believes that, takes the Flux
-functions that call them to be `nounwind` too, and deletes the landing pads.
-
 ### KI-393 — A call to a local or a parameter named like a class method calls the method instead
 
 **Severity:** High (a silent wrong answer on every backend, and a native crash) · **Area:** type inference of calls (`class_method_call_info`, `src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing lambdas for [KI-279](known_issues_resolved.md#ki-279)

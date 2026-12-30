@@ -6,6 +6,68 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-394 — Natively with `-O`, a caught panic leaks what the frames it unwound through held — FIXED 2026-12-30
+
+**Severity:** Medium (a leak for each caught panic; the output is right) · **Area:** the native backend's declarations of the C runtime (`known_c_decl`, `src/lir/emit_llvm.rs`; `ensure_builtin_declared`, `src/llvm/codegen/builtins.rs`) · **Verified:** 2026-12-30, at e7d7e72a, with `--native --leak-check`, with and without `-O` · **From:** comparing Flux's LLVM declarations with Mojo's
+
+```flux
+import Flow.Assert exposing (try_catch)
+
+fn risky(n: Int) -> Int { if n > 0 { risky(n - 1) } else { parse_int("x") } }
+
+fn total(xs: List<Int>, acc: Int) -> Int {
+    match xs { [h | t] -> total(t, acc + h), _ -> acc }
+}
+
+fn holds(xs: List<Int>, n: Int) -> Int {
+    let r = risky(n)
+    total(xs, r)
+}
+
+fn attempt(n: Int) -> Int {
+    let caught = try_catch(\() -> holds([n, n + 1, n + 2], n))
+    1
+}
+
+fn turn(k: Int, acc: Int) -> Int {
+    if k == 0 { acc } else { turn(k - 1, acc + attempt(k)) }
+}
+
+fn main() with IO { print(turn(1000, 0)) }
+```
+
+It prints `1000`, as it should. With `-O` it leaves 3,000 blocks live at exit,
+the list of each turn. Without `-O` it leaves none. `panic` and `unwrap` in
+place of `parse_int` do the same.
+
+A caught panic unwinds, and a landing pad in each frame releases what the frame
+held ([KI-126](#ki-126)). Flux declares nearly every C
+runtime function `nounwind`, those that panic included, and also the
+`.closure_entry` wrappers it writes itself. LLVM believes that, takes the Flux
+functions that call them to be `nounwind` too, and deletes the landing pads.
+
+**Fixed 2026-12-30.** A runtime function counts as one that can raise unless it
+is in one list, `NEVER_RAISES` (`src/llvm/codegen/unwind.rs`), of the 113 that
+neither panic nor run Flux code. The wrappers are no longer `nounwind`. Windows
+still declares everything `nounwind`, since it catches a panic with SEH.
+
+The landing pads cost nothing measurable: 68 native benchmarks with `-O` run
+1.0007 times the instructions on average, and the binaries are 0.3% smaller.
+
+No test had caught it because every leak test for a caught panic ran without
+`-O`.
+
+Tests:
+
+- `a_caught_panic_releases_what_the_frames_held_with_o_ki394` in
+  `tests/debug/native_debug_heap_tests/collections_and_panics.rs`.
+- `what_a_panic_unwinds_through_is_not_nounwind_ki394` in
+  `tests/native_llvm/llvm_codegen.rs`.
+- `nothing_listed_as_never_raising_reaches_a_panic_ki394` in
+  `src/llvm/codegen/unwind.rs`. It follows the calls in the C runtime, as clang
+  compiles it, from each function on the list, and names the path to a panic. It
+  is skipped where there is no clang.
+
 ### KI-385 — On the VM, `unwrap` in a function gives back the option — FIXED 2026-12-29
 
 **Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's `Unwrap` primop (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with handlers from their CFG ([KI-279](#ki-279))
