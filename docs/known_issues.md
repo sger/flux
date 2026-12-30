@@ -1083,6 +1083,42 @@ line. So `parity-check --ways llvm,llvm_opt` reports a mismatch for a fixture
 that fails this way. The VM shows the same trace with and without `-O`. A
 fixture can call `run_async`, which gives the same output on both.
 
+### KI-400 — Natively, an uncaught async error prints garbage where its message should be
+
+**Severity:** Medium (the program fails as it should, but nothing says why) · **Area:** native error reports (`flux_report_panic` and `flux_panic_exit`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-30 (ddc73fe9, `vm` and `llvm`, macOS) · **From:** a Windows CI run of pull request #287
+
+```flux
+import Flow.Async exposing (..)
+
+fn body() -> Int with Async { fail(ProtocolError(7, "boom")) }
+
+fn main() with IO { print(run_async(body)) }
+```
+
+The VM prints `ProtocolError` and `boom` (inside Rust debug output, see
+[KI-310](#ki-310)). Natively the message is a byte or more of garbage:
+`error[E1009]: ` and a control character. A failed `Tcp.connect` or a `panic`
+does the same if a `try` ran earlier in the program. Without one, the
+error is still a plain string and prints correctly.
+
+`flux_report_panic` means to turn an error that isn't a string into one:
+
+```c
+if (!flux_is_string_val(msg)) {
+    msg = flux_to_string(msg);
+}
+```
+
+`flux_is_string_val` returns a Flux `Bool`, and `FLUX_FALSE` is 2, so the
+condition never holds. The constructor is then read as if it were a string.
+`flux_panic_exit` does the same when a run is recorded: it writes any heap value
+to the tape as a string.
+
+This also hides a flaky test. On `windows-latest`,
+`native_http_serves_repeated_browser_style_connections` failed once and passed
+on its retry (7198676c). Its program ended with an async error whose message
+was garbage, so what went wrong isn't known.
+
 ### KI-310 — On the VM, an async failure that nothing catches prints the compiler's own form of the error
 
 **Severity:** Low (the message is there, inside Rust debug output) · **Area:** VM, async errors (`src/vm/core_dispatch.rs`, `"AsyncError: {:?}"`) · **Verified:** 2026-12-23 (`fix/ki193`) · **From:** fixing [KI-193](known_issues_resolved.md#ki-193)
