@@ -403,7 +403,8 @@ pub fn ensure_builtin_declared(module: &mut LlvmModule, mapping: &BuiltinMapping
         linkage: Linkage::External,
         name: GlobalId(name.into()),
         sig: LlvmFunctionSig { ret, params, varargs: false, call_conv: CallConv::Ccc },
-        attrs: vec!["nounwind".into()],
+        // @KI-394: many of these panic, such as `parse_int` on bad text.
+        attrs: super::unwind::runtime_decl_attrs(name),
     });
 }
 

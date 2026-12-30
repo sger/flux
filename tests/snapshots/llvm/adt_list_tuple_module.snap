@@ -779,7 +779,7 @@ bb10:
   br label %bb7
 }
 
-define ccc i64 @flux_fold.closure_entry(i64 %closure_raw, ptr %args_ptr, i32 %nargs) nounwind uwtable {
+define ccc i64 @flux_fold.closure_entry(i64 %closure_raw, ptr %args_ptr, i32 %nargs) uwtable {
 entry:
   %arg.0.ptr = getelementptr inbounds i64, ptr %args_ptr, i32 0
   %arg.0 = load i64, ptr %arg.0.ptr, align 8

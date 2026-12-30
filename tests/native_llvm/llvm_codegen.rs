@@ -581,6 +581,42 @@ fn outlines_excess_run_async_with_calls_before_llvm_rendering() {
     assert_eq!(helper.matches("@flux_fiber_run_async_with").count(), 1);
 }
 
+/// @KI-394: LLVM deletes the landing pads of a call to anything `nounwind`, so
+/// nothing a panic unwinds through may be declared so: not a runtime function
+/// that panics or runs Flux code, and not the wrapper a closure is called by.
+#[test]
+fn what_a_panic_unwinds_through_is_not_nounwind_ki394() {
+    let ll = compile_to_llvm_ir(
+        r#"
+effect Ask { ask : (Int) -> Int }
+
+fn risky(n: Int) -> Int { if n > 0 { panic("boom") } else { parse_int("x") } }
+
+fn asks(n: Int) -> Int with Ask { perform Ask.ask(n) }
+
+fn apply(f: (Int) -> Int, n: Int) -> Int { f(n) }
+
+fn main() -> Int {
+    apply(risky, 1) + (asks(1) handle Ask { ask(resume, x) -> risky(resume(x)) })
+}
+"#,
+    );
+    let line = |start: &str, name: &str| {
+        ll.lines()
+            .find(|line| line.starts_with(start) && line.contains(name))
+            .unwrap_or_else(|| panic!("no `{start}` of {name}:\n{ll}"))
+    };
+    for name in ["@flux_panic(", "@flux_parse_int(", "@flux_yield_prompt("] {
+        let declare = line("declare ", name);
+        assert_eq!(declare.contains("nounwind"), cfg!(windows), "{declare}");
+    }
+    let wrapper = line("define ", ".closure_entry(");
+    assert_eq!(wrapper.contains("nounwind"), cfg!(windows), "{wrapper}");
+    // What cannot panic stays `nounwind`, or every frame would pay for it.
+    let dup = line("declare ", "@flux_dup(");
+    assert!(dup.contains("nounwind"), "{dup}");
+}
+
 // ---------------------------------------------------------------------------
 // Snapshot coverage (previously tests/llvm_codegen_snapshots.rs)
 // ---------------------------------------------------------------------------
