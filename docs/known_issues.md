@@ -166,6 +166,150 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-393 — A call to a local or a parameter named like a class method calls the method instead
+
+**Severity:** High (a silent wrong answer on every backend, and a native crash) · **Area:** type inference of calls (`class_method_call_info`, `src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing lambdas for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+fn twice(n: Int) -> Int {
+    let show = \x -> x + n
+    show(1)
+}
+
+fn main() with IO { print(twice(10)) }
+```
+
+It should print `11`. Every backend prints `"1"`, a String from a function that
+returns an Int, because the call goes to `Show`'s `show`. With `-g` it stops
+with E1004 instead. A type annotation on `show` changes nothing, and a
+parameter does the same: `fn apply(show: (Int) -> Int) -> Int { show(1) }`.
+
+A method that takes more arguments fails differently. With `add` in place of
+`show`, the VM stops with E1000 (`wrong number of arguments: want=2, got=1`),
+and the native program crashes with SIGSEGV or prints a garbage number.
+
+`class_method_call_info` skips a name only when it has a recorded span. A local
+or a parameter has none, so it is taken for the method. `names_class_method`, in
+the same file, does look for such a binding. Making the first function check the
+same way gave the right answer on the VM for all of these programs. A nested
+`fn` and a top-level `fn` named `show` already work.
+
+**Workaround:** give the local or the parameter another name.
+
+### KI-392 — Natively, a handled nested function that performs crashes when the clause doesn't resume and the body has work left
+
+**Severity:** High (a native crash; the VM is right) · **Area:** native lowering of `handle`; the cause isn't traced · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing handlers for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+effect Stop { stop: (Int) -> Int }
+
+fn f(limit: Int, n: Int) -> Int {
+    fn go(k: Int) -> Int with Stop { if k > limit { perform Stop.stop(k) } else { 0 } }
+    go(n) + 1 handle Stop { stop(resume, x) -> x * 100 }
+}
+
+fn main() with IO { print(f(3, 5)) }
+```
+
+It should print `500`, and the VM does. The native program dies with SIGSEGV,
+with and without `-O`. Each of these changes makes it work:
+
+- `go(n)` in place of `go(n) + 1`, so nothing is left to do after the call;
+- a clause that resumes, `stop(resume, x) -> resume(x * 100)`;
+- `f(30, 5)`, which never performs.
+
+The captured `limit` doesn't matter: `k > 3` crashes too. With `go` at the top
+level, it works.
+
+**Workaround:** move the nested function to the top level.
+
+### KI-391 — Natively, a long loop that lends a lambda in its last call overflows the stack
+
+**Severity:** Medium (a native crash, only in a long loop and without `-O`) · **Area:** native tail calls; the cause isn't traced · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing lambdas for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+fn run_it(twice: Bool, f: () -> Int) -> Int { if twice { f() + f() } else { f() } }
+fn go(n: Int) -> Int { if n == 0 { 0 } else { run_it(false, \() -> go(n - 1)) } }
+
+fn main() with IO { print(go(1000000)) }
+```
+
+It should print `0`. The VM does, and so does `cargo native … -O`. Without `-O`
+the native program is terminated by signal 10. `go(1000)` works everywhere.
+
+It looks like [KI-148](#ki-148), where a value lent to a borrowed parameter is
+dropped after the call, so the call isn't a jump. Nobody has checked that the
+cause is the same.
+
+**Workaround:** compile with `-O`.
+
+### KI-390 — With `-g`, a constructor built in the argument of a self tail call is a false arity error
+
+**Severity:** Medium (a correct program doesn't compile, only with `-g`) · **Area:** the VM's AST compiler (`compile_tail_call_argument`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O`, and on the VM with `-g` · **From:** checking `-g` for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+data Chain { Stop, Link(Int, Chain) }
+
+fn build(n: Int, acc: Chain) -> Chain {
+    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
+}
+
+fn size(c: Chain) -> Int { match c { Link(_, r) -> 1 + size(r), Stop -> 0 } }
+
+fn main() with IO { print(size(build(3, Stop))) }
+```
+
+It should print `3`, and does without `-g`. With `-g` it stops with E082,
+"Constructor `Link` expects 2 argument(s) but got 0."
+`tests/parity/tail_call_constructor_argument_ki155.flx` fails the same way.
+
+`compile_tail_call_argument` compiles the callee of any call as a value of its
+own. A constructor with fields has no value without its arguments, so it is
+reported. Only a `-g` build compiles such a function from its AST.
+
+**Workaround:** bind the constructor first, `let next = Link(n, acc)`, and pass
+`next`.
+
+### KI-389 — A nested function named like a prelude function is checked against the prelude function's types
+
+**Severity:** Medium (a correct program doesn't compile) · **Area:** the VM's AST compiler (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing nested functions for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+fn outer(xs: List<Int>) -> List<Int> {
+    fn odd(ys: List<Int>) -> List<Int> { match ys { [h | t] -> [h | odd(t)], _ -> [] } }
+    odd(xs)
+}
+
+fn main() with IO { print(outer([1, 2])) }
+```
+
+It should print `[1, 2]`. Every backend rejects it with E300 on the call
+`odd(t)`: "argument 1 to `odd` does not match the imported boundary type". The
+check uses the types of `odd` in `Flow.Numeric`, which takes an `Int`, and not
+those of the nested function.
+
+**Workaround:** give the nested function another name.
+
+### KI-388 — With debug assertions on, the compiler panics on every program
+
+**Severity:** Medium (no build with debug assertions can compile a program; other builds aren't affected) · **Area:** class collection (`collect_class_declarations_diagnostics`, `src/compiler/mod.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM, with a one-line program · **From:** an AddressSanitizer build for [KI-276](known_issues_resolved.md#ki-276)
+
+```sh
+echo 'fn main() with IO { print(1) }' > one.flx
+CARGO_TARGET_DIR=target/assertions RUSTFLAGS="-C debug-assertions" \
+    cargo run -- one.flx --no-cache
+```
+
+It should print `1`. It compiles the prelude as far as `Eq`, then panics with
+"the class prelude must collect cleanly" and a list of E445 errors, such as "No
+instance for `Eq<List<a>>` (required by `Ord<List<a>>`)."
+
+`collect_class_declarations_diagnostics` registers the prelude's classes for the
+next module and asserts that this reports nothing. The dev profile turns debug
+assertions off, and without them the errors are thrown away, so no ordinary
+build shows this. Why the `Eq` instances are missing at that point isn't traced,
+and neither is whether an ordinary build suffers from it.
+
 ### KI-387 — Natively, a `return` out of a handled body never releases the handler
 
 **Severity:** Low (a leak for each such `return`; the output is right) · **Area:** native lowering of `handle`; the cause isn't traced · **Verified:** 2026-12-30, at 1289d095, with `--native --leak-check` · **From:** the fixtures for [KI-279](known_issues_resolved.md#ki-279)
