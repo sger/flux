@@ -2,11 +2,18 @@
 //! `flux --stats-json` files phase by phase, as Markdown. Phases match by
 //! name, so a VM file and a native file share only the phases both have.
 //! The times are single runs, so a small difference is noise.
+//!
+//! When both files were written with `--pass-times`, the passes whose time
+//! changed most are compared too.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use serde_json::Value;
+
+/// How many passes the table names.
+const PASSES_SHOWN: usize = 20;
 
 const COUNTS: [&str; 4] = ["source_lines", "globals", "functions", "instruction_bytes"];
 
@@ -60,6 +67,8 @@ fn render(base_name: &str, base: &Value, head_name: &str, head: &Value) -> Strin
         ratio(Some(tb), Some(th))
     );
 
+    render_passes(&mut out, &passes(base), &passes(head));
+
     let (base_counts, head_counts) = (counts(base), counts(head));
     let changed: Vec<&(String, Value)> = head_counts
         .iter()
@@ -76,6 +85,47 @@ fn render(base_name: &str, base: &Value, head_name: &str, head: &Value) -> Strin
         }
     }
     out
+}
+
+/// The passes whose time changed most, when both files have them.
+fn render_passes(out: &mut String, base: &BTreeMap<String, f64>, head: &BTreeMap<String, f64>) {
+    if base.is_empty() || head.is_empty() {
+        return;
+    }
+    let names: BTreeSet<&String> = base.keys().chain(head.keys()).collect();
+    let mut rows: Vec<(&String, Option<f64>, Option<f64>)> = names
+        .into_iter()
+        .map(|name| (name, base.get(name).copied(), head.get(name).copied()))
+        .collect();
+    let change = |(_, b, h): &(&String, Option<f64>, Option<f64>)| {
+        (h.unwrap_or(0.0) - b.unwrap_or(0.0)).abs()
+    };
+    rows.sort_by(|a, b| change(b).total_cmp(&change(a)));
+    let _ = writeln!(out, "\nThe passes that changed most:\n");
+    let _ = writeln!(out, "| Pass | Base | Head | Head / base |\n|:---|---:|---:|---:|");
+    for (name, b, h) in rows.into_iter().take(PASSES_SHOWN) {
+        let _ = writeln!(out, "| `{name}` | {} | {} | {} |", ms(b), ms(h), ratio(b, h));
+    }
+}
+
+/// Every row of the `passes` object, named by where it is in the tree, such
+/// as `compile/core passes/lint`. The steps of the run are under `run`.
+fn passes(stats: &Value) -> BTreeMap<String, f64> {
+    fn collect(found: &mut BTreeMap<String, f64>, around: &str, rows: &Value) {
+        for row in rows.as_array().into_iter().flatten() {
+            if let (Some(name), Some(ms)) = (row["pass"].as_str(), row["ms"].as_f64()) {
+                let path = format!("{around}/{name}");
+                collect(found, &path, &row["passes"]);
+                found.insert(path, ms);
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    collect(&mut found, "run", &stats["passes"]["steps"]);
+    for stage in stats["passes"]["stages"].as_array().into_iter().flatten() {
+        collect(&mut found, stage["stage"].as_str().unwrap_or("?"), &stage["passes"]);
+    }
+    found
 }
 
 /// The top-level counts, then each `modules` count as `modules.<key>`.
@@ -125,5 +175,30 @@ mod tests {
         assert!(text.contains("| total | 1.502 s | 1.0 ms | 0.00x |"), "{text}");
         assert!(text.contains("- `modules.cached`: 0 -> 18"), "{text}");
         assert!(!text.contains("`functions`"), "{text}");
+        assert!(!text.contains("| Pass |"), "{text}");
+    }
+
+    #[test]
+    fn passes_are_compared_by_their_place_in_the_tree() {
+        let stats = |infer: f64, lint: f64| -> Value {
+            serde_json::json!({
+                "phases": [],
+                "passes": {
+                    "steps": [{"pass": "parse", "ms": 1.0, "passes": []}],
+                    "stages": [{"stage": "compile", "passes": [
+                        {"pass": "infer", "ms": infer, "passes": []},
+                        {"pass": "core passes", "ms": 9.0, "passes": [
+                            {"pass": "lint", "ms": lint, "passes": []},
+                        ]},
+                    ]}],
+                },
+            })
+        };
+        let text = render("a.json", &stats(10.0, 4.0), "b.json", &stats(30.0, 5.0));
+        let infer = "| `compile/infer` | 10.0 ms | 30.0 ms | 3.00x |";
+        let lint = "| `compile/core passes/lint` | 4.0 ms | 5.0 ms | 1.25x |";
+        let at = |row: &str| text.find(row).unwrap_or_else(|| panic!("no {row} in {text}"));
+        assert!(at(infer) < at(lint), "{text}");
+        assert!(text.contains("| `run/parse` |"), "{text}");
     }
 }
