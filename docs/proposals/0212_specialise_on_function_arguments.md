@@ -224,12 +224,11 @@ before any statement of that scope, so before its callers. A copy is
 compiled by the CFG compiler only, as it has no source for the AST compiler
 to fall back on.
 
-The CFG compiler can't compile every copy: one that keeps a handler, or
-whose lambda reads a module, is refused (KI-279). Such a copy isn't
-compiled, the copies of its scope are compiled again without it, and a
-caller that names it can't resolve it, so the caller falls back to the AST
-compiler and calls the function it was copied from. That caller runs as it
-did before 0212.
+The CFG compiler can't compile every copy: one that keeps a handler is
+refused (KI-279). Such a copy isn't compiled, the copies of its scope are
+compiled again without it, and a caller that names it can't resolve it, so
+the caller falls back to the AST compiler and calls the function it was
+copied from. That caller runs as it did before 0212.
 
 ### Tests
 
@@ -297,10 +296,12 @@ runs, each run of the build before alternating with one of the build after:
 Every benchmark's output is unchanged. The others run up to 0.8% more
 instructions, and `rec_evenodd` 1.3%, all of it in compiling the program,
 which a run of the VM does each time: with an input of 1, `pyth` runs 0.5% to
-1% more instructions. `pyth` doesn't gain because the AST pass T1
+1% more instructions. `pyth` didn't gain because the AST pass T1
 (`src/ast/type_informed_fold.rs`) inlines `pyth` into `main`, and the VM
-compiles `main` with the AST compiler (KI-279), which calls `fold_int` with
-its closures. The copies that `pyth` itself calls are never reached.
+compiled `main` with the AST compiler (KI-279), which calls `fold_int` with
+its closures. The copies that `pyth` itself calls were never reached. Since
+KI-279's fix `main` calls them, and `pyth` runs 30% fewer instructions than
+just before it.
 
 ## Drawbacks
 [drawbacks]: #drawbacks

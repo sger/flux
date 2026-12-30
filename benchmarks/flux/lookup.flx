@@ -6,8 +6,8 @@ import Flow.Env as Env
 import Flow.Array as Array
 
 // The list of f(1) to f(n), in front of acc.
-// @KI-268: f keeps the element type generic. Were acc a List<Int>, the VM
-// would check every element at each call.
+// @KI-268: f keeps the element type generic. With a List<Int>, the VM used to
+// check every element on each turn.
 fn build(n, f, acc) {
     if n == 0 { acc } else { build(n - 1, f, [f(n) | acc]) }
 }

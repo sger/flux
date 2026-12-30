@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use crate::core::CorePrimOp;
 use crate::runtime::r#async::backend::{FsError, FsErrorKind};
+use crate::runtime::ctor_id::CtorId;
 use crate::runtime::replay::{
     EffectRequest, FsMeta, IoKind, Outcome, ProcOut, TapeBytes, TapeIoError,
 };
@@ -148,15 +149,15 @@ fn value_outcome(op: CorePrimOp, value: &Value) -> Outcome {
 
 fn adt_outcome(op: CorePrimOp, adt: &AdtValue) -> Outcome {
     let field = |index: usize| adt.fields.get(index);
-    match adt.constructor.as_str() {
+    match adt.constructor.name() {
         "Ok" => match field(0) {
             Some(inner) => Outcome::Ok(Box::new(value_outcome(op, inner))),
             None => Outcome::Ok(Box::new(Outcome::Unit)),
         },
         "Err" => match field(0) {
-            Some(Value::Adt(error)) if error.constructor.as_str() == "IoError" => {
+            Some(Value::Adt(error)) if error.constructor.name() == "IoError" => {
                 let kind = match error.fields.get(0) {
-                    Some(Value::AdtUnit(name)) => IoKind::from_constructor(name),
+                    Some(Value::AdtUnit(name)) => IoKind::from_constructor(name.name()),
                     _ => IoKind::Other,
                 };
                 Outcome::Err(TapeIoError {
@@ -255,7 +256,7 @@ fn string(text: TapeBytes) -> Value {
 
 fn adt(constructor: &str, fields: Vec<Value>) -> Value {
     Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new(constructor.to_string()),
+        constructor: CtorId::new(constructor),
         fields: AdtFields::from_vec(fields),
     }))
 }

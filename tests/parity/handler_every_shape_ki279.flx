@@ -1,0 +1,90 @@
+// parity: vm, llvm, vm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: Every shape of handler that the VM compiled with its AST compiler
+//      (KI-279): a clause that resumes at once, twice or never, one with a
+//      state, clauses that read captures, handles in each other's bodies and
+//      clauses, a value read after the handle, and a `return` in the handled
+//      body.
+// parity-expected-stdout-begin
+// [21, 1, 2]
+// [3, 3, 30]
+// [(true, true), (true, false), (false, true), (false, false)]
+// 500
+// 1
+// (16, 3)
+// 60
+// (4, 4000)
+// parity-expected-stdout-end
+effect Ask { ask: () -> Int }
+effect Pick { pick: () -> Bool }
+effect Stop { stop: (Int) -> Int }
+effect Cell { get: () -> Int, put: (Int) -> () }
+
+fn asked() -> Int with Ask { perform Ask.ask() * 2 }
+
+fn answered(n: Int, xs: List<Int>) -> List<Int> {
+    let got = asked() + perform Ask.ask() handle Ask { ask(resume) -> resume(n + len(xs)) }
+    [got | xs]
+}
+
+fn both(n: Int) -> List<Int> {
+    (if perform Pick.pick() { [n] } else { [n, n * 10] }) handle Pick {
+        pick(resume) -> append(resume(true), resume(false))
+    }
+}
+
+fn pairs() -> List<(Bool, Bool)> {
+    [(perform Pick.pick(), perform Pick.pick())] handle Pick {
+        pick(resume) -> append(resume(true), resume(false))
+    }
+}
+
+fn over(limit: Int, xs: List<Int>) -> Int with Stop {
+    match xs { [h | t] -> if h > limit { perform Stop.stop(h) } else { over(limit, t) }, _ -> 0 }
+}
+
+fn first_over(limit: Int, xs: List<Int>) -> Int {
+    over(limit, xs) + 1 handle Stop { stop(resume, x) -> x * 100 }
+}
+
+fn add_all(xs: List<Int>) -> Int with Cell {
+    match xs {
+        [h | t] -> do {
+            perform Cell.put(perform Cell.get() + h)
+            add_all(t)
+        },
+        _ -> perform Cell.get(),
+    }
+}
+
+fn summed(xs: List<Int>, start: Int) -> (Int, Int) {
+    let total = add_all(xs) handle Cell(start) {
+        get(resume, s) -> resume(s, s),
+        put(resume, v, _s) -> resume((), v)
+    }
+    (total, len(xs))
+}
+
+fn nested(n: Int) -> Int {
+    let inner = (asked() + (asked() handle Ask { ask(resume) -> resume(perform Ask.ask() + 1) }))
+        handle Ask { ask(resume) -> resume(n) }
+    inner + (if perform Pick.pick() { inner } else { 0 }) handle Pick { pick(resume) -> resume(true) }
+}
+
+fn returned(n: Int) -> Int {
+    do {
+        if n > 3 { return n * 1000 }
+        asked()
+    } handle Ask { ask(resume) -> resume(n) }
+}
+
+fn main() with IO {
+    print(answered(5, [1, 2]))
+    print(both(3))
+    print(pairs())
+    print(first_over(3, [1, 5, 9]))
+    print(first_over(30, [1, 5, 9]))
+    print(summed([1, 2, 3], 10))
+    print(nested(7))
+    print((returned(2), returned(4)))
+}

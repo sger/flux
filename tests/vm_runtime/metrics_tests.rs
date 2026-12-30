@@ -216,3 +216,91 @@ fn compiler_allocations_grow_with_the_number_of_functions_ki154() {
     let many = allocations("many", 1000) - one;
     assert!(many < few * 6, "250 functions take {few} allocations and 1,000 take {many}");
 }
+
+/// The VM's allocations for `source`, with `TURNS` replaced by a small number
+/// and by one that is 1,000 larger.
+fn allocations_of_1000_more_turns(source: &str) -> u64 {
+    let allocations = |turns: &str| {
+        let metrics = metrics_of(&source.replace("TURNS", turns), &["--no-cache"]);
+        metrics["vm_allocs"]
+    };
+    let few = allocations("1000");
+    allocations("2000").saturating_sub(few)
+}
+
+/// Finding the matching arm compares constructors, and a constructor without
+/// fields needs no memory.
+#[test]
+fn a_constructor_test_allocates_nothing_ki277() {
+    let more = allocations_of_1000_more_turns(
+        r#"
+data Color { Red, Green, Blue }
+
+fn total(n: Int, color: Color) -> Int {
+    if n == 0 { 0 } else {
+        match color {
+            Red -> 1 + total(n - 1, Green),
+            Green -> 2 + total(n - 1, Blue),
+            Blue -> 3 + total(n - 1, Red),
+        }
+    }
+}
+
+fn main() with IO {
+    print(total(TURNS, Red))
+}
+"#,
+    );
+    assert!(more < 100, "1,000 more turns make {more} more allocations");
+}
+
+/// A function that calls itself in tail position is a loop: a turn moves the
+/// arguments and starts again.
+#[test]
+fn a_self_tail_call_allocates_nothing_ki278() {
+    let more = allocations_of_1000_more_turns(
+        r#"
+fn turn(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { turn(n - 1, acc + 1) }
+}
+
+fn main() with IO {
+    print(turn(TURNS, 0))
+}
+"#,
+    );
+    assert!(more < 100, "1,000 more turns make {more} more allocations");
+}
+
+/// Reading a parameter, passing it on and looking inside it only move a
+/// value that already exists.
+#[test]
+fn moving_a_value_allocates_nothing_ki276() {
+    let more = allocations_of_1000_more_turns(
+        r#"
+data Tree { Leaf, Node(Tree, Int, Tree) }
+
+fn first(xs: List<Int>) -> Int { match xs { [x | _] -> x, _ -> 0 } }
+fn top(tree: Tree) -> Int { match tree { Node(_, n, _) -> n, Leaf -> 0 } }
+fn inside(found: Option<Int>) -> Int { match found { Some(n) -> n, None -> 0 } }
+fn left(pair: (Int, Int)) -> Int { pair.0 }
+fn same(text: String, items: Array<Int>, n: Int) -> Int { if text == "a" { n } else { 0 } }
+
+fn total(
+    n: Int, xs: List<Int>, tree: Tree, found: Option<Int>, pair: (Int, Int),
+    text: String, items: Array<Int>, f: (Int) -> Int
+) -> Int {
+    if n == 0 { 0 } else {
+        let here = first(xs) + top(tree) + inside(found) + left(pair) + same(text, items, 1) + f(n)
+        here + total(n - 1, xs, tree, found, pair, text, items, f)
+    }
+}
+
+fn main() with IO {
+    let k = 2
+    print(total(TURNS, [1, 2], Node(Leaf, 3, Leaf), Some(4), (5, 6), "a", [|7|], \(x: Int) -> x + k))
+}
+"#,
+    );
+    assert!(more < 100, "1,000 more turns make {more} more allocations");
+}

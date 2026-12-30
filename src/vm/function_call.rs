@@ -63,9 +63,12 @@ impl VM {
         shell.frames.clear();
         shell.frames.push(frame);
         shell.stack.clear();
-        shell
-            .stack
-            .extend(self.stack[entry_sp..resume_slot].iter().map(super::slot::from_slot_ref));
+        // The caller drops these slots next, so their references move.
+        shell.stack.extend(
+            self.stack[entry_sp..resume_slot]
+                .iter_mut()
+                .map(|slot| super::slot::from_slot(std::mem::replace(slot, super::slot::uninit()))),
+        );
         shell.sp = resume_slot;
         shell.entry_sp = entry_sp;
         shell.entry_frame_index = frame_index.saturating_sub(1);
@@ -139,7 +142,7 @@ impl VM {
             if argument_index >= num_args {
                 break;
             }
-            let actual = self.stack_get(args_start + argument_index);
+            let actual = self.view(args_start + argument_index);
             if !expected.matches_value(&actual, self) {
                 let expected_name = expected.type_name();
                 let actual_type = actual.type_name();
@@ -205,7 +208,8 @@ impl VM {
     pub(super) fn execute_call(&mut self, num_args: usize) -> Result<(), String> {
         let callee_idx = self.sp - 1 - num_args;
 
-        match self.stack_get(callee_idx) {
+        // The frame takes over the slot's reference.
+        match self.stack_take(callee_idx) {
             Value::Closure(closure) => self.call_closure(closure, num_args),
             other => Err(self.runtime_error_enhanced(&NOT_A_FUNCTION, &[other.type_name()])),
         }
@@ -251,8 +255,7 @@ impl VM {
             let extras = num_args - expected;
             if expected > 0 {
                 for i in 1..expected {
-                    let value = self.stack_get(args_start + extras + i);
-                    self.stack_set(args_start + i, value);
+                    self.stack[args_start + i] = self.copy_slot(args_start + extras + i);
                 }
                 self.reset_sp(self.sp - extras)?;
                 num_args = expected;
@@ -282,9 +285,8 @@ impl VM {
             self.exit_cost_centre();
         }
         let callee_idx = self.sp - 1 - num_args;
-        let callee_val = self.stack_get(callee_idx);
-        match &callee_val {
-            Value::Closure(closure) => self.tail_call_closure(closure.clone(), num_args),
+        match self.stack_take(callee_idx) {
+            Value::Closure(closure) => self.tail_call_closure(closure, num_args),
             other => Err(self.runtime_error_enhanced(&NOT_A_FUNCTION, &[other.type_name()])),
         }
     }
@@ -301,31 +303,55 @@ impl VM {
             self.debug_note_tail_call();
         }
 
+        self.restart_frame(num_args, closure.function.max_stack, closure.function.num_locals)?;
+        self.current_frame_mut().closure = closure;
+        Ok(())
+    }
+
+    /// A tail call from the running function to itself.
+    ///
+    /// @KI-278: it doesn't check the arguments against the function's
+    /// contract. The first call did that, and a turn passes what the typed
+    /// program computed from checked values. The check takes time on every
+    /// turn, and for a list it takes as long as the list.
+    pub(super) fn execute_tail_call_self(&mut self, num_args: usize) -> Result<(), String> {
+        if self.profiling {
+            self.exit_cost_centre();
+        }
+        let function = &self.current_frame().closure.function;
+        let (parameters, max_stack, num_locals) =
+            (function.num_parameters, function.max_stack, function.num_locals);
+        if num_args != parameters {
+            return Err(format!("wrong number of arguments: want={parameters}, got={num_args}"));
+        }
+        if self.debugger.is_some() {
+            self.debug_note_tail_call();
+        }
+        self.restart_frame(num_args, max_stack, num_locals)
+    }
+
+    /// Moves the arguments on top of the stack into the current frame's first
+    /// slots, and goes to its first instruction.
+    fn restart_frame(
+        &mut self,
+        num_args: usize,
+        max_stack: usize,
+        num_locals: usize,
+    ) -> Result<(), String> {
         let base_pointer = self.current_frame().base_pointer;
-
-        // CRITICAL: Pre-copy arguments to handle cases like f(x, x) where
-        // multiple arguments reference the same local
-        self.tail_arg_scratch.clear();
-        self.tail_arg_scratch.reserve(num_args);
+        let first_arg = self.sp - num_args;
+        // An argument is never below its parameter's slot, so writing the
+        // parameters in order can't lose one that is still to be moved.
+        debug_assert!(base_pointer <= first_arg);
         for i in 0..num_args {
-            self.tail_arg_scratch.push(self.stack[self.sp - num_args + i].clone());
+            self.stack.swap(base_pointer + i, first_arg + i);
         }
-
-        // Overwrite old locals with new arguments
-        for (i, arg) in self.tail_arg_scratch.drain(..).enumerate() {
-            self.stack[base_pointer + i] = arg;
-        }
-
-        // Reset stack pointer and instruction pointer
-        let max_stack = closure.function.max_stack;
         self.ensure_stack_capacity_with_headroom(
             base_pointer + max_stack,
             super::STACK_PREGROW_HEADROOM,
         )?;
-        self.reset_sp(base_pointer + closure.function.num_locals)?;
+        self.reset_sp(base_pointer + num_locals)?;
         self.current_frame_mut().ip = 0;
-        self.current_frame_mut().closure = closure;
-
         Ok(())
     }
 
@@ -340,7 +366,7 @@ impl VM {
                 let func = func.clone();
                 let mut free = Vec::with_capacity(num_free);
                 for i in 0..num_free {
-                    free.push(self.stack_get(self.sp - num_free + i));
+                    free.push(self.stack_take(self.sp - num_free + i));
                 }
                 self.reset_sp(self.sp - num_free)?;
                 let closure = Closure::new(func, free);

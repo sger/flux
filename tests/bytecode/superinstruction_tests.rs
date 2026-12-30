@@ -212,10 +212,9 @@ fn call2_fuses_call_with_two_args() {
 fn tail_call1_fuses_tail_call_with_one_arg() {
     let asm = all_functions_asm(
         r#"
-        fn countdown(n) {
-            if n <= 0 { 0 } else { countdown(n - 1) }
-        }
-        countdown(5)
+        fn odd(n) { if n <= 0 { 0 } else { even(n - 1) } }
+        fn even(n) { odd(n) }
+        even(5)
     "#,
     );
     assert!(asm.contains("OpTailCall1"), "expected OpTailCall1:\n{asm}");

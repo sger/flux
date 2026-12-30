@@ -5,6 +5,7 @@ use crate::{
         closure::Closure,
         compiled_function::CompiledFunction,
         cons_cell::ConsCell,
+        ctor_id::CtorId,
         frame::Frame,
         value::{AdtFields, AdtValue, Value},
         yield_state::Yielding,
@@ -265,12 +266,12 @@ fn dispatch_op_get_local_index_reads_collection_from_local() {
 #[test]
 fn dispatch_op_get_local_is_adt_pushes_match_result() {
     let mut vm = new_vm();
-    vm.constants.push(super::slot::to_slot(Value::String(Rc::new("Node".to_string()))));
+    vm.constants.push(super::slot::to_slot(Value::AdtUnit(CtorId::new("Node"))));
     vm.frames[0] = Frame::new(vm.frames[0].closure.clone(), 0);
     vm.stack_set(
         0,
         Value::Adt(Rc::new(AdtValue {
-            constructor: Rc::new("Node".to_string()),
+            constructor: CtorId::new("Node"),
             fields: AdtFields::from_vec(vec![Value::Integer(1)]),
         })),
     );
@@ -371,7 +372,7 @@ fn dispatch_op_tail_call1_reuses_current_frame() {
 #[test]
 fn dispatch_op_make_adt_moves_fields_from_stack() {
     let mut vm = new_vm();
-    vm.constants.push(super::slot::to_slot(Value::String(Rc::new("Node".to_string()))));
+    vm.constants.push(super::slot::to_slot(Value::AdtUnit(CtorId::new("Node"))));
     vm.stack_set(0, Value::Integer(1));
     vm.stack_set(1, Value::Integer(2));
     vm.sp = 2;
@@ -383,7 +384,7 @@ fn dispatch_op_make_adt_moves_fields_from_stack() {
     assert_eq!(vm.sp, 1);
     assert!(matches!(vm.stack_get(0), Value::Adt(_)));
     let adt_val = vm.stack_get(0);
-    assert_eq!(adt_val.adt_constructor(), Some("Node"));
+    assert_eq!(adt_val.adt_constructor(), Some(CtorId::new("Node")));
     assert_eq!(adt_val.adt_clone_two_fields(), Some((Value::Integer(1), Value::Integer(2))));
     assert!(matches!(vm.stack_get(1), Value::Uninit));
 }
@@ -392,7 +393,7 @@ fn dispatch_op_make_adt_moves_fields_from_stack() {
 fn dispatch_op_adt_field_reuses_unshared_adt_payload() {
     let mut vm = new_vm();
     vm.push(Value::Adt(Rc::new(AdtValue {
-        constructor: Rc::new("Node".to_string()),
+        constructor: CtorId::new("Node"),
         fields: AdtFields::from_vec(vec![Value::Integer(10), Value::Integer(20)]),
     })))
     .unwrap();
@@ -520,10 +521,10 @@ fn dispatch_op_reuse_cons_reuses_unique_allocation() {
 #[test]
 fn dispatch_op_reuse_adt_reuses_unique_allocation() {
     let mut vm = new_vm();
-    vm.constants.push(super::slot::to_slot(Value::String(Rc::new("Node".to_string()))));
+    vm.constants.push(super::slot::to_slot(Value::AdtUnit(CtorId::new("Node"))));
 
     let original = Rc::new(AdtValue {
-        constructor: Rc::new("Old".to_string()),
+        constructor: CtorId::new("Old"),
         fields: AdtFields::from_vec(vec![Value::Integer(1), Value::Integer(2)]),
     });
     let original_ptr = Rc::as_ptr(&original);
@@ -540,7 +541,7 @@ fn dispatch_op_reuse_adt_reuses_unique_allocation() {
     match result {
         Value::Adt(rc) => {
             assert_eq!(Rc::as_ptr(&rc), original_ptr);
-            assert_eq!(rc.constructor.as_ref(), "Node");
+            assert_eq!(rc.constructor.name(), "Node");
             assert_eq!(
                 rc.fields.clone().into_two(),
                 Some((Value::Integer(10), Value::Integer(20)))
@@ -579,10 +580,10 @@ fn dispatch_op_reuse_cons_mask_preserves_unchanged_fields() {
 #[test]
 fn dispatch_op_reuse_adt_mask_preserves_unchanged_fields() {
     let mut vm = new_vm();
-    vm.constants.push(super::slot::to_slot(Value::String(Rc::new("Node".to_string()))));
+    vm.constants.push(super::slot::to_slot(Value::AdtUnit(CtorId::new("Node"))));
 
     let original = Rc::new(AdtValue {
-        constructor: Rc::new("Node".to_string()),
+        constructor: CtorId::new("Node"),
         fields: AdtFields::from_vec(vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)]),
     });
     let original_ptr = Rc::as_ptr(&original);
@@ -601,7 +602,7 @@ fn dispatch_op_reuse_adt_mask_preserves_unchanged_fields() {
     match result {
         Value::Adt(rc) => {
             assert_eq!(Rc::as_ptr(&rc), original_ptr);
-            assert_eq!(rc.constructor.as_ref(), "Node");
+            assert_eq!(rc.constructor.name(), "Node");
             assert_eq!(
                 rc.fields.clone().into_iter().collect::<Vec<_>>(),
                 vec![Value::Integer(10), Value::Integer(2), Value::Integer(30)]

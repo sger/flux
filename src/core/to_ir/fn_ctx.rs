@@ -6,7 +6,7 @@ use crate::{
         BlockId, FunctionId, IrBlock, IrCallTarget, IrExpr, IrFunction, IrFunctionOrigin, IrInstr,
         IrMetadata, IrParam, IrTerminator, IrType, IrVar,
     },
-    core::{CoreBinderId, CoreExpr, CoreTag, CoreType},
+    core::{CoreBinder, CoreBinderId, CoreExpr, CoreTag, CoreType},
     diagnostics::position::Span,
     syntax::{Identifier, effect_expr::EffectExpr, type_expr::TypeExpr},
 };
@@ -428,6 +428,7 @@ impl<'a> FnCtx<'a> {
                     // As the native backend's Core path: every resume is
                     // delimited, which is right for any clause.
                     kind: crate::aether::tail_resumptive::HandleKind::Captured,
+                    never_resumes: false,
                     body_entry: body_block_id,
                     body_result: dest, // will be set below via jump arg
                     dest,
@@ -471,17 +472,7 @@ impl<'a> FnCtx<'a> {
                 });
                 dest
             }
-            AetherExpr::Lam { params, param_types, result_ty, body, span } => self
-                .lower_lam_as_closure_aether(
-                    None,
-                    None,
-                    params,
-                    param_types,
-                    result_ty.as_ref(),
-                    body,
-                    *span,
-                    expr,
-                ),
+            AetherExpr::Lam { .. } => self.lower_lams_as_closures_aether(&[], &[expr])[0],
             AetherExpr::App { func, args, span } => {
                 let arg_vars: Vec<IrVar> = args.iter().map(|a| self.lower_expr_aether(a)).collect();
                 let dest = self.ctx.alloc_var();
@@ -559,68 +550,23 @@ impl<'a> FnCtx<'a> {
             }
             AetherExpr::LetRec { var, rhs, body, .. } => {
                 let rhs_var = match rhs.as_ref() {
-                    AetherExpr::Lam { params, param_types, result_ty, body, span } => {
-                        let placeholder = self.ctx.alloc_var();
-                        self.emit(IrInstr::Assign {
-                            dest: placeholder,
-                            expr: IrExpr::LoadName(var.name),
-                            metadata: IrMetadata::empty(),
-                        });
-                        self.with_bound_var(var.id, var.name, placeholder, |this| {
-                            this.lower_lam_as_closure_aether(
-                                Some(var.name),
-                                Some(var.id),
-                                params,
-                                param_types,
-                                result_ty.as_ref(),
-                                body,
-                                *span,
-                                rhs.as_ref(),
-                            )
-                        })
+                    lam @ AetherExpr::Lam { .. } => {
+                        self.lower_lams_as_closures_aether(&[*var], &[lam])[0]
                     }
-                    _ => self.lower_expr_aether(rhs),
+                    rhs => self.lower_expr_aether(rhs),
                 };
                 self.with_bound_var(var.id, var.name, rhs_var, |this| this.lower_expr_aether(body))
             }
-            AetherExpr::LetRecGroup { bindings, body, span } => {
-                let mut placeholders = Vec::with_capacity(bindings.len());
-                for (var, _) in bindings {
-                    let placeholder = self.ctx.alloc_var();
-                    self.emit(IrInstr::Assign {
-                        dest: placeholder,
-                        expr: IrExpr::LoadName(var.name),
-                        metadata: IrMetadata::from_span(*span),
-                    });
-                    self.env.insert(var.id, placeholder);
+            AetherExpr::LetRecGroup { bindings, body, .. } => {
+                let names: Vec<CoreBinder> = bindings.iter().map(|(var, _)| *var).collect();
+                let lams: Vec<&AetherExpr> = bindings.iter().map(|(_, rhs)| &**rhs).collect();
+                let closures = self.lower_lams_as_closures_aether(&names, &lams);
+                for (var, closure) in names.iter().zip(closures) {
+                    self.env.insert(var.id, closure);
                     self.binder_names.insert(var.id, var.name);
-                    placeholders.push((var, placeholder));
-                }
-
-                let mut rhs_vars = Vec::with_capacity(bindings.len());
-                for (var, rhs) in bindings {
-                    let rhs_var = match rhs.as_ref() {
-                        AetherExpr::Lam { params, param_types, result_ty, body, span } => self
-                            .lower_lam_as_closure_aether(
-                                Some(var.name),
-                                Some(var.id),
-                                params,
-                                param_types,
-                                result_ty.as_ref(),
-                                body,
-                                *span,
-                                rhs.as_ref(),
-                            ),
-                        _ => self.lower_expr_aether(rhs),
-                    };
-                    rhs_vars.push((var, rhs_var));
-                }
-
-                for (var, rhs_var) in &rhs_vars {
-                    self.env.insert(var.id, *rhs_var);
                 }
                 let result = self.lower_expr_aether(body);
-                for (var, _) in bindings {
+                for var in &names {
                     self.env.remove(&var.id);
                     self.binder_names.remove(&var.id);
                 }
@@ -730,6 +676,7 @@ impl<'a> FnCtx<'a> {
                         handlers,
                         parameter.is_some(),
                     ),
+                    never_resumes: crate::aether::tail_resumptive::never_resumes(handlers),
                     body_entry: body_block_id,
                     body_result: dest,
                     dest,

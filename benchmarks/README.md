@@ -1563,10 +1563,10 @@ decides it, so there is one program. Koka's port is the borrowing one.
 Unlike Koka's, the closure reads the round it is in. Otherwise a compiler could search once
 and keep the answer.
 
-The list is built through a function argument, which keeps its element type generic. With a
-`List<Int>` the VM checks every element at every call
-([KI-268](../docs/known_issues.md#ki-268)), and building the list would take time that
-grows with the square of its length.
+The list is built through a function argument, which keeps its element type generic. When this
+was written, a loop over a `List<Int>` took time on the VM that grew with the square of its
+length ([KI-268](../docs/known_issues.md#ki-268)). A function that calls itself in tail
+position no longer does.
 
 Sources:
 

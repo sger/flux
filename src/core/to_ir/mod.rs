@@ -24,7 +24,7 @@ mod case;
 mod closure;
 pub(super) mod fn_ctx;
 pub mod free_vars;
-mod primop;
+pub(crate) mod primop;
 
 pub use free_vars::collect_free_vars_core;
 

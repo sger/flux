@@ -1,0 +1,21 @@
+// parity: vm, llvm, vm_cached, vm_opt, llvm_opt
+// expect: success
+// bug: On the VM, a function whose body is a `handle` with a computed initial
+//      state returned that state (KI-221).
+// parity-expected-stdout-begin
+// 4
+// parity-expected-stdout-end
+effect Counter { next: () -> Int }
+
+fn count_twice() -> Int with Counter {
+    let a = perform Counter.next()
+    a + perform Counter.next()
+}
+
+fn start() -> List<Int> { [1, 2] }
+
+fn counted() -> Int {
+    count_twice() handle Counter(start()) { next(resume, state) -> resume(len(state), state) }
+}
+
+fn main() with IO { print(counted()) }

@@ -166,6 +166,187 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-393 — A call to a local or a parameter named like a class method calls the method instead
+
+**Severity:** High (a silent wrong answer on every backend, and a native crash) · **Area:** type inference of calls (`class_method_call_info`, `src/ast/type_infer/expression/calls.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing lambdas for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+fn twice(n: Int) -> Int {
+    let show = \x -> x + n
+    show(1)
+}
+
+fn main() with IO { print(twice(10)) }
+```
+
+It should print `11`. Every backend prints `"1"`, a String from a function that
+returns an Int, because the call goes to `Show`'s `show`. With `-g` it stops
+with E1004 instead. A type annotation on `show` changes nothing, and a
+parameter does the same: `fn apply(show: (Int) -> Int) -> Int { show(1) }`.
+
+A method that takes more arguments fails differently. With `add` in place of
+`show`, the VM stops with E1000 (`wrong number of arguments: want=2, got=1`),
+and the native program crashes with SIGSEGV or prints a garbage number.
+
+`class_method_call_info` skips a name only when it has a recorded span. A local
+or a parameter has none, so it is taken for the method. `names_class_method`, in
+the same file, does look for such a binding. Making the first function check the
+same way gave the right answer on the VM for all of these programs. A nested
+`fn` and a top-level `fn` named `show` already work.
+
+**Workaround:** give the local or the parameter another name.
+
+### KI-392 — Natively, a handled nested function that performs crashes when the clause doesn't resume and the body has work left
+
+**Severity:** High (a native crash; the VM is right) · **Area:** native lowering of `handle`; the cause isn't traced · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing handlers for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+effect Stop { stop: (Int) -> Int }
+
+fn f(limit: Int, n: Int) -> Int {
+    fn go(k: Int) -> Int with Stop { if k > limit { perform Stop.stop(k) } else { 0 } }
+    go(n) + 1 handle Stop { stop(resume, x) -> x * 100 }
+}
+
+fn main() with IO { print(f(3, 5)) }
+```
+
+It should print `500`, and the VM does. The native program dies with SIGSEGV,
+with and without `-O`. Each of these changes makes it work:
+
+- `go(n)` in place of `go(n) + 1`, so nothing is left to do after the call;
+- a clause that resumes, `stop(resume, x) -> resume(x * 100)`;
+- `f(30, 5)`, which never performs.
+
+The captured `limit` doesn't matter: `k > 3` crashes too. With `go` at the top
+level, it works.
+
+**Workaround:** move the nested function to the top level.
+
+### KI-391 — Natively, a long loop that lends a lambda in its last call overflows the stack
+
+**Severity:** Medium (a native crash, only in a long loop and without `-O`) · **Area:** native tail calls; the cause isn't traced · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing lambdas for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+fn run_it(twice: Bool, f: () -> Int) -> Int { if twice { f() + f() } else { f() } }
+fn go(n: Int) -> Int { if n == 0 { 0 } else { run_it(false, \() -> go(n - 1)) } }
+
+fn main() with IO { print(go(1000000)) }
+```
+
+It should print `0`. The VM does, and so does `cargo native … -O`. Without `-O`
+the native program is terminated by signal 10. `go(1000)` works everywhere.
+
+It looks like [KI-148](#ki-148), where a value lent to a borrowed parameter is
+dropped after the call, so the call isn't a jump. Nobody has checked that the
+cause is the same.
+
+**Workaround:** compile with `-O`.
+
+### KI-390 — With `-g`, a constructor built in the argument of a self tail call is a false arity error
+
+**Severity:** Medium (a correct program doesn't compile, only with `-g`) · **Area:** the VM's AST compiler (`compile_tail_call_argument`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O`, and on the VM with `-g` · **From:** checking `-g` for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+data Chain { Stop, Link(Int, Chain) }
+
+fn build(n: Int, acc: Chain) -> Chain {
+    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
+}
+
+fn size(c: Chain) -> Int { match c { Link(_, r) -> 1 + size(r), Stop -> 0 } }
+
+fn main() with IO { print(size(build(3, Stop))) }
+```
+
+It should print `3`, and does without `-g`. With `-g` it stops with E082,
+"Constructor `Link` expects 2 argument(s) but got 0."
+`tests/parity/tail_call_constructor_argument_ki155.flx` fails the same way.
+
+`compile_tail_call_argument` compiles the callee of any call as a value of its
+own. A constructor with fields has no value without its arguments, so it is
+reported. Only a `-g` build compiles such a function from its AST.
+
+**Workaround:** bind the constructor first, `let next = Link(n, acc)`, and pass
+`next`.
+
+### KI-389 — A nested function named like a prelude function is checked against the prelude function's types
+
+**Severity:** Medium (a correct program doesn't compile) · **Area:** the VM's AST compiler (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing nested functions for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+fn outer(xs: List<Int>) -> List<Int> {
+    fn odd(ys: List<Int>) -> List<Int> { match ys { [h | t] -> [h | odd(t)], _ -> [] } }
+    odd(xs)
+}
+
+fn main() with IO { print(outer([1, 2])) }
+```
+
+It should print `[1, 2]`. Every backend rejects it with E300 on the call
+`odd(t)`: "argument 1 to `odd` does not match the imported boundary type". The
+check uses the types of `odd` in `Flow.Numeric`, which takes an `Int`, and not
+those of the nested function.
+
+**Workaround:** give the nested function another name.
+
+### KI-388 — With debug assertions on, the compiler panics on every program
+
+**Severity:** Medium (no build with debug assertions can compile a program; other builds aren't affected) · **Area:** class collection (`collect_class_declarations_diagnostics`, `src/compiler/mod.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM, with a one-line program · **From:** an AddressSanitizer build for [KI-276](known_issues_resolved.md#ki-276)
+
+```sh
+echo 'fn main() with IO { print(1) }' > one.flx
+CARGO_TARGET_DIR=target/assertions RUSTFLAGS="-C debug-assertions" \
+    cargo run -- one.flx --no-cache
+```
+
+It should print `1`. It compiles the prelude as far as `Eq`, then panics with
+"the class prelude must collect cleanly" and a list of E445 errors, such as "No
+instance for `Eq<List<a>>` (required by `Ord<List<a>>`)."
+
+`collect_class_declarations_diagnostics` registers the prelude's classes for the
+next module and asserts that this reports nothing. The dev profile turns debug
+assertions off, and without them the errors are thrown away, so no ordinary
+build shows this. Why the `Eq` instances are missing at that point isn't traced,
+and neither is whether an ordinary build suffers from it.
+
+### KI-387 — Natively, a `return` out of a handled body never releases the handler
+
+**Severity:** Low (a leak for each such `return`; the output is right) · **Area:** native lowering of `handle`; the cause isn't traced · **Verified:** 2026-12-30, at 1289d095, with `--native --leak-check` · **From:** the fixtures for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+effect Ask { ask: () -> Int }
+
+fn returned(n: Int) -> Int {
+    do {
+        if n > 3 { return n * 1000 }
+        perform Ask.ask()
+    } handle Ask { ask(resume) -> resume(n) }
+}
+
+fn main() with IO { print((returned(2), returned(4))) }
+```
+
+It prints `(2, 4000)`, as it should. In `tests/parity/handler_every_shape_ki279.flx`
+the leak check finds 7 blocks live at exit, the first an effect handler, and
+none without the call that returns early.
+
+### KI-386 — Natively, a module's function that calls itself by its qualified name leaks the list it is given
+
+**Severity:** Medium (a leak that grows with the list; the output is right) · **Area:** native reference counting for a call through the module's own name; the cause isn't traced · **Verified:** 2026-12-30, at 1289d095, with `--native --leak-check` · **From:** the fixtures for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+module M.A {
+    public fn qual(xs: List<Int>, acc: Int) -> Int {
+        match xs { [_ | r] -> A.qual(r, acc + 1), _ -> acc }
+    }
+}
+```
+
+Called on a list of 10 elements that nothing else holds, `A.qual` returns 10
+and leaves 9 cells live at exit. With `qual(r, acc + 1)` in place of
+`A.qual(r, acc + 1)`, nothing leaks.
+
 ### KI-382 — A module imported on two lines adds a false duplicate instance error to a real one
 
 **Severity:** Low (an extra error on a program that is wrong anyway) · **Area:** reading a module's interface (`preload_module_interface` and `merge_imported_public_instances`, `src/compiler/mod.rs`) · **Verified:** 2026-12-28 (1de058b8, `vm` and `llvm`) · **From:** making native builds compile each module once less, where the error stopped 11 tests
@@ -1256,9 +1437,9 @@ out of its sequence, so its VM time is quadratic in the sequence's length.
 Deciding the fix means choosing the unit: bytes, as `string_len` and the C
 runtime use, or characters, as the VM's slice uses.
 
-### KI-288 — On the VM, a panic inside a lambda is reported at `<unknown>:0:1`
+### KI-288 — With `-g` on the VM, a panic inside a lambda is reported at `<unknown>:0:1`
 
-**Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-12 (30d72a40), with and without `-O` · **From:** proposal 0212 on the VM
+**Severity:** Low (the error's place only; the program stops as it should) · **Area:** how the VM's AST compiler calls `panic` (`src/compiler/`) · **Verified:** 2026-12-29 · **From:** proposal 0212 on the VM
 
 ```flux
 fn apply(f, x) { f(x) }
@@ -1268,20 +1449,18 @@ fn main() with IO {
 }
 ```
 
-The VM prints `error[E1009]: panic: too big` at `<unknown>:0:1`, and its
-stack trace starts `at Flow.Primops.panic`. Natively the error is placed at
-the `panic` call, 4:36. The same `panic` in a named function is placed at its
-call on the VM too.
+With `-g` the VM prints `error[E1009]: panic: too big` at `<unknown>:0:1`, and
+its stack trace starts `at Flow.Primops.panic`. Natively the error is placed at
+the `panic` call, 4:36.
 
-A function with a lambda is compiled by the AST compiler
-([KI-279](#ki-279)), which calls `panic` through the `Flow.Primops.panic`
-function. The error is raised in that function's frame, which has no place.
-The CFG compiler emits the primop where the call is, with its span.
+The AST compiler calls `panic` through the `Flow.Primops.panic` function. The
+error is raised in that function's frame, which has no place. The CFG compiler
+emits the primop where the call is, with its span.
 
-With `-O`, a copy (proposal 0212) can move a lambda's body into a function
-the CFG compiler compiles, so `vm_opt` then reports the place and `vm` does
-not. `tests/parity/closure_copied_lambda_panics.flx` skips `vm` until this is
-fixed.
+Until 2026-12-29 the place was missing without `-g` too, because the AST compiler
+compiled every function with a lambda
+([KI-279](known_issues_resolved.md#ki-279)).
+`tests/parity/closure_copied_lambda_panics.flx` covers the VM without `-g`.
 
 ### KI-283 — Natively, no function of the C runtime can be inlined into compiled Flux code
 
@@ -1443,121 +1622,6 @@ still adds its fields as columns, so the two no longer line up.
 
 Until this is fixed, end a match on one of these with a `_` arm.
 
-### KI-279 — The VM still compiles a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler
-
-**Severity:** Low (VM speed and memory; the output is right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a temporary probe on the choice · **From:** what [KI-250](known_issues_resolved.md#ki-250)'s fix leaves
-
-```flux
-import Flow.List as List
-
-fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
-fn qualified(xs: List<Int>) -> List<Int> { List.reverse(xs) }
-fn outer(n: Int) -> Int {
-    fn inner(k: Int) -> Int { if k == 0 { n } else { inner(k - 1) } }
-    inner(n)
-}
-```
-
-None of these functions, `inner` included, gets Aether's reuse and drops on
-the VM. The reasons differ:
-
-- a **lambda** or a **handler** needs function constants that the CFG emitter
-  can't build yet ([KI-088](known_issues_resolved.md#ki-088)), so the gate refuses the function;
-- a **nested function** has no IR function under its own name;
-- a **module-qualified name** is a read of a module in the IR, which has no
-  value on the VM, so the compile fails and starts again in the AST compiler.
-
-Over the fixtures of `tests/parity` that is 46% of the functions, prelude
-included. It is also why the effects benchmarks gained less from KI-250 than
-the others: countdown and counter run 3 to 4% faster.
-
-The same holds for a copy that proposal 0212 makes with `-O`. A copy has no
-source to fall back on, so one with a handler, or whose lambda reads a
-module, isn't compiled. Its callers then fall back to the AST compiler and
-call the function it was copied from (`src/compiler/spec_copies.rs`).
-
-### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn
-
-**Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](known_issues_resolved.md#ki-250)
-
-```flux
-fn turn(n: Int, acc: Int) -> Int {
-    if n == 0 { acc } else { turn(n - 1, acc + 1) }
-}
-
-fn main() with IO { print(turn(1000000, 0)) }
-```
-
-This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
-per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
-the closure from the frame. A tail call has no such opcode, so the closure is
-pushed, which boxes it ([KI-276](#ki-276)), and then read back and replaced by
-itself.
-
-In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
-uses stack for each queen it checks, but nqueens now makes 58.8 million
-allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
-and 4% of tak's.
-
-### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text
-
-**Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 25db54ed, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](known_issues_resolved.md#ki-250)
-
-```flux
-data Tree { Leaf, Node(Tree, Int, Tree) }
-
-fn size(t: Tree) -> Int {
-    match t { Leaf -> 0, Node(l, _, r) -> size(l) + 1 + size(r) }
-}
-```
-
-The opcode's operand is a string constant, and the handler calls `to_string`
-on it before it compares it with the value's constructor. So `size` allocates
-and frees a string for each arm it tries, and compares the names byte by
-byte. Natively a constructor is a number. The string's share of the time
-hasn't been measured apart from other allocation, which is about 29% of
-rbtree's.
-
-### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time
-
-**Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
-
-A slot is a `NanBox`, eight bytes. Every instruction works on `Value`, a
-larger enum. So `OpGetLocal0` clones the slot, decodes it to a `Value`,
-encodes that again and stores it. For a list, an ADT or a closure, encoding
-allocates a new box, though the value was already in one.
-
-Where the VM spends its time, after [KI-250](known_issues_resolved.md#ki-250)'s fix:
-
-| | tak | nqueens |
-|---|---:|---:|
-| Instruction dispatch (`dispatch_instruction`, `run_inner`) | 50% | 34% |
-| Converting, cloning and dropping `Value`s and slots | 34% | 35% |
-| `malloc` and `free` | 4% | 21% |
-| Calls and frames | 10% | 5% |
-
-The VM against CPython 3.9.6, macOS arm64, smoke sizes, both with their
-startup:
-
-| | VM | CPython | Ratio |
-|---|---:|---:|---:|
-| tak | 1,208 ms | 590 ms | 2.1× |
-| cfold | 367 ms | 168 ms | 2.2× |
-| fibonacci_recursive | 1,078 ms | 476 ms | 2.3× |
-| deriv | 692 ms | 258 ms | 2.7× |
-| sfib | 2,071 ms | 635 ms | 3.3× |
-| binarytrees | 329 ms | 100 ms | 3.3× |
-| nqueens | 2,029 ms | 536 ms | 3.8× |
-| rbtree | 1,427 ms | 228 ms | 6.3× |
-| qsort | 337 ms | 40 ms | 8.4× |
-| generator | 311 ms | 27 ms | 11× |
-| countdown | 1,340 ms | 49 ms | 27× |
-| triples | 1,430 ms | 49 ms | 29× |
-
-The conversion is the largest cost that isn't an instruction's own work.
-Copying a slot as it is, for an instruction that only moves a value, would
-avoid both the conversion and the box.
-
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at e0a71844, on both backends · **From:** writing the probes for [KI-271](known_issues_resolved.md#ki-271)
@@ -1630,44 +1694,46 @@ array for every second partition, so `benchmarks/flux/qsort.flx` uses the
 helper (`qsort_sides`). A fix would take every field out of a pair that isn't
 used again when it is matched, and release the pair there.
 
-### KI-268 — On the VM, a loop that passes an `Array<Int>` or a `List<Int>` along takes time that grows with the square of its length, because each call checks every element
+### KI-268 — On the VM, a recursion that isn't a loop takes time that grows with the square of its list's or array's length, because each call checks every element
 
-**Severity:** Medium (silent, and only slow; a generic signature avoids it) · **Area:** the VM's runtime contract checks (`RuntimeType::matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-12-10, at 4ef8fc03, with a release build, for arrays and lists · **From:** Perf Gaps task T15
+**Severity:** Medium (silent, and only slow; a generic signature avoids it) · **Area:** the VM's runtime contract checks (`RuntimeType::matches_value`, `src/runtime/runtime_type.rs`) · **Verified:** 2026-12-29, on top of 3e02beba, with a `profiling` build and no cache · **From:** Perf Gaps task T15
 
 ```flux
-import Flow.Array as Array
-
-fn fill(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
-    if i >= n { arr } else { fill(Array.update(arr, i, i), i + 1, n) }
+fn build<a>(n: Int, acc: List<a>, x: a) -> List<a> {
+    if n == 0 { acc } else { build(n - 1, [x | acc], x) }
 }
 
-fn build(arr: Array<Int>, i: Int, n: Int) -> Array<Int> {
-    if i >= n { arr } else { build(Array.push(arr, 0), i + 1, n) }
+fn size(xs: List<Int>) -> Int {
+    match xs { [_ | rest] -> 1 + size(rest), _ -> 0 }
 }
 
-fn main() with IO {
-    print(len(fill(build([||], 0, 8000), 0, 8000)))
-}
+fn main() with IO { print(size(build(32000, [], 1))) }
 ```
 
-| Elements | `Array<Int>` | The same loop over `Array<a>` |
+| Elements | `size` over `List<Int>` | The same over `List<a>` |
 |---:|---:|---:|
-| 8,000 | 0.22 s | 0.10 s |
-| 16,000 | 0.59 s | 0.11 s |
-| 32,000 | 1.91 s | 0.12 s |
+| 8,000 | 0.23 s | 0.16 s |
+| 16,000 | 0.44 s | 0.16 s |
+| 32,000 | 1.34 s | 0.18 s |
 
-Nothing is copied: since [KI-261](known_issues_resolved.md#ki-261) both loops change one array in
-place. The time is the contract check. A function whose parameter or result
-is an `Array<Int>`, declared or inferred, has the value checked at each call
-and return, and `matches_value` walks all of it. A list is walked the same
-way: consing 32,000 elements onto a `List<Int>` parameter takes 0.80 s, and
-onto a `List<a>` 0.10 s. A type parameter has nothing to check, so the
-generic loops are linear. Natively there is no such check.
+A function whose parameter or result is a `List<Int>` or an `Array<Int>`,
+declared or inferred, has the value checked at each call and return, and
+`matches_value` walks all of it. A type parameter has nothing to check, so the
+generic recursion is linear. Natively there is no such check.
+
+A function that calls itself in tail position is no longer affected. Since
+[KI-278](known_issues_resolved.md#ki-278) a turn doesn't check its arguments
+again. Filling an `Array<Int>` of 32,000 elements in place, this entry's first
+example, went from 3.5 s to 0.18 s. What is left is a call that isn't in tail
+position, like `size`'s, and a loop made of two functions that call each other
+or that calls a helper with the whole list.
 
 Since proposal 0213's Phase 2 (2026-12-23) inference finds the element type of
 more recursive functions over lists, where it used to leave a variable, so more
-of them have this check. One over 20,000 elements went from 0.41 s to 0.71 s in
-an uncached run.
+of them have this check. A program can also be fast from the cache and slow
+without it: before KI-278's fix, `benchmarks/flux/lookup.flx` took 2.5 s from
+the cache and hadn't finished after nine minutes without it. Why the two
+differ hasn't been looked into.
 
 Checking less, for example only the outer constructor, also changes what the
 VM catches at run time when a value's type is wrong, so it is a decision to
@@ -1957,9 +2023,9 @@ program prints what it did. countdown's samples are now 56%
 open: a perform costs more than OCaml 5's 136 and Koka's 85. The
 trampoline's frame that every other closure call pays is KI-262.
 
-### KI-240 — On the VM, a handler clause that ends in a `match` binding a name fails after `resume`
+### KI-240 — With `-g` on the VM, a handler clause that ends in a `match` binding a name fails after `resume`
 
-**Severity:** Medium (loud, with a workaround) · **Area:** the VM's effects lowering; the cause isn't traced · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** filing KI-239
+**Severity:** Medium (loud, with a workaround) · **Area:** the VM's AST compiler (`compile_handle` in `src/compiler/expression.rs`); the cause isn't traced · **Verified:** 2026-12-29 · **From:** filing KI-239
 
 ```flux
 effect Choose {
@@ -1976,10 +2042,16 @@ fn main() with IO {
 }
 ```
 
-It should print `1`, and does natively. The VM stops with `error[E1001]: Not A
-Function`, "Cannot call non-function value (got None)", with and without `-O`.
+It should print `1`, and does natively. With `-g` the VM stops with
+`error[E1001]: Not A Function`, "Cannot call non-function value (got None)".
 
-| The clause | VM |
+Until 2026-12-29 it did so without `-g` too. The mistake is in the VM's AST
+compiler, which now compiles a function with a handler only with `-g`, or if
+a `return` leaves the handled body ([KI-279](known_issues_resolved.md#ki-279)).
+`tests/parity/effect_clause_ends_in_a_match_ki240.flx` covers the VM without
+`-g`.
+
+| The clause | VM, with `-g` |
 |---|---|
 | `match resume(true) { p -> p }` | `E1001` |
 | `match resume(true) { p -> id_of(p) }` | `E1001` |
@@ -2141,9 +2213,9 @@ A loop under another handler stayed quadratic for another reason: its
 clause's `resume` kept a continuation that only returned the result
 ([KI-241](known_issues_resolved.md#ki-241), fixed).
 
-### KI-221 — On the VM, a function whose body is a `handle` with a computed initial state returns the state
+### KI-221 — With `-g` on the VM, a function whose body is a `handle` with a computed initial state returns the state
 
-**Severity:** High (a wrong answer, silently) · **Area:** VM lowering of `handle`; the cause isn't traced · **Verified:** 2026-11-24 (6c552a05) · **From:** the KI-039 plan's `explicit_boxing` step, while writing the KI-220 fixture
+**Severity:** High (a wrong answer, silently) · **Area:** the VM's AST compiler (`compile_handle` in `src/compiler/expression.rs`); the cause isn't traced · **Verified:** 2026-12-29 · **From:** the KI-039 plan's `explicit_boxing` step, while writing the KI-220 fixture
 
 ```flux
 effect Counter {
@@ -2170,10 +2242,16 @@ fn main() with IO {
 }
 ```
 
-Native code prints `4`. The VM prints `[1, 2]`, the handler's initial state,
-with or without `--optimize`. The VM prints `4` when the state is a literal
-(`Counter([1, 2])`), and when the `handle` is bound with `let` rather than
-being the function's result. The cause is not investigated yet.
+Native code prints `4`. With `-g` the VM prints `[1, 2]`, the handler's initial
+state. It prints `4` when the state is a literal (`Counter([1, 2])`), and when
+the `handle` is bound with `let` rather than being the function's result. The
+cause is not investigated yet.
+
+Until 2026-12-29 the VM printed `[1, 2]` without `-g` too. The mistake is in its
+AST compiler, which now compiles a function with a handler only with `-g`, or if
+a `return` leaves the handled body ([KI-279](known_issues_resolved.md#ki-279)).
+`tests/parity/effect_handler_with_a_computed_state_ki221.flx` covers the VM
+without `-g`.
 
 ### KI-176 — An uppercase type parameter breaks `deriving` on a generic type and an instance's context
 

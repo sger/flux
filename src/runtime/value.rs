@@ -2,8 +2,9 @@ use std::{cell::RefCell, fmt, rc::Rc, sync::Arc};
 
 use crate::runtime::{
     closure::Closure, compiled_function::CompiledFunction, cons_cell::ConsCell,
-    continuation::Continuation, hamt::HamtNode, handler_descriptor::HandlerDescriptor,
-    hash_key::HashKey, perform_descriptor::PerformDescriptor,
+    continuation::Continuation, ctor_id::CtorId, hamt::HamtNode,
+    handler_descriptor::HandlerDescriptor, hash_key::HashKey,
+    perform_descriptor::PerformDescriptor,
 };
 
 /// Inner data for an ADT constructor value, boxed behind a single `Rc` so that
@@ -11,7 +12,7 @@ use crate::runtime::{
 /// thin-pointer pair (24 bytes), keeping `size_of::<Value>() <= 16`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdtValue {
-    pub constructor: Rc<String>,
+    pub constructor: CtorId,
     pub fields: AdtFields,
 }
 
@@ -201,8 +202,8 @@ impl std::ops::Index<usize> for AdtFields {
 pub struct AdtRef<'a>(pub &'a AdtValue);
 
 impl<'a> AdtRef<'a> {
-    pub fn constructor(&self) -> &str {
-        self.0.constructor.as_ref()
+    pub fn constructor(&self) -> CtorId {
+        self.0.constructor
     }
 
     pub fn fields(&self) -> &'a AdtFields {
@@ -286,7 +287,7 @@ pub enum Value {
     Adt(Rc<AdtValue>),
     /// Zero-field ADT constructor: `Tip`, `Red`, `None` (user-defined).
     /// Avoids heap-allocating an `Rc<AdtValue>` + empty `Vec` for nullary constructors.
-    AdtUnit(Rc<String>),
+    AdtUnit(CtorId),
     /// A captured delimited continuation (result of `OpPerform`).
     /// Calling this value with one argument resumes the suspended computation.
     Continuation(Rc<RefCell<Continuation>>),
@@ -447,9 +448,10 @@ impl Value {
         }
     }
 
-    pub fn adt_constructor(&self) -> Option<&str> {
+    /// The constructor of a value that has fields.
+    pub fn adt_constructor(&self) -> Option<CtorId> {
         match self {
-            Value::Adt(adt) => Some(adt.constructor.as_ref()),
+            Value::Adt(adt) => Some(adt.constructor),
             _ => None,
         }
     }
@@ -554,34 +556,54 @@ pub fn cons_list_len(value: &Value) -> Option<usize> {
 /// `Value` destructors can overflow the host stack during VM teardown. This
 /// helper consumes unique wrapper/collection nodes iteratively and falls back
 /// to normal `Rc` decrement semantics when a node is shared.
+///
+/// @KI-276: most values it frees have at most one part that is freed with them,
+/// so it makes no list until there is a second.
 pub fn drop_value_stackless(value: Value) {
-    let mut pending = vec![value];
-
-    while let Some(value) = pending.pop() {
+    let mut next = Some(value);
+    let mut pending = Vec::new();
+    while let Some(value) = next.take().or_else(|| pending.pop()) {
+        // A part that lives on, or has no parts, goes at the end of `add`.
+        let mut add = |part: Value| {
+            if frees_parts(&part) {
+                if next.is_none() {
+                    next = Some(part);
+                } else {
+                    pending.push(part);
+                }
+            }
+        };
         match value {
             Value::Some(rc) | Value::Left(rc) | Value::Right(rc) | Value::ReturnValue(rc) => {
-                if Rc::strong_count(&rc) == 1
-                    && let Ok(inner) = Rc::try_unwrap(rc)
-                {
-                    pending.push(inner);
+                if let Some(inner) = Rc::into_inner(rc) {
+                    add(inner);
                 }
             }
             Value::Array(rc) | Value::Tuple(rc) => {
-                if Rc::strong_count(&rc) == 1
-                    && let Ok(values) = Rc::try_unwrap(rc)
-                {
-                    pending.extend(values);
+                if let Some(values) = Rc::into_inner(rc) {
+                    values.into_iter().for_each(add);
                 }
             }
             Value::Adt(rc) => {
-                if Rc::strong_count(&rc) == 1
-                    && let Ok(adt) = Rc::try_unwrap(rc)
-                {
-                    pending.extend(adt.fields.into_iter());
+                if let Some(adt) = Rc::into_inner(rc) {
+                    adt.fields.into_iter().for_each(add);
                 }
             }
             other => drop(other),
         }
+    }
+}
+
+/// Whether dropping `value` frees it, and [`drop_value_stackless`] then has to
+/// look at its parts.
+fn frees_parts(value: &Value) -> bool {
+    match value {
+        Value::Some(rc) | Value::Left(rc) | Value::Right(rc) | Value::ReturnValue(rc) => {
+            Rc::strong_count(rc) == 1
+        }
+        Value::Array(rc) | Value::Tuple(rc) => Rc::strong_count(rc) == 1,
+        Value::Adt(rc) => Rc::strong_count(rc) == 1,
+        _ => false,
     }
 }
 
@@ -772,7 +794,7 @@ pub struct ArcClosure {
 /// Arc-based ADT value — mirrors [`AdtValue`] with `Arc` pointers.
 #[derive(Clone)]
 pub struct ArcAdtValue {
-    pub constructor: Arc<String>,
+    pub constructor: CtorId,
     pub fields: Vec<ArcValue>,
 }
 
@@ -829,7 +851,7 @@ pub enum ArcValue {
     Array(Arc<Vec<ArcValue>>),
     Tuple(Arc<Vec<ArcValue>>),
     Adt(Arc<ArcAdtValue>),
-    AdtUnit(Arc<String>),
+    AdtUnit(CtorId),
     Continuation(Arc<std::sync::Mutex<ArcContinuation>>),
     HandlerDescriptor(Arc<HandlerDescriptor>),
     PerformDescriptor(Arc<PerformDescriptor>),
@@ -951,10 +973,10 @@ pub fn promote_value(value: &Value) -> Result<ArcValue, String> {
             ArcValue::Tuple(Arc::new(v.iter().map(promote_value).collect::<Result<Vec<_>, _>>()?))
         }
         Value::Adt(adt) => ArcValue::Adt(Arc::new(ArcAdtValue {
-            constructor: Arc::new((*adt.constructor).clone()),
+            constructor: adt.constructor,
             fields: adt.fields.iter().map(promote_value).collect::<Result<Vec<_>, _>>()?,
         })),
-        Value::AdtUnit(name) => ArcValue::AdtUnit(Arc::new((**name).clone())),
+        Value::AdtUnit(name) => ArcValue::AdtUnit(*name),
         Value::Continuation(cont) => {
             let cont = cont.borrow();
             ArcValue::Continuation(Arc::new(std::sync::Mutex::new(promote_continuation(&cont)?)))
@@ -1102,11 +1124,11 @@ pub fn demote_value(value: ArcValue) -> Value {
         ArcValue::Adt(adt) => {
             let adt = (*adt).clone();
             Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new((*adt.constructor).clone()),
+                constructor: adt.constructor,
                 fields: AdtFields::from_vec(adt.fields.into_iter().map(demote_value).collect()),
             }))
         }
-        ArcValue::AdtUnit(name) => Value::AdtUnit(Rc::new((*name).clone())),
+        ArcValue::AdtUnit(name) => Value::AdtUnit(name),
         ArcValue::Continuation(arc_cont) => {
             let cont = arc_cont.lock().expect("ArcContinuation poisoned").clone();
             Value::Continuation(Rc::new(RefCell::new(demote_continuation(cont))))

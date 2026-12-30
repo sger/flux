@@ -2624,6 +2624,17 @@ impl Compiler {
         idx
     }
 
+    /// Counts a function's calls and time under `name` (`--prof`).
+    pub(super) fn emit_enter_cost_centre(&mut self, name: Symbol) {
+        let module = self
+            .current_module_prefix
+            .map(|module| self.sym(module).to_string())
+            .unwrap_or_else(|| "<main>".to_string());
+        let name = self.sym(name).to_string();
+        let index = self.register_cost_centre(&name, &module);
+        self.emit(OpCode::OpEnterCC, &[index as usize]);
+    }
+
     pub fn set_strict_require_main(&mut self, strict_require_main: bool) {
         self.strict_require_main = strict_require_main;
     }
@@ -6583,36 +6594,41 @@ impl Compiler {
         }
     }
 
+    /// The module that `name`, in front of a `.`, refers to.
+    pub(super) fn module_called(&self, name: Symbol) -> Option<Symbol> {
+        // A name the program binds is a value, not a module qualifier —
+        // `let Math = { .. }` then `Math.square(5)` means the binding, not
+        // `Flow.Math`. Modules are not entered in the symbol table, so a hit
+        // here is always a real binding. See KI-093.
+        if self.symbol_table.is_bound(name) {
+            return None;
+        }
+        if let Some(target) = self.import_aliases.get(&name) {
+            return Some(*target);
+        }
+        if self.imported_modules.contains(&name) || self.current_module_prefix == Some(name) {
+            return Some(name);
+        }
+        let short = self.sym(name);
+        if let Some(found) = self
+            .imported_modules
+            .iter()
+            .copied()
+            .find(|module| self.sym(*module).rsplit('.').next() == Some(short))
+        {
+            return Some(found);
+        }
+        if let Some(current) = self.current_module_prefix
+            && self.sym(current).rsplit('.').next() == Some(short)
+        {
+            return Some(current);
+        }
+        None
+    }
+
     pub(super) fn resolve_module_name_from_expr(&self, expr: &Expression) -> Option<Symbol> {
         if let Expression::Identifier { name, .. } = expr {
-            // A name the program binds is a value, not a module qualifier —
-            // `let Math = { .. }` then `Math.square(5)` means the binding, not
-            // `Flow.Math`. Modules are not entered in the symbol table, so a hit
-            // here is always a real binding. See KI-093.
-            if self.symbol_table.is_bound(*name) {
-                return None;
-            }
-            if let Some(target) = self.import_aliases.get(name) {
-                return Some(*target);
-            }
-            if self.imported_modules.contains(name) || self.current_module_prefix == Some(*name) {
-                return Some(*name);
-            }
-            let short = self.sym(*name);
-            if let Some(found) = self
-                .imported_modules
-                .iter()
-                .copied()
-                .find(|module| self.sym(*module).rsplit('.').next() == Some(short))
-            {
-                return Some(found);
-            }
-            if let Some(current) = self.current_module_prefix
-                && self.sym(current).rsplit('.').next() == Some(short)
-            {
-                return Some(current);
-            }
-            return None;
+            return self.module_called(*name);
         }
 
         let qualifier = self.module_qualifier_text(expr)?;
@@ -7745,7 +7761,7 @@ impl Compiler {
                 self.remap_cached_constant_symbols(&cell.tail),
             ),
             Value::Adt(adt) => Value::Adt(std::rc::Rc::new(crate::runtime::value::AdtValue {
-                constructor: adt.constructor.clone(),
+                constructor: adt.constructor,
                 fields: crate::runtime::value::AdtFields::from_vec(
                     adt.fields
                         .iter()

@@ -6,6 +6,304 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-385 — On the VM, `unwrap` in a function gives back the option — FIXED 2026-12-29
+
+**Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's `Unwrap` primop (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with handlers from their CFG ([KI-279](#ki-279))
+
+```flux
+fn direct(n: Int) -> Int { unwrap(Some(n)) }
+
+fn main() with IO { print(direct(1)) }
+```
+
+The VM stops with E1004: `direct` should return an `Int`, but returns
+`Some(1)`. Without the annotations it prints `Some(1)`. The native backend
+prints `1`.
+
+The CFG path compiles the prelude's `unwrap` to a primop. The primop stopped on
+`None`, but otherwise returned its argument as it was. The AST compiler calls the
+function in `lib/Flow/Option.flx`, so `main` worked until its handlers moved to
+the CFG path.
+
+**Fixed 2026-12-29.** The primop returns what the option holds.
+
+Tests: `tests/parity/option_unwrap_in_a_function_ki385.flx`.
+
+### KI-279 — The VM compiled a function with a lambda, a handler or a module-qualified name, and every nested function, through its AST compiler — FIXED 2026-12-29
+
+**Severity:** Low (VM speed and memory; the output was right) · **Area:** the VM's choice of compiler (`compile_function_statement` in `src/compiler/statement.rs`, `can_compile_ir_cfg_function` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a temporary probe on the choice · **From:** what [KI-250](#ki-250)'s fix leaves
+
+```flux
+import Flow.List as List
+
+effect Ask { ask: () -> Int }
+
+fn lambda(xs: List<Int>, n: Int) -> List<Int> { map(xs, \(x) -> x + n) }
+fn qualified(xs: List<Int>) -> List<Int> { List.reverse(xs) }
+fn outer(n: Int) -> Int {
+    fn inner(k: Int) -> Int { if k == 0 { n } else { inner(k - 1) } }
+    inner(n)
+}
+fn answered(n: Int) -> Int { perform Ask.ask() + n handle Ask { ask(resume) -> resume(40) } }
+```
+
+None of these functions, `inner` included, got Aether's reuse and drops on
+the VM. Over the fixtures of `tests/parity` that was 46% of the functions,
+prelude included. A copy that proposal 0212 makes with `-O` has no source for
+the AST compiler, so one with a handler wasn't compiled at all.
+
+**Fixed 2026-12-29.** The CFG path compiles all of them:
+
+- A module-qualified name is looked up when the function is planned, so the
+  module itself is never read.
+- A lambda, a nested function or a handler's clause is compiled when the code
+  that makes its closure is.
+- A handler installs its clauses before the handled body, and the block after
+  the body removes it.
+
+A call with only drops after it, such as one that is lent a closure, is now a
+tail call on this path too. Without that, a long loop through a lambda
+overflowed the stack.
+
+Three kinds of function still get the AST compiler's code:
+
+- one that has a `return` inside a handled body;
+- any function that the AST compiler can compile, with `-g`;
+- one with an error.
+
+The AST compiler also still compiles a function with a lambda, a nested
+function or a handler first, because it alone reports some of the errors in
+their bodies. The CFG path's code then replaces its code.
+
+Handlers gain the most. Against the commit before handlers, with a `profiling`
+build on macOS arm64, smoke sizes:
+
+| | CPU instructions | Time |
+|---|---:|---:|
+| tree_explore | −39% | −43% |
+| iterator | −33% | −45% |
+| countdown | −27% | −38% |
+| counter | −27% | −37% |
+| triples | −21% | −21% |
+| parsing_dollars | −17% | −20% |
+| resume_nontail | −10% | −12% |
+
+Over all 49 benchmarks the CPU runs 4% fewer instructions on average. Two run
+more:
+
+- `pyth` runs 11% more since lambdas moved. Core moves `x * x` into the inner
+  lambda, so it is computed again at every turn, as it already was natively.
+- `handler_sieve` runs 3% more. Its clause passes an `if` to `resume`, and the
+  CFG joins the two branches before the call, so the value goes through a local.
+
+What was wrong only in the AST compiler's code is now wrong only with `-g`:
+[KI-221](known_issues.md#ki-221), [KI-240](known_issues.md#ki-240) and
+[KI-288](known_issues.md#ki-288).
+
+Tests: `tests/parity/module_names_in_every_position_ki279.flx`,
+`closure_every_shape_ki279.flx` and `handler_every_shape_ki279.flx`, and the
+`_ki279` tests in `src/compiler/compiler_test.rs`.
+
+### KI-384 — On the VM, `m.a` in a function gives `Some(1)` in place of `1` — FIXED 2026-12-29
+
+**Severity:** High (a valid program stops, or prints a wrong value) · **Area:** the VM's CFG path (`encode_expr` in `src/compiler/cfg_bytecode.rs`) · **Verified:** 2026-12-29, at 81db2a50 · **From:** compiling functions with lambdas from their CFG ([KI-279](#ki-279))
+
+```flux
+fn read(n: Int) -> Int {
+    let m = { "a": n, "b": 2 }
+    m.a
+}
+
+fn main() with IO { print(read(1)) }
+```
+
+The VM stops with E1004: `read` should return an `Int`, but returns `Some(1)`.
+The native backend prints `1`.
+
+A member is read by looking its name up in the map, which gives an `Option`.
+The AST compiler takes the value out of it. The CFG path left that out, so the
+program worked only in a function that it didn't compile.
+
+**Fixed 2026-12-29.** The CFG path takes the value out too.
+
+Tests: `tests/parity/record_member_in_a_function_ki384.flx`.
+
+### KI-276 — The VM turns a stack slot into a `Value` and back on every read and write, and a heap value is boxed again each time — FIXED 2026-12-29
+
+**Severity:** Low (VM speed) · **Area:** the VM's stack (`stack_get`, `push` and `stack_take` in `src/vm/mod.rs`, `NanBox::from_value` and `to_value` in `src/runtime/nanbox.rs`) · **Verified:** 2026-12-10, at 25db54ed, with `sample` on a `profiling` build · **From:** Perf Gaps task T17, the VM against CPython 3.9.6
+
+A slot is a `NanBox`, eight bytes. Every instruction works on `Value`, a
+larger enum. So `OpGetLocal0` clones the slot, decodes it to a `Value`,
+encodes that again and stores it. For a list, an ADT or a closure, encoding
+allocates a new box, though the value was already in one.
+
+Where the VM spends its time, after [KI-250](#ki-250)'s fix:
+
+| | tak | nqueens |
+|---|---:|---:|
+| Instruction dispatch (`dispatch_instruction`, `run_inner`) | 50% | 34% |
+| Converting, cloning and dropping `Value`s and slots | 34% | 35% |
+| `malloc` and `free` | 4% | 21% |
+| Calls and frames | 10% | 5% |
+
+The VM against CPython 3.9.6, macOS arm64, smoke sizes, both with their
+startup:
+
+| | VM | CPython | Ratio |
+|---|---:|---:|---:|
+| tak | 1,208 ms | 590 ms | 2.1× |
+| cfold | 367 ms | 168 ms | 2.2× |
+| fibonacci_recursive | 1,078 ms | 476 ms | 2.3× |
+| deriv | 692 ms | 258 ms | 2.7× |
+| sfib | 2,071 ms | 635 ms | 3.3× |
+| binarytrees | 329 ms | 100 ms | 3.3× |
+| nqueens | 2,029 ms | 536 ms | 3.8× |
+| rbtree | 1,427 ms | 228 ms | 6.3× |
+| qsort | 337 ms | 40 ms | 8.4× |
+| generator | 311 ms | 27 ms | 11× |
+| countdown | 1,340 ms | 49 ms | 27× |
+| triples | 1,430 ms | 49 ms | 29× |
+
+The conversion is the largest cost that isn't an instruction's own work.
+Copying a slot as it is, for an instruction that only moves a value, would
+avoid both the conversion and the box.
+
+**Fixed 2026-12-29.** A slot now holds a common heap value's own pointer: strings, `Some`,
+closures, arrays, tuples, ADTs, lists and maps each have a tag in the slot. Putting such a
+value in a slot allocates nothing, and a slot counts as one reference to it. Rare values
+(`Left`, `Right`, continuations and integers too large for a slot) still get a box.
+
+Three more things follow from that:
+
+- An instruction that only moves a value copies or takes the slot, and never builds a `Value`.
+- One that only looks at a value, such as a constructor test or a contract check, reads the
+  slot in place and doesn't touch the reference count.
+- Arithmetic and comparisons on two small integers read them straight from their slots.
+
+Freeing a value also used to allocate a list of its parts each time. It now does so only when
+a second part has to be freed too.
+
+Against the commit before, with a `profiling` build on macOS arm64, smoke sizes:
+
+| | Allocations before | after | CPU instructions | Time |
+|---|---:|---:|---:|---:|
+| boyer | 46,378,201 | 1,471,731 | −64% | −66% |
+| knights | 36,370,246 | 9,175 | −60% | −63% |
+| rbtree | 37,724,111 | 2,899,963 | −56% | −55% |
+| nqueens | 33,042,835 | 167,862 | −48% | −58% |
+| sfib | 17,783,592 | 925 | −38% | −48% |
+| tak | 5,815 | 930 | −27% | −35% |
+| countdown | 34,005,835 | 22,000,941 | −24% | −22% |
+| k_nucleotide | 9,448,526 | 3,509,224 | −5% | −2% |
+
+Over all 49 benchmarks the CPU runs 45% fewer instructions on average, and none runs more.
+What `countdown` still allocates comes from its effect handler.
+
+The debugger's reference counts subtract the references its checkpoints hold, for a part of a
+value as well as for the whole.
+
+Tests: `moving_a_value_allocates_nothing_ki276` in `tests/vm_runtime/metrics_tests.rs`, and
+`a_slot_counts_one_reference_for_every_heap_tag_ki276` and its neighbours in
+`src/runtime/nanbox.rs`. The VM also ran every parity fixture under AddressSanitizer with no
+report.
+
+### KI-278 — On the VM, a self tail call pushes the function's closure and checks its arguments against its contract on every turn — FIXED 2026-12-29
+
+**Severity:** Low (VM speed) · **Area:** tail calls on the VM (`execute_tail_call` and `tail_call_closure` in `src/vm/function_call.rs`, `call_itself` in `src/compiler/cfg_stack_code.rs`) · **Verified:** 2026-12-10, at 25db54ed, with a release build · **From:** Perf Gaps task T17, profiling nqueens after [KI-250](#ki-250)
+
+```flux
+fn turn(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { turn(n - 1, acc + 1) }
+}
+
+fn main() with IO { print(turn(1000000, 0)) }
+```
+
+This loop only passes two `Int`s along, and makes 2,002,791 allocations: two
+per turn. A call that isn't in tail position uses `OpCallSelf`, which takes
+the closure from the frame. A tail call has no such opcode, so the closure is
+pushed, which boxes it ([KI-276](#ki-276)), and then read back and replaced by
+itself.
+
+In nqueens, `safe` became a self tail call with KI-250's fix. It no longer
+uses stack for each queen it checks, but nqueens now makes 58.8 million
+allocations where it made 50.3 million. `execute_tail_call` is 5% of its time
+and 4% of tak's.
+
+**Fixed 2026-12-29.** A self tail call has its own instruction, `OpTailCallSelf`, which both of
+the VM's compilers emit. It moves the arguments into the frame's first slots and starts the
+function again, without pushing a closure. Any other tail call moves its arguments too, where
+it used to copy them.
+
+It doesn't check the arguments against the contract again. The first call checked them, the
+return is still checked, and typed Core lint has checked the types of every turn at compile
+time. GHC, Koka and OCaml don't check types when a function is entered at all. The cost is that
+if the compiler wrongly accepts a bad argument, the VM no longer stops at that turn with
+E1004.
+
+Skipping the check also makes the loops of [KI-268](known_issues.md#ki-268) linear when they
+are self tail calls.
+
+Against the commit before, with a `profiling` build on macOS arm64, smoke sizes:
+
+| | Allocations before | after | CPU instructions |
+|---|---:|---:|---:|
+| tak | 7,920,660 | 5,815 | −16% |
+| nqueens | 45,404,578 | 33,042,835 | −14% |
+| knights | 43,797,845 | 36,370,246 | −13% |
+| mandelbrot | 4,148,724 | 163,350 | −11% |
+| sfib | 27,783,593 | 17,783,592 | −11% |
+
+Over all 49 benchmarks the CPU runs 5% fewer instructions on average, and no count of allocations went up.
+
+Tests: `a_self_tail_call_allocates_nothing_ki278` in `tests/vm_runtime/metrics_tests.rs`,
+`compile_function_calls_itself_in_tail_position_without_its_closure_ki278` in
+`src/compiler/compiler_test.rs`, and
+`tests/parity/self_tail_call_moves_its_arguments_ki278.flx`.
+
+### KI-277 — On the VM, each test of a constructor copies the constructor's name into a new string and compares the text — FIXED 2026-12-29
+
+**Severity:** Low (VM speed) · **Area:** constructor tests on the VM (`OpIsAdtJumpLocal`, `OpIsAdt` and their neighbours in `src/vm/dispatch.rs`) · **Verified:** 2026-12-10, at 25db54ed, by reading the code · **From:** Perf Gaps task T17, profiling rbtree after [KI-250](#ki-250)
+
+```flux
+data Tree { Leaf, Node(Tree, Int, Tree) }
+
+fn size(t: Tree) -> Int {
+    match t { Leaf -> 0, Node(l, _, r) -> size(l) + 1 + size(r) }
+}
+```
+
+The opcode's operand is a string constant, and the handler calls `to_string`
+on it before it compares it with the value's constructor. So `size` allocates
+and frees a string for each arm it tries, and compares the names byte by
+byte. Natively a constructor is a number. The string's share of the time
+hasn't been measured apart from other allocation, which is about 29% of
+rbtree's.
+
+**Fixed 2026-12-29.** A constructor's name is now stored once per process, as a `CtorId`
+(`src/runtime/ctor_id.rs`), and a test compares two addresses. The opcodes' operand is a
+`Value::AdtUnit` constant that holds the id, and so does every ADT value. A slot holds a
+constructor without fields inline, so `Leaf` or `Red` takes no memory. The bytecode cache
+still writes the name, because an id means nothing in another process.
+
+Constructors that share a name share an id, so the VM tells them apart exactly as it did
+before.
+
+Against the same compiler without the fix, with a `profiling` build on macOS arm64, smoke sizes:
+
+| | Allocations before | after | CPU instructions |
+|---|---:|---:|---:|
+| binarytrees | 10,863,421 | 5,429,391 | −28% |
+| deriv | 27,179,002 | 19,298,390 | −21% |
+| rbtree | 55,641,383 | 37,875,766 | −21% |
+| exp3_8 | 69,912,429 | 53,163,829 | −18% |
+| nqueens | 58,841,617 | 45,404,578 | −12% |
+| tak | 7,920,660 | 7,920,660 | −4% |
+
+Over all 49 benchmarks the CPU runs 7% fewer instructions on average, and no count of allocations went up.
+
+Test: `a_constructor_test_allocates_nothing_ki277` in `tests/vm_runtime/metrics_tests.rs`.
+
 ### KI-281 — With `-O`, a parameter named like a top-level function replaces it in a function that is inlined — FIXED 2026-12-29
 
 **Severity:** High (a silent wrong answer on both backends) · **Area:** source-level inlining (`try_inline_call` in `src/ast/type_informed_fold.rs`) · **Verified:** 2026-12-10, at 66d1f4d1, on the VM and native, with and without `-O` · **From:** the audit for [KI-250](#ki-250)
@@ -901,7 +1199,7 @@ Core has the right call (`__tc_C_Bool_m`), so native is right, and so is a
 function the VM's CFG path compiles. Since [KI-250](#ki-250)'s fix that is most
 functions, and a helper with either call above works. `main` still fails,
 because its `print` puts a handler in it and the AST compiler takes it
-([KI-279](known_issues.md#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
+([KI-279](#ki-279)). That compiler chooses the instance again from the argument types in `hm_expr_types`. The variants
 suggest it doesn't have the field read's type, finds no single instance, and
 calls the class's panicking stub. A class with one instance needs no type.
 Where the type is lost hasn't been traced. This isn't
@@ -3560,7 +3858,7 @@ temporary probe:
 | AST: a module-qualified name, nearly all of them one-line aliases of the prelude's instance methods | 13,079 |
 | AST: an error | 184 |
 
-What still goes to the AST compiler is [KI-279](known_issues.md#ki-279). All 31 benchmarks
+What still goes to the AST compiler is [KI-279](#ki-279). All 31 benchmarks
 print the same output and take less time on the VM, at the smoke sizes:
 
 | | Before | After | | Before | After |

@@ -514,118 +514,119 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
         dest
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn lower_lam_as_closure_aether(
+    /// Lowers lambdas that share one set of captures. `names` are the binders
+    /// of functions that can call themselves and each other, or empty for a
+    /// lambda without a name.
+    ///
+    /// @KI-279: a function can't capture a sibling's closure, which doesn't
+    /// exist yet. So each one captures what the whole group needs, and builds
+    /// its siblings' closures, and its own, from that where it starts.
+    pub(super) fn lower_lams_as_closures_aether(
         &mut self,
-        forced_name: Option<Identifier>,
-        recursive_binder: Option<CoreBinderId>,
-        params: &[CoreBinder],
-        param_types: &[Option<crate::core::CoreType>],
-        result_ty: Option<&crate::core::CoreType>,
-        body: &AetherExpr,
-        span: crate::diagnostics::position::Span,
-        expr: &AetherExpr,
-    ) -> IrVar {
-        let free = crate::aether::free_vars::collect_free_vars_aether(expr);
-        let used = used_outer_binders_aether(
-            body,
-            params.iter().map(|param| param.id).chain(recursive_binder),
-            &free,
-        );
-        let mut captures: Vec<CoreBinder> = free
-            .into_iter()
-            .filter(|binder| Some(*binder) != recursive_binder)
-            .filter(|binder| used.contains(binder))
-            .filter_map(|binder| {
-                self.env.get(&binder).map(|_| CoreBinder::new(binder, self.binder_names[&binder]))
+        names: &[CoreBinder],
+        lams: &[&AetherExpr],
+    ) -> Vec<IrVar> {
+        let captures = self.captures_of_group(names, lams);
+        let outer_vars: Vec<IrVar> = captures.iter().map(|binder| self.env[&binder.id]).collect();
+        let ids: Vec<FunctionId> = lams.iter().map(|_| self.ctx.alloc_function()).collect();
+        for (index, lam) in lams.iter().enumerate() {
+            let name = names.get(index).map(|binder| binder.name);
+            self.lower_group_member(ids[index], name, names, &ids, &captures, lam);
+        }
+        ids.iter()
+            .zip(lams)
+            .map(|(&id, lam)| {
+                let dest = self.ctx.alloc_var();
+                self.emit(IrInstr::Assign {
+                    dest,
+                    expr: IrExpr::MakeClosure(id, outer_vars.clone()),
+                    metadata: IrMetadata::from_span(lam.span()),
+                });
+                dest
             })
-            .collect();
-        captures.sort_by_key(|b| b.name.as_u32());
+            .collect()
+    }
 
-        let fn_id = self.ctx.alloc_function();
-        let fn_block = self.ctx.alloc_block();
-        let capture_env: Vec<(CoreBinder, IrVar)> =
-            captures.iter().filter_map(|b| self.env.get(&b.id).map(|&v| (*b, v))).collect();
-
-        {
-            let mut sub = super::fn_ctx::FnCtx {
-                ctx: self.ctx,
-                id: fn_id,
-                origin: IrFunctionOrigin::FunctionLiteral,
-                name: forced_name,
-                params: Vec::new(),
-                parameter_types: Vec::new(),
-                return_type_annotation: None,
-                effects: Vec::new(),
-                blocks: vec![IrBlock {
-                    id: fn_block,
-                    params: Vec::new(),
-                    instrs: Vec::new(),
-                    terminator: IrTerminator::Unreachable(IrMetadata::empty()),
-                }],
-                current_block: 0,
-                env: HashMap::new(),
-                binder_names: HashMap::new(),
-                last_value: None,
-                inferred_param_types: Vec::new(),
-                inferred_return_type: None,
+    /// The variables of the enclosing function that any of `lams` reads.
+    fn captures_of_group(&self, names: &[CoreBinder], lams: &[&AetherExpr]) -> Vec<CoreBinder> {
+        let mut captured: BTreeSet<CoreBinderId> = BTreeSet::new();
+        for lam in lams {
+            let AetherExpr::Lam { params, body, .. } = lam else {
+                panic!("a closure is lowered from a lambda");
             };
-
-            for (binder, _) in &capture_env {
-                let v = sub.ctx.alloc_var();
-                sub.env.insert(binder.id, v);
-                sub.binder_names.insert(binder.id, binder.name);
-                sub.params.push(IrParam { name: binder.name, var: v, ty: IrType::Tagged });
-                sub.inferred_param_types.push(None);
-            }
-            if let (Some(name), Some(binder_id)) = (forced_name, recursive_binder) {
-                let self_capture_vars: Vec<IrVar> =
-                    captures.iter().filter_map(|binder| sub.env.get(&binder.id).cloned()).collect();
-                let self_var = sub.ctx.alloc_var();
-                sub.emit(IrInstr::Assign {
-                    dest: self_var,
-                    expr: IrExpr::MakeClosure(fn_id, self_capture_vars),
-                    metadata: IrMetadata::from_span(span),
-                });
-                sub.env.insert(binder_id, self_var);
-                sub.binder_names.insert(binder_id, name);
-            }
-            for p in params {
-                let v = sub.ctx.alloc_var();
-                sub.env.insert(p.id, v);
-                sub.binder_names.insert(p.id, p.name);
-                let semantic_idx = sub.inferred_param_types.len().saturating_sub(capture_env.len());
-                let inferred_ty = param_types.get(semantic_idx).cloned().unwrap_or(None);
-                sub.params.push(IrParam {
-                    name: p.name,
-                    var: v,
-                    ty: inferred_ty
-                        .as_ref()
-                        .map(super::core_type_to_ir_type)
-                        .unwrap_or(IrType::Tagged),
-                });
-                sub.inferred_param_types.push(inferred_ty);
-            }
-            sub.inferred_return_type = result_ty.cloned();
-
-            let ret = sub.lower_expr_aether(body);
-            sub.finish_return(ret, span);
+            let free = crate::aether::free_vars::collect_free_vars_aether(lam);
+            let bound = params.iter().chain(names).map(|binder| binder.id);
+            captured.extend(used_outer_binders_aether(body, bound, &free));
         }
+        let mut captures: Vec<CoreBinder> = captured
+            .into_iter()
+            .filter(|binder| self.env.contains_key(binder))
+            .map(|binder| CoreBinder::new(binder, self.binder_names[&binder]))
+            .collect();
+        captures.sort_by_key(|binder| binder.name.as_u32());
+        captures
+    }
 
-        if let Some(func) = self.ctx.functions.iter_mut().find(|f| f.id == fn_id) {
-            func.captures = captures.iter().map(|b| b.name).collect();
+    fn lower_group_member(
+        &mut self,
+        id: FunctionId,
+        name: Option<Identifier>,
+        names: &[CoreBinder],
+        ids: &[FunctionId],
+        captures: &[CoreBinder],
+        lam: &AetherExpr,
+    ) {
+        let AetherExpr::Lam { params, param_types, result_ty, body, span } = lam else {
+            panic!("a closure is lowered from a lambda");
+        };
+        let entry = self.ctx.alloc_block();
+        let mut sub = super::fn_ctx::FnCtx::new(
+            self.ctx,
+            id,
+            IrFunctionOrigin::FunctionLiteral,
+            entry,
+            Vec::new(),
+            None,
+            Vec::new(),
+        );
+        sub.name = name;
+
+        // The captures are the first parameters.
+        let mut capture_vars = Vec::with_capacity(captures.len());
+        for binder in captures {
+            capture_vars.push(sub.bind_param(binder, None));
         }
+        for (binder, &id) in names.iter().zip(ids) {
+            let closure = sub.ctx.alloc_var();
+            sub.emit(IrInstr::Assign {
+                dest: closure,
+                expr: IrExpr::MakeClosure(id, capture_vars.clone()),
+                metadata: IrMetadata::from_span(*span),
+            });
+            sub.env.insert(binder.id, closure);
+            sub.binder_names.insert(binder.id, binder.name);
+        }
+        for (index, param) in params.iter().enumerate() {
+            sub.bind_param(param, param_types.get(index).cloned().flatten());
+        }
+        sub.inferred_return_type = result_ty.clone();
 
-        let capture_vars: Vec<IrVar> =
-            capture_env.iter().filter_map(|(b, _)| self.env.get(&b.id).cloned()).collect();
+        let ret = sub.lower_expr_aether(body);
+        sub.finish_return(ret, *span);
 
-        let dest = self.ctx.alloc_var();
-        self.emit(IrInstr::Assign {
-            dest,
-            expr: IrExpr::MakeClosure(fn_id, capture_vars),
-            metadata: IrMetadata::from_span(span),
-        });
-        dest
+        if let Some(func) = self.ctx.functions.iter_mut().find(|f| f.id == id) {
+            func.captures = captures.iter().map(|binder| binder.name).collect();
+        }
+    }
+
+    fn bind_param(&mut self, binder: &CoreBinder, ty: Option<crate::core::CoreType>) -> IrVar {
+        let var = self.ctx.alloc_var();
+        self.env.insert(binder.id, var);
+        self.binder_names.insert(binder.id, binder.name);
+        let ir_ty = ty.as_ref().map(super::core_type_to_ir_type).unwrap_or(IrType::Tagged);
+        self.params.push(IrParam { name: binder.name, var, ty: ir_ty });
+        self.inferred_param_types.push(ty);
+        var
     }
 }
 

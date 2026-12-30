@@ -113,7 +113,7 @@ impl Compiler {
             let mut failed = None;
             for &(binding, function) in &copies {
                 if !self.uncompiled_copies.contains(&binding)
-                    && !self.compile_copy(binding, function)
+                    && !self.compile_copy(binding, ir_program, function)
                 {
                     failed = Some(binding);
                     break;
@@ -133,7 +133,12 @@ impl Compiler {
 
     /// Compiles one copy and stores it in its global, or returns `false` and
     /// leaves the scope as it found it, apart from the constants.
-    fn compile_copy(&mut self, binding: Symbol, function: &IrFunction) -> bool {
+    fn compile_copy(
+        &mut self,
+        binding: Symbol,
+        ir_program: &IrProgram,
+        function: &IrFunction,
+    ) -> bool {
         let Some(symbol) = self.symbol_table.resolve(binding) else { return false };
         // A copy is a top-level function: it has a global and captures nothing.
         // Two parameters with one name would share a slot.
@@ -151,8 +156,10 @@ impl Compiler {
         for param in &function.params {
             self.symbol_table.define(param.name, Span::default());
         }
-        let compiled =
-            matches!(self.try_compile_ir_cfg_function_body(function, binding), Some(Ok(())));
+        let compiled = matches!(
+            self.try_compile_ir_cfg_function_body(ir_program, function, binding),
+            Some(Ok(()))
+        );
         let captures = !self.symbol_table.free_symbols.is_empty();
         let num_locals = self.symbol_table.num_definitions;
         let (instructions, locations, files, effect_summary) = self.leave_scope();

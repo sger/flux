@@ -348,6 +348,109 @@ fn a_constructor_call_is_compiled_by_the_cfg_path_ki250() {
 }
 
 #[test]
+fn a_module_qualified_name_is_compiled_by_the_cfg_path_ki279() {
+    let asm = compile_function_asm(
+        "module Sizes {\n\
+             public let least = 1\n\
+             public fn of(n: Int) -> Int { n }\n\
+         }\n\
+         fn apply(f: (Int) -> Int) -> Int { f(1) }\n\
+         fn push_or_size(keep: Bool, xs: List<Int>) -> List<Int> {\n\
+             if keep { [Sizes.least | xs] } else { [Sizes.of(2), apply(Sizes.of)] }\n\
+         }",
+        "push_or_size",
+    );
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(!asm.contains("OpIndex"), "the module is read as a value in:\n{asm}");
+}
+
+#[test]
+fn a_function_with_a_lambda_is_compiled_by_the_cfg_path_ki279() {
+    let source = "fn apply(f: (Int) -> List<Int>) -> List<Int> { f(1) }\n\
+         fn push_or_apply(keep: Bool, n: Int, xs: List<Int>) -> List<Int> {\n\
+             if keep { [n | xs] } else { apply(\\x -> [x + n]) }\n\
+         }";
+    let asm = compile_function_asm(source, "push_or_apply");
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpClosure"), "expected the lambda in:\n{asm}");
+}
+
+#[test]
+fn a_nested_function_is_compiled_by_the_cfg_path_ki279() {
+    let source = "fn outer(by: Int, ys: List<Int>) -> List<Int> {\n\
+             fn add(xs: List<Int>) -> List<Int> {\n\
+                 match xs { [h | t] -> [h + by | add(t)], _ -> [] }\n\
+             }\n\
+             add(ys)\n\
+         }";
+    let asm = compile_function_asm(source, "add");
+    assert!(asm.contains("OpIsUnique"), "expected the CFG path's reuse test in:\n{asm}");
+    assert!(asm.contains("OpGetFree 0"), "expected the captured `by` in:\n{asm}");
+    assert!(asm.contains("OpCallSelf"), "expected a self call in:\n{asm}");
+    assert!(!asm.contains("OpClosure"), "add builds its own closure again in:\n{asm}");
+}
+
+#[test]
+fn nested_functions_that_call_each_other_are_compiled_by_the_cfg_path_ki279() {
+    let source = "fn outer(ys: List<Int>) -> List<Int> {\n\
+             fn odd(xs: List<Int>) -> List<Int> {\n\
+                 match xs { [h | t] -> [h | even(t)], _ -> [] }\n\
+             }\n\
+             fn even(xs: List<Int>) -> List<Int> {\n\
+                 match xs { [_ | t] -> odd(t), _ -> [] }\n\
+             }\n\
+             odd(ys)\n\
+         }";
+    let asm = compile_function_asm(source, "odd");
+    assert!(asm.contains("OpIsUnique"), "expected the CFG path's reuse test in:\n{asm}");
+    assert_eq!(asm.matches("OpClosure").count(), 1, "expected only `even`'s closure in:\n{asm}");
+}
+
+#[test]
+fn a_function_with_a_handler_is_compiled_by_the_cfg_path_ki279() {
+    let source = "effect Pick { pick: () -> Bool }\n\
+         fn push_or_pick(keep: Bool, n: Int, xs: List<Int>) -> List<Int> {\n\
+             if keep { [n | xs] } else {\n\
+                 (if perform Pick.pick() { [n] } else { [] }) handle Pick {\n\
+                     pick(resume) -> match resume(true) { [h | _] -> [h | resume(false)], _ -> [] }\n\
+                 }\n\
+             }\n\
+         }";
+    let asm = compile_function_asm(source, "push_or_pick");
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpHandle "), "expected the handler in:\n{asm}");
+    assert!(asm.contains("OpEndHandle"), "expected the handler's end in:\n{asm}");
+}
+
+/// A clause that resumes at once and performs nothing is called where the
+/// perform is, and so is not captured.
+#[test]
+fn a_clause_that_resumes_at_once_is_installed_as_direct_ki279() {
+    let source = "effect Ask { ask: () -> Int }\n\
+         fn asked() -> Int with Ask { perform Ask.ask() }\n\
+         fn push_or_ask(keep: Bool, n: Int, xs: List<Int>) -> List<Int> {\n\
+             if keep { [n | xs] } else {\n\
+                 [asked()] handle Ask { ask(resume) -> resume(n) }\n\
+             }\n\
+         }";
+    let asm = compile_function_asm(source, "push_or_ask");
+    assert!(asm.contains("OpAetherDropLocal"), "expected the CFG path's drop in:\n{asm}");
+    assert!(asm.contains("OpHandleDirect"), "expected a direct handler in:\n{asm}");
+}
+
+/// Each closure below is lent, so it is dropped after the call. With a frame
+/// left behind at every turn, a long loop would overflow the stack.
+#[test]
+fn a_call_with_only_drops_after_it_is_a_tail_call_ki279() {
+    let source = "fn run(twice: Bool, f: () -> Int) -> Int { if twice { f() + f() } else { f() } }\n\
+         fn go(n: Int) -> Int { if n == 0 { 0 } else { run(false, \\() -> go(n - 1)) } }";
+    for name in ["run", "go"] {
+        let asm = compile_function_asm(source, name);
+        assert!(asm.contains("OpTailCall"), "expected a tail call in `{name}`:\n{asm}");
+    }
+}
+
+#[test]
 fn a_value_used_once_takes_no_local_ki250() {
     let asm =
         compile_function_asm("fn f(a: Int, b: Int, c: Int) -> Int { (a + b) * (b - c) }", "f");
@@ -480,9 +583,16 @@ fn compile_function_fuses_get_local_index() {
 
 #[test]
 fn compile_function_fuses_get_local_call1() {
-    // Use a non-tail-position call so OpGetLocalCall1 fusion applies.
-    // Tail-position calls emit OpTailCall instead (which is better).
-    let asm = compile_function_asm("fn f(x) { let g = fn(n) { n }; g(x) + 1 }", "f");
+    // Only the AST path fuses the call, and the `return` inside a handled body
+    // puts `f` there. The call isn't in tail position, where it would be an
+    // OpTailCall.
+    let source = "effect Ask { ask: () -> Int }\n\
+         fn f(x) {\n\
+             let g = fn(n) { n }\n\
+             let one = do { if x < 0 { return 0 }; 1 } handle Ask { ask(resume) -> resume(1) }\n\
+             g(x) + one\n\
+         }";
+    let asm = compile_function_asm(source, "f");
     assert!(asm.contains("OpGetLocalCall1"), "expected fused local call1:\n{asm}");
 }
 
@@ -509,8 +619,24 @@ fn main() { zero(); one(1); two(1, 2); 0 }
 
 #[test]
 fn compile_function_fuses_tail_call1() {
-    let asm = compile_function_asm("fn f(n) { if n == 0 { 0 } else { return f(n - 1); } }", "f");
+    let source = "fn g(n) { if n == 0 { 0 } else { f(n - 1) } }\nfn f(n) { g(n) }";
+    let asm = compile_function_asm(source, "f");
     assert!(asm.contains("OpTailCall1"), "expected OpTailCall1:\n{asm}");
+}
+
+/// The frame already holds the closure, so a turn doesn't push it. `return`
+/// and a nested function reach the instruction through the AST compiler.
+#[test]
+fn compile_function_calls_itself_in_tail_position_without_its_closure_ki278() {
+    for source in [
+        "fn f(n, m) { if n == 0 { m } else { f(n - 1, m) } }",
+        "fn f(n, m) { if n == 0 { m } else { return f(n - 1, m); } }",
+        "fn f(n, m) { let g = \\x -> x + m; if n == 0 { g(m) } else { f(n - 1, m) } }",
+    ] {
+        let asm = compile_function_asm(source, "f");
+        assert!(asm.contains("OpTailCallSelf 2"), "expected OpTailCallSelf:\n{asm}");
+        assert!(!asm.contains("OpCurrentClosure"), "expected no closure:\n{asm}");
+    }
 }
 
 // Base function registry tests removed — Proposal 0120 replaced

@@ -5,13 +5,8 @@ use crate::{
     diagnostics::position::Span,
 };
 
-/// Map a promoted primop back to its original function name for CFG lowering.
-///
-/// The CFG/bytecode path doesn't benefit from the promotion — the bytecode
-/// compiler already dispatches these names via `resolve_primop_call` and
-/// `OpCallBase`.  This function reverses the promotion so the CFG IR emits a
-/// normal named call.
-fn promoted_primop_name(op: &CorePrimOp) -> &'static str {
+/// The name of the function a primop was promoted from, for messages and dumps.
+pub(crate) fn primop_name(op: &CorePrimOp) -> &'static str {
     match op {
         CorePrimOp::Print => "print",
         CorePrimOp::Println => "println",
@@ -205,7 +200,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
     fn emit_builtin_primop(&mut self, dest: IrVar, op: &CorePrimOp, args: Vec<IrVar>, span: Span) {
         self.emit(IrInstr::Call {
             dest,
-            target: IrCallTarget::Builtin(promoted_primop_name(op)),
+            target: IrCallTarget::Primop(*op),
             args,
             metadata: IrMetadata::from_span(span),
         });

@@ -28,6 +28,7 @@ fn widened(op_code: OpCode, operands: &[usize]) -> OpCode {
         OpCode::OpCall => OpCode::OpCallLong,
         OpCode::OpCallSelf => OpCode::OpCallSelfLong,
         OpCode::OpTailCall => OpCode::OpTailCallLong,
+        OpCode::OpTailCallSelf => OpCode::OpTailCallSelfLong,
         other => other,
     }
 }
@@ -74,9 +75,11 @@ impl Compiler {
             OpCode::OpCall
             | OpCode::OpCallSelf
             | OpCode::OpTailCall
+            | OpCode::OpTailCallSelf
             | OpCode::OpCallLong
             | OpCode::OpCallSelfLong
-            | OpCode::OpTailCallLong => EffectSummary::Unknown,
+            | OpCode::OpTailCallLong
+            | OpCode::OpTailCallSelfLong => EffectSummary::Unknown,
             _ => EffectSummary::Pure,
         };
 

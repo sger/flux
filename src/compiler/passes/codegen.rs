@@ -98,7 +98,9 @@ impl Compiler {
                         } else {
                             effects.clone()
                         };
-                    let ir_function = self.find_ir_top_level_function(ir_program, *name);
+                    let ir = self
+                        .find_ir_top_level_function(ir_program, *name)
+                        .map(|function| (ir_program, function));
                     let result = self.compile_function_statement(
                         *name,
                         parameters,
@@ -107,7 +109,7 @@ impl Compiler {
                         &effective_effects,
                         body,
                         *intrinsic,
-                        ir_function,
+                        ir,
                         *span,
                         *id,
                     );

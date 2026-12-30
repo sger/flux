@@ -1,16 +1,24 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::cfg::{
-    BlockId, IrBinaryOp, IrCallTarget, IrConst, IrExpr, IrFunction, IrInstr, IrListTest, IrTagTest,
-    IrTerminator, IrVar,
+    BlockId, FunctionId, IrBinaryOp, IrCallTarget, IrConst, IrExpr, IrFunction, IrInstr,
+    IrListTest, IrProgram, IrTagTest, IrTerminator, IrVar,
 };
 use crate::{
-    bytecode::op_code::{MAX_SHORT_LOCAL, OpCode},
-    compiler::binding::Binding,
-    core::CorePrimOp,
-    diagnostics::{Diagnostic, DiagnosticBuilder},
-    runtime::{perform_descriptor::PerformDescriptor, value::Value},
+    aether::tail_resumptive::HandleKind,
+    bytecode::{
+        debug_info::{FunctionDebugInfo, Location},
+        op_code::{MAX_SHORT_LOCAL, OpCode},
+    },
+    compiler::binding::{Binding, ModuleMember},
+    core::{CorePrimOp, to_ir::primop::primop_name},
+    diagnostics::{Diagnostic, DiagnosticBuilder, position::Span},
+    runtime::{
+        compiled_function::CompiledFunction, ctor_id::CtorId,
+        handler_descriptor::HandlerDescriptor, perform_descriptor::PerformDescriptor, value::Value,
+    },
     syntax::symbol::Symbol,
 };
 
@@ -20,9 +28,10 @@ use super::{
 };
 
 impl Compiler {
-    /// Whether the CFG path can compile `function`. It has no function
-    /// constants for lambdas and handler clauses (KI-088), and it needs every
-    /// block to come after its predecessors, as `order_blocks` leaves them.
+    /// Whether the CFG path can compile `function`, not counting the functions
+    /// inside it. It needs every block to come after its predecessors, as
+    /// `order_blocks` leaves them, and can't compile a `return` inside a
+    /// handled body, which would leave the handler installed.
     pub(super) fn can_compile_ir_cfg_function(function: &IrFunction) -> bool {
         let Some(entry) = function.blocks.first() else { return false };
         if entry.id != function.entry {
@@ -37,11 +46,11 @@ impl Compiler {
         };
         function.blocks.iter().enumerate().all(|(index, block)| {
             block.instrs.iter().all(|instr| match instr {
-                IrInstr::Assign { expr, .. } => {
-                    !matches!(expr, IrExpr::MakeClosure(..) | IrExpr::Handle { .. })
-                }
+                IrInstr::Assign { expr, .. } => !matches!(expr, IrExpr::Handle { .. }),
                 IrInstr::Call { .. } | IrInstr::AetherDrop { .. } => true,
-                IrInstr::HandleScope { .. } => false,
+                IrInstr::HandleScope { body_entry, dest, .. } => {
+                    Self::handled_body_ends(function, &block_indices, *body_entry, *dest)
+                }
             }) && match &block.terminator {
                 IrTerminator::Jump(target, args, _) => goes_forward(index, target, args.len()),
                 IrTerminator::Branch { then_block, else_block, .. } => {
@@ -54,10 +63,44 @@ impl Compiler {
         })
     }
 
+    /// Whether every way through a handled body comes out at the block that
+    /// takes its value, `result`.
+    fn handled_body_ends(
+        function: &IrFunction,
+        block_indices: &HashMap<BlockId, usize>,
+        body_entry: BlockId,
+        result: IrVar,
+    ) -> bool {
+        let mut seen = HashSet::new();
+        let mut to_visit = vec![body_entry];
+        let mut ends = false;
+        while let Some(id) = to_visit.pop() {
+            let Some(&index) = block_indices.get(&id) else { return false };
+            let block = &function.blocks[index];
+            if block.params.iter().any(|param| param.var == result) {
+                ends = true;
+                continue;
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            match &block.terminator {
+                IrTerminator::Jump(target, ..) => to_visit.push(*target),
+                IrTerminator::Branch { then_block, else_block, .. } => {
+                    to_visit.extend([*then_block, *else_block]);
+                }
+                IrTerminator::Return(..) | IrTerminator::TailCall { .. } => return false,
+                IrTerminator::Unreachable(_) => {}
+            }
+        }
+        ends
+    }
+
     /// Compiles `function`'s body from its CFG, or returns `None` if the AST
     /// compiler has to.
     pub(super) fn try_compile_ir_cfg_function_body(
         &mut self,
+        program: &IrProgram,
         function: &IrFunction,
         current_name: Symbol,
     ) -> Option<CompileResult<()>> {
@@ -68,21 +111,90 @@ impl Compiler {
         for param in &function.params {
             param_slots.push(self.symbol_table.resolve(param.name)?.index);
         }
-        Some(self.compile_ir_cfg_function_body(function, &param_slots, current_name))
+        let mut inner = InnerFunctions { program, constants: HashMap::new() };
+        Some(self.compile_ir_cfg_function_body(
+            function,
+            &param_slots,
+            Some(current_name),
+            &mut inner,
+        ))
+    }
+
+    /// The constant that holds the lambda or nested function `id`, compiled
+    /// the first time it is asked for.
+    fn inner_function_constant(
+        &mut self,
+        id: FunctionId,
+        inner: &mut InnerFunctions<'_>,
+    ) -> CompileResult<usize> {
+        if let Some(&index) = inner.constants.get(&id) {
+            return Ok(index);
+        }
+        let program = inner.program;
+        let function =
+            program.function(id).filter(|function| Self::can_compile_ir_cfg_function(function));
+        let Some(function) = function else {
+            return Err(Self::boxed(Diagnostic::warning("the CFG path can't compile a lambda")));
+        };
+        // Functions that call each other each need the other's constant.
+        let index = self.add_constant(Value::None);
+        inner.constants.insert(id, index);
+
+        // @KI-279: Core has resolved every local name, so a name left in the
+        // body is a global. The enclosing function's own names must not hide
+        // it.
+        let mut enclosing = std::mem::take(&mut self.symbol_table);
+        self.symbol_table = std::mem::take(enclosing.globals_mut());
+        self.enter_scope();
+        if self.profiling
+            && let Some(name) = function.name
+        {
+            self.emit_enter_cost_centre(name);
+        }
+        let param_slots: Vec<usize> = function
+            .explicit_params()
+            .iter()
+            .map(|_| self.symbol_table.define_temp().index)
+            .collect();
+        let result = self.compile_ir_cfg_function_body(function, &param_slots, None, inner);
+        let num_locals = self.symbol_table.num_definitions;
+        let (instructions, locations, mut files, effect_summary) = self.leave_scope();
+        *enclosing.globals_mut() = std::mem::take(&mut self.symbol_table);
+        self.symbol_table = enclosing;
+        result?;
+
+        let file_id = files.iter().position(|file| *file == self.file_path).unwrap_or_else(|| {
+            files.push(self.file_path.clone());
+            files.len() - 1
+        });
+        let boundary = Location { file_id: file_id as u32, span: function.body_span };
+        let name = function.name.map(|name| self.sym(name).to_string());
+        let debug_info = FunctionDebugInfo::new(name, files, locations)
+            .with_boundary_location(Some(boundary))
+            .with_effect_summary(effect_summary);
+        let arity = param_slots.len();
+        let compiled = CompiledFunction::new(instructions, num_locals, arity, Some(debug_info));
+        self.constants[index] = Value::Function(Arc::new(compiled));
+        Ok(index)
     }
 
     fn compile_ir_cfg_function_body(
         &mut self,
         function: &IrFunction,
         param_slots: &[usize],
-        current_name: Symbol,
+        current_name: Option<Symbol>,
+        inner: &mut InnerFunctions<'_>,
     ) -> CompileResult<()> {
         let mut new_slots = 0;
         let first_slot = self.symbol_table.num_definitions;
         let code = cfg_stack_code::plan(
             function,
             param_slots,
-            &mut CfgNames { compiler: self, current_name },
+            &mut CfgNames {
+                compiler: self,
+                current_name,
+                effects_checked: current_name.is_none() || function.has_inner_functions(),
+            },
             &mut || {
                 new_slots += 1;
                 first_slot + new_slots - 1
@@ -112,7 +224,7 @@ impl Compiler {
             }
             self.patch_jumps(&plain);
 
-            self.encode_steps(&block.steps, &code.slots)?;
+            self.encode_steps(&block.steps, &code.slots, inner)?;
 
             let next = code.blocks.get(index + 1).map(|next| next.id);
             falls_into = None;
@@ -124,6 +236,9 @@ impl Compiler {
                 }
                 Exit::TailCall(arity) => {
                     self.emit(OpCode::OpTailCall, &[*arity]);
+                }
+                Exit::TailCallSelf(arity) => {
+                    self.emit(OpCode::OpTailCallSelf, &[*arity]);
                 }
                 Exit::Jump(target) => {
                     if next == Some(*target) {
@@ -214,11 +329,12 @@ impl Compiler {
         &mut self,
         steps: &[Step<'_>],
         slots: &HashMap<IrVar, usize>,
+        inner: &mut InnerFunctions<'_>,
     ) -> CompileResult<()> {
         let mut skips = Vec::new();
         for step in steps {
             let previous_span = std::mem::replace(&mut self.current_span, step.span);
-            let result = self.encode_step(&step.op, slots, &mut skips);
+            let result = self.encode_step(&step.op, slots, &mut skips, inner);
             self.current_span = previous_span;
             result?;
         }
@@ -230,14 +346,31 @@ impl Compiler {
         op: &StackOp<'_>,
         slots: &HashMap<IrVar, usize>,
         skips: &mut Vec<usize>,
+        inner: &mut InnerFunctions<'_>,
     ) -> CompileResult<()> {
         match op {
             StackOp::Load { var, last } => self.emit_cfg_load(slots[var], *last),
             StackOp::Copy(var) => self.emit_cfg_load(slots[var], false),
             StackOp::Push(expr) => return self.encode_expr(expr),
             StackOp::PushBinding(binding) => self.load_symbol(binding),
-            StackOp::PushCurrentClosure => {
+            StackOp::PushValue(value) => self.emit_constant_value(value.clone()),
+            StackOp::PushCapture(index) => {
+                self.emit(OpCode::OpGetFree, &[*index]);
+            }
+            StackOp::PushItself => {
                 self.emit(OpCode::OpCurrentClosure, &[]);
+            }
+            StackOp::Apply(IrExpr::MakeClosure(id, captures)) => {
+                let index = self.inner_function_constant(*id, inner)?;
+                self.emit_closure_index(index, captures.len());
+            }
+            StackOp::Clause(id, captures) => {
+                let index = self.inner_function_constant(*id, inner)?;
+                self.emit_closure_index(index, *captures);
+            }
+            StackOp::Handle(handler) => self.encode_handle(handler),
+            StackOp::EndHandle => {
+                self.emit(OpCode::OpEndHandle, &[]);
             }
             StackOp::Apply(expr) => return self.encode_expr(expr),
             StackOp::LoadIndexed { var, last, in_place } => {
@@ -319,8 +452,8 @@ impl Compiler {
     }
 
     fn add_constructor_name(&mut self, constructor: Symbol) -> usize {
-        let name = self.sym(constructor).to_string();
-        self.add_constant(Value::String(name.into()))
+        let id = CtorId::new(self.sym(constructor));
+        self.add_constant(Value::AdtUnit(id))
     }
 
     /// Emits `expr`, whose operands are on the stack.
@@ -433,6 +566,8 @@ impl Compiler {
                 let member = self.sym(*member).to_string();
                 self.emit_constant_value(Value::String(Rc::new(member)));
                 self.emit(OpCode::OpIndex, &[]);
+                // @KI-384: a lookup gives an `Option`, and the member is there.
+                self.emit(OpCode::OpUnwrapSome, &[]);
             }
 
             IrExpr::Some(_) => {
@@ -514,6 +649,29 @@ impl Compiler {
         Ok(())
     }
 
+    fn encode_handle(&mut self, handler: &IrInstr) {
+        let IrInstr::HandleScope { effect, arms, initial_state, kind, never_resumes, .. } = handler
+        else {
+            unreachable!("only a `HandleScope` installs a handler")
+        };
+        let has_state = initial_state.is_some();
+        // @KI-243: a direct clause is called under the perform's evidence, so
+        // it must read none.
+        let is_direct = !has_state && *kind == HandleKind::InPlacePure;
+        let descriptor = HandlerDescriptor {
+            effect: *effect,
+            effect_name: self.sym(*effect).into(),
+            ops: arms.iter().map(|arm| arm.operation_name).collect(),
+            op_names: arms.iter().map(|arm| self.sym(arm.operation_name).into()).collect(),
+            has_state,
+            is_discard: !has_state && *never_resumes,
+            kind: *kind,
+        };
+        let descriptor = self.add_constant(Value::HandlerDescriptor(Rc::new(descriptor)));
+        let opcode = if is_direct { OpCode::OpHandleDirect } else { OpCode::OpHandle };
+        self.emit(opcode, &[descriptor]);
+    }
+
     fn emit_counted(&mut self, short: OpCode, long: OpCode, count: usize) {
         let opcode = if u16::try_from(count).is_ok() { short } else { long };
         self.emit(opcode, &[count]);
@@ -547,20 +705,35 @@ struct PendingJump {
     leaves_value: bool,
 }
 
+/// The lambdas and nested functions of one function, at any depth.
+struct InnerFunctions<'a> {
+    program: &'a IrProgram,
+    /// Where each one compiled so far is in the constants.
+    constants: HashMap<FunctionId, usize>,
+}
+
 struct CfgNames<'a> {
     compiler: &'a mut Compiler,
-    current_name: Symbol,
+    /// The name calls to this function use. An inner function is called
+    /// through a variable instead.
+    current_name: Option<Symbol>,
+    /// Whether the AST compiler has checked this function's effects. It knows
+    /// which ones a handler provides.
+    effects_checked: bool,
 }
 
 impl Names for CfgNames<'_> {
     fn is_current_function(&mut self, name: Symbol) -> bool {
-        name == self.current_name
+        self.current_name == Some(name)
     }
 
     fn callee(&mut self, target: &IrCallTarget, arity: usize) -> CompileResult<Callee> {
         let (name, text) = match target {
             IrCallTarget::Named(name) => (*name, self.compiler.sym(*name).to_string()),
-            IrCallTarget::Builtin(name) => (self.compiler.interner.intern(name), name.to_string()),
+            IrCallTarget::Primop(op) => {
+                self.check_effect(*op, primop_name(op))?;
+                return Ok(Callee::Primop(*op));
+            }
             IrCallTarget::Direct(id) => {
                 let binding = self
                     .compiler
@@ -587,6 +760,17 @@ impl Names for CfgNames<'_> {
         }
         Self::resolved(self.compiler.resolve_ir_name(name))
     }
+
+    /// The AST compiler reports why, if `module` doesn't have it.
+    fn module_member(&mut self, module: Symbol, member: Symbol) -> Option<ModuleMember> {
+        let name = self.compiler.module_called(module)?;
+        let found =
+            self.compiler.resolve_module_member(Some(module), name, member, Span::default());
+        found.ok().flatten().filter(|member| match member {
+            ModuleMember::Constant(_) => true,
+            ModuleMember::Binding(binding) => self.compiler.is_callable_copy(binding),
+        })
+    }
 }
 
 impl CfgNames<'_> {
@@ -602,7 +786,7 @@ impl CfgNames<'_> {
         let required = crate::syntax::builtin_effects::primop_fine_effect_label(primop)
             .filter(|label| *label != crate::syntax::builtin_effects::PANIC);
         let Some(required) = required else { return Ok(()) };
-        if self.compiler.is_effect_available_name(required) {
+        if self.effects_checked || self.compiler.is_effect_available_name(required) {
             return Ok(());
         }
         Err(Compiler::boxed(
@@ -615,7 +799,7 @@ impl CfgNames<'_> {
                 ),
                 Some(format!("Add `with {required}` to the enclosing function.")),
                 self.compiler.file_path.clone(),
-                crate::diagnostics::position::Span::default(),
+                Span::default(),
             )
             .with_display_title("Missing Ambient Effect"),
         ))

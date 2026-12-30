@@ -13,7 +13,7 @@ use crate::{
     },
     compiler::{
         Compiler,
-        binding::Binding,
+        binding::{Binding, ModuleMember},
         contracts::{ContractLoweringIssue, FnContract, convert_type_expr_checked},
         effect_rows::{EffectRow, RowConstraint, RowConstraintViolation, solve_row_constraints},
         hm_expr_typer::HmExprTypeResult,
@@ -38,7 +38,7 @@ use crate::{
         types::ErrorType,
     },
     runtime::{
-        compiled_function::CompiledFunction, function_contract::FunctionContract,
+        compiled_function::CompiledFunction, ctor_id::CtorId, function_contract::FunctionContract,
         handler_descriptor::HandlerDescriptor, perform_descriptor::PerformDescriptor,
         runtime_type::RuntimeType, value::Value,
     },
@@ -157,7 +157,7 @@ impl Compiler {
         // constructors whose arity equals `fields.len()` (checked via
         // `is_known_simple_adt_arm` before this call).
 
-        let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+        let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
 
         self.load_symbol(scrutinee);
         let jump_pos = self.emit(OpCode::OpIsAdtJump, &[const_idx, 9999]);
@@ -252,7 +252,7 @@ impl Compiler {
             ));
         }
 
-        let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+        let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
 
         // Peek at the local slot without cloning (no stack push).
         // On match: fall through; on mismatch: jump (local unchanged, nothing on stack).
@@ -558,7 +558,7 @@ impl Compiler {
                         if info.arity == 0 {
                             let constructor_name = self.interner.resolve(name).to_string();
                             let const_idx =
-                                self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                                self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                             self.emit(OpCode::OpMakeAdt, &[const_idx, 0]);
                         } else {
                             let name_str = self.interner.resolve(name).to_string();
@@ -610,7 +610,7 @@ impl Compiler {
 
                         let constructor_name = self.interner.resolve(name).to_string();
                         let const_idx =
-                            self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                            self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                         self.emit(OpCode::OpMakeAdt, &[const_idx, 0]);
                     } else {
                         if let Some((member_name, qualifier)) =
@@ -663,7 +663,7 @@ impl Compiler {
                     }
                     let constructor_name = self.interner.resolve(name).to_string();
                     let const_idx =
-                        self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                        self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                     self.emit(OpCode::OpMakeAdt, &[const_idx, 0]);
                 } else {
                     if let Some((member_name, qualifier)) =
@@ -924,7 +924,7 @@ impl Compiler {
                     return Ok(());
                 }
 
-                if !is_self_non_tail_call {
+                if !is_direct_self_call {
                     self.compile_callee(function)?;
                 }
 
@@ -968,12 +968,14 @@ impl Compiler {
                     compile_result?;
                 }
 
-                // Emit OpTailCall for tail-position calls (self or sibling),
-                // otherwise OpCall. OpTailCall reuses the current stack frame
-                // and works for any callee (self-recursive, mutual, or any
-                // known function).
+                // A call in tail position reuses the current stack frame, for
+                // any callee.
+                // @KI-278: a function that calls itself doesn't push its own
+                // closure, because the frame holds it.
                 self.emit_pending_pipe_site();
-                if is_self_tail_call || self.in_tail_position {
+                if is_self_tail_call {
+                    self.emit(OpCode::OpTailCallSelf, &[arguments.len()]);
+                } else if self.in_tail_position {
                     self.emit(OpCode::OpTailCall, &[arguments.len()]);
                 } else if is_self_non_tail_call {
                     self.emit(OpCode::OpCallSelf, &[arguments.len()]);
@@ -1000,70 +1002,21 @@ impl Compiler {
                 }
 
                 if let Some(module_name) = module_name {
-                    if let Some(binding_name) = module_binding_name
-                        && self
-                            .imported_module_exclusions
-                            .get(&binding_name)
-                            .is_some_and(|excluded| excluded.contains(&member))
-                    {
-                        let module_name_str = self.sym(module_name);
-                        let member_str = self.sym(member);
-                        return Err(Self::boxed(Diagnostic::make_error(
-                            &UNKNOWN_MODULE_MEMBER,
-                            &[module_name_str, member_str],
-                            self.file_path.clone(),
-                            expr_span,
-                        )));
-                    }
-
-                    let member_str = self.sym(member);
-                    // Module-owned generated methods are private implementation
-                    // details, but their synthetic bare-name forwarding alias
-                    // must reach them from file scope so VM dispatch can keep
-                    // using the canonical name.
-                    //
-                    // The final test asks the class environment whether this
-                    // symbol really is one the compiler generated for this
-                    // module, rather than trusting the name to look generated.
-                    // A user may write a function whose name carries the
-                    // reserved prefix, and privacy must not turn on spelling.
-                    // The cheap tests come first so the instance walk runs only
-                    // for a name that could plausibly be an alias.
-                    let generated_alias =
-                        crate::types::class_env::is_generated_instance_method(member_str)
-                            && self.current_function_name == Some(member)
-                            && self
-                                .generated_instance_methods_for_module(module_name)
-                                .contains(&member);
-                    if !generated_alias {
-                        self.check_private_member(
-                            member_str,
-                            expr_span,
-                            Some(self.sym(module_name)),
-                        )?;
-                    }
-                    if self.current_module_prefix != Some(module_name)
-                        && self.module_member_function_is_public(module_name, member) == Some(false)
-                    {
-                        return Err(Self::boxed(Diagnostic::make_error(
-                            &PRIVATE_MEMBER,
-                            &[member_str],
-                            self.file_path.clone(),
-                            expr_span,
-                        )));
-                    }
-
-                    let qualified = self.interner.intern_join(module_name, member);
-                    // Module Constants check if this is a compile-time constant
-                    // If so, inline the constant value directly instead of loading from symbol
-                    if let Some(constant_value) = self.module_constants.get(&qualified) {
-                        self.emit_constant_value(constant_value.clone());
-                        return Ok(());
-                    }
-
-                    if let Some(symbol) = self.resolve_visible_symbol(qualified) {
-                        self.load_symbol(&symbol);
-                        return Ok(());
+                    match self.resolve_module_member(
+                        module_binding_name,
+                        module_name,
+                        member,
+                        expr_span,
+                    )? {
+                        Some(ModuleMember::Constant(value)) => {
+                            self.emit_constant_value(value);
+                            return Ok(());
+                        }
+                        Some(ModuleMember::Binding(binding)) => {
+                            self.load_symbol(&binding);
+                            return Ok(());
+                        }
+                        None => {}
                     }
 
                     let module_name_str = self.sym(module_name).to_string();
@@ -1597,6 +1550,68 @@ impl Compiler {
             )?;
         }
         Ok(())
+    }
+
+    /// What `member` of `module_name` is, or `None` if it has no value: the
+    /// caller then finds out why. `qualifier` is the module as the program
+    /// writes it, if that is one name.
+    pub(super) fn resolve_module_member(
+        &mut self,
+        qualifier: Option<Symbol>,
+        module_name: Symbol,
+        member: Symbol,
+        span: Span,
+    ) -> CompileResult<Option<ModuleMember>> {
+        if let Some(binding_name) = qualifier
+            && self
+                .imported_module_exclusions
+                .get(&binding_name)
+                .is_some_and(|excluded| excluded.contains(&member))
+        {
+            let module_name_str = self.sym(module_name);
+            let member_str = self.sym(member);
+            return Err(Self::boxed(Diagnostic::make_error(
+                &UNKNOWN_MODULE_MEMBER,
+                &[module_name_str, member_str],
+                self.file_path.clone(),
+                span,
+            )));
+        }
+
+        let member_str = self.sym(member);
+        // Module-owned generated methods are private implementation details, but
+        // their synthetic bare-name forwarding alias must reach them from file
+        // scope so VM dispatch can keep using the canonical name.
+        //
+        // The final test asks the class environment whether this symbol really
+        // is one the compiler generated for this module, rather than trusting
+        // the name to look generated. A user may write a function whose name
+        // carries the reserved prefix, and privacy must not turn on spelling.
+        // The cheap tests come first so the instance walk runs only for a name
+        // that could plausibly be an alias.
+        let generated_alias = crate::types::class_env::is_generated_instance_method(member_str)
+            && self.current_function_name == Some(member)
+            && self.generated_instance_methods_for_module(module_name).contains(&member);
+        if !generated_alias {
+            self.check_private_member(member_str, span, Some(self.sym(module_name)))?;
+        }
+        if self.current_module_prefix != Some(module_name)
+            && self.module_member_function_is_public(module_name, member) == Some(false)
+        {
+            return Err(Self::boxed(Diagnostic::make_error(
+                &PRIVATE_MEMBER,
+                &[member_str],
+                self.file_path.clone(),
+                span,
+            )));
+        }
+
+        let qualified = self.interner.intern_join(module_name, member);
+        if let Some(constant_value) = self.module_constants.get(&qualified) {
+            return Ok(Some(ModuleMember::Constant(constant_value.clone())));
+        }
+
+        Ok(self.resolve_visible_symbol(qualified).map(ModuleMember::Binding))
     }
 
     fn call_function_name(&self, function: &Expression) -> String {
@@ -3230,7 +3245,7 @@ impl Compiler {
                 // 2. Load scrutinee, emit OpIsAdt with constructor name constant
                 self.load_symbol(scrutinee);
                 let constructor_name = self.interner.resolve(*name).to_string();
-                let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+                let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
                 self.emit(OpCode::OpIsAdt, &[const_idx]);
 
                 let mut jumps = vec![ConditionalJump {
@@ -4571,7 +4586,7 @@ impl Compiler {
                 for arg in arguments {
                     self.compile_non_tail_expression(arg)?;
                 }
-                let const_idx = self.add_constant(Value::String(Rc::new(member_name.clone())));
+                let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&member_name)));
                 self.emit(OpCode::OpMakeAdt, &[const_idx, arguments.len()]);
                 return Ok(true);
             }
@@ -4624,7 +4639,7 @@ impl Compiler {
 
         // Add constructor name as a string constant
         let constructor_name = self.interner.resolve(name).to_string();
-        let const_idx = self.add_constant(Value::String(Rc::new(constructor_name.clone())));
+        let const_idx = self.add_constant(Value::AdtUnit(CtorId::new(&constructor_name)));
         self.emit(OpCode::OpMakeAdt, &[const_idx, actual_arity]);
 
         Ok(true)

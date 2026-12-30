@@ -35,22 +35,31 @@
 //!
 //! # Heap values
 //!
-//! All [`Value`] variants containing `Rc<T>` fields are encoded as
-//! [`NanTag::BoxedValue`]: the full `Value` is placed behind an `Rc<Value>`,
-//! and the raw pointer (shifted right 3 bits for 8-byte alignment) is stored
-//! in the payload. [`NanBox`]'s `Clone` and `Drop` impls manually manage the
-//! `Rc` strong count via unsafe pointer operations.
+//! The common heap variants have a tag each, and the payload is the variant's
+//! own `Rc` pointer (shifted right 3 bits, as it is 8-byte aligned). So a slot
+//! is one reference to the value, like a [`Value`] is, and turning one into the
+//! other allocates nothing.
 //!
-//! This approach is deliberately conservative for Phase 1: correctness and
-//! round-trip fidelity are the primary goals. Dedicated per-type pointer tags
-//! (to avoid the double-indirection for common heap types) are deferred to a
-//! later phase once the encoding is proven stable.
+//! The rest ([`NanTag::BoxedValue`]) are rare: `Left` and `Right`,
+//! continuations, functions, the compiler's descriptors, and integers too
+//! large to be inline. Such a `Value` is put behind an `Rc<Value>` of its own.
+//!
+//! [`NanBox`]'s `Clone` and `Drop` count references through the pointer.
+//! [`NanBox::view`] reads a value without counting.
 
 mod inner {
+    use std::marker::PhantomData;
     use std::mem::ManuallyDrop;
+    use std::ops::Deref;
     use std::rc::Rc;
 
-    use crate::runtime::value::{Value, drop_value_stackless};
+    use crate::runtime::{
+        closure::Closure,
+        cons_cell::ConsCell,
+        ctor_id::CtorId,
+        hamt::HamtNode,
+        value::{AdtValue, Value, drop_value_stackless},
+    };
 
     // ── Bit-layout constants ──────────────────────────────────────────────────
 
@@ -91,6 +100,10 @@ mod inner {
     // ── Tag enum ─────────────────────────────────────────────────────────────
 
     /// 4-bit discriminant embedded in a NaN-box.
+    ///
+    /// All sixteen are taken. The heap tags are the last ones, so that one
+    /// comparison tells whether a slot holds a pointer
+    /// ([`NanBox::is_heap_pointer`]).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[repr(u8)]
     pub enum NanTag {
@@ -104,35 +117,38 @@ mod inner {
         Uninit = 0x3,
         /// `Value::EmptyList`.
         EmptyList = 0x4,
-        // 0x5 was BaseFunction (removed). Tag value reserved.
-        /// Trampoline thunk for mutual tail-call optimization (llvm only).
-        /// Payload holds a heap pointer (>> 3) to `{i8 fn_index, i8[3] _pad, i32 nargs, i64 args[]}`.
-        Thunk = 0x6,
+        /// `Value::AdtUnit`. Payload holds the constructor's address (>> 3).
+        /// Names are never freed, so there is nothing to count.
+        AdtUnit = 0x5,
         /// `Value::Unit`.
-        Unit = 0x7,
-        /// Heap-allocated `Rc<Value>` for any Value variant not encoded inline.
-        /// Payload holds the `Rc<Value>` raw pointer shifted right 3 bits.
-        BoxedValue = 0x8,
-        // Tags 0x9–0xF reserved for future dedicated pointer types.
+        Unit = 0x6,
+        /// The first heap tag: an `Rc<Value>` for any variant without a tag of
+        /// its own.
+        BoxedValue = 0x7,
+        String = 0x8,
+        Some = 0x9,
+        Closure = 0xA,
+        Array = 0xB,
+        Tuple = 0xC,
+        Adt = 0xD,
+        Cons = 0xE,
+        HashMap = 0xF,
     }
 
     impl NanTag {
         #[inline(always)]
         fn from_u8(v: u8) -> Self {
-            match v {
-                0x0 => NanTag::Integer,
-                0x1 => NanTag::Boolean,
-                0x2 => NanTag::None,
-                0x3 => NanTag::Uninit,
-                0x4 => NanTag::EmptyList,
-                0x5 => NanTag::BoxedValue, // was BaseFunction (removed)
-                0x6 => NanTag::Thunk,
-                0x7 => NanTag::Unit,
-                0x8 => NanTag::BoxedValue,
-                _ => NanTag::BoxedValue, // reserved tags fall back to boxed
-            }
+            debug_assert!(v <= NanTag::HashMap as u8);
+            // SAFETY: every caller masks `v` to four bits, and all sixteen
+            // values are tags.
+            unsafe { std::mem::transmute::<u8, NanTag>(v) }
         }
     }
+
+    /// The bits of the first heap tag with an empty payload, and how many bit
+    /// patterns there are from it to the end of the NaN-boxes.
+    const FIRST_HEAP: u64 = NANBOX_SENTINEL | ((NanTag::BoxedValue as u64) << TAG_SHIFT);
+    const HEAP_SPAN: u64 = 0x8000_0000_0000_0000 - FIRST_HEAP;
 
     // ── NanBox ────────────────────────────────────────────────────────────────
 
@@ -143,11 +159,10 @@ mod inner {
     ///
     /// ## Safety invariant
     ///
-    /// When the tag is [`NanTag::BoxedValue`], the payload encodes a raw
-    /// `*const Value` pointer shifted right 3 bits. The `NanBox` holds a
-    /// strong reference to that `Rc<Value>`. `Clone` increments the count;
-    /// `Drop` decrements it. No other code may create or destroy `Rc` counts
-    /// for a NaN-box pointer except through these impls.
+    /// When the tag is a heap tag, the payload is a pointer from
+    /// `Rc::into_raw`, shifted right 3 bits, to the type that tag stands for,
+    /// and the `NanBox` owns one strong reference. `Clone` adds one and `Drop`
+    /// gives it back. Nothing else may change the count through the payload.
     #[derive(Debug)]
     #[repr(transparent)]
     pub struct NanBox(u64);
@@ -162,47 +177,157 @@ mod inner {
             NanBox(NANBOX_SENTINEL | ((tag as u64) << TAG_SHIFT) | payload)
         }
 
-        /// Check whether this NaN-box encodes a heap pointer (BoxedValue).
+        /// Whether this slot owns a reference to a heap value.
         #[inline(always)]
         fn is_heap_pointer(&self) -> bool {
-            !self.is_float() && self.tag() == NanTag::BoxedValue
+            self.0.wrapping_sub(FIRST_HEAP) < HEAP_SPAN
         }
 
-        /// Recover the raw `*const Value` pointer from a BoxedValue payload.
+        /// Takes over the reference `rc` holds.
+        #[inline(always)]
+        fn from_rc<T>(tag: NanTag, rc: Rc<T>) -> Self {
+            const { assert!(align_of::<T>() >= 8, "the payload drops three low bits") };
+            let address = Rc::into_raw(rc).expose_provenance() as u64;
+            debug_assert_eq!(address & 0x7, 0, "Rc pointer is not 8-byte aligned");
+            debug_assert!(address >> 3 <= PAYLOAD_MASK, "pointer exceeds the payload");
+            NanBox::from_tag_payload(tag, address >> 3)
+        }
+
+        /// The heap pointer in the payload.
         ///
         /// # Safety
-        /// Must only be called when `tag() == NanTag::BoxedValue`.
+        /// The tag must be the heap tag that stands for `T`.
         #[inline(always)]
-        unsafe fn as_raw_ptr(&self) -> *const Value {
-            debug_assert_eq!(self.tag(), NanTag::BoxedValue);
-            ((self.0 & PAYLOAD_MASK) << 3) as *const Value
+        unsafe fn pointer<T>(&self) -> *const T {
+            debug_assert!(self.is_heap_pointer());
+            std::ptr::with_exposed_provenance((self.payload() << 3) as usize)
+        }
+
+        /// The value in this slot, with the slot's own reference in it: the
+        /// count doesn't change.
+        ///
+        /// # Safety
+        /// The slot and the result own the same reference, so only one of them
+        /// may be dropped. For a `BoxedValue` it is the box's reference to
+        /// the parts of the value, and neither the result nor a part of it may
+        /// be dropped while the box is alive.
+        #[inline(always)]
+        unsafe fn read(&self) -> Value {
+            if self.is_float() {
+                return Value::Float(self.as_float());
+            }
+            // SAFETY: by the type's invariant, each tag's pointer is an `Rc`
+            // of the type read here.
+            unsafe {
+                match self.tag() {
+                    NanTag::Integer => Value::Integer(self.as_int()),
+                    NanTag::Boolean => Value::Boolean(self.as_bool()),
+                    NanTag::None => Value::None,
+                    NanTag::Unit => Value::Unit,
+                    NanTag::Uninit => Value::Uninit,
+                    NanTag::EmptyList => Value::EmptyList,
+                    NanTag::AdtUnit => Value::AdtUnit(CtorId::from_address(self.payload() << 3)),
+                    NanTag::String => Value::String(Rc::from_raw(self.pointer())),
+                    NanTag::Some => Value::Some(Rc::from_raw(self.pointer())),
+                    NanTag::Closure => Value::Closure(Rc::from_raw(self.pointer())),
+                    NanTag::Array => Value::Array(Rc::from_raw(self.pointer())),
+                    NanTag::Tuple => Value::Tuple(Rc::from_raw(self.pointer())),
+                    NanTag::Adt => Value::Adt(Rc::from_raw(self.pointer())),
+                    NanTag::Cons => Value::Cons(Rc::from_raw(self.pointer())),
+                    NanTag::HashMap => Value::HashMap(Rc::from_raw(self.pointer())),
+                    NanTag::BoxedValue => std::ptr::read(self.pointer::<Value>()),
+                }
+            }
+        }
+
+        /// Gives back this slot's reference. The slot must not be used again.
+        #[inline(never)]
+        fn release(&mut self) {
+            // SAFETY: the slot owns the reference it gives back here.
+            unsafe {
+                if self.tag() == NanTag::BoxedValue {
+                    if let Some(value) = Rc::into_inner(Rc::from_raw(self.pointer::<Value>())) {
+                        drop_value_stackless(value);
+                    }
+                } else {
+                    drop_value_stackless(self.read());
+                }
+            }
+        }
+    }
+
+    /// The value in a slot, read without adding a reference.
+    pub struct SlotView<'a> {
+        value: ManuallyDrop<Value>,
+        slot: PhantomData<&'a NanBox>,
+    }
+
+    impl Deref for SlotView<'_> {
+        type Target = Value;
+
+        #[inline(always)]
+        fn deref(&self) -> &Value {
+            &self.value
         }
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
 
     impl NanBox {
-        /// The value a heap box holds and how many slots share the box,
-        /// without touching either count: for a debugger counting a value's
-        /// references (0188 S10b). `None` for a value held inline.
-        pub fn boxed(&self) -> Option<(&Value, usize)> {
-            if !self.is_heap_pointer() {
+        /// The value in this slot, without adding a reference to it.
+        #[inline(always)]
+        pub fn view(&self) -> SlotView<'_> {
+            // SAFETY: the view never drops the value, and it can't outlive the
+            // slot, whose reference keeps the value alive.
+            SlotView { value: ManuallyDrop::new(unsafe { self.read() }), slot: PhantomData }
+        }
+
+        /// How many slots share this slot's own `Rc<Value>`. `None` for a
+        /// value that isn't put in one, whose slots are its references.
+        pub fn sharers(&self) -> Option<usize> {
+            if self.is_float() || self.tag() != NanTag::BoxedValue {
                 return None;
             }
-            // SAFETY: a heap NanBox owns one count of a live `Rc<Value>`,
-            // which outlives `&self`; `ManuallyDrop` leaves that count as it
-            // is.
-            unsafe {
-                let ptr = self.as_raw_ptr();
-                let shared = ManuallyDrop::new(Rc::from_raw(ptr));
-                Some((&*ptr, Rc::strong_count(&shared)))
+            // SAFETY: the slot owns a reference to the `Rc<Value>`, and
+            // `ManuallyDrop` leaves the count as it is.
+            let shared = unsafe { ManuallyDrop::new(Rc::from_raw(self.pointer::<Value>())) };
+            Some(Rc::strong_count(&shared))
+        }
+
+        /// Whether `other` refers to the same heap value (not an equal one).
+        pub fn same_pointer(&self, other: &NanBox) -> bool {
+            self.is_heap_pointer() && self.0 == other.0
+        }
+
+        /// Whether one of `value`'s references is this slot's: the same heap
+        /// value, and not in a box of its own.
+        pub fn refers_to(&self, value: &Value) -> bool {
+            match (&*self.view(), value) {
+                (Value::String(a), Value::String(b)) => Rc::ptr_eq(a, b),
+                (Value::Some(a), Value::Some(b)) => Rc::ptr_eq(a, b),
+                (Value::Closure(a), Value::Closure(b)) => Rc::ptr_eq(a, b),
+                (Value::Array(a), Value::Array(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
+                    Rc::ptr_eq(a, b)
+                }
+                (Value::Adt(a), Value::Adt(b)) => Rc::ptr_eq(a, b),
+                (Value::Cons(a), Value::Cons(b)) => Rc::ptr_eq(a, b),
+                (Value::HashMap(a), Value::HashMap(b)) => Rc::ptr_eq(a, b),
+                _ => false,
             }
         }
 
-        /// Whether `other` is a copy of this heap box (the same box, not an
-        /// equal value).
-        pub fn same_box(&self, other: &NanBox) -> bool {
-            self.is_heap_pointer() && self.0 == other.0
+        /// The integer, if this slot holds one inline.
+        #[inline(always)]
+        pub fn as_inline_int(&self) -> Option<i64> {
+            const INTEGER: u64 =
+                (NANBOX_SENTINEL | ((NanTag::Integer as u64) << TAG_SHIFT)) >> TAG_SHIFT;
+            (self.0 >> TAG_SHIFT == INTEGER).then(|| self.as_int())
+        }
+
+        /// Whether this slot holds the `Value::Uninit` sentinel.
+        #[inline(always)]
+        pub fn is_uninit(&self) -> bool {
+            self.0 == NanBox::from_uninit().0
         }
 
         /// Returns `true` if this value is a raw IEEE 754 double (not a NaN-box).
@@ -257,7 +382,7 @@ mod inner {
                 let payload = (n as u64) & PAYLOAD_MASK;
                 NanBox::from_tag_payload(NanTag::Integer, payload)
             } else {
-                NanBox::box_value(Value::Integer(n))
+                NanBox::from_rc(NanTag::BoxedValue, Rc::new(Value::Integer(n)))
             }
         }
 
@@ -291,22 +416,6 @@ mod inner {
             NanBox::from_tag_payload(NanTag::EmptyList, 0)
         }
 
-        /// Box any [`Value`] behind an `Rc<Value>` and encode the pointer.
-        ///
-        /// This is the fallback path for all heap-allocated Value variants
-        /// (String, Array, Closure, Adt, etc.) and for integers outside the
-        /// 46-bit inline range.
-        fn box_value(v: Value) -> Self {
-            let rc = Rc::new(v);
-            let raw = Rc::into_raw(rc); // Rc strong count = 1; we "own" it via the NanBox
-            let addr = raw as u64;
-            // Pointers are 8-byte aligned → bottom 3 bits are 0 → shift right 3
-            debug_assert_eq!(addr & 0x7, 0, "Rc pointer is not 8-byte aligned");
-            let shifted = addr >> 3;
-            debug_assert!(shifted <= PAYLOAD_MASK, "pointer exceeds 46-bit payload range");
-            NanBox::from_tag_payload(NanTag::BoxedValue, shifted)
-        }
-
         // ── Decoding ─────────────────────────────────────────────────────────
 
         /// Decode as `f64`. Only valid when `is_float()` is true.
@@ -338,9 +447,9 @@ mod inner {
 
         /// Encode a [`Value`] as a [`NanBox`].
         ///
-        /// All Value variants are handled. Immediate types (Int, Float, Bool,
-        /// None, Unit, Uninit, EmptyList) are encoded inline. All other
-        /// variants are heap-boxed via [`NanBox::box_value`].
+        /// The slot takes over the reference `v` holds. Only the variants that
+        /// have no tag of their own allocate.
+        #[inline]
         pub fn from_value(v: Value) -> Self {
             match v {
                 Value::Float(f) => NanBox::from_float(f),
@@ -350,58 +459,38 @@ mod inner {
                 Value::Unit => NanBox::from_unit(),
                 Value::Uninit => NanBox::from_uninit(),
                 Value::EmptyList => NanBox::from_empty_list(),
-                // Everything else goes through the boxed path.
-                other => NanBox::box_value(other),
+                Value::AdtUnit(id) => NanBox::from_tag_payload(NanTag::AdtUnit, id.address() >> 3),
+                Value::String(rc) => NanBox::from_rc(NanTag::String, rc),
+                Value::Some(rc) => NanBox::from_rc(NanTag::Some, rc),
+                Value::Closure(rc) => NanBox::from_rc(NanTag::Closure, rc),
+                Value::Array(rc) => NanBox::from_rc(NanTag::Array, rc),
+                Value::Tuple(rc) => NanBox::from_rc(NanTag::Tuple, rc),
+                Value::Adt(rc) => NanBox::from_rc(NanTag::Adt, rc),
+                Value::Cons(rc) => NanBox::from_rc(NanTag::Cons, rc),
+                Value::HashMap(rc) => NanBox::from_rc(NanTag::HashMap, rc),
+                Value::Left(_)
+                | Value::Right(_)
+                | Value::ReturnValue(_)
+                | Value::Function(_)
+                | Value::Continuation(_)
+                | Value::HandlerDescriptor(_)
+                | Value::PerformDescriptor(_) => NanBox::from_rc(NanTag::BoxedValue, Rc::new(v)),
             }
         }
 
-        /// Decode a [`NanBox`] back into a [`Value`], consuming the NanBox.
-        ///
-        /// The returned Value is a full clone of the original (for heap variants
-        /// this means incrementing the inner Rc count and then dropping the
-        /// NanBox's reference).
+        /// Decode a [`NanBox`] back into a [`Value`], which takes over the
+        /// slot's reference.
+        #[inline]
         pub fn to_value(self) -> Value {
-            // Use ManuallyDrop to prevent NanBox's Drop from running — we will
-            // manually handle the Rc lifetime below.
-            let nb = ManuallyDrop::new(self);
-            unsafe { nb.decode() }
-        }
-
-        /// Internal decode: must be called on a `ManuallyDrop<NanBox>` or when
-        /// the caller guarantees the Rc lifetime is handled externally.
-        ///
-        /// # Safety
-        /// Caller must ensure that either:
-        /// - `self` is wrapped in `ManuallyDrop` (so Drop won't run), or
-        /// - The BoxedValue Rc count has been pre-incremented.
-        unsafe fn decode(&self) -> Value {
-            if self.is_float() {
-                return Value::Float(self.as_float());
-            }
-            match self.tag() {
-                NanTag::Integer => Value::Integer(self.as_int()),
-                NanTag::Boolean => Value::Boolean(self.as_bool()),
-                NanTag::None => Value::None,
-                NanTag::Unit => Value::Unit,
-                NanTag::Uninit => Value::Uninit,
-                NanTag::EmptyList => Value::EmptyList,
-                NanTag::Thunk => {
-                    // Thunks are llvm-only trampoline values. They should
-                    // never appear in the VM. Treat as None if encountered.
-                    Value::None
+            let slot = ManuallyDrop::new(self);
+            // SAFETY: `slot` is never dropped, so the result is the only owner
+            // of the reference. A boxed value leaves its box if no other slot
+            // shares it, and is copied, with its parts counted, if one does.
+            unsafe {
+                if !slot.is_float() && slot.tag() == NanTag::BoxedValue {
+                    return Rc::unwrap_or_clone(Rc::from_raw(slot.pointer::<Value>()));
                 }
-                NanTag::BoxedValue => {
-                    // Reconstruct the Rc. `from_raw` takes ownership, which will
-                    // drop the Rc (decrementing count) at end of this block.
-                    // We clone the inner Value first, so the caller gets a proper
-                    // owned Value with its own Rc references.
-                    unsafe {
-                        let ptr = self.as_raw_ptr();
-                        let rc = Rc::from_raw(ptr);
-                        (*rc).clone()
-                        // rc drops here → decrements Rc count (this is the NanBox's "drop")
-                    }
-                }
+                slot.read()
             }
         }
     }
@@ -409,11 +498,32 @@ mod inner {
     // ── Clone ─────────────────────────────────────────────────────────────────
 
     impl Clone for NanBox {
+        #[inline]
         fn clone(&self) -> Self {
             if self.is_heap_pointer() {
-                // Increment the Rc strong count without constructing an Rc handle.
+                // SAFETY: each tag's pointer is an `Rc` of the type named here,
+                // and the slot keeps it alive.
                 unsafe {
-                    Rc::increment_strong_count(self.as_raw_ptr());
+                    match self.tag() {
+                        NanTag::String => Rc::increment_strong_count(self.pointer::<String>()),
+                        NanTag::Some | NanTag::BoxedValue => {
+                            Rc::increment_strong_count(self.pointer::<Value>())
+                        }
+                        NanTag::Closure => Rc::increment_strong_count(self.pointer::<Closure>()),
+                        NanTag::Array | NanTag::Tuple => {
+                            Rc::increment_strong_count(self.pointer::<Vec<Value>>())
+                        }
+                        NanTag::Adt => Rc::increment_strong_count(self.pointer::<AdtValue>()),
+                        NanTag::Cons => Rc::increment_strong_count(self.pointer::<ConsCell>()),
+                        NanTag::HashMap => Rc::increment_strong_count(self.pointer::<HamtNode>()),
+                        NanTag::Integer
+                        | NanTag::Boolean
+                        | NanTag::None
+                        | NanTag::Uninit
+                        | NanTag::EmptyList
+                        | NanTag::AdtUnit
+                        | NanTag::Unit => {}
+                    }
                 }
             }
             NanBox(self.0)
@@ -423,16 +533,10 @@ mod inner {
     // ── Drop ──────────────────────────────────────────────────────────────────
 
     impl Drop for NanBox {
+        #[inline(always)]
         fn drop(&mut self) {
             if self.is_heap_pointer() {
-                unsafe {
-                    let rc = Rc::from_raw(self.as_raw_ptr());
-                    if Rc::strong_count(&rc) == 1
-                        && let Ok(value) = Rc::try_unwrap(rc)
-                    {
-                        drop_value_stackless(value);
-                    }
-                }
+                self.release();
             }
         }
     }
@@ -448,7 +552,7 @@ mod inner {
             }
             // For NaN-boxed values, bit identity suffices: two NanBoxes with
             // the same bits encode the same value (same tag + same payload, or
-            // same Rc pointer for BoxedValue).
+            // same `Rc` pointer).
             self.0 == other.0
         }
     }
@@ -457,8 +561,7 @@ mod inner {
 
     impl std::fmt::Display for NanBox {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            // Convert to Value for display.
-            write!(f, "{}", self.clone().to_value())
+            write!(f, "{}", *self.view())
         }
     }
 
@@ -466,9 +569,14 @@ mod inner {
 
     #[cfg(test)]
     mod tests {
-        use std::rc::Rc;
+        use std::sync::Arc;
 
-        use crate::runtime::value::{AdtFields, AdtValue, Value};
+        use crate::runtime::{
+            compiled_function::CompiledFunction,
+            hamt::{hamt_empty, hamt_insert},
+            hash_key::HashKey,
+            value::AdtFields,
+        };
 
         use super::*;
 
@@ -553,14 +661,15 @@ mod inner {
 
         #[test]
         fn adt_unit_roundtrip() {
-            let v = Value::AdtUnit(Rc::new("Red".to_string()));
+            let v = Value::AdtUnit(CtorId::new("Red"));
             assert_eq!(roundtrip(v.clone()), v);
+            assert!(!NanBox::from_value(v).is_heap_pointer());
         }
 
         #[test]
         fn adt_roundtrip() {
             let v = Value::Adt(Rc::new(AdtValue {
-                constructor: Rc::new("Node".to_string()),
+                constructor: CtorId::new("Node"),
                 fields: AdtFields::from_vec(vec![Value::Integer(1), Value::Integer(2)]),
             }));
             assert_eq!(roundtrip(v.clone()), v);
@@ -576,46 +685,130 @@ mod inner {
             assert_eq!(roundtrip(r.clone()), r);
         }
 
-        #[test]
-        fn rc_count_after_clone() {
-            let original = NanBox::from_value(Value::String(Rc::new("x".to_string())));
-            let cloned = original.clone();
-            // Both NanBoxes reference the same Rc<Value>; strong count should be 2.
-            // Decode to check: each to_value() creates a clone of the inner value
-            // and drops the Rc, so after both are decoded the count is back to 0.
-            let v1 = original.to_value();
-            let v2 = cloned.to_value();
-            assert_eq!(v1, v2);
+        /// A slot holding `rc`'s value, for each step a slot goes through.
+        /// `rc` itself is one reference throughout.
+        fn check_counts<T>(rc: Rc<T>, tag: NanTag, wrap: fn(Rc<T>) -> Value) {
+            let slot = NanBox::from_value(wrap(rc.clone()));
+            assert_eq!(slot.tag(), tag);
+            assert_eq!(Rc::strong_count(&rc), 2, "{tag:?}: a slot is one reference");
+
+            {
+                let view = slot.view();
+                assert_eq!(*view, wrap(rc.clone()));
+                assert_eq!(Rc::strong_count(&rc), 2, "{tag:?}: a view adds none");
+            }
+            assert_eq!(Rc::strong_count(&rc), 2, "{tag:?}: a view gives none back");
+            assert_eq!(slot.refers_to(&wrap(rc.clone())), slot.sharers().is_none(), "{tag:?}");
+
+            let copy = slot.clone();
+            assert!(slot.same_pointer(&copy));
+            match slot.sharers() {
+                Some(sharers) => assert_eq!((sharers, Rc::strong_count(&rc)), (2, 2), "{tag:?}"),
+                None => assert_eq!(Rc::strong_count(&rc), 3, "{tag:?}: a copy adds one"),
+            }
+            drop(slot);
+            assert_eq!(Rc::strong_count(&rc), 2, "{tag:?}: a dropped slot gives one back");
+
+            let value = copy.to_value();
+            assert_eq!(Rc::strong_count(&rc), 2, "{tag:?}: decoding moves the reference");
+            drop(NanBox::from_value(value));
+            assert_eq!(Rc::strong_count(&rc), 1, "{tag:?}: nothing is left behind");
+
+            // Decoding one of two slots leaves the other's reference.
+            let one = NanBox::from_value(wrap(rc.clone()));
+            let other = one.clone();
+            let value = one.to_value();
+            assert_eq!(Rc::strong_count(&rc), 3, "{tag:?}: a value and a slot");
+            drop(other);
+            assert_eq!(Rc::strong_count(&rc), 2, "{tag:?}: the value lives on");
+            drop(value);
+            assert_eq!(Rc::strong_count(&rc), 1, "{tag:?}: nothing is left behind");
         }
 
         #[test]
-        fn a_box_is_read_without_touching_its_counts() {
-            let inner = Rc::new("shared".to_string());
-            let original = NanBox::from_value(Value::String(inner.clone()));
-            let copy = original.clone();
-            let (value, outer) = original.boxed().expect("a heap box");
-            assert_eq!(outer, 2);
-            assert_eq!(value, &Value::String(inner.clone()));
-            // The test's `inner` and the one boxed value.
-            assert_eq!(Rc::strong_count(&inner), 2);
-            assert!(original.same_box(&copy));
-            assert!(!original.same_box(&NanBox::from_value(Value::String(inner))));
-            assert!(NanBox::from_value(Value::Integer(3)).boxed().is_none());
+        fn a_slot_counts_one_reference_for_every_heap_tag_ki276() {
+            let one = Value::Integer(1);
+            check_counts(Rc::new("text".to_string()), NanTag::String, Value::String);
+            check_counts(Rc::new(one.clone()), NanTag::Some, Value::Some);
+            check_counts(Rc::new(vec![one.clone()]), NanTag::Array, Value::Array);
+            check_counts(Rc::new(vec![one.clone()]), NanTag::Tuple, Value::Tuple);
+            check_counts(
+                Rc::new(ConsCell::new(one.clone(), Value::EmptyList)),
+                NanTag::Cons,
+                Value::Cons,
+            );
+            check_counts(
+                Rc::new(AdtValue {
+                    constructor: CtorId::new("Box"),
+                    fields: AdtFields::One(one.clone()),
+                }),
+                NanTag::Adt,
+                Value::Adt,
+            );
+            let function = CompiledFunction::new(vec![], 0, 0, None);
+            check_counts(
+                Rc::new(Closure::new(Arc::new(function), vec![])),
+                NanTag::Closure,
+                Value::Closure,
+            );
+            let map = hamt_insert(&hamt_empty(), HashKey::Integer(1), one.clone());
+            check_counts(map, NanTag::HashMap, Value::HashMap);
+            check_counts(Rc::new(one.clone()), NanTag::BoxedValue, Value::Left);
+            check_counts(Rc::new(one), NanTag::BoxedValue, Value::Right);
         }
 
         #[test]
-        fn rc_count_after_drop() {
-            // Create a boxed value, extract the inner Rc, verify count reaches 1
-            // after the NanBox is dropped.
-            let inner = Rc::new("sentinel".to_string());
-            let v = Value::String(Rc::clone(&inner));
-            let nb = NanBox::from_value(v);
-            // inner (1) + the Rc<Value> inside the NanBox holds another Rc<String>
-            // The NanBox holds an Rc<Value>, not directly the Rc<String>.
-            // After dropping nb, the Rc<Value> should be freed, which drops the
-            // inner Rc<String> count back to 1 (only `inner` holds a reference).
-            drop(nb);
-            assert_eq!(Rc::strong_count(&inner), 1);
+        fn only_a_heap_slot_holds_a_pointer() {
+            for value in [
+                Value::Integer(MIN_INLINE_INT),
+                Value::Integer(MAX_INLINE_INT),
+                Value::Boolean(true),
+                Value::None,
+                Value::Uninit,
+                Value::EmptyList,
+                Value::Unit,
+                Value::AdtUnit(CtorId::new("Red")),
+                Value::Float(0.0),
+                Value::Float(-0.0),
+                Value::Float(f64::MAX),
+                Value::Float(f64::MIN),
+                Value::Float(f64::INFINITY),
+                Value::Float(f64::NEG_INFINITY),
+                Value::Float(f64::NAN),
+                Value::Float(-f64::NAN),
+            ] {
+                assert!(!NanBox::from_value(value.clone()).is_heap_pointer(), "{value:?}");
+            }
+            assert!(NanBox::from_int(MAX_INLINE_INT + 1).is_heap_pointer());
+        }
+
+        #[test]
+        fn only_an_inline_integer_is_read_as_one() {
+            for n in [0, -1, MIN_INLINE_INT, MAX_INLINE_INT] {
+                assert_eq!(NanBox::from_int(n).as_inline_int(), Some(n));
+            }
+            assert_eq!(NanBox::from_int(i64::MAX).as_inline_int(), None);
+            for value in [Value::Float(1.0), Value::Boolean(true), Value::None] {
+                assert_eq!(NanBox::from_value(value).as_inline_int(), None);
+            }
+        }
+
+        /// The last reference to a deep value frees it without a stack frame
+        /// for each level.
+        #[test]
+        fn a_deep_value_is_dropped_without_recursion() {
+            let mut value = Value::Integer(0);
+            for level in 0..200_000 {
+                value = match level % 3 {
+                    0 => Value::Some(Rc::new(value)),
+                    1 => Value::Tuple(Rc::new(vec![Value::None, value])),
+                    _ => Value::Adt(Rc::new(AdtValue {
+                        constructor: CtorId::new("Wrap"),
+                        fields: AdtFields::One(value),
+                    })),
+                };
+            }
+            drop(NanBox::from_value(value));
         }
 
         #[test]
@@ -628,4 +821,4 @@ mod inner {
     }
 }
 
-pub use inner::{MAX_INLINE_INT, MIN_INLINE_INT, NanBox, NanTag};
+pub use inner::{MAX_INLINE_INT, MIN_INLINE_INT, NanBox, NanTag, SlotView};

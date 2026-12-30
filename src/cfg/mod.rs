@@ -1,7 +1,11 @@
 use std::{collections::HashMap, fmt};
 
 use crate::{
-    core::{CoreType, passes::run_core_passes, to_ir::lower_aether_to_ir},
+    core::{
+        CorePrimOp, CoreType,
+        passes::run_core_passes,
+        to_ir::{lower_aether_to_ir, primop::primop_name},
+    },
     diagnostics::{Diagnostic, position::Span},
     syntax::{
         Identifier,
@@ -667,9 +671,7 @@ pub enum IrCallTarget {
     Direct(FunctionId),
     Named(Identifier),
     Var(IrVar),
-    /// A promoted primop lowered back to a named call, carrying the function
-    /// name as a static string (avoids needing an interner during CFG lowering).
-    Builtin(&'static str),
+    Primop(CorePrimOp),
 }
 
 #[derive(Debug, Clone)]
@@ -699,6 +701,9 @@ pub enum IrInstr {
         /// (`aether::tail_resumptive::handle_kind`): in place at the perform,
         /// or at the handle under its own evidence (KI-233, KI-243).
         kind: crate::aether::tail_resumptive::HandleKind,
+        /// Whether no clause names its `resume`, so a perform needs no
+        /// continuation.
+        never_resumes: bool,
         /// Entry block for the handled body.
         body_entry: BlockId,
         /// Var holding the body's result (set in the body blocks).
@@ -773,6 +778,48 @@ pub struct IrFunction {
     pub inferred_param_types: Vec<Option<CoreType>>,
     /// HM-inferred return type (from Core IR, not source annotations).
     pub inferred_return_type: Option<CoreType>,
+}
+
+impl IrFunction {
+    /// The parameters a caller passes. A lifted function's captures come
+    /// before them.
+    pub fn explicit_params(&self) -> &[IrParam] {
+        &self.params[self.captured_params().len()..]
+    }
+
+    /// The parameters that stand for what the function's closure captured.
+    pub fn captured_params(&self) -> &[IrParam] {
+        match self.origin {
+            IrFunctionOrigin::FunctionLiteral => &self.params[..self.captures.len()],
+            _ => &[],
+        }
+    }
+
+    /// Whether it has a lambda, a nested function or a handler, whose clauses
+    /// are functions too.
+    pub fn has_inner_functions(&self) -> bool {
+        self.blocks.iter().flat_map(|block| &block.instrs).any(|instr| {
+            matches!(
+                instr,
+                IrInstr::Assign { expr: IrExpr::MakeClosure(..), .. } | IrInstr::HandleScope { .. }
+            )
+        })
+    }
+
+    /// What each `HandleScope` leaves: the parameter of the block after it.
+    pub fn handle_results(&self) -> impl Iterator<Item = IrVar> + '_ {
+        self.blocks.iter().flat_map(|block| &block.instrs).filter_map(|instr| match instr {
+            IrInstr::HandleScope { dest, .. } => Some(*dest),
+            _ => None,
+        })
+    }
+
+    pub fn reads_members(&self) -> bool {
+        self.blocks
+            .iter()
+            .flat_map(|block| &block.instrs)
+            .any(|instr| matches!(instr, IrInstr::Assign { expr: IrExpr::MemberAccess { .. }, .. }))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -948,7 +995,7 @@ fn ir_fmt_call_target(target: &IrCallTarget) -> String {
         IrCallTarget::Direct(fid) => format!("fn{}", fid.0),
         IrCallTarget::Named(name) => format!("#{}", name.as_u32()),
         IrCallTarget::Var(v) => ir_fmt_var(*v),
-        IrCallTarget::Builtin(name) => format!("@{name}"),
+        IrCallTarget::Primop(op) => format!("@{}", primop_name(op)),
     }
 }
 
@@ -1189,7 +1236,7 @@ impl IrProgram {
             IrCallTarget::Direct(fid) => format!("fn{}", fid.0),
             IrCallTarget::Named(name) => sym(*name),
             IrCallTarget::Var(v) => format!("v{}", v.0),
-            IrCallTarget::Builtin(name) => format!("@{name}"),
+            IrCallTarget::Primop(op) => format!("@{}", primop_name(op)),
         };
         let fmt_term = |t: &IrTerminator| {
             let fv = |v: IrVar| format!("v{}", v.0);
