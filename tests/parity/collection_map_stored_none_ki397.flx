@@ -1,0 +1,26 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// skip-way: llvm, llvm_opt: KI-397 natively a stored None reads as a missing key
+// bug: natively, a `None` stored in a map reads as a key that isn't there
+// parity-expected-stdout-begin
+// Some(None)
+// Some(None)
+// true
+// Some(Some(7))
+// None
+// false
+// 2
+// parity-expected-stdout-end
+
+import Flow.Map as Map
+
+fn main() with IO {
+    let m = Map.set(Map.set({}, 1, None), 2, Some(7))
+    print(Map.get(m, 1))
+    print(m[1])
+    print(Map.has(m, 1))
+    print(Map.get(m, 2))
+    print(Map.get(m, 3))
+    print(Map.has(m, 3))
+    print(Map.size(m))
+}
