@@ -145,6 +145,7 @@ After that:
 - Diagnostics and error codes: [`docs/internals/diagnostics.md`](docs/internals/diagnostics.md),
   [`docs/internals/error_codes.md`](docs/internals/error_codes.md)
 - Commit messages: [`docs/internals/commit_messages.md`](docs/internals/commit_messages.md)
+- What to check in a review: [`docs/internals/reviewing.md`](docs/internals/reviewing.md)
 - Where tests go and how to run them: [`tests/README.md`](tests/README.md)
 - VM/LLVM parity: [`docs/internals/parity.md`](docs/internals/parity.md)
 - Lean models of compiler rules: [`proofs/README.md`](proofs/README.md). If you
