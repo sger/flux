@@ -25,6 +25,10 @@ use crate::{
 pub(crate) const COMPILER_ABI: &str = "flux-fxmc-26";
 
 pub(crate) fn store_root() -> PathBuf {
+    // Unit tests that compile must leave the user's own store alone.
+    if cfg!(test) {
+        return Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-scratch/unit-store");
+    }
     let home = std::env::var_os("FLUX_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".flux")))

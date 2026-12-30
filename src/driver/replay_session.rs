@@ -32,7 +32,12 @@ static SESSION: OnceLock<Session> = OnceLock::new();
 
 /// Sets up the tape the flags ask for, before the program runs. A tape that
 /// cannot be written or replayed for this program stops the run here.
-pub(crate) fn prepare(graph: &ModuleGraph, entry_path: &Path, flags: &DriverFlags, native: bool) {
+pub(crate) fn prepare<P>(
+    graph: &ModuleGraph<P>,
+    entry_path: &Path,
+    flags: &DriverFlags,
+    native: bool,
+) {
     let Some(request) = &flags.runtime.tape else {
         return;
     };
@@ -151,7 +156,7 @@ fn fail(err: &TapeError, path: &Path) -> ! {
 /// Identifies the program a tape belongs to: SHA-256 over each of the
 /// program's own modules (Flow's standard library excluded; the flux version
 /// covers it), as its path relative to the entry file and its source text.
-fn program_hash(graph: &ModuleGraph, entry_path: &Path) -> String {
+fn program_hash<P>(graph: &ModuleGraph<P>, entry_path: &Path) -> String {
     let base = entry_path.parent().unwrap_or(Path::new(""));
     let mut modules: Vec<(String, Vec<u8>)> = graph
         .topo_order()

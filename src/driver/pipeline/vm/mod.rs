@@ -10,7 +10,10 @@ use crate::{
     syntax::{interner::Interner, module_graph::ModuleGraph},
 };
 
+mod cached;
 mod parallel;
+
+pub(crate) use cached::{CachedProgram, CachedProgramRequest, link_cached_program};
 
 /// Summary of a parallel VM build ready for execution.
 pub(crate) struct ParallelVmBuild {

@@ -513,6 +513,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
             &module_source_hash,
             &module_semantic_config_hash,
             collect_dependency_fingerprints(&node.imports, &loaded_interfaces),
+            node.import_names(),
         );
         if let Some(built) = built.transpose() {
             match built {

@@ -460,3 +460,184 @@ fn an_instance_reached_through_a_module_rebuilds_its_user_ki353() {
     assert_eq!(run("other.flx"), "false");
     assert_eq!(run("main.flx"), "false", "main must be rebuilt after another program's build");
 }
+
+/// A program on disk with its own cache, for comparing a cached start with a
+/// build from nothing.
+struct CachedStart {
+    scratch: Scratch,
+}
+
+const START_MAIN: &str = "import Lib\nfn main() with IO { print(Lib.shown(4)) }\n";
+const START_LIB: &str =
+    "import Base\nmodule Lib {\n    public fn shown(n: Int) -> Int { Base.twice(n) + 1 }\n}\n";
+const START_BASE: &str = "module Base {\n    public fn twice(n: Int) -> Int { n * 2 }\n}\n";
+
+impl CachedStart {
+    /// Writes `main.flx`, `Lib.flx` and `Base.flx`, and runs the program until
+    /// it starts from the cache. `extra/` is a second module root.
+    fn new(label: &str) -> Self {
+        let start = Self { scratch: Scratch::new(label) };
+        start.write("main.flx", START_MAIN);
+        start.write("Lib.flx", START_LIB);
+        start.write("Base.flx", START_BASE);
+        start.write("extra/README", "");
+        start.warm_up(&[]);
+        start
+    }
+
+    fn write(&self, name: &str, source: &str) {
+        self.scratch.write(name, source);
+    }
+
+    fn remove(&self, name: &str) {
+        std::fs::remove_file(self.scratch.join(name)).expect("remove a module");
+    }
+
+    fn warm_up(&self, flags: &[&str]) {
+        self.run_with_cache("warm", flags);
+        let (_, stderr, _) = self.run_with_cache("warm", flags);
+        assert!(stderr.contains("Cached     main"), "main isn't cached:\n{stderr}");
+        assert!(!stderr.contains("Compiling  "), "not all modules are cached:\n{stderr}");
+    }
+
+    fn run_with_cache(&self, cache: &str, flags: &[&str]) -> (String, String, Option<i32>) {
+        let output = Command::new(Path::new(env!("CARGO_BIN_EXE_flux")))
+            .arg(self.scratch.join("main.flx"))
+            .args(flags)
+            .arg("--root")
+            .arg(self.scratch.join("extra"))
+            .arg("--cache-dir")
+            .arg(self.scratch.join(&format!("cache-{cache}")))
+            .env("FLUX_HOME", self.scratch.join(&format!("home-{cache}")))
+            .envs([scratch::NO_VERIFY_EACH])
+            .output()
+            .expect("run flux");
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            output.status.code(),
+        )
+    }
+
+    /// Runs the program from the warm cache and from an empty one, twice each
+    /// time, and returns what they all print, without the progress lines.
+    #[track_caller]
+    fn run(&self, flags: &[&str]) -> String {
+        for dir in ["cache-fresh", "home-fresh"] {
+            let _ = std::fs::remove_dir_all(self.scratch.join(dir));
+        }
+        let shown = |cache: &str| {
+            let (stdout, stderr, code) = self.run_with_cache(cache, flags);
+            let messages: Vec<&str> =
+                stderr.lines().filter(|line| !line.starts_with('[')).collect();
+            format!("{stdout}{}\nexit {code:?}", messages.join("\n"))
+        };
+        let fresh = shown("fresh");
+        assert_eq!(shown("warm"), fresh, "the warm cache changed what the program prints");
+        assert_eq!(shown("warm"), fresh, "the second warm run printed something else");
+        fresh
+    }
+}
+
+#[test]
+fn a_cached_start_sees_an_edited_import_of_an_import() {
+    let start = CachedStart::new("cached-start-edit");
+    assert!(start.run(&[]).starts_with("9\n"));
+
+    start.write("Base.flx", &START_BASE.replace("n * 2", "n * 3"));
+    assert!(start.run(&[]).starts_with("13\n"));
+
+    start.write("Base.flx", START_BASE);
+    assert!(start.run(&[]).starts_with("9\n"));
+}
+
+#[test]
+fn a_cached_start_reports_a_deleted_import_of_an_import() {
+    let start = CachedStart::new("cached-start-delete");
+    start.remove("Base.flx");
+    let shown = start.run(&[]);
+    assert!(shown.contains("Base") && !shown.contains("exit Some(0)"), "{shown}");
+}
+
+#[test]
+fn a_cached_start_reports_an_import_that_has_become_ambiguous() {
+    let start = CachedStart::new("cached-start-ambiguous");
+    start.write("extra/Base.flx", START_BASE);
+    let shown = start.run(&[]);
+    assert!(shown.contains("extra/Base.flx") && !shown.contains("exit Some(0)"), "{shown}");
+}
+
+#[test]
+fn a_cached_start_follows_a_module_moved_to_another_root() {
+    let start = CachedStart::new("cached-start-moved");
+    start.remove("Base.flx");
+    start.write("extra/Base.flx", &START_BASE.replace("n * 2", "n * 5"));
+    assert!(start.run(&[]).starts_with("21\n"));
+
+    start.remove("extra/Base.flx");
+    start.write("Base.flx", START_BASE);
+    assert!(start.run(&[]).starts_with("9\n"));
+}
+
+#[test]
+fn a_cached_start_reports_a_new_import_cycle() {
+    let start = CachedStart::new("cached-start-cycle");
+    start.write("Base.flx", &format!("import Lib\n{START_BASE}"));
+    let shown = start.run(&[]);
+    assert!(shown.contains("cycle") || shown.contains("Cycle"), "{shown}");
+}
+
+#[test]
+fn a_cached_start_keeps_each_settings_modules_apart() {
+    let start = CachedStart::new("cached-start-settings");
+    // Unannotated, which only `--strict` rejects.
+    start.write("Base.flx", "module Base {\n    public fn twice(n) { n * 2 }\n}\n");
+    assert!(start.run(&[]).starts_with("9\n"));
+    assert!(!start.run(&["--strict"]).contains("exit Some(0)"));
+    assert!(start.run(&["-O"]).starts_with("9\n"));
+    assert!(start.run(&["-g"]).starts_with("9\n"));
+    assert!(start.run(&[]).starts_with("9\n"));
+}
+
+#[test]
+fn a_cached_start_rebuilds_what_it_cannot_read() {
+    let start = CachedStart::new("cached-start-corrupt");
+    for (folder, extension) in [("interfaces", "flxi"), ("vm", "fxm")] {
+        let mut damaged = 0;
+        let mut folders = vec![start.scratch.join("cache-warm").join(folder)];
+        while let Some(folder) = folders.pop() {
+            for file in std::fs::read_dir(folder).unwrap() {
+                let path = file.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|found| found == extension) {
+                    let bytes = std::fs::read(&path).unwrap();
+                    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+                    damaged += 1;
+                }
+            }
+        }
+        assert!(damaged > 3, "found {damaged} .{extension} files to damage");
+        assert!(start.run(&[]).starts_with("9\n"));
+    }
+}
+
+/// Names are interned afresh when nothing is parsed, so an effect declared in
+/// one module, performed in a second and handled in a third must still meet.
+#[test]
+fn a_cached_start_links_effects_across_modules() {
+    let start = CachedStart::new("cached-start-effects");
+    start.write(
+        "Base.flx",
+        "module Base {\n    effect Ask { ask: () -> Int }\n    \
+         public fn twice() -> Int with Ask { perform Ask.ask() * 2 }\n}\n",
+    );
+    start.write(
+        "Lib.flx",
+        "import Base\nmodule Lib {\n    \
+         public fn shown(n: Int) -> Int {\n        \
+         Base.twice() + 1 handle Ask { ask(resume) -> resume(n) }\n    }\n}\n",
+    );
+    let shown = start.run(&[]);
+    assert!(shown.starts_with("9\n"), "{shown}");
+}
