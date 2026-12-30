@@ -5,7 +5,7 @@
 //! its own. A replay must print what the recorded run printed, without
 //! reading or changing anything outside the program, on either backend.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -69,7 +69,12 @@ impl Case {
             command.env(key, value);
         }
         let mut child = command.spawn().expect("run flux");
-        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        // A program that never reads its input can exit before this write, which
+        // closes the pipe. What it printed is still what the test compares.
+        match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+            Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
+            written => written.unwrap(),
+        }
         let output = child.wait_with_output().unwrap();
         Run {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
