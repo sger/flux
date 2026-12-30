@@ -418,3 +418,78 @@ fn a_caught_panic_releases_what_a_skipped_handle_built() {
     .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Each `RISKY` panics in a callee while its caller holds a list, SIZE times.
+/// The list is an argument, so `-O` can't build it after the call, and `risky`
+/// is recursive, so `-O` can't inline it into the frame that holds the list.
+const CALLEE_PANICS_PER_TURN: &str = r#"import Flow.Assert exposing (try_catch)
+
+effect Ask {
+    ask : (Int) -> Int
+}
+
+effect Tell {
+    tell : (Int) -> Int
+}
+
+fn numbers(n: Int) -> List<Int> { [n, n + 1, n + 2] }
+
+fn risky(n: Int) -> Int { if n > 0 { risky(n - 1) } else { RISKY } }
+
+fn total(xs: List<Int>, acc: Int) -> Int {
+    match xs { [h | t] -> total(t, acc + h), _ -> acc }
+}
+
+fn holds(xs: List<Int>, n: Int) -> Int {
+    let r = risky(n)
+    total(xs, r)
+}
+
+fn asks(n: Int) -> Int with Ask, Tell { perform Tell.tell(n) + perform Ask.ask(n) }
+
+fn clause_panics(n: Int) -> Int {
+    (asks(n) handle Ask { ask(resume, x) -> risky(resume(x + 1)) })
+        handle Tell { tell(resume, x) -> resume(x) }
+}
+
+fn attempt(n: Int) -> Int {
+    let caught = try_catch(\() -> BODY)
+    1
+}
+
+fn count(n: Int, acc: Int) -> Int {
+    if n == 0 { acc } else { count(n - 1, acc + attempt(n)) }
+}
+
+fn main() with IO { print(count(SIZE, 0)) }
+"#;
+
+/// @KI-394: with `-O`, LLVM deleted the landing pads of any call it was told
+/// could not unwind, and Flux told it so of `panic` and of every other runtime
+/// function that panics.
+#[test]
+#[cfg_attr(windows, ignore = "Windows catches a panic with SEH, which runs no landing pads")]
+fn a_caught_panic_releases_what_the_frames_held_with_o_ki394() {
+    let scratch = Scratch::new("debug-heap-caught-panic-o");
+    let held = "holds(numbers(n), n)";
+    let failures: Vec<String> = [
+        ("clause", "clause_panics(n)", r#"panic("boom")"#),
+        ("panic", held, r#"panic("boom")"#),
+        ("parse_int", held, r#"parse_int("x")"#),
+        ("unwrap", held, "unwrap(None)"),
+        ("divide", held, "1 / n"),
+        ("no_panic", held, "n + 1"),
+    ]
+    .into_iter()
+    .filter_map(|(name, body, risky)| {
+        let program = CALLEE_PANICS_PER_TURN.replace("BODY", body).replace("RISKY", risky);
+        let live_at = |turns: u64| {
+            let source = program.replace("SIZE", &turns.to_string());
+            stats_with(&scratch, &format!("{name}_{turns}.flx"), &source, &["-O"]).2
+        };
+        let (small, large) = (live_at(1000), live_at(2000));
+        (small != large).then(|| format!("{name}: {small} blocks live at 1000, {large} at 2000"))
+    })
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

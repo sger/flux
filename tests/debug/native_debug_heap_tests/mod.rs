@@ -118,10 +118,15 @@ fn bytes_of(scratch: &Scratch, name: &str, source: &str) -> u64 {
 
 /// `(allocs, frees, live)` of `source` run on the debug heap.
 fn stats_of(scratch: &Scratch, name: &str, source: &str) -> (u64, u64, u64) {
+    stats_with(scratch, name, source, &[])
+}
+
+/// `stats_of`, with `flags` added to the command line.
+fn stats_with(scratch: &Scratch, name: &str, source: &str, flags: &[&str]) -> (u64, u64, u64) {
     let path = scratch.write(name, source);
     let file = path.to_string_lossy();
-    let (_, stderr, code) =
-        run_env(scratch, &file, &["--native", "--debug-heap"], &[("FLUX_HEAP_STATS", "1")]);
+    let args = [&["--native", "--debug-heap"], flags].concat();
+    let (_, stderr, code) = run_env(scratch, &file, &args, &[("FLUX_HEAP_STATS", "1")]);
     assert_eq!(code, 0, "{name}:\n{stderr}");
     heap_stats(&stderr).unwrap_or_else(|| panic!("{name}:\n{stderr}"))
 }
