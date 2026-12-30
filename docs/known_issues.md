@@ -166,6 +166,43 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-387 — Natively, a `return` out of a handled body never releases the handler
+
+**Severity:** Low (a leak for each such `return`; the output is right) · **Area:** native lowering of `handle`; the cause isn't traced · **Verified:** 2026-12-30, at 1289d095, with `--native --leak-check` · **From:** the fixtures for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+effect Ask { ask: () -> Int }
+
+fn returned(n: Int) -> Int {
+    do {
+        if n > 3 { return n * 1000 }
+        perform Ask.ask()
+    } handle Ask { ask(resume) -> resume(n) }
+}
+
+fn main() with IO { print((returned(2), returned(4))) }
+```
+
+It prints `(2, 4000)`, as it should. In `tests/parity/handler_every_shape_ki279.flx`
+the leak check finds 7 blocks live at exit, the first an effect handler, and
+none without the call that returns early.
+
+### KI-386 — Natively, a module's function that calls itself by its qualified name leaks the list it is given
+
+**Severity:** Medium (a leak that grows with the list; the output is right) · **Area:** native reference counting for a call through the module's own name; the cause isn't traced · **Verified:** 2026-12-30, at 1289d095, with `--native --leak-check` · **From:** the fixtures for [KI-279](known_issues_resolved.md#ki-279)
+
+```flux
+module M.A {
+    public fn qual(xs: List<Int>, acc: Int) -> Int {
+        match xs { [_ | r] -> A.qual(r, acc + 1), _ -> acc }
+    }
+}
+```
+
+Called on a list of 10 elements that nothing else holds, `A.qual` returns 10
+and leaves 9 cells live at exit. With `qual(r, acc + 1)` in place of
+`A.qual(r, acc + 1)`, nothing leaks.
+
 ### KI-382 — A module imported on two lines adds a false duplicate instance error to a real one
 
 **Severity:** Low (an extra error on a program that is wrong anyway) · **Area:** reading a module's interface (`preload_module_interface` and `merge_imported_public_instances`, `src/compiler/mod.rs`) · **Verified:** 2026-12-28 (1de058b8, `vm` and `llvm`) · **From:** making native builds compile each module once less, where the error stopped 11 tests

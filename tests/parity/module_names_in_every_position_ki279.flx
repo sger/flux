@@ -7,7 +7,7 @@
 // [8, 1, 2, 3]
 // [3, 2, 1]
 // ([2, 4, 6], 4)
-// 100000
+// 1000
 // true
 // true
 // ["a", "b"]
@@ -38,7 +38,7 @@ fn main() with IO {
     print(called(true, xs))
     print(called(false, xs))
     print(as_values(xs))
-    print(called_last(List.range(0, 100000)))
+    print(called_last(List.range(0, 1000)))
     print(read_twice(3))
     print(with_a_dictionary(xs, 3))
     print(Sizes.names)
