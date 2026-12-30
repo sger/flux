@@ -674,6 +674,16 @@ pub enum IrCallTarget {
     Primop(CorePrimOp),
 }
 
+impl IrCallTarget {
+    /// The variable that holds the function, when a variable does.
+    pub fn var(&self) -> Option<IrVar> {
+        match self {
+            IrCallTarget::Var(var) => Some(*var),
+            IrCallTarget::Direct(_) | IrCallTarget::Named(_) | IrCallTarget::Primop(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum IrInstr {
     Assign {
@@ -721,6 +731,23 @@ pub enum IrInstr {
     },
 }
 
+impl IrInstr {
+    /// Every variable this instruction reads.
+    pub fn operands(&self) -> Vec<IrVar> {
+        match self {
+            IrInstr::Assign { expr, .. } => expr.operands(),
+            IrInstr::Call { target, args, .. } => {
+                target.var().into_iter().chain(args.iter().copied()).collect()
+            }
+            IrInstr::HandleScope { arms, initial_state, .. } => {
+                let captures = arms.iter().flat_map(|arm| arm.capture_vars.iter().copied());
+                initial_state.iter().copied().chain(captures).collect()
+            }
+            IrInstr::AetherDrop { var, .. } => vec![*var],
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum IrTerminator {
     Jump(BlockId, Vec<IrVar>, IrMetadata),
@@ -728,6 +755,21 @@ pub enum IrTerminator {
     Return(IrVar, IrMetadata),
     TailCall { callee: IrCallTarget, args: Vec<IrVar>, metadata: IrMetadata },
     Unreachable(IrMetadata),
+}
+
+impl IrTerminator {
+    /// Every variable this terminator reads.
+    pub fn operands(&self) -> Vec<IrVar> {
+        match self {
+            IrTerminator::Jump(_, args, _) => args.clone(),
+            IrTerminator::Branch { cond, .. } => vec![*cond],
+            IrTerminator::Return(var, _) => vec![*var],
+            IrTerminator::TailCall { callee, args, .. } => {
+                callee.var().into_iter().chain(args.iter().copied()).collect()
+            }
+            IrTerminator::Unreachable(_) => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

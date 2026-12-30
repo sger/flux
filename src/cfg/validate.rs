@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::{
     diagnostics::position::Span,
@@ -6,7 +6,8 @@ use crate::{
 };
 
 use super::{
-    BlockId, FunctionId, IrCallTarget, IrExpr, IrInstr, IrProgram, IrTerminator, IrType, IrVar,
+    BlockId, FunctionId, IrBlock, IrCallTarget, IrFunction, IrInstr, IrProgram, IrTerminator,
+    IrType, IrVar,
 };
 
 #[cfg(test)]
@@ -35,46 +36,19 @@ pub fn validate_ir(program: &IrProgram) -> Result<(), Diagnostic> {
             return Err(invalid_ir(None, "function entry block does not exist"));
         }
         validate_function_rep_metadata(function)?;
-        let reachable_defs = compute_reachable_defs(function, &block_ids)?;
         for block in &function.blocks {
             validate_block_param_rep_metadata(block)?;
-            let mut defined = reachable_defs.get(&block.id).cloned().unwrap_or_default();
-            defined.extend(block.params.iter().map(|param| param.var));
-            for param in &function.params {
-                defined.insert(param.var);
-            }
             for instr in &block.instrs {
-                match instr {
-                    IrInstr::Assign { dest, expr, .. } => {
-                        ensure_expr_vars_defined(expr, &defined)?;
-                        defined.insert(*dest);
-                    }
-                    IrInstr::Call { dest, args, .. } => {
-                        for arg in args {
-                            ensure_defined(*arg, &defined)?;
-                        }
-                        defined.insert(*dest);
-                    }
-                    IrInstr::HandleScope { dest, body_entry, arms, initial_state, .. } => {
-                        if let Some(initial_state) = initial_state {
-                            ensure_defined(*initial_state, &defined)?;
-                        }
-                        ensure_block_exists(*body_entry, &block_ids)?;
-                        for arm in arms {
-                            ensure_function_exists(arm.function_id, &function_ids)?;
-                            for capture in &arm.capture_vars {
-                                ensure_defined(*capture, &defined)?;
-                            }
-                        }
-                        defined.insert(*dest);
-                    }
-                    IrInstr::AetherDrop { var, .. } => {
-                        ensure_defined(*var, &defined)?;
+                if let IrInstr::HandleScope { body_entry, arms, .. } = instr {
+                    ensure_block_exists(*body_entry, &block_ids)?;
+                    for arm in arms {
+                        ensure_function_exists(arm.function_id, &function_ids)?;
                     }
                 }
             }
-            validate_terminator(&block.terminator, &defined, &block_ids, &function_ids)?;
+            validate_terminator(&block.terminator, &block_ids, &function_ids)?;
         }
+        validate_definitions(function)?;
 
         let mut incoming: HashMap<BlockId, Option<usize>> = HashMap::new();
         for block in &function.blocks {
@@ -107,7 +81,7 @@ pub fn validate_ir(program: &IrProgram) -> Result<(), Diagnostic> {
 }
 
 #[allow(clippy::result_large_err)]
-fn validate_function_rep_metadata(function: &super::IrFunction) -> Result<(), Diagnostic> {
+fn validate_function_rep_metadata(function: &IrFunction) -> Result<(), Diagnostic> {
     if !function.inferred_param_types.is_empty()
         && function.inferred_param_types.len() != function.params.len()
     {
@@ -153,7 +127,7 @@ fn validate_function_rep_metadata(function: &super::IrFunction) -> Result<(), Di
 }
 
 #[allow(clippy::result_large_err)]
-fn validate_block_param_rep_metadata(block: &super::IrBlock) -> Result<(), Diagnostic> {
+fn validate_block_param_rep_metadata(block: &IrBlock) -> Result<(), Diagnostic> {
     for param in &block.params {
         if let Some(inferred_ty) = param.inferred_ty.as_ref() {
             let expected = IrType::from_core_type(inferred_ty);
@@ -168,118 +142,126 @@ fn validate_block_param_rep_metadata(block: &super::IrBlock) -> Result<(), Diagn
     Ok(())
 }
 
+/// Every variable a block reads is defined on every path to it. Going
+/// backwards from the reads, only the function's parameters may still be
+/// wanted where the function starts.
 #[allow(clippy::result_large_err)]
-fn compute_reachable_defs(
-    function: &super::IrFunction,
-    block_ids: &HashSet<BlockId>,
-) -> Result<HashMap<BlockId, HashSet<IrVar>>, Diagnostic> {
-    let mut incoming: HashMap<BlockId, HashSet<IrVar>> = HashMap::new();
-    for block in &function.blocks {
-        incoming.entry(block.id).or_default();
-    }
-    if let Some(entry) = incoming.get_mut(&function.entry) {
-        for param in &function.params {
-            entry.insert(param.var);
-        }
-        if let Some(block) = function.blocks.iter().find(|block| block.id == function.entry) {
-            for param in &block.params {
-                entry.insert(param.var);
-            }
-        }
-    }
+fn validate_definitions(function: &IrFunction) -> Result<(), Diagnostic> {
+    let index_of: HashMap<BlockId, usize> =
+        function.blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect();
+    let successors = successors(function, &index_of);
+    let (mut wanted, defined): (Vec<_>, Vec<_>) =
+        function.blocks.iter().map(reads_and_definitions).unzip();
 
     let mut changed = true;
     while changed {
         changed = false;
-        for block in &function.blocks {
-            let mut defined = incoming.get(&block.id).cloned().unwrap_or_default();
-            defined.extend(block.params.iter().map(|param| param.var));
-            for param in &function.params {
-                defined.insert(param.var);
-            }
-            for instr in &block.instrs {
-                match instr {
-                    IrInstr::Assign { dest, .. }
-                    | IrInstr::Call { dest, .. }
-                    | IrInstr::HandleScope { dest, .. } => {
-                        defined.insert(*dest);
-                    }
-                    IrInstr::AetherDrop { .. } => {
-                        // Drop does not define a new variable.
-                    }
-                }
-            }
-
-            match &block.terminator {
-                IrTerminator::Jump(target, args, _) => {
-                    ensure_block_exists(*target, block_ids)?;
-                    let target_defs = incoming.entry(*target).or_default();
-                    let before = target_defs.len();
-                    target_defs.extend(defined.iter().copied());
-                    target_defs.extend(args.iter().copied());
-                    if let Some(target_block) = function.blocks.iter().find(|b| b.id == *target) {
-                        target_defs.extend(target_block.params.iter().map(|param| param.var));
-                    }
-                    if target_defs.len() != before {
-                        changed = true;
-                    }
-                }
-                IrTerminator::Branch { then_block, else_block, .. } => {
-                    ensure_block_exists(*then_block, block_ids)?;
-                    ensure_block_exists(*else_block, block_ids)?;
-                    for target in [then_block, else_block] {
-                        let target_defs = incoming.entry(*target).or_default();
-                        let before = target_defs.len();
-                        target_defs.extend(defined.iter().copied());
-                        if target_defs.len() != before {
-                            changed = true;
-                        }
-                    }
-                }
-                IrTerminator::Return(_, _)
-                | IrTerminator::TailCall { .. }
-                | IrTerminator::Unreachable(_) => {}
+        for index in (0..function.blocks.len()).rev() {
+            for &next in &successors[index] {
+                let passed_on: Vec<IrVar> = wanted[next]
+                    .iter()
+                    .filter(|var| !defined[index].contains(var) && !wanted[index].contains(var))
+                    .copied()
+                    .collect();
+                changed |= !passed_on.is_empty();
+                wanted[index].extend(passed_on);
             }
         }
     }
 
-    Ok(incoming)
+    let entry = index_of[&function.entry];
+    let is_param = |var: &IrVar| function.params.iter().any(|param| param.var == *var);
+    let Some(var) = wanted[entry].iter().filter(|var| !is_param(var)).min().copied() else {
+        return Ok(());
+    };
+    // Follow the blocks that want it to the one that reads it.
+    let mut seen = HashSet::from([entry]);
+    let mut to_visit = VecDeque::from([entry]);
+    while let Some(index) = to_visit.pop_front() {
+        let block = &function.blocks[index];
+        if reads_and_definitions(block).0.contains(&var) {
+            let read = format!(
+                "v{} is read in block {} on a path where nothing defined it",
+                var.0, block.id.0
+            );
+            return Err(invalid_ir(None, &read));
+        }
+        for &next in &successors[index] {
+            if wanted[next].contains(&var) && seen.insert(next) {
+                to_visit.push_back(next);
+            }
+        }
+    }
+    unreachable!("a block that wants a variable leads to one that reads it")
 }
 
-#[allow(clippy::result_large_err)]
-fn ensure_expr_vars_defined(expr: &IrExpr, defined: &HashSet<IrVar>) -> Result<(), Diagnostic> {
-    expr.operands().into_iter().try_for_each(|var| ensure_defined(var, defined))
+/// The blocks each block can continue in, by index.
+fn successors(function: &IrFunction, index_of: &HashMap<BlockId, usize>) -> Vec<Vec<usize>> {
+    let handle_results: HashSet<IrVar> = function.handle_results().collect();
+    let after_handle: HashMap<IrVar, usize> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(index, block)| block.params.iter().map(move |param| (param.var, index)))
+        .filter(|(var, _)| handle_results.contains(var))
+        .collect();
+    function
+        .blocks
+        .iter()
+        .map(|block| {
+            let mut next = match &block.terminator {
+                IrTerminator::Jump(target, ..) => vec![index_of[target]],
+                IrTerminator::Branch { then_block, else_block, .. } => {
+                    vec![index_of[then_block], index_of[else_block]]
+                }
+                IrTerminator::Return(..)
+                | IrTerminator::TailCall { .. }
+                | IrTerminator::Unreachable(_) => Vec::new(),
+            };
+            // A clause that doesn't resume leaves the handled body where it
+            // performed, so what the body defines may not exist after it.
+            next.extend(block.instrs.iter().filter_map(|instr| match instr {
+                IrInstr::HandleScope { dest, .. } => after_handle.get(dest).copied(),
+                _ => None,
+            }));
+            next
+        })
+        .collect()
+}
+
+/// What `block` reads before it defines it, and what it defines.
+fn reads_and_definitions(block: &IrBlock) -> (HashSet<IrVar>, HashSet<IrVar>) {
+    let mut defined: HashSet<IrVar> = block.params.iter().map(|param| param.var).collect();
+    let mut reads = HashSet::new();
+    for instr in &block.instrs {
+        reads.extend(instr.operands().into_iter().filter(|var| !defined.contains(var)));
+        match instr {
+            IrInstr::Assign { dest, .. } | IrInstr::Call { dest, .. } => {
+                defined.insert(*dest);
+            }
+            // The block after the handled body takes its result as a parameter.
+            IrInstr::HandleScope { .. } | IrInstr::AetherDrop { .. } => {}
+        }
+    }
+    reads.extend(block.terminator.operands().into_iter().filter(|var| !defined.contains(var)));
+    (reads, defined)
 }
 
 #[allow(clippy::result_large_err)]
 fn validate_terminator(
     terminator: &IrTerminator,
-    defined: &HashSet<IrVar>,
     block_ids: &HashSet<BlockId>,
     function_ids: &HashSet<FunctionId>,
 ) -> Result<(), Diagnostic> {
     match terminator {
-        IrTerminator::Jump(target, args, _) => {
-            ensure_block_exists(*target, block_ids)?;
-            for arg in args {
-                ensure_defined(*arg, defined)?;
-            }
-        }
-        IrTerminator::Branch { cond, then_block, else_block, .. } => {
-            ensure_defined(*cond, defined)?;
+        IrTerminator::Jump(target, ..) => ensure_block_exists(*target, block_ids),
+        IrTerminator::Branch { then_block, else_block, .. } => {
             ensure_block_exists(*then_block, block_ids)?;
-            ensure_block_exists(*else_block, block_ids)?;
+            ensure_block_exists(*else_block, block_ids)
         }
-        IrTerminator::Return(var, _) => ensure_defined(*var, defined)?,
-        IrTerminator::TailCall { callee, args, .. } => {
-            validate_call_target(callee, function_ids)?;
-            for arg in args {
-                ensure_defined(*arg, defined)?;
-            }
-        }
-        IrTerminator::Unreachable(_) => {}
+        IrTerminator::TailCall { callee, .. } => validate_call_target(callee, function_ids),
+        IrTerminator::Return(..) | IrTerminator::Unreachable(_) => Ok(()),
     }
-    Ok(())
 }
 
 #[allow(clippy::result_large_err)]
@@ -297,7 +279,7 @@ fn validate_call_target(
 
 #[allow(clippy::result_large_err)]
 fn check_block_params(
-    function: &super::IrFunction,
+    function: &IrFunction,
     block_id: BlockId,
     arg_count: usize,
 ) -> Result<(), Diagnostic> {
@@ -308,15 +290,6 @@ fn check_block_params(
         return Err(invalid_ir(None, "jump argument count does not match target block params"));
     }
     Ok(())
-}
-
-#[allow(clippy::result_large_err)]
-fn ensure_defined(var: IrVar, defined: &HashSet<IrVar>) -> Result<(), Diagnostic> {
-    if defined.contains(&var) {
-        Ok(())
-    } else {
-        Err(invalid_ir(None, "IR uses a variable before it is defined"))
-    }
 }
 
 #[allow(clippy::result_large_err)]
