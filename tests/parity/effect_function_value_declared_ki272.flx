@@ -18,6 +18,16 @@
 // 4
 // 8
 // [2, 3]
+// 12
+// "x"
+// 1
+// "x"
+// "x"
+// 2
+// 1
+// 2
+// [2, 3]
+// 14
 // parity-expected-stdout-end
 import Flow.List as List
 
@@ -46,6 +56,26 @@ fn pure_through_a_row() -> Int { twice(\() -> 2) }
 
 fn unannotated(f, x) { f(x) }
 
+fn twice_asks() -> Int with Ask { twice(asks) }
+
+fn nested(g: (() -> Int with |e)) -> Int with |e {
+    fn inner() -> Int with |e { g() }
+    inner()
+}
+
+fn wrapped_in_a_lambda() -> Int with IO { let g = noisy; twice(\() -> g()) }
+
+fn says(x: Int) -> Int with IO { print(x); x + 1 }
+
+fn mapped(xs: List<Int>, g: (Int) -> Int with IO) -> List<Int> with IO {
+    List.map(xs, \x -> g(x))
+}
+
+fn wrapped_and_handled() -> Int {
+    let g = asks
+    twice(\() -> g()) handle Ask { ask(resume) -> resume(7) }
+}
+
 fn main() with IO {
     print(through_let())
     print(through_parameter(noisy))
@@ -56,4 +86,9 @@ fn main() with IO {
     print(pure_through_a_row())
     print(unannotated(\x -> x * 2, 4))
     print(List.map([1, 2], \x -> x + 1))
+    print(twice_asks() handle Ask { ask(resume) -> resume(6) })
+    print(nested(noisy))
+    print(wrapped_in_a_lambda())
+    print(mapped([1, 2], says))
+    print(wrapped_and_handled())
 }

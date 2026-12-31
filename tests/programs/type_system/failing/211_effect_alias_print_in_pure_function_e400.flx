@@ -1,0 +1,12 @@
+// expect: compile_error
+
+// E400: a name bound to `print` still needs print's effect.
+fn f() -> Int {
+    let p = print
+    p("hi") //~ E400
+    1
+}
+
+fn main() -> Unit with IO {
+    f();
+}

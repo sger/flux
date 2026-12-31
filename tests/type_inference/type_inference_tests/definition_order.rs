@@ -33,7 +33,8 @@ fn a_functions_scheme_does_not_depend_on_where_it_is_written_ki117() {
 
     let callees_first = schemes_when_written(&definitions, &[0, 1, 2, 3, 4]);
     let quantified: Vec<usize> = callees_first.iter().map(|scheme| scheme.forall.len()).collect();
-    assert_eq!(quantified, [1, 2, 2, 2, 0], "{callees_first:#?}");
+    // `apply_n`'s `f` has no effects to quantify, as `apply_n` declares none.
+    assert_eq!(quantified, [1, 2, 2, 1, 0], "{callees_first:#?}");
 
     for written in [[4, 3, 2, 1, 0], [2, 4, 0, 3, 1]] {
         let schemes = schemes_when_written(&definitions, &written);

@@ -42,7 +42,7 @@ fn async_inc(x: Int) -> Int with Async {
     x + 1
 }
 
-fn apply_async<e>(f: AsyncFn<Int, Int, e>, x: Int) -> Int with Async {
+fn apply_async<e>(f: AsyncFn<Int, Int, e>, x: Int) -> Int with Async | e {
     f(x)
 }
 

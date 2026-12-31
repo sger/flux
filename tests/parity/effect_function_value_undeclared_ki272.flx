@@ -2,7 +2,9 @@
 // expect: compile_error
 // bug: KI-272. A call through a function value (a `let`, a parameter, a
 //      tuple's field) needs the effects of the function's type, as a call by
-//      name does.
+//      name does. So does a call by name that is given one in a lambda.
+
+import Flow.List as List
 
 effect Ask { ask: () -> Int }
 
@@ -40,6 +42,43 @@ fn other_effect_declared(g: () -> Int with Ask) -> Int with IO {
 
 fn row_variable(g: (() -> Int with |e)) -> Int {
     g() //~ E400
+}
+
+fn apply(g: (() -> Int with |e)) -> Int with |e { g() }
+
+fn row_variable_by_name(g: (() -> Int with |e)) -> Int {
+    apply(g) //~ E400
+}
+
+fn row_variable_through_a_nested_function(g: (() -> Int with |e)) -> Int {
+    fn inner() -> Int with |e { g() }
+    inner() //~ E400
+}
+
+fn through_a_lambda() -> Int with Ask {
+    let g = \h -> h()
+    g(noisy) //~ E400
+}
+
+fn unannotated(g) { g() }
+
+fn through_an_unannotated_parameter() -> Int {
+    unannotated(noisy) //~ E300
+}
+
+fn wrapped_in_a_lambda() -> Int {
+    let g = noisy
+    apply(\() -> g()) //~ E400
+}
+
+fn mapped(xs: List<Int>, g: (Int) -> Int with IO) -> List<Int> {
+    List.map(xs, \x -> g(x)) //~ E400
+}
+
+fn beside(g, k: (() -> Int with |e)) -> Int with |e { g() + k() }
+
+fn beside_a_typed_callback() -> Int {
+    beside(noisy, \() -> 1) //~ E400
 }
 
 fn main() with IO { print(1) }

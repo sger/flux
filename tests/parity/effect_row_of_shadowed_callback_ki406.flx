@@ -1,0 +1,35 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-406. A callback that is handed on needs its own effects, not those
+//      of a parameter it shadows.
+
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn apply(g: (() -> Int with |e)) -> Int with |e { g() }
+
+fn in_a_nested_function(g: () -> Int) -> Int {
+    fn inner() -> Int {
+        let g = noisy
+        apply(g) //~ E400
+    }
+    inner()
+}
+
+fn in_a_pattern(g: () -> Int) -> Int {
+    fn inner() -> Int {
+        match Some(noisy) {
+            Some(g) -> apply(g), //~ E400
+            _ -> 0
+        }
+    }
+    inner()
+}
+
+fn in_a_block(g: () -> Int, b: Bool) -> Int {
+    if b {
+        let g = noisy
+        apply(g) //~ E400
+    } else { 0 }
+}
+
+fn main() with IO { print(1) }

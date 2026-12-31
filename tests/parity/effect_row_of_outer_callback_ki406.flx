@@ -1,0 +1,60 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-406. A nested function or a lambda that hands on a callback of the
+//      function around it was refused with E419, though it declares the
+//      callback's `|e`.
+// parity-expected-stdout-begin
+// 2
+// "called"
+// 1
+// "called"
+// 1
+// "called"
+// 1
+// "called"
+// 8
+// 1
+// parity-expected-stdout-end
+
+fn apply(g: (() -> Int with |e)) -> Int with |e { g() }
+
+fn in_a_function(g: (() -> Int with |e)) -> Int with |e {
+    fn inner() -> Int with |e { apply(g) }
+    inner()
+}
+
+fn two_deep(g: (() -> Int with |e)) -> Int with |e {
+    fn middle() -> Int with |e {
+        fn inner() -> Int with |e { apply(g) }
+        inner()
+    }
+    middle()
+}
+
+fn in_a_lambda(g: (() -> Int with |e)) -> Int with |e {
+    apply(\() -> apply(g))
+}
+
+// The nested function's own `g` is the one it hands on.
+fn shadowed(g: (() -> Int with |e)) -> Int with |e {
+    fn inner(g: () -> Int) -> Int { apply(g) }
+    inner(\() -> 7) + g()
+}
+
+fn pure_one() -> Int { 1 }
+
+fn shadowed_by_a_let(g: () -> Int with IO) -> Int {
+    fn inner() -> Int { let g = pure_one; apply(g) }
+    inner()
+}
+
+fn noisy() -> Int with IO { print("called"); 1 }
+
+fn main() with IO {
+    print(in_a_function(\() -> 2))
+    print(in_a_function(noisy))
+    print(two_deep(noisy))
+    print(in_a_lambda(noisy))
+    print(shadowed(noisy))
+    print(shadowed_by_a_let(noisy))
+}
