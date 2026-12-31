@@ -1034,3 +1034,35 @@ fn main() with IO {
     let yielding = lir_of(source, "reuse_tested_again", "bump_ticking");
     assert_eq!(yielding.matches("is_unique(").count(), 2, "{yielding}");
 }
+
+/// How many lines of LLVM code the continuations of `n` performs in a row take.
+fn continuation_lines(n: usize) -> usize {
+    let performs: String =
+        (1..=n).map(|i| format!("    let a{i} = perform Ask.ask(a{})\n", i - 1)).collect();
+    let source = format!(
+        "effect Ask {{\n    ask : (Int) -> Int\n}}\n\nfn chain(a0: Int) -> Int with Ask {{\n\
+         {performs}    a{n} + a0\n}}\n\nfn main() with IO {{\n    \
+         print(chain(1) handle Ask {{ ask(resume, v) -> resume(v + 1) + 1 }})\n}}\n"
+    );
+    let ran = crate::support::flux_runner::flux_source(&source, "continuation_lines")
+        .native()
+        .no_cache()
+        .args(&["--emit-llvm"])
+        .run();
+    assert!(ran.success, "--emit-llvm failed:\n{}", ran.stderr);
+    ran.stdout
+        .split("\ndefine ")
+        .filter(|function| function.lines().next().is_some_and(|line| line.contains("chain$cont$")))
+        .map(|function| function.lines().count())
+        .sum()
+}
+
+/// The code after a perform is written once, however many performs come before
+/// it. Four times the performs took over ten times the code when each
+/// continuation held a copy of everything after its perform.
+#[test]
+fn the_code_of_a_chain_of_performs_grows_with_its_length() {
+    let (short, long) = (continuation_lines(10), continuation_lines(40));
+    assert!(short > 0, "no continuation was found");
+    assert!(long < 5 * short, "10 performs take {short} lines, and 40 take {long}");
+}
