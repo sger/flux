@@ -336,6 +336,12 @@ pub fn emit_llvm_module_with_debug(
     if INLINE_SHELL_FREE && needed_decls.contains("flux_free_shell") {
         crate::llvm::codegen::emit_free_shell_inline(&mut module);
     }
+    if needed_decls.contains("flux_array_len") {
+        crate::llvm::codegen::emit_array_len_inline(&mut module);
+    }
+    if needed_decls.contains("flux_array_get_or") {
+        crate::llvm::codegen::emit_array_get_or_inline(&mut module);
+    }
 
     // Add external declarations for C runtime functions.
     for name in &needed_decls {
@@ -2608,7 +2614,17 @@ impl<'a> FnEmitter<'a> {
         let dst_local = dst.map(|d| self.var_local(d));
 
         // Map CorePrimOp to C runtime function name.
-        let c_name = primop_c_name(op);
+        let c_name = match op {
+            // @KI-283: every read of an array called the runtime. The helpers
+            // return a value, so a read with no use for one still does.
+            CorePrimOp::ArrayLen | CorePrimOp::ArrayGetOr if dst.is_some() => {
+                let slow = primop_c_name(op);
+                let inline = format!("{slow}_inline");
+                self.needed_decls.insert(slow);
+                inline
+            }
+            _ => primop_c_name(op),
+        };
         let ret_ty = if dst.is_some() { LlvmType::i64() } else { LlvmType::Void };
 
         self.call_c(dst_local, &c_name, llvm_args, ret_ty);
@@ -4222,6 +4238,8 @@ fn is_fastcc_prelude_helper(name: &str) -> bool {
         // RC helpers
         | "flux_dup_inline" | "flux_drop_inline" | "flux_drop_int" | "flux_drop_reuse" | "flux_rc_is_unique"
         | "flux_free_shell_inline"
+        // Array reads
+        | "flux_array_len_inline" | "flux_array_get_or_inline"
         // Bump allocator
         | "flux_bump_alloc_inline" | "flux_bump_alloc_filled"
         // Tuple/Closure helpers

@@ -1,0 +1,51 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_verify, llvm_heap
+// expect: success
+// bug: KI-283. Natively, `Array.get_or` and `Array.length` read the array in
+//      place and leave the rest to the runtime: an index outside the array,
+//      or one too big to be stored without a box. Whatever is read is still
+//      usable when the array is gone, and the functions are still values.
+// parity-expected-stdout-begin
+// [10, 30, -1, -1]
+// [-1, -1, -1, -1]
+// [-1, -1, -1]
+// (3, 0, -1)
+// ([3, 9], [])
+// ["a", "b", "none"]
+// [3, 0, 1]
+// (9223372036854775807, 1, [|9223372036854775807, 1|])
+// (2, [|7, 2|], [|[|1, 2|], [|3|]|])
+// 42
+// parity-expected-stdout-end
+import Flow.Array as Array
+import Flow.List as List
+
+fn at(xs: Array<Int>, i: Int) -> Int { Array.get_or(xs, i, -1) }
+
+// The array's only reference ends here, and the element goes on.
+fn kept(n: Int) -> List<Int> {
+    let rows = Array.tabulate(n, \i -> [i, i * i])
+    Array.get_or(rows, n - 1, [])
+}
+
+fn lookup(read: (Array<String>, Int, String) -> String, i: Int) -> String {
+    read([|"a", "b"|], i, "none")
+}
+
+fn main() with IO {
+    let xs = [|10, 20, 30|]
+    print(List.map([0, 2, 3, -1], \i -> at(xs, i)))
+    // The smallest and largest Ints, and the first past 63 bits each way.
+    print(List.map([4611686018427387903, 4611686018427387904, -4611686018427387904, -4611686018427387905], \i -> at(xs, i)))
+    // Cut to 32 bits, these would be inside the array.
+    print(List.map([4294967296, 4294967297, -4294967295], \i -> at(xs, i)))
+    print((Array.length(xs), Array.length([||]), at([||], 0)))
+    print((kept(4), kept(0)))
+    print(List.map([0, 1, 2], \i -> lookup(Array.get_or, i)))
+    print(List.map([xs, [||], [|1|]], Array.length))
+    let big = [|9223372036854775807, 1|]
+    print((at(big, 0), at(big, 1), big))
+    let nested = [|[|1, 2|], [|3|]|]
+    let row = Array.get_or(nested, 0, [||])
+    print((Array.length(row), Array.update(row, 0, 7), nested))
+    print(Array.get_or([|\x -> x + 1|], 0, \x -> x)(41))
+}

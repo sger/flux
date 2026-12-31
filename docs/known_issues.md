@@ -1694,6 +1694,43 @@ than 5%, so one build against another says little about a small difference. With
 `flux_gc_alloc_filled` inlined too, rec_fib and rec_tak took 6 to 8% more cycles on average, so
 it is kept a call.
 
+**Measured again on 2026-12-30** (690c6c84, macOS arm64), `--lto` gains little over that runtime.
+The 67 benchmark programs at full size print the same with and without it. Against `-O` alone:
+
+| | Instructions | Cycles |
+|---|---|---|
+| fannkuch_redux | 0.879× | 0.918× |
+| qsort | 0.891× | 0.962× |
+| rec_fib | 0.931× | 0.902× |
+| binarytrees | 1.048× | 1.011× |
+| product_early | 1.332× | 1.029× |
+| 67 programs, geomean | 0.988× | 0.980× |
+
+The machine was busy, so the cycles are less certain than the instructions. product_early loses
+because LLVM inlines the code of a `perform` into `product`, which runs it once in 1,000 calls:
+every call then saves twice as many registers. A rebuild after an edit takes 1.3 to 2.2× as long
+(0.33 s against 0.71 s for a one-line program), and the linker's own cache (`-cache_path_lto`) made
+it no faster. So `--lto` stays something a build asks for, and no built-in profile turns it on.
+
+fannkuch_redux gains because `flux_array_get_or` is inlined into its caller.
+
+**Since 2026-12-31 every native build reads arrays in place**, as it does `dup` and `drop`, with no
+`--lto`. `Array.get_or` and `Array.length` were two calls: one to the library's one-line function
+and one from there to the runtime. Now the caller holds the read, and calls the runtime only for
+an index outside the array, an index too big for 63 bits, or a value that isn't an array.
+`Array.get` still calls, since it has to build a `Some`. With `-O`, against the compiler without
+the change, on the same 67 programs and with the same output (macOS arm64, on a busy machine):
+
+| | Instructions | Cycles |
+|---|---|---|
+| spectral_norm | 0.798× | 0.801× |
+| fannkuch_redux | 0.835× | 0.800× |
+| qsort | 0.837× | 0.826× |
+| fasta, the worst | 1.004× | 1.013× |
+| 67 programs, geomean | 0.989× | 0.985× |
+
+The `--lto` figures above are from before this change.
+
 What stood in the way, and what was done:
 
 - **Error locations.** 10 of the 270 native fixtures in `tests/parity` reported a
@@ -1715,8 +1752,8 @@ What stood in the way, and what was done:
   overflows sooner ([KI-030](#ki-030)). Building a list with
   `[n | build(n - 1)]` reaches about 1.05 million calls with `--lto` and 2.1 million with `-O`
   alone. The VM stops before both. This is accepted and not changed.
-- **binarytrees** ran 5% more instructions with either kind when LTO was first tried. The
-  cause isn't traced, and it wasn't measured again.
+- **binarytrees** ran 5% more instructions with either kind when LTO was first tried, and still
+  does. The cause isn't traced.
 
 `-mcpu` isn't part of this. Apple's `cc` already targets `apple-m1`, and
 `-mcpu=native` changed no Flux or runtime function in the 31 programs.

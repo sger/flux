@@ -1280,6 +1280,8 @@ pub struct Compiler {
     pub module_contracts: ModuleContractTable,
     pub module_function_visibility: HashMap<(Symbol, Symbol), bool>,
     pub module_member_is_value: HashMap<(Symbol, Symbol), bool>,
+    /// Imported functions whose calls native code replaces with a primitive.
+    pub(super) module_inline_reads: HashMap<(Symbol, Symbol), crate::core::CorePrimOp>,
     pub(super) module_adt_constructors: HashMap<(Symbol, Symbol), Symbol>,
     /// Visibility of ADT type declarations within each module, keyed by
     /// `(module_name, adt_type_name)`. Mirrors `module_function_visibility`
@@ -1967,6 +1969,7 @@ impl Compiler {
             module_contracts: HashMap::new(),
             module_function_visibility: HashMap::new(),
             module_member_is_value: HashMap::new(),
+            module_inline_reads: HashMap::new(),
             module_adt_constructors: HashMap::new(),
             module_adt_visibility: HashMap::new(),
             private_types: Default::default(),
@@ -2734,6 +2737,12 @@ impl Compiler {
                 interface.member_is_value.get(member_name).copied().unwrap_or(false),
             );
         }
+        for (member_name, helper) in &interface.inline_reads {
+            let member = self.interner.intern(member_name);
+            if let Some(op) = crate::core::CorePrimOp::from_intrinsic_name(helper) {
+                self.module_inline_reads.insert((module_name, member), op);
+            }
+        }
         for (member_name, signature) in in_name_order(&interface.borrow_signatures) {
             let member = self.interner.intern(member_name);
             // @KI-194: an instance method is not a member an importer can
@@ -3220,6 +3229,10 @@ impl Compiler {
                         .unwrap_or(false),
                     can_suspend: self.native_scheme_can_suspend(scheme),
                     is_pure: self.native_scheme_is_pure(scheme),
+                    inline_read: self
+                        .module_inline_reads
+                        .get(&(*module_name, *member_name))
+                        .copied(),
                 }
             });
         }
@@ -3244,6 +3257,10 @@ impl Compiler {
                             .unwrap_or(false),
                         can_suspend: self.native_scheme_can_suspend(scheme),
                         is_pure: self.native_scheme_is_pure(scheme),
+                        inline_read: self
+                            .module_inline_reads
+                            .get(&(*module_name, *member_name))
+                            .copied(),
                     },
                 );
             }
@@ -3261,6 +3278,7 @@ impl Compiler {
                             is_value: false,
                             can_suspend: true,
                             is_pure: false,
+                            inline_read: None,
                         }
                     });
                 }
@@ -3294,6 +3312,10 @@ impl Compiler {
                                 .unwrap_or(false),
                             can_suspend: self.native_scheme_can_suspend(scheme),
                             is_pure: self.native_scheme_is_pure(scheme),
+                            inline_read: self
+                                .module_inline_reads
+                                .get(&(*mod_name, *member_name))
+                                .copied(),
                         },
                     );
                 }
@@ -3322,6 +3344,10 @@ impl Compiler {
                                         .unwrap_or(false),
                                     can_suspend: self.native_scheme_can_suspend(scheme),
                                     is_pure: self.native_scheme_is_pure(scheme),
+                                    inline_read: self
+                                        .module_inline_reads
+                                        .get(&(*mod_name, *member_name))
+                                        .copied(),
                                 },
                             );
                         }
@@ -3343,6 +3369,7 @@ impl Compiler {
                                     is_value: false,
                                     can_suspend: true,
                                     is_pure: false,
+                                    inline_read: None,
                                 }
                             });
                         }
@@ -3370,6 +3397,10 @@ impl Compiler {
                                         .unwrap_or(false),
                                     can_suspend: self.native_scheme_can_suspend(scheme),
                                     is_pure: self.native_scheme_is_pure(scheme),
+                                    inline_read: self
+                                        .module_inline_reads
+                                        .get(&(*module_name, *member_name))
+                                        .copied(),
                                 },
                             );
                         }
@@ -3392,6 +3423,7 @@ impl Compiler {
                                         is_value: false,
                                         can_suspend: true,
                                         is_pure: false,
+                                        inline_read: None,
                                     }
                                 });
                             }
@@ -3418,6 +3450,7 @@ impl Compiler {
                     is_value: false,
                     can_suspend: self.native_scheme_can_suspend(scheme),
                     is_pure: self.native_scheme_is_pure(scheme),
+                    inline_read: None,
                 }
             });
         }

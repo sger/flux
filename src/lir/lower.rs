@@ -44,6 +44,9 @@ pub struct ImportedNativeSymbol {
     /// `Clock` itself, and a worker has no uniform result to yield through.
     // @KI-256: part b, raw workers for functions that call an import.
     pub is_pure: bool,
+    /// The primitive that takes the place of a call, for a function that only
+    /// passes its parameters to one native code does in place.
+    pub inline_read: Option<CorePrimOp>,
 }
 
 #[derive(Debug, Clone)]
@@ -1369,6 +1372,20 @@ impl<'a> FnLower<'a> {
     ) -> Option<ImportedNativeSymbol> {
         let qualified = format!("{}.{}", self.resolve_name(object), self.resolve_name(member));
         self.resolve_external_symbol(&qualified)
+    }
+
+    /// Emits the primitive the imported function `callee` is, if a call with
+    /// `args` can be replaced by it.
+    // @KI-283: the call went through the library's one-line function.
+    fn emit_inline_read(
+        &mut self,
+        callee: &ImportedNativeSymbol,
+        args: &[LirVar],
+    ) -> Option<LirVar> {
+        let op = callee.inline_read.filter(|_| callee.arity == args.len())?;
+        let dst = self.fresh_var();
+        self.emit(LirInstr::PrimCall { dst: Some(dst), op, args: args.to_vec() });
+        Some(dst)
     }
 
     fn emit_extern_value_getter(&mut self, symbol: String) -> LirVar {
@@ -3793,6 +3810,9 @@ impl<'a> FnLower<'a> {
         }
 
         if let Some(extern_fn) = direct_external_symbol {
+            if let Some(result) = self.emit_inline_read(&extern_fn, &arg_vars) {
+                return result;
+            }
             let cont_idx = self.new_block();
             let cont_id = BlockId(cont_idx as u32);
             let result = self.fresh_var();
@@ -4013,6 +4033,10 @@ impl<'a> FnLower<'a> {
         }
 
         if let Some(extern_fn) = direct_external_symbol {
+            if let Some(result) = self.emit_inline_read(&extern_fn, &arg_vars) {
+                self.drop_protected_borrowed_call_args(&protected_borrowed_args);
+                return result;
+            }
             let cont_idx = self.new_block();
             let cont_id = BlockId(cont_idx as u32);
             let result = self.fresh_var();

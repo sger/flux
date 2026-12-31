@@ -188,6 +188,13 @@ pub struct ModuleInterface {
     #[serde(default)]
     #[serde(serialize_with = "in_key_order")]
     pub member_is_value: HashMap<String, bool>,
+    /// The primitive an exported function only passes its parameters to, for
+    /// the ones native code does in place ([`CorePrimOp::is_inline_read`]),
+    /// keyed by function name: `get_or` is `array_get_or`.
+    ///
+    /// [`CorePrimOp::is_inline_read`]: crate::core::CorePrimOp::is_inline_read
+    #[serde(default)]
+    pub inline_reads: BTreeMap<String, String>,
     /// Fingerprints of direct imported module interfaces used to compile this module.
     pub dependency_fingerprints: Vec<DependencyFingerprint>,
     /// Portable symbol table: maps serialized Symbol u32 IDs to their string names.
@@ -359,6 +366,7 @@ impl ModuleInterface {
             borrow_signatures: HashMap::new(),
             runtime_contracts: HashMap::new(),
             member_is_value: HashMap::new(),
+            inline_reads: BTreeMap::new(),
             dependency_fingerprints: Vec::new(),
             symbol_table: HashMap::new(),
             public_classes: Vec::new(),
@@ -514,6 +522,7 @@ mod tests {
         let decoded: ModuleInterface = serde_json::from_str(json).expect("deserialize old format");
         assert!(decoded.symbol_table.is_empty());
         assert!(decoded.member_is_value.is_empty());
+        assert!(decoded.inline_reads.is_empty());
     }
 
     #[test]

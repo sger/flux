@@ -15,6 +15,6 @@ pub use closure::{
     flux_closure_symbol,
 };
 pub use prelude::{
-    FluxNanboxLayout, FluxPtrTagLayout, emit_free_shell_inline, emit_prelude,
-    emit_prelude_and_arith, flux_prelude_symbol,
+    FluxNanboxLayout, FluxPtrTagLayout, emit_array_get_or_inline, emit_array_len_inline,
+    emit_free_shell_inline, emit_prelude, emit_prelude_and_arith, flux_prelude_symbol,
 };

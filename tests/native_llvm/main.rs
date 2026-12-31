@@ -12,6 +12,8 @@ mod llvm_codegen;
 mod llvm_snapshots;
 mod llvm_type_class;
 mod math_primop_native_tests;
+#[cfg(feature = "llvm")]
+mod native_array_read_tests;
 mod native_async_indirect_tests;
 mod native_async_sleep_tests;
 #[cfg(feature = "llvm")]
