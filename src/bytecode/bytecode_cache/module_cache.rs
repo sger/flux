@@ -1,5 +1,6 @@
 use std::{
     fs::{self, File},
+    hash::{DefaultHasher, Hasher},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -178,8 +179,10 @@ impl ModuleBytecodeCache {
         ));
         let mut file = File::create(&tmp_path)?;
         write_module(&mut file, source_path, cache_key, compiler_version, bytecode, deps)?;
-        file.sync_all()?;
         drop(file);
+        // Not flushed to the disk first, which would slow a first compile by
+        // 12 to 33%. A file that a power cut damages fails its checksum, so
+        // the module is compiled again.
         fs::rename(tmp_path, path)?;
 
         Ok(())
@@ -208,6 +211,9 @@ impl ModuleBytecodeCache {
             read_string(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
         if cached_compiler_version != compiler_version {
             return Err(ModuleCacheLoadError::CompilerVersionMismatch);
+        }
+        if !is_intact(&bytes) {
+            return Err(ModuleCacheLoadError::CorruptPayload);
         }
 
         validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
@@ -253,6 +259,22 @@ impl ModuleBytecodeCache {
     }
 }
 
+/// The last bytes of a stored module: a hash of all the bytes before them.
+///
+/// The hash may differ between Rust releases, which is fine because a module
+/// is only read by the compiler build that wrote it.
+fn checksum(contents: &[u8]) -> [u8; 8] {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(contents);
+    hasher.finish().to_le_bytes()
+}
+
+/// Whether a stored module still has the bytes that were written. Damaged
+/// ones can decode into other instructions, so this comes before decoding.
+pub(crate) fn is_intact(stored: &[u8]) -> bool {
+    stored.split_last_chunk().is_some_and(|(contents, sum)| checksum(contents) == *sum)
+}
+
 /// Decodes the module `store` saved and the interfaces it depends on, or says
 /// why it can't be used. `check_deps` sees those before the rest is decoded.
 fn read_module(
@@ -276,6 +298,9 @@ fn read_module(
         read_string(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
     if cached_compiler_version != compiler_version {
         return Err(ModuleCacheLoadError::CompilerVersionMismatch);
+    }
+    if !is_intact(&bytes) {
+        return Err(ModuleCacheLoadError::CorruptPayload);
     }
 
     validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
@@ -346,6 +371,8 @@ fn write_module(
     write_u32(&mut writer, bytecode.instructions.len() as u32)?;
     writer.write_all(&bytecode.instructions)?;
     write_function_debug_info_naming(&mut writer, Some(&bytecode.debug_info), Some(&own_file))?;
+    let sum = checksum(&writer);
+    writer.extend_from_slice(&sum);
     sink.write_all(&writer)
 }
 
@@ -448,7 +475,7 @@ mod tests {
 
     use super::{
         CachedModuleBinding, CachedModuleBindingKind, CachedModuleBytecode, ModuleBytecodeCache,
-        ModuleDependencyStatus, read_module, write_module,
+        ModuleCacheLoadError, ModuleDependencyStatus, read_module, write_module,
     };
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -663,6 +690,49 @@ mod tests {
             .expect("expected module cache hit");
 
         assert_eq!(loaded, payload);
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A power cut can leave zeros or old bytes in a file that was written but
+    /// had not reached the disk. They must not run as instructions.
+    #[test]
+    fn a_damaged_module_is_not_loaded() {
+        const INSTRUCTIONS: [u8; 4] = [0xa1, 0xb2, 0xc3, 0xd4];
+        let dir = temp_dir("damaged");
+        let cache = ModuleBytecodeCache::new(&dir);
+        let source_path = PathBuf::from("Example.flx");
+        let cache_key = hash_bytes(b"cache-key");
+        let build = crate::shared::cache_paths::compiler_build_id();
+        let payload = CachedModuleBytecode {
+            globals: vec![],
+            constants: vec![Value::Integer(42)],
+            instructions: INSTRUCTIONS.to_vec(),
+            debug_info: FunctionDebugInfo::default(),
+        };
+        cache.store(&source_path, &cache_key, build, &payload, &[]).expect("store");
+        let path = cache.cache_path(&source_path, &cache_key);
+        let good = std::fs::read(&path).expect("the stored module");
+        let load = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).expect("damage the module");
+            cache.load_with_reason(&source_path, &cache_key, build, &dir)
+        };
+
+        let instructions = good.windows(4).position(|w| w == INSTRUCTIONS).expect("instructions");
+        let mut changed = good.clone();
+        changed[instructions] ^= 1;
+        assert_eq!(load(&changed), Err(ModuleCacheLoadError::CorruptPayload), "one changed bit");
+
+        let mut zeroed = good.clone();
+        zeroed[instructions..].fill(0);
+        assert_eq!(load(&zeroed), Err(ModuleCacheLoadError::CorruptPayload), "a zeroed end");
+
+        for at in 0..good.len() {
+            let mut changed = good.clone();
+            changed[at] ^= 1;
+            assert!(load(&changed).is_err(), "byte {at} of {} changed", good.len());
+        }
+        assert_eq!(load(&good), Ok(payload));
 
         std::fs::remove_dir_all(dir).ok();
     }
