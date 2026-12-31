@@ -3,7 +3,8 @@
 // bug: The code after a perform is shared by every continuation that reaches
 //      it. Each run of a chain must still hold its own values: what a frame
 //      owns, what it only reads, and raw words, in a clause that resumes
-//      twice, never, or into a panic.
+//      twice or never. A caught panic is in
+//      `effect_long_chain_caught_panic.flx`.
 // parity-expected-stdout-begin
 // "once:2,8,28,209,210,218,40,6,3......"
 // "twice:1,4,0,22,22,26,3,3,5"
@@ -27,11 +28,7 @@
 // "stopped at 7!"
 // "stopped at 7!"
 // "stopped at 269!!!!"
-// "error"
-// "error"
 // parity-expected-stdout-end
-
-import Flow.Assert exposing (try_catch)
 
 effect Pick {
     pick : (Int) -> Int
@@ -122,12 +119,6 @@ fn stopped(limit: Int) -> String {
     }
 }
 
-fn panics(limit: Int) -> String {
-    chain("panics", [6, 7], 0.25) handle Pick {
-        pick(resume, v) -> if v > limit { panic("above #{limit}") } else { resume(v + 1) + "?" }
-    }
-}
-
 fn show_all(xs: List<String>) -> Unit with IO {
     match xs {
         [] -> print("end"),
@@ -144,6 +135,4 @@ fn main() with IO {
     print(stopped(1))
     print(stopped(2))
     print(stopped(200))
-    print(try_catch(\() -> panics(1)).0)
-    print(try_catch(\() -> panics(200)).0)
 }
