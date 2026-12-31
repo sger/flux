@@ -4216,8 +4216,17 @@ impl Compiler {
                     // `Async` as a single atom otherwise, while the argument's
                     // own contract is decomposed, and the row solver reports
                     // the two as disjoint (E422). See KI-094.
+                    //
+                    // @KI-407: type aliases first, as one may stand for a
+                    // function type. The expansion pass reports a bad one.
                     let expand = |ty: &TypeExpr| {
                         let mut ty = ty.clone();
+                        crate::ast::expand_type_aliases::expand_type(
+                            &mut ty,
+                            &self.transparent_type_aliases,
+                            "",
+                            &mut Vec::new(),
+                        );
                         crate::ast::expand_effect_aliases::expand_type_effect_aliases(
                             &mut ty,
                             &self.effect_row_aliases,

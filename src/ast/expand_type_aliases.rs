@@ -10,6 +10,7 @@ use crate::{
     syntax::{
         Identifier,
         block::Block,
+        effect_expr::EffectExpr,
         expression::Expression,
         program::Program,
         statement::{Statement, TypeAliasDecl},
@@ -351,9 +352,33 @@ fn substitute_alias_params(ty: &TypeExpr, subst: &HashMap<Identifier, TypeExpr>)
         TypeExpr::Function { params, ret, effects, span } => TypeExpr::Function {
             params: params.iter().map(|param| substitute_alias_params(param, subst)).collect(),
             ret: Box::new(substitute_alias_params(ret, subst)),
-            effects: effects.clone(),
+            effects: effects.iter().map(|effect| substitute_row_params(effect, subst)).collect(),
             span: *span,
         },
+    }
+}
+
+/// `effect` with each row variable that is an alias's parameter replaced by
+/// the one the alias was given.
+///
+/// @KI-407: it kept the alias's own name for the row, which the function using
+/// the alias can't declare.
+fn substitute_row_params(effect: &EffectExpr, subst: &HashMap<Identifier, TypeExpr>) -> EffectExpr {
+    let substitute = |effect: &EffectExpr| Box::new(substitute_row_params(effect, subst));
+    match effect {
+        EffectExpr::Named { .. } => effect.clone(),
+        EffectExpr::RowVar { name, span } => match subst.get(name) {
+            Some(TypeExpr::Named { name, args, .. }) if args.is_empty() => {
+                EffectExpr::RowVar { name: *name, span: *span }
+            }
+            _ => effect.clone(),
+        },
+        EffectExpr::Add { left, right, span } => {
+            EffectExpr::Add { left: substitute(left), right: substitute(right), span: *span }
+        }
+        EffectExpr::Subtract { left, right, span } => {
+            EffectExpr::Subtract { left: substitute(left), right: substitute(right), span: *span }
+        }
     }
 }
 
