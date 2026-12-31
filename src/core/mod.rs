@@ -1969,6 +1969,14 @@ impl CorePrimOp {
         }
     }
 
+    /// Whether native code does the primop's common case in place. An importer
+    /// then emits it where a function that only passes its parameters on is
+    /// called: through that function, each read was two calls.
+    // @KI-283: such a function's call went to the module it is declared in.
+    pub fn is_inline_read(self) -> bool {
+        matches!(self, Self::ArrayLen | Self::ArrayGetOr)
+    }
+
     /// Whether the primop surely returns to its caller without yielding:
     /// arithmetic, float math, comparisons, bit operations, the Int and
     /// Float boxes, a tuple and `Panic`.

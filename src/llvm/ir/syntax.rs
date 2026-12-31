@@ -220,6 +220,7 @@ pub enum LlvmCmpOp {
     Slt,
     Sle,
     Ule,
+    Ult,
     Oeq,
     One,
     Une,

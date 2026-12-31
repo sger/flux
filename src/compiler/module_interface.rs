@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::core::CoreExpr;
+use crate::aether::borrow_infer::BorrowMode;
+use crate::core::{CoreExpr, CorePrimOp};
 use crate::{
     aether::borrow_infer::BorrowSignature,
     bytecode::bytecode_cache::hash_bytes,
@@ -68,6 +69,8 @@ struct CanonicalExport<'a> {
     borrow_signature: Option<&'a BorrowSignature>,
     runtime_contract: Option<&'a FunctionContract>,
     is_value: bool,
+    /// Importers emit this primitive in place of a call.
+    inline_read: Option<&'a String>,
 }
 
 /// Whether `def` is the bare alias of a module-owned instance method: a call
@@ -83,6 +86,31 @@ fn forwards_to_module_member(def: &crate::core::CoreDef) -> bool {
         CoreExpr::App { func, .. }
             if matches!(func.as_ref(), CoreExpr::MemberAccess { member, .. } if *member == def.name)
     )
+}
+
+/// The primitive `def` only passes its parameters to, if an importer may emit
+/// it in place of a call. The function must borrow what the primitive borrows,
+/// or the call would have released an argument that the primitive doesn't.
+fn inline_read(def: &crate::core::CoreDef) -> Option<CorePrimOp> {
+    let CoreExpr::Lam { params, body, .. } = def.expr.untyped() else {
+        return None;
+    };
+    let CoreExpr::PrimOp { op, args, .. } = body.untyped() else {
+        return None;
+    };
+    let passes_params = params.len() == args.len()
+        && params.iter().zip(args).all(|(param, arg)| {
+            matches!(arg.untyped(), CoreExpr::Var { var, .. } if var.binder == Some(param.id))
+        });
+    let same_modes = def.borrow_signature.as_ref().is_some_and(|signature| {
+        signature.params.len() == args.len()
+            && signature
+                .params
+                .iter()
+                .enumerate()
+                .all(|(index, mode)| (*mode == BorrowMode::Owned) == op.takes_arg(index))
+    });
+    (op.is_inline_read() && passes_params && same_modes).then_some(*op)
 }
 
 /// Build a module interface from post-Aether Core plus cached HM schemes.
@@ -150,6 +178,9 @@ pub fn build_interface(
         }
         if let Some(contract) = runtime_contracts.get(&(module_sym, def.name)) {
             interface.runtime_contracts.insert(name.clone(), contract.clone());
+        }
+        if let Some(helper) = inline_read(def).and_then(CorePrimOp::intrinsic_helper_name) {
+            interface.inline_reads.insert(name.clone(), helper.to_string());
         }
         interface
             .member_is_value
@@ -925,6 +956,7 @@ pub fn compute_interface_fingerprint(interface: &ModuleInterface) -> String {
             borrow_signature: interface.borrow_signatures.get(member),
             runtime_contract: interface.runtime_contracts.get(member),
             is_value: interface.member_is_value.get(member).copied().unwrap_or(false),
+            inline_read: interface.inline_reads.get(member),
         })
         .collect();
 
@@ -1458,6 +1490,7 @@ mod tests {
             borrow_signatures,
             runtime_contracts,
             member_is_value: HashMap::from([("map".to_string(), false)]),
+            inline_reads: Default::default(),
             dependency_fingerprints: vec![DependencyFingerprint {
                 module_name: "Flow.List".to_string(),
                 source_path: "lib/Flow/List.flx".to_string(),
@@ -1768,6 +1801,52 @@ mod tests {
         );
 
         assert_ne!(compute_interface_fingerprint(&borrowed), compute_interface_fingerprint(&owned));
+    }
+
+    /// An importer may skip a function only if it passes its parameters, in
+    /// order, to a primitive done in place, and releases what that releases.
+    #[test]
+    fn only_a_function_that_passes_its_parameters_on_is_an_inline_read_ki283() {
+        let mut interner = Interner::new();
+        let params: Vec<CoreBinder> = ["arr", "index", "otherwise"]
+            .iter()
+            .enumerate()
+            .map(|(id, name)| CoreBinder::new(CoreBinderId(id as u32), interner.intern(name)))
+            .collect();
+        let name = CoreBinder::new(CoreBinderId(9), interner.intern("read"));
+        let read = |op: CorePrimOp, order: &[usize], modes: Option<BorrowMode>| {
+            let span = Default::default();
+            let args = order.iter().map(|&at| CoreExpr::bound_var(&params[at], span)).collect();
+            let body = CoreExpr::PrimOp { op, args, span };
+            let own = params[..order.len()].to_vec();
+            let mut def =
+                CoreDef::new(name, CoreExpr::lambda(own, body, span), false, Default::default());
+            def.borrow_signature = modes.map(|mode| {
+                BorrowSignature::new(vec![mode; order.len()], BorrowProvenance::Inferred)
+            });
+            inline_read(&def)
+        };
+        let borrowed = Some(BorrowMode::Borrowed);
+        let get_or = CorePrimOp::ArrayGetOr;
+        assert_eq!(read(get_or, &[0, 1, 2], borrowed), Some(get_or));
+        assert_eq!(read(CorePrimOp::ArrayLen, &[0], borrowed), Some(CorePrimOp::ArrayLen));
+        assert_eq!(read(get_or, &[0, 2, 1], borrowed), None);
+        assert_eq!(read(get_or, &[0, 1, 2], Some(BorrowMode::Owned)), None);
+        assert_eq!(read(get_or, &[0, 1, 2], None), None);
+        assert_eq!(read(CorePrimOp::ArrayGet, &[0, 1], borrowed), None);
+    }
+
+    /// Importers hold the primitive in their own code, so they are built
+    /// again when the function becomes something else.
+    #[test]
+    fn fingerprint_changes_when_an_inline_read_changes_ki283() {
+        let mut call = ModuleInterface::new("Mod", "src", "cfg");
+        call.schemes
+            .insert("get_or".to_string(), Scheme::mono(InferType::Con(TypeConstructor::Int)));
+        let mut read = call.clone();
+        read.inline_reads.insert("get_or".to_string(), "array_get_or".to_string());
+
+        assert_ne!(compute_interface_fingerprint(&call), compute_interface_fingerprint(&read));
     }
 
     #[test]

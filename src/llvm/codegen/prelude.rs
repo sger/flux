@@ -23,9 +23,14 @@ impl FluxPtrTagLayout {
     /// @KI-307: unit's own word, so it isn't Option's `None`.
     pub const FLUX_UNIT: i64 = 12;
     pub const FLUX_MIN_PTR: u64 = 16;
+    pub const FLUX_OBJ_ARRAY: u8 = 0xF4;
     pub const FLUX_OBJ_FLOAT: u8 = 0xF8;
     pub const FLUX_OBJ_THUNK: u8 = 0xF9;
 }
+
+/// Where `FluxArray` (`array.c`) keeps its length and its elements.
+const FLUX_ARRAY_LEN: i64 = 4;
+const FLUX_ARRAY_ELEMENTS: i64 = 16;
 
 /// Backward-compatible alias for downstream code that still references the old name.
 pub type FluxNanboxLayout = FluxPtrTagLayout;
@@ -1765,6 +1770,219 @@ fn emit_untag_thunk_ptr(module: &mut LlvmModule) {
     });
 }
 
+/// Emit `flux_array_len_inline`: `flux_array_len` (`array.c`), which the
+/// module must declare, with an array's length read in place. Anything that
+/// isn't an array is left to the runtime.
+// @KI-283: every read of an array called the runtime.
+pub fn emit_array_len_inline(module: &mut LlvmModule) {
+    let found = vec![
+        binary("doubled", LlvmValueKind::Shl, local("len"), const_i64_operand(1)),
+        binary("tagged", LlvmValueKind::Or, local("doubled"), const_i64_operand(1)),
+    ];
+    let found = LlvmBlock {
+        label: LabelId("found".into()),
+        instrs: found,
+        term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("tagged") },
+    };
+    emit_array_read(module, "flux_array_len", &["arr"], vec![], local("is_array"), found);
+}
+
+/// Emit `flux_array_get_or_inline`: `flux_array_get_or` (`array.c`), which
+/// the module must declare, with an element inside the array read in place.
+/// The runtime does the rest: an index outside the array or outside 63 bits,
+/// and a value that isn't an array. Like the C function it borrows its
+/// arguments, so the element it gives is counted.
+// @KI-283: every read of an array called the runtime.
+pub fn emit_array_get_or_inline(module: &mut LlvmModule) {
+    // As unsigned numbers, a negative index is past every length.
+    let in_bounds = vec![
+        LlvmInstr::Cast {
+            dst: LlvmLocal("is_inline".into()),
+            op: LlvmValueKind::Trunc,
+            from_ty: LlvmType::i64(),
+            operand: local("index"),
+            to_ty: LlvmType::i1(),
+        },
+        binary("at", LlvmValueKind::AShr, local("index"), const_i64_operand(1)),
+        LlvmInstr::Icmp {
+            dst: LlvmLocal("below".into()),
+            op: LlvmCmpOp::Ult,
+            ty: LlvmType::i64(),
+            lhs: local("at"),
+            rhs: local("len"),
+        },
+        LlvmInstr::Binary {
+            dst: LlvmLocal("in_bounds".into()),
+            op: LlvmValueKind::And,
+            ty: LlvmType::i1(),
+            lhs: local("is_inline"),
+            rhs: local("below"),
+        },
+    ];
+    let found = LlvmBlock {
+        label: LabelId("found".into()),
+        instrs: vec![
+            byte_offset("elements", "ptr", const_i64_operand(FLUX_ARRAY_ELEMENTS)),
+            LlvmInstr::GetElementPtr {
+                dst: LlvmLocal("element_ptr".into()),
+                inbounds: false,
+                element_ty: LlvmType::i64(),
+                base: local("elements"),
+                indices: vec![(LlvmType::i64(), local("at"))],
+            },
+            LlvmInstr::Load {
+                dst: LlvmLocal("element".into()),
+                ty: LlvmType::i64(),
+                ptr: local("element_ptr"),
+                align: Some(8),
+            },
+            LlvmInstr::Call {
+                dst: None,
+                tail: false,
+                call_conv: Some(CallConv::Fastcc),
+                ret_ty: LlvmType::Void,
+                callee: LlvmOperand::Global(flux_prelude_symbol("flux_dup_inline")),
+                args: vec![(LlvmType::i64(), local("element"))],
+                attrs: vec![],
+            },
+        ],
+        term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("element") },
+    };
+    let params = ["arr", "index", "otherwise"];
+    emit_array_read(module, "flux_array_get_or", &params, in_bounds, local("in_bounds"), found);
+}
+
+/// Emit `<slow>_inline`, a read of the array `%arr` that calls `slow` with
+/// the same arguments unless `%arr` is an array and `cond`, which `checks`
+/// computes from its length `%len`, holds. `found` reads the array at `%ptr`.
+fn emit_array_read(
+    module: &mut LlvmModule,
+    slow: &str,
+    params: &[&str],
+    checks: Vec<LlvmInstr>,
+    cond: LlvmOperand,
+    found: LlvmBlock,
+) {
+    let name = format!("{slow}_inline");
+    if has_function(module, &name) {
+        return;
+    }
+    let label = |name: &str| LabelId(name.into());
+    let unless_slow = |cond: LlvmOperand, then_label: LabelId| LlvmTerminator::CondBr {
+        cond_ty: LlvmType::i1(),
+        cond,
+        then_label,
+        else_label: label("slow"),
+    };
+    let mut in_array = vec![
+        byte_offset("len_ptr", "ptr", const_i64_operand(FLUX_ARRAY_LEN)),
+        LlvmInstr::Load {
+            dst: LlvmLocal("len32".into()),
+            ty: LlvmType::i32(),
+            ptr: local("len_ptr"),
+            align: Some(4),
+        },
+        LlvmInstr::Cast {
+            dst: LlvmLocal("len".into()),
+            op: LlvmValueKind::ZExt,
+            from_ty: LlvmType::i32(),
+            operand: local("len32"),
+            to_ty: LlvmType::i64(),
+        },
+    ];
+    in_array.extend(checks);
+    module.functions.push(LlvmFunction {
+        linkage: Linkage::Internal,
+        name: flux_prelude_symbol(&name),
+        sig: LlvmFunctionSig {
+            ret: LlvmType::i64(),
+            params: vec![LlvmType::i64(); params.len()],
+            varargs: false,
+            call_conv: CallConv::Fastcc,
+        },
+        params: params.iter().map(|param| LlvmLocal((*param).into())).collect(),
+        attrs: helper_attrs(),
+        blocks: vec![
+            LlvmBlock {
+                label: label("entry"),
+                instrs: vec![LlvmInstr::Call {
+                    dst: Some(LlvmLocal("is_ptr".into())),
+                    tail: false,
+                    call_conv: Some(CallConv::Fastcc),
+                    ret_ty: LlvmType::i1(),
+                    callee: LlvmOperand::Global(flux_prelude_symbol("flux_is_ptr")),
+                    args: vec![(LlvmType::i64(), local("arr"))],
+                    attrs: vec![],
+                }],
+                term: unless_slow(local("is_ptr"), label("check_tag")),
+            },
+            LlvmBlock {
+                label: label("check_tag"),
+                instrs: vec![
+                    LlvmInstr::Cast {
+                        dst: LlvmLocal("ptr".into()),
+                        op: LlvmValueKind::IntToPtr,
+                        from_ty: LlvmType::i64(),
+                        operand: local("arr"),
+                        to_ty: LlvmType::ptr(),
+                    },
+                    byte_offset("obj_tag_ptr", "ptr", const_i64_operand(-3)),
+                    LlvmInstr::Load {
+                        dst: LlvmLocal("obj_tag".into()),
+                        ty: LlvmType::i8(),
+                        ptr: local("obj_tag_ptr"),
+                        align: Some(1),
+                    },
+                    LlvmInstr::Icmp {
+                        dst: LlvmLocal("is_array".into()),
+                        op: LlvmCmpOp::Eq,
+                        ty: LlvmType::i8(),
+                        lhs: local("obj_tag"),
+                        rhs: LlvmOperand::Const(LlvmConst::Int {
+                            bits: 8,
+                            value: FluxPtrTagLayout::FLUX_OBJ_ARRAY as i128,
+                        }),
+                    },
+                ],
+                term: unless_slow(local("is_array"), label("in_array")),
+            },
+            LlvmBlock {
+                label: label("in_array"),
+                instrs: in_array,
+                term: unless_slow(cond, found.label.clone()),
+            },
+            found,
+            LlvmBlock {
+                label: label("slow"),
+                instrs: vec![LlvmInstr::Call {
+                    dst: Some(LlvmLocal("result".into())),
+                    tail: false,
+                    call_conv: Some(CallConv::Ccc),
+                    ret_ty: LlvmType::i64(),
+                    callee: LlvmOperand::Global(flux_prelude_symbol(slow)),
+                    args: params.iter().map(|param| (LlvmType::i64(), local(param))).collect(),
+                    attrs: vec![],
+                }],
+                term: LlvmTerminator::Ret { ty: LlvmType::i64(), value: local("result") },
+            },
+        ],
+    });
+}
+
+fn binary(dst: &str, op: LlvmValueKind, lhs: LlvmOperand, rhs: LlvmOperand) -> LlvmInstr {
+    LlvmInstr::Binary { dst: LlvmLocal(dst.into()), op, ty: LlvmType::i64(), lhs, rhs }
+}
+
+fn byte_offset(dst: &str, base: &str, offset: LlvmOperand) -> LlvmInstr {
+    LlvmInstr::GetElementPtr {
+        dst: LlvmLocal(dst.into()),
+        inbounds: false,
+        element_ty: LlvmType::i8(),
+        base: local(base),
+        indices: vec![(LlvmType::i64(), offset)],
+    }
+}
+
 pub fn helper_attrs() -> Vec<String> {
     vec!["alwaysinline".into()]
 }
@@ -2008,5 +2226,36 @@ mod tests {
         assert!(drop.contains("%sticky = icmp sge i32 %rc, 1073741824"), "{drop}");
         assert!(drop.contains("%next = add i32 %rc, -1"), "{drop}");
         assert!(drop.contains("call ccc void @flux_drop(i64 %val)"), "{drop}");
+    }
+
+    /// An element inside the array is read in place and counted, since the
+    /// array was only lent. The runtime does every other read.
+    #[test]
+    fn an_array_is_read_in_place_ki283() {
+        let mut module = LlvmModule::new();
+        emit_prelude(&mut module);
+        emit_array_len_inline(&mut module);
+        emit_array_get_or_inline(&mut module);
+        let rendered = render_module(&module);
+
+        let len = function_body(&rendered, "flux_array_len_inline");
+        assert!(len.contains("%is_array = icmp eq i8 %obj_tag, 244"), "{len}");
+        assert!(len.contains("br i1 %is_array, label %in_array, label %slow"), "{len}");
+        assert!(len.contains("%len_ptr = getelementptr i8, ptr %ptr, i64 4"), "{len}");
+        assert!(len.contains("%tagged = or i64 %doubled, 1"), "{len}");
+        assert!(len.contains("%result = call ccc i64 @flux_array_len(i64 %arr)"), "{len}");
+
+        let get = function_body(&rendered, "flux_array_get_or_inline");
+        assert!(get.contains("%is_inline = trunc i64 %index to i1"), "{get}");
+        assert!(get.contains("%below = icmp ult i64 %at, %len"), "{get}");
+        assert!(get.contains("br i1 %in_bounds, label %found, label %slow"), "{get}");
+        assert!(get.contains("%elements = getelementptr i8, ptr %ptr, i64 16"), "{get}");
+        assert!(get.contains("call fastcc void @flux_dup_inline(i64 %element)"), "{get}");
+        assert!(
+            get.contains(
+                "%result = call ccc i64 @flux_array_get_or(i64 %arr, i64 %index, i64 %otherwise)"
+            ),
+            "{get}"
+        );
     }
 }

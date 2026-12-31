@@ -300,6 +300,7 @@ fn main() with Console {
                 dependency_fingerprints: Vec::new(),
                 symbol_table: std::collections::HashMap::new(),
                 member_is_value: std::collections::HashMap::from([("log".to_string(), false)]),
+                inline_reads: Default::default(),
                 public_classes: vec![PublicClassEntry {
                     associated_types: Vec::new(),
                     class_module: "Example.Logger".to_string(),
@@ -356,6 +357,7 @@ fn main() with Console {
                 dependency_fingerprints: Vec::new(),
                 symbol_table: std::collections::HashMap::new(),
                 member_is_value: std::collections::HashMap::new(),
+                inline_reads: Default::default(),
                 public_classes: Vec::new(),
                 public_instances: vec![PublicInstanceEntry {
                     own_comparison: true,

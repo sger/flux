@@ -550,6 +550,7 @@ fn cmp_name(op: LlvmCmpOp) -> &'static str {
         LlvmCmpOp::Slt => "slt",
         LlvmCmpOp::Sle => "sle",
         LlvmCmpOp::Ule => "ule",
+        LlvmCmpOp::Ult => "ult",
         LlvmCmpOp::Oeq => "oeq",
         LlvmCmpOp::One => "one",
         LlvmCmpOp::Une => "une",
