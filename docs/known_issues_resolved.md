@@ -6,6 +6,115 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it — FIXED 2026-12-31
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at e0a71844, on both backends · **From:** writing the probes for [KI-271](#ki-271)
+
+```flux
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn f() -> Int { let g = noisy; g() }
+
+fn main() with IO { print(f()) }
+```
+
+`f` should be rejected with E400, as it is when its body is `noisy()`. It
+compiles, and prints `"x"`. These are accepted too:
+
+- a parameter: `fn run(g: () -> Int with IO) -> Int { g() }`, also with the
+  call inside an `if`;
+- a row-polymorphic parameter: `fn twice(g: () -> Int with |e) -> Int { g() }`;
+- `run(noisy)` in a function that declares nothing, which then has no trace
+  of IO at all;
+- a field: `(noisy, 1).0()`.
+
+A lambda passed directly is caught, because its body is checked against the
+function around it. The compiler finds what a call needs by looking up the
+contract of the callee's name, and a function value has none. Its type does
+carry the effects, so the check belongs in inference. This isn't KI-271,
+which loses a call to a *named* function: here neither of the VM's compilers
+reports it. Examples: `.verify/ki272/`.
+
+Fixing it showed more ways to lose an effect:
+
+- a call by name that hands on a `|e`: `fn f(g: (() -> Int with |e)) -> Int { twice(g) }`;
+- a nested function's `with |e`, which was a new variable instead of the `|e`
+  of the function around it;
+- an unannotated callback, `fn ap(f) { f() }`: `ap(noisy)` was found to be a
+  mismatch, but wasn't reported because the result's type wasn't known;
+- a call by name given the function value in a lambda, `twice(\() -> g())` or
+  `List.map(xs, \x -> g(x))`, or as an unannotated parameter beside a typed
+  one. The compiler takes what a `|e` stands for from the arguments as they
+  are written, and neither says it there.
+
+**Fixed** in inference (`src/ast/type_infer/effects.rs`). A call through a
+function value is checked against the effects of the function around it once
+that function's body is done, when the callee's row is known, and is reported
+with the E400 inference already had. A `|e` that the function doesn't declare
+is reported for calls by name too, and so is an effect that reaches one only
+through its `|e`. A lambda's type now has the effects its
+body needs, and an unannotated callback that is called has to fit what the
+function declares. The compiler's own check of calls by name is unchanged.
+
+Programs that relied on the hole are refused now. In the library,
+`Flow.Http`'s servers declare their handler's `| e`, and the helpers in
+`List.map` and `List.filter` declare `|e`. What the library's own signatures
+still hide is [KI-408](known_issues.md#ki-408). Tests:
+`effect_function_value_undeclared_ki272.flx` and
+`effect_function_value_declared_ki272.flx`.
+
+### KI-407 — A function whose callback's type is written with a type alias can't declare the callback's `|e` — FIXED 2026-12-31
+
+**Severity:** Medium (a valid program is refused) · **Area:** type aliases (`src/ast/expand_type_aliases.rs`) and the effect check of calls by name (`collect_contracts_from_statement`, `src/compiler/mod.rs`) · **Verified:** 2026-12-31 (29697202), on the VM · **From:** fixing [KI-272](#ki-272)
+
+```flux
+effect Ask { ask: () -> Int }
+
+alias Asking<a, b, e> = (a) -> b with Ask | e
+
+fn apply<e>(f: Asking<Int, Int, e>, x: Int) -> Int with Ask | e { f(x) }
+
+fn only_asks(x: Int) -> Int with Ask { x + perform Ask.ask() }
+
+fn asks() -> Int with Ask { apply(only_asks, 4) }
+```
+
+The call to `apply` was refused with E419. There were two causes:
+
+- the signature that calls are checked against was collected before type
+  aliases are replaced, so `f` didn't look like a function there;
+- an alias kept its own name for the row. With `alias Named<a, b, r> = (a) -> b
+  with Ask | r`, the type `Named<Int, Int, e>` still said `| r`.
+
+**Fixed** by expanding the alias when the signature is collected, and by
+replacing an alias's row parameter with the one it is given. Test:
+`type_alias_effect_row_declared_ki407.flx`.
+
+### KI-406 — A nested function that hands on a callback of the function around it is refused with E419 — FIXED 2026-12-31
+
+**Severity:** Medium (a valid program is refused) · **Area:** the effect check of calls by name (`build_param_effect_rows`, `src/compiler/mod.rs`) · **Verified:** 2026-12-31 (29697202), on the VM · **From:** fixing [KI-272](#ki-272)
+
+```flux
+fn apply(g: (() -> Int with |e)) -> Int with |e { g() }
+
+fn f(g: (() -> Int with |e)) -> Int with |e {
+    fn inner() -> Int with |e { apply(g) }
+    inner()
+}
+```
+
+`apply(g)` was refused, because the check knew the effects of `inner`'s own
+parameters only, so nothing told it what `e` is in that call. A lambda had the
+same problem.
+
+**Fixed** by giving a nested function the rows of the parameters around it. A
+row is found by the parameter's name, which a `let` or a pattern can give to
+another function, so the effects are those of the type inferred for that use of
+the name. Before, `apply(g)` was accepted after `let g = noisy` in a block of a
+function with a pure parameter `g`. Tests:
+`effect_row_of_outer_callback_ki406.flx` and
+`effect_row_of_shadowed_callback_ki406.flx`.
+
 ### KI-405 — On Windows, a native build now and then fails with "Access is denied" when another one is running — FIXED 2026-12-31
 
 **Severity:** Medium (a build fails for no reason of its own, and works when run again) · **Area:** the lock around building the C runtime (`RuntimeBuildLock`, `src/llvm/pipeline.rs`) · **Verified:** 2026-12-31 (29697202, `llvm`, Windows CI) · **From:** a Windows CI run of pull request #293

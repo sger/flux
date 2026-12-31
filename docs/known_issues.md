@@ -166,6 +166,34 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-408 — `run_async`, `try_catch`, `both` and `race` hide the effects of the function they run
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** the signatures in `lib/Flow/Async.flx` and `lib/Flow/Assert.flx` · **Verified:** 2026-12-31 (e50f4067 with KI-272's fix), on the VM · **From:** fixing [KI-272](known_issues_resolved.md#ki-272)
+
+```flux
+import Flow.Async exposing (..)
+
+fn noisy() -> Int with Async, Console { print("printed"); 1 }
+
+fn quiet() -> Int { run_async(noisy) }
+
+fn main() with IO { print(quiet()) }
+```
+
+`quiet` should be refused with E400, as it prints. It compiles. Each of these
+functions takes a callback `with ... | e` and leaves `e` out of its own row:
+`run_async`, `run_async_with`, `run_async_with_workers`, `both` and `race` in
+`Flow.Async`, and `try_catch` in `Flow.Assert`.
+
+KI-272's check doesn't see it, because the signature of an `intrinsic fn` is
+trusted. `try_catch` is one, and the others end up in one that leaves `e` out
+too, so both signatures need the row. `both` and `race` take two rows, `e1`
+and `e2`, and a row can have only one variable, so theirs need one `e` for the
+two callbacks. Programs that call these from a function that declares too
+little will then be refused.
+
+Examples: `.verify/ki408/`.
+
 ### KI-404 — An `elif` or `elsif` is reported twice
 
 **Severity:** Low (the message and its suggestion are right) · **Area:** the parser (`parse_if_expression`, `src/syntax/parser/expression.rs`, and `parse_expression_statement`, `src/syntax/parser/statement.rs`) · **Verified:** 2026-12-31 (35e4764d, `vm`) · **From:** adding `flux fix`
@@ -1877,35 +1905,6 @@ fn g(e: Expr) -> Int {
 still adds its fields as columns, so the two no longer line up.
 
 Until this is fixed, end a match on one of these with a `_` arm.
-
-### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it
-
-**Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at e0a71844, on both backends · **From:** writing the probes for [KI-271](known_issues_resolved.md#ki-271)
-
-```flux
-fn noisy() -> Int with IO { print("x"); 1 }
-
-fn f() -> Int { let g = noisy; g() }
-
-fn main() with IO { print(f()) }
-```
-
-`f` should be rejected with E400, as it is when its body is `noisy()`. It
-compiles, and prints `"x"`. These are accepted too:
-
-- a parameter: `fn run(g: () -> Int with IO) -> Int { g() }`, also with the
-  call inside an `if`;
-- a row-polymorphic parameter: `fn twice(g: () -> Int with |e) -> Int { g() }`;
-- `run(noisy)` in a function that declares nothing, which then has no trace
-  of IO at all;
-- a field: `(noisy, 1).0()`.
-
-A lambda passed directly is caught, because its body is checked against the
-function around it. The compiler finds what a call needs by looking up the
-contract of the callee's name, and a function value has none. Its type does
-carry the effects, so the check belongs in inference. This isn't KI-271,
-which loses a call to a *named* function: here neither of the VM's compilers
-reports it. Examples: `.verify/ki272/`.
 
 ### KI-269 — A destructured pair stays alive until its last field is read, so an array taken out of it is copied at its next change
 
