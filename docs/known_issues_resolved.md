@@ -6,6 +6,27 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-401 — An error with a suggestion stops the compiler with a Rust panic when the line has accented characters before it — FIXED 2026-12-31
+
+**Severity:** Medium (a crash, but only on a program that doesn't compile) · **Area:** diagnostics (`render_suggestions`, `src/diagnostics/rendering/renderer.rs`) · **Verified:** 2026-12-31 (01c9dd54, `vm`) · **From:** adding `flux fix`
+
+```flux
+/* éééééééééééééééééé */ fn f() -> Int { "a" }
+
+fn main() with IO { print(f()) }
+```
+
+It should print E300 with the suggestion "Change return type to `String`". It printed
+`start byte index 38 is not a char boundary; it is inside 'é'` instead.
+
+A column counts characters, and the renderer cut the line at that many bytes. When the cut fell
+between two characters, there was no panic, but the replacement was shown in the wrong place.
+
+**Fixed** by turning the column into a byte offset first (`byte_offset`,
+`src/diagnostics/rendering/source.rs`). Test:
+`inline_suggestion_after_accented_characters_ki401`. No test had caught it because every line with a
+suggestion was plain ASCII, and E300's return type was the only error that had one.
+
 ### KI-121 — Natively, a value read in one branch and dead or given away in the other is never released — FIXED 2026-12-30
 
 **Severity:** Medium (a leak for each such value; the output is right) · **Area:** Aether, drop insertion (`Release::after_last_use`, `src/aether/insert.rs`) · **Verified:** 2026-12-30, at ba414dd8, with `--native --leak-check`, with and without `-O` · **From:** [0190](proposals/implemented/0190_verification_toolkit.md) S15, the first `--leak-check` runs
