@@ -11,6 +11,10 @@ cargo run -- lint examples/guide/variables.flx
 
 Warnings don't change the exit code: it is 0 even when there are some.
 
+`flux fix` acts on two of them: it removes an import (`W003`) and renames a variable to start with `_`
+(`W001`). The linter doesn't look at types or instances, so `flux fix` checks each one first. See
+[Suggestions and `flux fix`](diagnostics.md#suggestions-and-flux-fix).
+
 ## The warnings
 
 | Code | Warns about |

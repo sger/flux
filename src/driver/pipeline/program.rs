@@ -618,6 +618,44 @@ pub(crate) fn run_from_source(request: RunProgramRequest<'_>, source: String) {
     }
 }
 
+/// What compiling a source text found, for `flux fix`.
+pub(crate) struct CheckedSource {
+    pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) graph: ModuleGraph,
+    /// The entry module's Core, or `None` when it has errors.
+    pub(crate) core: Option<String>,
+}
+
+impl CheckedSource {
+    pub(crate) fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.iter().filter(|diagnostic| diagnostic.severity() == Severity::Error)
+    }
+}
+
+/// Compiles `source` as the file at `request.path` without printing or running
+/// anything. The caller turns the cache off, as for a check.
+pub(crate) fn check_source(
+    request: RunProgramRequest<'_>,
+    source: String,
+) -> Result<CheckedSource, String> {
+    let mut ctx = prepare_run_context_from_source(request, source)?;
+    if !stops_before_compiling(&ctx) {
+        compile_modules_for_run(&mut ctx, request);
+    }
+    let core = if has_error_diagnostics(&ctx.all_diagnostics) {
+        None
+    } else {
+        ctx.compiler
+            .dump_core_with_opts(
+                &ctx.program,
+                request.flags.language.enable_optimize,
+                crate::core::display::CoreDisplayMode::Readable,
+            )
+            .ok()
+    };
+    Ok(CheckedSource { diagnostics: ctx.all_diagnostics, graph: ctx.graph, core })
+}
+
 /// The synthetic binding name the REPL wraps a `:type` query in. Shared with the
 /// REPL loop, which assembles `let <REPL_TYPE_BINDING> = <expr>` so this side can
 /// recover the queried expression's `ExprId` after inference.

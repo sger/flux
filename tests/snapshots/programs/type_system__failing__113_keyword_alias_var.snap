@@ -13,8 +13,10 @@ Unknown keyword `var`. Flux uses `let` for bindings.
   |
 5 | var x = 1
   | ^^^
-
-Hint:
-  Did you mean `let`?
+   |
+help: Did you mean `let`?
+   |
+5 | let x = 1 //~ E030
+  | ~~~
 == stdout ==
 <not executed>

@@ -13,9 +13,11 @@ Match arms are separated by `,` in Flux, not `|`.
   |
 6 |     let x = match 1 { 0 -> 0 | _ -> 1 }
   |                              ^
-
-Hint:
-  Replace `|` with `,`.
+   |
+help: Replace `|` with `,`.
+   |
+6 |     let x = match 1 { 0 -> 0 , _ -> 1 } //~ E034
+  |                              ~
 
 Note:
   while parsing function `main` > `match` expression

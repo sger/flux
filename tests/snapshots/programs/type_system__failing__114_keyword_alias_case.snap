@@ -13,9 +13,11 @@ Unknown keyword `case`. Flux uses `match` for pattern matching.
   |
 6 |     case 1 {
   |     ^^^^
-
-Hint:
-  Did you mean `match`?
+   |
+help: Did you mean `match`?
+   |
+6 |     match 1 { //~ E030
+  |     ~~~~~
 
 Note:
   while parsing function `main`

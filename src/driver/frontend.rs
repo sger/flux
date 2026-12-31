@@ -85,6 +85,11 @@ const FLOW_PRELUDE_MODULES: &[(&str, &str)] = &[
     ("Flow.Assert", "Assert.flx"),
 ];
 
+/// Whether every user module gets `name`'s exports without importing it.
+pub(crate) fn is_prelude_module(name: &str) -> bool {
+    FLOW_PRELUDE_MODULES.iter().any(|(module, _)| *module == name)
+}
+
 /// User-facing names exported from `Flow.Primops`. The module also declares
 /// compiler-internal `__primop_*` intrinsics used by synthesized default
 /// handlers; those names are deliberately omitted here so they never enter

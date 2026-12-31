@@ -130,6 +130,33 @@ note: previous definition here
   |     ^
 ```
 
+## Suggestions and `flux fix`
+
+A suggestion (`InlineSuggestion`) is an exact edit: a span and the text to put there. The renderer
+shows the line as it would be, the editor offers it as a quick fix, and `flux fix <file>` makes it.
+
+Each suggestion says how sure it is:
+
+- **`Safe`**: the only edit that gives the code the meaning it was written with, such as `def` to
+  `fn`. `flux fix` makes it.
+- **`Guess`**, the default: the edit may be wrong or change what the program means, such as a new
+  return type. Only `flux fix --all` makes it.
+
+The parser must recover from a `Safe` error as if the edit had been made. Then the errors after it are
+real ones.
+
+`src/driver/command/fix.rs` tests every edit before it keeps it. When a group fails its test, it tries
+the edits one at a time.
+
+| Edits | Kept when |
+|---|---|
+| from the parser | no new error appears above the line, and any error left on it can be fixed too |
+| from the type checker and later | there are fewer errors and no new one |
+| an unused `let` | the name isn't written again in the function, and the file still compiles |
+| an unused import | the name isn't written anywhere else, no instance comes with the module, and the file's Core is the same without it |
+
+`flux fix --check` writes nothing, and exits with 1 when there is something to fix.
+
 ## Plain Rendering
 
 Some tests or internal paths use the lower-level `render_diagnostics` function, which

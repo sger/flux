@@ -1,6 +1,6 @@
 use flux::diagnostics::position::{Position, Span};
 use flux::diagnostics::{
-    DiagnosticCategory, ERROR_CODES, LabelStyle, Severity, call_arg_type_mismatch,
+    Applicability, DiagnosticCategory, ERROR_CODES, LabelStyle, Severity, call_arg_type_mismatch,
     constructor_pattern_arity_mismatch, cross_module_constructor_access_error,
     cross_module_constructor_access_warning, fun_arity_mismatch, fun_param_type_mismatch,
     fun_return_annotation_mismatch, fun_return_type_mismatch, if_branch_type_mismatch,
@@ -166,14 +166,23 @@ fn e300_constructor_shapes_have_primary_labels() {
 
 #[test]
 fn parser_diagnostic_constructor_shapes_for_059() {
-    let kw = unknown_keyword_alias(span(1, 1, 4), "def", "fn", "function declarations");
+    let kw = unknown_keyword_alias(
+        span(1, 1, 4),
+        "def",
+        "fn",
+        "function declarations",
+        Applicability::Safe,
+    );
     assert_eq!(kw.code(), Some("E030"));
     assert_eq!(kw.category(), Some(DiagnosticCategory::ParserKeyword));
     assert!(
         kw.message().is_some_and(|m| m.contains("Unknown keyword `def`")),
         "expected keyword-alias message"
     );
-    assert!(kw.hints().iter().any(|h| h.text.contains("Did you mean `fn`")), "expected alias hint");
+    let [suggestion] = kw.suggestions() else { panic!("expected one suggestion") };
+    assert_eq!(suggestion.message.as_deref(), Some("Did you mean `fn`?"));
+    assert_eq!(suggestion.replacement, "fn");
+    assert_eq!(suggestion.applicability, Applicability::Safe);
 
     let if_brace = missing_if_body_brace(span(2, 9, 10));
     assert_eq!(if_brace.code(), Some("E034"));

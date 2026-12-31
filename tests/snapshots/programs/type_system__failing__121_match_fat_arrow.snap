@@ -13,12 +13,14 @@ This match arm needs `->`, not `=>`.
   |
 6 |     let x = match 1 { 0 => 0, _ => 1 }
   |                         ^^
+   |
+help: Replace `=>` with `->`.
+   |
+6 |     let x = match 1 { 0 -> 0, _ => 1 } //~ E034 E034
+  |                         ~~
 
 Note:
   while parsing function `main` > `match` expression
-
-Help:
-  Replace `=>` with `->`.
 
 
 error[E034]: Missing Match Arm Arrow
@@ -29,12 +31,14 @@ This match arm needs `->`, not `=>`.
   |
 6 |     let x = match 1 { 0 => 0, _ => 1 }
   |                                 ^^
+   |
+help: Replace `=>` with `->`.
+   |
+6 |     let x = match 1 { 0 => 0, _ -> 1 } //~ E034 E034
+  |                                 ~~
 
 Note:
   while parsing function `main` > `match` expression
-
-Help:
-  Replace `=>` with `->`.
 
 Found 2 errors.
 == stdout ==

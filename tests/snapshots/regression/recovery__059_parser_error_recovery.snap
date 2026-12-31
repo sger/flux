@@ -13,9 +13,11 @@ Unknown keyword `def`. Flux uses `fn` for function declarations.
   |
 1 | def foo() { 1 }
   | ^^^
-
-Hint:
-  Did you mean `fn`?
+   |
+help: Did you mean `fn`?
+   |
+1 | fn foo() { 1 }
+  | ~~
 
 
 error[E034]: Missing Hash Colon
@@ -39,9 +41,11 @@ Match arms are separated by `,` in Flux, not `|`.
   |
 2 | match x { 0 -> 1 | 1 -> 2 }
   |                  ^
-
-Hint:
-  Replace `|` with `,`.
+   |
+help: Replace `|` with `,`.
+   |
+2 | match x { 0 -> 1 , 1 -> 2 }
+  |                  ~
 
 Note:
   while parsing `match` expression
@@ -55,11 +59,13 @@ This match arm needs `->`, not `=>`.
   |
 3 | match y { 0 => 0, _ -> 1 }
   |             ^^
+   |
+help: Replace `=>` with `->`.
+   |
+3 | match y { 0 -> 0, _ -> 1 }
+  |             ~~
 
 Note:
   while parsing `match` expression
-
-Help:
-  Replace `=>` with `->`.
 
 Found 4 errors.
