@@ -5918,11 +5918,23 @@ impl Compiler {
     }
 
     fn infer_argument_effect_row_from_hm(&mut self, argument: &Expression) -> Option<EffectRow> {
-        let HmExprTypeResult::Known(InferType::Fun(_, _, effects)) =
-            self.hm_expr_type_strict_path(argument)
+        let HmExprTypeResult::Known(_) = self.hm_expr_type_strict_path(argument) else {
+            return None;
+        };
+        self.inferred_function_row(argument)
+    }
+
+    /// The effects of the function `argument` is, as inferred.
+    ///
+    /// @KI-406: a parameter's declared row is found by name, and a `let` or a
+    /// pattern may have given the name to another function since. The inferred
+    /// type is that of the one in scope.
+    pub(super) fn inferred_function_row(&mut self, argument: &Expression) -> Option<EffectRow> {
+        let Some(InferType::Fun(_, _, effects)) = self.hm_expr_types.get(&argument.expr_id())
         else {
             return None;
         };
+        let effects = effects.clone();
 
         let mut row = EffectRow::default();
         row.atoms.extend(effects.concrete().iter().copied());
@@ -8430,14 +8442,21 @@ impl Compiler {
         self.function_param_effect_rows.last().and_then(|rows| rows.get(&name).cloned())
     }
 
+    /// The effect rows of the function-typed names a function's body can hand
+    /// on: its own parameters, and those of the functions around it.
+    ///
+    /// @KI-406: without the outer ones, a nested function that handed on an
+    /// outer callback was refused (E419), whatever it declared.
     pub(super) fn build_param_effect_rows(
         &self,
         parameters: &[Symbol],
         parameter_types: &[Option<TypeExpr>],
     ) -> HashMap<Symbol, effect_rows::EffectRow> {
-        let mut rows = HashMap::new();
+        let mut rows = self.function_param_effect_rows.last().cloned().unwrap_or_default();
         for (index, param) in parameters.iter().enumerate() {
             let Some(Some(TypeExpr::Function { effects, .. })) = parameter_types.get(index) else {
+                // It may shadow an outer callback.
+                rows.remove(param);
                 continue;
             };
             rows.insert(*param, effect_rows::EffectRow::from_effect_exprs(effects));

@@ -2058,7 +2058,7 @@ impl Compiler {
             }
             Expression::Identifier { name, .. } => {
                 if let Some(local) = self.current_function_param_effect_row(*name) {
-                    return Some(local);
+                    return Some(self.inferred_function_row(argument).unwrap_or(local));
                 }
                 self.lookup_unqualified_contract(*name, expected_arity)
                     .map(|contract| EffectRow::from_effect_exprs(&contract.effects))
@@ -2128,7 +2128,7 @@ impl Compiler {
             }
             Expression::Identifier { name, .. } => {
                 if let Some(local) = param_effect_rows.get(name).cloned() {
-                    return Some(local);
+                    return Some(self.inferred_function_row(argument).unwrap_or(local));
                 }
                 self.lookup_unqualified_contract(*name, expected_arity)
                     .map(|contract| EffectRow::from_effect_exprs(&contract.effects))
