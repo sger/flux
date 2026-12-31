@@ -152,7 +152,14 @@ pub(crate) fn hydrate(local: &Path, hash: &str, backend: Backend) -> bool {
     if let Some(parent) = local.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    fs::write(local, module).is_ok()
+    // Renamed into place, because another process that shares this cache may
+    // be loading the same module.
+    let incoming = local.with_extension(format!("fxm.{}.tmp", std::process::id()));
+    let hydrated = fs::write(&incoming, module).is_ok() && fs::rename(&incoming, local).is_ok();
+    if !hydrated {
+        let _ = fs::remove_file(incoming);
+    }
+    hydrated
 }
 
 /// Publish a local artifact into the store. The final rename is deliberately
@@ -198,7 +205,7 @@ fn now_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{artifact_path, hydrate, publish, store_root, unit_hash};
+    use super::{artifact_path, hydrate, is_intact, publish, store_root, unit_hash};
     use crate::{
         bytecode::{
             bytecode_cache::module_cache::{CachedModuleBytecode, ModuleBytecodeCache},
@@ -241,6 +248,41 @@ mod tests {
 
         let _ = fs::remove_dir_all(scratch);
         let _ = fs::remove_dir_all(stored.parent().and_then(Path::parent).unwrap());
+    }
+
+    /// Another process may be waiting for the same file, and would fail to
+    /// link the module if it read half of it.
+    #[test]
+    fn a_module_from_the_store_appears_whole() {
+        let hash = format!("whole-module-{}", std::process::id());
+        let scratch = store_root().join(&hash);
+        let _ = fs::remove_dir_all(&scratch);
+        let bytecode = CachedModuleBytecode {
+            globals: vec![],
+            constants: vec![],
+            instructions: vec![1; 4 << 20],
+            debug_info: FunctionDebugInfo::default(),
+        };
+        let cache = ModuleBytecodeCache::new(&scratch);
+        cache.store(Path::new("Example.flx"), &[7; 32], "build", &bytecode, &[]).unwrap();
+        let built = cache.cache_path(Path::new("Example.flx"), &[7; 32]);
+        publish(&built, &hash, Backend::Vm, "test");
+
+        for round in 0..50 {
+            let local = scratch.join(format!("local-{round}.fxm"));
+            std::thread::scope(|scope| {
+                let hydrating = scope.spawn(|| hydrate(&local, &hash, Backend::Vm));
+                while !hydrating.is_finished() {
+                    if let Ok(seen) = fs::read(&local) {
+                        assert!(is_intact(&seen), "read {} bytes in round {round}", seen.len());
+                    }
+                }
+                assert!(hydrating.join().unwrap());
+            });
+        }
+
+        let _ = fs::remove_dir_all(scratch);
+        let _ = fs::remove_dir_all(artifact_path(&hash, Backend::Vm).ancestors().nth(2).unwrap());
     }
 
     #[test]
