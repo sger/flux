@@ -90,6 +90,7 @@ fn a_fully_cached_start_is_timed_too() {
             .args(["--pass-times", "--stats-json"])
             .arg(&file)
             .args(scratch.cache_args())
+            .envs([NO_VERIFY_EACH])
             .output()
             .expect("run flux");
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
