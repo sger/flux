@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use super::colors::Colors;
 use super::formatter::render_display_path;
-use super::source::{get_source_line, render_hint_snippet as render_hint_snippet_internal};
+use super::source::{
+    byte_offset, get_source_line, render_hint_snippet as render_hint_snippet_internal,
+};
 
 /// Sentinel value for end-of-line positions.
 const END_OF_LINE_SENTINEL: usize = usize::MAX - 1;
@@ -159,22 +161,9 @@ pub fn render_suggestions(
                 out.push_str(colors.reset);
             }
 
-            // Show the line with replacement
-            // Note: Use the same logic as render_source_snippet for consistency
-            let start_col = if span.start.column >= END_OF_LINE_SENTINEL {
-                line_text.len()
-            } else {
-                span.start.column.min(line_text.len())
-            };
-            let end_col = if span.end.column >= END_OF_LINE_SENTINEL {
-                line_text.len()
-            } else {
-                span.end.column.min(line_text.len())
-            };
-
-            // Build the line with replacement
-            let prefix = &line_text[..start_col];
-            let suffix = &line_text[end_col..];
+            // @KI-401: columns count characters, not bytes.
+            let prefix = &line_text[..byte_offset(line_text, span.start.column)];
+            let suffix = &line_text[byte_offset(line_text, span.end.column)..];
             let replaced_line = format!("{}{}{}", prefix, suggestion.replacement, suffix);
 
             out.push_str("   |\n");
@@ -184,13 +173,13 @@ pub fn render_suggestions(
             out.push_str(&format!(
                 "{:>width$} | {}",
                 "",
-                " ".repeat(start_col),
+                " ".repeat(prefix.chars().count()),
                 width = line_width
             ));
             if use_color {
                 out.push_str(colors.green);
             }
-            out.push_str(&"~".repeat(suggestion.replacement.len()));
+            out.push_str(&"~".repeat(suggestion.replacement.chars().count()));
             if use_color {
                 out.push_str(colors.reset);
             }
