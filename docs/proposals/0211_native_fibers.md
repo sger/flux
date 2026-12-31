@@ -83,7 +83,7 @@ four times per capture and resume:
    (`flux_retain_i64s`, `src/llvm/codegen/closure.rs`).
 2. The frame releases its own reference (`build_yield_block_instrs`,
    `src/lir/emit_llvm.rs`).
-3. The continuation's entry copies it (`synthesize_continuation`,
+3. The continuation's entry copies it (`synthesize_entry`,
    `src/lir/cont_split.rs`), because the closure may be resumed again.
 4. Releasing the closure releases the closure's reference.
 
@@ -194,6 +194,15 @@ further use for the closure:
   copies them and releases the closure.
 - **The trampoline and the prompt re-entry** (`runtime/c/effects.c`) do the
   same with their frames.
+
+**The entry is a function of its own.** Since December 2026 a continuation is
+two functions (`src/lir/cont_split.rs`). The closure points at a small entry,
+which unboxes and copies the captures and jumps to the body. The body holds
+the code up to the next call that can suspend, then jumps to that call's body,
+passing the values its closure would have held. So only the entry reads a
+closure, and only the entry has to learn to move its captures out. A body
+reached from another body has no closure to consume. Step 1 isn't affected,
+and a continuation that becomes a fiber still starts from the same closures.
 
 Koka's calls work this way. Its lambdas begin with `kk_drop_match`, which
 moves the captures out of a unique closure, and `kcompose` has a separate
