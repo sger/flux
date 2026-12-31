@@ -48,7 +48,7 @@ impl<'a> InferCtx<'a> {
         let resolved_scrutinee = scrutinee_ty.apply_type_subst(&self.subst);
         match pattern {
             Pattern::Identifier { name, .. } => {
-                self.env.bind(*name, Scheme::mono(resolved_scrutinee));
+                self.env.bind_value(*name, Scheme::mono(resolved_scrutinee), None);
             }
             Pattern::Wildcard { .. } => {}
             Pattern::Literal { expression, .. } => {
@@ -291,7 +291,7 @@ impl<'a> InferCtx<'a> {
             match &f.pattern {
                 Some(pat) => self.bind_pattern_variables(pat, &field_ty, f.span),
                 None => {
-                    self.env.bind(f.name, Scheme::mono(field_ty));
+                    self.env.bind_value(f.name, Scheme::mono(field_ty), None);
                 }
             }
         }
@@ -305,7 +305,7 @@ impl<'a> InferCtx<'a> {
             if let Some(pat) = &f.pattern {
                 self.bind_pattern_variables(pat, &fallback, span);
             } else {
-                self.env.bind(f.name, Scheme::mono(fallback));
+                self.env.bind_value(f.name, Scheme::mono(fallback), None);
             }
         }
     }

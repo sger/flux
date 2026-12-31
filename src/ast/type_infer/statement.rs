@@ -176,6 +176,7 @@ impl<'a> InferCtx<'a> {
                 body,
                 span,
                 id,
+                intrinsic,
                 ..
             } => {
                 self.infer_function_declaration(FnInferInput {
@@ -188,6 +189,7 @@ impl<'a> InferCtx<'a> {
                     return_type,
                     effects,
                     body,
+                    is_intrinsic: intrinsic.is_some(),
                 });
                 true
             }
@@ -238,7 +240,7 @@ impl<'a> InferCtx<'a> {
             definition: None,
         });
         self.records.binding_schemes.insert(value.expr_id(), scheme.clone());
-        self.env.bind(name, scheme);
+        self.env.bind_value(name, scheme, None);
     }
 
     /// Infer an annotated `let` initializer, in the propagation order Proposal
@@ -249,7 +251,7 @@ impl<'a> InferCtx<'a> {
         ann: &TypeExpr,
         value: &Expression,
     ) -> InferType {
-        let mut row_var_env = HashMap::new();
+        let mut row_var_env = self.row_vars_in_scope(&[]);
         // The enclosing signature's type parameters, so an annotation naming
         // one of them resolves to that rigid variable rather than to a nominal
         // type of the same name (KI-058). Cloned because the conversion needs
@@ -393,7 +395,7 @@ impl<'a> InferCtx<'a> {
                 Scheme::mono(v)
             }
         };
-        self.env.bind_with_span(*name, scheme, Some(*span));
+        self.env.bind_value(*name, scheme, Some(*span));
     }
 
     /// Bind a module function's declared polymorphic scheme when available.

@@ -62,6 +62,9 @@ pub struct TypeEnv {
 struct TypeBindingEntry {
     scheme: Scheme,
     def_span: Option<Span>,
+    /// Whether the name holds a value: a parameter, a `let` or a pattern's
+    /// variable, not a declared function or constructor.
+    is_value: bool,
 }
 
 impl TypeEnv {
@@ -106,10 +109,24 @@ impl TypeEnv {
 
     /// Bind a name to a scheme and optional definition span in the current scope.
     pub fn bind_with_span(&mut self, name: Identifier, scheme: Scheme, def_span: Option<Span>) {
-        self.bindings.entry(name).or_default().push(TypeBindingEntry { scheme, def_span });
+        self.push_binding(name, TypeBindingEntry { scheme, def_span, is_value: false });
+    }
+
+    /// Bind a parameter, a `let` or a pattern's variable in the current scope.
+    pub fn bind_value(&mut self, name: Identifier, scheme: Scheme, def_span: Option<Span>) {
+        self.push_binding(name, TypeBindingEntry { scheme, def_span, is_value: true });
+    }
+
+    fn push_binding(&mut self, name: Identifier, entry: TypeBindingEntry) {
+        self.bindings.entry(name).or_default().push(entry);
         if let Some(marker) = self.scope_markers.last_mut() {
             marker.push(name);
         }
+    }
+
+    /// Whether the visible `name` was bound with [`TypeEnv::bind_value`].
+    pub fn is_value(&self, name: Identifier) -> bool {
+        self.bindings.get(&name).and_then(|stack| stack.last()).is_some_and(|e| e.is_value)
     }
 
     /// Look up a name O(1) via shadow stack top.

@@ -56,12 +56,12 @@ impl InferCtx<'_> {
         }
 
         for (param_name, param_ty) in arm.params.iter().zip(param_tys.iter()) {
-            self.env.bind(*param_name, Scheme::mono(param_ty.clone()));
+            self.env.bind_value(*param_name, Scheme::mono(param_ty.clone()), None);
         }
         if let Some(parameter_ty) = parameter_ty
             && let Some(state_name) = arm.params.get(param_tys.len())
         {
-            self.env.bind(*state_name, Scheme::mono(parameter_ty.clone()));
+            self.env.bind_value(*state_name, Scheme::mono(parameter_ty.clone()), None);
         }
     }
 
@@ -83,7 +83,7 @@ impl InferCtx<'_> {
             Box::new(handled_ty.clone()),
             crate::types::infer_effect_row::InferEffectRow::closed_empty(),
         );
-        self.env.bind(arm.resume_param, Scheme::mono(resume.clone()));
+        self.env.bind_value(arm.resume_param, Scheme::mono(resume.clone()), None);
         resume
     }
 
@@ -152,6 +152,7 @@ impl InferCtx<'_> {
     ) -> InferType {
         let arg_tys: Vec<InferType> = args.iter().map(|a| self.infer_expression(a)).collect();
         let use_id = self.current_expr;
+        self.collect_performed_effect(effect);
         if let Some((param_tys, ret_ty)) =
             self.effect_op_signature_types(effect, operation, use_id, span)
         {

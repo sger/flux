@@ -187,7 +187,7 @@ module Flow.Http {
         port:    Int,
         config:  ServerConfig,
         handler: (Request) -> Response with Async | e
-    ) -> ServerHandle with Async, AsyncFail {
+    ) -> ServerHandle with Async, AsyncFail | e {
         serve_config_impl(addr, port, handler, config)
     }
 
@@ -196,7 +196,7 @@ module Flow.Http {
         port:    Int,
         config:  ServerConfig,
         handler: (Request) -> StreamResponse<a> with Async | e
-    ) -> ServerHandle with Async, AsyncFail {
+    ) -> ServerHandle with Async, AsyncFail | e {
         serve_stream_config_impl(addr, port, handler, config)
     }
 
@@ -245,18 +245,18 @@ module Flow.Http {
     fn serve_config_impl(
         addr:    String,
         port:    Int,
-        handler,
+        handler: ((Request) -> Response with Async | e),
         config:  ServerConfig
-    ) -> ServerHandle with Async, AsyncFail {
+    ) -> ServerHandle with Async, AsyncFail | e {
         let listener = Tcp.listen(addr, port)
         let server_scope = new_scope()
         let server_id = http_serve_config_prim(Tcp.listener_id(listener), scope_id(server_scope), config)
         let request_timeout_ms = config.request_timeout_ms
         let max_connections = config.max_connections
-        fn accept_loop_body() with Async, AsyncFail {
+        fn accept_loop_body() with Async, AsyncFail | e {
             accept_loop(server_id, listener, server_scope, max_connections, request_timeout_ms, handler)
         }
-        fn serve_accept_body() with Async, AsyncFail {
+        fn serve_accept_body() with Async, AsyncFail | e {
             let ignored_accept_result = try(accept_loop_body)
             http_server_stopped_prim(server_id)
         }
@@ -268,7 +268,7 @@ module Flow.Http {
         addr:    String,
         port:    Int,
         handler: (Request) -> Response with Async | e
-    ) -> ServerHandle with Async, AsyncFail {
+    ) -> ServerHandle with Async, AsyncFail | e {
         let cfg = default_config()
         serve_config(addr, port, cfg, handler)
     }
@@ -277,26 +277,26 @@ module Flow.Http {
         addr:    String,
         port:    Int,
         handler: (Request) -> StreamResponse<a> with Async | e
-    ) -> ServerHandle with Async, AsyncFail {
+    ) -> ServerHandle with Async, AsyncFail | e {
         let cfg = default_config()
         serve_stream_config(addr, port, cfg, handler)
     }
 
-    fn serve_stream_config_impl(
+    fn serve_stream_config_impl<a>(
         addr:    String,
         port:    Int,
-        handler,
+        handler: ((Request) -> StreamResponse<a> with Async | e),
         config:  ServerConfig
-    ) -> ServerHandle with Async, AsyncFail {
+    ) -> ServerHandle with Async, AsyncFail | e {
         let listener = Tcp.listen(addr, port)
         let server_scope = new_scope()
         let server_id = http_serve_config_prim(Tcp.listener_id(listener), scope_id(server_scope), config)
         let request_timeout_ms = config.request_timeout_ms
         let max_connections = config.max_connections
-        fn accept_loop_body() with Async, AsyncFail {
+        fn accept_loop_body() with Async, AsyncFail | e {
             accept_stream_loop(server_id, listener, server_scope, max_connections, request_timeout_ms, handler)
         }
-        fn serve_accept_body() with Async, AsyncFail {
+        fn serve_accept_body() with Async, AsyncFail | e {
             let ignored_accept_result = try(accept_loop_body)
             http_server_stopped_prim(server_id)
         }
@@ -323,7 +323,7 @@ module Flow.Http {
         max_connections: Int,
         request_timeout_ms: Int,
         handler:      (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { noop() }
         else if http_active_connection_count_prim(server_id) >= max_connections {
             let ignored_backpressure_sleep = sleep(50)
@@ -333,7 +333,7 @@ module Flow.Http {
             fn accept_once() with Async, AsyncFail {
                 Tcp.accept(listener)
             }
-            fn accept_ok(conn) with Async, AsyncFail {
+            fn accept_ok(conn) with Async, AsyncFail | e {
                 accepted_connection(server_id, listener, server_scope, conn, max_connections, request_timeout_ms, handler)
             }
             let accept_result = try(accept_once)
@@ -351,8 +351,8 @@ module Flow.Http {
         buffer:    String,
         request_timeout_ms: Int,
         handler:   (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
-        fn connection_body() with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
+        fn connection_body() with Async, AsyncFail | e {
             connection_loop(server_id, conn, buffer, request_timeout_ms, handler)
         }
         let ignored_connection_result = try(connection_body)
@@ -365,7 +365,7 @@ module Flow.Http {
         buffer:    String,
         request_timeout_ms: Int,
         handler:   (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         match http_parse_request_prim(buffer, server_id) {
             HttpNeedMore -> need_more(server_id, conn, buffer, request_timeout_ms, handler),
             HttpParseFailure(status, message) -> write_response_and_close(server_id, conn, response(status, message)),
@@ -379,7 +379,7 @@ module Flow.Http {
         buffer:    String,
         request_timeout_ms: Int,
         handler:   (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { noop() }
         else {
             fn read_once() with Async, AsyncFail {
@@ -407,7 +407,7 @@ module Flow.Http {
         max_connections: Int,
         request_timeout_ms: Int,
         handler:      (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { Tcp.close(conn) }
         else {
             let ignored_register_connection = http_register_connection_prim(server_id, Tcp.connection_id(conn))
@@ -424,7 +424,7 @@ module Flow.Http {
         chunk:     String,
         request_timeout_ms: Int,
         handler:   (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if chunk == "" { noop() }
         else { connection_loop(server_id, conn, buffer + chunk, request_timeout_ms, handler) }
     }
@@ -443,10 +443,10 @@ module Flow.Http {
         keep_alive: Bool,
         request_timeout_ms: Int,
         handler:    (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         let rest = substring(buffer, consumed, len(buffer))
         let next_keep_alive = keep_alive && len(rest) > 0 && !http_is_shutting_down_prim(server_id)
-        fn handler_done(resp, handler_ok) with Async, AsyncFail {
+        fn handler_done(resp, handler_ok) with Async, AsyncFail | e {
             write_response_then_continue(server_id, conn, rest, resp, handler_ok && next_keep_alive, request_timeout_ms, handler)
         }
         result_or_timeout_with_async(
@@ -465,7 +465,7 @@ module Flow.Http {
         next_keep_alive: Bool,
         request_timeout_ms: Int,
         handler:         (Request) -> Response with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         let ignored_write_continue = Tcp.write_all(conn, http_write_response_prim(resp, next_keep_alive))
         if next_keep_alive { connection_loop(server_id, conn, rest, request_timeout_ms, handler) }
         else { noop() }
@@ -475,8 +475,8 @@ module Flow.Http {
         req: Request,
         request_timeout_ms: Int,
         handler: (Request) -> Response with Async | e
-    ) with Async, AsyncFail {
-        fn handler_body() with Async {
+    ) with Async, AsyncFail | e {
+        fn handler_body() with Async | e {
             handler(req)
         }
         timeout_result(request_timeout_ms, handler_body)
@@ -494,7 +494,7 @@ module Flow.Http {
         max_connections: Int,
         request_timeout_ms: Int,
         handler:      (Request) -> StreamResponse<a> with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { noop() }
         else if http_active_connection_count_prim(server_id) >= max_connections {
             let ignored_backpressure_sleep = sleep(50)
@@ -504,7 +504,7 @@ module Flow.Http {
             fn accept_once() with Async, AsyncFail {
                 Tcp.accept(listener)
             }
-            fn accept_ok(conn) with Async, AsyncFail {
+            fn accept_ok(conn) with Async, AsyncFail | e {
                 accepted_stream_connection(server_id, listener, server_scope, conn, max_connections, request_timeout_ms, handler)
             }
             let accept_result = try(accept_once)
@@ -524,7 +524,7 @@ module Flow.Http {
         max_connections: Int,
         request_timeout_ms: Int,
         handler:      (Request) -> StreamResponse<a> with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { Tcp.close(conn) }
         else {
             let ignored_register_connection = http_register_connection_prim(server_id, Tcp.connection_id(conn))
@@ -540,8 +540,8 @@ module Flow.Http {
         buffer:    String,
         request_timeout_ms: Int,
         handler:   (Request) -> StreamResponse<a> with Async | e
-    ) -> Unit with Async, AsyncFail {
-        fn connection_body() with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
+        fn connection_body() with Async, AsyncFail | e {
             stream_connection_loop(server_id, conn, buffer, request_timeout_ms, handler)
         }
         let ignored_connection_result = try(connection_body)
@@ -554,7 +554,7 @@ module Flow.Http {
         buffer:    String,
         request_timeout_ms: Int,
         handler:   (Request) -> StreamResponse<a> with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         match http_parse_request_prim(buffer, server_id) {
             HttpNeedMore -> stream_need_more(server_id, conn, buffer, request_timeout_ms, handler),
             HttpParseFailure(status, message) -> write_response_and_close(server_id, conn, response(status, message)),
@@ -568,7 +568,7 @@ module Flow.Http {
         buffer:    String,
         request_timeout_ms: Int,
         handler:   (Request) -> StreamResponse<a> with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { noop() }
         else {
             fn read_once() with Async, AsyncFail {
@@ -590,7 +590,7 @@ module Flow.Http {
         req:        Request,
         request_timeout_ms: Int,
         handler:    (Request) -> StreamResponse<a> with Async | e
-    ) -> Unit with Async, AsyncFail {
+    ) -> Unit with Async, AsyncFail | e {
         fn handler_done(resp, handler_ok) with Async, AsyncFail {
             if handler_ok { write_stream_response_and_close(server_id, conn, resp) }
             else { write_response_and_close(server_id, conn, response(500, "Internal Server Error")) }
@@ -607,8 +607,8 @@ module Flow.Http {
         req: Request,
         request_timeout_ms: Int,
         handler: (Request) -> StreamResponse<a> with Async | e
-    ) with Async, AsyncFail {
-        fn handler_body() with Async {
+    ) with Async, AsyncFail | e {
+        fn handler_body() with Async | e {
             handler(req)
         }
         timeout_result(request_timeout_ms, handler_body)

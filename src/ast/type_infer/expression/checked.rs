@@ -137,7 +137,7 @@ impl<'a> InferCtx<'a> {
         {
             let ty = match annotation {
                 Some(ann) => {
-                    let mut row_env = HashMap::new();
+                    let mut row_env = self.row_vars_in_scope(&[]);
                     let ann_ty = self
                         .infer_type_from_annotation(ann, &type_params, &mut row_env)
                         .unwrap_or_else(|| expected_ty.clone());
@@ -145,18 +145,18 @@ impl<'a> InferCtx<'a> {
                 }
                 None => expected_ty.clone(),
             };
-            self.env.bind(*name, Scheme::mono(ty));
+            self.env.bind_value(*name, Scheme::mono(ty), None);
         }
         let ambient = if input.effects.is_empty() {
             expected_effects.clone()
         } else {
-            let mut row_env = HashMap::new();
+            let mut row_env = self.row_vars_in_scope(&[]);
             self.infer_effect_row(input.effects, &mut row_env)
         };
         // @KI-334: a `return` in here is the lambda's, not the function's
         // around it.
         self.body_facts.return_frames.push(Vec::new());
-        self.with_ambient_effect_row(ambient, |ctx| {
+        self.with_ambient_effect_row(AmbientEffects::declared(ambient), |ctx| {
             ctx.check_block_value(input.body, expected_ret);
         });
         let returns = self.body_facts.return_frames.pop().unwrap_or_default();

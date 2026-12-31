@@ -23,7 +23,7 @@ impl<'a> InferCtx<'a> {
         let constraint_start = self.binding_constraint_start();
         let own_params = self.allocate_type_parameter_vars(input.type_params);
         let tp_map = self.type_params_in_scope_with(own_params);
-        let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
+        let mut row_var_env = self.row_vars_in_scope(input.type_params);
         self.emit_declared_type_param_constraints(input.type_params, &tp_map);
         let skolem_ids = self.mark_signature_skolems(input.type_params, &tp_map);
         // The body needs these too: a `let` annotation may name one of them.
@@ -38,10 +38,10 @@ impl<'a> InferCtx<'a> {
             input.parameters,
             input.parameter_types,
         );
-        let (declared_effect_row, ambient_effect_row) =
-            self.infer_declared_and_ambient_effect_rows(input.effects, &mut row_var_env);
+        let ambient = self.function_effects(input.effects, &mut row_var_env);
 
-        let (body_ty, returns) = self.infer_body(&ambient_effect_row, input.body);
+        let effect_checks = self.open_effect_checks(&row_var_env, input.is_intrinsic);
+        let (body_ty, returns) = self.infer_body(&ambient, input.body);
         let mut ret_ty = self.infer_return_type_with_optional_annotation(
             &tp_map,
             &mut row_var_env,
@@ -53,17 +53,12 @@ impl<'a> InferCtx<'a> {
         ret_ty = self.unify_early_returns(&ret_ty, &returns);
 
         if self.should_refine_self_recursive_return(input) {
-            ret_ty = self.refine_unannotated_self_recursive_return(
-                input.name,
-                input.parameters,
-                &param_tys,
-                &ambient_effect_row,
-                input.body,
-                &ret_ty,
-            );
+            ret_ty =
+                self.refine_unannotated_self_recursive_return(input, &param_tys, &ambient, &ret_ty);
         }
 
         let ret_ty = self.improved(constraint_start, &ret_ty);
+        self.close_effect_checks(effect_checks, &param_tys);
         self.unmark_skolems(&skolem_ids);
         self.signature_type_params.pop();
 
@@ -74,7 +69,8 @@ impl<'a> InferCtx<'a> {
             input.type_params,
             &param_tys,
             &ret_ty,
-            &declared_effect_row,
+            &ambient.row,
+            &row_var_env,
             constraint_start,
         )
     }
@@ -131,7 +127,8 @@ impl<'a> InferCtx<'a> {
         let own_params = self.allocate_type_parameter_vars(type_params);
         let mut forall: Vec<TypeVarId> = own_params.values().copied().collect();
         let tp_map = self.type_params_in_scope_with(own_params);
-        let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
+        let mut row_var_env = self.row_vars_in_scope(type_params);
+        let enclosing_rows: HashSet<TypeVarId> = row_var_env.values().copied().collect();
         let param_tys: Vec<InferType> = parameter_types
             .iter()
             .map(|ann| {
@@ -147,7 +144,7 @@ impl<'a> InferCtx<'a> {
             self.infer_effect_row(effects, &mut row_var_env)
         };
         let fn_ty = InferType::Fun(param_tys, Box::new(ret_ty), effect_row);
-        forall.extend(row_var_env.values().copied());
+        forall.extend(row_var_env.values().filter(|var| !enclosing_rows.contains(var)));
         forall.sort_unstable();
         forall.dedup();
         let constraints = self.declared_scheme_constraints(type_params, &tp_map);
@@ -361,7 +358,7 @@ impl<'a> InferCtx<'a> {
                 None => self.env.alloc_infer_type_var(),
             };
             param_tys.push(ty.clone());
-            self.env.bind(param, Scheme::mono(ty));
+            self.env.bind_value(param, Scheme::mono(ty), None);
         }
         param_tys
     }
@@ -380,32 +377,6 @@ impl<'a> InferCtx<'a> {
             format!("parameter `{name}` has an unresolvable type annotation"),
         );
         self.errors.push(diag);
-    }
-
-    /// Infer the function effect rows used for signature publication and body checks.
-    ///
-    /// Returns `(declared, ambient)` where:
-    /// - `declared` is written into the function type scheme.
-    /// - `ambient` is pushed while inferring the body.
-    fn infer_declared_and_ambient_effect_rows(
-        &mut self,
-        effects: &[EffectExpr],
-        row_var_env: &mut HashMap<Identifier, TypeVarId>,
-    ) -> (InferEffectRow, InferEffectRow) {
-        let ambient_effect_row = if effects.is_empty() {
-            InferEffectRow::open_from_symbols(
-                std::iter::empty::<Identifier>(),
-                self.env.alloc_type_var_id(),
-            )
-        } else {
-            self.infer_effect_row(effects, row_var_env)
-        };
-        let declared_effect_row = if effects.is_empty() {
-            InferEffectRow::closed_empty()
-        } else {
-            ambient_effect_row.clone()
-        };
-        (declared_effect_row, ambient_effect_row)
     }
 
     /// Infer the function return type and enforce the optional annotation.
@@ -448,12 +419,11 @@ impl<'a> InferCtx<'a> {
     /// for [`Self::unify_early_returns`].
     pub(super) fn infer_body(
         &mut self,
-        ambient_effect_row: &InferEffectRow,
+        ambient: &AmbientEffects,
         body: &Block,
     ) -> (InferType, Vec<(InferType, Span)>) {
         self.body_facts.return_frames.push(Vec::new());
-        let body_ty =
-            self.with_ambient_effect_row(ambient_effect_row.clone(), |ctx| ctx.infer_block(body));
+        let body_ty = self.with_ambient_effect_row(ambient.clone(), |ctx| ctx.infer_block(body));
         let returns = self.body_facts.return_frames.pop().unwrap_or_default();
         (body_ty, returns)
     }
@@ -633,6 +603,7 @@ impl<'a> InferCtx<'a> {
         param_tys: &[InferType],
         ret_ty: &InferType,
         declared_effect_row: &InferEffectRow,
+        row_var_env: &HashMap<Identifier, TypeVarId>,
         constraint_start: constraint::CaptureWindow,
     ) {
         let final_param_tys: Vec<InferType> =
@@ -670,7 +641,10 @@ impl<'a> InferCtx<'a> {
                 })
             } else {
                 self.body_facts.mono_definition_types.push(fn_ty.clone());
-                Scheme::mono(fn_ty)
+                // @KI-272: each caller still chooses the signature's `|e`.
+                // Shared, it would be the effects of whichever came first.
+                let forall = self.own_open_rows(row_var_env, &fn_ty);
+                Scheme { forall, ..Scheme::mono(fn_ty) }
             };
 
         self.records.binding_schemes.insert(definition, scheme.clone());
@@ -867,24 +841,23 @@ impl<'a> InferCtx<'a> {
     /// constraints back into the function return slot.
     pub(super) fn refine_unannotated_self_recursive_return(
         &mut self,
-        name: Identifier,
-        parameters: &[Identifier],
+        input: FnInferInput<'_>,
         param_tys: &[InferType],
-        effect_row: &InferEffectRow,
-        body: &Block,
+        ambient: &AmbientEffects,
         current_ret: &InferType,
     ) -> InferType {
+        let FnInferInput { name, parameters, body, .. } = input;
         self.env.enter_scope();
         let refined_param_tys: Vec<InferType> =
             param_tys.iter().map(|ty| ty.apply_type_subst(&self.subst)).collect();
         for (param_name, param_ty) in parameters.iter().zip(refined_param_tys.iter()) {
-            self.env.bind(*param_name, Scheme::mono(param_ty.clone()));
+            self.env.bind_value(*param_name, Scheme::mono(param_ty.clone()), None);
         }
         let ret_slot = self.env.alloc_infer_type_var();
         let self_fn_ty = InferType::Fun(
             refined_param_tys,
             Box::new(ret_slot.clone()),
-            effect_row.apply_row_subst(&self.subst),
+            ambient.row.apply_row_subst(&self.subst),
         );
         self.env.bind(name, Scheme::mono(self_fn_ty));
         // This pass exists to refine a type, not to raise obligations: the first
@@ -894,7 +867,7 @@ impl<'a> InferCtx<'a> {
         // one dictionary. Drop what this pass raises; the unifications it made
         // stay.
         let second_pass = self.class_constraints.open_window();
-        let (second_body_ty, second_returns) = self.infer_body(effect_row, body);
+        let (second_body_ty, second_returns) = self.infer_body(ambient, body);
         let _raised_again = self.class_constraints.close_window(second_pass);
         // @KI-332: nothing else reports a body whose type isn't the one its
         // recursive calls were used at.
