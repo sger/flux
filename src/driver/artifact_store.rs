@@ -189,9 +189,50 @@ fn now_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::unit_hash;
-    use crate::driver::backend::Backend;
-    use std::path::Path;
+    use super::{artifact_path, hydrate, publish, store_root, unit_hash};
+    use crate::{
+        bytecode::{
+            bytecode_cache::module_cache::{CachedModuleBytecode, ModuleBytecodeCache},
+            debug_info::FunctionDebugInfo,
+        },
+        driver::backend::Backend,
+    };
+    use std::{fs, path::Path};
+
+    /// Otherwise every new cache would get the damaged module, because
+    /// `publish` keeps the one that is there.
+    #[test]
+    fn a_damaged_module_leaves_the_store() {
+        let hash = format!("damaged-module-{}", std::process::id());
+        let scratch = store_root().join(&hash);
+        let _ = fs::remove_dir_all(&scratch);
+        let stored = artifact_path(&hash, Backend::Vm);
+        let bytecode = CachedModuleBytecode {
+            globals: vec![],
+            constants: vec![],
+            instructions: vec![1, 2, 3],
+            debug_info: FunctionDebugInfo::default(),
+        };
+        let cache = ModuleBytecodeCache::new(&scratch);
+        cache.store(Path::new("Example.flx"), &[7; 32], "build", &bytecode, &[]).unwrap();
+        let built = cache.cache_path(Path::new("Example.flx"), &[7; 32]);
+        let good = fs::read(&built).unwrap();
+
+        publish(&built, &hash, Backend::Vm, "test");
+        let mut damaged = good.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        fs::write(&stored, damaged).unwrap();
+
+        let local = scratch.join("local.fxm");
+        assert!(!hydrate(&local, &hash, Backend::Vm), "a damaged module was taken");
+        assert!(!local.exists());
+        publish(&built, &hash, Backend::Vm, "test");
+        assert!(hydrate(&local, &hash, Backend::Vm));
+        assert_eq!(fs::read(&local).unwrap(), good);
+
+        let _ = fs::remove_dir_all(scratch);
+        let _ = fs::remove_dir_all(stored.parent().and_then(Path::parent).unwrap());
+    }
 
     #[test]
     fn unit_hash_ignores_absolute_project_prefix() {
