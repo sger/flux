@@ -41,6 +41,7 @@ pub(crate) struct ParsedCliRuntimeFlags {
     pub(crate) trace: bool,
     pub(crate) trace_aether: bool,
     pub(crate) show_stats: bool,
+    pub(crate) pass_times: bool,
     pub(crate) profiling: bool,
     /// Suppress `[n of m] Compiling …` lines. Set by `--quiet`, and by the
     /// manifest resolver's child invocation, whose compile progress describes
@@ -214,6 +215,7 @@ pub(crate) fn extract_cli_flag_groups(args: &mut Vec<String>) -> ParsedCliFlags 
             }
             "--analyze" | "-A" => flags.language.enable_analyze = remove_bool_flag(args, i),
             "--stats" => flags.runtime.show_stats = remove_bool_flag(args, i),
+            "--pass-times" => flags.runtime.pass_times = remove_bool_flag(args, i),
             "--test" => flags.execution.test_mode = remove_bool_flag(args, i),
             "--strict" => flags.language.strict_mode = remove_bool_flag(args, i),
             "--no-strict" => {
@@ -445,6 +447,7 @@ pub(crate) fn build_driver_flags(parsed: ParsedCliFlags, values: CliValueOptions
     crate::shared::opt_bisect::configure(values.command.opt_bisect_limit);
     crate::shared::shuffle::configure(values.command.shuffle_seed);
     crate::shared::verify_each::configure(parsed.execution.verify_each);
+    crate::shared::pass_times::configure(parsed.runtime.pass_times);
     // Dumping the debug information needs some to dump.
     let cli_debug = if parsed.dumps.dump_debug_info {
         Some(DebugLevel::Full)
@@ -474,6 +477,7 @@ pub(crate) fn build_driver_flags(parsed: ParsedCliFlags, values: CliValueOptions
             trace: parsed.runtime.trace,
             trace_aether: parsed.runtime.trace_aether,
             show_stats: parsed.runtime.show_stats,
+            pass_times: parsed.runtime.pass_times,
             profiling: parsed.runtime.profiling,
             quiet: parsed.runtime.quiet,
             goal: crate::driver::mode::RunGoal::Run,
@@ -736,6 +740,16 @@ mod tests {
         let parsed = extract_cli_flag_groups(&mut args);
 
         assert!(parsed.execution.verify_each);
+        assert_eq!(args, vec!["flux".to_string(), "file.flx".to_string()]);
+    }
+
+    #[test]
+    fn pass_times_is_taken_from_the_arguments() {
+        let mut args = vec!["flux".into(), "file.flx".into(), "--pass-times".into()];
+
+        let parsed = extract_cli_flag_groups(&mut args);
+
+        assert!(parsed.runtime.pass_times);
         assert_eq!(args, vec!["flux".to_string(), "file.flx".to_string()]);
     }
 

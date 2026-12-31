@@ -1,7 +1,12 @@
 //! Driver-owned reporting helpers for analytics, backend contracts, and Aether traces.
 
+use std::time::Duration;
+
 use crate as flux;
 use crate::driver::backend_policy::trace_backend_label;
+use crate::driver::progress;
+use crate::driver::support::shared::module_display_name;
+use crate::shared::pass_times::{self, Report, Row};
 
 /// Backend label used in Aether trace output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +204,117 @@ pub(crate) fn print_stats(stats: &RunStats) {
     eprintln!("  {}", "─".repeat(w - 2));
 }
 
+fn as_ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
+
+/// Rows and modules shorter than this are left out of the printed report, as
+/// they would show as `0.0`. The JSON has them all.
+const SHOWN_FROM: Duration = Duration::from_micros(50);
+/// How many modules the printed report names in each stage.
+const MODULES_SHOWN: usize = 10;
+
+/// Ends the timing of `--pass-times` and prints it. Every way a compile can
+/// end calls this, and only the first call prints.
+pub(crate) fn print_pass_times() {
+    if let Some(report) = pass_times::finish() {
+        progress::hide();
+        eprint!("{}", render_pass_times(report));
+    }
+}
+
+/// `Flow.List` for the library's `Flow/List.flx`, and a file's own name for
+/// any other module.
+fn module_name(path: &std::path::Path) -> String {
+    let name = module_display_name(path);
+    let folder = path.parent().and_then(|folder| folder.file_name());
+    if folder.is_some_and(|folder| folder == "Flow") { format!("Flow.{name}") } else { name }
+}
+
+fn render_pass_times(report: &Report) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("\n  ── Pass times ──────────────────────────────────────\n");
+    let total = Row { name: "total", time: report.total, runs: 1, inner: report.steps.clone() };
+    render_row(&mut out, &total, 0);
+    for stage in &report.stages {
+        let count = stage.modules.len();
+        let modules = if count == 1 { "module" } else { "modules" };
+        let all = stage.modules.iter().map(|(_, time)| *time).sum();
+        let _ = writeln!(out, "\n  {}: {count} {modules}, added up", stage.name);
+        let row = Row { name: "all modules", time: all, runs: 1, inner: stage.passes.clone() };
+        render_row(&mut out, &row, 0);
+        let slowest: Vec<_> = stage
+            .modules
+            .iter()
+            .filter(|(_, time)| *time >= SHOWN_FROM)
+            .take(MODULES_SHOWN)
+            .collect();
+        if count > 1 && !slowest.is_empty() {
+            let _ = writeln!(out, "\n  {}: slowest modules", stage.name);
+            for (path, time) in slowest {
+                let _ = writeln!(out, "  {:<36} {:>9.1} ms", module_name(path), as_ms(*time));
+            }
+        }
+    }
+    out.push('\n');
+    out
+}
+
+fn render_row(out: &mut String, row: &Row, depth: usize) {
+    use std::fmt::Write as _;
+    if row.time < SHOWN_FROM {
+        return;
+    }
+    let name = format!("{}{}", "  ".repeat(depth), row.name);
+    let _ = write!(out, "  {name:<36} {:>9.1} ms", as_ms(row.time));
+    if row.runs > 1 {
+        let _ = write!(out, "  x{}", row.runs);
+    }
+    out.push('\n');
+    // `other` alone would only repeat the row above it. It comes last.
+    if row.inner.iter().any(|inner| inner.name != "other" && inner.time >= SHOWN_FROM) {
+        for inner in &row.inner {
+            render_row(out, inner, depth + 1);
+        }
+    }
+}
+
+/// The `passes` object `--pass-times` adds to the `--stats-json` file.
+fn pass_times_json(report: &Report) -> serde_json::Value {
+    fn rows(list: &[Row]) -> Vec<serde_json::Value> {
+        list.iter()
+            .map(|row| {
+                serde_json::json!({
+                    "pass": row.name,
+                    "ms": as_ms(row.time),
+                    "runs": row.runs,
+                    "passes": rows(&row.inner),
+                })
+            })
+            .collect()
+    }
+    serde_json::json!({
+        "total_ms": as_ms(report.total),
+        "steps": rows(&report.steps),
+        "stages": report
+            .stages
+            .iter()
+            .map(|stage| serde_json::json!({
+                "stage": stage.name,
+                "modules": stage
+                    .modules
+                    .iter()
+                    .map(|(path, time)| serde_json::json!({
+                        "module": module_name(path),
+                        "ms": as_ms(*time),
+                    }))
+                    .collect::<Vec<_>>(),
+                "passes": rows(&stage.passes),
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
 /// The `--stats-json` record for one run. Counts a backend does not have are
 /// `null`, so the VM and native runs share one shape and a diff can line
 /// them up.
@@ -230,8 +346,11 @@ pub(crate) fn write_stats_json(
     stats: &RunStats,
     phases: &[Phase],
 ) {
-    let mut text = serde_json::to_string_pretty(&stats_json(file, stats, phases))
-        .expect("stats are plain JSON values");
+    let mut json = stats_json(file, stats, phases);
+    if let Some(report) = pass_times::finished() {
+        json["passes"] = pass_times_json(report);
+    }
+    let mut text = serde_json::to_string_pretty(&json).expect("stats are plain JSON values");
     text.push('\n');
     if let Err(e) = std::fs::write(path, text) {
         eprintln!("Error: could not write --stats-json to {}: {e}", path.display());

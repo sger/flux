@@ -49,6 +49,8 @@ pub struct DriverRuntimeFlags {
     pub trace: bool,
     pub trace_aether: bool,
     pub show_stats: bool,
+    /// `--pass-times`: print how long each compiler pass took.
+    pub pass_times: bool,
     pub profiling: bool,
     /// Suppress per-module compile-progress lines (`[n of m] Compiling …`).
     /// Set by surfaces that recompile on every interaction (the REPL), where the

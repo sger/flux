@@ -86,6 +86,7 @@ pub fn emit_llvm_ir(ll_text: &str, output: &Path) -> Result<(), PipelineError> {
 
 /// Run `opt` to optimize a `.ll` file, producing `.bc`.
 fn run_opt(ll_path: &Path, bc_path: &Path, opt_level: u32) -> Result<(), PipelineError> {
+    let _timer = crate::shared::pass_times::start("opt");
     let opt = find_tool("opt")?;
     let output = Command::new(&opt)
         .arg(ll_path)
@@ -98,6 +99,7 @@ fn run_opt(ll_path: &Path, bc_path: &Path, opt_level: u32) -> Result<(), Pipelin
 
 /// Run `llc` to compile `.bc` → `.o`.
 fn run_llc(bc_path: &Path, obj_path: &Path, opt_level: u32) -> Result<(), PipelineError> {
+    let _timer = crate::shared::pass_times::start("llc");
     let llc = find_tool("llc")?;
     let mut cmd = Command::new(&llc);
     cmd.arg(bc_path)
@@ -125,7 +127,8 @@ fn run_clang_compile(
     obj_path: &Path,
     opt_level: u32,
 ) -> Option<Result<(), PipelineError>> {
-    let toolchain = detect_c_toolchain().ok()?;
+    let toolchain =
+        crate::shared::pass_times::time("find toolchain", || detect_c_toolchain().ok())?;
     // Only clang supports `-x ir`. GCC and MSVC cl.exe do not.
     let cc = match &toolchain {
         CToolchain::Gcc { cc, .. } => {
@@ -147,7 +150,7 @@ fn run_clang_compile(
         .arg("-o")
         .arg(obj_path)
         .arg(format!("-O{opt_level}"));
-    let output = match cmd.output() {
+    let output = match crate::shared::pass_times::time("clang", || cmd.output()) {
         Ok(o) => o,
         Err(e) => return Some(Err(PipelineError::Io(e))),
     };
@@ -334,6 +337,7 @@ pub fn compile_ir_to_lto_object(
     let work_dir = unique_native_work_dir()?;
     let ll_path = work_dir.join("module.ll");
     emit_llvm_ir(&with_function_attributes(ll_text, clang_cpu_attributes()?), &ll_path)?;
+    let running = crate::shared::pass_times::start("clang");
     let output = Command::new(cc)
         .args(["-c", "-x", "ir", LTO_FLAG])
         .arg(format!("-O{opt_level}"))
@@ -341,6 +345,7 @@ pub fn compile_ir_to_lto_object(
         .arg("-o")
         .arg(obj_path)
         .output()?;
+    drop(running);
     cleanup_native_work_dir(&work_dir, &[&ll_path]);
     check_output("clang (ir→bitcode)", &output)
 }

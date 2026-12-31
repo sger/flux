@@ -9,8 +9,8 @@ use crate::driver::{
     pipeline::vm::{ParallelVmBuild, VmCompileRequest, compile_vm_modules_parallel},
     reporting::report::{
         AetherTraceContext, ArtifactStats, CompileStats, ExecuteStats, RunStats, TraceBackend,
-        count_bytecode_functions, print_aether_trace, print_leak_stats, print_stats,
-        write_stats_json,
+        count_bytecode_functions, print_aether_trace, print_leak_stats, print_pass_times,
+        print_stats, write_stats_json,
     },
     shared::{
         DriverCacheConfig, DriverCompileConfig, DriverDiagnosticConfig, DriverRuntimeConfig,
@@ -261,6 +261,7 @@ pub(crate) fn run_linked_vm_program(build: ParallelVmBuild, request: LinkedVmRun
         request.diagnostics,
     );
 
+    print_pass_times();
     if request.flags.runtime.goal == RunGoal::Build {
         progress::finish();
         return;
@@ -333,6 +334,7 @@ pub(crate) struct VmRunRequest<'a> {
 
 /// Runs the single-program VM backend after compilation has completed.
 pub(crate) fn run_vm(mut request: VmRunRequest<'_>) {
+    print_pass_times();
     let bytecode = request.compiler.bytecode();
     let globals_count = request.compiler.symbol_table.num_definitions;
     let functions_count = count_bytecode_functions(&bytecode.constants);

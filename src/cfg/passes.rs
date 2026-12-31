@@ -1,6 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::shared::{int_arith, verify_each};
+use crate::shared::{
+    int_arith,
+    pass_times::{self, time},
+    verify_each,
+};
 use crate::types::{infer_type::InferType, type_constructor::TypeConstructor};
 
 use super::{
@@ -16,34 +20,35 @@ pub fn run_ir_pass_pipeline(
     program: &mut IrProgram,
     _context: &IrPassContext,
 ) -> Result<(), crate::diagnostics::Diagnostic> {
+    let _timer = pass_times::start("cfg passes");
     // Remove unreachable blocks first so the validator does not reject dead
     // code that references variables defined in predecessor blocks that are
     // no longer reachable (e.g. the fail-block of a wildcard match arm).
-    dead_block_elimination(program);
+    time("dead_block_elimination", || dead_block_elimination(program));
     validate_after(program, "dead_block_elimination")?;
-    canonicalize_cfg(program);
+    time("canonicalize_cfg", || canonicalize_cfg(program));
     validate_after(program, "canonicalize_cfg")?;
-    constant_fold(program);
+    time("constant_fold", || constant_fold(program));
     // constant_fold can fold conditional branches into unconditional jumps,
     // leaving the dead branch target unreachable.  Eliminate those blocks
     // before the validator runs so it does not reject dead code that
     // references variables defined only in the (now-removed) predecessor.
-    dead_block_elimination(program);
+    time("dead_block_elimination", || dead_block_elimination(program));
     validate_after(program, "constant_fold")?;
-    local_cse(program);
+    time("local_cse", || local_cse(program));
     validate_after(program, "local_cse")?;
-    thread_branches(program);
-    dead_block_elimination(program);
+    time("thread_branches", || thread_branches(program));
+    time("dead_block_elimination", || dead_block_elimination(program));
     validate_after(program, "thread_branches")?;
-    tail_call_introduction(program);
-    return_forwarding(program);
+    time("tail_call_introduction", || tail_call_introduction(program));
+    time("return_forwarding", || return_forwarding(program));
     // A join that every arm now leaves without has no predecessor.
-    dead_block_elimination(program);
-    order_blocks(program);
+    time("dead_block_elimination", || dead_block_elimination(program));
+    time("order_blocks", || order_blocks(program));
     validate_after(program, "tail_call_introduction")?;
-    intern_unit_adts(program);
+    time("intern_unit_adts", || intern_unit_adts(program));
     validate_after(program, "intern_unit_adts")?;
-    type_directed_unboxing(program);
+    time("type_directed_unboxing", || type_directed_unboxing(program));
     // Without the checks above, any of the passes could be the broken one.
     let last = if verify_each::is_active() { "`type_directed_unboxing`" } else { "the last pass" };
     validate(program, last)
@@ -71,7 +76,7 @@ fn validate(program: &IrProgram, after: &str) -> Result<(), crate::diagnostics::
     use crate::diagnostics::{
         DiagnosticBuilder, DiagnosticPhase, compiler_errors::IR_VERIFY_FAILURE, diagnostic_for,
     };
-    validate_ir(program).map_err(|invalid| {
+    time("validate", || validate_ir(program)).map_err(|invalid| {
         let detail = invalid.message().unwrap_or(invalid.title()).to_string();
         let error = diagnostic_for(&IR_VERIFY_FAILURE)
             .with_message(format!("The CFG IR is invalid after {after}: {detail}"))

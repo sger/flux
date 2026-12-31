@@ -59,7 +59,10 @@ use crate::diagnostics::position::Span;
 use crate::diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticCategory, DiagnosticPhase, ErrorType, diagnostic_for,
 };
-use crate::shared::opt_bisect;
+use crate::shared::{
+    opt_bisect,
+    pass_times::{self, time},
+};
 use crate::syntax::interner::Interner;
 use crate::types::class_env::ClassEnv;
 
@@ -149,6 +152,7 @@ fn run_semantic_core_passes_with_optional_interner(
     optimize: bool,
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     // Find the maximum binder ID so passes can allocate fresh IDs above it.
+    let _timer = pass_times::start("core passes");
     let mut next_id = next_fresh_binder_id(program);
     simplify(program, interner, optimize)?;
     normalize(program, interner, &mut next_id)
@@ -164,12 +168,13 @@ pub fn run_core_passes_making_copies(
     interner: &mut Interner,
     optimize: bool,
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
+    let _timer = pass_times::start("core passes");
     let mut next_id = next_fresh_binder_id(program);
     simplify(program, Some(interner), optimize)?;
     // A debug build keeps the functions the program wrote.
     if optimize
         && !keep::is_keeping()
-        && spec_args::specialise_arguments(program, interner, &mut next_id)
+        && time("spec_args", || spec_args::specialise_arguments(program, interner, &mut next_id))
     {
         core_lint_stage(program, "spec_args", pass_flags(program), Some(interner))?;
         // Reduces each call of the argument in a copy.
@@ -188,7 +193,7 @@ fn simplify(
     // Must run after binder resolution (so `binder: None` is reliable) and
     // before simplification (so Core passes see PrimOp, not App).
     if let Some(interner) = interner {
-        promote_builtins(program, interner);
+        time("promote_builtins", || promote_builtins(program, interner));
         if crate::shared::verify_each::is_active() {
             core_lint_stage(program, "promote_builtins", program.lint, Some(interner))?;
         }
@@ -236,29 +241,29 @@ fn simplify_round(
         let def = &mut program.defs[index];
         opt_bisect::set_def(|| opt_bisect::def_name(def.name, interner));
         let mut e = std::mem::replace(&mut def.expr, CoreExpr::placeholder());
-        type_beta::apply_type_lambdas(&mut e, &mut program.types);
+        time("type_beta", || type_beta::apply_type_lambdas(&mut e, &mut program.types));
         let check =
             |e: &CoreExpr, pass| check_pass(program, index, e, pass, scope.as_ref(), interner);
         check(&e, "type_beta")?;
-        let e = beta_reduce(e);
+        let e = time("beta_reduce", || beta_reduce(e));
         check(&e, "beta_reduce")?;
-        let e = case_of_case(e);
+        let e = time("case_of_case", || case_of_case(e));
         check(&e, "case_of_case")?;
-        let e = case_of_known_constructor(e);
+        let e = time("case_of_known_constructor", || case_of_known_constructor(e));
         check(&e, "case_of_known_constructor")?;
-        let e = call_and_case_canonicalize(e);
+        let e = time("call_and_case_canonicalize", || call_and_case_canonicalize(e));
         check(&e, "call_and_case_canonicalize")?;
-        let e = specialize_known_shapes(e);
+        let e = time("specialize_known_shapes", || specialize_known_shapes(e));
         check(&e, "specialize_known_shapes")?;
-        let e = algebraic_simplify(e);
+        let e = time("algebraic_simplify", || algebraic_simplify(e));
         check(&e, "algebraic_simplify")?;
-        let e = constant_fold(e);
+        let e = time("constant_fold", || constant_fold(e));
         check(&e, "constant_fold")?;
-        let e = disciplined_inline(e);
+        let e = time("disciplined_inline", || disciplined_inline(e));
         check(&e, "disciplined_inline")?;
-        let e = inline_lets(e);
+        let e = time("inline_lets", || inline_lets(e));
         check(&e, "inline_lets")?;
-        let e = elim_dead_let(e);
+        let e = time("elim_dead_let", || elim_dead_let(e));
         check(&e, "elim_dead_let")?;
         program.defs[index].expr = e;
     }
@@ -315,7 +320,9 @@ fn normalize(
     if let Some(interner) = interner
         && std::env::var_os("FLUX_CORE_CONTRACT_SILENT").is_none()
     {
-        let report = static_contract::validate_core_static_contract(program, interner);
+        let report = time("static_contract", || {
+            static_contract::validate_core_static_contract(program, interner)
+        });
         warnings.extend(report.violations);
     }
 
@@ -336,18 +343,24 @@ fn normalize(
         let check = |program: &CoreProgram, e: &CoreExpr, pass| {
             check_pass(program, index, e, pass, scope.as_ref(), interner)
         };
-        let e = evidence_pass(e, next_id, &pure_calls, &program.operations, &mut program.types);
+        let e = time("evidence_pass", || {
+            evidence_pass(e, next_id, &pure_calls, &program.operations, &mut program.types)
+        });
         check(program, &e, "evidence_pass")?;
-        let e = handle_body_frames(e, &mut TypeOf::new(program, &globals));
+        let e = time("handle_body_frames", || {
+            handle_body_frames(e, &mut TypeOf::new(program, &globals))
+        });
         check(program, &e, "handle_body_frames")?;
-        let e = anf_normalize(e, next_id, &mut TypeOf::new(program, &globals));
+        let e = time("anf_normalize", || {
+            anf_normalize(e, next_id, &mut TypeOf::new(program, &globals))
+        });
         check(program, &e, "anf_normalize")?;
         program.defs[index].expr = e;
     }
 
     // Verify Core invariants after normalization.
     core_lint_stage(program, "normalization", program.lint, interner)?;
-    erase_types(program);
+    time("erase_types", || erase_types(program));
 
     limits::check_field_counts(program)?;
 
@@ -465,6 +478,7 @@ pub(crate) fn verify_aether_program_contract(
     program: &crate::aether::AetherProgram,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
+    let _timer = pass_times::start("verify_contract");
     for def in program.defs() {
         verify_aether_contract_stage_aether(
             def,
@@ -592,7 +606,9 @@ pub(crate) fn finish_lowering(
         // Seeded from every binder in the program, bodies included, so a
         // dictionary's binder can't collide with one inside a definition.
         let mut next_id = next_fresh_binder_id(program);
-        build_referenced_dictionaries(program, class_env, interner, &mut next_id);
+        time("dictionaries", || {
+            build_referenced_dictionaries(program, class_env, interner, &mut next_id)
+        });
     }
     program.lint = flags;
     core_lint_stage(program, "lowering", flags, interner)?;
@@ -644,6 +660,7 @@ pub(crate) fn core_lint_stage(
     flags: lint::LintFlags,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
+    let _timer = pass_times::start("lint");
     if let Err(errors) = lint::lint_core_program(program, flags) {
         return Err(core_lint_failure(&errors, &format!("`{stage}`"), interner));
     }
@@ -751,6 +768,7 @@ fn check_pass(
     scope: Option<&PassScope>,
     interner: Option<&Interner>,
 ) -> Result<(), Diagnostic> {
+    let _timer = pass_times::start("check");
     let def = &program.defs[index];
     verify_aether_contract_stage(def, expr, pass)?;
     let Some(scope) = scope else {

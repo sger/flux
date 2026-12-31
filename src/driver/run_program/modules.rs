@@ -19,7 +19,7 @@ use crate::driver::{
 use flux::{
     bytecode::bytecode_cache::{hash_bytes, hash_cache_key, module_cache::ModuleBytecodeCache},
     diagnostics::{Diagnostic, DiagnosticPhase, quality::module_skipped_note, render_display_path},
-    shared::cache_paths::cache_key_filename,
+    shared::{cache_paths::cache_key_filename, pass_times},
     syntax::module_graph::{ModuleGraph, ModuleKind, ModuleNode},
 };
 
@@ -76,6 +76,11 @@ fn keep_modules_still_needed<'g>(
 }
 
 pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
+    let _timer = pass_times::start(if request.backend == Backend::Native {
+        "check modules"
+    } else {
+        "compile modules"
+    });
     let entry_canonical = std::fs::canonicalize(request.entry_path).ok();
     let entry_module_kind = request.graph.entry_node().map(|node| node.kind).unwrap_or_default();
     let mut preloaded_interfaces: HashSet<PathBuf> = HashSet::new();
@@ -133,8 +138,10 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
         }
     };
 
+    let stage = if only_checks { "check" } else { "compile" };
     for node in ordered_nodes {
         progress::step();
+        let _timer = pass_times::start_module(stage, &node.path);
         if request.entry_has_errors
             && let Some(ref canon) = entry_canonical
             && &node.path == canon
@@ -154,6 +161,7 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
             continue;
         }
 
+        let loading_imports = pass_times::start("load imports");
         for dep in &node.imports {
             if let Some(interface) = loaded_interfaces.get(&dep.target_path) {
                 if preloaded_interfaces.insert(dep.target_path.clone()) {
@@ -238,6 +246,8 @@ pub(crate) fn compile_modules(request: CompileModulesRequest<'_>) {
                 }
             }
         }
+
+        drop(loading_imports);
 
         request.compiler.set_file_path(node.path.to_string_lossy().to_string());
         request.compiler.set_current_module_kind(node.kind);

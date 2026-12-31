@@ -26,7 +26,7 @@ use crate::driver::{
     flags::DriverFlags,
     mode::{AetherDumpMode, CoreDumpMode, RunGoal},
     pipeline::vm::{CachedProgram, CachedProgramRequest, link_cached_program},
-    reporting::report::print_backend_representation_contract,
+    reporting::report::{print_backend_representation_contract, print_pass_times},
     run_program::{
         backend::vm::{
             LinkedVmRunRequest, ParallelVmRunRequest, VmRunRequest, run_linked_vm_program, run_vm,
@@ -571,6 +571,7 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
                 RunGoal::Run => {}
                 RunGoal::Build if should_dispatch_native_backend(request.flags) => {}
                 RunGoal::Build | RunGoal::Check => {
+                    print_pass_times();
                     progress::finish();
                     return;
                 }

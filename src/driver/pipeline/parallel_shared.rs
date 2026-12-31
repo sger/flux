@@ -148,6 +148,7 @@ pub(crate) fn load_cached_interfaces_for_graph(
 ) -> HashMap<PathBuf, ModuleInterface> {
     let mut loaded_interfaces = HashMap::new();
     for node in graph.topo_order() {
+        let _timer = crate::shared::pass_times::start_module("compile", &node.path);
         if let Ok(interface) = load_cached_interface(interfaces_dir, &node.path) {
             loaded_interfaces.insert(node.path.clone(), interface);
         }

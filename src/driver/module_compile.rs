@@ -52,6 +52,7 @@ pub(crate) fn build_module_compiler(
     strict_mode: bool,
     is_entry_module: bool,
 ) -> Compiler {
+    let _timer = crate::shared::pass_times::start("load imports");
     let strict_mode = effective_module_strictness(node.kind, entry_module_kind, strict_mode);
     let mut compiler =
         Compiler::new_with_interner(node.path.to_string_lossy().to_string(), base_interner.clone());
@@ -199,6 +200,7 @@ pub(crate) struct ModuleReplayRequest<'a> {
 
 /// Replays module compilation to reconstruct diagnostics after parallel work.
 pub(crate) fn replay_module_diagnostics(request: ModuleReplayRequest<'_>) -> Vec<Diagnostic> {
+    let _timer = crate::shared::pass_times::start_module("replay diagnostics", &request.node.path);
     let mut compiler = build_module_compiler(
         request.node,
         request.nodes_by_path,

@@ -23,6 +23,7 @@ mod native_http_client_tests;
 mod native_http_server_tests;
 mod native_json_tests;
 mod native_panic_trace_tests;
+mod native_pass_times_tests;
 mod native_resolution_tests;
 mod native_runtime_config_tests;
 mod native_runtime_error_spans;

@@ -183,6 +183,7 @@ pub fn lower_program_to_core_typed(
     pre_pass_core: Option<&mut Option<crate::core::CoreProgram>>,
     flags: crate::core::passes::lint::LintFlags,
 ) -> Result<crate::core::CoreProgram, Diagnostic> {
+    let _timer = crate::shared::pass_times::start("ast to core");
     // 0.0.8 plan step 1e: dictionary parameters, arguments and method calls
     // come from evidence, and elaboration only defines the dictionaries the
     // program names.
@@ -278,7 +279,7 @@ pub fn lower_core_to_ir(
         }
     }
 
-    let mut ir = lower_aether_to_ir(&aether);
+    let mut ir = crate::shared::pass_times::time("aether to cfg", || lower_aether_to_ir(&aether));
     ir.hm_expr_types = hm_expr_types.clone();
     ir.core = Some(aether.into_core());
     Ok((ir, warnings))

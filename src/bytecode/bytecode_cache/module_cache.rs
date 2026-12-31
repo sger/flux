@@ -138,6 +138,7 @@ impl ModuleBytecodeCache {
         compiler_version: &str,
         interfaces_dir: &Path,
     ) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
+        let _timer = crate::shared::pass_times::start("load bytecode");
         let path = self.cache_path(source_path, cache_key);
         let file = File::open(path).map_err(|_| ModuleCacheLoadError::NotFound)?;
         read_module(file, source_path, cache_key, compiler_version, |deps| {
@@ -155,6 +156,7 @@ impl ModuleBytecodeCache {
         cache_key: &[u8; 32],
         compiler_version: &str,
     ) -> Option<(CachedModuleBytecode, Vec<(String, String)>)> {
+        let _timer = crate::shared::pass_times::start("load bytecode");
         let file = File::open(self.cache_path(source_path, cache_key)).ok()?;
         read_module(file, source_path, cache_key, compiler_version, |_| Ok(())).ok()
     }
@@ -167,6 +169,7 @@ impl ModuleBytecodeCache {
         bytecode: &CachedModuleBytecode,
         deps: &[(String, String)],
     ) -> std::io::Result<()> {
+        let _timer = crate::shared::pass_times::start("store bytecode");
         fs::create_dir_all(&self.dir)?;
         let path = self.cache_path(source_path, cache_key);
         let tmp_path = path.with_extension(format!(

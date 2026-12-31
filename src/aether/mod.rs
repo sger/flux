@@ -46,7 +46,10 @@ use crate::core::{
     CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, CoreVarRef,
 };
 use crate::diagnostics::position::Span;
-use crate::shared::opt_bisect;
+use crate::shared::{
+    opt_bisect,
+    pass_times::{self, time},
+};
 use crate::syntax::{Identifier, interner::Interner, statement::FipAnnotation};
 
 // Aether's builtin-effect classifier was retired as part of Proposal 0161.
@@ -929,12 +932,21 @@ pub fn run_aether_pass(expr: CoreExpr) -> AetherExpr {
 
 /// Run the full Aether pipeline on a backend-only Aether expression.
 pub fn run_aether_expr(expr: AetherExpr) -> AetherExpr {
-    let expr = checked(insert::insert_dup_drop_aether(expr), "insert_dup_drop", None);
-    let expr = checked(drop_spec::specialize_drops_aether(expr), "drop_spec", None);
-    let expr = checked(fusion::fuse_dup_drop_aether(expr), "fusion", None);
-    let expr = checked(reuse::insert_reuse_aether(expr), "reuse", None);
-    let expr = checked(reuse_spec::specialize_reuse_aether(expr), "reuse_spec", None);
-    checked(held::annotate_owned_after(expr), "held", None)
+    let expr = checked(
+        time("insert_dup_drop", || insert::insert_dup_drop_aether(expr)),
+        "insert_dup_drop",
+        None,
+    );
+    let expr =
+        checked(time("drop_spec", || drop_spec::specialize_drops_aether(expr)), "drop_spec", None);
+    let expr = checked(time("fusion", || fusion::fuse_dup_drop_aether(expr)), "fusion", None);
+    let expr = checked(time("reuse", || reuse::insert_reuse_aether(expr)), "reuse", None);
+    let expr = checked(
+        time("reuse_spec", || reuse_spec::specialize_reuse_aether(expr)),
+        "reuse_spec",
+        None,
+    );
+    checked(time("held", || held::annotate_owned_after(expr)), "held", None)
 }
 
 thread_local! {
@@ -1004,11 +1016,8 @@ pub fn run_aether_def_with_registry(
     registry: &borrow_infer::BorrowRegistry,
     signature: Option<&borrow_infer::BorrowSignature>,
 ) -> AetherExpr {
-    checked(
-        held::annotate_owned_after(plan_def_until_held(expr, registry, signature)),
-        "held",
-        signature,
-    )
+    let planned = plan_def_until_held(expr, registry, signature);
+    checked(time("held", || held::annotate_owned_after(planned)), "held", signature)
 }
 
 /// [`run_aether_def_with_registry`] for the consuming clone of `original`: its
@@ -1022,11 +1031,13 @@ pub(super) fn run_aether_clone_def(
 ) -> AetherExpr {
     let expr = plan_def_until_held(expr, registry, Some(signature));
     let expr = checked(
-        owned_clone::share_with_original(expr, original, registry, signature),
+        time("share_with_original", || {
+            owned_clone::share_with_original(expr, original, registry, signature)
+        }),
         "share_with_original",
         Some(signature),
     );
-    checked(held::annotate_owned_after(expr), "held", Some(signature))
+    checked(time("held", || held::annotate_owned_after(expr)), "held", Some(signature))
 }
 
 fn plan_def_until_held(
@@ -1044,14 +1055,24 @@ fn plan_def_until_held(
         _ => Default::default(),
     };
     let expr = checked(
-        insert::insert_dup_drop_for_def(expr, registry, borrowed_params),
+        time("insert_dup_drop", || {
+            insert::insert_dup_drop_for_def(expr, registry, borrowed_params)
+        }),
         "insert_dup_drop",
         signature,
     );
-    let expr = checked(drop_spec::specialize_drops_aether(expr), "drop_spec", signature);
-    let expr = checked(fusion::fuse_dup_drop_aether(expr), "fusion", signature);
-    let expr = checked(reuse::insert_reuse_aether(expr), "reuse", signature);
-    checked(reuse_spec::specialize_reuse_aether(expr), "reuse_spec", signature)
+    let expr = checked(
+        time("drop_spec", || drop_spec::specialize_drops_aether(expr)),
+        "drop_spec",
+        signature,
+    );
+    let expr = checked(time("fusion", || fusion::fuse_dup_drop_aether(expr)), "fusion", signature);
+    let expr = checked(time("reuse", || reuse::insert_reuse_aether(expr)), "reuse", signature);
+    checked(
+        time("reuse_spec", || reuse_spec::specialize_reuse_aether(expr)),
+        "reuse_spec",
+        signature,
+    )
 }
 
 /// [`lower_core_to_aether_program`] for a native build, which also makes consuming
@@ -1122,32 +1143,38 @@ fn box_and_infer_borrows(
     let mut semantic_core = core.clone();
     // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
     let worker_map = match (workers, interner) {
-        (Some(imports), Some(interner)) => {
+        (Some(imports), Some(interner)) => time("choose_workers", || {
             workers::choose(&semantic_core, interner, imports, constructor_raw)
-        }
+        }),
         _ => workers::WorkerMap::new(),
     };
     let mut cannot_yield = match (workers, interner) {
-        (Some(imports), Some(interner)) => {
+        (Some(imports), Some(interner)) => time("returning_functions", || {
             workers::returning_functions(&semantic_core, interner, imports)
-        }
+        }),
         _ => std::collections::HashSet::new(),
     };
-    explicit_boxing::run(&mut semantic_core, interner, &worker_map, constructor_raw)?;
-    let mut borrow_registry = borrow_infer::infer_borrow_modes_with_preloaded(
-        &mut semantic_core,
-        interner,
-        preloaded_registry,
-    );
+    time("explicit_boxing", || {
+        explicit_boxing::run(&mut semantic_core, interner, &worker_map, constructor_raw)
+    })?;
+    let mut borrow_registry = time("borrow_infer", || {
+        borrow_infer::infer_borrow_modes_with_preloaded(
+            &mut semantic_core,
+            interner,
+            preloaded_registry,
+        )
+    });
     workers::own_raw_params(&mut semantic_core, &mut borrow_registry, &worker_map);
     // The VM's values are `Rc`s, which release themselves.
     if let Some(value_names) = value_names {
-        let wrappers = owned_values::wrap_borrowing_values(
-            &mut semantic_core,
-            &mut borrow_registry,
-            &worker_map,
-            value_names,
-        );
+        let wrappers = time("wrap_borrowing_values", || {
+            owned_values::wrap_borrowing_values(
+                &mut semantic_core,
+                &mut borrow_registry,
+                &worker_map,
+                value_names,
+            )
+        });
         for (wrapper, function) in wrappers {
             if cannot_yield.contains(&function) {
                 cannot_yield.insert(wrapper);
@@ -1167,6 +1194,7 @@ pub fn core_with_borrow_signatures(
     value_names: &owned_values::WrapperNames,
     constructor_raw: &std::collections::HashMap<crate::syntax::Identifier, u8>,
 ) -> Result<CoreProgram, crate::diagnostics::Diagnostic> {
+    let _timer = pass_times::start("aether passes");
     box_and_infer_borrows(
         core,
         Some(interner),
@@ -1190,6 +1218,7 @@ fn lower_with_clone_names(
     workers: Option<&workers::PureImports>,
     constructor_raw: std::collections::HashMap<crate::syntax::Identifier, u8>,
 ) -> Result<(AetherProgram, Vec<crate::diagnostics::Diagnostic>), crate::diagnostics::Diagnostic> {
+    let _timer = pass_times::start("aether passes");
     let mut warnings = Vec::new();
     let BoxedCore { core: semantic_core, mut borrow_registry, mut worker_map, mut cannot_yield } =
         box_and_infer_borrows(
@@ -1211,9 +1240,9 @@ fn lower_with_clone_names(
     }
     // Clones first: planning the originals chooses among them.
     let mut clones = match (native_names, interner) {
-        (Some((names, _)), Some(interner)) => {
+        (Some((names, _)), Some(interner)) => time("plan_clones", || {
             owned_clone::plan_clones(&semantic_core, interner, names, &mut borrow_registry)
-        }
+        }),
         _ => Vec::new(),
     };
     // A clone gives what its original gives.
@@ -1293,7 +1322,7 @@ fn lower_with_clone_names(
     defs.append(&mut clones);
 
     if let Some(interner) = interner {
-        let fbip_result = check_fbip::check_fbip(&semantic_core, interner);
+        let fbip_result = time("check_fbip", || check_fbip::check_fbip(&semantic_core, interner));
         warnings.extend(fbip_result.warnings);
         if let Some(error) = fbip_result.error {
             return Err(error);

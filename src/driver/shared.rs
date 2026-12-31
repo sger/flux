@@ -128,6 +128,7 @@ pub(crate) fn emit_diagnostics_or_exit(
     });
 
     if report.counts.errors > 0 {
+        crate::driver::reporting::report::print_pass_times();
         std::process::exit(1);
     }
 }

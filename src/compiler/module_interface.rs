@@ -107,6 +107,7 @@ pub fn build_interface(
     interner: &Interner,
     ast_program: Option<&crate::syntax::program::Program>,
 ) -> ModuleInterface {
+    let _timer = crate::shared::pass_times::start("build interface");
     let mut interface = ModuleInterface::new(
         module_name,
         hex::encode(source_hash),
@@ -976,6 +977,7 @@ pub fn interface_path(interfaces_dir: &Path, source_path: &Path) -> PathBuf {
 
 /// Save a module interface to disk as JSON.
 pub fn save_interface(path: &Path, interface: &ModuleInterface) -> std::io::Result<()> {
+    let _timer = crate::shared::pass_times::start("store interface");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -985,6 +987,7 @@ pub fn save_interface(path: &Path, interface: &ModuleInterface) -> std::io::Resu
 
 /// Load a module interface from disk.
 pub fn load_interface(path: &Path) -> Option<ModuleInterface> {
+    let _timer = crate::shared::pass_times::start("load interface");
     let contents = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&contents).ok()
 }
@@ -1010,6 +1013,7 @@ pub fn load_cached_interface(
 
 /// The header of `source_path`'s cached interface, if this compiler wrote it.
 pub fn load_interface_header(interfaces_dir: &Path, source_path: &Path) -> Option<InterfaceHeader> {
+    let _timer = crate::shared::pass_times::start("load interface header");
     let bytes = std::fs::read(interface_path(interfaces_dir, source_path)).ok()?;
     let header: InterfaceHeader = serde_json::from_slice(&bytes).ok()?;
     (header.compiler_version == cache_paths::compiler_build_id()

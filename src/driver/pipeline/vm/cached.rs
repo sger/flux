@@ -25,7 +25,7 @@ use crate::{
         run_program::frontend::ParsedEntry,
         shared::DriverCompileConfig,
     },
-    shared::{cache_paths::compiler_build_id, hex},
+    shared::{cache_paths::compiler_build_id, hex, pass_times},
     syntax::module_graph::{ModuleGraph, ModuleKind, ModuleNode, ModuleOutline},
     types::module_interface::InterfaceHeader,
 };
@@ -50,6 +50,7 @@ struct RememberedModule {
 /// Links the program of `request.entry` if every module of it is cached and
 /// none has changed.
 pub(crate) fn link_cached_program(request: CachedProgramRequest<'_>) -> Option<CachedProgram> {
+    let _timer = pass_times::start("cached program");
     let CachedProgramRequest { entry, compile } = request;
     let module_cache = ModuleBytecodeCache::new(entry.cache_layout.vm_dir());
     let entry_kind = ModuleKind::of_program(&entry.program, &entry.interner);
@@ -68,6 +69,7 @@ pub(crate) fn link_cached_program(request: CachedProgramRequest<'_>) -> Option<C
     }
 
     let mut remembered: HashMap<PathBuf, RememberedModule> = HashMap::new();
+    let building_graph = pass_times::start("module graph");
     let graph = ModuleGraph::from_outlines(
         &entry.entry_path,
         &entry.program,
@@ -90,6 +92,7 @@ pub(crate) fn link_cached_program(request: CachedProgramRequest<'_>) -> Option<C
             Some(outline)
         },
     )?;
+    drop(building_graph);
 
     let entry_node = graph.entry_node()?;
     let mut linker = VmAssemblyContext::new(entry.interner.clone());
@@ -97,6 +100,7 @@ pub(crate) fn link_cached_program(request: CachedProgramRequest<'_>) -> Option<C
     // The order a full build links in.
     for level in graph.topo_levels() {
         for node in partition_module_batches(&level, |node| node.kind).into_iter().flatten() {
+            let _timer = pass_times::start_module("compile", &node.path);
             let cache_key = if node.id == entry_node.id {
                 &entry_key
             } else {
@@ -117,7 +121,7 @@ pub(crate) fn link_cached_program(request: CachedProgramRequest<'_>) -> Option<C
             if !are_the_imports_of(node, deps, &remembered) {
                 return None;
             }
-            linker.assemble_module(&artifact).ok()?;
+            pass_times::time("link bytecode", || linker.assemble_module(&artifact)).ok()?;
             linked.push(node);
         }
     }

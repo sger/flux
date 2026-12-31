@@ -20,6 +20,7 @@ use crate::llvm::ir::{
     LlvmFunctionSig, LlvmGlobal, LlvmInstr, LlvmLocal, LlvmModule, LlvmOperand, LlvmTerminator,
     LlvmType, LlvmValueKind, render_module,
 };
+use crate::shared::pass_times;
 
 // ── Pointer-tag constants (must match runtime/c/flux_rt.h and prelude.rs) ───
 
@@ -155,6 +156,7 @@ pub fn emit_llvm_module_with_debug(
     force_yield_checks: bool,
     debug: Option<&super::emit_debug::NativeDebug>,
 ) -> LlvmModule {
+    let _timer = pass_times::start("lir to llvm");
     let mut debug_builder = debug.map(super::emit_debug::DebugBuilder::new);
     if let Some(builder) = debug_builder.as_mut() {
         builder.add_constructors(program);
@@ -163,8 +165,9 @@ pub fn emit_llvm_module_with_debug(
     // flux_fiber_run_async_with call sites in one generated function.
     // Run before continuation splitting so subsequent native emission sees an
     // ordinary LIR program with small noinline helper functions.
-    let outlined_program =
-        crate::lir::run_async_outline::outline_excess_run_async_with_sites(program.clone());
+    let outlined_program = pass_times::time("run_async_outline", || {
+        crate::lir::run_async_outline::outline_excess_run_async_with_sites(program.clone())
+    });
     let program = &outlined_program;
     crate::lir::verify::check_stage(program, "run_async_outline");
 
@@ -186,10 +189,12 @@ pub fn emit_llvm_module_with_debug(
     let yield_active =
         yield_checks_enabled() && (force_yield_checks || program_has_yield_sites(program));
     let program: &LirProgram = if yield_active {
-        owned_program = crate::lir::cont_split::split_continuations_with_options(
-            program.clone(),
-            force_yield_checks,
-        );
+        owned_program = pass_times::time("cont_split", || {
+            crate::lir::cont_split::split_continuations_with_options(
+                program.clone(),
+                force_yield_checks,
+            )
+        });
         crate::lir::verify::check_stage(&owned_program, "cont_split");
         &owned_program
     } else {

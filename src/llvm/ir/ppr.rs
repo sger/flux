@@ -7,7 +7,7 @@ use super::{
 };
 
 pub fn render_module(module: &LlvmModule) -> String {
-    module.to_string()
+    crate::shared::pass_times::time("write llvm ir", || module.to_string())
 }
 
 impl Display for LlvmType {

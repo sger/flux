@@ -860,6 +860,7 @@ pub fn infer_program(
     interner: &Interner,
     mut config: InferProgramConfig,
 ) -> InferProgramResult {
+    let _timer = crate::shared::pass_times::start("infer");
     normalize_preloaded_schemes(&mut config, interner);
     let file: Arc<str> = config.file_path.unwrap_or_else(|| "".into());
     let mut ctx = InferCtx::new(
@@ -883,9 +884,9 @@ pub fn infer_program(
     // line rebind of an ADT still wins.
     ctx.predeclare_data_constructors_in_statements(&config.preloaded_adt_data);
     ctx.private_types = config.private_types;
-    ctx.infer_program(program);
-    ctx.solve_deferred_constraints();
-    let mut result = build_infer_result(ctx);
+    crate::shared::pass_times::time("infer statements", || ctx.infer_program(program));
+    crate::shared::pass_times::time("deferred constraints", || ctx.solve_deferred_constraints());
+    let mut result = crate::shared::pass_times::time("build result", || build_infer_result(ctx));
     result.records.imported_data = config.preloaded_adt_data;
     result
 }

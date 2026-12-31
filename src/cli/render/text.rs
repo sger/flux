@@ -67,6 +67,8 @@ Flags:
   --root <path>      Add a module root (can be repeated)
   --roots-only       Use only explicitly provided --root values
   --stats            Print execution analytics (parse/compile/execute times, module info)
+  --pass-times       Print how long each compiler pass took, before the program starts.
+                    Cached modules skip their passes; add --no-cache to time them all
   --prof             Print per-function profiling report (call counts, time, allocations)
   --strict           Enable strict type/effect boundary checks
   --debug, -g        Build debug information (locations, variables and types)
