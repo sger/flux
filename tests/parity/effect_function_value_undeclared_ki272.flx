@@ -1,0 +1,45 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-272. A call through a function value (a `let`, a parameter, a
+//      tuple's field) needs the effects of the function's type, as a call by
+//      name does.
+
+effect Ask { ask: () -> Int }
+
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn asks() -> Int with Ask { perform Ask.ask() }
+
+fn through_let() -> Int {
+    let g = noisy
+    g() //~ E400
+}
+
+fn through_parameter(g: () -> Int with IO) -> Int {
+    g() //~ E400
+}
+
+fn in_a_branch(b: Bool, g: () -> Int with IO) -> Int {
+    if b {
+        g() //~ E400
+    } else { 0 }
+}
+
+fn through_field() -> Int {
+    (noisy, 1).0() //~ E400
+}
+
+fn declared_effect() -> Int {
+    let g = asks
+    g() //~ E400
+}
+
+fn other_effect_declared(g: () -> Int with Ask) -> Int with IO {
+    g() //~ E400
+}
+
+fn row_variable(g: (() -> Int with |e)) -> Int {
+    g() //~ E400
+}
+
+fn main() with IO { print(1) }
