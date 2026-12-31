@@ -16,6 +16,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use crate::{
+    bytecode::bytecode_cache::module_cache::is_intact,
     driver::backend::Backend,
     shared::{cache_paths, hex},
 };
@@ -133,17 +134,25 @@ fn artifact_path(hash: &str, backend: Backend) -> PathBuf {
     store_root().join(COMPILER_ABI).join(hash).join(backend_name(backend)).join("module.fxm")
 }
 
-/// Hydrate a project-local cache entry from an immutable store entry.
+/// Hydrate a project-local cache entry from an immutable store entry. A
+/// damaged entry is deleted instead, because [`publish`] would keep it.
 pub(crate) fn hydrate(local: &Path, hash: &str, backend: Backend) -> bool {
     let _timer = crate::shared::pass_times::start("find artifact");
     let source = artifact_path(hash, backend);
     if !source.is_file() || local.is_file() {
         return false;
     }
+    let Ok(module) = fs::read(&source) else {
+        return false;
+    };
+    if !is_intact(&module) {
+        let _ = fs::remove_dir_all(source.parent().unwrap());
+        return false;
+    }
     if let Some(parent) = local.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    fs::copy(source, local).is_ok()
+    fs::write(local, module).is_ok()
 }
 
 /// Publish a local artifact into the store. The final rename is deliberately

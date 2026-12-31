@@ -1,5 +1,6 @@
 use std::{
     fs::{self, File},
+    hash::{DefaultHasher, Hasher},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -209,6 +210,9 @@ impl ModuleBytecodeCache {
         if cached_compiler_version != compiler_version {
             return Err(ModuleCacheLoadError::CompilerVersionMismatch);
         }
+        if !is_intact(&bytes) {
+            return Err(ModuleCacheLoadError::CorruptPayload);
+        }
 
         validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
 
@@ -253,6 +257,22 @@ impl ModuleBytecodeCache {
     }
 }
 
+/// The last bytes of a stored module: a hash of all the bytes before them.
+///
+/// The hash may differ between Rust releases, which is fine because a module
+/// is only read by the compiler build that wrote it.
+fn checksum(contents: &[u8]) -> [u8; 8] {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(contents);
+    hasher.finish().to_le_bytes()
+}
+
+/// Whether a stored module still has the bytes that were written. Damaged
+/// ones can decode into other instructions, so this comes before decoding.
+pub(crate) fn is_intact(stored: &[u8]) -> bool {
+    stored.split_last_chunk().is_some_and(|(contents, sum)| checksum(contents) == *sum)
+}
+
 /// Decodes the module `store` saved and the interfaces it depends on, or says
 /// why it can't be used. `check_deps` sees those before the rest is decoded.
 fn read_module(
@@ -276,6 +296,9 @@ fn read_module(
         read_string(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
     if cached_compiler_version != compiler_version {
         return Err(ModuleCacheLoadError::CompilerVersionMismatch);
+    }
+    if !is_intact(&bytes) {
+        return Err(ModuleCacheLoadError::CorruptPayload);
     }
 
     validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
@@ -346,6 +369,8 @@ fn write_module(
     write_u32(&mut writer, bytecode.instructions.len() as u32)?;
     writer.write_all(&bytecode.instructions)?;
     write_function_debug_info_naming(&mut writer, Some(&bytecode.debug_info), Some(&own_file))?;
+    let sum = checksum(&writer);
+    writer.extend_from_slice(&sum);
     sink.write_all(&writer)
 }
 
