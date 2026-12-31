@@ -166,6 +166,29 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-404 — An `elif` or `elsif` is reported twice
+
+**Severity:** Low (the message and its suggestion are right) · **Area:** the parser (`parse_if_expression`, `src/syntax/parser/expression.rs`, and `parse_expression_statement`, `src/syntax/parser/statement.rs`) · **Verified:** 2026-12-31 (35e4764d, `vm`) · **From:** adding `flux fix`
+
+```flux
+fn f(n: Int) -> Int {
+    if n > 1 { 1 } elif n > 0 { 2 } else { 3 }
+}
+
+fn main() with IO { print(f(1)) }
+```
+
+It prints E030, "Unknown keyword `elif`", twice for the same place, and "Found 2 errors". One is
+enough. `parse_if_expression` reports the word after the `if` branch but doesn't step over it. The
+statement that holds the `if` then finds a name after its expression, and reports it again.
+
+When the `if` isn't a statement, the second error is a different one. After `let x = if …` it is
+E034, "Unexpected Token". As a call's argument, the `if` gives four more errors, three of them
+"Missing Comma".
+
+`tests/programs/type_system/failing/115_keyword_alias_elif.flx` expects both errors, so a fix has
+to change it and its snapshot.
+
 ### KI-399 — On the VM, `Array.slice` with a negative end stops with a Rust panic
 
 **Severity:** Medium (the program stops, with a message about the compiler's own code) · **Area:** the VM's `ArraySlice` primop (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-30 (35412675, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** the trial reviews for `docs/internals/reviewing.md`
