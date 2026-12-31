@@ -87,6 +87,12 @@ pub fn render_diagnostic_line(
     }
 }
 
+/// Where the character at `column` starts in `line`, or the end of the line when
+/// it has no such character.
+pub(crate) fn byte_offset(line: &str, column: usize) -> usize {
+    line.char_indices().nth(column).map_or(line.len(), |(offset, _)| offset)
+}
+
 /// Get a specific line from source code (1-indexed)
 ///
 /// Returns `None` if the line number is 0 or exceeds the number of lines in the source.

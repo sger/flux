@@ -1559,7 +1559,7 @@ pub const ORPHAN_INSTANCE: ErrorCode = ErrorCode {
 
 use super::diagnostic::Diagnostic;
 use super::registry::diagnostic_for;
-use super::types::{Label, RelatedDiagnostic};
+use super::types::{Applicability, InlineSuggestion, Label, RelatedDiagnostic};
 use crate::diagnostics::position::Span;
 
 // Parser Errors
@@ -1584,12 +1584,23 @@ pub fn unknown_keyword_alias(
     found: &str,
     replacement: &str,
     context: &str,
+    applicability: Applicability,
 ) -> Diagnostic {
     unknown_keyword(span, found, None)
         .with_message(format!(
             "Unknown keyword `{found}`. Flux uses `{replacement}` for {context}."
         ))
-        .with_hint_text(format!("Did you mean `{replacement}`?"))
+        .with_suggestion(did_you_mean(span, replacement).with_applicability(applicability))
+}
+
+/// Suggest that the code at `span` was meant to be `replacement`.
+pub fn did_you_mean(span: Span, replacement: &str) -> InlineSuggestion {
+    InlineSuggestion::new(span, replacement).with_message(format!("Did you mean `{replacement}`?"))
+}
+
+/// Suggest writing the token `right` in place of the token `wrong` at `span`.
+fn replace_token(span: Span, wrong: &str, right: &str) -> InlineSuggestion {
+    InlineSuggestion::new(span, right).with_message(format!("Replace `{wrong}` with `{right}`."))
 }
 
 /// Create an "unexpected token" error
@@ -1673,19 +1684,26 @@ pub fn match_pipe_separator(span: Span) -> Diagnostic {
     unexpected_token(span, "Match arms are separated by `,` in Flux, not `|`.")
         .with_display_title("Invalid Match Arm Separator")
         .with_category(DiagnosticCategory::ParserSeparator)
-        .with_hint_text("Replace `|` with `,`.")
+        .with_suggestion(replace_token(span, "|", ",").with_applicability(Applicability::Safe))
+}
+
+/// Create a match-arm `;` separator diagnostic (E034).
+///
+/// The edit is a guess: `0 -> f(); g()` may have been meant as a block.
+pub fn match_semicolon_separator(span: Span) -> Diagnostic {
+    unexpected_token(span, "Match arms must be separated by `,`, not `;`.")
+        .with_suggestion(replace_token(span, ";", ","))
 }
 
 /// Create a match-arm `=>` arrow diagnostic (E034).
 pub fn match_fat_arrow(span: Span) -> Diagnostic {
-    missing_syntax_token_diagnostic(
-        &UNEXPECTED_TOKEN,
+    unexpected_token_with_details(
         span,
         "Missing Match Arm Arrow",
         DiagnosticCategory::ParserSeparator,
         "This match arm needs `->`, not `=>`.",
-        "Replace `=>` with `->`.",
     )
+    .with_suggestion(replace_token(span, "=>", "->").with_applicability(Applicability::Safe))
 }
 
 /// Create a missing-match-arrow diagnostic (E034).

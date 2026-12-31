@@ -13,6 +13,11 @@ Match arms must be separated by `,`, not `;`.
   |
 1 | match x { 0 -> 1; 1 -> 2 }
   |                 ^
+   |
+help: Replace `;` with `,`.
+   |
+1 | match x { 0 -> 1, 1 -> 2 }
+  |                 ~
 
 Note:
   while parsing `match` expression

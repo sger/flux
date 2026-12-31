@@ -4,13 +4,16 @@ use std::{ffi::OsString, path::Path};
 
 use crate::{
     cli::render::text::{
-        expected_flx, expected_flxi, fmt_check_usage, fmt_usage, profile_source_error,
+        expected_flx, expected_flxi, fix_usage, fmt_check_usage, fmt_usage, profile_source_error,
         unknown_command,
     },
     cli::shared::{
         ParsedCliFlags, build_driver_flags, extract_cli_flag_groups, extract_cli_value_options,
     },
-    driver::{RunMode, backend_policy::validate_flags, flags::DriverFlags, pipeline::RunTarget},
+    driver::{
+        RunMode, backend_policy::validate_flags, command::fix::FixOptions, flags::DriverFlags,
+        pipeline::RunTarget,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -32,6 +35,10 @@ pub enum CliCommand {
     Fmt {
         path: String,
         check: bool,
+    },
+    Fix {
+        flags: DriverFlags,
+        options: FixOptions,
     },
     Eval {
         expr: String,
@@ -224,13 +231,14 @@ fn has_no_command_or_input(args: &[String]) -> bool {
 /// free-form expression (which may contain `-`-leading tokens), so their tails are exempt.
 fn reject_unknown_flag_tokens(args: &[String]) -> Result<(), String> {
     // `parity-check` forwards raw arguments to its own parser, `eval` takes a
-    // free-form expression, `fmt` checks its own flags, and the package
+    // free-form expression, `fmt` and `fix` check their own flags, and the package
     // commands take theirs (`--lib`, `--bin <name>`, `--filter <s>`).
     const OWN_FLAGS: &[&str] = &[
         "parity-check",
         "features",
         "eval",
         "fmt",
+        "fix",
         "init",
         "new",
         "build",
@@ -360,6 +368,7 @@ fn parse_subcommand(
             CliCommand::Lint { flags }
         }),
         "fmt" => parse_fmt_subcommand(args),
+        "fix" => parse_fix_subcommand(args, flags),
         "init" => Ok(parse_init_subcommand(args)),
         "new" => parse_new_subcommand(args),
         "build" => Ok(parse_package_subcommand(PackageAction::Build, args, flags)),
@@ -560,6 +569,31 @@ fn parse_fmt_command(args: &[String]) -> Result<(String, bool), String> {
         return Err(usage.to_string());
     };
     if is_flx_file(path) { Ok((path.clone(), check)) } else { Err(expected_flx(path)) }
+}
+
+/// Parses `flux fix`. Its flags may come before or after the path.
+fn parse_fix_subcommand(args: &[String], flags: &DriverFlags) -> Result<CliCommand, String> {
+    let mut options = FixOptions::default();
+    let mut paths = Vec::new();
+    for arg in args.iter().skip(2) {
+        match arg.as_str() {
+            "--check" => options.check = true,
+            "--all" => options.all = true,
+            flag if flag.starts_with("--") => {
+                return Err(format!("Error: unknown flag `{flag}`."));
+            }
+            _ => paths.push(arg),
+        }
+    }
+    let [path] = paths[..] else {
+        return Err(fix_usage().to_string());
+    };
+    if !is_flx_file(path) {
+        return Err(expected_flx(path));
+    }
+    let mut flags = flags.clone();
+    flags.input.input_path = Some(path.clone());
+    Ok(CliCommand::Fix { flags, options })
 }
 
 /// Returns the required `.flx` argument at `index` or a CLI-formatted error.
@@ -923,6 +957,36 @@ mod tests {
         let err = parse_args(cli(&["flux", "fmt", "a.flx", "--chekc"])).unwrap_err();
 
         assert!(err.contains("unknown flag `--chekc`"), "{err}");
+    }
+
+    #[test]
+    fn fix_takes_its_flags_on_either_side_of_the_file() {
+        for args in [
+            ["flux", "fix", "--check", "--all", "a.flx"],
+            ["flux", "fix", "a.flx", "--all", "--check"],
+        ] {
+            match parse_args(cli(&args)).unwrap() {
+                CliCommand::Fix { flags, options } => {
+                    assert_eq!(flags.input.input_path.as_deref(), Some("a.flx"));
+                    assert!(options.check && options.all);
+                }
+                other => panic!("expected fix, got {other:?}"),
+            }
+        }
+    }
+
+    // `fix` rewrites the file, so a misspelt `--check` must not be ignored.
+    #[test]
+    fn fix_rejects_what_it_does_not_know() {
+        for (args, message) in [
+            (vec!["flux", "fix", "a.flx", "--chekc"], "unknown flag `--chekc`"),
+            (vec!["flux", "fix"], "Usage: flux fix"),
+            (vec!["flux", "fix", "a.flx", "b.flx"], "Usage: flux fix"),
+            (vec!["flux", "fix", "a.txt"], "expected a `.flx` file"),
+        ] {
+            let err = parse_args(cli(&args)).unwrap_err();
+            assert!(err.contains(message), "{err}");
+        }
     }
 
     #[test]

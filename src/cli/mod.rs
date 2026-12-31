@@ -7,7 +7,7 @@ use crate::{
         cmdline::{CliCommand, parse_args},
         render::text::help_text,
     },
-    driver::command::{cache, entry, inspect},
+    driver::command::{cache, entry, fix, inspect},
     parity::cli::run_parity_check,
 };
 
@@ -33,6 +33,7 @@ fn run_command(command: CliCommand) -> ExitCode {
         CliCommand::Bytecode { flags } => inspect::show_bytecode(&flags),
         CliCommand::Lint { flags } => inspect::lint(&flags),
         CliCommand::Fmt { path, check } => inspect::fmt(&path, check),
+        CliCommand::Fix { flags, options } => return exit_status(fix::run(flags, options)),
         CliCommand::LldbScript => print!("{}", crate::debuginfo::LLDB_SCRIPT),
         CliCommand::Eval { expr, flags } => entry::eval(&expr, flags),
         CliCommand::Repl { flags } => entry::repl(flags),

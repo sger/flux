@@ -1,9 +1,14 @@
 use crate::diagnostics::{
     DUPLICATE_NAME, Diagnostic, DiagnosticBuilder, IMMUTABLE_BINDING, IMPORT_NAME_COLLISION,
-    OUTER_ASSIGNMENT, PRIVATE_MEMBER, UNDEFINED_VARIABLE, position::Span,
+    OUTER_ASSIGNMENT, PRIVATE_MEMBER, UNDEFINED_VARIABLE, did_you_mean, position::Span,
 };
 
 use super::{CompileResult, Compiler, suggestions::find_similar_names};
+
+fn covers_name(span: Span, name: &str) -> bool {
+    span.start.line == span.end.line
+        && span.end.column.checked_sub(span.start.column) == Some(name.chars().count())
+}
 
 impl Compiler {
     pub(super) fn make_immutability_error(&self, name: &str, span: Span) -> Diagnostic {
@@ -29,7 +34,7 @@ impl Compiler {
     }
 
     pub(super) fn make_undefined_variable_error(&self, name: &str, span: Span) -> Diagnostic {
-        let mut diagnostic =
+        let diagnostic =
             Diagnostic::make_error(&UNDEFINED_VARIABLE, &[name], self.file_path.clone(), span);
 
         // Get all available symbol names from the symbol table
@@ -44,18 +49,19 @@ impl Compiler {
         let suggestions = find_similar_names(name, &available_names, 3);
 
         // Add suggestions as hints
-        if !suggestions.is_empty() {
-            let suggestion_text = if suggestions.len() == 1 {
-                format!("Did you mean `{}`?", suggestions[0])
-            } else {
+        match suggestions.as_slice() {
+            [] => diagnostic,
+            // An edit needs a span that covers the name and nothing else.
+            [only] if covers_name(span, name) => {
+                diagnostic.with_suggestion(did_you_mean(span, only))
+            }
+            [only] => diagnostic.with_help(format!("Did you mean `{only}`?")),
+            several => {
                 let names =
-                    suggestions.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(", ");
-                format!("Did you mean one of: {}?", names)
-            };
-            diagnostic = diagnostic.with_help(suggestion_text);
+                    several.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(", ");
+                diagnostic.with_help(format!("Did you mean one of: {}?", names))
+            }
         }
-
-        diagnostic
     }
 
     pub(super) fn make_import_collision_error(&self, name: &str, span: Span) -> Diagnostic {

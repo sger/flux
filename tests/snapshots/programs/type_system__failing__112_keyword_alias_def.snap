@@ -13,9 +13,11 @@ Unknown keyword `def`. Flux uses `fn` for function declarations.
   |
 5 | def add(a: Int, b: Int) -> Int {
   | ^^^
-
-Hint:
-  Did you mean `fn`?
+   |
+help: Did you mean `fn`?
+   |
+5 | fn add(a: Int, b: Int) -> Int { //~ E030 E031
+  | ~~
 
 
 error[E031]: Expected Expression

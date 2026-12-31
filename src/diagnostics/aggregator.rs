@@ -5,8 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use super::{
-    Diagnostic, Hint, HintChain, HintKind, InlineSuggestion, Label, LabelStyle, RelatedDiagnostic,
-    RelatedKind, Severity,
+    Applicability, Diagnostic, Hint, HintChain, HintKind, InlineSuggestion, Label, LabelStyle,
+    RelatedDiagnostic, RelatedKind, Severity,
     quality::{downstream_errors_suppressed_note, repeated_parser_diagnostics_suppressed_note},
     render_display_path,
     rendering::Colors,
@@ -105,6 +105,7 @@ struct SuggestionKey {
     replacement: String,
     span: SpanKey,
     message: Option<String>,
+    applicability: Applicability,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -1122,6 +1123,7 @@ impl SuggestionKey {
             replacement: suggestion.replacement.clone(),
             span: SpanKey::from_span(suggestion.span),
             message: suggestion.message.clone(),
+            applicability: suggestion.applicability,
         }
     }
 }

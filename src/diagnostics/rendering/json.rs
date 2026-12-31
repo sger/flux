@@ -2,8 +2,9 @@ use serde::Serialize;
 
 use crate::diagnostics::position::{Position, Span};
 use crate::diagnostics::{
-    Diagnostic, DiagnosticCategory, DiagnosticPhase, DiagnosticsAggregator, Hint, HintKind,
-    InlineSuggestion, Label, LabelStyle, RelatedDiagnostic, RelatedKind, Severity, StackTraceFrame,
+    Applicability, Diagnostic, DiagnosticCategory, DiagnosticPhase, DiagnosticsAggregator, Hint,
+    HintKind, InlineSuggestion, Label, LabelStyle, RelatedDiagnostic, RelatedKind, Severity,
+    StackTraceFrame,
 };
 
 #[derive(Serialize)]
@@ -55,6 +56,7 @@ struct JsonHint {
 struct JsonSuggestion {
     replacement: String,
     message: Option<String>,
+    applicability: &'static str,
     span: JsonSpan,
 }
 
@@ -173,6 +175,7 @@ impl JsonSuggestion {
         Self {
             replacement: suggestion.replacement.clone(),
             message: suggestion.message.clone(),
+            applicability: applicability_str(suggestion.applicability),
             span: JsonSpan::from_span(suggestion.span),
         }
     }
@@ -201,6 +204,13 @@ fn severity_str(severity: Severity) -> &'static str {
         Severity::Warning => "warning",
         Severity::Note => "note",
         Severity::Help => "help",
+    }
+}
+
+fn applicability_str(applicability: Applicability) -> &'static str {
+    match applicability {
+        Applicability::Safe => "safe",
+        Applicability::Guess => "guess",
     }
 }
 

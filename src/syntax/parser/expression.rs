@@ -1,9 +1,9 @@
 use crate::{
     diagnostics::{
-        DiagnosticBuilder, DiagnosticCategory, invalid_pattern, lambda_syntax_error,
-        match_fat_arrow, match_pipe_separator, missing_array_close_bracket,
-        missing_comprehension_close_bracket, missing_do_block_brace, missing_hash_close_brace,
-        missing_lambda_arrow, missing_match_arrow, pipe_target_error,
+        Applicability, DiagnosticBuilder, DiagnosticCategory, invalid_pattern, lambda_syntax_error,
+        match_fat_arrow, match_pipe_separator, match_semicolon_separator,
+        missing_array_close_bracket, missing_comprehension_close_bracket, missing_do_block_brace,
+        missing_hash_close_brace, missing_lambda_arrow, missing_match_arrow, pipe_target_error,
         position::{Position, Span},
         quality::missing_syntax_token_diagnostic_with_origin,
         unclosed_delimiter, unexpected_token, unexpected_token_with_details, unknown_keyword_alias,
@@ -123,10 +123,7 @@ impl Parser {
     }
 
     fn emit_match_semicolon_separator_diagnostic(&mut self, diag_start: usize) -> bool {
-        self.emit_parser_diagnostic(unexpected_token(
-            self.peek_token.span(),
-            "Match arms must be separated by `,`, not `;`.",
-        ));
+        self.emit_parser_diagnostic(match_semicolon_separator(self.peek_token.span()));
         self.check_list_error_limit(diag_start, TokenType::RBrace, "match arm list")
     }
 
@@ -1309,15 +1306,13 @@ impl Parser {
         if self.peek_token.token_type == TokenType::Ident
             && matches!(self.peek_token.literal.as_ref(), "elif" | "elsif")
         {
-            self.emit_parser_diagnostic(
-                unknown_keyword_alias(
-                    self.peek_token.span(),
-                    &self.peek_token.literal,
-                    "else if",
-                    "chained conditionals",
-                )
-                .with_hint_text("Replace `elif`/`elsif` with `else if`."),
-            );
+            self.emit_parser_diagnostic(unknown_keyword_alias(
+                self.peek_token.span(),
+                &self.peek_token.literal,
+                "else if",
+                "chained conditionals",
+                Applicability::Safe,
+            ));
         }
 
         let alternative = if self.is_peek_token(TokenType::Else) {

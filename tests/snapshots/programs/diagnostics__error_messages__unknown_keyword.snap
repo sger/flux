@@ -1,5 +1,5 @@
 ---
-source: tests/examples_fixtures_snapshots.rs
+source: tests/examples/examples_fixtures_snapshots.rs
 ---
 Fixture: tests/programs/diagnostics/error_messages/unknown_keyword.flx
 == compile ==
@@ -13,9 +13,11 @@ Unknown keyword `function`. Flux uses `fn` for function declarations.
   |
 6 | function add(a, b) {
   | ^^^^^^^^
-
-Hint:
-  Did you mean `fn`?
+   |
+help: Did you mean `fn`?
+   |
+6 | fn add(a, b) {
+  | ~~
 
 
 error[E034]: Missing Hash Colon

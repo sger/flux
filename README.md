@@ -192,6 +192,7 @@ For more, see the programs in [`examples/`](examples/). Good places to start are
 | `flux debug <file>` | Debug a program |
 | `flux fmt <file>` | Format a file |
 | `flux lint <file>` | Check a file for common problems |
+| `flux fix <file>` | Fix the mistakes in a file that have one right correction |
 | `flux parity-check <file or dir>` | Check that both backends give the same output |
 | `flux clean` | Remove cached build files |
 

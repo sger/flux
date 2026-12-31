@@ -13,10 +13,11 @@ Unknown keyword `elif`. Flux uses `else if` for chained conditionals.
   |
 5 | if true { 1 } elif false { 2 } else { 3 }
   |               ^^^^
-
-Hint:
-  Did you mean `else if`?
-  Replace `elif`/`elsif` with `else if`.
+   |
+help: Did you mean `else if`?
+   |
+5 | if true { 1 } else if false { 2 } else { 3 } //~ E030 E030
+  |               ~~~~~~~
 
 Note:
   while parsing `if` expression
@@ -30,10 +31,11 @@ Unknown keyword `elif`. Flux uses `else if` for chained conditionals.
   |
 5 | if true { 1 } elif false { 2 } else { 3 }
   |               ^^^^
-
-Hint:
-  Did you mean `else if`?
-  Replace `elif`/`elsif` with `else if`.
+   |
+help: Did you mean `else if`?
+   |
+5 | if true { 1 } else if false { 2 } else { 3 } //~ E030 E030
+  |               ~~~~~~~
 
 Found 2 errors.
 == stdout ==

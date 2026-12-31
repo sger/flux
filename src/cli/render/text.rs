@@ -30,6 +30,7 @@ Other:
   flux bytecode <file.flx>
   flux lint <file.flx>
   flux fmt [--check] <file.flx>
+  flux fix [--check] [--all] <file.flx>
   flux eval \"<expr>\"
   flux repl
   flux cache-info <file.flx>
@@ -123,6 +124,11 @@ pub fn profile_native_without_llvm(name: &str) -> String {
 /// Returns the `fmt` usage text shown when formatter arguments are missing.
 pub fn fmt_usage() -> &'static str {
     "Usage: flux fmt [--check] <file.flx>"
+}
+
+/// Returns the `fix` usage text shown when the file is missing.
+pub fn fix_usage() -> &'static str {
+    "Usage: flux fix [--check] [--all] <file.flx>"
 }
 
 /// Returns the `fmt --check` usage text shown when the checked formatter path is missing.

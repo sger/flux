@@ -21,12 +21,13 @@ use crate::{
     },
     core::CorePrimOp,
     diagnostics::{
-        CONSTRUCTOR_ARITY_MISMATCH, DUPLICATE_PARAMETER, Diagnostic, DiagnosticBuilder,
-        DiagnosticCategory, ICE_SYMBOL_SCOPE_PATTERN, ICE_TEMP_SYMBOL_LEFT_BINDING,
-        ICE_TEMP_SYMBOL_LEFT_PATTERN, ICE_TEMP_SYMBOL_MATCH, ICE_TEMP_SYMBOL_RIGHT_BINDING,
-        ICE_TEMP_SYMBOL_RIGHT_PATTERN, ICE_TEMP_SYMBOL_SOME_BINDING, ICE_TEMP_SYMBOL_SOME_PATTERN,
-        LEGACY_LIST_TAIL_NONE, MODULE_NOT_IMPORTED, PRIVATE_MEMBER, UNKNOWN_CONSTRUCTOR,
-        UNKNOWN_INFIX_OPERATOR, UNKNOWN_MODULE_MEMBER, UNKNOWN_PREFIX_OPERATOR,
+        Applicability, CONSTRUCTOR_ARITY_MISMATCH, DUPLICATE_PARAMETER, Diagnostic,
+        DiagnosticBuilder, DiagnosticCategory, ICE_SYMBOL_SCOPE_PATTERN,
+        ICE_TEMP_SYMBOL_LEFT_BINDING, ICE_TEMP_SYMBOL_LEFT_PATTERN, ICE_TEMP_SYMBOL_MATCH,
+        ICE_TEMP_SYMBOL_RIGHT_BINDING, ICE_TEMP_SYMBOL_RIGHT_PATTERN, ICE_TEMP_SYMBOL_SOME_BINDING,
+        ICE_TEMP_SYMBOL_SOME_PATTERN, InlineSuggestion, LEGACY_LIST_TAIL_NONE, MODULE_NOT_IMPORTED,
+        PRIVATE_MEMBER, UNKNOWN_CONSTRUCTOR, UNKNOWN_INFIX_OPERATOR, UNKNOWN_MODULE_MEMBER,
+        UNKNOWN_PREFIX_OPERATOR,
         compiler_errors::{
             call_arg_type_mismatch, constructor_pattern_arity_mismatch,
             cross_module_constructor_access_error, cross_module_constructor_access_warning,
@@ -1109,12 +1110,18 @@ impl Compiler {
             }
             Expression::Cons { head, tail, .. } => {
                 if let Expression::None { span, .. } = tail.as_ref() {
-                    return Err(Self::boxed(Diagnostic::make_error(
-                        &LEGACY_LIST_TAIL_NONE,
-                        &[],
-                        self.file_path.clone(),
-                        *span,
-                    )));
+                    return Err(Self::boxed(
+                        Diagnostic::make_error(
+                            &LEGACY_LIST_TAIL_NONE,
+                            &[],
+                            self.file_path.clone(),
+                            *span,
+                        )
+                        .with_suggestion(
+                            InlineSuggestion::new(*span, "[]")
+                                .with_applicability(Applicability::Safe),
+                        ),
+                    ));
                 }
                 self.compile_non_tail_expression(head)?;
                 self.compile_non_tail_expression(tail)?;

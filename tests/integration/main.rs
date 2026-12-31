@@ -8,6 +8,7 @@ mod compiler_optimization_tests;
 mod compiler_rules_tests;
 mod cross_module_function_tests;
 mod cross_module_named_fields_tests;
+mod fix_command_tests;
 mod flow_async_surface_tests;
 mod flow_effects_spec_drift;
 mod flow_prelude_module_tests;

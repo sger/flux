@@ -558,6 +558,29 @@ fn inline_suggestion_with_message() {
     assert!(output.contains("fn main() {}"));
 }
 
+// Columns count characters. Cutting the line at a byte offset stopped inside
+// `é` with a panic, or put the replacement in the wrong place.
+#[test]
+fn inline_suggestion_after_accented_characters_ki401() {
+    let (_lock, _guard) = diagnostics_env::with_no_color(Some("1"));
+    for accents in 1..=8 {
+        let comment = format!("/* {} */ ", "é".repeat(accents));
+        let source = format!("{comment}function main() {{}}\n");
+        let start = comment.chars().count();
+        let span = Span::new(Position::new(1, start), Position::new(1, start + 8));
+
+        let output = Diagnostic::warning("Invalid keyword")
+            .with_span(span)
+            .with_suggestion_message(span, "fn", "Use 'fn'")
+            .render(Some(&source), None);
+
+        let fixed = format!("1 | {comment}fn main() {{}}\n");
+        let marker = format!("  | {}~~\n", " ".repeat(start));
+        assert!(output.contains(&fixed), "{accents} accents:\n{output}");
+        assert!(output.contains(&marker), "{accents} accents:\n{output}");
+    }
+}
+
 #[test]
 fn inline_suggestion_builder() {
     let span = Span::new(Position::new(1, 0), Position::new(1, 5));

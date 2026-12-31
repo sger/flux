@@ -370,9 +370,11 @@ Unknown keyword `def`. Flux uses `fn` for function declarations.
     |
 122 |     def greet(name) { name }
     |     ^^^
-
-Hint:
-  Did you mean `fn`?
+   |
+help: Did you mean `fn`?
+   |
+122 |     fn greet(name) { name } //~ E030 E034
+    |     ~~
 
 Note:
   while parsing module `MultiImportKeywordErrors`
@@ -402,9 +404,11 @@ Unknown keyword `var`. Flux uses `let` for bindings.
     |
 123 |     var count = 1
     |     ^^^
-
-Hint:
-  Did you mean `let`?
+   |
+help: Did you mean `let`?
+   |
+123 |     let count = 1 //~ E030
+    |     ~~~
 
 Note:
   while parsing module `MultiImportKeywordErrors`

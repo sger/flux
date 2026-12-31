@@ -4,6 +4,7 @@ pub mod aggregator;
 pub mod builders;
 pub mod compiler_errors;
 pub mod diagnostic;
+pub mod edits;
 pub mod format;
 // `Position`/`Span` are source vocabulary, not diagnostic vocabulary — they
 // live in `crate::source`. Re-exported so `diagnostics::position::Span`
@@ -29,8 +30,9 @@ pub use registry::{ERROR_CODES, diagnostic_for, lookup_error_code};
 pub use rendering::render_diagnostics_json;
 pub use rendering::{render_diagnostics, render_display_path};
 pub use types::{
-    DiagnosticCategory, DiagnosticPhase, ErrorCode, ErrorType, Hint, HintChain, HintKind,
-    InlineSuggestion, Label, LabelStyle, RelatedDiagnostic, RelatedKind, Severity, StackTraceFrame,
+    Applicability, DiagnosticCategory, DiagnosticPhase, ErrorCode, ErrorType, Hint, HintChain,
+    HintKind, InlineSuggestion, Label, LabelStyle, RelatedDiagnostic, RelatedKind, Severity,
+    StackTraceFrame,
 };
 
 pub use compiler_errors::*;

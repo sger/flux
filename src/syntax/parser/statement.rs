@@ -1,8 +1,9 @@
 use crate::{
     core::CorePrimOp,
     diagnostics::{
-        DiagnosticBuilder, DiagnosticCategory, compiler_errors::DATA_MIXED_FIELD_FORMS,
-        diagnostic_for, missing_fn_param_list, missing_function_body_brace, missing_let_assign,
+        Applicability, DiagnosticBuilder, DiagnosticCategory,
+        compiler_errors::DATA_MIXED_FIELD_FORMS, diagnostic_for, did_you_mean,
+        missing_fn_param_list, missing_function_body_brace, missing_let_assign,
         orphan_constructor_pattern, position::Span, unexpected_end_keyword, unexpected_token,
         unexpected_token_with_details, unknown_keyword, unknown_keyword_alias,
     },
@@ -141,6 +142,7 @@ impl Parser {
                     "def",
                     "fn",
                     "function declarations",
+                    Applicability::Safe,
                 ));
                 None
             }
@@ -153,6 +155,7 @@ impl Parser {
                     &self.current_token.literal,
                     "let",
                     "bindings",
+                    Applicability::Safe,
                 ));
                 None
             }
@@ -164,6 +167,7 @@ impl Parser {
                     &self.current_token.literal,
                     "match",
                     "pattern matching",
+                    Applicability::Guess,
                 ));
                 None
             }
@@ -173,13 +177,20 @@ impl Parser {
                         || self.current_token.literal.starts_with("fun"))
                     && self.is_peek_token(TokenType::Ident) =>
             {
+                let applicability = match self.current_token.literal.as_ref() {
+                    "fun" | "func" | "function" => Applicability::Safe,
+                    _ => Applicability::Guess,
+                };
                 self.emit_parser_diagnostic(
                     unknown_keyword(self.current_token.span(), &self.current_token.literal, None)
                         .with_message(format!(
                             "Unknown keyword `{}`. Flux uses `fn` for function declarations.",
                             self.current_token.literal
                         ))
-                        .with_hint_text("Did you mean `fn`?"),
+                        .with_suggestion(
+                            did_you_mean(self.current_token.span(), "fn")
+                                .with_applicability(applicability),
+                        ),
                 );
                 None
             }
@@ -226,15 +237,13 @@ impl Parser {
         {
             let ident_name = self.peek_token.literal.to_string();
             if matches!(ident_name.as_str(), "elif" | "elsif") {
-                self.emit_parser_diagnostic(
-                    unknown_keyword_alias(
-                        self.peek_token.span(),
-                        &ident_name,
-                        "else if",
-                        "chained conditionals",
-                    )
-                    .with_hint_text("Replace `elif`/`elsif` with `else if`."),
-                );
+                self.emit_parser_diagnostic(unknown_keyword_alias(
+                    self.peek_token.span(),
+                    &ident_name,
+                    "else if",
+                    "chained conditionals",
+                    Applicability::Safe,
+                ));
                 while !self.is_peek_token(TokenType::Eof)
                     && self.peek_token.position.line == self.current_token.end_position.line
                 {

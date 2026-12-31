@@ -13,12 +13,14 @@ I can't find a value named `x`.
    |
 12 |     let p = Point { x, y }
    |                     ^
+   |
+help: Did you mean `y`?
+   |
+12 |     let p = Point { y, y } //~ E004 E466
+   |                     ~
 
 Hint:
   Define it first: let x = ...;
-
-Help:
-  Did you mean `y`?
 
 
 error[E466]: Punned Field Not In Scope
