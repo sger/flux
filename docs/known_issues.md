@@ -1712,9 +1712,24 @@ every call then saves twice as many registers. A rebuild after an edit takes 1.3
 (0.33 s against 0.71 s for a one-line program), and the linker's own cache (`-cache_path_lto`) made
 it no faster. So `--lto` stays something a build asks for, and no built-in profile turns it on.
 
-fannkuch_redux gains because `flux_array_get_or` is inlined into its caller. Emitting the common
-case of an array read inline, as is done for `dup` and `drop`, might give the same on every
-platform. That hasn't been tried.
+fannkuch_redux gains because `flux_array_get_or` is inlined into its caller.
+
+**Since 2026-12-31 every native build reads arrays in place**, as it does `dup` and `drop`, with no
+`--lto`. `Array.get_or` and `Array.length` were two calls: one to the library's one-line function
+and one from there to the runtime. Now the caller holds the read, and calls the runtime only for
+an index outside the array, an index too big for 63 bits, or a value that isn't an array.
+`Array.get` still calls, since it has to build a `Some`. With `-O`, against the compiler without
+the change, on the same 67 programs and with the same output (macOS arm64, on a busy machine):
+
+| | Instructions | Cycles |
+|---|---|---|
+| spectral_norm | 0.798× | 0.801× |
+| fannkuch_redux | 0.835× | 0.800× |
+| qsort | 0.837× | 0.826× |
+| fasta, the worst | 1.004× | 1.013× |
+| 67 programs, geomean | 0.989× | 0.985× |
+
+The `--lto` figures above are from before this change.
 
 What stood in the way, and what was done:
 
