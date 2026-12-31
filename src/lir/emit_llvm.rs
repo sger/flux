@@ -188,11 +188,13 @@ pub fn emit_llvm_module_with_debug(
     let force_yield_checks = force_yield_checks || program_has_direct_async_calls(program);
     let yield_active =
         yield_checks_enabled() && (force_yield_checks || program_has_yield_sites(program));
+    let keep_frames = debug.is_some_and(|debug| !debug.lines_only);
     let program: &LirProgram = if yield_active {
         owned_program = pass_times::time("cont_split", || {
             crate::lir::cont_split::split_continuations_with_options(
                 program.clone(),
                 force_yield_checks,
+                !keep_frames,
             )
         });
         crate::lir::verify::check_stage(&owned_program, "cont_split");
@@ -229,7 +231,6 @@ pub fn emit_llvm_module_with_debug(
     // one yield site. Non-effect programs emit byte-identical IR to the
     // pre-slice-3a baseline even with FLUX_YIELD_CHECKS=1 set.
     let emit_yield_checks = yield_active;
-    let keep_frames = debug.is_some_and(|debug| !debug.lines_only);
 
     // Emit each LIR function.
     let mut closure_wrappers_needed: HashSet<LirFuncId> = HashSet::new();
@@ -263,8 +264,21 @@ pub fn emit_llvm_module_with_debug(
         push_function(&mut module, debug_builder.as_mut(), llvm_func, func, &block_locs);
     }
 
+    // A continuation's entry is only ever called through its closure.
+    let continuations: HashSet<LirFuncId> = program
+        .functions
+        .iter()
+        .flat_map(|func| &func.blocks)
+        .filter_map(|block| match &block.terminator {
+            LirTerminator::Call { yield_cont, .. } => yield_cont.as_ref().map(|cont| cont.func),
+            _ => None,
+        })
+        .collect();
     for func in &program.functions {
-        if !func.capture_vars.is_empty() && func.qualified_name != "main" {
+        if !func.capture_vars.is_empty()
+            && func.qualified_name != "main"
+            && !continuations.contains(&func.id)
+        {
             let mut emitter = FnEmitter {
                 program,
                 func,

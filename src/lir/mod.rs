@@ -571,8 +571,9 @@ pub struct LirFunction {
     /// The raw word the function returns: a worker whose result is raw
     /// (proposals 0209, 0210). Every other function returns a uniform word.
     pub raw_result: Option<crate::core::RawKind>,
-    /// A raw Int worker (proposal 0209): internal, called only by known
-    /// calls of its own module, and never made into a closure.
+    /// A raw Int worker (proposal 0209) or the body of a continuation
+    /// (`cont_split`): internal, called only by known calls of its own module,
+    /// and never made into a closure.
     pub is_worker: bool,
     /// Its name and place for a debugger, when lowering knew them.
     pub debug: Option<LirFnDebug>,
