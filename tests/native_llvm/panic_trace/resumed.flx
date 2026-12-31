@@ -1,0 +1,18 @@
+// `f` is resumed after its perform. `check` can suspend too but doesn't, and
+// the panic is on the line of that call.
+effect Pick {
+    pick : (Int) -> Int
+}
+
+fn check(n: Int) -> Int with Pick {
+    if n > 100 { perform Pick.pick(n) } else { n }
+}
+
+fn f() -> Int with Pick {
+    let a = perform Pick.pick(1)
+    check(a) + panic("stopped")
+}
+
+fn main() with IO {
+    print(f() handle Pick { pick(resume, v) -> resume(v) + 1 })
+}

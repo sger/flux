@@ -210,8 +210,10 @@ impl DebugBuilder {
         // The rest of the line a continuation resumes on ran with the call
         // it resumes after, to `flux debug`: it is not a place to stop
         // again, for a breakpoint on that line or a step (0188 S8b).
+        // @KI-403: a plain build has its lines for panic traces alone, and a
+        // trace leaves out a frame that has none.
         let resumed_line = match &debug.kind {
-            LirFnKind::Resumed { after, .. } => Some(after.line),
+            LirFnKind::Resumed { after, .. } if !self.lines_only => Some(after.line),
             _ => None,
         };
         let shown = |loc: LirLoc| match resumed_line {

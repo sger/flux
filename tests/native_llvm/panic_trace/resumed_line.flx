@@ -1,0 +1,12 @@
+// `f` is resumed after its perform, and the panic is on the same line.
+effect Pick {
+    pick : (Int) -> Int
+}
+
+fn f() -> Int with Pick {
+    perform Pick.pick(1) + panic("stopped")
+}
+
+fn main() with IO {
+    print(f() handle Pick { pick(resume, v) -> resume(v) + 1 })
+}
