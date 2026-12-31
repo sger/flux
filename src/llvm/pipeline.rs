@@ -7,12 +7,12 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static NEXT_NATIVE_BUILD_ID: AtomicUsize = AtomicUsize::new(0);
 static TOOLCHAIN_INFO_CACHE: OnceLock<String> = OnceLock::new();
@@ -1319,13 +1319,25 @@ struct RuntimeBuildLock {
 impl RuntimeBuildLock {
     fn acquire(runtime_c_dir: &Path) -> Result<Self, PipelineError> {
         let path = runtime_c_dir.join(".flux_rt.lock");
+        let mut refused_since = None;
         loop {
             match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
                     writeln!(file, "pid={}", std::process::id())?;
                     return Ok(Self { path });
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(error) => {
+                    // Counted from the first refusal in a row: the wait for
+                    // another process's build may already have been long.
+                    let refused_for = if error.kind() == ErrorKind::PermissionDenied {
+                        refused_since.get_or_insert_with(Instant::now).elapsed()
+                    } else {
+                        refused_since = None;
+                        Duration::ZERO
+                    };
+                    if !lock_is_held(&error, refused_for, cfg!(windows)) {
+                        return Err(PipelineError::Io(error));
+                    }
                     let stale = fs::metadata(&path)
                         .and_then(|metadata| metadata.modified())
                         .ok()
@@ -1337,9 +1349,21 @@ impl RuntimeBuildLock {
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
-                Err(error) => return Err(PipelineError::Io(error)),
             }
         }
+    }
+}
+
+/// Whether another process has the lock, given the error from creating its file
+/// and how long access to it has been refused.
+fn lock_is_held(error: &std::io::Error, refused_for: Duration, windows: bool) -> bool {
+    match error.kind() {
+        ErrorKind::AlreadyExists => true,
+        // @KI-405: Windows refuses access to a file that is still being
+        // deleted, which is the lock being let go. A folder that can't be
+        // written to gives the same error, so this doesn't wait for ever.
+        ErrorKind::PermissionDenied => windows && refused_for < Duration::from_secs(10),
+        _ => false,
     }
 }
 
@@ -1438,11 +1462,28 @@ fn check_output(tool: &'static str, output: &std::process::Output) -> Result<(),
 mod tests {
     use super::{
         CToolchain, RuntimeVariant, archive_is_up_to_date, archive_members, choose_staticlib,
-        cpu_attributes_in, create_archive, detect_c_toolchain, ensure_runtime_lib,
+        cpu_attributes_in, create_archive, detect_c_toolchain, ensure_runtime_lib, lock_is_held,
         native_build_base_dir, staticlib_candidates, with_function_attributes,
     };
+    use std::io::{Error, ErrorKind};
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::time::Duration;
+
+    /// Windows refuses access to a lock file that is still being deleted, for
+    /// a moment. A folder that can't be written to refuses it for good.
+    #[test]
+    fn a_lock_being_let_go_on_windows_is_waited_for_ki405() {
+        let (now, later) = (Duration::ZERO, Duration::from_secs(60));
+        let refused = Error::from(ErrorKind::PermissionDenied);
+        assert!(lock_is_held(&refused, now, true));
+        assert!(!lock_is_held(&refused, later, true));
+        assert!(!lock_is_held(&refused, now, false));
+
+        let exists = Error::from(ErrorKind::AlreadyExists);
+        assert!(lock_is_held(&exists, later, true) && lock_is_held(&exists, later, false));
+        assert!(!lock_is_held(&Error::from(ErrorKind::NotFound), now, true));
+    }
 
     /// Without them LLVM inlines no runtime function into Flux code (KI-283).
     #[test]

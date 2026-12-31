@@ -1,0 +1,34 @@
+// parity: vm, llvm, llvm_opt, llvm_heap
+// expect: success
+// bug: KI-402: natively, after a function had suspended once, a `handle` in
+//      the rest of it didn't pass on its body's perform to an outer handler:
+//      the function went on with the suspend marker as the handle's value.
+// parity-expected-stdout-begin
+// 208
+// parity-expected-stdout-end
+
+effect Pick {
+    pick : (Int) -> Int
+}
+
+effect Ask {
+    ask : (Int) -> Int
+}
+
+fn inner(n: Int) -> Int with Ask, Pick {
+    perform Ask.ask(n) + perform Pick.pick(n)
+}
+
+fn outer() -> Int with Pick {
+    let a = perform Pick.pick(1)
+    let b = inner(a) handle Ask {
+        ask(resume, v) -> resume(v) + 1
+    }
+    a + b
+}
+
+fn main() with IO {
+    print(outer() handle Pick {
+        pick(resume, v) -> resume(v + 1) + 100
+    })
+}

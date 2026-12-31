@@ -120,3 +120,29 @@ fn a_caught_panic_prints_no_trace() {
     assert!(output.contains("still running"), "{output}");
     assert!(!output.contains("Stack trace:"), "{output}");
 }
+
+/// A panic after a resume, on the line of a call that can suspend: the trace
+/// names the resumed function, and the error is where the panic is.
+#[test]
+fn a_panic_in_a_resumed_function_has_its_place_ki403() {
+    // `-O` drops `f` from the second one: nothing is live across its perform,
+    // so its code is inlined into a wrapper that has no lines (KI-311).
+    for (name, extra, panic, clause, main) in [
+        ("resumed.flx", &[][..], "13:16", "17:48", "17:11"),
+        ("resumed.flx", &["-O"], "13:16", "17:48", "17:11"),
+        ("resumed_line.flx", &[], "7:28", "11:48", "11:11"),
+    ] {
+        let scratch = Scratch::new("panic-trace-resumed");
+        let (output, code) = run_native(&scratch, name, extra);
+        assert_eq!(code, 1, "{output}");
+        let file = fixture(name);
+        assert!(output.contains(&format!("\n  {file}:{panic}\n")), "{output}");
+        let frames = [
+            format!("at f ({file}:{panic})"),
+            format!("at <handler Pick.pick> ({file}:{clause})"),
+            format!("at main ({file}:{main})"),
+            "at <main>".to_string(),
+        ];
+        assert_eq!(trace(&output), frames, "{name} {extra:?}\n{output}");
+    }
+}

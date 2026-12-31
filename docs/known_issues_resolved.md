@@ -6,6 +6,95 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-405 — On Windows, a native build now and then fails with "Access is denied" when another one is running — FIXED 2026-12-31
+
+**Severity:** Medium (a build fails for no reason of its own, and works when run again) · **Area:** the lock around building the C runtime (`RuntimeBuildLock`, `src/llvm/pipeline.rs`) · **Verified:** 2026-12-31 (29697202, `llvm`, Windows CI) · **From:** a Windows CI run of pull request #293
+
+`c_runtime_tests::bigint_ki039::dup_and_drop::plain` failed once on `windows-latest` and passed on
+its retry:
+
+```text
+runtime library: Io(Os { code: 5, kind: PermissionDenied, message: "Access is denied." })
+```
+
+Every native build takes a lock before it checks the C runtime library, by creating a file, and
+deletes the file when it is done. On Windows a deleted file can stay for a moment, and creating it
+again is then refused with this error, not with "already exists". The lock waited only for the
+second. The test failed after 0.1 s, too soon to have compiled anything, and the lock is the only
+step before that which can give this error. The race itself hasn't been reproduced.
+
+**Fixed** by waiting for this error too, on Windows, for up to 10 seconds in a row (`lock_is_held`).
+A folder that can't be written to gives the same error, and is still reported after that. Test:
+`a_lock_being_let_go_on_windows_is_waited_for_ki405`. No test had covered the lock's errors. The
+lock in `tests/native_llvm/c_runtime_tests.rs` already waited for this one.
+
+### KI-403 — Natively, a panic in a function that was resumed is reported at a garbled or a wrong place — FIXED 2026-12-31
+
+**Severity:** Medium (the message and the exit code are right, the place isn't) · **Area:** native debug lines (`src/lir/emit_debug.rs`) and stack traces (`src/runtime/backtrace_abi.rs`) · **Verified:** 2026-12-31 (2c696cc5, `llvm`) · **From:** reviewing the change that writes the code after a suspending call once
+
+```flux
+effect Pick { pick : (Int) -> Int }
+
+fn f() -> Int with Pick {
+    let a = perform Pick.pick(1)
+    a + panic("stopped")
+}
+
+fn main() with IO { print(f() handle Pick { pick(resume, v) -> resume(v) + 1 }) }
+```
+
+The error should point at the `panic`, as on the VM. Natively it named the file
+`resumed after 4:13) (…/a.flx`, at line 0, and showed no source. With the `panic` on the perform's
+own line, the error pointed at the handler's `resume(v)`, and the stack trace left out `f`.
+
+There were two causes:
+
+- **The name.** The debugger's name for a resumed function got into the trace, as
+  `f (resumed after 4:13) (a.flx:5:9)`. The driver took the first parenthesis for the start of the
+  place.
+- **The line.** The rest of the line a function is resumed on had no line in the debug information,
+  so that a debugger doesn't stop there twice. A trace leaves out a frame with no line.
+
+**Fixed** by writing plain `f` in a trace (`place`), as the VM does, and by hiding the line only in
+a `-g` build (`add_function`). A `-g` build's own trace still leaves
+out such a frame, because there the debugger needs the line hidden. With `-O`, a function that
+holds nothing across the perform is still left out ([KI-311](known_issues.md#ki-311)). Test:
+`a_panic_in_a_resumed_function_has_its_place_ki403`. No trace test had a resumed function.
+
+### KI-402 — Natively, a `handle` after a perform in the same function crashes when its body performs to an outer handler — FIXED 2026-12-31
+
+**Severity:** High (a crash on a correct program) · **Area:** native continuations (`src/lir/cont_split.rs`) · **Verified:** 2026-12-31 (2c696cc5, `vm`, `llvm`, `llvm_opt`, `llvm_heap`) · **From:** writing the code after a suspending call once
+
+```flux
+effect Pick { pick : (Int) -> Int }
+effect Ask { ask : (Int) -> Int }
+
+fn inner(n: Int) -> Int with Ask, Pick { perform Ask.ask(n) + perform Pick.pick(n) }
+
+fn outer() -> Int with Pick {
+    let a = perform Pick.pick(1)
+    let b = inner(a) handle Ask { ask(resume, v) -> resume(v) + 1 }
+    a + b
+}
+
+fn main() with IO {
+    print(outer() handle Pick { pick(resume, v) -> resume(v + 1) + 100 })
+}
+```
+
+It should print 208, and the VM did. Every native build crashed with a segmentation fault. Without
+the first perform in `outer`, native printed the right answer too.
+
+The rest of `outer` after its first perform is compiled a second time, as a function that runs when
+the perform is resumed. A `handle` passes on a suspension from its body only in a function that is
+known to suspend, and that list was made before the second copy existed. So the copied `handle` had
+no such check, and `outer` went on with the marker for "suspended" as the value of `b`.
+
+**Fixed** by looking for the calls that can suspend only in the function as written. A copied call
+takes over what was decided for the original (`synthesize_body`, `src/lir/cont_split.rs`). Tests:
+`tests/parity/effect_handle_after_a_perform_ki402.flx` and
+`a_prompt_copied_into_a_body_keeps_its_continuation_ki402`.
+
 ### KI-401 — An error with a suggestion stops the compiler with a Rust panic when the line has accented characters before it — FIXED 2026-12-31
 
 **Severity:** Medium (a crash, but only on a program that doesn't compile) · **Area:** diagnostics (`render_suggestions`, `src/diagnostics/rendering/renderer.rs`) · **Verified:** 2026-12-31 (01c9dd54, `vm`) · **From:** adding `flux fix`

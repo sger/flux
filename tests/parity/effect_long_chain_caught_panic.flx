@@ -1,0 +1,76 @@
+// parity: vm, llvm, llvm_opt, llvm_heap
+// expect: success
+// requires: unix
+// bug: The code after a perform is shared by every continuation that reaches
+//      it. A panic in the middle of a chain must release what each of them
+//      held. On Windows a caught panic releases nothing, so the leak check
+//      can't pass there.
+// parity-expected-stdout-begin
+// "error"
+// "error"
+// "error"
+// "error"
+// "ok"
+// "chain:2,7,103,104,33,13,0.25...."
+// parity-expected-stdout-end
+
+import Flow.Assert exposing (try_catch)
+
+effect Pick {
+    pick : (Int) -> Int
+}
+
+effect Ask {
+    ask : (Int) -> Int
+}
+
+fn total(xs: List<Int>, acc: Int) -> Int {
+    match xs {
+        [] -> acc,
+        [y | ys] -> total(ys, acc + y),
+    }
+}
+
+fn scaled(xs: List<Int>, by: Int) -> List<Int> {
+    match xs {
+        [] -> [],
+        [y | ys] -> [y * by | scaled(ys, by)],
+    }
+}
+
+fn nested(xs: List<Int>) -> Int with Ask, Pick {
+    let a = perform Ask.ask(total(xs, 0))
+    let b = perform Pick.pick(a)
+    total(xs, a + b)
+}
+
+// `label` and `xs` are only read, `built` and `more` are owned, and `part` is
+// a raw Float.
+fn chain(label: String, xs: List<Int>, scale: Float) -> String with Pick {
+    let a = perform Pick.pick(1)
+    let built = scaled(xs, a)
+    let part = scale * 0.5
+    let b = perform Pick.pick(a * 3)
+    let more = [b | built]
+    let c = nested(more) handle Ask {
+        ask(resume, v) -> resume(v + 1) + 1
+    }
+    let d = perform Pick.pick(c)
+    "#{label}:#{a},#{b},#{c},#{d},#{total(more, 0)},#{total(xs, 0)},#{part}"
+}
+
+// Panics at the first value above `limit`.
+fn panics(limit: Int) -> String {
+    chain("chain", [6, 7], 0.5) handle Pick {
+        pick(resume, v) -> if v > limit { panic("above #{limit}") } else { resume(v + 1) + "." }
+    }
+}
+
+fn main() with IO {
+    print(try_catch(\() -> panics(0)).0)
+    print(try_catch(\() -> panics(1)).0)
+    print(try_catch(\() -> panics(20)).0)
+    print(try_catch(\() -> panics(100)).0)
+    print(try_catch(\() -> panics(1000)).0)
+    print(panics(1000))
+}

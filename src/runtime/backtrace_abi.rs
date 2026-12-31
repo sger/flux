@@ -63,6 +63,10 @@ fn flux_place(symbol: &backtrace::Symbol) -> Option<String> {
 }
 
 fn place(name: &str, file: &std::path::Path, line: u32, col: u32) -> String {
+    // @KI-403: a function that was resumed is named `f (resumed after L:C)` for
+    // the debugger. A trace says `f`, as the VM's does: the driver takes the
+    // first parenthesis for the place, and L:C is only the last call it passed.
+    let name = name.split_once(" (resumed after ").map_or(name, |(function, _)| function);
     format!("{name} ({}:{line}:{col})", file.display())
 }
 

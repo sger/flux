@@ -166,6 +166,29 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-404 — An `elif` or `elsif` is reported twice
+
+**Severity:** Low (the message and its suggestion are right) · **Area:** the parser (`parse_if_expression`, `src/syntax/parser/expression.rs`, and `parse_expression_statement`, `src/syntax/parser/statement.rs`) · **Verified:** 2026-12-31 (35e4764d, `vm`) · **From:** adding `flux fix`
+
+```flux
+fn f(n: Int) -> Int {
+    if n > 1 { 1 } elif n > 0 { 2 } else { 3 }
+}
+
+fn main() with IO { print(f(1)) }
+```
+
+It prints E030, "Unknown keyword `elif`", twice for the same place, and "Found 2 errors". One is
+enough. `parse_if_expression` reports the word after the `if` branch but doesn't step over it. The
+statement that holds the `if` then finds a name after its expression, and reports it again.
+
+When the `if` isn't a statement, the second error is a different one. After `let x = if …` it is
+E034, "Unexpected Token". As a call's argument, the `if` gives four more errors, three of them
+"Missing Comma".
+
+`tests/programs/type_system/failing/115_keyword_alias_elif.flx` expects both errors, so a fix has
+to change it and its snapshot.
+
 ### KI-399 — On the VM, `Array.slice` with a negative end stops with a Rust panic
 
 **Severity:** Medium (the program stops, with a message about the compiler's own code) · **Area:** the VM's `ArraySlice` primop (`src/vm/core_dispatch.rs`) · **Verified:** 2026-12-30 (35412675, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** the trial reviews for `docs/internals/reviewing.md`
@@ -1152,6 +1175,27 @@ With `-O` it is at the call in `main`, and the trace has no `run_async_with`
 line. So `parity-check --ways llvm,llvm_opt` reports a mismatch for a fixture
 that fails this way. The VM shows the same trace with and without `-O`. A
 fixture can call `run_async`, which gives the same output on both.
+
+**It isn't only library functions** (2026-12-31, 2c696cc5). With `-O`, `f` is missing here too:
+
+```flux
+effect Pick { pick : (Int) -> Int }
+
+fn stop(n: Int) -> Int {
+    if n > 0 { panic("stopped") } else { n }
+}
+
+fn f() -> Int with Pick {
+    let a = perform Pick.pick(1)
+    a + stop(a)
+}
+
+fn main() with IO { print(f() handle Pick { pick(resume, v) -> resume(v) + 1 }) }
+```
+
+`f` holds nothing across the perform, so the rest of it is called through a `.closure_entry`
+wrapper (`emit_closure_wrapper`, `src/lir/emit_llvm.rs`). The wrapper has no debug information, so
+LLVM probably drops the lines of what it inlines there. When `f` holds a value, its frame is shown.
 
 ### KI-400 — Natively, an uncaught async error prints garbage where its message should be
 
