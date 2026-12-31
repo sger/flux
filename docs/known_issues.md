@@ -1153,6 +1153,27 @@ line. So `parity-check --ways llvm,llvm_opt` reports a mismatch for a fixture
 that fails this way. The VM shows the same trace with and without `-O`. A
 fixture can call `run_async`, which gives the same output on both.
 
+**It isn't only library functions** (2026-12-31, 2c696cc5). With `-O`, `f` is missing here too:
+
+```flux
+effect Pick { pick : (Int) -> Int }
+
+fn stop(n: Int) -> Int {
+    if n > 0 { panic("stopped") } else { n }
+}
+
+fn f() -> Int with Pick {
+    let a = perform Pick.pick(1)
+    a + stop(a)
+}
+
+fn main() with IO { print(f() handle Pick { pick(resume, v) -> resume(v) + 1 }) }
+```
+
+`f` holds nothing across the perform, so the rest of it is called through a `.closure_entry`
+wrapper (`emit_closure_wrapper`, `src/lir/emit_llvm.rs`). The wrapper has no debug information, so
+LLVM probably drops the lines of what it inlines there. When `f` holds a value, its frame is shown.
+
 ### KI-400 — Natively, an uncaught async error prints garbage where its message should be
 
 **Severity:** Medium (the program fails as it should, but nothing says why) · **Area:** native error reports (`flux_report_panic` and `flux_panic_exit`, `runtime/c/flux_rt.c`) · **Verified:** 2026-12-30 (ddc73fe9, `vm` and `llvm`, macOS) · **From:** a Windows CI run of pull request #287
