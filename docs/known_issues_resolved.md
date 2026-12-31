@@ -6,6 +6,28 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-405 — On Windows, a native build now and then fails with "Access is denied" when another one is running — FIXED 2026-12-31
+
+**Severity:** Medium (a build fails for no reason of its own, and works when run again) · **Area:** the lock around building the C runtime (`RuntimeBuildLock`, `src/llvm/pipeline.rs`) · **Verified:** 2026-12-31 (29697202, `llvm`, Windows CI) · **From:** a Windows CI run of pull request #293
+
+`c_runtime_tests::bigint_ki039::dup_and_drop::plain` failed once on `windows-latest` and passed on
+its retry:
+
+```text
+runtime library: Io(Os { code: 5, kind: PermissionDenied, message: "Access is denied." })
+```
+
+Every native build takes a lock before it checks the C runtime library, by creating a file, and
+deletes the file when it is done. On Windows a deleted file can stay for a moment, and creating it
+again is then refused with this error, not with "already exists". The lock waited only for the
+second. The test failed after 0.1 s, too soon to have compiled anything, and the lock is the only
+step before that which can give this error. The race itself hasn't been reproduced.
+
+**Fixed** by waiting for this error too, on Windows, for up to 10 seconds in a row (`lock_is_held`).
+A folder that can't be written to gives the same error, and is still reported after that. Test:
+`a_lock_being_let_go_on_windows_is_waited_for_ki405`. No test had covered the lock's errors. The
+lock in `tests/native_llvm/c_runtime_tests.rs` already waited for this one.
+
 ### KI-403 — Natively, a panic in a function that was resumed is reported at a garbled or a wrong place — FIXED 2026-12-31
 
 **Severity:** Medium (the message and the exit code are right, the place isn't) · **Area:** native debug lines (`src/lir/emit_debug.rs`) and stack traces (`src/runtime/backtrace_abi.rs`) · **Verified:** 2026-12-31 (2c696cc5, `llvm`) · **From:** reviewing the change that writes the code after a suspending call once
