@@ -6,7 +6,7 @@ use crate::driver::{
     backend_policy::{compile_backend_label, execute_backend_label},
     flags::DriverFlags,
     mode::RunGoal,
-    pipeline::vm::{VmCompileRequest, compile_vm_modules_parallel},
+    pipeline::vm::{ParallelVmBuild, VmCompileRequest, compile_vm_modules_parallel},
     reporting::report::{
         AetherTraceContext, ArtifactStats, CompileStats, ExecuteStats, RunStats, TraceBackend,
         count_bytecode_functions, print_aether_trace, print_leak_stats, print_stats,
@@ -221,7 +221,38 @@ pub(crate) fn try_run_parallel_vm(request: ParallelVmRunRequest<'_>) -> bool {
             std::process::exit(1);
         }
     };
+    run_linked_vm_program(
+        build,
+        LinkedVmRunRequest {
+            diagnostics: request.diagnostics,
+            runtime: request.runtime,
+            flags: request.flags,
+            all_diagnostics: request.all_diagnostics,
+            path: request.path,
+            source: request.source,
+            parse_ms: request.parse_ms,
+            compile_start: request.compile_start,
+            module_count: request.module_count,
+        },
+    );
+    true
+}
 
+pub(crate) struct LinkedVmRunRequest<'a> {
+    pub(crate) diagnostics: DriverDiagnosticConfig,
+    pub(crate) runtime: DriverRuntimeConfig,
+    pub(crate) flags: &'a DriverFlags,
+    pub(crate) all_diagnostics: &'a [Diagnostic],
+    pub(crate) path: &'a str,
+    pub(crate) source: &'a str,
+    pub(crate) parse_ms: f64,
+    pub(crate) compile_start: Instant,
+    pub(crate) module_count: usize,
+}
+
+/// Reports what compiling found, then runs the linked program, unless this is
+/// a build.
+pub(crate) fn run_linked_vm_program(build: ParallelVmBuild, request: LinkedVmRunRequest<'_>) {
     emit_diagnostics_or_exit(
         request.all_diagnostics,
         request.path,
@@ -232,7 +263,7 @@ pub(crate) fn try_run_parallel_vm(request: ParallelVmRunRequest<'_>) -> bool {
 
     if request.flags.runtime.goal == RunGoal::Build {
         progress::finish();
-        return true;
+        return;
     }
 
     let compile_ms = request.compile_start.elapsed().as_secs_f64() * 1000.0;
@@ -283,8 +314,6 @@ pub(crate) fn try_run_parallel_vm(request: ParallelVmRunRequest<'_>) -> bool {
             write_stats_json(path, request.path, &stats, &stats.phases());
         }
     }
-
-    true
 }
 
 pub(crate) struct VmRunRequest<'a> {

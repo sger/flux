@@ -29,7 +29,7 @@ impl CycleDiagnostic {
         self.cycle.iter().any(|cycle_id| cycle_id == id)
     }
 
-    fn anchor_on(&mut self, node: &ModuleNode, position: Position) {
+    fn anchor_on<P>(&mut self, node: &ModuleNode<P>, position: Position) {
         self.anchor_file = node.path.to_string_lossy().to_string();
         self.anchor_position = position;
     }
@@ -43,17 +43,17 @@ impl CycleDiagnostic {
     }
 }
 
-pub(super) fn topo_order(
-    nodes: &HashMap<ModuleId, ModuleNode>,
+pub(super) fn topo_order<P>(
+    nodes: &HashMap<ModuleId, ModuleNode<P>>,
     entry: &ModuleId,
 ) -> Result<Vec<ModuleId>, Box<Diagnostic>> {
     let mut colors: HashMap<ModuleId, Color> = HashMap::new();
     let mut stack: Vec<ModuleId> = Vec::new();
     let mut order: Vec<ModuleId> = Vec::new();
 
-    fn dfs(
+    fn dfs<P>(
         id: &ModuleId,
-        nodes: &HashMap<ModuleId, ModuleNode>,
+        nodes: &HashMap<ModuleId, ModuleNode<P>>,
         colors: &mut HashMap<ModuleId, Color>,
         stack: &mut Vec<ModuleId>,
         order: &mut Vec<ModuleId>,

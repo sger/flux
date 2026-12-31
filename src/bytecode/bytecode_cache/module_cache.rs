@@ -140,7 +140,23 @@ impl ModuleBytecodeCache {
     ) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
         let path = self.cache_path(source_path, cache_key);
         let file = File::open(path).map_err(|_| ModuleCacheLoadError::NotFound)?;
-        read_module(file, source_path, cache_key, compiler_version, interfaces_dir)
+        read_module(file, source_path, cache_key, compiler_version, |deps| {
+            validate_interface_deps(deps, interfaces_dir)
+        })
+        .map(|(module, _)| module)
+    }
+
+    /// Loads a module without looking at the interfaces it depends on. The
+    /// second value is those, as `(source path, interface fingerprint)`: the
+    /// module may be used only if each is still the same.
+    pub fn load_with_unchecked_deps(
+        &self,
+        source_path: &Path,
+        cache_key: &[u8; 32],
+        compiler_version: &str,
+    ) -> Option<(CachedModuleBytecode, Vec<(String, String)>)> {
+        let file = File::open(self.cache_path(source_path, cache_key)).ok()?;
+        read_module(file, source_path, cache_key, compiler_version, |_| Ok(())).ok()
     }
 
     pub fn store(
@@ -234,14 +250,15 @@ impl ModuleBytecodeCache {
     }
 }
 
-/// Decodes the module `store` saved, or says why it can't be used.
+/// Decodes the module `store` saved and the interfaces it depends on, or says
+/// why it can't be used. `check_deps` sees those before the rest is decoded.
 fn read_module(
     mut source: impl Read,
     source_path: &Path,
     cache_key: &[u8; 32],
     compiler_version: &str,
-    interfaces_dir: &Path,
-) -> Result<CachedModuleBytecode, ModuleCacheLoadError> {
+    check_deps: impl FnOnce(&[(String, String)]) -> Result<(), ModuleCacheLoadError>,
+) -> Result<(CachedModuleBytecode, Vec<(String, String)>), ModuleCacheLoadError> {
     // @KI-381: decode from memory, because each read from a file is a system call.
     let mut bytes = Vec::new();
     source.read_to_end(&mut bytes).map_err(|_| ModuleCacheLoadError::CorruptPayload)?;
@@ -261,7 +278,8 @@ fn read_module(
     validate_cache_key(&mut reader, cache_key).ok_or(ModuleCacheLoadError::CacheKeyMismatch)?;
 
     let deps_count = read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
-    read_interface_deps_and_validate(&mut reader, deps_count, interfaces_dir)?;
+    let deps = read_interface_deps(&mut reader, deps_count)?;
+    check_deps(&deps)?;
 
     let globals_count = read_u32(&mut reader).ok_or(ModuleCacheLoadError::CorruptPayload)? as usize;
     let mut globals = Vec::with_capacity(globals_count);
@@ -287,7 +305,7 @@ fn read_module(
     let debug_info = read_function_debug_info_naming(&mut reader, Some(&own_file))
         .ok_or(ModuleCacheLoadError::CorruptPayload)?;
 
-    Ok(CachedModuleBytecode { globals, constants, instructions, debug_info })
+    Ok((CachedModuleBytecode { globals, constants, instructions, debug_info }, deps))
 }
 
 fn write_module(
@@ -328,24 +346,20 @@ fn write_module(
     sink.write_all(&writer)
 }
 
-fn read_interface_deps_and_validate(
-    reader: &mut impl Read,
-    deps_count: usize,
+fn validate_interface_deps(
+    deps: &[(String, String)],
     interfaces_dir: &Path,
 ) -> Result<(), ModuleCacheLoadError> {
-    for _ in 0..deps_count {
-        let dep_path = read_string(reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
-        let expected_fingerprint =
-            read_string(reader).ok_or(ModuleCacheLoadError::CorruptPayload)?;
-        let dep_source_path = Path::new(&dep_path);
+    for (dep_path, expected_fingerprint) in deps {
+        let dep_source_path = Path::new(dep_path);
         let interface = module_interface::load_cached_interface(interfaces_dir, dep_source_path)
             .map_err(|_| ModuleCacheLoadError::DependencyFingerprintMismatch {
                 path: dep_path.clone(),
                 reason: DependencyMissReason::InterfaceMissing,
             })?;
-        if interface.interface_fingerprint != expected_fingerprint {
+        if interface.interface_fingerprint != *expected_fingerprint {
             return Err(ModuleCacheLoadError::DependencyFingerprintMismatch {
-                path: dep_path,
+                path: dep_path.clone(),
                 reason: DependencyMissReason::InterfaceFingerprintChanged,
             });
         }
@@ -707,8 +721,8 @@ mod tests {
         let bytes = encode(&module);
         let mut source = Counting { inner: bytes.as_slice(), calls: 0 };
 
-        let loaded =
-            read_module(&mut source, Path::new("Example.flx"), &KEY, "build", Path::new("."))
+        let (loaded, _) =
+            read_module(&mut source, Path::new("Example.flx"), &KEY, "build", |_| Ok(()))
                 .expect("the module loads");
 
         assert_eq!(loaded, module);
@@ -730,7 +744,7 @@ mod tests {
         let bytes = encode(&module_with_many_locations());
         for len in 0..bytes.len() {
             let loaded =
-                read_module(&bytes[..len], Path::new("Example.flx"), &KEY, "build", Path::new("."));
+                read_module(&bytes[..len], Path::new("Example.flx"), &KEY, "build", |_| Ok(()));
             assert!(loaded.is_err(), "loaded from {len} of {} bytes", bytes.len());
         }
     }

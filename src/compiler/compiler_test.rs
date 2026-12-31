@@ -711,6 +711,7 @@ fn preload_module_interface_remaps_adt_symbols_across_sessions() {
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     // Session 2: fresh compiler. "Color" will get a different symbol ID.
@@ -778,6 +779,7 @@ fn preload_module_interface_remaps_effect_symbols_across_sessions() {
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     let mut compiler = Compiler::new();
@@ -831,6 +833,7 @@ fn preload_module_interface_inserts_cached_public_schemes() {
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     compiler.preload_module_interface(&interface);
@@ -1163,6 +1166,7 @@ fn preload_module_interface_inserts_cached_borrow_signatures() {
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     compiler.preload_module_interface(&interface);
@@ -1235,6 +1239,7 @@ module Local {
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     compiler.preload_module_interface(&interface);
@@ -1305,6 +1310,7 @@ import Example.StdLog as StdLog
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
     let instance_interface = ModuleInterface {
         module_name: "Example.StdLog".to_string(),
@@ -1346,6 +1352,7 @@ import Example.StdLog as StdLog
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     compiler.preload_module_interface(&class_interface);
@@ -1441,6 +1448,7 @@ module Local {
         ctor_field_names: Default::default(),
         public_ctor_types: Default::default(),
         public_type_aliases: Default::default(),
+        imports: Vec::new(),
     };
 
     compiler.preload_module_interface(&interface);

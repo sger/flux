@@ -240,6 +240,27 @@ pub struct ModuleInterface {
     /// Sorted by alias name for stable fingerprinting.
     #[serde(default)]
     pub public_type_aliases: BTreeMap<String, PublicTypeAliasEntry>,
+    /// The modules this one imports, prelude included, so that a cached module
+    /// needn't be parsed to find them.
+    ///
+    /// Not part of the fingerprint: importers don't depend on it.
+    #[serde(default)]
+    pub imports: Vec<String>,
+}
+
+/// The part of a [`ModuleInterface`] that says whether a cached module is still
+/// valid and what it imports. Reading it skips the exports, which are most of
+/// the file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InterfaceHeader {
+    pub module_name: String,
+    pub source_hash: String,
+    pub compiler_version: String,
+    pub cache_format_version: u16,
+    pub semantic_config_hash: String,
+    pub interface_fingerprint: String,
+    pub dependency_fingerprints: Vec<DependencyFingerprint>,
+    pub imports: Vec<String>,
 }
 
 /// One public transparent type alias, as recorded in a module interface.
@@ -345,6 +366,7 @@ impl ModuleInterface {
             ctor_field_names: BTreeMap::new(),
             public_ctor_types: BTreeMap::new(),
             public_type_aliases: BTreeMap::new(),
+            imports: Vec::new(),
         }
     }
 }

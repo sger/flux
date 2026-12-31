@@ -1,5 +1,4 @@
 use std::{
-    fs,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -14,8 +13,9 @@ use flux::{
     diagnostics::Diagnostic,
     shared::cache_paths::CacheLayout,
     syntax::{
+        interner::Interner,
         lexer::Lexer,
-        module_graph::{GraphBuildResult, ModuleGraph},
+        module_graph::{GraphBuildResult, ModuleGraph, ModuleRoot},
         parser::Parser,
         program::Program,
     },
@@ -32,31 +32,22 @@ pub(crate) struct ProgramContext {
     pub(crate) cache_layout: CacheLayout,
 }
 
-pub(crate) fn build_program_context(
-    path: &str,
-    extra_roots: &[PathBuf],
-    roots_only: bool,
-    cache_layout: CacheLayout,
-    trace_aether: bool,
-    use_native_backend: bool,
-) -> Result<ProgramContext, String> {
-    let source = fs::read_to_string(path).map_err(|e| format!("Error reading {}: {}", path, e))?;
-    build_program_context_from_source(
-        path,
-        source,
-        extra_roots,
-        roots_only,
-        cache_layout,
-        trace_aether,
-        use_native_backend,
-    )
+/// The entry file, parsed, with everything its module graph is built from.
+pub(crate) struct ParsedEntry {
+    pub(crate) source: String,
+    pub(crate) program: Program,
+    pub(crate) interner: Interner,
+    pub(crate) roots: Vec<ModuleRoot>,
+    /// The prelude's import lines, for the user modules it imports.
+    pub(crate) prelude: Vec<(String, String)>,
+    pub(crate) entry_has_errors: bool,
+    pub(crate) manifest_failed: bool,
+    pub(crate) parse_start: Instant,
+    pub(crate) all_diagnostics: Vec<Diagnostic>,
+    pub(crate) entry_path: PathBuf,
+    pub(crate) cache_layout: CacheLayout,
 }
 
-/// Like [`build_program_context`] but parses already-loaded `source` instead of
-/// reading it from disk. `path` is still used for cache layout, module roots, and
-/// diagnostic file tagging, but it need not exist on disk — this powers
-/// `flux eval`, which compiles a synthetic in-memory program rooted at the
-/// current directory.
 /// A manifest that exists but does not resolve is a hard error: the user asked
 /// for a package build and cannot get one.
 fn manifest_diagnostic(message: &str, path: &str) -> flux::diagnostics::Diagnostic {
@@ -69,7 +60,11 @@ fn manifest_diagnostic(message: &str, path: &str) -> flux::diagnostics::Diagnost
     )
 }
 
-pub(crate) fn build_program_context_from_source(
+/// Parses `source` as the entry file at `path`, which need not exist on disk:
+/// `flux eval` compiles a synthetic in-memory program rooted at the current
+/// directory. The path still chooses the cache layout and the module roots, and
+/// names the file in diagnostics.
+pub(crate) fn parse_entry(
     path: &str,
     source: String,
     extra_roots: &[PathBuf],
@@ -77,7 +72,7 @@ pub(crate) fn build_program_context_from_source(
     cache_layout: CacheLayout,
     trace_aether: bool,
     use_native_backend: bool,
-) -> Result<ProgramContext, String> {
+) -> ParsedEntry {
     let entry_path = Path::new(path).to_path_buf();
 
     let parse_start = Instant::now();
@@ -130,29 +125,58 @@ pub(crate) fn build_program_context_from_source(
                 all_diagnostics.push(manifest_diagnostic(&message, path));
                 collect_roots(&entry_path, extra_roots, roots_only)
                     .into_iter()
-                    .map(flux::syntax::module_graph::ModuleRoot::unscoped)
+                    .map(ModuleRoot::unscoped)
                     .collect()
             }
         };
 
-    let mut graph_result =
-        ModuleGraph::build_with_prelude(&entry_path, &program, interner, &roots, &prelude);
-    // A manifest that doesn't resolve leaves the roots unknown, so the graph
-    // can't be trusted either (proposal 0203).
-    graph_result.graph_failed |= manifest_failed;
-    let parse_ms = parse_start.elapsed().as_secs_f64() * 1000.0;
-    let mut graph_diags = std::mem::take(&mut graph_result.diagnostics);
-    tag_and_attach_file(&mut graph_diags, flux::diagnostics::DiagnosticPhase::ModuleGraph, path);
-    all_diagnostics.extend(graph_diags);
-
-    Ok(ProgramContext {
+    ParsedEntry {
         source,
         program,
-        graph_result,
+        interner,
+        roots,
+        prelude,
         entry_has_errors,
-        parse_ms,
+        manifest_failed,
+        parse_start,
         all_diagnostics,
         entry_path,
         cache_layout,
-    })
+    }
+}
+
+impl ParsedEntry {
+    /// Parses every module the entry reaches.
+    pub(crate) fn build_graph(self) -> ProgramContext {
+        let mut all_diagnostics = self.all_diagnostics;
+        let mut graph_result = ModuleGraph::build_with_prelude(
+            &self.entry_path,
+            &self.program,
+            self.interner,
+            &self.roots,
+            &self.prelude,
+        );
+        // A manifest that doesn't resolve leaves the roots unknown, so the graph
+        // can't be trusted either (proposal 0203).
+        graph_result.graph_failed |= self.manifest_failed;
+        let parse_ms = self.parse_start.elapsed().as_secs_f64() * 1000.0;
+        let mut graph_diags = std::mem::take(&mut graph_result.diagnostics);
+        tag_and_attach_file(
+            &mut graph_diags,
+            flux::diagnostics::DiagnosticPhase::ModuleGraph,
+            &self.entry_path.to_string_lossy(),
+        );
+        all_diagnostics.extend(graph_diags);
+
+        ProgramContext {
+            source: self.source,
+            program: self.program,
+            graph_result,
+            entry_has_errors: self.entry_has_errors,
+            parse_ms,
+            all_diagnostics,
+            entry_path: self.entry_path,
+            cache_layout: self.cache_layout,
+        }
+    }
 }

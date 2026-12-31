@@ -244,6 +244,23 @@ let total =
   |> fold(0, T.sum_step)
 ```
 
+## Starting a Cached Program
+
+A module's interface file (`.flxi`) keeps the names of the modules it imports.
+When every module of a program is cached and unchanged, `flux file.flx` parses
+only `file.flx`. It takes the rest of the module graph from the interfaces and
+links the cached bytecode.
+
+The names are looked up on disk again on every run, because adding or deleting
+a file can change which module a name means. Each module's source is still read
+and its hash compared.
+
+This path (`src/driver/pipeline/vm/cached.rs`) never compiles and never reports
+an error. If anything is missing, stale or ambiguous, the program is built the
+usual way, with every module parsed. That covers a run after any edit, because
+compiling one module needs the parsed programs of others. `flux check`, `--native`
+and `--no-cache` never start this way.
+
 ## Common Errors
 
 - `E008 INVALID MODULE NAME`: bad module/alias segment (lowercase first char, underscore, etc.)

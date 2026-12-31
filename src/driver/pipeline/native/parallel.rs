@@ -279,6 +279,7 @@ fn compile_parallel_native_module(
         &source_hash,
         &semantic_config_hash,
         dependency_fingerprints,
+        node.import_names(),
     )
     .ok()
     .flatten();

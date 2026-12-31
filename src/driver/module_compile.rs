@@ -101,7 +101,8 @@ pub(crate) fn build_module_compiler(
 }
 
 /// The interface of `program`, which `compiler` has just compiled. A program
-/// that declares no module has none.
+/// that declares no module has none. `imports` are the names of the modules it
+/// imports.
 #[allow(clippy::result_large_err)]
 pub(crate) fn build_module_interface(
     compiler: &mut Compiler,
@@ -109,6 +110,7 @@ pub(crate) fn build_module_interface(
     source_hash: &[u8; 32],
     semantic_config_hash: &[u8; 32],
     dependency_fingerprints: Vec<DependencyFingerprint>,
+    imports: Vec<String>,
 ) -> Result<Option<ModuleInterface>, Diagnostic> {
     let Some((module_name, module_sym)) = extract_module_name_and_sym(program, &compiler.interner)
     else {
@@ -116,7 +118,7 @@ pub(crate) fn build_module_interface(
     };
     let runtime_contracts = compiler.exported_runtime_contracts();
     let core = compiler.core_for_interface(program)?;
-    Ok(Some(build_interface(
+    let mut interface = build_interface(
         &module_name,
         module_sym,
         source_hash,
@@ -129,7 +131,9 @@ pub(crate) fn build_module_interface(
         dependency_fingerprints,
         &compiler.interner,
         Some(program),
-    )))
+    );
+    interface.imports = imports;
+    Ok(Some(interface))
 }
 
 /// The modules `node` reaches through its imports but doesn't import itself,
@@ -282,7 +286,8 @@ mod tests {
     /// it lowered the module to Core.
     fn interface_of(compiler: &mut Compiler, program: &Program) -> (usize, ModuleInterface) {
         let (lowerings, interface) = count_lowerings(|| {
-            build_module_interface(compiler, program, &[0; 32], &[0; 32], Vec::new()).unwrap()
+            build_module_interface(compiler, program, &[0; 32], &[0; 32], Vec::new(), Vec::new())
+                .unwrap()
         });
         (lowerings, interface.expect("the program declares a module"))
     }

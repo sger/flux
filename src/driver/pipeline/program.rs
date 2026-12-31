@@ -25,11 +25,15 @@ use crate::driver::support::shared::{DiagnosticRenderRequest, emit_diagnostics};
 use crate::driver::{
     flags::DriverFlags,
     mode::{AetherDumpMode, CoreDumpMode, RunGoal},
+    pipeline::vm::{CachedProgram, CachedProgramRequest, link_cached_program},
     reporting::report::print_backend_representation_contract,
     run_program::{
-        backend::vm::{ParallelVmRunRequest, VmRunRequest, run_vm, try_run_parallel_vm},
+        backend::vm::{
+            LinkedVmRunRequest, ParallelVmRunRequest, VmRunRequest, run_linked_vm_program, run_vm,
+            try_run_parallel_vm,
+        },
         dumps::{DumpRequest, handle_dumps},
-        frontend::{ProgramContext, build_program_context, build_program_context_from_source},
+        frontend::{ParsedEntry, ProgramContext, parse_entry},
         modules::{CompileModulesRequest, compile_modules},
     },
     session::DriverSession,
@@ -160,26 +164,17 @@ fn cache_layout_for(request: &RunProgramRequest<'_>) -> CacheLayout {
     if lto { layout.for_lto() } else { layout }
 }
 
-/// Builds the initial run context after frontend parsing and compiler setup.
-fn prepare_run_context(request: RunProgramRequest<'_>) -> Result<RunContext, String> {
-    let context = build_program_context(
-        request.path,
-        &request.session.roots,
-        request.session.roots_only,
-        cache_layout_for(&request),
-        request.flags.runtime.trace_aether,
-        request.flags.is_native_backend(),
-    )?;
-    Ok(finish_run_context(request, context))
+/// Parses the entry file. A file that can't be read is an error.
+fn parse_entry_file(request: RunProgramRequest<'_>) -> Result<ParsedEntry, String> {
+    let source = std::fs::read_to_string(request.path)
+        .map_err(|e| format!("Error reading {}: {}", request.path, e))?;
+    Ok(parse_entry_source(request, source))
 }
 
-/// Like [`prepare_run_context`] but builds from in-memory `source` rather than
-/// reading `request.path` from disk. Powers [`run_from_source`] (`flux eval`).
-fn prepare_run_context_from_source(
-    request: RunProgramRequest<'_>,
-    source: String,
-) -> Result<RunContext, String> {
-    let context = build_program_context_from_source(
+/// Like [`parse_entry_file`] but takes the `source` rather than reading
+/// `request.path` from disk. Powers [`run_from_source`] (`flux eval`).
+fn parse_entry_source(request: RunProgramRequest<'_>, source: String) -> ParsedEntry {
+    parse_entry(
         request.path,
         source,
         &request.session.roots,
@@ -187,8 +182,66 @@ fn prepare_run_context_from_source(
         cache_layout_for(&request),
         request.flags.runtime.trace_aether,
         request.flags.is_native_backend(),
-    )?;
-    Ok(finish_run_context(request, context))
+    )
+}
+
+/// Builds the initial run context: parses the modules the entry reaches and
+/// sets up the compiler.
+fn prepare_run_context(request: RunProgramRequest<'_>, entry: ParsedEntry) -> RunContext {
+    finish_run_context(request, entry.build_graph())
+}
+
+/// Like [`prepare_run_context`] but builds from in-memory `source`.
+fn prepare_run_context_from_source(
+    request: RunProgramRequest<'_>,
+    source: String,
+) -> Result<RunContext, String> {
+    Ok(prepare_run_context(request, parse_entry_source(request, source)))
+}
+
+/// The linked program, when every module of it is cached.
+///
+/// A check compiles for its diagnostics and reads no VM cache, and an entry
+/// with errors has them to report, so neither starts from the cache.
+fn cached_program(entry: &ParsedEntry, request: RunProgramRequest<'_>) -> Option<CachedProgram> {
+    let may_start_cached = should_try_parallel_vm_fast_path(request.flags, true)
+        && request.flags.runtime.goal != RunGoal::Check
+        && !entry.manifest_failed
+        && !has_error_diagnostics(&entry.all_diagnostics);
+    if !may_start_cached {
+        return None;
+    }
+    link_cached_program(CachedProgramRequest {
+        entry,
+        compile: DriverCompileConfig::from(request.session),
+    })
+    .filter(|cached| cached.graph.module_count() > 1)
+}
+
+/// Runs the program without parsing its modules when all of them are cached.
+fn try_run_cached(entry: &ParsedEntry, request: RunProgramRequest<'_>) -> bool {
+    let parse_ms = entry.parse_start.elapsed().as_secs_f64() * 1000.0;
+    let compile_start = Instant::now();
+    let Some(CachedProgram { graph, build }) = cached_program(entry, request) else {
+        return false;
+    };
+    crate::driver::debug_session::configure(request.flags);
+    crate::driver::replay_session::prepare(&graph, &entry.entry_path, request.flags, false);
+    run_linked_vm_program(
+        build,
+        LinkedVmRunRequest {
+            diagnostics: DriverDiagnosticConfig::from(request.session),
+            runtime: DriverRuntimeConfig::from(request.flags),
+            flags: request.flags,
+            all_diagnostics: &entry.all_diagnostics,
+            path: request.path,
+            source: entry.source.as_str(),
+            parse_ms,
+            compile_start,
+            module_count: graph.module_count(),
+        },
+    );
+    true
 }
 
 /// Shared tail of context preparation: turn a parsed [`ProgramContext`] into the
@@ -459,8 +512,12 @@ pub(crate) fn run_file(request: RunProgramRequest<'_>) {
         print_backend_representation_contract();
         return;
     }
-    match prepare_run_context(request) {
-        Ok(mut ctx) => {
+    match parse_entry_file(request) {
+        Ok(entry) => {
+            if try_run_cached(&entry, request) {
+                return;
+            }
+            let mut ctx = prepare_run_context(request, entry);
             if stops_before_compiling(&ctx) {
                 emit_compile_diagnostics_or_exit(&ctx, request);
             }
@@ -731,18 +788,26 @@ pub(crate) fn bootstrap_repl_session(
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::{
-        has_error_diagnostics, merge_programs, should_build_merged_program,
-        should_dispatch_native_backend, should_try_parallel_vm_fast_path,
+        RunProgramRequest, cached_program, has_error_diagnostics, merge_programs, parse_entry_file,
+        prepare_run_context, should_build_merged_program, should_dispatch_native_backend,
+        should_try_parallel_vm_fast_path,
     };
     use crate::{
         diagnostics::{Diagnostic, Severity, position::Span},
         driver::{
             backend::Backend,
+            flags::DriverFlags,
             mode::{AetherDumpMode, CoreDumpMode},
+            pipeline::vm::{VmCompileRequest, compile_vm_modules_parallel},
+            session::DriverSession,
+            shared::{DriverCacheConfig, DriverCompileConfig},
             test_support::base_flags,
         },
         syntax::{
+            module_graph::count_parsed_modules,
             program::Program,
             statement::{ImportExposing, Statement},
             symbol::Symbol,
@@ -809,6 +874,92 @@ mod tests {
         let mut no_cache_flags = base_flags();
         no_cache_flags.cache.no_cache = true;
         assert!(!should_try_parallel_vm_fast_path(&no_cache_flags, true));
+    }
+
+    /// A program of its own folder and cache, for tests of the cached start.
+    struct OnDisk {
+        dir: PathBuf,
+        flags: DriverFlags,
+        session: DriverSession,
+    }
+
+    impl OnDisk {
+        fn new(name: &str, files: &[(&str, &str)]) -> Self {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/test-scratch")
+                .join(format!("{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut flags = base_flags();
+            flags.cache.cache_dir = Some(dir.join("cache"));
+            let session = DriverSession::from(&flags);
+            let program = Self { dir, flags, session };
+            for (file, source) in files {
+                program.write(file, source);
+            }
+            program
+        }
+
+        fn write(&self, file: &str, source: &str) {
+            std::fs::write(self.dir.join(file), source).unwrap();
+        }
+
+        fn with_request<R>(&self, f: impl FnOnce(RunProgramRequest<'_>) -> R) -> R {
+            let path = self.dir.join("main.flx");
+            f(RunProgramRequest {
+                path: path.to_str().unwrap(),
+                flags: &self.flags,
+                session: &self.session,
+            })
+        }
+
+        /// Compiles and links the program as a run does, up to executing it.
+        /// Returns how many modules came from the cache.
+        fn build(&self) -> usize {
+            self.with_request(|request| {
+                let entry = parse_entry_file(request).unwrap();
+                if let Some(cached) = cached_program(&entry, request) {
+                    return cached.build.cached_count;
+                }
+                let mut ctx = prepare_run_context(request, entry);
+                let entry_canonical = std::fs::canonicalize(&ctx.entry_path).ok();
+                let build = compile_vm_modules_parallel(
+                    VmCompileRequest {
+                        graph: &ctx.graph,
+                        entry_canonical: entry_canonical.as_ref(),
+                        graph_interner: &ctx.compiler.interner,
+                        cache: DriverCacheConfig::new(&ctx.cache_layout, false),
+                        compile: DriverCompileConfig::from(request.session),
+                    },
+                    &mut ctx.all_diagnostics,
+                )
+                .unwrap();
+                assert!(!has_error_diagnostics(&ctx.all_diagnostics));
+                build.cached_count
+            })
+        }
+    }
+
+    impl Drop for OnDisk {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const MAIN: &str = "import Lib\nfn main() with IO { print(Lib.twice(4)) }\n";
+    const LIB: &str = "module Lib {\n    public fn twice(n: Int) -> Int { n * 2 }\n}\n";
+
+    #[test]
+    fn a_cached_program_starts_without_parsing_its_modules() {
+        let program = OnDisk::new("cached-start", &[("main.flx", MAIN), ("Lib.flx", LIB)]);
+
+        let (parsed, cached) = count_parsed_modules(|| program.build());
+        assert!(parsed > 10, "a first build parses the prelude and Lib, got {parsed}");
+        assert_eq!(cached, 0);
+
+        let (parsed, cached) = count_parsed_modules(|| program.build());
+        assert!(cached > 10, "the second build takes every module from the cache, got {cached}");
+        assert_eq!(parsed, 0, "nothing changed, so no module needs parsing");
     }
 
     #[test]

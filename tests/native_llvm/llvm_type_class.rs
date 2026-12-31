@@ -339,6 +339,7 @@ fn main() with Console {
                 ctor_field_names: Default::default(),
                 public_ctor_types: Default::default(),
                 public_type_aliases: Default::default(),
+                imports: Vec::new(),
             };
             let instance_interface = ModuleInterface {
                 module_name: "Example.StdLog".to_string(),
@@ -384,6 +385,7 @@ fn main() with Console {
                 ctor_field_names: Default::default(),
                 public_ctor_types: Default::default(),
                 public_type_aliases: Default::default(),
+                imports: Vec::new(),
             };
             vec![class_interface, instance_interface]
         },

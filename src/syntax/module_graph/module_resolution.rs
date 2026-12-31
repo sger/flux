@@ -122,10 +122,25 @@ pub(super) fn parse_program(path: &Path) -> Result<Program, Vec<Diagnostic>> {
     Ok(program)
 }
 
+#[cfg(test)]
+thread_local! {
+    static PARSED_MODULES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many imported modules `f` parses on this thread, and what it returns.
+#[cfg(test)]
+pub(crate) fn count_parsed_modules<R>(f: impl FnOnce() -> R) -> (usize, R) {
+    let before = PARSED_MODULES.with(std::cell::Cell::get);
+    let result = f();
+    (PARSED_MODULES.with(std::cell::Cell::get) - before, result)
+}
+
 pub(super) fn parse_program_with_interner(
     path: &Path,
     interner: Interner,
 ) -> (Option<Program>, Vec<Diagnostic>, Interner) {
+    #[cfg(test)]
+    PARSED_MODULES.with(|parsed| parsed.set(parsed.get() + 1));
     let source = match fs::read_to_string(path) {
         Ok(s) => s,
         Err(err) => {
@@ -222,7 +237,7 @@ pub(super) fn resolve_imports(
     if diagnostics.is_empty() { Ok(edges) } else { Err(diagnostics) }
 }
 
-fn resolve_import_path(
+pub(super) fn resolve_import_path(
     source_path: &Path,
     name: &str,
     position: Position,
@@ -463,7 +478,11 @@ pub(super) fn validate_file_kind(
 ///
 /// Only scoped roots are checked: script mode and `--root` are deliberately
 /// unscoped, so a loose `module Utils` keeps working.
-fn namespace_escape(name: &str, path: &Path, roots: &[ModuleRoot]) -> Option<Diagnostic> {
+pub(super) fn namespace_escape(
+    name: &str,
+    path: &Path,
+    roots: &[ModuleRoot],
+) -> Option<Diagnostic> {
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     // The owning package is the innermost scoped root containing this file, so
     // a package nested inside another's directory is judged by its own rule.

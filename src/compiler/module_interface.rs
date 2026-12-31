@@ -21,9 +21,10 @@ use crate::{
     types::{
         class_env::ClassEnv,
         module_interface::{
-            DependencyFingerprint, DependencyMissReason, MODULE_INTERFACE_FORMAT_VERSION,
-            ModuleInterface, PublicClassEntry, PublicClassMethodEntry, PublicCtorTypeEntry,
-            PublicInstanceEntry, PublicInstanceMethodEntry, PublicTypeAliasEntry,
+            DependencyFingerprint, DependencyMissReason, InterfaceHeader,
+            MODULE_INTERFACE_FORMAT_VERSION, ModuleInterface, PublicClassEntry,
+            PublicClassMethodEntry, PublicCtorTypeEntry, PublicInstanceEntry,
+            PublicInstanceMethodEntry, PublicTypeAliasEntry,
         },
         scheme::Scheme,
     },
@@ -1007,6 +1008,15 @@ pub fn load_cached_interface(
     Err(InterfaceLoadError::NotFound)
 }
 
+/// The header of `source_path`'s cached interface, if this compiler wrote it.
+pub fn load_interface_header(interfaces_dir: &Path, source_path: &Path) -> Option<InterfaceHeader> {
+    let bytes = std::fs::read(interface_path(interfaces_dir, source_path)).ok()?;
+    let header: InterfaceHeader = serde_json::from_slice(&bytes).ok()?;
+    (header.compiler_version == cache_paths::compiler_build_id()
+        && header.cache_format_version == MODULE_INTERFACE_FORMAT_VERSION)
+        .then_some(header)
+}
+
 pub fn dependency_fingerprints_match(interface: &ModuleInterface, interfaces_dir: &Path) -> bool {
     interface.dependency_fingerprints.iter().all(|dependency| {
         let dependency_path = PathBuf::from(&dependency.source_path);
@@ -1456,6 +1466,7 @@ mod tests {
             ctor_field_names: BTreeMap::new(),
             public_ctor_types: BTreeMap::new(),
             public_type_aliases: BTreeMap::new(),
+            imports: Vec::new(),
         };
 
         let json = serde_json::to_string_pretty(&interface).unwrap();

@@ -23,7 +23,11 @@ pub use module_binding::{
 
 use module_order::topo_order;
 pub use module_resolution::ModuleRoot;
-use module_resolution::{normalize_roots, resolve_imports, validate_file_kind};
+#[cfg(test)]
+pub(crate) use module_resolution::count_parsed_modules;
+use module_resolution::{
+    namespace_escape, normalize_roots, resolve_import_path, resolve_imports, validate_file_kind,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ModuleId(String);
@@ -47,15 +51,19 @@ pub enum ModuleKind {
     FlowStdlib,
 }
 
-fn classify_module_kind(program: &Program, interner: &Interner) -> ModuleKind {
-    let module_name = program.statements.iter().find_map(|statement| match statement {
-        crate::syntax::statement::Statement::Module { name, .. } => Some(*name),
-        _ => None,
-    });
+impl ModuleKind {
+    pub fn of_module_named(name: &str) -> Self {
+        if name.starts_with("Flow.") { Self::FlowStdlib } else { Self::User }
+    }
 
-    match module_name.and_then(|name| interner.try_resolve(name)) {
-        Some(name) if name.starts_with("Flow.") => ModuleKind::FlowStdlib,
-        _ => ModuleKind::User,
+    pub fn of_program(program: &Program, interner: &Interner) -> Self {
+        let module_name = program.statements.iter().find_map(|statement| match statement {
+            Statement::Module { name, .. } => Some(*name),
+            _ => None,
+        });
+        module_name
+            .and_then(|name| interner.try_resolve(name))
+            .map_or(Self::User, Self::of_module_named)
     }
 }
 
@@ -98,19 +106,27 @@ pub struct ImportEdge {
     pub target_path: PathBuf,
 }
 
+/// A module of the program. `P` is `()` in a graph built from what the cache
+/// remembers, so code that needs the parsed program can't be handed one.
 #[derive(Debug, Clone)]
-pub struct ModuleNode {
+pub struct ModuleNode<P = Program> {
     pub id: ModuleId,
     pub path: PathBuf,
     pub kind: ModuleKind,
-    pub program: Program,
+    pub program: P,
     pub imports: Vec<ImportEdge>,
 }
 
+impl<P> ModuleNode<P> {
+    pub fn import_names(&self) -> Vec<String> {
+        self.imports.iter().map(|edge| edge.name.clone()).collect()
+    }
+}
+
 #[derive(Debug, Clone)]
-pub struct ModuleGraph {
+pub struct ModuleGraph<P = Program> {
     entry: ModuleId,
-    nodes: HashMap<ModuleId, ModuleNode>,
+    nodes: HashMap<ModuleId, ModuleNode<P>>,
     order: Vec<ModuleId>,
 }
 
@@ -195,7 +211,7 @@ impl ModuleGraph {
 
                 match program {
                     Some(program)
-                        if classify_module_kind(&program, &interner) == ModuleKind::User =>
+                        if ModuleKind::of_program(&program, &interner) == ModuleKind::User =>
                     {
                         let (program, returned_interner) = with_prelude(program, interner, prelude);
                         interner = returned_interner;
@@ -239,7 +255,7 @@ impl ModuleGraph {
                 ModuleNode {
                     id,
                     path: canonical_path,
-                    kind: classify_module_kind(&program, &interner),
+                    kind: ModuleKind::of_program(&program, &interner),
                     program,
                     imports,
                 },
@@ -265,16 +281,119 @@ impl ModuleGraph {
             graph_failed,
         }
     }
+}
 
-    pub fn topo_order(&self) -> Vec<&ModuleNode> {
+/// What the cache remembers of a module.
+pub struct ModuleOutline {
+    pub name: String,
+    pub imports: Vec<String>,
+}
+
+impl ModuleGraph<()> {
+    /// The graph `build_with_prelude` would build, from what `outline_of`
+    /// remembers of each imported module.
+    ///
+    /// The imports are looked up on disk again, because a file that has
+    /// appeared or gone can change which module a name means. `None` when any
+    /// module isn't remembered or anything is wrong with the graph: only the
+    /// full build has the positions to report it.
+    pub fn from_outlines(
+        entry_path: &Path,
+        entry_program: &Program,
+        interner: &Interner,
+        roots: &[ModuleRoot],
+        prelude: &[(String, String)],
+        mut outline_of: impl FnMut(&Path) -> Option<ModuleOutline>,
+    ) -> Option<Self> {
+        let (entry_id, entry_path) = ModuleId::from_path(entry_path);
+        let roots = normalize_roots(roots);
+        validate_file_kind(&entry_path, entry_program, true, &roots, interner).ok()?;
+        let mut entry_imports =
+            resolve_imports(&entry_path, entry_program, &roots, interner).ok()?;
+        entry_imports.sort_by(|a, b| a.target.as_str().cmp(b.target.as_str()));
+
+        let mut resolved: HashMap<String, (ModuleId, PathBuf)> = HashMap::new();
+        let mut pending: Vec<ImportEdge> = entry_imports.clone();
+        let mut nodes = HashMap::from([(
+            entry_id.clone(),
+            ModuleNode {
+                id: entry_id.clone(),
+                path: entry_path,
+                kind: ModuleKind::of_program(entry_program, interner),
+                program: (),
+                imports: entry_imports,
+            },
+        )]);
+        let mut names: HashMap<ModuleId, String> = HashMap::new();
+
+        while let Some(edge) = pending.pop() {
+            if edge.target == entry_id {
+                return None;
+            }
+            if let Some(name) = names.get(&edge.target) {
+                if *name != edge.name {
+                    return None;
+                }
+                continue;
+            }
+            let outline = outline_of(&edge.target_path)?;
+            if outline.name != edge.name
+                || namespace_escape(&outline.name, &edge.target_path, &roots).is_some()
+            {
+                return None;
+            }
+            let kind = ModuleKind::of_module_named(&outline.name);
+            // A prelude module the compiler has gained since is imported by
+            // every user module, though this one doesn't remember it.
+            if kind == ModuleKind::User
+                && !prelude.iter().all(|(module, _)| outline.imports.contains(module))
+            {
+                return None;
+            }
+
+            let mut imports = Vec::with_capacity(outline.imports.len());
+            for name in outline.imports {
+                let (target, target_path) = match resolved.get(&name) {
+                    Some(found) => found.clone(),
+                    None => {
+                        let position = Position::default();
+                        let found =
+                            resolve_import_path(&edge.target_path, &name, position, &roots).ok()?;
+                        resolved.insert(name.clone(), found.clone());
+                        found
+                    }
+                };
+                imports.push(ImportEdge {
+                    name,
+                    position: Position::default(),
+                    target,
+                    target_path,
+                });
+            }
+            imports.sort_by(|a, b| a.target.as_str().cmp(b.target.as_str()));
+            pending.extend(imports.iter().cloned());
+            names.insert(edge.target.clone(), outline.name);
+            nodes.insert(
+                edge.target.clone(),
+                ModuleNode { id: edge.target, path: edge.target_path, kind, program: (), imports },
+            );
+        }
+
+        let order = topo_order(&nodes, &entry_id).ok()?;
+        Some(Self { entry: entry_id, nodes, order })
+    }
+}
+
+impl<P> ModuleGraph<P> {
+    pub fn topo_order(&self) -> Vec<&ModuleNode<P>> {
         self.order.iter().filter_map(|id| self.nodes.get(id)).collect()
     }
 
-    pub fn entry_node(&self) -> Option<&ModuleNode> {
+    pub fn entry_node(&self) -> Option<&ModuleNode<P>> {
         self.nodes.get(&self.entry)
     }
 
-    pub fn topo_levels(&self) -> Vec<Vec<&ModuleNode>> {
+    pub fn topo_levels(&self) -> Vec<Vec<&ModuleNode<P>>> {
         let mut levels: HashMap<&ModuleId, usize> = HashMap::new();
         for module_id in &self.order {
             let node =
@@ -289,7 +408,7 @@ impl ModuleGraph {
         }
 
         let max_level = levels.values().copied().max().unwrap_or(0);
-        let mut grouped: Vec<Vec<&ModuleNode>> = vec![Vec::new(); max_level + 1];
+        let mut grouped: Vec<Vec<&ModuleNode<P>>> = vec![Vec::new(); max_level + 1];
         for module_id in &self.order {
             let level = *levels.get(module_id).expect("topo level should exist for ordered module");
             grouped[level].push(
