@@ -270,7 +270,7 @@ deleted, so that the next build can replace it.
 
 Because of the checksum, storing a module doesn't wait until the file is
 physically on the disk. A power cut can damage a file that was just written, but
-that only costs a recompile. Waiting made a first compile 11 to 25% slower.
+that only costs a recompile. Waiting made a first compile 12 to 33% slower.
 
 ## Common Errors
 
