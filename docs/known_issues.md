@@ -166,6 +166,31 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-410 — An `assert_throws` that isn't a function's last expression is deleted, so a failing test passes
+
+**Severity:** High (a test that should fail passes) · **Area:** which primitives a Core pass may drop (`primop_effect_class`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (054dc5fc, `vm`; 57522034, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** planning Phase 4 of proposal 0213
+
+```flux
+import Flow.Assert exposing (..)
+
+fn main() with IO {
+    assert_throws(\() -> 1, "boom")
+    print("after")
+}
+```
+
+The function doesn't panic, so the program should stop with E1009. It prints
+`"after"` and succeeds. `let _ = assert_throws(...)` is lost too, and so is what
+the function does, such as printing. `Flow.FTest.throws` never checks anything,
+because its call ends in `;`. As a function's last expression, the same call
+works.
+
+The passes drop a `let` that nothing uses if its value does nothing. They decide
+that for a primitive by its effect label, and take one without a label as
+something that only computes. `assert_throws` is such a primitive and has no
+label. Neither have the task, fiber, channel, TCP and HTTP ones, but the library
+calls those through functions, which the passes keep.
+
 ### KI-408 — `run_async`, `try_catch`, `both` and `race` hide the effects of the function they run
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** the signatures in `lib/Flow/Async.flx` and `lib/Flow/Assert.flx` · **Verified:** 2026-12-31 (e50f4067 with KI-272's fix), on the VM · **From:** fixing [KI-272](known_issues_resolved.md#ki-272)
