@@ -184,7 +184,7 @@ impl<'a> InferCtx<'a> {
         span: Span,
     ) -> InferType {
         let object_ty = self.infer_expression(object);
-        match object_ty.apply_type_subst(&self.subst) {
+        match self.settled_type(&object_ty) {
             InferType::Tuple(elements) => {
                 if let Some(element) = elements.get(index) {
                     return element.clone();
@@ -194,21 +194,56 @@ impl<'a> InferCtx<'a> {
                 self.report_tuple_index_out_of_range(elements.len(), index, span);
                 self.alloc_fallback_var()
             }
-            // The same guard the field predicate uses: a receiver that is an
-            // unbound name has already been reported as `E004`, and its type is
-            // a fallback variable rather than something a call site will
-            // determine. Raising a predicate on it adds a second error saying
-            // the projection cannot be resolved, which the reader already knows.
-            InferType::Var(_) if self.is_field_predicate_receiver(object, &object_ty) => {
+            // A name that isn't bound has already been reported as `E004`, and
+            // its type is a fallback variable rather than something a call
+            // site will determine. Raising a predicate on it adds a second
+            // error saying the projection cannot be resolved, which the reader
+            // already knows.
+            InferType::Var(_) if self.is_unbound_name(object) => self.alloc_fallback_var(),
+            InferType::Var(_) | InferType::HktApp(..) | InferType::Assoc(..) => {
                 self.emit_tuple_predicate(&object_ty, index, span)
             }
-            InferType::Var(_) => self.alloc_fallback_var(),
-            _other => {
-                // @KI-322: not reported, because the type can be wrong.
-                self.records.accepted_mismatches.insert(span);
-                self.alloc_fallback_var()
+            // @KI-322: this compiled, and native read the value as a tuple.
+            other => {
+                self.report_not_a_tuple(&other, index, span);
+                self.env.alloc_infer_type_var()
             }
         }
+    }
+
+    /// `ty` as far as it is known by now, with the associated types in it that
+    /// an instance answers replaced by their answers.
+    pub(in crate::ast::type_infer) fn settled_type(&self, ty: &InferType) -> InferType {
+        let ty = ty.apply_type_subst(&self.subst);
+        match self.class_env.as_ref() {
+            Some(env) if crate::types::assoc_type::contains_unreduced(&ty) => {
+                crate::types::assoc_type::normalize_associated_types(&ty, env, self.interner)
+            }
+            _ => ty,
+        }
+    }
+
+    /// Report a projection `.index` of a value of the known type `ty`, which
+    /// is no tuple.
+    pub(in crate::ast::type_infer) fn report_not_a_tuple(
+        &mut self,
+        ty: &InferType,
+        index: usize,
+        span: Span,
+    ) {
+        let ty = self.display_type(ty);
+        self.errors.push(
+            diagnostic_for(&crate::diagnostics::compiler_errors::NOT_A_TUPLE)
+                .with_file(self.file_path.clone())
+                .with_span(span)
+                .with_message(format!(
+                    "`.{index}` reads an element of a tuple, but this value is of type `{ty}`."
+                ))
+                .with_hint_text(
+                    "Read an element of an array or a list with `value[0]`, and a field of a \
+                     record by its name.",
+                ),
+        );
     }
 
     /// Report a projection `.index` of a tuple with only `arity` elements.

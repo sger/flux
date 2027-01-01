@@ -1074,7 +1074,7 @@ fn discharge_field_predicates(ctx: &mut InferCtx<'_>) {
     // `corners(xs)[0]` and then `.1` of it.
     loop {
         let is_known = |c: &constraint::WantedClassConstraint| {
-            !matches!(c.type_args[0].apply_type_subst(&ctx.subst), InferType::Var(_))
+            !matches!(ctx.settled_type(&c.type_args[0]), InferType::Var(_) | InferType::Assoc(..))
         };
         let (known, unknown): (Vec<_>, Vec<_>) = pending.into_iter().partition(is_known);
         if known.is_empty() {
@@ -1098,7 +1098,7 @@ fn discharge_projections(
         let [receiver, field_ty] = constraint.type_args.as_slice() else {
             continue;
         };
-        let resolved_receiver = receiver.apply_type_subst(&ctx.subst);
+        let resolved_receiver = ctx.settled_type(receiver);
         if let constraint::WantedClassConstraintOrigin::TupleProjection { index } =
             constraint.origin
         {
@@ -1141,12 +1141,12 @@ fn discharge_projections(
 /// Discharge one `pair.<index>` predicate against the receiver as it finally
 /// stands (Proposal 0185 stage 5).
 ///
-/// Three outcomes, and the last two are the point of the predicate. A tuple
+/// Four outcomes, and the last three are the point of the predicate. A tuple
 /// wide enough projects, and the element type is unified into the access so it
 /// propagates. A tuple too narrow is an out-of-range projection, which the
 /// guessed tuple shape used to accept by silently widening the receiver. A
-/// receiver still unknown is reported rather than left: nothing after this can
-/// decide it.
+/// known type that is no tuple has no such element. A receiver still unknown
+/// is reported rather than left: nothing after this can decide it.
 fn discharge_tuple_predicate(
     ctx: &mut InferCtx<'_>,
     constraint: &constraint::WantedClassConstraint,
@@ -1162,6 +1162,11 @@ fn discharge_tuple_predicate(
             }
             None => ctx.report_tuple_index_out_of_range(elements.len(), index, constraint.span),
         }
+        return;
+    }
+
+    if !matches!(receiver, InferType::Var(_) | InferType::HktApp(..) | InferType::Assoc(..)) {
+        ctx.report_not_a_tuple(receiver, index, constraint.span);
         return;
     }
 

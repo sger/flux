@@ -1153,6 +1153,18 @@ pub const INVALID_INDEXING: ErrorCode = ErrorCode {
     hint: Some("Arrays, lists and tuples are indexed by an `Int`, and a map by one of its keys."),
 };
 
+/// Reading a numbered element, `value.0`, of a value that is no tuple (KI-322).
+pub const NOT_A_TUPLE: ErrorCode = ErrorCode {
+    code: "E495",
+    title: "NOT A TUPLE",
+    error_type: ErrorType::Compiler,
+    message: "Only a tuple has numbered elements.",
+    hint: Some(
+        "Read an element of an array or a list with `value[0]`, and a field of a record by its \
+         name.",
+    ),
+};
+
 /// Proposal 0183 R3: dictionary resolution ran out of budget.
 ///
 /// An instance context that grows its argument at every step —

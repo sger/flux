@@ -57,7 +57,7 @@ impl<'a> InferCtx<'a> {
     ) -> InferType {
         let left_ty = self.infer_expression(left);
         let index_ty = self.infer_expression(index);
-        let collection = left_ty.apply_type_subst(&self.subst);
+        let collection = self.settled_type(&left_ty);
         let key = match index {
             Expression::Integer { value, .. } => {
                 usize::try_from(*value).map_or(IndexKey::Computed, IndexKey::Literal)
@@ -135,7 +135,7 @@ impl<'a> InferCtx<'a> {
         loop {
             let before = unsolved.len();
             unsolved.retain(|(args, key)| {
-                let collection = args[0].apply_type_subst(&self.subst);
+                let collection = self.settled_type(&args[0]);
                 match Indexing::of(&collection, *key) {
                     Indexing::Collection(indexed) => {
                         self.unify_silent(&indexed.key, &args[1]);
@@ -163,7 +163,7 @@ impl<'a> InferCtx<'a> {
         let [collection, index_ty, element] = constraint.type_args.as_slice() else {
             return;
         };
-        let collection = collection.apply_type_subst(&self.subst);
+        let collection = self.settled_type(collection);
         match Indexing::of(&collection, key) {
             Indexing::Collection(indexed) => {
                 if !self.same_after_unifying(&indexed.key, index_ty) {
@@ -209,7 +209,11 @@ impl<'a> InferCtx<'a> {
             diagnostic_for(&crate::diagnostics::compiler_errors::INVALID_INDEXING)
                 .with_file(self.file_path.clone())
                 .with_span(span)
-                .with_message(message),
+                .with_message(message)
+                .with_hint_text(
+                    "Arrays, lists and tuples are indexed by an `Int`, and a map by one of its \
+                     keys.",
+                ),
         );
     }
 }
