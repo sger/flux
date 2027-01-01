@@ -1,4 +1,5 @@
-//! The value rules of the typed lint (proposal 0213, rules 1 to 7).
+//! The value and effect rules of the typed lint (proposal 0213, rules 1 to 7
+//! and 9 to 12).
 //!
 //! Works out the type of each expression from its parts,
 //! and compares it with the type its surroundings need. Core at this point
@@ -11,6 +12,10 @@
 //! of an expression Core doesn't record, and so does one inference let
 //! disagree with its surroundings
 //! ([`CoreProgram::accepted_mismatches`]).
+//!
+//! An effect row is a limit: a function may do less than its type says. The
+//! effects of a function's code are those it performs and those of the
+//! functions it calls, less what a handler around them handles.
 //!
 //! An `intrinsic fn` is its own primitive's signature, so a primitive with a
 //! recorded type is trusted. The rest are the operators and literals lowering
@@ -26,10 +31,13 @@ use crate::{
     core::{
         AssocTable, CoreBinder, CoreBinderId, CoreDef, CoreEffectRow, CoreExpr, CoreHandler,
         CorePat, CorePrimOp, CoreProgram, CoreTag, CoreType, CtorTable, DictTable, TypeComparison,
-        TypeId, TypeTable, display::describe_types, signatures::Signature, type_of::lit_type,
+        TypeId, TypeTable,
+        display::describe_types,
+        signatures::Signature,
+        type_of::{Effects, declared_primitive, lit_type, unknown_row},
     },
     diagnostics::position::Span,
-    syntax::{Identifier, interner::Interner},
+    syntax::{Identifier, builtin_effects::PANIC, interner::Interner},
     types::{TypeVarId, kind::Kind},
 };
 
@@ -160,6 +168,7 @@ pub fn check_definition(
 struct Checker<'a> {
     program: TypeContext<'a>,
     interner: &'a Interner,
+    panic: Option<Identifier>,
     /// The type of each local binder in scope, by its id.
     binders: Vec<Option<TypeId>>,
     /// What each binder in scope replaced in `binders`, to put back when it
@@ -167,7 +176,11 @@ struct Checker<'a> {
     shadowed: Vec<(CoreBinderId, Option<TypeId>)>,
     globals: &'a Globals,
     /// The type variables the enclosing `TyLam`s bind.
-    rigid: Vec<TypeVarId>,
+    rigid: Vec<(TypeVarId, &'a Kind)>,
+    /// The effects of the code being checked in each enclosing function, and
+    /// in each handler's body. The first is code outside any function, which
+    /// no row limits.
+    effects: Vec<Effects>,
     /// The result type of each enclosing function, for `return`.
     results: Vec<Option<&'a CoreType>>,
     /// Whether inference let the expression being checked disagree with its
@@ -183,10 +196,12 @@ impl<'a> Checker<'a> {
         Self {
             program,
             interner,
+            panic: interner.lookup(PANIC),
             binders: Vec::new(),
             shadowed: Vec::new(),
             globals,
             rigid: Vec::new(),
+            effects: vec![Effects::default()],
             results: Vec::new(),
             accepted: false,
             errors: Vec::new(),
@@ -240,15 +255,35 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn is_rigid(&self, var: TypeVarId) -> bool {
+        self.rigid.iter().any(|(rigid, _)| *rigid == var)
+    }
+
     /// Whether `ty` could be any type.
     fn is_unknown(&self, ty: &CoreType) -> bool {
         match ty {
-            CoreType::Var(var) => !self.rigid.contains(var),
+            CoreType::Var(var) => !self.is_rigid(*var),
             CoreType::App(head, _) => self.is_unknown(head),
             CoreType::Assoc(_, _, args) => {
-                args.iter().flat_map(CoreType::free_type_vars).any(|var| !self.rigid.contains(&var))
+                args.iter().flat_map(CoreType::free_type_vars).any(|var| !self.is_rigid(var))
             }
             _ => false,
+        }
+    }
+
+    /// Whether `ty` can be an argument of kind `kind`. A data type's arity
+    /// isn't recorded where it is used, nor the kind of a variable inference
+    /// left unsolved, so those are allowed.
+    fn has_kind(&self, ty: &CoreType, kind: &Kind) -> bool {
+        match ty {
+            CoreType::Var(var) => {
+                let rigid = self.rigid.iter().rev().find(|(rigid, _)| rigid == var);
+                rigid.is_none_or(|(_, own)| (**own == Kind::Effect) == (*kind == Kind::Effect))
+            }
+            CoreType::Row(_) => *kind == Kind::Effect,
+            CoreType::Con(_) => matches!(kind, Kind::Arrow(..)),
+            CoreType::Adt(..) | CoreType::App(..) => *kind != Kind::Effect,
+            _ => *kind == Kind::Type,
         }
     }
 
@@ -267,18 +302,22 @@ impl<'a> Checker<'a> {
         self.interner.try_resolve(name).unwrap_or("?")
     }
 
-    fn same(&mut self, a: &CoreType, b: &CoreType) -> bool {
+    /// The rule broken by using a value of type `found` as an `expected`,
+    /// where `rule` is the one for values.
+    fn broken(&mut self, rule: Rule, found: &CoreType, expected: &CoreType) -> Option<Rule> {
         let rigid = &self.rigid;
-        let is_rigid = |var| rigid.contains(&var);
+        let is_rigid = |var| rigid.iter().any(|(rigid, _)| *rigid == var);
         let mut comparison = TypeComparison::new(self.program.assocs, &is_rigid);
-        let same = comparison.same(a, b);
-        let used_unsolved = comparison.used_unsolved;
-        self.unsolved += usize::from(same && used_unsolved);
-        same
+        comparison.unlisted = self.panic;
+        if comparison.fits(found, expected) {
+            self.unsolved += usize::from(comparison.used_unsolved);
+            return None;
+        }
+        Some(if comparison.same(found, expected) { Rule::EffectMismatch } else { rule })
     }
 
-    /// Reports `rule` unless `found` is `expected`. `what` says which value
-    /// has the type `found`.
+    /// Reports `rule`, or the effect rules, unless a value of type `found` can
+    /// be used as an `expected`. `what` says which value it is.
     fn expect(
         &mut self,
         rule: Rule,
@@ -289,7 +328,7 @@ impl<'a> Checker<'a> {
         let Some(found) = found else {
             return;
         };
-        if !self.same(found, expected) {
+        if let Some(rule) = self.broken(rule, found, expected) {
             let what = what(self);
             let [found, expected] = describe_types([found, expected], self.interner);
             self.report(rule, format!("{what} is `{found}`, but `{expected}` is needed"));
@@ -305,6 +344,17 @@ impl<'a> Checker<'a> {
         callee: impl Fn(&Self) -> String,
     ) {
         let found: Vec<_> = args.iter().map(|arg| self.expr(arg)).collect();
+        self.given(rule, &found, params, callee);
+    }
+
+    /// Checks values of the types `found` against `params`, one each.
+    fn given(
+        &mut self,
+        rule: Rule,
+        found: &[Ty<'_>],
+        params: &[CoreType],
+        callee: impl Fn(&Self) -> String,
+    ) {
         if found.len() != params.len() {
             let message =
                 format!("{} takes {} values, not {}", callee(self), params.len(), found.len());
@@ -420,7 +470,7 @@ impl<'a> Checker<'a> {
             }
             CoreExpr::TyLam { vars, expr, .. } => {
                 let outer = self.rigid.len();
-                self.rigid.extend(vars.iter().map(|(var, _)| *var));
+                self.rigid.extend(vars.iter().map(|(var, kind)| (*var, kind)));
                 let body = self.expr(expr);
                 self.rigid.truncate(outer);
                 let body = body.map_or(UNKNOWN.clone(), Cow::into_owned);
@@ -448,14 +498,22 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks `expr`, which Core records as having the type `ty`.
-    fn recorded(&mut self, expr: &'a CoreExpr, ty: &'a CoreType) {
+    /// Checks `expr`, which Core records as having the type `ty`, and returns
+    /// its own type where that can say more.
+    fn recorded(&mut self, expr: &'a CoreExpr, ty: &'a CoreType) -> Ty<'a> {
         let found = match expr {
-            CoreExpr::Con { tag, fields, .. } => return self.constructor(tag, fields, ty),
-            CoreExpr::PrimOp { op, args, .. } => return self.recorded_primitive(*op, args, ty),
-            CoreExpr::MemberAccess { .. } => return,
+            CoreExpr::Con { tag, fields, .. } => {
+                self.constructor(tag, fields, ty);
+                return None;
+            }
+            CoreExpr::PrimOp { op, args, .. } => {
+                self.recorded_primitive(*op, args, ty);
+                return None;
+            }
+            CoreExpr::MemberAccess { .. } => return None,
             CoreExpr::Var { var, .. } if var.binder.is_none() => {
-                return self.global(var.name, ty);
+                self.global(var.name, ty);
+                return None;
             }
             CoreExpr::Handle { body, effect, parameter, handlers, .. } => {
                 self.handle(body, *effect, parameter.as_deref(), handlers, Some(ty))
@@ -466,6 +524,7 @@ impl<'a> Checker<'a> {
             Some(name) => format!("`{}`", this.name(name)),
             None => "an expression".to_string(),
         });
+        found
     }
 
     /// Rule 1 for a name used at `ty` that isn't resolved to a binder. One
@@ -501,7 +560,9 @@ impl<'a> Checker<'a> {
     ) -> CoreType {
         params.iter().for_each(|param| self.bind(param));
         self.results.push(result_ty);
+        self.effects.push(Effects::default());
         let found = self.expr(body);
+        let row = self.row_of_body();
         self.results.pop();
         let result = match result_ty {
             Some(expected) => {
@@ -514,7 +575,31 @@ impl<'a> Checker<'a> {
         };
         let params =
             params.iter().map(|param| self.bound(param.id).unwrap_or(&UNKNOWN).clone()).collect();
-        CoreType::Function(params, CoreEffectRow::pure(), Box::new(result))
+        CoreType::Function(params, row, Box::new(result))
+    }
+
+    /// Rule 9: the row of the function whose body was just checked.
+    fn row_of_body(&mut self) -> CoreEffectRow {
+        let Effects { labels, tails } = self.effects.pop().unwrap_or_default();
+        let (rigid, unsolved): (Vec<_>, Vec<_>) =
+            tails.into_iter().partition(|tail| self.is_rigid(*tail));
+        if rigid.len() > 1 {
+            let rows: Vec<_> = rigid
+                .iter()
+                .map(|tail| CoreType::Row(CoreEffectRow::new([], Some(*tail))))
+                .collect();
+            let [rows] = describe_types([&CoreType::Tuple(rows)], self.interner);
+            let message = format!("a function's body performs all of `{rows}`, and no row can");
+            self.report(Rule::EffectMismatch, message);
+        }
+        CoreEffectRow::new(labels, rigid.first().or(unsolved.first()).copied())
+    }
+
+    /// Adds the effects of calling a function of row `row`.
+    fn performs(&mut self, row: &CoreEffectRow) {
+        if let Some(effects) = self.effects.last_mut() {
+            effects.add_row(row);
+        }
     }
 
     /// Rule 2: a call gives each parameter an argument of its type.
@@ -523,17 +608,31 @@ impl<'a> Checker<'a> {
             Some(name) => format!("a call to `{}`", this.name(name)),
             None => "a call".to_string(),
         };
-        let found = self.expr(func)?;
+        // The type recorded for a callee can allow all that the caller does,
+        // where inference didn't know the callee yet. Its own type is exact.
+        let mut own_row = None;
+        let found = match func {
+            CoreExpr::Typed { expr, ty, .. } if *ty != TypeId::UNKNOWN => {
+                let ty = self.program.types.get(*ty);
+                if let Some(CoreType::Function(_, row, _)) = self.recorded(expr, ty).as_deref() {
+                    own_row = Some(row.clone());
+                }
+                Cow::Borrowed(ty)
+            }
+            func => self.expr(func)?,
+        };
         let function = self.reduced(&found).into_owned();
         match &function {
-            CoreType::Function(params, _, result) => {
+            CoreType::Function(params, row, result) => {
                 self.arguments(Rule::CallMismatch, args, params, callee);
+                self.performs(own_row.as_ref().unwrap_or(row));
                 Some(Cow::Owned(result.as_ref().clone()))
             }
             other => {
                 args.iter().for_each(|arg| drop(self.expr(arg)));
                 if self.is_unknown(other) {
                     self.unsolved += 1;
+                    self.performs(&unknown_row());
                 } else {
                     let [other] = describe_types([other], self.interner);
                     let message = format!("{} calls a `{other}`", callee(self));
@@ -561,7 +660,7 @@ impl<'a> Checker<'a> {
             return UNKNOWN.clone();
         }
         for ((_, kind), ty) in vars.iter().zip(tys) {
-            if !has_kind(ty, kind) {
+            if !self.has_kind(ty, kind) {
                 let [ty] = describe_types([ty], self.interner);
                 let message = format!("the type argument `{ty}` doesn't have the kind {kind:?}");
                 self.report(Rule::TypeArgMismatch, message);
@@ -678,7 +777,7 @@ impl<'a> Checker<'a> {
                     .collect(),
             ),
             (CorePrimOp::MakeTuple, CoreType::Dict(..)) => self.program.dicts.fields_at(&ty),
-            _ => self.declared_params(op, &ty).filter(|params| params.len() == args.len()),
+            _ => return self.declared_primitive(op, args, &ty),
         };
         match parts {
             Some(parts) => {
@@ -688,24 +787,16 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// What a primitive that was a call takes when it returns a `result`. A
-    /// type variable the result doesn't say stands for any type.
-    fn declared_params(&self, op: CorePrimOp, result: &CoreType) -> Option<Vec<CoreType>> {
-        let declared = self.program.primitives.get(&op)?.as_ref()?;
-        let (vars, body) = match declared {
-            CoreType::Forall(vars, body) => (vars.as_slice(), body.as_ref()),
-            body => (&[][..], body),
-        };
-        let CoreType::Function(params, _, returned) = body else {
-            return None;
-        };
-        let bound = vars.iter().map(|(var, _)| *var).collect();
-        let mut args = HashMap::new();
-        returned.match_instance(result, &bound, &mut args);
-        for (var, _) in vars {
-            args.entry(*var).or_insert_with(|| UNKNOWN.clone());
+    /// Rules 6 and 9 for a primitive that was a call to an `intrinsic fn` and
+    /// returns a `result`.
+    fn declared_primitive(&mut self, op: CorePrimOp, args: &'a [CoreExpr], result: &CoreType) {
+        let found: Vec<_> = args.iter().map(|arg| self.expr(arg)).collect();
+        let types = found.iter().map(Option::as_deref);
+        if let Some((params, row)) = declared_primitive(self.program.primitives, op, result, types)
+        {
+            self.given(Rule::PrimOpMismatch, &found, &params, |_| format!("`{op:?}`"));
+            self.performs(&row);
         }
-        Some(params.iter().map(|param| param.substitute(&args)).collect())
     }
 
     /// Rule 6 for a primitive lowering writes itself.
@@ -807,6 +898,7 @@ impl<'a> Checker<'a> {
             Some(signature) => signature.clone(),
             None => UNKNOWN.clone(),
         };
+        self.performs(&CoreEffectRow::new([effect], None));
         let CoreType::Function(params, _, result) = signature else {
             args.iter().for_each(|arg| drop(self.expr(arg)));
             self.unsolved += 1;
@@ -830,7 +922,13 @@ impl<'a> Checker<'a> {
         ty: Option<&'a CoreType>,
     ) -> Ty<'a> {
         let state = parameter.map(|parameter| self.expr(parameter));
+        self.effects.push(Effects::default());
         let body = self.expr(body);
+        let mut effects = self.effects.pop().unwrap_or_default();
+        effects.handled(effect);
+        if let Some(around) = self.effects.last_mut() {
+            around.add(&effects);
+        }
         let result = ty.map(Cow::Borrowed).or_else(|| body.clone());
         let result = result.unwrap_or(Cow::Borrowed(&UNKNOWN));
         self.expect(Rule::OperationMismatch, &body, &result, |this| {
@@ -907,17 +1005,5 @@ fn name_of(expr: &CoreExpr) -> Option<Identifier> {
         CoreExpr::MemberAccess { member, .. } => Some(*member),
         CoreExpr::TyApp { expr, .. } | CoreExpr::Typed { expr, .. } => name_of(expr),
         _ => None,
-    }
-}
-
-/// Whether `ty` can be an argument of kind `kind`. A variable's kind isn't
-/// recorded where it is used, nor a data type's arity, so those are allowed.
-fn has_kind(ty: &CoreType, kind: &Kind) -> bool {
-    match ty {
-        CoreType::Var(_) => true,
-        CoreType::Row(_) => *kind == Kind::Effect,
-        CoreType::Con(_) => matches!(kind, Kind::Arrow(..)),
-        CoreType::Adt(..) | CoreType::App(..) => *kind != Kind::Effect,
-        _ => *kind == Kind::Type,
     }
 }

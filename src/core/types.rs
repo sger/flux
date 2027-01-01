@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 use super::FluxRep;
 use crate::{
-    syntax::{Identifier, data_variant::DataVariant, interner::Interner},
+    ast::type_infer::expand_type_effect_aliases,
+    syntax::{Identifier, data_variant::DataVariant, effect_expr::EffectExpr, interner::Interner},
     types::{
         TypeVarId,
         assoc_type::normalize_associated_types,
@@ -99,7 +100,7 @@ impl CoreEffectRow {
 
     /// This row with its tail replaced by what `subst` maps it to: another
     /// variable, or a row whose labels join this one's.
-    fn substitute(&self, subst: &HashMap<TypeVarId, CoreType>) -> Self {
+    pub fn substitute(&self, subst: &HashMap<TypeVarId, CoreType>) -> Self {
         match self.tail.and_then(|tail| subst.get(&tail)) {
             Some(CoreType::Var(renamed)) => {
                 Self { labels: self.labels.clone(), tail: Some(*renamed) }
@@ -377,6 +378,19 @@ impl CoreType {
         }
     }
 
+    /// Whether calling this function performs fewer effects by name than
+    /// calling `other`.
+    pub fn lists_fewer_effects(&self, other: &CoreType) -> bool {
+        match (self, other) {
+            (CoreType::Forall(_, a), _) => a.lists_fewer_effects(other),
+            (_, CoreType::Forall(_, b)) => self.lists_fewer_effects(b),
+            (CoreType::Function(_, a, _), CoreType::Function(_, b, _)) => {
+                a.labels.len() < b.labels.len()
+            }
+            _ => false,
+        }
+    }
+
     /// The type variables free in this type, row tails included.
     pub fn free_type_vars(&self) -> BTreeSet<TypeVarId> {
         let mut kinds = BTreeMap::new();
@@ -630,11 +644,16 @@ pub struct DictTable {
 
 impl DictTable {
     /// The dictionary type of each class in `env` whose signatures convert.
-    pub fn from_class_env(env: &ClassEnv, interner: &Interner) -> Self {
+    /// `aliases` are the effect aliases those signatures may be written with.
+    pub fn from_class_env(
+        env: &ClassEnv,
+        aliases: &HashMap<Identifier, EffectExpr>,
+        interner: &Interner,
+    ) -> Self {
         let dicts = env
             .classes
             .iter()
-            .filter_map(|(&id, class)| Some((id, Self::dict_type(class, env, interner)?)))
+            .filter_map(|(&id, class)| Some((id, Self::dict_type(class, env, aliases, interner)?)))
             .collect();
         Self { dicts }
     }
@@ -655,7 +674,12 @@ impl DictTable {
     /// Class parameter `i` is variable `i`, the numbering
     /// [`MethodSig::infer_type`](crate::types::class_env::MethodSig::infer_type)
     /// uses, so the variables past the class's are a method's own.
-    fn dict_type(class: &ClassDef, env: &ClassEnv, interner: &Interner) -> Option<DictType> {
+    fn dict_type(
+        class: &ClassDef,
+        env: &ClassEnv,
+        aliases: &HashMap<Identifier, EffectExpr>,
+        interner: &Interner,
+    ) -> Option<DictType> {
         let params: Vec<TypeVarId> = (0..class.type_params.len())
             .map(|i| TypeVarId::try_from(i).ok())
             .collect::<Option<_>>()?;
@@ -686,6 +710,7 @@ impl DictTable {
                 )?,
             };
             let signature = normalize_associated_types(&signature, env, interner);
+            let signature = expand_type_effect_aliases(&signature, aliases);
             let signature = CoreType::from_infer(&signature);
             let own: Vec<_> = signature
                 .free_type_vars()
@@ -794,15 +819,37 @@ impl AssocTable {
     }
 }
 
+/// How [`TypeComparison`] compares the effect rows of the types it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rows {
+    Ignored,
+    Equal,
+    /// The left row's effects are among the right one's.
+    Within,
+    /// The right row's effects are among the left one's.
+    Around,
+}
+
+/// Which of the two types being compared a row is in.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
+
 /// Compares types as the typed lint does (proposal 0213): exactly, up to the
 /// names of `Forall`'s variables, since unification only ever makes two types
 /// equal. There are two exceptions:
 ///
-/// - effect rows are not compared until Phase 4;
+/// - an effect row is a limit, so [`Self::fits`] accepts a function that does
+///   less than is expected, and [`Self::same`] doesn't look at rows;
 /// - a variable that isn't rigid is one inference left unsolved, such as the
-///   element of an empty list nobody uses. It stands for any type.
+///   element of an empty list nobody uses. It stands for any type or row.
 pub struct TypeComparison<'a> {
     assocs: &'a AssocTable,
+    rows: Rows,
+    /// `Panic`, which any function may do without its row saying so.
+    pub unlisted: Option<Identifier>,
     /// The variables that stand for a type of their own: those a `TyLam`
     /// around the code binds.
     is_rigid: &'a dyn Fn(TypeVarId) -> bool,
@@ -819,6 +866,8 @@ impl<'a> TypeComparison<'a> {
     pub fn new(assocs: &'a AssocTable, is_rigid: &'a dyn Fn(TypeVarId) -> bool) -> Self {
         Self {
             assocs,
+            rows: Rows::Ignored,
+            unlisted: None,
             is_rigid,
             pairs: Vec::new(),
             left: Vec::new(),
@@ -827,7 +876,43 @@ impl<'a> TypeComparison<'a> {
         }
     }
 
+    /// Whether `a` and `b` are one type, whatever effects their functions have.
     pub fn same(&mut self, a: &CoreType, b: &CoreType) -> bool {
+        self.compare_with(Rows::Ignored, |this| this.compare(a, b))
+    }
+
+    /// Whether a value of type `found` can be used as an `expected`: they are
+    /// one type, and its functions do no more than is allowed there.
+    pub fn fits(&mut self, found: &CoreType, expected: &CoreType) -> bool {
+        self.compare_with(Rows::Within, |this| this.compare(found, expected))
+    }
+
+    fn compare_with<R>(&mut self, rows: Rows, compare: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.rows, rows);
+        let result = compare(self);
+        self.rows = outer;
+        result
+    }
+
+    /// Compares what a function takes: one that may be given more than is
+    /// expected can stand in for one that is given less.
+    fn all_taken(&mut self, a: &[CoreType], b: &[CoreType]) -> bool {
+        let rows = match self.rows {
+            Rows::Within => Rows::Around,
+            Rows::Around => Rows::Within,
+            rows => rows,
+        };
+        self.compare_with(rows, |this| this.all_same(a, b))
+    }
+
+    /// Compares the arguments of a data type or a class, which can use them as
+    /// a parameter or as a result.
+    fn all_equal(&mut self, a: &[CoreType], b: &[CoreType]) -> bool {
+        let rows = if self.rows == Rows::Ignored { Rows::Ignored } else { Rows::Equal };
+        self.compare_with(rows, |this| this.all_same(a, b))
+    }
+
+    fn compare(&mut self, a: &CoreType, b: &CoreType) -> bool {
         match (a, b) {
             (CoreType::Var(a), CoreType::Var(b)) if a == b && !self.is_bound(*a, *b) => true,
             (CoreType::Var(a), CoreType::Var(b)) if self.is_bound(*a, *b) => {
@@ -837,14 +922,14 @@ impl<'a> TypeComparison<'a> {
             (_, CoreType::Var(var)) if self.is_unsolved(*var, &self.right) => self.unsolved(),
             (CoreType::Assoc(class, name, args), other) => {
                 if let Some(reduced) = self.assocs.reduce(*class, *name, args) {
-                    return self.same(&reduced, other);
+                    return self.compare(&reduced, other);
                 }
                 match other {
                     CoreType::Assoc(class_b, name_b, args_b) => {
                         if let Some(reduced) = self.assocs.reduce(*class_b, *name_b, args_b) {
-                            return self.same(a, &reduced);
+                            return self.compare(a, &reduced);
                         }
-                        (class == class_b && name == name_b && self.all_same(args, args_b))
+                        (class == class_b && name == name_b && self.all_equal(args, args_b))
                             || self.is_stuck(args)
                             || self.is_stuck(args_b)
                     }
@@ -853,7 +938,7 @@ impl<'a> TypeComparison<'a> {
             }
             (_, CoreType::Assoc(class, name, args)) => {
                 match self.assocs.reduce(*class, *name, args) {
-                    Some(reduced) => self.same(a, &reduced),
+                    Some(reduced) => self.compare(a, &reduced),
                     None => self.is_stuck(args),
                 }
             }
@@ -863,7 +948,7 @@ impl<'a> TypeComparison<'a> {
                 let (CoreType::App(_, args_a), CoreType::App(_, args_b)) = (a, b) else {
                     unreachable!("both are applications");
                 };
-                self.same(head_a, head_b) && self.all_same(args_a, args_b)
+                self.compare(head_a, head_b) && self.all_equal(args_a, args_b)
             }
             (CoreType::App(head, _), _) | (_, CoreType::App(head, _)) => {
                 self.has_unsolved_head(head) && self.unsolved()
@@ -872,34 +957,84 @@ impl<'a> TypeComparison<'a> {
                 let depths = (self.pairs.len(), self.left.len(), self.right.len());
                 self.left.extend(vars_a.iter().map(|(var, _)| *var));
                 self.right.extend(vars_b.iter().map(|(var, _)| *var));
-                let same = vars_a.len() == vars_b.len() && self.same(a, b);
+                let same = vars_a.len() == vars_b.len() && self.compare(a, b);
                 self.pairs.truncate(depths.0);
                 self.left.truncate(depths.1);
                 self.right.truncate(depths.2);
                 same
             }
-            (CoreType::Function(params_a, _, ret_a), CoreType::Function(params_b, _, ret_b)) => {
-                self.all_same(params_a, params_b) && self.same(ret_a, ret_b)
+            (
+                CoreType::Function(params_a, row_a, ret_a),
+                CoreType::Function(params_b, row_b, ret_b),
+            ) => {
+                self.all_taken(params_a, params_b)
+                    && self.compare_rows(row_a, row_b)
+                    && self.compare(ret_a, ret_b)
             }
             (CoreType::List(a), CoreType::List(b))
             | (CoreType::Array(a), CoreType::Array(b))
-            | (CoreType::Option(a), CoreType::Option(b)) => self.same(a, b),
+            | (CoreType::Option(a), CoreType::Option(b)) => self.compare(a, b),
             (CoreType::Either(a, b), CoreType::Either(c, d))
-            | (CoreType::Map(a, b), CoreType::Map(c, d)) => self.same(a, c) && self.same(b, d),
+            | (CoreType::Map(a, b), CoreType::Map(c, d)) => {
+                self.compare(a, c) && self.compare(b, d)
+            }
             (CoreType::Tuple(a), CoreType::Tuple(b)) => self.all_same(a, b),
             (CoreType::Adt(a, args), CoreType::Adt(b, others)) => {
-                a == b && self.all_same(args, others)
+                a == b && self.all_equal(args, others)
             }
             (CoreType::Dict(a, args), CoreType::Dict(b, others)) => {
-                a == b && self.all_same(args, others)
+                a == b && self.all_equal(args, others)
             }
-            (CoreType::Row(_), CoreType::Row(_)) => true,
+            (CoreType::Row(a), CoreType::Row(b)) => self.compare_rows(a, b),
             _ => a == b,
         }
     }
 
     fn all_same(&mut self, a: &[CoreType], b: &[CoreType]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.same(a, b))
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.compare(a, b))
+    }
+
+    fn compare_rows(&mut self, a: &CoreEffectRow, b: &CoreEffectRow) -> bool {
+        match self.rows {
+            Rows::Ignored => true,
+            Rows::Within => self.labels_within(a, b, Side::Right) && self.tails(a.tail, b.tail),
+            Rows::Around => self.labels_within(b, a, Side::Left) && self.tails(a.tail, b.tail),
+            Rows::Equal => {
+                self.labels_within(a, b, Side::Right)
+                    && self.labels_within(b, a, Side::Left)
+                    && self.tails(a.tail, b.tail)
+            }
+        }
+    }
+
+    /// Whether `limit`, the row on the side `side`, allows each effect `row`
+    /// names.
+    fn labels_within(&mut self, row: &CoreEffectRow, limit: &CoreEffectRow, side: Side) -> bool {
+        let is_listed =
+            |label| limit.labels.contains(label) || self.unlisted.as_ref() == Some(label);
+        row.labels.iter().all(is_listed)
+            || (limit.tail.is_some_and(|tail| self.is_unsolved_on(tail, side)) && self.unsolved())
+    }
+
+    /// Whether the effects two rows' variables stand for are allowed: only a
+    /// variable itself is known to be among its own.
+    fn tails(&mut self, a: Option<TypeVarId>, b: Option<TypeVarId>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), _) if self.is_unsolved(a, &self.left) => self.unsolved(),
+            (_, Some(b)) if self.is_unsolved(b, &self.right) => self.unsolved(),
+            (Some(a), Some(b)) if self.is_bound(a, b) => self.same_bound(a, b),
+            (Some(a), Some(b)) => a == b,
+            (None, Some(_)) => self.rows == Rows::Within,
+            (Some(_), None) => self.rows == Rows::Around,
+        }
+    }
+
+    fn is_unsolved_on(&self, var: TypeVarId, side: Side) -> bool {
+        match side {
+            Side::Left => self.is_unsolved(var, &self.left),
+            Side::Right => self.is_unsolved(var, &self.right),
+        }
     }
 
     fn is_bound(&self, a: TypeVarId, b: TypeVarId) -> bool {
@@ -1176,7 +1311,10 @@ mod tests {
             .values()
             .find(|def| interner.resolve(def.name) == class)
             .expect("the class is declared");
-        DictTable::from_class_env(&env, &interner).get(class.class_id()).expect("a type").clone()
+        DictTable::from_class_env(&env, &std::collections::HashMap::new(), &interner)
+            .get(class.class_id())
+            .expect("a type")
+            .clone()
     }
 
     #[test]
@@ -1477,7 +1615,8 @@ mod tests {
         let class = class.expect("the class is declared").class_id();
         let element = interner.lookup("Element").expect("interned");
         let dictionary = T::Dict(class, vec![T::Int]);
-        let fields = DictTable::from_class_env(&env, &interner).fields_at(&dictionary);
+        let fields = DictTable::from_class_env(&env, &std::collections::HashMap::new(), &interner)
+            .fields_at(&dictionary);
         let returned = T::Assoc(class, element, vec![T::Int]);
         assert_eq!(
             fields,

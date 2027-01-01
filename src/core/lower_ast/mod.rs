@@ -153,7 +153,9 @@ pub fn lower_program_ast_with_evidence(
         AstLowerer::new(hm_expr_types, interner, type_env, records, class_env, evidence);
     lowerer.member_schemes = member_schemes;
     if let (Some(class_env), Some(interner)) = (class_env, interner) {
-        lowerer.dicts = super::DictTable::from_class_env(class_env, interner);
+        let none = HashMap::new();
+        let aliases = records.map_or(&none, |records| &records.effect_aliases);
+        lowerer.dicts = super::DictTable::from_class_env(class_env, aliases, interner);
     }
     lowerer.collect_ctor_field_names(program);
     lowerer.collect_local_function_names(program);
