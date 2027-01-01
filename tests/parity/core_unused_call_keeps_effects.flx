@@ -1,0 +1,66 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: the compiler drops a call whose result nothing uses if the function
+//      does nothing else. One that does must still run, however it does it.
+// parity-expected-stdout-begin
+// "shout"
+// "nested 2"
+// "nested 1"
+// "class method"
+// "shout"
+// "shout"
+// "shout"
+// "performed"
+// true
+// parity-expected-stdout-end
+
+import Flow.Assert exposing (..)
+import Flow.Async as Async
+import Flow.Channel as Channel
+
+effect Log { line: (String) -> Unit }
+
+class Report<a> { fn report(x: a) -> Int with Console }
+instance Report<Int> { fn report(x) { print("class method"); x } }
+
+fn through_class<a: Report>(x: a) -> Int with Console { report(x) }
+
+fn square(n: Int) -> Int { n * n }
+
+fn shout(n: Int) -> Int with Console { print("shout"); square(n) }
+
+fn nested(n: Int) -> Int with Console {
+    fn go(i: Int) -> Int with Console {
+        if i == 0 { 0 } else { print("nested #{i}"); go(i - 1) }
+    }
+    go(n)
+}
+
+fn logs(n: Int) -> Int with Log { perform Log.line("performed"); n }
+
+fn twice(f: ((Int) -> Int with |e), n: Int) -> Int with |e { f(f(n)) }
+
+fn stops(n: Int) -> Int { if n > 0 { panic("stopped") } else { n } }
+
+fn closes_channel() -> Bool with Async {
+    let ch = Channel.make(1)
+    let _ = Channel.try_send(ch, 7)
+    let _ = square(4)
+    match Channel.try_recv(ch) { Some(n) -> n == 7, None -> false }
+}
+
+fn main() with IO {
+    let _ = square(3)
+    let _ = shout(2)
+    let _ = nested(2)
+    let _ = through_class(1)
+    let _ = twice(shout, 2)
+    let _ = twice(square, 2)
+    let _ = square(shout(5))
+    let _ = logs(1) handle Log { line(resume, text) -> resume(print(text)) }
+    assert_throws(\() -> {
+        let _ = stops(1)
+        0
+    }, "stopped")
+    print(Async.run_async(closes_channel))
+}

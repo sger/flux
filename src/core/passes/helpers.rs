@@ -2,6 +2,7 @@
 ///
 /// These utilities (substitution, tree walking, free-variable analysis) are
 /// used by multiple optimization passes.
+use super::purity::call_does_nothing;
 use super::type_layers::part_of;
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag,
@@ -550,7 +551,10 @@ pub(super) fn can_discard(expr: &CoreExpr) -> bool {
         CoreExpr::PrimOp { op, args, .. } => {
             primop_effect_class(op) != PrimOpEffectClass::HasEffect && args.iter().all(can_discard)
         }
-        _ => false, // App, Let, LetRec, Case, Perform, Handle, Return
+        CoreExpr::App { func, args, .. } => {
+            call_does_nothing(func, args.len()) && args.iter().all(can_discard)
+        }
+        _ => false, // Let, LetRec, Case, Perform, Handle, Return
     }
 }
 

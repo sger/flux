@@ -184,7 +184,7 @@ fn a_wrong_type_is_reported_without_verify_each() {
         core.0.lint = lint::LintFlags::COMPILED;
         core.0
     };
-    let error = simplify_round(&mut wrong(), None).unwrap_err();
+    let error = simplify_round(&mut wrong(), None, UnusedCalls::Kept).unwrap_err();
     assert_eq!(error.code(), Some("E998"));
     let error = normalize(&mut wrong(), None, &mut 100).unwrap_err();
     assert_eq!(error.code(), Some("E998"));
