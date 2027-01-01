@@ -5024,7 +5024,6 @@ pub fn flux_main_stub() -> LlvmFunction {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::FluxRep;
     use crate::lir::{
         BlockId, LirBlock, LirConst, LirFuncId, LirFunction, LirInstr, LirProgram, LirTerminator,
         LirVar,
@@ -5070,11 +5069,9 @@ mod tests {
             }],
             next_var: 10,
             capture_vars: Vec::new(),
-            param_reps: Vec::new(),
             raw_words,
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         });
         program
     }

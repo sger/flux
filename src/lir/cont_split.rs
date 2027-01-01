@@ -37,7 +37,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::core::{FluxRep, RawKind};
+use crate::core::RawKind;
 use crate::lir::liveness::{self, FunctionLiveness};
 use crate::lir::{
     BlockId, CtorArm, HeldAcross, LirBlock, LirConst, LirFnDebug, LirFnKind, LirFuncId,
@@ -326,11 +326,9 @@ fn synthesize_entry(parent: &LirFunction, site: &CallSite, cont: &Continuation) 
         }],
         next_var,
         capture_vars,
-        param_reps: vec![FluxRep::TaggedRep],
         raw_words: HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: parent.result_rep,
     }
 }
 
@@ -397,7 +395,6 @@ fn synthesize_body(
     blocks.extend(jumps.into_iter().map(|(id, instr, jump)| block(id, vec![instr], jump)));
 
     let YieldCont { captures, boxed, .. } = &cont.yield_cont;
-    let raw_kind = |var: &LirVar| boxed.iter().find(|(boxed, _)| boxed == var).map(|b| b.1);
     let mut raw_words = carried_raw_words(parent, &blocks, captures, site.dst);
     raw_words.extend(boxed.iter().copied());
     let name = format!("{}$cont${}$body", parent.qualified_name, site.block_id.0);
@@ -411,15 +408,9 @@ fn synthesize_body(
         blocks,
         next_var,
         capture_vars: Vec::new(),
-        param_reps: captures
-            .iter()
-            .map(|var| raw_kind(var).map_or(FluxRep::TaggedRep, RawKind::rep))
-            .chain([FluxRep::TaggedRep])
-            .collect(),
         raw_words,
         raw_result: None,
         is_worker: true,
-        result_rep: parent.result_rep,
     }
 }
 
@@ -594,11 +585,9 @@ mod tests {
             blocks: Vec::new(),
             next_var: 0,
             capture_vars: Vec::new(),
-            param_reps: Vec::new(),
             raw_words: std::collections::HashMap::new(),
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         }
     }
 
@@ -825,10 +814,6 @@ mod tests {
         assert_eq!(cont.yield_cont.boxed, vec![(v_arg, RawKind::Int)]);
         assert_eq!(entry.capture_vars, vec![v_func, LirVar(5)]);
         assert_eq!(body.params, vec![v_func, v_arg, v_dst]);
-        assert_eq!(
-            body.param_reps,
-            vec![FluxRep::TaggedRep, RawKind::Int.rep(), FluxRep::TaggedRep]
-        );
         let int = |v| (v, RawKind::Int);
         assert_eq!(body.raw_words, [int(v_arg), int(v_raw)].into_iter().collect());
     }

@@ -7,9 +7,7 @@ use std::{collections::HashMap, fs, process::Command};
 
 use flux::{
     compiler::Compiler,
-    core::{
-        CorePrimOp, FluxRep, lower_ast::lower_program_ast, passes::run_core_passes_with_interner,
-    },
+    core::{CorePrimOp, lower_ast::lower_program_ast, passes::run_core_passes_with_interner},
     lir::{
         BlockId, LirBlock, LirConst, LirFuncId, LirFunction, LirInstr, LirProgram, LirTerminator,
         LirVar, emit_llvm::emit_llvm_ir, lower::lower_program_with_interner,
@@ -377,11 +375,9 @@ fn boxing_instructions_call_the_int_box_helpers() {
         }],
         next_var: 4,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
     let ll = emit_llvm_ir(&program);
@@ -419,11 +415,9 @@ fn an_int_constant_is_raw_and_a_big_int_is_a_static_box() {
         }],
         next_var: 2,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
     let ll = emit_llvm_ir(&program);
@@ -464,11 +458,9 @@ fn a_shell_free_pushes_an_owned_chunk_block_inline() {
         }],
         next_var: 2,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
 
@@ -540,11 +532,9 @@ fn outlines_excess_run_async_with_calls_before_llvm_rendering() {
         }],
         next_var: 13,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
 

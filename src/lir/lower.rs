@@ -10,7 +10,7 @@ use crate::aether::drop_spec::is_tested_without_binding;
 use crate::aether::{AetherAlt, AetherExpr, AetherHandler};
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
-    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, FluxRep, RawKind, rep_of,
+    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, RawKind,
 };
 use crate::lir::tags::{
     CONS_TAG, LEFT_TAG, RIGHT_TAG, SOME_TAG, constructor_tag, effect_tag, record_byte_tags,
@@ -73,70 +73,6 @@ const OBJ_TAG_ADT: u8 = 3;
 const OBJ_TAG_TUPLE: u8 = 4;
 #[allow(dead_code)]
 const OBJ_TAG_CLOSURE: u8 = 5;
-
-fn rep_from_semantic_type(ty: Option<&CoreType>) -> FluxRep {
-    ty.map(rep_of).unwrap_or(FluxRep::TaggedRep)
-}
-
-/// A parameter's rep. Where Ints are raw words, explicit_boxing has made
-/// every parameter uniform, and the binder says so; elsewhere the type does.
-fn param_rep(
-    raw_ints_enabled: bool,
-    param: &CoreBinder,
-    ty: Option<&crate::core::CoreType>,
-) -> crate::core::FluxRep {
-    if raw_ints_enabled { param.rep } else { rep_for_typed_binder(param, ty) }
-}
-
-fn rep_for_typed_binder(binder: &CoreBinder, ty: Option<&CoreType>) -> FluxRep {
-    ty.map(rep_of).unwrap_or(binder.rep)
-}
-
-fn result_rep_for_def_expr(expr: &CoreExpr, def_result_ty: Option<&CoreType>) -> FluxRep {
-    match expr {
-        CoreExpr::Lam { result_ty: Some(result_ty), .. } => rep_of(result_ty),
-        _ => match def_result_ty {
-            Some(def_result_ty) => def_result_ty
-                .peel_function()
-                .map(|(_, ret_ty)| rep_of(ret_ty))
-                .unwrap_or_else(|| rep_of(def_result_ty)),
-            None => FluxRep::TaggedRep,
-        },
-    }
-}
-
-fn result_rep_for_aether_def_expr(expr: &AetherExpr, def_result_ty: Option<&CoreType>) -> FluxRep {
-    match expr {
-        AetherExpr::Lam { result_ty: Some(result_ty), .. } => rep_of(result_ty),
-        _ => match def_result_ty {
-            Some(def_result_ty) => def_result_ty
-                .peel_function()
-                .map(|(_, ret_ty)| rep_of(ret_ty))
-                .unwrap_or_else(|| rep_of(def_result_ty)),
-            None => FluxRep::TaggedRep,
-        },
-    }
-}
-
-fn lambda_result_rep(result_ty: Option<&CoreType>) -> FluxRep {
-    rep_from_semantic_type(result_ty)
-}
-
-fn handler_resume_result_rep(handler: &CoreHandler) -> FluxRep {
-    match handler.resume_ty.as_ref() {
-        Some(CoreType::Function(_, _, ret_ty)) => rep_of(ret_ty),
-        Some(other) => rep_of(other),
-        None => FluxRep::TaggedRep,
-    }
-}
-
-fn aether_handler_resume_result_rep(handler: &AetherHandler) -> FluxRep {
-    match handler.resume_ty.as_ref() {
-        Some(CoreType::Function(_, _, ret_ty)) => rep_of(ret_ty),
-        Some(other) => rep_of(other),
-        None => FluxRep::TaggedRep,
-    }
-}
 
 /// A test-only fault, for the debug heap's own tests (0188 S10c, 0190 S15):
 /// `FLUX_AETHER_FAULT=skip-dup:<name>` leaves out every Dup of the variable
@@ -1297,11 +1233,9 @@ impl<'a> FnLower<'a> {
                 blocks: vec![entry_block],
                 next_var: 0,
                 capture_vars: Vec::new(),
-                param_reps: Vec::new(),
                 raw_words: std::collections::HashMap::new(),
                 raw_result: None,
                 is_worker: false,
-                result_rep: crate::core::FluxRep::TaggedRep,
             },
             current_block: 0,
             program: ctx.program,
@@ -1669,8 +1603,7 @@ impl<'a> FnLower<'a> {
         }
     }
 
-    /// Binds a parameter. The emitter takes its representation from
-    /// `param_reps`.
+    /// Binds a parameter.
     fn bind_param(&mut self, binder: &CoreBinder, var: LirVar) {
         self.bind_source(binder, var, LirVarKind::Param);
     }
@@ -1952,7 +1885,7 @@ impl<'a> FnLower<'a> {
                 // Phase 1: Pre-assign synthetic func IDs and placeholder functions.
                 let mut temp_program = std::mem::take(&mut *self.program);
 
-                for (var, rhs) in bindings {
+                for (var, _) in bindings {
                     let synthetic_id = temp_program.alloc_synthetic_func_id();
                     let func_idx = temp_program.functions.len();
                     temp_program.functions.push(LirFunction {
@@ -1968,16 +1901,9 @@ impl<'a> FnLower<'a> {
                         blocks: Vec::new(),
                         next_var: 0,
                         capture_vars: Vec::new(),
-                        param_reps: Vec::new(),
                         raw_words: std::collections::HashMap::new(),
                         raw_result: None,
                         is_worker: false,
-                        result_rep: match rhs.as_ref() {
-                            CoreExpr::Lam { result_ty, .. } => {
-                                lambda_result_rep(result_ty.as_ref())
-                            }
-                            _ => FluxRep::TaggedRep,
-                        },
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
                     entries.push(GroupEntry {
@@ -1990,10 +1916,7 @@ impl<'a> FnLower<'a> {
 
                 // Phase 2: Lower each function body with sibling reconstruction.
                 for (i, (var, rhs)) in bindings.iter().enumerate() {
-                    if let CoreExpr::Lam {
-                        params, param_types, result_ty, body: lam_body, ..
-                    } = rhs.as_ref()
-                    {
+                    if let CoreExpr::Lam { params, body: lam_body, .. } = rhs.as_ref() {
                         let entry = &entries[i];
                         let letrec_qname = format!(
                             "{}_letrec_group_{}",
@@ -2087,17 +2010,10 @@ impl<'a> FnLower<'a> {
                         }
 
                         // Register parameters.
-                        inner.func.result_rep = lambda_result_rep(result_ty.as_ref());
-
-                        for (index, param) in params.iter().enumerate() {
+                        for param in params {
                             let pv = inner.fresh_var();
                             inner.bind_param(param, pv);
                             inner.func.params.push(pv);
-                            inner.func.param_reps.push(param_rep(
-                                inner.raw_ints_enabled,
-                                param,
-                                param_types.get(index).and_then(|ty| ty.as_ref()),
-                            ));
                         }
 
                         // Lower the body.
@@ -2145,9 +2061,7 @@ impl<'a> FnLower<'a> {
                 // 1. Pre-assign a function index in the program
                 // 2. Create a MakeClosure that the lambda body can reference
                 // 3. The inner lambda sees itself via its own function index
-                if let CoreExpr::Lam { params, param_types, result_ty, body: lam_body, .. } =
-                    rhs.as_ref()
-                {
+                if let CoreExpr::Lam { params, body: lam_body, .. } = rhs.as_ref() {
                     let free = collect_free_vars(rhs);
                     let outer_captures: Vec<(CoreBinderId, LirVar)> = free
                         .iter()
@@ -2174,11 +2088,9 @@ impl<'a> FnLower<'a> {
                         blocks: Vec::new(),
                         next_var: 0,
                         capture_vars: Vec::new(),
-                        param_reps: Vec::new(),
                         raw_words: std::collections::HashMap::new(),
                         raw_result: None,
                         is_worker: false,
-                        result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
 
@@ -2243,17 +2155,10 @@ impl<'a> FnLower<'a> {
                     }
 
                     // Register parameters.
-                    inner.func.result_rep = lambda_result_rep(result_ty.as_ref());
-
-                    for (index, param) in params.iter().enumerate() {
+                    for param in params {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(param_rep(
-                            inner.raw_ints_enabled,
-                            param,
-                            param_types.get(index).and_then(|ty| ty.as_ref()),
-                        ));
                     }
 
                     // Lower the body.
@@ -2296,7 +2201,7 @@ impl<'a> FnLower<'a> {
 
             CoreExpr::PrimOp { op, args, span } => self.lower_primop(*op, args, *span),
 
-            CoreExpr::Lam { params, param_types, result_ty, body, .. } => {
+            CoreExpr::Lam { params, body, .. } => {
                 // Always create a nested LirFunction for lambdas.
                 // Even non-capturing lambdas need to be callable via OpCall.
                 let free = collect_free_vars(expr);
@@ -2345,17 +2250,10 @@ impl<'a> FnLower<'a> {
                     }
 
                     // Register parameters.
-                    inner.func.result_rep = lambda_result_rep(result_ty.as_ref());
-
-                    for (index, param) in params.iter().enumerate() {
+                    for param in params {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(param_rep(
-                            inner.raw_ints_enabled,
-                            param,
-                            param_types.get(index).and_then(|ty| ty.as_ref()),
-                        ));
                     }
 
                     // Lower the body in the inner context.
@@ -2581,7 +2479,7 @@ impl<'a> FnLower<'a> {
                 let core = CoreExpr::Var { var: *var, span: expr.span() };
                 self.lower_expr(&core)
             }
-            AetherExpr::Lam { params, param_types, result_ty, body, .. } => {
+            AetherExpr::Lam { params, body, .. } => {
                 let free = crate::aether::free_vars::collect_free_vars_aether(expr);
                 let outer_captures: Vec<(CoreBinderId, LirVar)> = free
                     .iter()
@@ -2620,17 +2518,10 @@ impl<'a> FnLower<'a> {
                         inner.func.capture_vars.push(inner_var);
                         inner.bind_captured(binder_id, inner_var, &self.binder_names);
                     }
-                    inner.func.result_rep = lambda_result_rep(result_ty.as_ref());
-
-                    for (index, param) in params.iter().enumerate() {
+                    for param in params {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(param_rep(
-                            inner.raw_ints_enabled,
-                            param,
-                            param_types.get(index).and_then(|ty| ty.as_ref()),
-                        ));
                     }
                     let result = inner.lower_expr_aether(body);
                     inner.set_terminator(LirTerminator::Return(result));
@@ -2705,7 +2596,7 @@ impl<'a> FnLower<'a> {
                     .collect();
 
                 let mut temp_program = std::mem::take(&mut *self.program);
-                for (var, rhs) in bindings {
+                for (var, _) in bindings {
                     let synthetic_id = temp_program.alloc_synthetic_func_id();
                     let func_idx = temp_program.functions.len();
                     temp_program.functions.push(LirFunction {
@@ -2721,16 +2612,9 @@ impl<'a> FnLower<'a> {
                         blocks: Vec::new(),
                         next_var: 0,
                         capture_vars: Vec::new(),
-                        param_reps: Vec::new(),
                         raw_words: std::collections::HashMap::new(),
                         raw_result: None,
                         is_worker: false,
-                        result_rep: match rhs.as_ref() {
-                            AetherExpr::Lam { result_ty, .. } => {
-                                lambda_result_rep(result_ty.as_ref())
-                            }
-                            _ => FluxRep::TaggedRep,
-                        },
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
                     entries.push(GroupEntry {
@@ -2741,10 +2625,7 @@ impl<'a> FnLower<'a> {
                     });
                 }
                 for (i, (var, rhs)) in bindings.iter().enumerate() {
-                    if let AetherExpr::Lam {
-                        params, param_types, result_ty, body: lam_body, ..
-                    } = rhs.as_ref()
-                    {
+                    if let AetherExpr::Lam { params, body: lam_body, .. } = rhs.as_ref() {
                         let entry = &entries[i];
                         let letrec_qname = format!(
                             "{}_letrec_group_{}",
@@ -2829,17 +2710,10 @@ impl<'a> FnLower<'a> {
                                 }
                             }
                         }
-                        inner.func.result_rep = lambda_result_rep(result_ty.as_ref());
-
-                        for (index, param) in params.iter().enumerate() {
+                        for param in params {
                             let pv = inner.fresh_var();
                             inner.bind_param(param, pv);
                             inner.func.params.push(pv);
-                            inner.func.param_reps.push(param_rep(
-                                inner.raw_ints_enabled,
-                                param,
-                                param_types.get(index).and_then(|ty| ty.as_ref()),
-                            ));
                         }
                         let result = inner.lower_expr_aether(lam_body);
                         inner.set_terminator(LirTerminator::Return(result));
@@ -2871,9 +2745,7 @@ impl<'a> FnLower<'a> {
                 self.lower_tail_aether(body, want)
             }
             AetherExpr::LetRec { var, rhs, body, .. } => {
-                if let AetherExpr::Lam { params, param_types, result_ty, body: lam_body, .. } =
-                    rhs.as_ref()
-                {
+                if let AetherExpr::Lam { params, body: lam_body, .. } = rhs.as_ref() {
                     let free = crate::aether::free_vars::collect_free_vars_aether(rhs);
                     let outer_captures: Vec<(CoreBinderId, LirVar)> = free
                         .iter()
@@ -2895,11 +2767,9 @@ impl<'a> FnLower<'a> {
                         blocks: Vec::new(),
                         next_var: 0,
                         capture_vars: Vec::new(),
-                        param_reps: Vec::new(),
                         raw_words: std::collections::HashMap::new(),
                         raw_result: None,
                         is_worker: false,
-                        result_rep: lambda_result_rep(result_ty.as_ref()),
                     });
                     temp_program.func_index.insert(synthetic_id, func_idx);
                     let func_name = format!("letrec_{}", func_idx);
@@ -2950,17 +2820,10 @@ impl<'a> FnLower<'a> {
                             },
                         );
                     }
-                    inner.func.result_rep = lambda_result_rep(result_ty.as_ref());
-
-                    for (index, param) in params.iter().enumerate() {
+                    for param in params {
                         let pv = inner.fresh_var();
                         inner.bind_param(param, pv);
                         inner.func.params.push(pv);
-                        inner.func.param_reps.push(param_rep(
-                            inner.raw_ints_enabled,
-                            param,
-                            param_types.get(index).and_then(|ty| ty.as_ref()),
-                        ));
                     }
                     let result = inner.lower_expr_aether(lam_body);
                     inner.set_terminator(LirTerminator::Return(result));
@@ -4292,24 +4155,17 @@ impl<'a> FnLower<'a> {
         let resume_var = inner.fresh_var();
         inner.bind_param(&handler.resume, resume_var);
         inner.func.params.push(resume_var);
-        inner.func.param_reps.push(rep_from_semantic_type(handler.resume_ty.as_ref()));
 
-        for (index, p) in handler.params.iter().enumerate() {
+        for p in &handler.params {
             let pv = inner.fresh_var();
             inner.bind_param(p, pv);
             inner.func.params.push(pv);
-            inner.func.param_reps.push(rep_from_semantic_type(
-                handler.param_types.get(index).and_then(|ty| ty.as_ref()),
-            ));
         }
         if let Some(state) = &handler.state {
             let pv = inner.fresh_var();
             inner.bind_param(state, pv);
             inner.func.params.push(pv);
-            inner.func.param_reps.push(rep_from_semantic_type(handler.state_ty.as_ref()));
         }
-
-        inner.func.result_rep = handler_resume_result_rep(handler);
 
         // Lower handler body.
         let result = inner.lower_expr(&handler.body);
@@ -4401,24 +4257,17 @@ impl<'a> FnLower<'a> {
             inner.in_place_resume = Some(handler.resume.id);
         }
         inner.func.params.push(resume_var);
-        inner.func.param_reps.push(rep_from_semantic_type(handler.resume_ty.as_ref()));
 
-        for (index, p) in handler.params.iter().enumerate() {
+        for p in &handler.params {
             let pv = inner.fresh_var();
             inner.bind_param(p, pv);
             inner.func.params.push(pv);
-            inner.func.param_reps.push(rep_from_semantic_type(
-                handler.param_types.get(index).and_then(|ty| ty.as_ref()),
-            ));
         }
         if let Some(state) = &handler.state {
             let pv = inner.fresh_var();
             inner.bind_param(state, pv);
             inner.func.params.push(pv);
-            inner.func.param_reps.push(rep_from_semantic_type(handler.state_ty.as_ref()));
         }
-
-        inner.func.result_rep = aether_handler_resume_result_rep(handler);
 
         let result = inner.lower_expr_aether(&handler.body);
         inner.set_terminator(LirTerminator::Return(result));
@@ -6049,21 +5898,13 @@ fn lower_def(def: &CoreDef, ctx: LowerDefCtx<'_>) -> LirFunction {
     // This follows GHC's approach: known calls are free, closures are only
     // created when functions escape as values.
 
-    // Set result representation from HM-inferred return type.
-    ctx.func.result_rep = result_rep_for_def_expr(&def.expr, def.result_ty.as_ref());
-
     // If the def is a lambda, register its parameters.
     let body = match &def.expr {
-        CoreExpr::Lam { params, param_types, body, .. } => {
-            for (index, param) in params.iter().enumerate() {
+        CoreExpr::Lam { params, body, .. } => {
+            for param in params {
                 let pv = ctx.fresh_var();
                 ctx.bind_param(param, pv);
                 ctx.func.params.push(pv);
-                ctx.func.param_reps.push(param_rep(
-                    ctx.raw_ints_enabled,
-                    param,
-                    param_types.get(index).and_then(|ty| ty.as_ref()),
-                ));
             }
             body.as_ref()
         }
@@ -6145,7 +5986,6 @@ fn lower_aether_def(
         debug.artificial = ctx.func.is_dict_def;
     }
 
-    ctx.func.result_rep = result_rep_for_aether_def_expr(&def.expr, def.result_ty.as_ref());
     // @KI-256: part b, raw Int workers for direct calls.
     if let Some(worker) = worker {
         ctx.func.is_worker = true;
@@ -6153,7 +5993,7 @@ fn lower_aether_def(
     }
 
     let body = match &def.expr {
-        AetherExpr::Lam { params, param_types, body, .. } => {
+        AetherExpr::Lam { params, body, .. } => {
             for (index, param) in params.iter().enumerate() {
                 let pv = ctx.fresh_var();
                 if let Some(kind) = worker.and_then(|worker| worker.abi.raw_params[index]) {
@@ -6161,11 +6001,6 @@ fn lower_aether_def(
                 }
                 ctx.bind_param(param, pv);
                 ctx.func.params.push(pv);
-                ctx.func.param_reps.push(param_rep(
-                    ctx.raw_ints_enabled,
-                    param,
-                    param_types.get(index).and_then(|ty| ty.as_ref()),
-                ));
             }
             body.as_ref()
         }
@@ -6224,16 +6059,11 @@ fn lower_worker_wrapper(
         debug.artificial = true;
     }
     ctx.current_loc = LirLoc::NONE;
-    ctx.func.result_rep = result_rep_for_aether_def_expr(&def.expr, def.result_ty.as_ref());
-    let AetherExpr::Lam { params, .. } = &def.expr else {
-        unreachable!("a worker is a function");
-    };
-    let mut args = Vec::with_capacity(params.len());
-    for (index, (param, &raw)) in params.iter().zip(&worker.abi.raw_params).enumerate() {
+    let mut args = Vec::with_capacity(worker.abi.raw_params.len());
+    for (index, &raw) in worker.abi.raw_params.iter().enumerate() {
         let pv = ctx.fresh_var();
         ctx.func.params.push(pv);
         if let Some(kind) = raw {
-            ctx.func.param_reps.push(kind.uniform_rep());
             let dst = ctx.fresh_var();
             match kind {
                 // Its borrow mode is `Owned`, so the unbox consumes the word.
@@ -6253,7 +6083,6 @@ fn lower_worker_wrapper(
             ctx.mark_raw(dst, kind);
             args.push(dst);
         } else {
-            ctx.func.param_reps.push(param.rep);
             args.push(pv);
         }
     }
@@ -6966,14 +6795,12 @@ fn suppress_yield_check_for_calls_into_block(blocks: &mut [LirBlock], target: Bl
 #[cfg(test)]
 mod tests {
     use super::{
-        build_qualified_names, lir_symbol_name_for_def, result_rep_for_aether_def_expr,
-        result_rep_for_def_expr, suppress_yield_check_for_calls_into_block,
+        build_qualified_names, lir_symbol_name_for_def, suppress_yield_check_for_calls_into_block,
     };
     use crate::aether::AetherExpr;
     use crate::aether::tail_resumptive::resumes_only_as_last_act;
     use crate::core::{
         CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreLit, CoreProgram, CoreTopLevelItem,
-        CoreType, FluxRep,
     };
     use crate::diagnostics::position::{Position, Span};
     use crate::lir::{BlockId, CallKind, LirBlock, LirTerminator, LirVar};
@@ -7438,62 +7265,6 @@ mod tests {
     }
 
     #[test]
-    fn top_level_core_function_result_rep_uses_function_return_type() {
-        let span = Span::new(Position::new(1, 1), Position::new(1, 1));
-        let binder = mk_binder(1, Identifier::new(1));
-        let expr = CoreExpr::Lam {
-            params: vec![binder],
-            param_types: vec![Some(CoreType::Int)],
-            result_ty: None,
-            body: Box::new(CoreExpr::Var { var: crate::core::CoreVarRef::resolved(&binder), span }),
-            span,
-        };
-
-        assert_eq!(
-            result_rep_for_def_expr(
-                &expr,
-                Some(&CoreType::Function(
-                    vec![CoreType::Int],
-                    crate::core::CoreEffectRow::pure(),
-                    Box::new(CoreType::Int)
-                ))
-            ),
-            FluxRep::IntRep
-        );
-    }
-
-    #[test]
-    fn top_level_aether_function_result_rep_peels_forall_function_return() {
-        let span = Span::new(Position::new(1, 1), Position::new(1, 1));
-        let binder = mk_binder(1, Identifier::new(1));
-        let expr = AetherExpr::Lam {
-            params: vec![binder],
-            param_types: vec![Some(CoreType::Var(7))],
-            result_ty: None,
-            body: Box::new(AetherExpr::Var {
-                var: crate::core::CoreVarRef::resolved(&binder),
-                span,
-            }),
-            span,
-        };
-
-        assert_eq!(
-            result_rep_for_aether_def_expr(
-                &expr,
-                Some(&CoreType::Forall(
-                    vec![(7, crate::types::kind::Kind::Type)],
-                    Box::new(CoreType::Function(
-                        vec![CoreType::Var(7)],
-                        crate::core::CoreEffectRow::pure(),
-                        Box::new(CoreType::Bool)
-                    ))
-                ))
-            ),
-            FluxRep::BoolRep
-        );
-    }
-
-    #[test]
     fn suppress_helper_marks_only_calls_into_target_block() {
         let mut blocks = vec![
             LirBlock {
@@ -7591,11 +7362,9 @@ mod tests {
             ],
             next_var: 4,
             capture_vars: Vec::new(),
-            param_reps: vec![FluxRep::TaggedRep],
             raw_words: std::collections::HashMap::new(),
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         };
         let mut program = LirProgram::new();
         program.push_function(f);

@@ -955,7 +955,6 @@ fn raw_result(instr: &LirInstr) -> Option<LirVar> {
 mod tests {
     use super::*;
     use crate::core::CorePrimOp;
-    use crate::core::FluxRep;
     use crate::lir::{CtorArm, CtorTag, HeldAcross, LirBlock, LirConst};
 
     fn function(id: u32, name: &str, params: &[u32], blocks: Vec<LirBlock>) -> LirFunction {
@@ -969,11 +968,9 @@ mod tests {
             blocks,
             next_var: 100,
             capture_vars: Vec::new(),
-            param_reps: Vec::new(),
             raw_words: std::collections::HashMap::new(),
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         }
     }
 

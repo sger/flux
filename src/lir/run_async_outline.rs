@@ -16,7 +16,7 @@
 
 use std::collections::HashSet;
 
-use crate::core::{CorePrimOp, FluxRep};
+use crate::core::CorePrimOp;
 use crate::lir::{
     BlockId, CallKind, LirBlock, LirConst, LirFuncId, LirFunction, LirInstr, LirProgram,
     LirTerminator, LirVar,
@@ -293,11 +293,9 @@ fn make_primcall_helper(id: LirFuncId, qualified_name: String, arity: usize) -> 
         }],
         next_var: arity as u32 + 1,
         capture_vars: Vec::new(),
-        param_reps: vec![FluxRep::TaggedRep; arity],
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
     }
 }
 
@@ -331,11 +329,9 @@ fn make_direct_call_helper(
         }],
         next_var: arity as u32 + 1,
         capture_vars: Vec::new(),
-        param_reps: vec![FluxRep::TaggedRep; arity],
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
     }
 }
 
@@ -373,11 +369,9 @@ mod tests {
             }],
             next_var: 1,
             capture_vars: Vec::new(),
-            param_reps: Vec::new(),
             raw_words: std::collections::HashMap::new(),
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         }
     }
 
@@ -415,11 +409,9 @@ mod tests {
             }],
             next_var: 109,
             capture_vars: Vec::new(),
-            param_reps: Vec::new(),
             raw_words: std::collections::HashMap::new(),
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         });
 
         outline_excess_run_async_with_sites_in_place(&mut program);
