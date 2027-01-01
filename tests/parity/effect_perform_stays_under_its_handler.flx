@@ -1,0 +1,90 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: a perform belongs to the nearest handler around it. Every case here
+//      runs under a second handler of Ask, so a compiler pass that moved a
+//      perform into or out of a handle would print the other one's answer.
+// parity-expected-stdout-begin
+// "direct 2"
+// "through a call 2"
+// "as an argument 4"
+// "outer: before"
+// "bound before 12"
+// "outer: outer"
+// "in a clause 10"
+// "outer: after"
+// "not in tail position 201"
+// "decides 2"
+// "asking"
+// "unused -2"
+// parity-expected-stdout-end
+
+effect Ask { ask: (String) -> Int }
+
+fn asks(why: String) -> Int with Ask { perform Ask.ask(why) }
+
+fn add(a: Int, b: Int) -> Int { a + b }
+
+// The inner handler answers 2 and the outer one 1.
+fn direct() -> Int {
+    perform Ask.ask("direct") handle Ask { ask(resume, _why) -> resume(2) }
+}
+
+fn through_a_call() -> Int {
+    asks("call") handle Ask { ask(resume, _why) -> resume(2) }
+}
+
+fn as_an_argument() -> Int {
+    add(perform Ask.ask("left"), asks("right")) handle Ask { ask(resume, _why) -> resume(2) }
+}
+
+// `before` is used once, under the handler, but performed outside it.
+fn bound_before() -> Int with Ask {
+    let before = perform Ask.ask("before")
+    add(before * 10, asks("under")) handle Ask { ask(resume, _why) -> resume(2) }
+}
+
+// The clause isn't under its own handler, so its perform reaches the outer one.
+fn in_a_clause() -> Int with Ask {
+    asks("clause") handle Ask { ask(resume, _why) -> resume(perform Ask.ask("outer") * 10) }
+}
+
+// The handler does more after it resumes, and sees only its own perform.
+fn not_in_tail_position() -> Int with Ask {
+    let inner = asks("tail") handle Ask { ask(resume, _why) -> resume(2) * 100 }
+    add(inner, asks("after"))
+}
+
+// What is chosen by the answer stays under the handler with the perform.
+fn decides() -> Int {
+    (if asks("decides") == 2 { asks("then") } else { 0 - 1 })
+        handle Ask { ask(resume, _why) -> resume(2) }
+}
+
+// Nothing uses the answer, and the handler never resumes.
+fn unused() -> Int with Console {
+    after_asking() handle Ask { ask(_resume, _why) -> 0 - 2 }
+}
+
+fn after_asking() -> Int with Ask, Console {
+    print("asking")
+    let _ = perform Ask.ask("unused")
+    print("never printed")
+    3
+}
+
+fn cases() -> Unit with Ask, Console {
+    print("direct #{direct()}")
+    print("through a call #{through_a_call()}")
+    print("as an argument #{as_an_argument()}")
+    print("bound before #{bound_before()}")
+    print("in a clause #{in_a_clause()}")
+    print("not in tail position #{not_in_tail_position()}")
+    print("decides #{decides()}")
+    print("unused #{unused()}")
+}
+
+fn one(why: String) -> Int with Console { print("outer: " + why); 1 }
+
+fn main() with IO {
+    cases() handle Ask { ask(resume, why) -> resume(one(why)) }
+}

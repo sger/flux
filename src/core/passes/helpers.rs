@@ -2,6 +2,7 @@
 ///
 /// These utilities (substitution, tree walking, free-variable analysis) are
 /// used by multiple optimization passes.
+use super::purity::call_does_nothing;
 use super::type_layers::part_of;
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag,
@@ -430,12 +431,11 @@ pub(super) fn is_pure(expr: &CoreExpr) -> bool {
 ///   Safe to *discard* in dead-code elimination (the failure was
 ///   never observed), but not safe to *speculate* (duplicating the
 ///   op could turn a run-once trap into multiple traps).
-/// - `HasEffect`: observable side effect (I/O, stdout, time, intentional panic).
-///   Must not be dropped.
+/// - `HasEffect`: observable side effect (I/O, stdout, time, intentional panic),
+///   or a primitive not known to have none. Must not be dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PrimOpEffectClass {
     Pure,
-    #[allow(dead_code)] // used by future sealing/optimizer passes
     CanFail,
     HasEffect,
 }
@@ -448,17 +448,95 @@ pub(super) fn primop_effect_class(op: &CorePrimOp) -> PrimOpEffectClass {
     match crate::syntax::builtin_effects::primop_fine_effect_label(*op) {
         Some(crate::syntax::builtin_effects::DIV) => PrimOpEffectClass::CanFail,
         Some(_) => PrimOpEffectClass::HasEffect,
-        None => {
-            if is_primop_pure(op) {
-                PrimOpEffectClass::Pure
-            } else {
-                // Primop has no fine-grained effect label but `is_primop_pure`
-                // rejected it: generic-arithmetic-may-type-mismatch, Index OOB,
-                // Unwrap-on-None, etc. These are CanFail, not HasEffect.
-                PrimOpEffectClass::CanFail
-            }
-        }
+        None if is_primop_pure(op) => PrimOpEffectClass::Pure,
+        None if only_computes(*op) => PrimOpEffectClass::CanFail,
+        None => PrimOpEffectClass::HasEffect,
     }
+}
+
+/// Whether all an unlabelled primitive can do besides giving its result is
+/// fail.
+// @KI-410: a missing label doesn't say that. `assert_throws` has none, nor do
+// the task and channel primitives. One left off this list is only kept.
+fn only_computes(op: CorePrimOp) -> bool {
+    use CorePrimOp::*;
+    matches!(
+        op,
+        Add | Sub
+            | Mul
+            | Abs
+            | Min
+            | Max
+            | Neg
+            | Lt
+            | Le
+            | Gt
+            | Ge
+            | CmpEq
+            | CmpNe
+            | BitAnd
+            | BitOr
+            | BitXor
+            | BitShl
+            | BitShr
+            | FSqrt
+            | FSin
+            | FCos
+            | FExp
+            | FLog
+            | FFloor
+            | FCeil
+            | FRound
+            | FTan
+            | FAsin
+            | FAcos
+            | FAtan
+            | FSinh
+            | FCosh
+            | FTanh
+            | FTruncate
+            | StringLength
+            | StringConcat
+            | StringSlice
+            | ToString
+            | Split
+            | Trim
+            | Upper
+            | Lower
+            | Replace
+            | Substring
+            | ParseInt
+            | Len
+            | ArrayLen
+            | ArrayGet
+            | ArrayGetOr
+            | ArraySet
+            | ArrayPush
+            | ArrayConcat
+            | ArraySlice
+            | HamtGet
+            | HamtSet
+            | HamtDelete
+            | HamtKeys
+            | HamtValues
+            | HamtMerge
+            | HamtSize
+            | HamtContains
+            | TypeOf
+            | IsInt
+            | IsFloat
+            | IsString
+            | IsBool
+            | IsArray
+            | IsNone
+            | IsSome
+            | IsList
+            | IsMap
+            | Unwrap
+            | Sha256
+            | JsonParse
+            | JsonStringify
+    )
 }
 
 /// Returns true when `expr` is safe to drop as dead code: it has no observable
@@ -473,7 +551,10 @@ pub(super) fn can_discard(expr: &CoreExpr) -> bool {
         CoreExpr::PrimOp { op, args, .. } => {
             primop_effect_class(op) != PrimOpEffectClass::HasEffect && args.iter().all(can_discard)
         }
-        _ => false, // App, Let, LetRec, Case, Perform, Handle, Return
+        CoreExpr::App { func, args, .. } => {
+            call_does_nothing(func, args.len()) && args.iter().all(can_discard)
+        }
+        _ => false, // Let, LetRec, Case, Perform, Handle, Return
     }
 }
 

@@ -166,6 +166,47 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-411 — An unused division by zero is reported only with `-g`
+
+**Severity:** Medium (the error is lost, but no result is wrong) · **Area:** which operations a Core pass may drop (`primop_effect_class` and `can_discard`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (42aa72a8, `vm`, `vm_opt`, `llvm` and `llvm_opt`, and both backends with `-g`) · **From:** reviewing Phase 4 of proposal 0213
+
+```flux
+fn ten_over(n: Int) -> Int {
+    let unused = 10 / n
+    n
+}
+
+fn main() with IO {
+    print(ten_over(0))
+}
+```
+
+With `-g` this stops with E1008, division by zero. Without it, with or without
+`-O`, it prints `0`. Both backends agree, and `%` and `let _ =` behave the same.
+So a program that runs can fail when it is built for a debugger, and an
+`assert_throws` that expects the error fails in a normal build.
+
+`primop_effect_class` puts division among the operations that can fail but do
+nothing else (`CanFail`), and the passes drop one of those when nothing uses its
+result. `-g` keeps every `let` the program wrote. An unused call to a function
+that divides is dropped for the same reason. Before proposal 0213's Phase 4, the
+VM lost that error only with `-O`, which puts the function's body in place of the
+call.
+
+GHC drops such a division too, but there the raw operation is undefined at zero
+and Haskell never computes an unused value. In Koka division always succeeds:
+`x / 0` is `0`. OCaml runs code in order, as Flux does, and never drops a division
+that can fail.
+
+**To decide:** whether to follow OCaml and keep every operation that can fail. The
+error would then not depend on the build. It would also keep an unused conversion
+or lookup, so measure the cost on `cargo xtask bench all` first.
+
+**Workaround:** use the result, or check for zero and call `panic`, which is always
+kept.
+
+Examples: `.verify/ki411/`.
+
 ### KI-408 — `run_async`, `try_catch`, `both` and `race` hide the effects of the function they run
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** the signatures in `lib/Flow/Async.flx` and `lib/Flow/Assert.flx` · **Verified:** 2026-12-31 (e50f4067 with KI-272's fix), on the VM · **From:** fixing [KI-272](known_issues_resolved.md#ki-272)

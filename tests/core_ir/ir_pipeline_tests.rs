@@ -17,7 +17,9 @@ use std::process::Command;
 use flux::cfg::{IrBinaryOp, IrExpr, IrInstr, IrTerminator, lower_program_to_ir};
 use flux::compiler::Compiler;
 use flux::core::{
-    CoreExpr, CorePrimOp, lower_ast::lower_program_ast, passes::run_core_passes_with_interner,
+    CoreExpr, CorePrimOp,
+    lower_ast::lower_program_ast,
+    passes::{run_core_passes_making_copies, run_core_passes_with_interner},
     to_ir::lower_core_to_ir,
 };
 use flux::diagnostics::render_diagnostics;
@@ -922,6 +924,100 @@ fn main() {
         .filter(|e| matches!(e, CoreExpr::PrimOp { op: CorePrimOp::Panic, .. }))
         .count();
     assert!(remaining_panic >= 1, "panic must not be discarded by dead_let");
+}
+
+// ── Unused calls that do nothing ────────────────────────────────────────────
+
+/// Whether `main`, after the passes, still calls `work`, which `functions`
+/// declares and `call` calls for a result nothing uses.
+fn keeps_unused_call(functions: &str, call: &str, debug: bool) -> bool {
+    let src = format!("{functions}\nfn main() {{\n    let unused = {call}\n    42\n}}\n");
+    let (program, types, mut interner) = parse_and_infer(&src);
+    let mut core = lower_program_ast(&program, &types);
+    let passes = if debug {
+        run_core_passes_with_interner(&mut core, &interner, true)
+    } else {
+        run_core_passes_making_copies(&mut core, &mut interner, true).map(drop)
+    };
+    passes.expect("core passes should succeed");
+
+    let (main, work) = (interner.intern("main"), interner.intern("work"));
+    let main = core.defs.iter().find(|def| def.name == main).expect("main is defined");
+    collect_core_exprs(&main.expr).iter().any(|expr| match expr {
+        CoreExpr::Var { var, .. } => var.name == work,
+        CoreExpr::MemberAccess { member, .. } => *member == work,
+        _ => false,
+    })
+}
+
+#[test]
+fn an_unused_call_that_does_nothing_is_dropped() {
+    let cases = [
+        ("a plain call", "fn work(n) { n * 2 + 1 }", "work(3)"),
+        ("one that can fail", "fn work(n) { 10 / n }", "work(0)"),
+        ("a recursive one", "fn work(n) { if n == 0 { 0 } else { 1 + work(n - 1) } }", "work(9)"),
+        (
+            "two that call each other",
+            "fn work(n) { if n == 0 { true } else { other(n - 1) } }
+             fn other(n) { if n == 0 { false } else { work(n - 1) } }",
+            "work(9)",
+        ),
+        ("a call in an argument", "fn work(n) { n + 1 }", "work(work(3))"),
+        (
+            "one with a function of its own",
+            "fn work(n) {
+                 fn go(i, sum) { if i == 0 { sum } else { go(i - 1, sum + i) } }
+                 go(n, 0)
+             }",
+            "work(9)",
+        ),
+        ("one that gives a function", "fn work(n) { \\x -> print(x + n) }", "work(1)"),
+        ("a call in a tuple", "fn work(n) { n + 1 }", "(work(1), 2)"),
+    ];
+    for (name, functions, call) in cases {
+        assert!(!keeps_unused_call(functions, call, false), "{name} was kept");
+        assert!(keeps_unused_call(functions, call, true), "{name} was dropped with -g");
+    }
+}
+
+#[test]
+fn an_unused_call_that_may_do_something_is_kept() {
+    let cases = [
+        ("one that prints", "fn work(n) { print(n) }", "work(1)"),
+        ("one that panics", "fn work(n) { if n == 0 { panic(\"no\") } else { n } }", "work(1)"),
+        (
+            "one that performs",
+            "effect Ask { get: () -> Int }
+             fn work(n) { n + perform Ask.get() }",
+            "work(1)",
+        ),
+        (
+            "one that starts a task",
+            "intrinsic fn work<a>(f: () -> a) -> Int = primop TaskSpawn",
+            "work(\\() -> 1)",
+        ),
+        ("one that calls its parameter", "fn work(f) { f(1) }", "work(\\x -> print(x))"),
+        (
+            "one whose callee prints",
+            "fn work(n) { if n == 0 { 0 } else { other(n - 1) } }
+             fn other(n) { let _ = print(n); work(n) }",
+            "work(1)",
+        ),
+        (
+            "one whose own function prints",
+            "fn work(n) {
+                 fn go(i) { if i == 0 { 0 } else { let _ = print(i); go(i - 1) } }
+                 go(n)
+             }",
+            "work(1)",
+        ),
+        ("one with an argument that prints", "fn work(n) { 1 }", "work(print(1))"),
+        ("one in another module", "", "Other.work(1)"),
+        ("one that calls another module", "fn work(n) { Other.go(n) }", "work(1)"),
+    ];
+    for (name, functions, call) in cases {
+        assert!(keeps_unused_call(functions, call, false), "{name} was dropped");
+    }
 }
 
 // ── Test 9: Index type validation catches String index on List ──────────────

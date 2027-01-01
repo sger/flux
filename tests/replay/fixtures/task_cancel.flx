@@ -5,8 +5,9 @@ import Flow.Task as Task
 
 fn job() -> Int { 42 }
 
+// Could panic, so the compiler keeps the call, whose result nothing reads.
 fn spin(n: Int) -> Int {
-    if n <= 0 { 0 } else { spin(n - 1) }
+    if n < 0 { panic("negative") } else { if n == 0 { 0 } else { spin(n - 1) } }
 }
 
 fn await_cancelled() -> Int with Async {

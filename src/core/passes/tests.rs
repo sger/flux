@@ -1373,6 +1373,56 @@ fn primop_effect_class_distinguishes_pure_can_fail_and_has_effect() {
     );
 }
 
+/// No effect label says what these do, and deleting one loses it.
+#[test]
+fn a_primitive_is_dropped_only_if_it_just_computes_ki410() {
+    use CorePrimOp::*;
+    let kept = [
+        AssertThrows,
+        Try,
+        TaskSpawn,
+        TaskCancel,
+        TaskBlockingJoin,
+        TaskAwait,
+        FiberRunAsync,
+        FiberForkScoped,
+        FiberCancelScope,
+        FiberSleep,
+        FiberFail,
+        ChanMake,
+        ChanSend,
+        ChanTrySend,
+        ChanTryRecv,
+        ChanClose,
+        EventSend,
+        EventPoll,
+        EventWait,
+        TcpConnect,
+        TcpWriteAll,
+        TcpClose,
+        HttpServeConfig,
+        HttpRegisterConnection,
+        HttpServerStopped,
+        HttpShutdown,
+        YieldTo,
+        EvvSet,
+        PerformDirect,
+        InPlaceSetState,
+    ];
+    for op in kept {
+        let class = helpers::primop_effect_class(&op);
+        assert_eq!(class, helpers::PrimOpEffectClass::HasEffect, "{op:?}");
+    }
+    let dropped = [
+        Add, Lt, CmpEq, Unwrap, Len, ArrayGet, ArraySet, HamtGet, HamtSet, ToString, Split,
+        ParseInt, TypeOf, FSqrt, BitAnd, Sha256,
+    ];
+    for op in dropped {
+        let class = helpers::primop_effect_class(&op);
+        assert_eq!(class, helpers::PrimOpEffectClass::CanFail, "{op:?}");
+    }
+}
+
 #[test]
 fn constant_fold_reduces_literal_arithmetic_and_branch() {
     let expr = CoreExpr::Case {

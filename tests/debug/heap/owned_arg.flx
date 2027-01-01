@@ -2,7 +2,7 @@
 // callee's Drop is the list's last reference, so nothing should be live at
 // exit.
 fn numbers(n) {
-    [n, n + 1, n + 2]
+    [checked(n), n + 1, n + 2]
 }
 
 fn discard(xs, keep) {
@@ -12,4 +12,9 @@ fn discard(xs, keep) {
 fn main() {
     let a = discard(numbers(1), false)
     0
+}
+
+// Could panic, so the compiler keeps the call whose list nothing reads.
+fn checked(n) {
+    if n < 0 { panic("negative") } else { n }
 }

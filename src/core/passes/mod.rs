@@ -21,6 +21,7 @@ mod keep;
 mod limits;
 pub mod lint;
 mod primop_promote;
+mod purity;
 pub(crate) mod spec_args;
 mod specialize;
 pub mod static_contract;
@@ -142,6 +143,14 @@ pub fn run_core_passes_with_interner_and_warnings(
     run_semantic_core_passes_with_optional_interner(program, Some(interner), optimize)
 }
 
+/// What becomes of a call that does nothing when nothing uses its result. A
+/// debug build keeps it, so that a debugger can step into it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnusedCalls {
+    Kept,
+    Dropped,
+}
+
 /// Maximum number of simplification rounds when `-O` is enabled.
 const MAX_SIMPLIFIER_ROUNDS: usize = 3;
 
@@ -154,13 +163,14 @@ fn run_semantic_core_passes_with_optional_interner(
     // Find the maximum binder ID so passes can allocate fresh IDs above it.
     let _timer = pass_times::start("core passes");
     let mut next_id = next_fresh_binder_id(program);
-    simplify(program, interner, optimize)?;
+    simplify(program, interner, optimize, UnusedCalls::Kept)?;
     normalize(program, interner, &mut next_id)
 }
 
-/// As [`run_core_passes_with_interner_and_warnings`], and with `optimize`,
-/// also copies a recursive function for a lambda or a function a call gives
-/// it (proposal 0212). The copies are new definitions, whose names the
+/// As [`run_core_passes_with_interner_and_warnings`], for a build without
+/// `-g`: an unused call that does nothing is dropped, and `optimize` also
+/// copies a recursive function for a lambda or a function a call gives it
+/// (proposal 0212). The copies are new definitions, whose names the
 /// interner takes.
 #[allow(clippy::result_large_err)]
 pub fn run_core_passes_making_copies(
@@ -170,7 +180,7 @@ pub fn run_core_passes_making_copies(
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let _timer = pass_times::start("core passes");
     let mut next_id = next_fresh_binder_id(program);
-    simplify(program, Some(interner), optimize)?;
+    simplify(program, Some(interner), optimize, UnusedCalls::Dropped)?;
     // A debug build keeps the functions the program wrote.
     if optimize
         && !keep::is_keeping()
@@ -178,7 +188,7 @@ pub fn run_core_passes_making_copies(
     {
         core_lint_stage(program, "spec_args", pass_flags(program), Some(interner))?;
         // Reduces each call of the argument in a copy.
-        simplify_round(program, Some(interner))?;
+        simplify_round(program, Some(interner), UnusedCalls::Dropped)?;
     }
     normalize(program, Some(interner), &mut next_id)
 }
@@ -188,6 +198,7 @@ fn simplify(
     program: &mut CoreProgram,
     interner: Option<&Interner>,
     optimize: bool,
+    unused_calls: UnusedCalls,
 ) -> Result<(), Diagnostic> {
     // ── Stage 0: Promote known builtin calls to PrimOp ─────────────────
     // Must run after binder resolution (so `binder: None` is reliable) and
@@ -215,7 +226,7 @@ fn simplify(
         // replace this heuristic with a per-pass `changed: bool` flag.
         let size_before: usize = program.defs.iter().map(|d| helpers::expr_size(&d.expr)).sum();
 
-        simplify_round(program, interner)?;
+        simplify_round(program, interner, unused_calls)?;
 
         // After the first round, check whether anything changed.
         // If the total node count is the same, no pass fired — stop early.
@@ -233,8 +244,11 @@ fn simplify(
 fn simplify_round(
     program: &mut CoreProgram,
     interner: Option<&Interner>,
+    unused_calls: UnusedCalls,
 ) -> Result<(), Diagnostic> {
     let scope = lint_scope(program);
+    let _known = (unused_calls == UnusedCalls::Dropped)
+        .then(|| time("purity", || purity::know_functions_of(program)));
     // Definitions are simplified one at a time, so their order must not
     // matter; `--shuffle-seed` varies it to check (0190 §9).
     for index in crate::shared::shuffle::visit_order(program.defs.len(), "core-simplify") {

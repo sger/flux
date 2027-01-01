@@ -1,0 +1,11 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: runtime_error
+// bug: KI-410. An `assert_throws` that isn't a function's last expression was
+//      deleted, so a test that should fail passed.
+
+import Flow.Assert exposing (..)
+
+fn main() with IO {
+    assert_throws(\() -> 1, "boom")
+    print("not reached")
+}

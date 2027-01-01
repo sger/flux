@@ -366,9 +366,8 @@ A call whose callee has a closed, empty row performs no effect, so
   not the declared row.
 - Rows don't track non-termination, so a pure call may be discarded but not
   speculated or duplicated, the same policy as today's `CanFail` primitives
-  (`src/core/passes/helpers.rs:346-365`). Whether dropping an unused call
-  that might not terminate is acceptable is an
-  [unresolved question](#unresolved-questions).
+  (`src/core/passes/helpers.rs:346-365`). An unused call may be dropped even
+  if it might not terminate.
 
 ### Representation
 [representation]: #representation
@@ -730,6 +729,44 @@ and benchmark instruction counts are no worse.
 - 4.4 Tests: a unit test per effect rule, and a fixture that fails if a pass
   moves a `Perform` out from under its `Handle`.
 
+Outcome, 2027-01-01 on `feat/core-effect-rules` (4.1, 4.2) and
+`feat/drop-unused-pure-calls` (4.3, 4.4): 4.1 to 4.4 are done and the
+gate passed. With `FLUX_VERIFY_EACH=1` the rules refuse no program of the corpus
+that compiled before, and fuzz seeds 1 and 2 with classes, values and effects
+found nothing. The instruction counts are `main`'s: every program in
+`benchmarks/flux` has the same optimised Core as on `main`, and the same CFG and
+LIR without `-O`, and nothing after Core changed. What Phase 4 decided:
+
+- **Inference had to be right first.** The rules refused programs whose effects
+  inference had lost, so these were fixed before the rules went on: a call
+  through a function value (KI-272), a function without annotations used as a
+  value (KI-409), and an instance's method that does more than its class says
+  (KI-372). An instance may now do less than its class and not more, as in GHC.
+- **Rows in the arguments of a data type must be equal**, since it can take its
+  argument as well as give it. Everywhere else the smaller row is accepted.
+- **Purity reads bodies, not rows or the lint's effects**
+  (`src/core/passes/purity.rs`). An `intrinsic fn` such as `chan_make` is
+  declared with no effects, and the lint leaves out `Panic`. A function does
+  nothing if its body performs nothing, runs only primitives that compute, and
+  calls only functions that do nothing. A call through a parameter or a
+  dictionary, or into another module, is kept.
+- **`is_pure` still refuses calls.** It decides what may be copied or moved.
+- **A build with `-g` keeps every call**, so that a debugger can step into it.
+- **A primitive is dropped only if it is listed as one that computes.** Before,
+  one without an effect label was taken as such, and an `assert_throws` used as
+  a statement was deleted (KI-410).
+- **The fixture for 4.4 covers both directions**
+  (`effect_perform_stays_under_its_handler.flx`). The lint stops a `Perform`
+  that leaves its `Handle`. It can't see one that moves into a `Handle`, which
+  is well typed and gives the wrong answer, so only the fixture catches that.
+- **What it costs.** The effect rules and the inference fixes add 1.0 to 1.4% to
+  the instructions of compiling four benchmarks against `main`, almost none of
+  it in the lint. Dropping calls adds nothing measurable.
+- **What dropping calls gains: nothing on the benchmarks, and almost nothing
+  elsewhere.** Six programs of the corpus lost a call. Four were tests of an unused call, and now have a branch
+  that could panic so that they keep it. In optimised Core nearly every unused
+  call has an effect.
+
 #### Phase 5: representation from types, and the erasure boundary (M)
 
 Gate: parity green, benchmark instruction counts within run-to-run noise
@@ -804,8 +841,6 @@ compiling), and `cargo xtask verify`.
 
 - Should a binder keep `rep` before Aether at all, or should passes call
   `rep_of(ty)` when they need it?
-- May the optimiser drop an unused call to a pure function that might not
-  terminate? Rows don't track non-termination.
 - Should `Panic` become an ordinary row label, so declared rows say when a
   function can panic?
 - Dispatch functions for type class instances are generated as AST before
