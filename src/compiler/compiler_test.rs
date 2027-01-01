@@ -609,7 +609,7 @@ fn compile_function_fuses_call_arities() {
 fn zero() { 0 }
 fn one(x) { x }
 fn two(a, b) { a + b }
-fn main() { zero(); one(1); two(1, 2); 0 }
+fn main() { (zero(), one(1), two(1, 2)) }
 "#;
     let asm = compile_function_asm(source, "main");
     assert!(asm.contains("OpCall0"), "expected OpCall0:\n{asm}");
