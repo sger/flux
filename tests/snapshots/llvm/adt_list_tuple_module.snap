@@ -66,6 +66,8 @@ declare ccc ptr @flux_gc_alloc_filled(i32, i32, i32)
 
 declare ccc i64 @flux_call_closure_exact(i64, ptr, i32)
 
+declare ccc i64 @__gcc_personality_v0(i64)
+
 define internal fastcc i1 @flux_is_ptr(i64 %val) alwaysinline uwtable {
 entry:
   %bit0 = and i64 %val, 1
@@ -645,20 +647,21 @@ bb2:
   %v4 = add i64 1, 0
   br label %bb1
 bb3:
-  %v6 = add i64 0, 0
-  %v5 = call fastcc i64 @flux_fold(i64 %v3)
+  %v5 = call fastcc i64 @flux_unbox_int(i64 %v2)
+  %v7 = add i64 0, 0
+  %v6 = call fastcc i64 @flux_fold(i64 %v3)
   br label %bb5
 bb4:
   unreachable
 bb5:
-  %v7 = call fastcc i64 @flux_unbox_int(i64 %v2)
-  %v8 = call fastcc i64 @flux_unbox_int(i64 %v5)
-  %v9 = add i64 %v7, %v8
+  %v8 = call fastcc i64 @flux_unbox_int(i64 %v6)
+  call fastcc void @flux_drop_int(i64 %v6)
+  %v9 = add i64 %v5, %v8
   %v10 = call fastcc i64 @flux_box_int(i64 %v9)
   br label %bb1
 }
 
-define ccc i64 @flux_main() uwtable {
+define ccc i64 @flux_main() uwtable personality ptr @__gcc_personality_v0 {
 bb0:
   %v0 = add i64 3, 0
   %v1 = add i64 5, 0
@@ -667,9 +670,16 @@ bb0:
   %t2 = getelementptr inbounds i8, ptr @flux.ctor.1, i64 8
   %v2 = ptrtoint ptr %t2 to i64
   %v4 = add i64 0, 0
-  %v3 = call fastcc i64 @flux_fold(i64 %v2)
+  %v3.inv = invoke fastcc i64 @flux_fold(i64 %v2) to label %bb0.ret unwind label %bb0.unwind
+bb0.ret:
+  %v3 = add i64 %v3.inv, 0
   br label %bb1
+bb0.unwind:
+  %bb0.lp = landingpad { ptr, i32 } cleanup
+  call ccc void @flux_drop(i64 %v2)
+  resume { ptr, i32 } %bb0.lp
 bb1:
+  call fastcc void @flux_drop_inline(i64 %v2)
   %v5 = add i64 7, 0
   %t3 = getelementptr inbounds i8, ptr @flux.ctor.2, i64 8
   %v6 = ptrtoint ptr %t3 to i64
@@ -709,6 +719,7 @@ bb3:
   %v15 = load i64, ptr %t21, align 8
   %v16 = call fastcc i64 @flux_unbox_int(i64 %v12)
   %v17 = call fastcc i64 @flux_unbox_int(i64 %v15)
+  call fastcc void @flux_drop_inline(i64 %v7)
   %v18 = add i64 %v16, %v17
   %v19 = call fastcc i64 @flux_box_int(i64 %v18)
   br label %bb2
@@ -755,6 +766,7 @@ bb7:
   %t43 = getelementptr inbounds %FluxTuple, ptr %t42, i32 0, i32 5, i32 0
   %t44 = getelementptr inbounds i64, ptr %t43, i32 1
   %v23 = load i64, ptr %t44, align 8
+  call fastcc void @flux_drop_inline(i64 %v7)
   %v24 = add i64 1, 0
   br label %bb2
 bb8:
