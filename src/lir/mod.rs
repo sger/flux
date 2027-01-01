@@ -1,13 +1,13 @@
 //! Low-Level IR (LIR) — native backend IR for Flux (Proposal 0132).
 //!
 //! LIR is a flat, pointer-tag-aware CFG with explicit memory operations.  It sits
-//! between Core IR (functional, high-level) and LLVM IR (native binary).
+//! between Aether (functional, with reference counting) and LLVM IR (native binary).
 //! The VM bytecode path uses CFG (`src/cfg/`) instead.
 //!
 //! ```text
-//! Core IR (functional)
+//! Aether (functional)
 //!   │
-//!   └── Core → LIR lowering (single pass)
+//!   └── Aether → LIR lowering (single pass)
 //!         │
 //!         └── LIR → LLVM IR emitter (native)
 //! ```

@@ -1,6 +1,6 @@
-//! Core IR → LIR lowering (Proposal 0132 Phases 2–3).
+//! Aether → LIR lowering (Proposal 0132 Phases 2–3).
 //!
-//! Translates the functional Core IR into the flat, pointer-tag-aware LIR CFG.
+//! Translates the functional Aether IR into the flat, pointer-tag-aware LIR CFG.
 //! - Phase 2: literals, variables, let/letrec bindings, primop calls, top-level functions.
 //! - Phase 3: pattern matching (Case), ADT/cons/tuple construction (Con), tuple field access.
 
@@ -9,8 +9,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::aether::drop_spec::is_tested_without_binding;
 use crate::aether::{AetherAlt, AetherExpr, AetherHandler};
 use crate::core::{
-    CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
-    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, RawKind,
+    CoreBinder, CoreBinderId, CoreDef, CoreLit, CorePat, CorePrimOp, CoreProgram, CoreTag,
+    CoreTopLevelItem, CoreVarRef, RawKind,
 };
 use crate::lir::tags::{
     CONS_TAG, LEFT_TAG, RIGHT_TAG, SOME_TAG, constructor_tag, effect_tag, record_byte_tags,
@@ -566,27 +566,9 @@ fn collect_constructor_fields(
 
 // ── Public entry point ───────────────────────────────────────────────────────
 
-/// Lower a complete `CoreProgram` to `LirProgram`.
-pub fn lower_program(program: &CoreProgram) -> LirProgram {
-    lower_program_with_interner(program, None, None)
-}
-
 /// Lower a backend-only `AetherProgram` to `LirProgram`.
 pub fn lower_aether_program(program: &crate::aether::AetherProgram) -> LirProgram {
     lower_aether_program_with_interner(program, None, None)
-}
-
-/// Lower a `CoreProgram` to `LirProgram` with symbol resolution support.
-///
-/// `globals_map` maps `Symbol` → VM global index for imported/prelude functions.
-/// When a `CoreExpr::Var` has no binder (external reference), the lowerer checks
-/// this map and emits `LirInstr::GetGlobal` instead of a `None` placeholder.
-pub fn lower_program_with_interner(
-    program: &CoreProgram,
-    interner: Option<&Interner>,
-    globals_map: Option<&HashMap<String, usize>>,
-) -> LirProgram {
-    lower_program_with_interner_and_externs(program, interner, globals_map, None, true, None)
 }
 
 pub fn lower_aether_program_with_interner(
@@ -603,140 +585,6 @@ pub fn lower_aether_program_with_interner(
         true,
         None,
     )
-}
-
-/// Lower a `CoreProgram` to `LirProgram` with optional native external symbol
-/// resolution for imported public functions.
-pub fn lower_program_with_interner_and_externs(
-    program: &CoreProgram,
-    interner: Option<&Interner>,
-    globals_map: Option<&HashMap<String, usize>>,
-    extern_symbols: Option<&HashMap<String, ImportedNativeSymbol>>,
-    emit_main: bool,
-    entry_qualifier: Option<&str>,
-) -> LirProgram {
-    let mut lir = LirProgram::new();
-
-    // Record which imported symbols can suspend, from the declared effect row
-    // of each import. `cont_split` needs this to decide whether a cross-module
-    // call site gets a yield check; `LirFuncId`-based reasoning cannot see past
-    // the module boundary (KI-034).
-    if let Some(externs) = extern_symbols {
-        lir.suspending_extern_symbols =
-            externs.values().filter(|sym| sym.can_suspend).map(|sym| sym.symbol.clone()).collect();
-    }
-
-    // Build module-qualified names from the CoreTopLevelItem tree.
-    let qualified_names = build_qualified_names(program, interner, entry_qualifier);
-
-    let mut byte_tags = HashMap::new();
-    collect_constructors(&program.top_level_items, &mut lir.constructors, &mut byte_tags, interner);
-    lir.byte_tags = byte_tag_names(&byte_tags, interner);
-
-    // Find the main def — it could be at any position in defs[].
-    let main_idx = if emit_main {
-        if let Some(interner) = interner {
-            program.defs.iter().position(|d| interner.resolve(d.name) == "main")
-        } else {
-            None
-        }
-    } else if let Some(interner) = interner {
-        program.defs.iter().position(|d| interner.resolve(d.name) == "main")
-    } else {
-        None
-    };
-
-    // Pre-assign LirFuncIds for top-level functions and separately track
-    // top-level pure values for native-mode value resolution.
-    let mut binder_func_map: HashMap<CoreBinderId, LirFuncId> = HashMap::new();
-    let mut top_level_value_map: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
-    for (i, def) in program.defs.iter().enumerate() {
-        if main_idx.is_some_and(|idx| i == idx) {
-            continue;
-        }
-        if matches!(def.expr, CoreExpr::Lam { .. }) {
-            binder_func_map.insert(def.binder.id, LirFuncId(def.binder.id.0));
-        } else {
-            top_level_value_map.insert(def.binder.id, TopLevelValue::Core(&def.expr));
-        }
-    }
-
-    // Build name → binder map for MemberAccess resolution in the LLVM path
-    // (where globals_map is None and we need to resolve qualified member
-    // access by looking up the member's binder in the env).
-    let mut name_binder_map: HashMap<crate::syntax::Identifier, Vec<CoreBinderId>> = HashMap::new();
-    for def in &program.defs {
-        name_binder_map.entry(def.name).or_default().push(def.binder.id);
-    }
-
-    let parameterized_effects_in_program = collect_parameterized_effects(program);
-    let async_effect_binders =
-        collect_async_effect_binders(&program.defs, &program.top_level_items, interner);
-
-    // Phase 1: Lower all non-main defs.
-    for (i, def) in program.defs.iter().enumerate() {
-        if main_idx.is_some_and(|idx| i == idx) {
-            continue;
-        }
-        let ctx = LowerDefCtx {
-            program: &mut lir,
-            binder_func_map: &binder_func_map,
-            qualified_names: &qualified_names,
-            name_binder_map: &name_binder_map,
-            interner,
-            globals_map,
-            extern_symbols,
-            top_level_value_map: &top_level_value_map,
-            raw_ints_enabled: false,
-            parameterized_effects_in_program: &parameterized_effects_in_program,
-            async_effect_binders: &async_effect_binders,
-        };
-        let func = lower_def(def, ctx);
-        lir.push_function(func);
-    }
-
-    // Phase 2: Lower main with knowledge of all sibling functions.
-    // Main is always last in LIR (emit_program expects this).
-    if let Some(main_idx) = main_idx {
-        let main_def = &program.defs[main_idx];
-        let ctx = LowerDefCtx {
-            program: &mut lir,
-            binder_func_map: &binder_func_map,
-            qualified_names: &qualified_names,
-            name_binder_map: &name_binder_map,
-            interner,
-            globals_map,
-            extern_symbols,
-            top_level_value_map: &top_level_value_map,
-            raw_ints_enabled: false,
-            parameterized_effects_in_program: &parameterized_effects_in_program,
-            async_effect_binders: &async_effect_binders,
-        };
-        let func = lower_def(main_def, ctx);
-        lir.push_function(func);
-    } else if emit_main {
-        let func = lower_synthetic_main_core(
-            program,
-            &mut lir,
-            interner,
-            globals_map,
-            extern_symbols,
-            &name_binder_map,
-            &binder_func_map,
-            &qualified_names,
-            false,
-            &parameterized_effects_in_program,
-        );
-        lir.push_function(func);
-    }
-
-    // Post-pass: promote Call → TailCall where the result flows directly
-    // to a Return with no intervening side effects.
-    super::verify::check_stage(&lir, "lowering");
-    crate::shared::pass_times::time("promote_tail_calls", || promote_tail_calls(&mut lir));
-    super::verify::check_stage(&lir, "promote_tail_calls");
-
-    lir
 }
 
 /// `byte_tags` is the build's table of which constructors a match may tell by
@@ -829,7 +677,7 @@ fn lower_aether_program_inner(
     };
 
     let mut binder_func_map: HashMap<CoreBinderId, LirFuncId> = HashMap::new();
-    let mut top_level_value_map: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
+    let mut top_level_value_map: HashMap<CoreBinderId, &AetherExpr> = HashMap::new();
     for (i, def) in program.defs().iter().enumerate() {
         if main_idx.is_some_and(|idx| i == idx) {
             continue;
@@ -837,7 +685,7 @@ fn lower_aether_program_inner(
         if matches!(def.expr, crate::aether::AetherExpr::Lam { .. }) {
             binder_func_map.insert(def.binder.id, LirFuncId(def.binder.id.0));
         } else {
-            top_level_value_map.insert(def.binder.id, TopLevelValue::Planned(&def.expr));
+            top_level_value_map.insert(def.binder.id, &def.expr);
         }
     }
 
@@ -880,7 +728,6 @@ fn lower_aether_program_inner(
                     globals_map,
                     extern_symbols,
                     top_level_value_map: &top_level_value_map,
-                    raw_ints_enabled: true,
                     parameterized_effects_in_program: &parameterized_effects_in_program,
                     async_effect_binders: &async_effect_binders,
                 }
@@ -912,7 +759,6 @@ fn lower_aether_program_inner(
             globals_map,
             extern_symbols,
             top_level_value_map: &top_level_value_map,
-            raw_ints_enabled: true,
             parameterized_effects_in_program: &parameterized_effects_in_program,
             async_effect_binders: &async_effect_binders,
         };
@@ -928,7 +774,6 @@ fn lower_aether_program_inner(
             &name_binder_map,
             &binder_func_map,
             &qualified_names,
-            true,
             &parameterized_effects_in_program,
         );
         lir.push_function(func);
@@ -1120,7 +965,9 @@ struct FnLower<'a> {
     qualified_names: &'a HashMap<CoreBinderId, String>,
     /// Maps CoreBinderId → top-level non-function rhs so native lowering can
     /// use the value directly instead of fabricating a closure placeholder.
-    top_level_value_map: &'a HashMap<CoreBinderId, TopLevelValue<'a>>,
+    /// It is built again at each use.
+    /// @KI-368: from Aether, so a function inside releases what it borrows.
+    top_level_value_map: &'a HashMap<CoreBinderId, &'a AetherExpr>,
     /// Maps a TagBool destination to its raw i1 source.  When UntagBool is
     /// emitted on a variable in this map, we emit Copy instead of the
     /// full untag, eliminating the TagBool→UntagBool round-trip (Phase 6,
@@ -1135,9 +982,8 @@ struct FnLower<'a> {
     /// right side of an `IntRep` or `FloatRep` let, and the tails it reaches.
     /// Taken on entry by each expression; only tail positions pass it on.
     want_raw: Option<RawKind>,
-    /// Whether an `IntRep` binder is a raw word here. Only Aether programs,
-    /// which explicit_boxing has made explicit, have them; dictionaries,
-    /// which it skips, and the Core-to-LIR path keep every Int tagged.
+    /// Whether an `IntRep` binder is a raw word here. Explicit boxing skips
+    /// dictionaries, which keep every Int tagged.
     raw_ints_enabled: bool,
     /// Effects currently handled by a parameterized handler. Native lowering
     /// must use the yield path for these even when FLUX_YIELD_CHECKS is off,
@@ -1196,7 +1042,7 @@ struct FnLowerCtx<'a> {
     name_binder_map: &'a HashMap<crate::syntax::Identifier, Vec<CoreBinderId>>,
     binder_func_id_map: &'a HashMap<CoreBinderId, LirFuncId>,
     qualified_names: &'a HashMap<CoreBinderId, String>,
-    top_level_value_map: &'a HashMap<CoreBinderId, TopLevelValue<'a>>,
+    top_level_value_map: &'a HashMap<CoreBinderId, &'a AetherExpr>,
     /// See `FnLower::raw_ints_enabled`.
     raw_ints_enabled: bool,
     parameterized_effects_in_program: &'a HashSet<Identifier>,
@@ -1660,8 +1506,6 @@ impl<'a> FnLower<'a> {
 
     // ── Expression lowering ──────────────────────────────────────────
 
-    /// Lower a `CoreExpr` and return the `LirVar` holding the result.
-    /// The result is a uniform word unless it is marked raw (`is_raw`).
     /// The location of a node with `span`: its own, with the inlined lambda
     /// it belongs to, if any, or, for a node the compiler made without one,
     /// the enclosing node's.
@@ -1707,749 +1551,117 @@ impl<'a> FnLower<'a> {
         index as u32 + 1
     }
 
-    fn lower_expr(&mut self, expr: &CoreExpr) -> LirVar {
-        if matches!(expr, CoreExpr::Lam { .. }) {
-            self.lambda_site = Some(self.current_loc);
-            self.lambda_span = Some(expr.span());
-        }
-        let loc = match expr {
-            CoreExpr::Lit(_, span) => self.literal_loc(*span),
-            _ => self.located(expr.span(), self.current_loc),
-        };
-        self.at_loc(loc, |lower| lower.lower_expr_here(expr))
-    }
-
-    fn lower_top_level_value(&mut self, value: TopLevelValue<'_>) -> LirVar {
-        match value {
-            TopLevelValue::Core(expr) => self.lower_expr(expr),
-            TopLevelValue::Planned(expr) => self.lower_expr_aether(expr),
-        }
-    }
-
-    fn lower_expr_here(&mut self, expr: &CoreExpr) -> LirVar {
-        match expr {
-            CoreExpr::Lit(lit, _span) => self.lower_lit(lit),
-
-            CoreExpr::Var { var, .. } => {
-                if let Some(raw_binder) = var.binder {
-                    let binder = self.prefer_same_module_binder(raw_binder, var.name);
-                    // Top-level pure values should lower as values on the
-                    // native path, not as fabricated closure objects.
-                    // Prefer them over any cached env entry so repeated uses
-                    // of imported dictionaries/constants cannot be polluted by
-                    // later local bindings.
-                    if let Some(&value) = self.top_level_value_map.get(&binder) {
-                        let lowered = self.lower_top_level_value(value);
-                        self.bind(binder, lowered);
+    /// The value of a variable. A top-level function becomes a closure here, so
+    /// only one used as a value has one: a known call needs none.
+    fn lower_var(&mut self, var: &CoreVarRef) -> LirVar {
+        if let Some(raw_binder) = var.binder {
+            let binder = self.prefer_same_module_binder(raw_binder, var.name);
+            // Top-level pure values should lower as values on the
+            // native path, not as fabricated closure objects.
+            // Prefer them over any cached env entry so repeated uses
+            // of imported dictionaries/constants cannot be polluted by
+            // later local bindings.
+            if let Some(&value) = self.top_level_value_map.get(&binder) {
+                let lowered = self.lower_expr_aether(value);
+                self.bind(binder, lowered);
+                return lowered;
+            }
+            // Check env next (locals, parameters, letrec bindings).
+            if let Some(&v) = self.env.get(&binder) {
+                return v;
+            }
+            // Not in env — check if it's a top-level function.
+            // Create a closure lazily (only when used as a value).
+            if let Some(&func_id) = self.binder_func_id_map.get(&binder) {
+                return self.func_closure_in_block(binder, func_id);
+            }
+            // Fallback: emit None for unknown binders.
+            let dst = self.fresh_var();
+            self.emit(LirInstr::Const { dst, value: LirConst::None });
+            dst
+        } else if let Some(globals) = self.globals_map {
+            // External variable — resolve name and check the globals map.
+            let name = self.resolve_name(var.name);
+            for binder in self.preferred_top_level_binders(var.name) {
+                if let Some(&lir_var) = self.env.get(&binder) {
+                    return lir_var;
+                }
+                if let Some(&value) = self.top_level_value_map.get(&binder) {
+                    let lowered = self.lower_expr_aether(value);
+                    self.bind(binder, lowered);
+                    return lowered;
+                }
+                if let Some(&func_id) = self.binder_func_id_map.get(&binder) {
+                    return self.func_closure_in_block(binder, func_id);
+                }
+            }
+            if let Some(&global_idx) = globals.get(&name) {
+                let dst = self.fresh_var();
+                self.emit(LirInstr::GetGlobal { dst, global_idx });
+                self.global_var_names.insert(dst, name);
+                dst
+            } else {
+                // Unknown external — emit None placeholder.
+                let dst = self.fresh_var();
+                self.emit(LirInstr::Const { dst, value: LirConst::None });
+                dst
+            }
+        } else {
+            // No globals map (LLVM native path).
+            // Check if this unbound name is a known ADT constructor
+            // (zero-field constructors like Dir.Up appear as unbound Vars).
+            let name = self.resolve_name(var.name);
+            if let Some(extern_symbol) = self.resolve_external_symbol(&name)
+                && extern_symbol.is_value
+            {
+                return self.emit_extern_value_getter(extern_symbol.symbol);
+            }
+            if self.program.constructors.contains(&name) {
+                let dst = self.fresh_var();
+                self.emit(LirInstr::MakeCtor {
+                    dst,
+                    ctor_tag: constructor_tag(&name),
+                    ctor_name: Some(name),
+                    fields: Vec::new(),
+                    raw: 0,
+                });
+                dst
+            } else if let Some(binders) = self.name_binder_map.get(&var.name) {
+                // Check if it's a top-level function reference.
+                for &bid in binders {
+                    if let Some(&value) = self.top_level_value_map.get(&bid) {
+                        let lowered = self.lower_expr_aether(value);
+                        self.bind(bid, lowered);
                         return lowered;
                     }
-                    // Check env next (locals, parameters, letrec bindings).
-                    if let Some(&v) = self.env.get(&binder) {
-                        return v;
+                    if let Some(&lir_var) = self.env.get(&bid) {
+                        return lir_var;
                     }
-                    // Not in env — check if it's a top-level function.
-                    // Create a closure lazily (only when used as a value).
-                    if let Some(&func_id) = self.binder_func_id_map.get(&binder) {
-                        return self.func_closure_in_block(binder, func_id);
-                    }
-                    // Fallback: emit None for unknown binders.
-                    let dst = self.fresh_var();
-                    self.emit(LirInstr::Const { dst, value: LirConst::None });
-                    dst
-                } else if let Some(globals) = self.globals_map {
-                    // External variable — resolve name and check the globals map.
-                    let name = self.resolve_name(var.name);
-                    for binder in self.preferred_top_level_binders(var.name) {
-                        if let Some(&lir_var) = self.env.get(&binder) {
-                            return lir_var;
-                        }
-                        if let Some(&value) = self.top_level_value_map.get(&binder) {
-                            let lowered = self.lower_top_level_value(value);
-                            self.bind(binder, lowered);
-                            return lowered;
-                        }
-                        if let Some(&func_id) = self.binder_func_id_map.get(&binder) {
-                            return self.func_closure_in_block(binder, func_id);
-                        }
-                    }
-                    if let Some(&global_idx) = globals.get(&name) {
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::GetGlobal { dst, global_idx });
-                        self.global_var_names.insert(dst, name);
-                        dst
-                    } else {
-                        // Unknown external — emit None placeholder.
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::Const { dst, value: LirConst::None });
-                        dst
-                    }
-                } else {
-                    // No globals map (LLVM native path).
-                    // Check if this unbound name is a known ADT constructor
-                    // (zero-field constructors like Dir.Up appear as unbound Vars).
-                    let name = self.resolve_name(var.name);
-                    if let Some(extern_symbol) = self.resolve_external_symbol(&name)
-                        && extern_symbol.is_value
-                    {
-                        return self.emit_extern_value_getter(extern_symbol.symbol);
-                    }
-                    if self.program.constructors.contains(&name) {
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::MakeCtor {
-                            dst,
-                            ctor_tag: constructor_tag(&name),
-                            ctor_name: Some(name),
-                            fields: Vec::new(),
-                            raw: 0,
-                        });
-                        dst
-                    } else if let Some(binders) = self.name_binder_map.get(&var.name) {
-                        // Check if it's a top-level function reference.
-                        for &bid in binders {
-                            if let Some(&value) = self.top_level_value_map.get(&bid) {
-                                let lowered = self.lower_top_level_value(value);
-                                self.bind(bid, lowered);
-                                return lowered;
-                            }
-                            if let Some(&lir_var) = self.env.get(&bid) {
-                                return lir_var;
-                            }
-                            if let Some(&func_id) = self.binder_func_id_map.get(&bid) {
-                                return self.func_closure_in_block(bid, func_id);
-                            }
-                        }
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::Const { dst, value: LirConst::None });
-                        dst
-                    } else if let Some(extern_fn) = self.resolve_external_symbol(&name) {
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::MakeExternClosure {
-                            dst,
-                            symbol: extern_fn.symbol,
-                            arity: extern_fn.arity,
-                        });
-                        dst
-                    } else {
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::Const { dst, value: LirConst::None });
-                        dst
+                    if let Some(&func_id) = self.binder_func_id_map.get(&bid) {
+                        return self.func_closure_in_block(bid, func_id);
                     }
                 }
-            }
-
-            CoreExpr::Let { var, rhs, body, .. } => {
-                let rhs_var = self.lower_expr(rhs);
-                self.bind(var.id, rhs_var);
-                self.lower_expr(body)
-            }
-
-            CoreExpr::LetRecGroup { bindings, body, .. } => {
-                // Sibling reconstruction for mutually recursive functions.
-                //
-                // All functions in the group share the same set of outer captures
-                // (free vars that aren't group members). Each function reconstructs
-                // siblings via MakeClosure(sibling_func_id, own_captures) — no
-                // circular references.
-
-                let group_binder_ids: HashSet<CoreBinderId> =
-                    bindings.iter().map(|(b, _)| b.id).collect();
-
-                // Collect per-binding info: (binder, rhs as Lam, free vars minus group)
-                struct GroupEntry {
-                    binder_id: CoreBinderId,
-                    synthetic_id: LirFuncId,
-                    func_idx: usize,
-                    outer_captures: Vec<(CoreBinderId, LirVar)>,
-                }
-                let mut entries: Vec<GroupEntry> = Vec::new();
-
-                // Compute shared outer captures (union of all free vars minus group members).
-                let mut all_outer_capture_ids: Vec<CoreBinderId> = Vec::new();
-                {
-                    let mut seen = HashSet::new();
-                    for (_, rhs) in bindings {
-                        let free = collect_free_vars(rhs);
-                        for id in free {
-                            if !group_binder_ids.contains(&id) && seen.insert(id) {
-                                all_outer_capture_ids.push(id);
-                            }
-                        }
-                    }
-                }
-
-                let shared_outer_captures: Vec<(CoreBinderId, LirVar)> = all_outer_capture_ids
-                    .iter()
-                    .filter_map(|id| self.env.get(id).copied().map(|v| (*id, v)))
-                    .collect();
-
-                // Phase 1: Pre-assign synthetic func IDs and placeholder functions.
-                let mut temp_program = std::mem::take(&mut *self.program);
-
-                for (var, _) in bindings {
-                    let synthetic_id = temp_program.alloc_synthetic_func_id();
-                    let func_idx = temp_program.functions.len();
-                    temp_program.functions.push(LirFunction {
-                        debug: None,
-                        name: format!("letrec_group_{}_placeholder", func_idx),
-                        id: synthetic_id,
-                        qualified_name: format!(
-                            "{}_letrec_group_{}",
-                            self.func.qualified_name, synthetic_id.0
-                        ),
-                        is_dict_def: false,
-                        params: Vec::new(),
-                        blocks: Vec::new(),
-                        next_var: 0,
-                        capture_vars: Vec::new(),
-                        raw_words: std::collections::HashMap::new(),
-                        raw_result: None,
-                        is_worker: false,
-                    });
-                    temp_program.func_index.insert(synthetic_id, func_idx);
-                    entries.push(GroupEntry {
-                        binder_id: var.id,
-                        synthetic_id,
-                        func_idx,
-                        outer_captures: shared_outer_captures.clone(),
-                    });
-                }
-
-                // Phase 2: Lower each function body with sibling reconstruction.
-                for (i, (var, rhs)) in bindings.iter().enumerate() {
-                    if let CoreExpr::Lam { params, body: lam_body, .. } = rhs.as_ref() {
-                        let entry = &entries[i];
-                        let letrec_qname = format!(
-                            "{}_letrec_group_{}",
-                            self.func.qualified_name, entry.synthetic_id.0
-                        );
-                        let func_name = format!("letrec_group_{}", entry.func_idx);
-
-                        let mut inner = FnLower::new(
-                            func_name,
-                            entry.synthetic_id,
-                            letrec_qname,
-                            FnLowerCtx {
-                                program: &mut temp_program,
-                                interner: self.interner,
-                                globals_map: self.globals_map,
-                                extern_symbols: self.extern_symbols,
-                                name_binder_map: self.name_binder_map,
-                                binder_func_id_map: self.binder_func_id_map,
-                                qualified_names: self.qualified_names,
-                                top_level_value_map: self.top_level_value_map,
-                                raw_ints_enabled: self.raw_ints_enabled,
-                                parameterized_effects_in_program: self
-                                    .parameterized_effects_in_program,
-                                async_indirect_calls: self.async_indirect_calls,
-                            },
-                        );
-                        inner.place(LirFnKind::Lambda, self.current_loc);
-                        inner.scope = self.lambda_span;
-                        inner.mark_compiler_made_lambda();
-
-                        // Capture shared outer variables.
-                        for &(binder_id, _) in &entry.outer_captures {
-                            let inner_var = inner.fresh_var();
-                            inner.func.capture_vars.push(inner_var);
-                            inner.bind_captured(binder_id, inner_var, &self.binder_names);
-                        }
-
-                        // Self-reference via MakeClosure to own func_id.
-                        let self_var = inner.fresh_var();
-                        inner.emit(LirInstr::MakeClosure {
-                            dst: self_var,
-                            func_id: entry.synthetic_id,
-                            captures: (0..entry.outer_captures.len())
-                                .map(|ci| inner.func.capture_vars[ci])
-                                .collect(),
-                        });
-                        inner.bind(var.id, self_var);
-
-                        if entry.outer_captures.is_empty() {
-                            inner.direct_func_vars.insert(self_var, entry.synthetic_id);
-                        } else {
-                            inner.direct_closure_vars.insert(
-                                self_var,
-                                KnownClosureTarget {
-                                    func_id: entry.synthetic_id,
-                                    captures: (0..entry.outer_captures.len())
-                                        .map(|ci| inner.func.capture_vars[ci])
-                                        .collect(),
-                                },
-                            );
-                        }
-
-                        // Sibling references via MakeClosure to sibling func_id.
-                        for (j, entry_j) in entries.iter().enumerate() {
-                            if j != i {
-                                let sibling_var = inner.fresh_var();
-                                inner.emit(LirInstr::MakeClosure {
-                                    dst: sibling_var,
-                                    func_id: entry_j.synthetic_id,
-                                    captures: (0..entry.outer_captures.len())
-                                        .map(|ci| inner.func.capture_vars[ci])
-                                        .collect(),
-                                });
-                                inner.bind(entry_j.binder_id, sibling_var);
-                                if !entry.outer_captures.is_empty() {
-                                    inner.direct_closure_vars.insert(
-                                        sibling_var,
-                                        KnownClosureTarget {
-                                            func_id: entry_j.synthetic_id,
-                                            captures: (0..entry.outer_captures.len())
-                                                .map(|ci| inner.func.capture_vars[ci])
-                                                .collect(),
-                                        },
-                                    );
-                                } else {
-                                    inner
-                                        .direct_func_vars
-                                        .insert(sibling_var, entry_j.synthetic_id);
-                                }
-                            }
-                        }
-
-                        // Register parameters.
-                        for param in params {
-                            let pv = inner.fresh_var();
-                            inner.bind_param(param, pv);
-                            inner.func.params.push(pv);
-                        }
-
-                        // Lower the body.
-                        let result = inner.lower_expr(lam_body);
-                        inner.set_terminator(LirTerminator::Return(result));
-                        let inner_func = inner.func;
-
-                        // Replace placeholder with actual function.
-                        temp_program.functions[entry.func_idx] = inner_func;
-                    } else {
-                        // Non-lambda binding in group (rare): simple lower.
-                        // Already have placeholder from Phase 1.
-                    }
-                }
-
-                *self.program = temp_program;
-
-                // Phase 3: Emit MakeClosure in outer context for each group member.
-                let outer_capture_vars: Vec<LirVar> =
-                    shared_outer_captures.iter().map(|&(_, v)| v).collect();
-                for entry in &entries {
-                    let dst = self.fresh_var();
-                    let captures = outer_capture_vars.clone();
-                    self.emit(LirInstr::MakeClosure {
-                        dst,
-                        func_id: entry.synthetic_id,
-                        captures: captures.clone(),
-                    });
-                    self.bind(entry.binder_id, dst);
-                    if !captures.is_empty() {
-                        self.direct_closure_vars.insert(
-                            dst,
-                            KnownClosureTarget { func_id: entry.synthetic_id, captures },
-                        );
-                    } else {
-                        self.direct_func_vars.insert(dst, entry.synthetic_id);
-                    }
-                }
-
-                self.lower_expr(body)
-            }
-
-            CoreExpr::LetRec { var, rhs, body, .. } => {
-                // For letrec where the RHS is a lambda (recursive function):
-                // 1. Pre-assign a function index in the program
-                // 2. Create a MakeClosure that the lambda body can reference
-                // 3. The inner lambda sees itself via its own function index
-                if let CoreExpr::Lam { params, body: lam_body, .. } = rhs.as_ref() {
-                    let free = collect_free_vars(rhs);
-                    let outer_captures: Vec<(CoreBinderId, LirVar)> = free
-                        .iter()
-                        .filter(|id| **id != var.id) // exclude self-reference
-                        .filter_map(|id| self.env.get(id).copied().map(|v| (*id, v)))
-                        .collect();
-
-                    let mut temp_program = std::mem::take(&mut *self.program);
-
-                    // Assign a synthetic LirFuncId for this letrec function.
-                    let synthetic_id = temp_program.alloc_synthetic_func_id();
-                    let letrec_qname =
-                        format!("{}_letrec_{}", self.func.qualified_name, synthetic_id.0);
-
-                    // Pre-assign function slot so self-recursion works.
-                    let func_idx = temp_program.functions.len();
-                    temp_program.functions.push(LirFunction {
-                        debug: None,
-                        name: format!("letrec_{}_placeholder", func_idx),
-                        id: synthetic_id,
-                        qualified_name: letrec_qname.clone(),
-                        is_dict_def: false,
-                        params: Vec::new(),
-                        blocks: Vec::new(),
-                        next_var: 0,
-                        capture_vars: Vec::new(),
-                        raw_words: std::collections::HashMap::new(),
-                        raw_result: None,
-                        is_worker: false,
-                    });
-                    temp_program.func_index.insert(synthetic_id, func_idx);
-
-                    let func_name = format!("letrec_{}", func_idx);
-                    let mut inner = FnLower::new(
-                        func_name,
-                        synthetic_id,
-                        letrec_qname,
-                        FnLowerCtx {
-                            program: &mut temp_program,
-                            interner: self.interner,
-                            globals_map: self.globals_map,
-                            extern_symbols: self.extern_symbols,
-                            name_binder_map: self.name_binder_map,
-                            binder_func_id_map: self.binder_func_id_map,
-                            qualified_names: self.qualified_names,
-                            top_level_value_map: self.top_level_value_map,
-                            raw_ints_enabled: self.raw_ints_enabled,
-                            parameterized_effects_in_program: self.parameterized_effects_in_program,
-                            async_indirect_calls: self.async_indirect_calls,
-                        },
-                    );
-                    inner.place(LirFnKind::Lambda, self.current_loc);
-                    inner.scope = self.lambda_span;
-                    inner.mark_compiler_made_lambda();
-
-                    // Capture outer variables.
-                    for &(binder_id, _outer_var) in &outer_captures {
-                        let inner_var = inner.fresh_var();
-                        inner.func.capture_vars.push(inner_var);
-                        inner.bind_captured(binder_id, inner_var, &self.binder_names);
-                    }
-
-                    // Self-reference: the letrec variable inside the lambda
-                    // creates a MakeClosure to itself (same func_id).
-                    let self_var = inner.fresh_var();
-                    inner.emit(LirInstr::MakeClosure {
-                        dst: self_var,
-                        func_id: synthetic_id,
-                        captures: (0..outer_captures.len())
-                            .map(|i| inner.func.capture_vars[i])
-                            .collect(),
-                    });
-                    inner.bind(var.id, self_var);
-
-                    // Phase 8: For zero-capture LetRec functions, enable
-                    // direct self-calls to bypass flux_call_closure overhead.
-                    // Functions with captures use closure calling convention,
-                    // so CallKind::Direct would be a convention mismatch.
-                    if outer_captures.is_empty() {
-                        inner.direct_func_vars.insert(self_var, synthetic_id);
-                    } else {
-                        inner.direct_closure_vars.insert(
-                            self_var,
-                            KnownClosureTarget {
-                                func_id: synthetic_id,
-                                captures: (0..outer_captures.len())
-                                    .map(|i| inner.func.capture_vars[i])
-                                    .collect(),
-                            },
-                        );
-                    }
-
-                    // Register parameters.
-                    for param in params {
-                        let pv = inner.fresh_var();
-                        inner.bind_param(param, pv);
-                        inner.func.params.push(pv);
-                    }
-
-                    // Lower the body.
-                    let result = inner.lower_expr(lam_body);
-                    inner.set_terminator(LirTerminator::Return(result));
-                    let inner_func = inner.func;
-
-                    *self.program = temp_program;
-                    // Replace the placeholder with the actual function.
-                    self.program.functions[func_idx] = inner_func;
-
-                    // Emit MakeClosure in the outer context.
-                    let outer_capture_vars: Vec<LirVar> =
-                        outer_captures.iter().map(|&(_, v)| v).collect();
-                    let dst = self.fresh_var();
-                    let captures = outer_capture_vars;
-                    self.emit(LirInstr::MakeClosure {
-                        dst,
-                        func_id: synthetic_id,
-                        captures: captures.clone(),
-                    });
-                    self.bind(var.id, dst);
-                    if !captures.is_empty() {
-                        self.direct_closure_vars
-                            .insert(dst, KnownClosureTarget { func_id: synthetic_id, captures });
-                    } else {
-                        self.direct_func_vars.insert(dst, synthetic_id);
-                    }
-                    self.lower_expr(body)
-                } else {
-                    // Non-lambda letrec (rare): use placeholder approach.
-                    let placeholder = self.fresh_var();
-                    self.emit(LirInstr::Const { dst: placeholder, value: LirConst::None });
-                    self.bind(var.id, placeholder);
-                    let rhs_var = self.lower_expr(rhs);
-                    self.bind(var.id, rhs_var);
-                    self.lower_expr(body)
-                }
-            }
-
-            CoreExpr::PrimOp { op, args, span } => self.lower_primop(*op, args, *span),
-
-            CoreExpr::Lam { params, body, .. } => {
-                // Always create a nested LirFunction for lambdas.
-                // Even non-capturing lambdas need to be callable via OpCall.
-                let free = collect_free_vars(expr);
-                let outer_captures: Vec<(CoreBinderId, LirVar)> = free
-                    .iter()
-                    .filter_map(|id| self.env.get(id).copied().map(|v| (*id, v)))
-                    .collect();
-
-                {
-                    // Temporarily take the program so the inner FnLower can use it
-                    // (Rust can't have two &mut borrows of self.program).
-                    let mut temp_program = std::mem::take(&mut *self.program);
-
-                    let synthetic_id = temp_program.alloc_synthetic_func_id();
-                    let lambda_qname =
-                        format!("{}_lambda_{}", self.func.qualified_name, synthetic_id.0);
-                    let func_name = format!("closure_{}", temp_program.functions.len());
-                    let mut inner = FnLower::new(
-                        func_name,
-                        synthetic_id,
-                        lambda_qname,
-                        FnLowerCtx {
-                            program: &mut temp_program,
-                            interner: self.interner,
-                            globals_map: self.globals_map,
-                            extern_symbols: self.extern_symbols,
-                            name_binder_map: self.name_binder_map,
-                            binder_func_id_map: self.binder_func_id_map,
-                            qualified_names: self.qualified_names,
-                            top_level_value_map: self.top_level_value_map,
-                            raw_ints_enabled: self.raw_ints_enabled,
-                            parameterized_effects_in_program: self.parameterized_effects_in_program,
-                            async_indirect_calls: self.async_indirect_calls,
-                        },
-                    );
-                    inner.place(LirFnKind::Lambda, self.current_loc);
-                    inner.scope = self.lambda_span;
-                    inner.mark_compiler_made_lambda();
-
-                    // Map captured variables: create fresh LirVars inside the inner
-                    // function, mark them as capture_vars (→ OpGetFree in emitter).
-                    for &(binder_id, _outer_var) in &outer_captures {
-                        let inner_var = inner.fresh_var();
-                        inner.func.capture_vars.push(inner_var);
-                        inner.bind_captured(binder_id, inner_var, &self.binder_names);
-                    }
-
-                    // Register parameters.
-                    for param in params {
-                        let pv = inner.fresh_var();
-                        inner.bind_param(param, pv);
-                        inner.func.params.push(pv);
-                    }
-
-                    // Lower the body in the inner context.
-                    let result = inner.lower_expr(body);
-                    inner.set_terminator(LirTerminator::Return(result));
-
-                    let inner_func = inner.func;
-
-                    // Restore the program and add the inner function.
-                    *self.program = temp_program;
-                    self.program.push_function(inner_func);
-
-                    // Emit MakeClosure in the outer context.
-                    let outer_capture_vars: Vec<LirVar> =
-                        outer_captures.iter().map(|&(_, v)| v).collect();
-                    let dst = self.fresh_var();
-                    self.emit(LirInstr::MakeClosure {
-                        dst,
-                        func_id: synthetic_id,
-                        captures: outer_capture_vars,
-                    });
-                    dst
-                }
-            }
-
-            CoreExpr::App { func, args, .. } => self.lower_call_expr(func, args),
-
-            // ── Pattern matching (Phase 3) ────────────────────────────
-            CoreExpr::Case { scrutinee, alts, .. } => self.lower_case(scrutinee, alts),
-
-            // ── ADT / collection construction (Phase 3) ──────────────
-            CoreExpr::Con { tag, fields, .. } => self.lower_con(tag, fields),
-
-            CoreExpr::TyLam { expr, .. }
-            | CoreExpr::TyApp { expr, .. }
-            | CoreExpr::Typed { expr, .. } => self.lower_expr(expr),
-            CoreExpr::Return { value, .. } => {
-                // Early return from function — emit Return terminator.
-                let val = self.lower_expr(value);
-                self.set_terminator(LirTerminator::Return(val));
-                // Create a new unreachable block for any dead code after the return.
-                let dead_idx = self.new_block();
-                self.switch_to_block(dead_idx);
-                val
-            }
-
-            CoreExpr::MemberAccess { object, member, .. } => {
-                // Qualified member access (e.g. Array.sort, T.hello).
-                //
-                // Resolution strategy:
-                // 1. If globals_map is available (bytecode VM path), look up
-                //    the qualified/unqualified name in the globals table.
-                // 2. If no globals_map (LLVM native path), check if the member
-                //    has a binder registered in the env (from pre-registered
-                //    top-level binders).  This handles cross-module references
-                //    in the merged program.
-                // 3. Fallback: lower the object expression.
-
-                if let Some(globals) = self.globals_map {
-                    let member_str = self.resolve_name(*member);
-                    // Try resolving with the object's name as prefix.
-                    let qualified = if let CoreExpr::Var { var, .. } = object.as_ref() {
-                        let obj_name = self.resolve_name(var.name);
-                        Some(format!("{obj_name}.{member_str}"))
-                    } else {
-                        None
-                    };
-                    if let Some(ref qname) = qualified
-                        && let Some(&global_idx) = globals.get(qname.as_str())
-                    {
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::GetGlobal { dst, global_idx });
-                        self.global_var_names.insert(dst, member_str.clone());
-                        return dst;
-                    }
-                    // Try just the member name (unqualified).
-                    if let Some(&global_idx) = globals.get(&member_str) {
-                        let dst = self.fresh_var();
-                        self.emit(LirInstr::GetGlobal { dst, global_idx });
-                        self.global_var_names.insert(dst, member_str.clone());
-                        return dst;
-                    }
-                }
-
-                // An explicitly qualified imported member is authoritative.
-                // Resolve it before the bare-name binder map so a local
-                // `as_string` cannot capture `Json.as_string` in native mode.
-                if let CoreExpr::Var { var, .. } = object.as_ref()
-                    && let Some(extern_fn) =
-                        self.resolve_qualified_external_symbol(var.name, *member)
-                {
-                    if extern_fn.is_value {
-                        return self.emit_extern_value_getter(extern_fn.symbol);
-                    }
-                    let dst = self.fresh_var();
-                    self.emit(LirInstr::MakeExternClosure {
-                        dst,
-                        symbol: extern_fn.symbol,
-                        arity: extern_fn.arity,
-                    });
-                    return dst;
-                }
-
-                // No globals_map (LLVM native path): resolve via binder env
-                // or binder_func_id_map (lazy closure creation). If the object
-                // is a module alias like `Array`, prefer a binder whose
-                // qualified name ends with `Array_sort` over unrelated bare-name
-                // collisions like `Flow_List_sort`.
-                if let Some(binders) = self.name_binder_map.get(member) {
-                    let member_str = self.resolve_name(*member);
-                    let preferred_suffix = if let CoreExpr::Var { var, .. } = object.as_ref() {
-                        let obj_name = self.resolve_name(var.name);
-                        Some(format!("{obj_name}_{member_str}"))
-                    } else {
-                        None
-                    };
-
-                    let mut ordered_binders = binders.clone();
-                    if let Some(ref suffix) = preferred_suffix
-                        && let Some(pos) = ordered_binders.iter().position(|bid| {
-                            self.qualified_names.get(bid).is_some_and(|q| q.ends_with(suffix))
-                        })
-                    {
-                        let preferred = ordered_binders.remove(pos);
-                        ordered_binders.insert(0, preferred);
-                    }
-
-                    for bid in ordered_binders {
-                        if let Some(&lir_var) = self.env.get(&bid) {
-                            return lir_var;
-                        }
-                        // Not in env — create closure lazily for top-level function.
-                        if let Some(&func_id) = self.binder_func_id_map.get(&bid) {
-                            return self.func_closure_in_block(bid, func_id);
-                        }
-                    }
-                }
-
-                let member_name = self.resolve_name(*member);
-                if let Some(extern_fn) = self.resolve_external_symbol(&member_name)
-                    && extern_fn.is_value
-                {
-                    return self.emit_extern_value_getter(extern_fn.symbol);
-                } else if let Some(extern_fn) = self.resolve_external_symbol(&member_name) {
-                    let dst = self.fresh_var();
-                    self.emit(LirInstr::MakeExternClosure {
-                        dst,
-                        symbol: extern_fn.symbol,
-                        arity: extern_fn.arity,
-                    });
-                    return dst;
-                }
-
-                // Fallback: runtime map member access.
-                // Lower the object, create a string key for the member name,
-                // and emit flux_hamt_get(object, key) + flux_unwrap(result).
-                let obj = self.lower_expr(object);
-                let member_str = self.resolve_name(*member);
-                let key = self.fresh_var();
-                self.emit(LirInstr::Const { dst: key, value: LirConst::String(member_str) });
-                let option_result = self.fresh_var();
-                self.emit(LirInstr::PrimCall {
-                    dst: Some(option_result),
-                    op: CorePrimOp::HamtGet,
-                    args: vec![obj, key],
-                });
                 let dst = self.fresh_var();
-                self.emit(LirInstr::PrimCall {
-                    dst: Some(dst),
-                    op: CorePrimOp::Unwrap,
-                    args: vec![option_result],
-                });
-                // @KI-203: `Unwrap` counted the value it returns, so the
-                // `Some` the lookup made is released here; it was left live.
-                self.emit(LirInstr::Drop { val: option_result });
+                self.emit(LirInstr::Const { dst, value: LirConst::None });
                 dst
-            }
-
-            CoreExpr::TupleField { object, index, .. } => {
-                let obj = self.lower_expr(object);
+            } else if let Some(extern_fn) = self.resolve_external_symbol(&name) {
                 let dst = self.fresh_var();
-                self.emit(LirInstr::TupleGet { dst, tuple: obj, index: *index });
+                self.emit(LirInstr::MakeExternClosure {
+                    dst,
+                    symbol: extern_fn.symbol,
+                    arity: extern_fn.arity,
+                });
                 dst
-            }
-
-            // ── Effect handlers (Phase 9 — Koka-style yield model) ────
-            CoreExpr::Handle { body, effect, parameter, handlers, .. } => {
-                self.lower_handle(body, *effect, parameter.as_deref(), handlers)
-            }
-
-            CoreExpr::Perform { effect, operation, args, .. } => {
-                self.lower_perform(*effect, *operation, args)
+            } else {
+                let dst = self.fresh_var();
+                self.emit(LirInstr::Const { dst, value: LirConst::None });
+                dst
             }
         }
     }
 
+    /// Lowers `expr` and returns the variable that holds its value: a uniform
+    /// word, unless it is marked raw (`is_raw`).
     fn lower_expr_aether(&mut self, expr: &AetherExpr) -> LirVar {
         // Reference counting is the compiler's, not the program's: a
         // debugger steps over it. The expressions inside keep their own
@@ -2475,10 +1687,7 @@ impl<'a> FnLower<'a> {
         let want = std::mem::take(&mut self.want_raw);
         match expr {
             AetherExpr::Lit(lit, _) => self.lower_lit(lit),
-            AetherExpr::Var { var, .. } => {
-                let core = CoreExpr::Var { var: *var, span: expr.span() };
-                self.lower_expr(&core)
-            }
+            AetherExpr::Var { var, .. } => self.lower_var(var),
             AetherExpr::Lam { params, body, .. } => {
                 let free = crate::aether::free_vars::collect_free_vars_aether(expr);
                 let outer_captures: Vec<(CoreBinderId, LirVar)> = free
@@ -3354,94 +2563,6 @@ impl<'a> FnLower<'a> {
     ///   3. Fresh marker + insert evidence
     ///   4. Lower body
     ///   5. Prompt check (yield_prompt)
-    fn lower_handle(
-        &mut self,
-        body: &CoreExpr,
-        effect: Identifier,
-        parameter: Option<&CoreExpr>,
-        handlers: &[CoreHandler],
-    ) -> LirVar {
-        use crate::core::CorePrimOp;
-
-        // 1. Save current evidence vector.
-        let saved_evv = self.fresh_var();
-        self.emit(LirInstr::PrimCall {
-            dst: Some(saved_evv),
-            op: CorePrimOp::EvvGet,
-            args: vec![],
-        });
-
-        // 2. Build the handler: the clause closure itself for one operation,
-        //    fn(resume, param0, ...) -> handler_body; a clause table for more.
-        let handler_closure = if handlers.len() == 1 {
-            self.lower_handler_clause(effect, &handlers[0])
-        } else {
-            let clauses: Vec<(Identifier, LirVar)> = handlers
-                .iter()
-                .map(|h| (h.operation, self.lower_handler_clause(effect, h)))
-                .collect();
-            self.make_clause_table(clauses)
-        };
-
-        // 3. Create fresh marker + insert evidence.
-        let marker = self.fresh_var();
-        self.emit(LirInstr::PrimCall {
-            dst: Some(marker),
-            op: CorePrimOp::FreshMarker,
-            args: vec![],
-        });
-
-        let htag = self.fresh_var();
-        self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
-
-        let state = if let Some(parameter) = parameter {
-            self.lower_expr(parameter)
-        } else {
-            let none = self.fresh_var();
-            self.emit(LirInstr::Const { dst: none, value: LirConst::None });
-            none
-        };
-
-        // Not looked at on this path: every resume is delimited, which is
-        // right for any clause.
-        let tail_resumptive = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: tail_resumptive,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(0)),
-        });
-
-        let new_evv = self.fresh_var();
-        self.emit(LirInstr::PrimCall {
-            dst: Some(new_evv),
-            op: CorePrimOp::EvvInsert,
-            args: vec![saved_evv, htag, marker, handler_closure, state, tail_resumptive],
-        });
-
-        self.emit(LirInstr::PrimCall { dst: None, op: CorePrimOp::EvvSet, args: vec![new_evv] });
-
-        // 4. Lower the body expression.
-        let inserted_parameterized =
-            parameter.is_some() && self.active_parameterized_effects.insert(effect);
-        let body_result = self.lower_expr(body);
-        if inserted_parameterized {
-            self.active_parameterized_effects.remove(&effect);
-        }
-        self.suppress_yield_check_for_calls_into_block(BlockId(self.current_block as u32));
-
-        // 5. Prompt check: restore evv and check for yields. Nothing is
-        // counted on this path, so the evidence is not released.
-        let no_evv = self.fresh_var();
-        self.emit(LirInstr::Const { dst: no_evv, value: LirConst::Tagged(0) });
-        let result = self.fresh_var();
-        self.emit(LirInstr::PrimCall {
-            dst: Some(result),
-            op: CorePrimOp::YieldPrompt,
-            args: vec![marker, saved_evv, body_result, no_evv],
-        });
-
-        result
-    }
-
     fn lower_handle_aether(
         &mut self,
         body: &AetherExpr,
@@ -3571,207 +2692,6 @@ impl<'a> FnLower<'a> {
         let table = self.fresh_var();
         self.emit(LirInstr::MakeTuple { dst: table, elements });
         table
-    }
-
-    fn lower_call_expr(&mut self, func: &CoreExpr, args: &[CoreExpr]) -> LirVar {
-        let resolved_name = match func {
-            CoreExpr::Var { var, .. } if var.binder.is_none() => Some(self.resolve_name(var.name)),
-            _ => None,
-        };
-        if let Some(ref name) = resolved_name
-            && let Some(op) = CorePrimOp::for_unbound_call(name, args.len())
-        {
-            let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr(a)).collect();
-            let dst = self.fresh_var();
-            self.emit(LirInstr::PrimCall { dst: Some(dst), op, args: arg_vars });
-            return dst;
-        }
-
-        if let Some(ref name) = resolved_name
-            && self.program.constructors.contains(name)
-        {
-            let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr(a)).collect();
-            let raw = self.ctor_raw(name);
-            let arg_vars = self.ctor_field_words(raw, arg_vars);
-            let dst = self.fresh_var();
-            self.emit(LirInstr::MakeCtor {
-                dst,
-                ctor_tag: constructor_tag(name),
-                ctor_name: Some(name.clone()),
-                fields: arg_vars,
-                raw,
-            });
-            return dst;
-        }
-
-        // @KI-256: a top-level value inlined from its boxed Core passes a
-        // worker raw words, as the Aether path does.
-        if let CoreExpr::Var { var, .. } = func
-            && let Some((worker_id, abi)) = self.worker_target(var.binder, args.len())
-        {
-            let arg_vars: Vec<LirVar> = args.iter().map(|arg| self.lower_expr(arg)).collect();
-            let arg_vars = self.worker_args(&abi, arg_vars);
-            return self.emit_worker_call(worker_id, &abi, arg_vars, None);
-        }
-
-        let direct_func_id = match func {
-            CoreExpr::Var { var, .. } if var.binder.is_some() => {
-                let bid = var.binder.unwrap();
-                let preferred = self.prefer_same_module_binder(bid, var.name);
-                self.binder_func_id_map.get(&preferred).copied()
-            }
-            CoreExpr::Var { var, .. } if var.binder.is_none() => {
-                self.direct_same_module_func_for_name(var.name).map(|(func_id, _)| func_id)
-            }
-            _ => None,
-        };
-        let direct_external_symbol = if direct_func_id.is_none() {
-            match func {
-                CoreExpr::Var { var, .. } if var.binder.is_none() => {
-                    self.resolve_external_symbol(&self.resolve_name(var.name))
-                }
-                CoreExpr::MemberAccess { object, member, .. } => {
-                    // Only a member of an imported module is called directly;
-                    // anything else is lowered as a value below, as it was when
-                    // the callee was a hoisted temporary. By its bare name it
-                    // could be another module's function of that name.
-                    if let CoreExpr::Var { var, .. } = object.as_ref() {
-                        self.resolve_qualified_external_symbol(var.name, *member)
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-
-        let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr(a)).collect();
-
-        if let Some(func_id) = direct_func_id {
-            let cont_idx = self.new_block();
-            let cont_id = BlockId(cont_idx as u32);
-            let result = self.fresh_var();
-            self.func.blocks[cont_idx].params.push(result);
-
-            let dummy = self.fresh_var();
-            self.emit(LirInstr::Const { dst: dummy, value: LirConst::None });
-
-            self.set_terminator(LirTerminator::Call {
-                dst: result,
-                func: dummy,
-                args: arg_vars,
-                cont: cont_id,
-                kind: CallKind::Direct { func_id },
-                suppress_yield_check: false,
-                yield_cont: None,
-                held: None,
-            });
-            self.switch_to_block(cont_idx);
-            return result;
-        }
-
-        if let Some(extern_fn) = direct_external_symbol {
-            if let Some(result) = self.emit_inline_read(&extern_fn, &arg_vars) {
-                return result;
-            }
-            let cont_idx = self.new_block();
-            let cont_id = BlockId(cont_idx as u32);
-            let result = self.fresh_var();
-            self.func.blocks[cont_idx].params.push(result);
-
-            let dummy = self.fresh_var();
-            self.emit(LirInstr::Const { dst: dummy, value: LirConst::None });
-
-            self.set_terminator(LirTerminator::Call {
-                dst: result,
-                func: dummy,
-                args: arg_vars,
-                cont: cont_id,
-                kind: CallKind::DirectExtern { symbol: extern_fn.symbol },
-                suppress_yield_check: false,
-                yield_cont: None,
-                held: None,
-            });
-            self.switch_to_block(cont_idx);
-            return result;
-        }
-
-        let func_var = self.lower_expr(func);
-        if let Some(&func_id) = self.direct_func_vars.get(&func_var) {
-            let cont_idx = self.new_block();
-            let cont_id = BlockId(cont_idx as u32);
-            let result = self.fresh_var();
-            self.func.blocks[cont_idx].params.push(result);
-
-            let dummy = self.fresh_var();
-            self.emit(LirInstr::Const { dst: dummy, value: LirConst::None });
-
-            self.set_terminator(LirTerminator::Call {
-                dst: result,
-                func: dummy,
-                args: arg_vars,
-                cont: cont_id,
-                kind: CallKind::Direct { func_id },
-                suppress_yield_check: false,
-                yield_cont: None,
-                held: None,
-            });
-            self.switch_to_block(cont_idx);
-            return result;
-        }
-        if let Some(target) = self.direct_closure_vars.get(&func_var).cloned() {
-            let cont_idx = self.new_block();
-            let cont_id = BlockId(cont_idx as u32);
-            let result = self.fresh_var();
-            self.func.blocks[cont_idx].params.push(result);
-
-            let dummy = self.fresh_var();
-            self.emit(LirInstr::Const { dst: dummy, value: LirConst::None });
-
-            self.set_terminator(LirTerminator::Call {
-                dst: result,
-                func: dummy,
-                args: arg_vars,
-                cont: cont_id,
-                kind: CallKind::DirectClosure {
-                    func_id: target.func_id,
-                    captures: target.captures,
-                },
-                suppress_yield_check: false,
-                yield_cont: None,
-                held: None,
-            });
-            self.switch_to_block(cont_idx);
-            return result;
-        }
-        if let Some(name) = self.global_var_names.get(&func_var).cloned()
-            && let Some(op) = CorePrimOp::for_unbound_call(&name, arg_vars.len())
-        {
-            let dst = self.fresh_var();
-            self.emit(LirInstr::PrimCall { dst: Some(dst), op, args: arg_vars });
-            return dst;
-        }
-
-        let cont_idx = self.new_block();
-        let cont_id = BlockId(cont_idx as u32);
-        let result = self.fresh_var();
-        self.func.blocks[cont_idx].params.push(result);
-
-        self.set_terminator(LirTerminator::Call {
-            dst: result,
-            func: func_var,
-            args: arg_vars,
-            cont: cont_id,
-            kind: CallKind::Indirect { async_capable: self.async_indirect_calls },
-            suppress_yield_check: false,
-            yield_cont: None,
-            held: None,
-        });
-
-        self.switch_to_block(cont_idx);
-        result
     }
 
     fn lower_call_expr_aether(
@@ -4087,107 +3007,6 @@ impl<'a> FnLower<'a> {
     ///
     /// The closure takes (resume, param0, param1, ...) and executes the
     /// handler body. Free variables from the enclosing scope are captured.
-    fn lower_handler_clause(&mut self, effect: Identifier, handler: &CoreHandler) -> LirVar {
-        // Collect free variables in the handler body, excluding params and resume.
-        let free = {
-            let mut free = BTreeSet::new();
-            let mut bound = HashSet::new();
-            bound.insert(handler.resume.id);
-            for p in &handler.params {
-                bound.insert(p.id);
-            }
-            if let Some(state) = &handler.state {
-                bound.insert(state.id);
-            }
-            free_vars_rec(&handler.body, &mut bound, &mut free);
-            free
-        };
-
-        let outer_captures: Vec<(CoreBinderId, LirVar)> =
-            free.iter().filter_map(|id| self.env.get(id).copied().map(|v| (*id, v))).collect();
-
-        // Temporarily take the program for the inner FnLower.
-        let mut temp_program = std::mem::take(self.program);
-
-        let synthetic_id = temp_program.alloc_synthetic_func_id();
-        let func_name = format!("handler_clause_{}", temp_program.functions.len());
-        // Prefix handler exports with the enclosing function's qualified name to
-        // avoid cross-module symbol collisions. The synthetic-id allocator counts
-        // down from u32::MAX per module, so two modules independently producing
-        // their N-th handler would otherwise emit identical `handler_<id>` exports
-        // and the linker would reject the duplicate.
-        let qualified_name = format!("{}_handler_{}", self.func.qualified_name, synthetic_id.0);
-        let mut inner = FnLower::new(
-            func_name,
-            synthetic_id,
-            qualified_name,
-            FnLowerCtx {
-                program: &mut temp_program,
-                interner: self.interner,
-                globals_map: self.globals_map,
-                extern_symbols: self.extern_symbols,
-                name_binder_map: self.name_binder_map,
-                binder_func_id_map: self.binder_func_id_map,
-                qualified_names: self.qualified_names,
-                top_level_value_map: self.top_level_value_map,
-                raw_ints_enabled: self.raw_ints_enabled,
-                parameterized_effects_in_program: self.parameterized_effects_in_program,
-                async_indirect_calls: self.async_indirect_calls,
-            },
-        );
-        inner.place(
-            LirFnKind::Named(format!(
-                "<handler {}.{}>",
-                self.name_of(effect),
-                self.name_of(handler.operation)
-            )),
-            LirLoc::from_span(handler.span),
-        );
-
-        // Map captured variables.
-        for &(binder_id, _outer_var) in &outer_captures {
-            let inner_var = inner.fresh_var();
-            inner.func.capture_vars.push(inner_var);
-            inner.bind_captured(binder_id, inner_var, &self.binder_names);
-        }
-
-        // Parameters: resume first, then handler params.
-        let resume_var = inner.fresh_var();
-        inner.bind_param(&handler.resume, resume_var);
-        inner.func.params.push(resume_var);
-
-        for p in &handler.params {
-            let pv = inner.fresh_var();
-            inner.bind_param(p, pv);
-            inner.func.params.push(pv);
-        }
-        if let Some(state) = &handler.state {
-            let pv = inner.fresh_var();
-            inner.bind_param(state, pv);
-            inner.func.params.push(pv);
-        }
-
-        // Lower handler body.
-        let result = inner.lower_expr(&handler.body);
-        inner.set_terminator(LirTerminator::Return(result));
-
-        let inner_func = inner.func;
-
-        // Restore program and add the inner function.
-        *self.program = temp_program;
-        self.program.push_function(inner_func);
-
-        // Emit MakeClosure in the outer context.
-        let outer_capture_vars: Vec<LirVar> = outer_captures.iter().map(|&(_, v)| v).collect();
-        let dst = self.fresh_var();
-        self.emit(LirInstr::MakeClosure {
-            dst,
-            func_id: synthetic_id,
-            captures: outer_capture_vars,
-        });
-        dst
-    }
-
     fn lower_handler_clause_aether(
         &mut self,
         effect: Identifier,
@@ -4298,24 +3117,23 @@ impl<'a> FnLower<'a> {
     /// With yield checks disabled we intentionally keep the old
     /// `flux_perform_direct` fallback so default native behavior remains
     /// unchanged until the full Phase 3 path is always-on.
-    fn lower_perform(
+    fn lower_perform_aether(
         &mut self,
         effect: Identifier,
         operation: Identifier,
-        args: &[CoreExpr],
+        args: &[AetherExpr],
+        owned_after: &[CoreBinderId],
     ) -> LirVar {
         use crate::core::CorePrimOp;
 
-        // Lower the argument (currently single-arg effects).
         let arg = if args.is_empty() {
             let none = self.fresh_var();
             self.emit(LirInstr::Const { dst: none, value: LirConst::None });
             none
         } else {
-            self.lower_expr(&args[0])
+            self.lower_expr_aether(&args[0])
         };
 
-        // Effect tag and operation tag as tagged integers.
         let htag = self.fresh_var();
         self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
 
@@ -4364,78 +3182,6 @@ impl<'a> FnLower<'a> {
                 kind: CallKind::YieldTo,
                 suppress_yield_check: false,
                 yield_cont: None,
-                held: None,
-            });
-            self.switch_to_block(cont_idx);
-        } else {
-            let resume = self.make_identity_closure();
-            self.emit(LirInstr::PrimCall {
-                dst: Some(result),
-                op: CorePrimOp::PerformDirect,
-                args: vec![htag, optag, arg, resume, arity],
-            });
-        }
-
-        result
-    }
-
-    fn lower_perform_aether(
-        &mut self,
-        effect: Identifier,
-        operation: Identifier,
-        args: &[AetherExpr],
-        owned_after: &[CoreBinderId],
-    ) -> LirVar {
-        use crate::core::CorePrimOp;
-
-        let arg = if args.is_empty() {
-            let none = self.fresh_var();
-            self.emit(LirInstr::Const { dst: none, value: LirConst::None });
-            none
-        } else {
-            self.lower_expr_aether(&args[0])
-        };
-
-        let htag = self.fresh_var();
-        self.emit(LirInstr::Const { dst: htag, value: self.effect_tag_const(effect) });
-
-        let optag = self.fresh_var();
-        self.emit(LirInstr::Const { dst: optag, value: self.effect_tag_const(operation) });
-
-        let arity = self.fresh_var();
-        self.emit(LirInstr::Const {
-            dst: arity,
-            value: LirConst::Tagged(crate::lir::nanbox_tag_int(args.len() as i64)),
-        });
-
-        let result = self.fresh_var();
-        let use_yield_path = (native_yield_checks_enabled()
-            && !native_builtin_effect_uses_direct_path(
-                self.interner,
-                effect,
-                self.parameterized_effects_in_program,
-            ))
-            || self.active_parameterized_effects.contains(&effect);
-        if use_yield_path {
-            // Slice 5-tr-fix: see `lower_perform` above for the shape.
-            let sink = self.fresh_var();
-            self.emit(LirInstr::PrimCall {
-                dst: Some(sink),
-                op: CorePrimOp::YieldTo,
-                args: vec![htag, optag, arg, arity],
-            });
-
-            let cont_idx = self.new_block();
-            let cont_id = BlockId(cont_idx as u32);
-            self.func.blocks[cont_idx].params.push(result);
-            self.set_terminator(LirTerminator::Call {
-                dst: result,
-                func: sink,
-                args: Vec::new(),
-                cont: cont_id,
-                kind: CallKind::YieldTo,
-                suppress_yield_check: false,
-                yield_cont: None,
                 held: Some(self.held_across(owned_after, &[])),
             });
             self.switch_to_block(cont_idx);
@@ -4465,16 +3211,6 @@ impl<'a> FnLower<'a> {
     }
 
     // ── PrimOp lowering ──────────────────────────────────────────────
-
-    fn lower_primop(
-        &mut self,
-        op: CorePrimOp,
-        args: &[CoreExpr],
-        span: crate::diagnostics::position::Span,
-    ) -> LirVar {
-        let arg_vars: Vec<LirVar> = args.iter().map(|a| self.lower_expr(a)).collect();
-        self.lower_primop_from_vars(op, arg_vars, span)
-    }
 
     fn lower_primop_aether(
         &mut self,
@@ -4842,55 +3578,6 @@ impl<'a> FnLower<'a> {
 
     // ── Phase 3: Pattern matching ────────────────────────────────────
 
-    /// Lower a `Case` expression to LIR blocks with branches/switches.
-    fn lower_case(&mut self, scrutinee: &CoreExpr, alts: &[CoreAlt]) -> LirVar {
-        let scrut = self.lower_expr(scrutinee);
-
-        // Single wildcard/var alt: no branching needed.
-        if alts.len() == 1 {
-            return self.lower_single_alt(scrut, &alts[0]);
-        }
-
-        if alts.iter().any(|alt| alt.guard.is_some()) {
-            let join_idx = self.new_block();
-            let join_id = self.func.blocks[join_idx].id;
-            let result_var = self.fresh_var();
-            self.func.blocks[join_idx].params.push(result_var);
-            self.lower_case_chain(scrut, alts, join_id);
-            self.switch_to_block(join_idx);
-            return result_var;
-        }
-
-        // Create a join block where all alt branches merge their results.
-        let join_idx = self.new_block();
-        let join_id = self.func.blocks[join_idx].id;
-        let result_var = self.fresh_var();
-        self.func.blocks[join_idx].params.push(result_var);
-
-        // Classify patterns to decide dispatch strategy.
-        let has_lit = alts.iter().any(|a| matches!(a.pat, CorePat::Lit(_)));
-        let has_con = alts
-            .iter()
-            .any(|a| matches!(a.pat, CorePat::Con { .. } | CorePat::EmptyList | CorePat::Tuple(_)));
-
-        if has_lit {
-            self.lower_case_lit(scrut, alts, join_id);
-        } else if has_con {
-            self.lower_case_con(scrut, alts, join_id);
-        } else {
-            // All wildcards/vars — just take the first alt.
-            let val = self.lower_single_alt(scrut, &alts[0]);
-            self.emit(LirInstr::Copy { dst: result_var, src: val });
-            self.set_terminator(LirTerminator::Jump(join_id));
-            self.switch_to_block(join_idx);
-            return result_var;
-        }
-
-        // Switch to join block for subsequent code.
-        self.switch_to_block(join_idx);
-        result_var
-    }
-
     /// Lowers a `match`. With `want_raw` its arms join raw words.
     fn lower_case_aether(
         &mut self,
@@ -4947,29 +3634,20 @@ impl<'a> FnLower<'a> {
     }
 
     /// Lower a single case alternative (bind pattern vars, evaluate body).
-    fn lower_single_alt(&mut self, scrut: LirVar, alt: &CoreAlt) -> LirVar {
-        self.bind_pattern(scrut, &alt.pat, true);
-        if let Some(guard) = &alt.guard {
-            // Guards: evaluate guard, if false fall through.
-            // For now, just evaluate guard and ignore it (Phase 3 simplification).
-            let _guard_val = self.lower_expr(guard);
-        }
-        self.lower_expr(&alt.rhs)
-    }
-
     fn lower_single_alt_aether(
         &mut self,
         scrut: LirVar,
         alt: &AetherAlt,
         want_raw: Option<RawKind>,
     ) -> LirVar {
-        self.bind_pattern(scrut, &alt.pat, false);
+        self.bind_pattern(scrut, &alt.pat);
         if let Some(guard) = &alt.guard {
             let _guard_val = self.lower_expr_aether(guard);
         }
         self.lower_tail_aether(&alt.rhs, want_raw)
     }
 
+    /// Lower a Case on literal patterns — chain of if-else comparisons.
     fn lower_case_lit_aether(&mut self, scrut: LirVar, alts: &[AetherAlt], join_block: BlockId) {
         for alt in alts {
             match &alt.pat {
@@ -4998,7 +3676,7 @@ impl<'a> FnLower<'a> {
                     });
 
                     self.switch_to_block(then_idx);
-                    self.bind_pattern(scrut, &alt.pat, false);
+                    self.bind_pattern(scrut, &alt.pat);
                     let val = self.lower_arm_aether(&alt.rhs, join_block);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5006,7 +3684,7 @@ impl<'a> FnLower<'a> {
                     self.switch_to_block(else_idx);
                 }
                 CorePat::Wildcard | CorePat::Var(_) => {
-                    self.bind_pattern(scrut, &alt.pat, false);
+                    self.bind_pattern(scrut, &alt.pat);
                     let val = self.lower_arm_aether(&alt.rhs, join_block);
                     self.emit_copy_to_join_param(val, join_block);
                     self.set_terminator(LirTerminator::Jump(join_block));
@@ -5026,190 +3704,9 @@ impl<'a> FnLower<'a> {
         self.set_terminator(LirTerminator::Unreachable);
     }
 
-    /// Lower a Case on literal patterns — chain of if-else comparisons.
-    fn lower_case_lit(&mut self, scrut: LirVar, alts: &[CoreAlt], join_block: BlockId) {
-        for alt in alts {
-            match &alt.pat {
-                CorePat::Lit(lit) => {
-                    // Phase 6 (Proposal 0140): for boolean scrutinees,
-                    // untag directly instead of comparing with a boxed
-                    // literal via `flux_rt_eq`.  For `false`, swap the
-                    // branch targets to avoid negation.
-                    let (raw_cmp, negate) = if matches!(lit, CoreLit::Bool(true)) {
-                        let raw = self.fresh_var();
-                        self.emit(LirInstr::UntagBool { dst: raw, val: scrut });
-                        (raw, false)
-                    } else if matches!(lit, CoreLit::Bool(false)) {
-                        let raw = self.fresh_var();
-                        self.emit(LirInstr::UntagBool { dst: raw, val: scrut });
-                        (raw, true)
-                    } else {
-                        (self.literal_test(scrut, lit), false)
-                    };
-
-                    let then_idx = self.new_block();
-                    let else_idx = self.new_block();
-                    let then_id = BlockId(then_idx as u32);
-                    let else_id = BlockId(else_idx as u32);
-
-                    // For `case x of false -> ...`, branch to body when
-                    // raw_cmp is 0 by swapping then/else targets.
-                    self.set_terminator(LirTerminator::Branch {
-                        cond: raw_cmp,
-                        then_block: if negate { else_id } else { then_id },
-                        else_block: if negate { then_id } else { else_id },
-                    });
-
-                    // Then: evaluate body, jump to join.
-                    self.switch_to_block(then_idx);
-                    self.bind_pattern(scrut, &alt.pat, true);
-                    let val = self.lower_expr(&alt.rhs);
-                    self.emit_copy_to_join_param(val, join_block);
-                    self.set_terminator(LirTerminator::Jump(join_block));
-
-                    // Else: continue chain.
-                    self.switch_to_block(else_idx);
-                }
-                CorePat::Wildcard | CorePat::Var(_) => {
-                    self.bind_pattern(scrut, &alt.pat, true);
-                    let val = self.lower_expr(&alt.rhs);
-                    self.emit_copy_to_join_param(val, join_block);
-                    self.set_terminator(LirTerminator::Jump(join_block));
-                    return; // default handled, done.
-                }
-                _ => {
-                    let val = self.lower_single_alt(scrut, alt);
-                    self.emit_copy_to_join_param(val, join_block);
-                    self.set_terminator(LirTerminator::Jump(join_block));
-                }
-            }
-        }
-        // No default — unreachable.
-        self.set_terminator(LirTerminator::Unreachable);
-    }
-
     /// Lower a Case on constructor patterns (ADT, cons, None, Some, etc.).
-    fn lower_case_con(&mut self, scrut: LirVar, alts: &[CoreAlt], join_block: BlockId) {
-        if constructor_case_needs_refutable_field_checks(alts) {
-            self.lower_case_con_chain(scrut, alts, join_block);
-            return;
-        }
-
-        // Pre-allocate blocks for all alts.
-        let mut alt_block_indices: Vec<usize> = Vec::new();
-        for _alt in alts {
-            alt_block_indices.push(self.new_block());
-        }
-
-        // Build MatchCtor arms from patterns.
-        let mut arms: Vec<CtorArm> = Vec::new();
-        let mut default_idx: Option<usize> = None;
-
-        for (i, alt) in alts.iter().enumerate() {
-            let block_id = BlockId(alt_block_indices[i] as u32);
-
-            let (ctor_tag, field_pats) = match &alt.pat {
-                CorePat::EmptyList => (CtorTag::EmptyList, vec![]),
-                CorePat::Con { tag: core_tag, fields, .. } => {
-                    let ct = match core_tag {
-                        CoreTag::None => CtorTag::None,
-                        CoreTag::Nil => CtorTag::EmptyList,
-                        CoreTag::Some => CtorTag::Some,
-                        CoreTag::Left => CtorTag::Left,
-                        CoreTag::Right => CtorTag::Right,
-                        CoreTag::Cons => CtorTag::Cons,
-                        CoreTag::Named(name) => CtorTag::Named(self.resolve_name(*name)),
-                    };
-                    (ct, fields.clone())
-                }
-                CorePat::Tuple(fields) => (CtorTag::Tuple, fields.clone()),
-                CorePat::Wildcard | CorePat::Var(_) | CorePat::Lit(_) => {
-                    default_idx = Some(alt_block_indices[i]);
-                    continue;
-                }
-            };
-
-            // Create field binder LirVars for this arm.
-            let field_binders: Vec<LirVar> = field_pats.iter().map(|_| self.fresh_var()).collect();
-            self.mark_raw_binders(&ctor_tag, &field_binders);
-
-            arms.push(CtorArm {
-                tag: ctor_tag,
-                field_binders: field_binders.clone(),
-                target: block_id,
-            });
-
-            // Pre-bind pattern variables in the target block.
-            // We'll bind them when we switch to the block below.
-        }
-
-        // Default block.
-        let default_block_idx = default_idx.unwrap_or_else(|| {
-            let idx = self.new_block();
-            let save = self.current_block;
-            self.switch_to_block(idx);
-            self.set_terminator(LirTerminator::Unreachable);
-            self.switch_to_block(save);
-            idx
-        });
-        let default_id = BlockId(default_block_idx as u32);
-
-        // Emit the MatchCtor terminator.
-        self.set_terminator(LirTerminator::MatchCtor {
-            scrutinee: scrut,
-            arms: arms.clone(),
-            default: default_id,
-        });
-
-        // Lower each alt's body, binding field binders from MatchCtor arms.
-        let mut arm_idx = 0;
-        for (i, alt) in alts.iter().enumerate() {
-            self.switch_to_block(alt_block_indices[i]);
-
-            match &alt.pat {
-                CorePat::Wildcard | CorePat::Var(_) | CorePat::Lit(_) => {
-                    // Default arm — bind scrutinee to variable if Var pattern.
-                    if let CorePat::Var(binder) = &alt.pat {
-                        self.bind_source(binder, scrut, LirVarKind::Pattern);
-                    }
-                }
-                CorePat::EmptyList => {
-                    // No fields to bind.
-                    arm_idx += 1;
-                }
-                CorePat::Con { fields, .. } | CorePat::Tuple(fields) => {
-                    // Bind field binders from the MatchCtor arm.
-                    if arm_idx < arms.len() {
-                        let binders = arms[arm_idx].field_binders.clone();
-                        for (j, field_pat) in fields.iter().enumerate() {
-                            if let Some(&binder) = binders.get(j) {
-                                // A raw Float field reaches Core code as a box.
-                                let binder = self.as_uniform(binder);
-                                self.bind_pattern(binder, field_pat, true);
-                            }
-                        }
-                    }
-                    arm_idx += 1;
-                }
-            }
-
-            let val = self.lower_expr(&alt.rhs);
-            self.emit_copy_to_join_param(val, join_block);
-            self.set_terminator(LirTerminator::Jump(join_block));
-        }
-    }
-
     fn lower_case_con_aether(&mut self, scrut: LirVar, alts: &[AetherAlt], join_block: BlockId) {
-        let core_like_alts = alts
-            .iter()
-            .map(|alt| CoreAlt {
-                pat: alt.pat.clone(),
-                guard: None,
-                rhs: CoreExpr::Lit(CoreLit::Int(0), alt.span),
-                span: alt.span,
-            })
-            .collect::<Vec<_>>();
-        if constructor_case_needs_refutable_field_checks(&core_like_alts) {
+        if constructor_case_needs_refutable_field_checks(alts) {
             self.lower_case_con_chain_aether(scrut, alts, join_block);
             return;
         }
@@ -5294,7 +3791,7 @@ impl<'a> FnLower<'a> {
                                 if is_tested_without_binding(field_pat) && !self.is_raw(binder) {
                                     tested.push(binder);
                                 }
-                                self.bind_pattern(binder, field_pat, false);
+                                self.bind_pattern(binder, field_pat);
                             }
                         }
                         self.note_tested_fields(scrut, tested);
@@ -5307,25 +3804,6 @@ impl<'a> FnLower<'a> {
             self.emit_copy_to_join_param(val, join_block);
             self.set_terminator(LirTerminator::Jump(join_block));
         }
-    }
-
-    fn lower_case_con_chain(&mut self, scrut: LirVar, alts: &[CoreAlt], join_block: BlockId) {
-        for alt in alts {
-            let success_idx = self.new_block();
-            let success_id = BlockId(success_idx as u32);
-            let fail_idx = self.new_block();
-            let fail_id = BlockId(fail_idx as u32);
-
-            self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
-
-            self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat, true);
-            self.lower_alt_success_with_guard(alt, join_block, fail_id);
-
-            self.switch_to_block(fail_id.0 as usize);
-        }
-
-        self.set_terminator(LirTerminator::Unreachable);
     }
 
     fn lower_case_con_chain_aether(
@@ -5343,29 +3821,10 @@ impl<'a> FnLower<'a> {
             self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
 
             self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat, false);
+            self.bind_pattern(scrut, &alt.pat);
             self.lower_alt_success_with_guard_aether(alt, join_block, fail_id);
 
             self.switch_to_block(fail_id.0 as usize);
-        }
-
-        self.set_terminator(LirTerminator::Unreachable);
-    }
-
-    fn lower_case_chain(&mut self, scrut: LirVar, alts: &[CoreAlt], join_block: BlockId) {
-        for alt in alts {
-            let success_idx = self.new_block();
-            let success_id = BlockId(success_idx as u32);
-            let fail_idx = self.new_block();
-            let fail_id = BlockId(fail_idx as u32);
-
-            self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
-
-            self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat, true);
-            self.lower_alt_success_with_guard(alt, join_block, fail_id);
-
-            self.switch_to_block(fail_idx);
         }
 
         self.set_terminator(LirTerminator::Unreachable);
@@ -5381,38 +3840,13 @@ impl<'a> FnLower<'a> {
             self.emit_pattern_check(scrut, &alt.pat, success_id, fail_id);
 
             self.switch_to_block(success_idx);
-            self.bind_pattern(scrut, &alt.pat, false);
+            self.bind_pattern(scrut, &alt.pat);
             self.lower_alt_success_with_guard_aether(alt, join_block, fail_id);
 
             self.switch_to_block(fail_idx);
         }
 
         self.set_terminator(LirTerminator::Unreachable);
-    }
-
-    fn lower_alt_success_with_guard(
-        &mut self,
-        alt: &CoreAlt,
-        join_block: BlockId,
-        fail_block: BlockId,
-    ) {
-        if let Some(guard) = &alt.guard {
-            let guard_val = self.lower_expr(guard);
-            let guard_raw = self.fresh_var();
-            self.emit(LirInstr::UntagBool { dst: guard_raw, val: guard_val });
-            let body_idx = self.new_block();
-            let body_id = BlockId(body_idx as u32);
-            self.set_terminator(LirTerminator::Branch {
-                cond: guard_raw,
-                then_block: body_id,
-                else_block: fail_block,
-            });
-            self.switch_to_block(body_idx);
-        }
-
-        let val = self.lower_expr(&alt.rhs);
-        self.emit_copy_to_join_param(val, join_block);
-        self.set_terminator(LirTerminator::Jump(join_block));
     }
 
     fn lower_alt_success_with_guard_aether(
@@ -5640,10 +4074,8 @@ impl<'a> FnLower<'a> {
     }
 
     /// Binds the variables of `pat` to the parts of `scrut`. A raw Float
-    /// field binds a raw word, but under `boxed_core`, a Core expression
-    /// no boxing pass has seen, which reads every value as a uniform one,
-    /// it binds a box.
-    fn bind_pattern(&mut self, scrut: LirVar, pat: &CorePat, boxed_core: bool) {
+    /// field binds a raw word.
+    fn bind_pattern(&mut self, scrut: LirVar, pat: &CorePat) {
         match pat {
             CorePat::Wildcard => {}
             CorePat::Var(binder) => {
@@ -5661,18 +4093,15 @@ impl<'a> FnLower<'a> {
                 self.emit(LirInstr::UntagPtr { dst: ptr, val: scrut });
                 let mut tested = Vec::new();
                 for (i, field_pat) in fields.iter().enumerate() {
-                    let mut field_val = self.fresh_var();
+                    let field_val = self.fresh_var();
                     let offset = ADT_HEADER_SIZE + (i as i32) * 8;
                     self.emit(LirInstr::Load { dst: field_val, ptr, offset });
                     if is_raw_field(raw, fields.len(), i) {
                         self.mark_raw(field_val, RawKind::Float);
-                        if boxed_core {
-                            field_val = self.as_uniform(field_val);
-                        }
                     } else if is_tested_without_binding(field_pat) {
                         tested.push(field_val);
                     }
-                    self.bind_pattern(field_val, field_pat, boxed_core);
+                    self.bind_pattern(field_val, field_pat);
                 }
                 self.note_tested_fields(scrut, tested);
             }
@@ -5687,7 +4116,7 @@ impl<'a> FnLower<'a> {
                     if is_tested_without_binding(field_pat) {
                         tested.push(field_val);
                     }
-                    self.bind_pattern(field_val, field_pat, boxed_core);
+                    self.bind_pattern(field_val, field_pat);
                 }
                 self.note_tested_fields(scrut, tested);
             }
@@ -5745,11 +4174,6 @@ impl<'a> FnLower<'a> {
     // ── Phase 3: Constructor lowering ────────────────────────────────
 
     /// Lower a `Con` expression (ADT, cons, some, none, etc.).
-    fn lower_con(&mut self, tag: &CoreTag, fields: &[CoreExpr]) -> LirVar {
-        let field_vars: Vec<LirVar> = fields.iter().map(|f| self.lower_expr(f)).collect();
-        self.lower_con_from_vars(tag, field_vars)
-    }
-
     fn lower_con_from_aether(&mut self, tag: &CoreTag, fields: &[AetherExpr]) -> LirVar {
         let field_vars: Vec<LirVar> = fields.iter().map(|f| self.lower_expr_aether(f)).collect();
         self.lower_con_from_vars(tag, field_vars)
@@ -5818,7 +4242,7 @@ enum LirIntOp {
 
 // ── Top-level definition lowering ────────────────────────────────────────────
 
-/// Lower a single `CoreDef` to a `LirFunction`.
+/// What lowering one definition needs.
 ///
 /// `binder_func_map` maps sibling function binder IDs to their LIR function
 /// indices, so cross-function references emit `MakeClosure` instead of
@@ -5831,19 +4255,9 @@ struct LowerDefCtx<'a> {
     interner: Option<&'a Interner>,
     globals_map: Option<&'a HashMap<String, usize>>,
     extern_symbols: Option<&'a HashMap<String, ImportedNativeSymbol>>,
-    top_level_value_map: &'a HashMap<CoreBinderId, TopLevelValue<'a>>,
-    /// See `FnLower::raw_ints_enabled`.
-    raw_ints_enabled: bool,
+    top_level_value_map: &'a HashMap<CoreBinderId, &'a AetherExpr>,
     parameterized_effects_in_program: &'a HashSet<Identifier>,
     async_effect_binders: &'a HashSet<CoreBinderId>,
-}
-
-/// What a top-level `let` binds, built again at each use.
-#[derive(Clone, Copy)]
-enum TopLevelValue<'a> {
-    Core(&'a CoreExpr),
-    /// @KI-368: from Aether, so a function inside releases what it borrows.
-    Planned(&'a AetherExpr),
 }
 
 fn lir_symbol_name_for_def(
@@ -5856,65 +4270,6 @@ fn lir_symbol_name_for_def(
         return format!("expr_{}", binder_id.0);
     }
     qualified_names.get(&binder_id).cloned().unwrap_or_else(|| debug_name.to_string())
-}
-
-fn lower_def(def: &CoreDef, ctx: LowerDefCtx<'_>) -> LirFunction {
-    let func_id = LirFuncId(def.binder.id.0);
-    let debug_name = format!("def_{}", def.binder.id.0);
-    let qualified_name =
-        lir_symbol_name_for_def(def.binder.id, def.is_anonymous, ctx.qualified_names, &debug_name);
-    let mut ctx = FnLower::new(
-        debug_name,
-        func_id,
-        qualified_name,
-        FnLowerCtx {
-            program: ctx.program,
-            interner: ctx.interner,
-            globals_map: ctx.globals_map,
-            extern_symbols: ctx.extern_symbols,
-            name_binder_map: ctx.name_binder_map,
-            binder_func_id_map: ctx.binder_func_map,
-            qualified_names: ctx.qualified_names,
-            top_level_value_map: ctx.top_level_value_map,
-            raw_ints_enabled: ctx.raw_ints_enabled,
-            parameterized_effects_in_program: ctx.parameterized_effects_in_program,
-            async_indirect_calls: ctx.async_effect_binders.contains(&def.binder.id),
-        },
-    );
-    ctx.func.is_dict_def =
-        def.is_dict_def || crate::types::class_env::is_dictionary_name(&ctx.func.qualified_name);
-    let name =
-        if def.is_anonymous { ctx.func.qualified_name.clone() } else { ctx.name_of(def.name) };
-    ctx.place(LirFnKind::Named(name), LirLoc::from_span(def.span));
-    if let Some(debug) = ctx.func.debug.as_mut() {
-        debug.artificial = ctx.func.is_dict_def;
-    }
-
-    // Register top-level binders for direct call resolution.
-    // Unlike the old approach (which created MakeClosure for every sibling),
-    // we only record the binder→func_id mapping.  Closures are created lazily
-    // in lower_expr(Var) only when a function is used as a higher-order value.
-    // Direct calls (CallKind::Direct) don't need closure objects at all.
-    // This follows GHC's approach: known calls are free, closures are only
-    // created when functions escape as values.
-
-    // If the def is a lambda, register its parameters.
-    let body = match &def.expr {
-        CoreExpr::Lam { params, body, .. } => {
-            for param in params {
-                let pv = ctx.fresh_var();
-                ctx.bind_param(param, pv);
-                ctx.func.params.push(pv);
-            }
-            body.as_ref()
-        }
-        other => other,
-    };
-
-    let result = ctx.lower_expr(body);
-    ctx.set_terminator(LirTerminator::Return(result));
-
-    ctx.func
 }
 
 /// Whether `rhs` unboxes a variable of `var`'s own name: explicit boxing's
@@ -5972,7 +4327,7 @@ fn lower_aether_def(
             top_level_value_map: ctx.top_level_value_map,
             // explicit_boxing leaves dictionaries alone, so their Ints stay
             // tagged words.
-            raw_ints_enabled: ctx.raw_ints_enabled && !is_dict_def,
+            raw_ints_enabled: !is_dict_def,
             parameterized_effects_in_program: ctx.parameterized_effects_in_program,
             async_indirect_calls: ctx.async_effect_binders.contains(&def.binder.id),
         },
@@ -6045,7 +4400,7 @@ fn lower_worker_wrapper(
             binder_func_id_map: ctx.binder_func_map,
             qualified_names: ctx.qualified_names,
             top_level_value_map: ctx.top_level_value_map,
-            raw_ints_enabled: ctx.raw_ints_enabled,
+            raw_ints_enabled: true,
             parameterized_effects_in_program: ctx.parameterized_effects_in_program,
             async_indirect_calls: false,
         },
@@ -6111,63 +4466,6 @@ fn lower_worker_wrapper(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lower_synthetic_main_core(
-    program: &CoreProgram,
-    lir: &mut LirProgram,
-    interner: Option<&Interner>,
-    globals_map: Option<&HashMap<String, usize>>,
-    extern_symbols: Option<&HashMap<String, ImportedNativeSymbol>>,
-    name_binder_map: &HashMap<crate::syntax::Identifier, Vec<CoreBinderId>>,
-    binder_func_map: &HashMap<CoreBinderId, LirFuncId>,
-    qualified_names: &HashMap<CoreBinderId, String>,
-    raw_ints_enabled: bool,
-    parameterized_effects_in_program: &HashSet<Identifier>,
-) -> LirFunction {
-    let synthetic_id = LirFuncId(
-        program.defs.iter().map(|def| def.binder.id.0).max().unwrap_or(0).saturating_add(1),
-    );
-    let empty_values: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
-    let mut ctx = FnLower::new(
-        "main".to_string(),
-        synthetic_id,
-        "main".to_string(),
-        FnLowerCtx {
-            program: lir,
-            interner,
-            globals_map,
-            extern_symbols,
-            name_binder_map,
-            binder_func_id_map: binder_func_map,
-            qualified_names,
-            top_level_value_map: &empty_values,
-            raw_ints_enabled,
-            parameterized_effects_in_program,
-            async_indirect_calls: false,
-        },
-    );
-
-    let mut last_value = None;
-    for def in &program.defs {
-        if matches!(def.expr, CoreExpr::Lam { .. }) {
-            continue;
-        }
-        let value = ctx.lower_expr(&def.expr);
-        ctx.bind(def.binder.id, value);
-        if def.is_anonymous {
-            last_value = Some(value);
-        }
-    }
-
-    let result = last_value.unwrap_or_else(|| {
-        let dst = ctx.fresh_var();
-        ctx.emit(LirInstr::Const { dst, value: LirConst::None });
-        dst
-    });
-    ctx.set_terminator(LirTerminator::Return(result));
-    ctx.func
-}
-
-#[allow(clippy::too_many_arguments)]
 fn lower_synthetic_main_aether(
     program: &crate::aether::AetherProgram,
     lir: &mut LirProgram,
@@ -6177,13 +4475,12 @@ fn lower_synthetic_main_aether(
     name_binder_map: &HashMap<crate::syntax::Identifier, Vec<CoreBinderId>>,
     binder_func_map: &HashMap<CoreBinderId, LirFuncId>,
     qualified_names: &HashMap<CoreBinderId, String>,
-    raw_ints_enabled: bool,
     parameterized_effects_in_program: &HashSet<Identifier>,
 ) -> LirFunction {
     let synthetic_id = LirFuncId(
         program.defs().iter().map(|def| def.binder.id.0).max().unwrap_or(0).saturating_add(1),
     );
-    let empty_values: HashMap<CoreBinderId, TopLevelValue<'_>> = HashMap::new();
+    let empty_values: HashMap<CoreBinderId, &AetherExpr> = HashMap::new();
     let mut ctx = FnLower::new(
         "main".to_string(),
         synthetic_id,
@@ -6197,7 +4494,7 @@ fn lower_synthetic_main_aether(
             binder_func_id_map: binder_func_map,
             qualified_names,
             top_level_value_map: &empty_values,
-            raw_ints_enabled,
+            raw_ints_enabled: true,
             parameterized_effects_in_program,
             async_indirect_calls: false,
         },
@@ -6447,7 +4744,7 @@ pub(crate) fn count_word(count: usize, raw: u8) -> i32 {
     (count as i32 & 0xFFFF) | (i32::from(raw) << 16)
 }
 
-fn constructor_case_needs_refutable_field_checks(alts: &[CoreAlt]) -> bool {
+fn constructor_case_needs_refutable_field_checks(alts: &[AetherAlt]) -> bool {
     let mut seen_tags = HashSet::new();
     for alt in alts {
         match &alt.pat {
@@ -6480,24 +4777,6 @@ fn pattern_is_refutable(pat: &CorePat) -> bool {
 
 // ── Free variable collection ─────────────────────────────────────────────────
 
-/// Collect free variable binder IDs in a `CoreExpr`, in binder order: a
-/// closure's captures are built from them, and a hash order would make two
-/// lowerings of one program differ.
-fn collect_free_vars(expr: &CoreExpr) -> BTreeSet<CoreBinderId> {
-    let mut free = BTreeSet::new();
-    let mut bound = HashSet::new();
-    free_vars_rec(expr, &mut bound, &mut free);
-    free
-}
-
-fn collect_parameterized_effects(program: &CoreProgram) -> HashSet<Identifier> {
-    let mut effects = HashSet::new();
-    for def in &program.defs {
-        collect_parameterized_effects_rec(&def.expr, &mut effects);
-    }
-    effects
-}
-
 fn collect_parameterized_effects_aether(
     program: &crate::aether::AetherProgram,
 ) -> HashSet<Identifier> {
@@ -6506,67 +4785,6 @@ fn collect_parameterized_effects_aether(
         collect_parameterized_effects_aether_rec(&def.expr, &mut effects);
     }
     effects
-}
-
-fn collect_parameterized_effects_rec(expr: &CoreExpr, effects: &mut HashSet<Identifier>) {
-    match expr {
-        CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => {}
-        CoreExpr::Lam { body, .. }
-        | CoreExpr::Return { value: body, .. }
-        | CoreExpr::TyLam { expr: body, .. }
-        | CoreExpr::TyApp { expr: body, .. }
-        | CoreExpr::Typed { expr: body, .. } => {
-            collect_parameterized_effects_rec(body, effects);
-        }
-        CoreExpr::App { func, args, .. } => {
-            collect_parameterized_effects_rec(func, effects);
-            for arg in args {
-                collect_parameterized_effects_rec(arg, effects);
-            }
-        }
-        CoreExpr::Let { rhs, body, .. } | CoreExpr::LetRec { rhs, body, .. } => {
-            collect_parameterized_effects_rec(rhs, effects);
-            collect_parameterized_effects_rec(body, effects);
-        }
-        CoreExpr::LetRecGroup { bindings, body, .. } => {
-            for (_, rhs) in bindings {
-                collect_parameterized_effects_rec(rhs, effects);
-            }
-            collect_parameterized_effects_rec(body, effects);
-        }
-        CoreExpr::Case { scrutinee, alts, .. } => {
-            collect_parameterized_effects_rec(scrutinee, effects);
-            for alt in alts {
-                if let Some(guard) = &alt.guard {
-                    collect_parameterized_effects_rec(guard, effects);
-                }
-                collect_parameterized_effects_rec(&alt.rhs, effects);
-            }
-        }
-        CoreExpr::Con { fields, .. } => {
-            for field in fields {
-                collect_parameterized_effects_rec(field, effects);
-            }
-        }
-        CoreExpr::PrimOp { args, .. } | CoreExpr::Perform { args, .. } => {
-            for arg in args {
-                collect_parameterized_effects_rec(arg, effects);
-            }
-        }
-        CoreExpr::Handle { body, effect, parameter, handlers, .. } => {
-            if let Some(parameter) = parameter {
-                effects.insert(*effect);
-                collect_parameterized_effects_rec(parameter, effects);
-            }
-            collect_parameterized_effects_rec(body, effects);
-            for handler in handlers {
-                collect_parameterized_effects_rec(&handler.body, effects);
-            }
-        }
-        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-            collect_parameterized_effects_rec(object, effects);
-        }
-    }
 }
 
 fn collect_parameterized_effects_aether_rec(expr: &AetherExpr, effects: &mut HashSet<Identifier>) {
@@ -6640,147 +4858,6 @@ fn collect_parameterized_effects_aether_rec(expr: &AetherExpr, effects: &mut Has
     }
 }
 
-fn free_vars_rec(
-    expr: &CoreExpr,
-    bound: &mut HashSet<CoreBinderId>,
-    free: &mut BTreeSet<CoreBinderId>,
-) {
-    match expr {
-        CoreExpr::Var { var, .. } => {
-            if let Some(b) = var.binder
-                && !bound.contains(&b)
-            {
-                free.insert(b);
-            }
-        }
-        CoreExpr::Lit(_, _) => {}
-        CoreExpr::Lam { params, body, .. } => {
-            let added: Vec<_> =
-                params.iter().filter(|p| bound.insert(p.id)).map(|p| p.id).collect();
-            free_vars_rec(body, bound, free);
-            for id in added {
-                bound.remove(&id);
-            }
-        }
-        CoreExpr::App { func, args, .. } => {
-            free_vars_rec(func, bound, free);
-            for a in args {
-                free_vars_rec(a, bound, free);
-            }
-        }
-        CoreExpr::Let { var, rhs, body, .. } => {
-            free_vars_rec(rhs, bound, free);
-            let added = bound.insert(var.id);
-            free_vars_rec(body, bound, free);
-            if added {
-                bound.remove(&var.id);
-            }
-        }
-        CoreExpr::LetRec { var, rhs, body, .. } => {
-            let added = bound.insert(var.id);
-            free_vars_rec(rhs, bound, free);
-            free_vars_rec(body, bound, free);
-            if added {
-                bound.remove(&var.id);
-            }
-        }
-        CoreExpr::LetRecGroup { bindings, body, .. } => {
-            let added: Vec<_> = bindings
-                .iter()
-                .filter(|(var, _)| bound.insert(var.id))
-                .map(|(var, _)| var.id)
-                .collect();
-            for (_, rhs) in bindings {
-                free_vars_rec(rhs, bound, free);
-            }
-            free_vars_rec(body, bound, free);
-            for id in added {
-                bound.remove(&id);
-            }
-        }
-        CoreExpr::Case { scrutinee, alts, .. } => {
-            free_vars_rec(scrutinee, bound, free);
-            for alt in alts {
-                let added = bind_pat(&alt.pat, bound);
-                if let Some(g) = &alt.guard {
-                    free_vars_rec(g, bound, free);
-                }
-                free_vars_rec(&alt.rhs, bound, free);
-                for id in added {
-                    bound.remove(&id);
-                }
-            }
-        }
-        CoreExpr::Con { fields, .. } | CoreExpr::PrimOp { args: fields, .. } => {
-            for f in fields {
-                free_vars_rec(f, bound, free);
-            }
-        }
-        CoreExpr::Return { value, .. }
-        | CoreExpr::TyLam { expr: value, .. }
-        | CoreExpr::TyApp { expr: value, .. }
-        | CoreExpr::Typed { expr: value, .. } => free_vars_rec(value, bound, free),
-        CoreExpr::Perform { args, .. } => {
-            for a in args {
-                free_vars_rec(a, bound, free);
-            }
-        }
-        CoreExpr::Handle { body, parameter, handlers, .. } => {
-            if let Some(parameter) = parameter {
-                free_vars_rec(parameter, bound, free);
-            }
-            free_vars_rec(body, bound, free);
-            for h in handlers {
-                let mut added = vec![];
-                if bound.insert(h.resume.id) {
-                    added.push(h.resume.id);
-                }
-                for p in &h.params {
-                    if bound.insert(p.id) {
-                        added.push(p.id);
-                    }
-                }
-                if let Some(state) = &h.state
-                    && bound.insert(state.id)
-                {
-                    added.push(state.id);
-                }
-                free_vars_rec(&h.body, bound, free);
-                for id in added {
-                    bound.remove(&id);
-                }
-            }
-        }
-        CoreExpr::MemberAccess { object, .. } | CoreExpr::TupleField { object, .. } => {
-            free_vars_rec(object, bound, free);
-        }
-    }
-}
-
-/// Bind pattern variables into the bound set, returning newly added IDs.
-fn bind_pat(pat: &CorePat, bound: &mut HashSet<CoreBinderId>) -> Vec<CoreBinderId> {
-    let mut added = vec![];
-    match pat {
-        CorePat::Var(b) => {
-            if bound.insert(b.id) {
-                added.push(b.id);
-            }
-        }
-        CorePat::Con { fields, .. } => {
-            for f in fields {
-                added.extend(bind_pat(f, bound));
-            }
-        }
-        CorePat::Tuple(fields) => {
-            for f in fields {
-                added.extend(bind_pat(f, bound));
-            }
-        }
-        CorePat::Wildcard | CorePat::Lit(_) | CorePat::EmptyList => {}
-    }
-    added
-}
-
 fn suppress_yield_check_for_calls_into_block(blocks: &mut [LirBlock], target: BlockId) {
     for block in blocks {
         if let LirTerminator::Call { cont, kind, suppress_yield_check, .. } = &mut block.terminator
@@ -6808,6 +4885,14 @@ mod tests {
 
     fn mk_binder(id: u32, name: Identifier) -> CoreBinder {
         CoreBinder::new(CoreBinderId(id), name)
+    }
+
+    /// Lowers `program` through Aether, as a build does.
+    fn lowered(program: &CoreProgram) -> crate::lir::LirProgram {
+        let (aether, _) =
+            crate::aether::lower_core_to_aether_program(program, None, Default::default())
+                .expect("the program lowers to Aether");
+        super::lower_aether_program(&aether)
     }
 
     fn resume_call(resume: CoreBinder, arg: CoreBinder) -> AetherExpr {
@@ -7154,7 +5239,7 @@ mod tests {
 
         // `main` is lowered twice (its def and the entry point), so check every
         // function that builds the closure.
-        let lowered = super::lower_program(&program);
+        let lowered = lowered(&program);
         let shown = super::display_program(&lowered);
         let mut checked = 0;
         for func in &lowered.functions {
@@ -7195,9 +5280,9 @@ mod tests {
             vec![CoreDef::new(f, CoreExpr::lambda(params, inner, span), false, span)],
             Vec::new(),
         );
-        let first = super::display_program(&super::lower_program(&program));
+        let first = super::display_program(&lowered(&program));
         for _ in 0..8 {
-            assert_eq!(super::display_program(&super::lower_program(&program)), first);
+            assert_eq!(super::display_program(&lowered(&program)), first);
         }
     }
 
