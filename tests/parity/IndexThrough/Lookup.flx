@@ -1,0 +1,6 @@
+module IndexThrough.Lookup {
+    public fn at(xs, i) { xs[i] }
+
+    // The element's type is in neither the parameters nor the result.
+    public fn has_first(xs) { match xs[0] { Some(_) -> true, None -> false } }
+}

@@ -1,0 +1,61 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: indexing a parameter without a type gave an element of any type, so native read an Int as a Float and crashed
+
+import IndexThrough.Lookup as Lookup
+
+fn at(xs, i) { xs[i] }
+fn at_array(xs: Array<Int>, i) { xs[i] }
+fn nested(xs) {
+    fn go(i) { xs[i] }
+    go(0)
+}
+fn tuple_or_array(rows) { match rows[0] { Some(row) -> row, None -> [||] } }
+fn or_zero(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, None -> 0.0 } }
+
+fn element_of_the_wrong_type() with IO {
+    print(or_zero(at([|1, 2|], 0))) //~ E300
+}
+
+fn through_a_nested_function() with IO {
+    print(or_zero(nested([|1, 2|]))) //~ E300
+}
+
+fn through_a_module() with IO {
+    print(or_zero(Lookup.at([|1, 2|], 0))) //~ E300
+}
+
+fn of_a_map() with IO {
+    print(or_zero(at({"k": 1}, "k"))) //~ E300
+}
+
+fn a_tuple_by_a_computed_number() with IO {
+    print(at((0.5, 1), 1)) //~ E300
+}
+
+fn not_an_index() with IO {
+    print(at([|1, 2|], "a")) //~ E494
+}
+
+fn not_a_key() with IO {
+    print(at({"k": 1}, 0)) //~ E494
+}
+
+fn not_an_index_of_a_known_array() with IO {
+    print(at_array([|1, 2|], "a")) //~ E300
+}
+
+fn not_a_collection() with IO {
+    print(at(5, 0)) //~ E494
+}
+
+fn not_a_collection_in_a_module() with IO {
+    print(Lookup.has_first(true)) //~ E494
+}
+
+// The helper gives back an array when there is no row.
+fn arms_of_two_types() with IO {
+    print(tuple_or_array([|(4, 5)|])) //~ E300
+}
+
+fn main() with IO { print(0) }
