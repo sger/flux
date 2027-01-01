@@ -166,6 +166,26 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-412 — Indexing an empty list stops the program instead of giving `None`
+
+**Severity:** Medium (loud, but a correct program stops) · **Area:** run-time indexing (`execute_index_expression`, `src/vm/index_ops.rs`; `flux_rt_index`, `runtime/c/flux_rt.c`) · **Verified:** 2027-01-01 (d4d212ac, `vm` and `llvm`) · **From:** fixing KI-321
+
+```flux
+fn main() with IO {
+    let xs: List<Int> = []
+    print(xs[0])
+}
+```
+
+Both backends stop with `error[E1009]: index operator not supported: List`.
+Past the end of any other list, an index gives `None`, and it should here too.
+
+Each backend looks at the value to see what kind of collection it is. The empty
+list is a value of its own, not a cell with a head and a tail, and neither
+function has a case for it.
+
+**Workaround:** match on the list (`[h | t]`), or use `List.first`.
+
 ### KI-411 — An unused division by zero is reported only with `-g`
 
 **Severity:** Medium (the error is lost, but no result is wrong) · **Area:** which operations a Core pass may drop (`primop_effect_class` and `can_discard`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (42aa72a8, `vm`, `vm_opt`, `llvm` and `llvm_opt`, and both backends with `-g`) · **From:** reviewing Phase 4 of proposal 0213
