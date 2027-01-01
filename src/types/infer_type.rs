@@ -164,6 +164,23 @@ impl InferType {
         }
     }
 
+    /// Whether a function in this type names an effect that `matches`.
+    pub fn has_effect(&self, matches: &dyn Fn(Symbol) -> bool) -> bool {
+        let any = |types: &[InferType]| types.iter().any(|ty| ty.has_effect(matches));
+        match self {
+            InferType::Var(_) | InferType::Con(_) => false,
+            InferType::App(_, args) | InferType::Assoc(_, _, args) | InferType::Tuple(args) => {
+                any(args)
+            }
+            InferType::HktApp(head, args) => head.has_effect(matches) || any(args),
+            InferType::Fun(params, result, row) => {
+                any(params)
+                    || result.has_effect(matches)
+                    || row.concrete().iter().any(|effect| matches(*effect))
+            }
+        }
+    }
+
     pub fn free_type_vars(&self) -> HashSet<TypeVarId> {
         let mut set = HashSet::new();
         self.collect_type_free_vars(&mut set);

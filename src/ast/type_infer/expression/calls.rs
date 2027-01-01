@@ -599,6 +599,7 @@ impl<'a> InferCtx<'a> {
             (vec![elem[0].clone(); input.arguments.len()], list)
         } else {
             let args = input.arguments.iter().map(|arg| self.infer_expression(arg)).collect();
+            self.collect_body_need(ambient_effect_row.clone(), input.span);
             (args, self.env.alloc_infer_type_var())
         };
         let expected_fn_ty = InferType::Fun(arg_tys, Box::new(ret_ty.clone()), ambient_effect_row);

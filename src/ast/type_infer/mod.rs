@@ -793,6 +793,7 @@ struct InferCtxConfig {
 }
 
 pub use display::suggest_type_name;
+pub use effects::expand_type_effect_aliases;
 
 /// Pre-loaded data arguments required by [`infer_program`].
 ///
@@ -1155,9 +1156,11 @@ fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
     let resolved_instantiated_expr_vars =
         resolve_instantiated_expr_vars(&ctx.instantiated_expr_vars, &ctx.subst);
     let resolved_schemes = resolve_module_member_schemes(ctx.module_member_schemes, &ctx.subst);
+    ctx.records.effect_aliases = std::mem::take(&mut ctx.effect_row_aliases);
     let records = resolve_type_records(ctx.records, &ctx.subst, &expanded_fallback);
     let resolved_expr_types = resolve_expr_types(ctx.expr_types, &ctx.subst);
     let resolved_class_constraints = resolve_class_constraints(ctx.class_constraints, &ctx.subst);
+    ctx.env.apply_row_subst(&ctx.subst);
 
     InferProgramResult {
         type_env: ctx.env,
@@ -1298,6 +1301,7 @@ fn resolve_type_records(
         uses,
         imported_data: Vec::new(),
         accepted_mismatches: records.accepted_mismatches,
+        effect_aliases: records.effect_aliases,
     }
 }
 
@@ -1385,6 +1389,9 @@ pub struct TypeRecords {
     /// Where two types disagree and inference reported nothing, because one
     /// of them isn't fully known. Core's typed lint doesn't check these.
     pub accepted_mismatches: HashSet<Span>,
+    /// The effect aliases in scope. A class's method signatures are written
+    /// with them, since classes are collected first.
+    pub effect_aliases: HashMap<Identifier, EffectExpr>,
 }
 
 /// The types one handler arm binds, at the instance of the operation's

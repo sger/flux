@@ -53,9 +53,8 @@ pub struct ClassMethod {
 pub struct InstanceMethod {
     pub name: Identifier,
     pub params: Vec<Identifier>,
-    /// Declared effect row for the instance method (Proposal 0151,
-    /// Phase 4a). Must be a *superset* of the class method's declared
-    /// row (floor semantics) — checked by the E452 walker.
+    /// The method's own `with`, whose effects must be among those its class
+    /// declares (E452). Empty when it leaves them to the class.
     pub effects: Vec<EffectExpr>,
     pub body: Block,
     pub span: Span,

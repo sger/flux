@@ -201,6 +201,20 @@ impl TypeEnv {
         self.level = self.level.saturating_sub(1);
     }
 
+    /// Replace the effect-row variables that `subst` solves in every scheme
+    /// left with a free one.
+    ///
+    /// The schemes of a recursive group are bound before its last member is
+    /// inferred, so they can name a row that was solved afterwards.
+    pub fn apply_row_subst(&mut self, subst: &TypeSubst) {
+        let rows = subst.rows_only();
+        for entry in self.bindings.values_mut().flatten() {
+            if !entry.scheme.is_closed() {
+                entry.scheme.infer_type = entry.scheme.infer_type.apply_type_subst(&rows);
+            }
+        }
+    }
+
     /// All free type variables in currently visible bindings.
     pub fn free_vars(&self) -> HashSet<TypeVarId> {
         let mut set = HashSet::new();

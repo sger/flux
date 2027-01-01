@@ -40,7 +40,7 @@ impl<'a> InferCtx<'a> {
         );
         let ambient = self.function_effects(input.effects, &mut row_var_env);
 
-        let effect_checks = self.open_effect_checks(&row_var_env, input.is_intrinsic);
+        let effect_checks = self.open_effect_checks(&row_var_env, input);
         let (body_ty, returns) = self.infer_body(&ambient, input.body);
         let mut ret_ty = self.infer_return_type_with_optional_annotation(
             &tp_map,
@@ -57,8 +57,10 @@ impl<'a> InferCtx<'a> {
                 self.refine_unannotated_self_recursive_return(input, &param_tys, &ambient, &ret_ty);
         }
 
+        let needs = self.take_body_needs();
         let ret_ty = self.improved(constraint_start, &ret_ty);
-        self.close_effect_checks(effect_checks, &param_tys);
+        self.close_effect_checks(effect_checks, &param_tys, &ambient, &needs);
+        let needs = if self.has_inferred_effects(input) { needs } else { Vec::new() };
         self.unmark_skolems(&skolem_ids);
         self.signature_type_params.pop();
 
@@ -69,7 +71,8 @@ impl<'a> InferCtx<'a> {
             input.type_params,
             &param_tys,
             &ret_ty,
-            &ambient.row,
+            &ambient,
+            &needs,
             &row_var_env,
             constraint_start,
         )
@@ -138,7 +141,13 @@ impl<'a> InferCtx<'a> {
             .collect::<Option<Vec<_>>>()?;
         let ret_ann = return_type.as_ref()?;
         let ret_ty = self.infer_type_from_annotation(ret_ann, &tp_map, &mut row_var_env)?;
-        let effect_row = if effects.is_empty() {
+        let effect_row = if effects.is_empty() && self.is_in_a_function() {
+            // A nested function can do what the one around it may, and its
+            // body, which says what it does, comes later.
+            let row = self.unknown_effects();
+            forall.extend(row.tail());
+            row
+        } else if effects.is_empty() {
             InferEffectRow::closed_empty()
         } else {
             self.infer_effect_row(effects, &mut row_var_env)
@@ -602,16 +611,17 @@ impl<'a> InferCtx<'a> {
         type_params: &[crate::syntax::statement::FunctionTypeParam],
         param_tys: &[InferType],
         ret_ty: &InferType,
-        declared_effect_row: &InferEffectRow,
+        ambient: &AmbientEffects,
+        needs: &[effects::BodyNeed],
         row_var_env: &HashMap<Identifier, TypeVarId>,
         constraint_start: constraint::CaptureWindow,
     ) {
         let final_param_tys: Vec<InferType> =
             param_tys.iter().map(|ty| ty.apply_type_subst(&self.subst)).collect();
-        let effect_row = declared_effect_row.apply_row_subst(&self.subst);
-        let fn_ty = InferType::Fun(final_param_tys, Box::new(ret_ty.clone()), effect_row);
-
         self.env.leave_scope();
+
+        let effect_row = self.function_row(name, ambient, needs);
+        let fn_ty = InferType::Fun(final_param_tys, Box::new(ret_ty.clone()), effect_row);
 
         // Close the loop with the group's predeclaration.
         //
@@ -630,9 +640,11 @@ impl<'a> InferCtx<'a> {
         self.report_ambiguous_uses(&fn_ty, constraint_start);
         let scheme =
             if self.should_generalize_function(type_params, param_tys, &fn_ty, constraint_start) {
+                let mut env_free_vars = self.with_enclosing_skolems(self.env.free_vars());
+                env_free_vars.extend(self.group_tail(ambient, &fn_ty));
                 self.finalize_binding_scheme(BindingSchemeSpec {
                     infer_type: &fn_ty,
-                    env_free_vars: &self.with_enclosing_skolems(self.env.free_vars()),
+                    env_free_vars: &env_free_vars,
                     window: constraint_start,
                     mode: MonoRestriction::Generalize,
                     binder: name,
@@ -772,6 +784,19 @@ impl<'a> InferCtx<'a> {
             })
     }
 
+    /// Whether a function without a `with` takes its effects from its body. Any
+    /// other one does nothing, and what its body does is reported there.
+    fn has_inferred_effects(&self, input: FnInferInput<'_>) -> bool {
+        // An `intrinsic fn`'s signature is trusted, and has no `with` when the
+        // primitive does nothing its caller must allow.
+        if input.is_intrinsic {
+            return false;
+        }
+        let is_annotated =
+            input.return_type.is_some() || input.parameter_types.iter().any(Option::is_some);
+        !is_annotated || self.is_in_a_function()
+    }
+
     /// Unify a finished function type with the placeholder its binding group
     /// predeclared, if that is what the enclosing scope currently holds.
     ///
@@ -801,16 +826,10 @@ impl<'a> InferCtx<'a> {
         };
         let placeholder = scheme.infer_type.apply_type_subst(&self.subst);
 
-        // Parameters and result only — never the effect row.
-        //
-        // The placeholder's row is the one the siblings' calls accumulated, and
-        // it carries their effects. `fn_ty`'s row is the *declared* one, which
-        // for an unannotated function is empty and closed. Unifying the two
-        // whole types therefore fails on the row, and the result type — the
-        // thing this exists to connect — is left unbound. That is exactly the
-        // case that survived the first version of this fix: at the top level the
-        // two rows happened to agree, and inside a function performing `IO` they
-        // did not.
+        // Parameters and result here, and the effect row apart. The
+        // placeholder's row is open, for what the siblings' calls couldn't know
+        // yet, and unifying the whole types would leave the result unbound
+        // whenever the rows disagree.
         if let (
             InferType::Fun(placeholder_params, placeholder_ret, _),
             InferType::Fun(params, ret, _),
@@ -825,6 +844,7 @@ impl<'a> InferCtx<'a> {
                 self.unify_reporting(&expected, &actual, span);
             }
             self.unify_reporting(&placeholder_ret, &ret, span);
+            self.solve_group_row(name, fn_ty);
             return;
         }
 
@@ -854,11 +874,12 @@ impl<'a> InferCtx<'a> {
             self.env.bind_value(*param_name, Scheme::mono(param_ty.clone()), None);
         }
         let ret_slot = self.env.alloc_infer_type_var();
-        let self_fn_ty = InferType::Fun(
-            refined_param_tys,
-            Box::new(ret_slot.clone()),
-            ambient.row.apply_row_subst(&self.subst),
-        );
+        let row = if ambient.is_declared {
+            ambient.row.apply_row_subst(&self.subst)
+        } else {
+            self.unknown_effects()
+        };
+        let self_fn_ty = InferType::Fun(refined_param_tys, Box::new(ret_slot.clone()), row);
         self.env.bind(name, Scheme::mono(self_fn_ty));
         // This pass exists to refine a type, not to raise obligations: the first
         // pass already raised every predicate in the body, at the same

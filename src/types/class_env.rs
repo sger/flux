@@ -224,9 +224,8 @@ pub struct MethodSig {
     pub param_types: Vec<TypeExpr>,
     pub return_type: TypeExpr,
     pub arity: usize,
-    /// Declared effect row for the method (Proposal 0151, Phase 4a).
-    /// Acts as a *floor*: implementing instances must declare a row that
-    /// is a superset of this one (validated by the E452 walker).
+    /// The effects a call of the method may have. An instance may do less,
+    /// but not more (E452).
     pub effects: Vec<EffectExpr>,
     /// The method's type as the solver sees it: an [`InferType::Fun`] over the
     /// converted parameter types, return type and effect row.

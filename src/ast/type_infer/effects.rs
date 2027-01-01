@@ -29,9 +29,10 @@ struct AmbientFrame {
     needs: Vec<BodyNeed>,
 }
 
-struct BodyNeed {
+pub(super) struct BodyNeed {
     row: InferEffectRow,
     handled: Vec<Identifier>,
+    span: Span,
 }
 
 /// @KI-272: the effects of calls through function values, which no other
@@ -44,6 +45,8 @@ pub(super) struct EffectChecks {
     /// The `|e`s of the signatures around the current body. Only a caller
     /// chooses what one stands for.
     signature_rows: Vec<(TypeVarId, Identifier)>,
+    /// What the last body inferred needs, for [`InferCtx::inferred_row`].
+    body_needs: Vec<BodyNeed>,
     /// Calls already reported: a body can be inferred more than once.
     reported: HashSet<Span>,
 }
@@ -56,6 +59,8 @@ struct PendingEffectCheck {
     /// call by name lacks of the effects its callee lists, but it can't see all
     /// that a `|e` stands for: `apply(\() -> g())`.
     is_function_value: bool,
+    /// Whether the call is in a class's or an instance's method.
+    is_in_method: bool,
 }
 
 /// Where a function's own entries in [`EffectChecks`] start.
@@ -65,6 +70,8 @@ pub(super) struct EffectCheckWindow {
     /// Whether the function is an `intrinsic fn`. Its signature is trusted:
     /// nothing else says what its primop does.
     is_intrinsic: bool,
+    /// Whether it is an instance's method, or a class's default one.
+    is_method: bool,
 }
 
 impl<'a> InferCtx<'a> {
@@ -222,7 +229,10 @@ impl<'a> InferCtx<'a> {
         });
         let result = f(self);
         if let Some(frame) = self.effect_checks.ambient.pop() {
-            self.absorb_body_effects(frame);
+            if frame.effects.is_declared {
+                self.absorb_body_effects(&frame);
+            }
+            self.effect_checks.body_needs = frame.needs;
         }
         result
     }
@@ -332,7 +342,7 @@ impl<'a> InferCtx<'a> {
             available: ambient_effects.clone(),
             span,
         });
-        self.collect_body_need(callee_effects.clone());
+        self.collect_body_need(callee_effects.clone(), span);
         if self.effect_checks.ambient.last().is_some_and(|frame| !frame.effects.is_declared) {
             return;
         }
@@ -343,21 +353,21 @@ impl<'a> InferCtx<'a> {
         let callee = self.resolved_effect_row(callee_effects);
         if let Some(&effect) = self.missing_effects(&callee, &ambient).first() {
             let name = self.interner.resolve(effect).to_string();
-            self.report_missing_effect(&name, &ambient, span);
+            self.report_missing_effect(&name, &ambient, span, false);
         }
     }
 
     /// Note that the body being inferred performs `effect`.
-    pub(super) fn collect_performed_effect(&mut self, effect: Identifier) {
-        self.collect_body_need(InferEffectRow::closed_from_symbols([effect]));
+    pub(super) fn collect_performed_effect(&mut self, effect: Identifier, span: Span) {
+        self.collect_body_need(InferEffectRow::closed_from_symbols([effect]), span);
     }
 
-    /// Note that the body being inferred needs `row`, and which of its own
+    /// Note that the body being inferred needs `row` at `span`, and which of its own
     /// handlers are open there.
-    fn collect_body_need(&mut self, row: InferEffectRow) {
+    pub(super) fn collect_body_need(&mut self, row: InferEffectRow, span: Span) {
         if let Some(frame) = self.effect_checks.ambient.last_mut() {
             let handled = self.handled_effects[frame.outer_handlers..].to_vec();
-            frame.needs.push(BodyNeed { row, handled });
+            frame.needs.push(BodyNeed { row, handled, span });
         }
     }
 
@@ -368,7 +378,7 @@ impl<'a> InferCtx<'a> {
     ///
     /// Done after the body, because a callee's own row may be known only once
     /// its arguments are: `map(xs, noisy)`.
-    fn absorb_body_effects(&mut self, frame: AmbientFrame) {
+    fn absorb_body_effects(&mut self, frame: &AmbientFrame) {
         let row = self.resolved_effect_row(&frame.effects.row);
         let Some(own_tail) = row.tail().filter(|tail| self.signature_row(*tail).is_none()) else {
             return;
@@ -401,19 +411,130 @@ impl<'a> InferCtx<'a> {
         self.subst = std::mem::take(&mut self.subst).compose(&subst);
     }
 
+    /// Take what the body just inferred needs.
+    pub(super) fn take_body_needs(&mut self) -> Vec<BodyNeed> {
+        std::mem::take(&mut self.effect_checks.body_needs)
+    }
+
+    /// The effects in the type of the function `name`: those its `with` lists,
+    /// or what its body `needs`. Called once the function's own scope is left.
+    pub(super) fn function_row(
+        &mut self,
+        name: Identifier,
+        ambient: &AmbientEffects,
+        needs: &[BodyNeed],
+    ) -> InferEffectRow {
+        if ambient.is_declared {
+            return ambient.row.apply_row_subst(&self.subst);
+        }
+        self.inferred_row(name, needs)
+    }
+
+    /// The row variable in `fn_ty` for what other functions of its group do,
+    /// which isn't for a caller to choose.
+    pub(super) fn group_tail(
+        &self,
+        ambient: &AmbientEffects,
+        fn_ty: &InferType,
+    ) -> Option<TypeVarId> {
+        match fn_ty {
+            InferType::Fun(_, _, row) if !ambient.is_declared => {
+                row.apply_row_subst(&self.subst).tail()
+            }
+            _ => None,
+        }
+    }
+
+    /// The effects `needs` names that no handler around them handles.
+    pub(super) fn needed_effects(&self, needs: &[BodyNeed]) -> HashSet<Identifier> {
+        let mut labels = HashSet::new();
+        for need in needs {
+            let needed = self.resolved_effect_row(&need.row);
+            let handled = InferEffectRow::closed_from_symbols(need.handled.iter().copied());
+            labels.extend(self.missing_effects(&needed, &handled));
+        }
+        labels
+    }
+
+    /// The effects of a function that has no `with`: what its body needs.
+    ///
+    /// @KI-409: its type said it does nothing, which `let f = log_line` then
+    /// hid from the caller. The compiler finds these effects as well, but only
+    /// for a call by name.
+    fn inferred_row(&mut self, name: Identifier, needs: &[BodyNeed]) -> InferEffectRow {
+        let labels = self.needed_effects(needs);
+        let mut tails: Vec<TypeVarId> = Vec::new();
+        for need in needs {
+            let tail = self.resolved_effect_row(&need.row).tail();
+            tails.extend(tail.filter(|tail| !tails.contains(tail)));
+        }
+        // The rest is what a function of the same group does, whose body comes
+        // later. Calling itself adds nothing.
+        let own = self.predeclared_tail(name);
+        tails.retain(|tail| Some(*tail) != own && self.signature_row(*tail).is_none());
+        if !tails.is_empty() {
+            let group = self.env.free_vars_through(&self.subst);
+            tails.retain(|tail| group.contains(tail));
+        }
+        let Some((&shared, others)) = tails.split_first() else {
+            return InferEffectRow::closed_from_symbols(labels);
+        };
+        let mut subst = TypeSubst::empty();
+        for tail in others {
+            subst.insert_row(*tail, InferEffectRow::open_from_symbols([], shared));
+        }
+        self.subst = std::mem::take(&mut self.subst).compose(&subst);
+        InferEffectRow::open_from_symbols(labels, shared)
+    }
+
+    /// Give the calls of `name` before its definition the effects of `fn_ty`,
+    /// its type.
+    pub(super) fn solve_group_row(&mut self, name: Identifier, fn_ty: &InferType) {
+        let InferType::Fun(_, _, row) = fn_ty else { return };
+        let row = self.resolved_effect_row(row);
+        if let Some(tail) = self.predeclared_tail(name)
+            && row.tail() != Some(tail)
+            && self.signature_row(tail).is_none()
+        {
+            let mut subst = TypeSubst::empty();
+            subst.insert_row(tail, row);
+            self.subst = std::mem::take(&mut self.subst).compose(&subst);
+        }
+    }
+
+    /// The row variable that the calls of `name` before its definition gave it.
+    fn predeclared_tail(&self, name: Identifier) -> Option<TypeVarId> {
+        if !self.env.is_bound_in_current_scope(name) {
+            return None;
+        }
+        match self.env.lookup(name)?.infer_type.apply_type_subst(&self.subst) {
+            InferType::Fun(_, _, row) => self.resolved_effect_row(&row).tail(),
+            _ => None,
+        }
+    }
+
     /// The effects to give a callee whose type isn't known yet.
     pub(super) fn unresolved_callee_effects(
         &mut self,
         ambient: InferEffectRow,
         is_function_value: bool,
     ) -> InferEffectRow {
-        let is_declared = self.effect_checks.ambient.last().is_none_or(|f| f.effects.is_declared);
-        if is_declared || is_function_value {
+        if is_function_value {
             return ambient;
         }
-        // A function whose body comes later: its own signature says what it
-        // needs, not this call.
+        // A function whose body comes later, or one only the compiler knows:
+        // its own signature says what it needs, not this call.
+        self.unknown_effects()
+    }
+
+    /// The effects of a function whose body hasn't been inferred yet.
+    pub(super) fn unknown_effects(&mut self) -> InferEffectRow {
         InferEffectRow::open_from_symbols([], self.env.alloc_type_var_id())
+    }
+
+    /// Whether a function's body is being inferred.
+    pub(super) fn is_in_a_function(&self) -> bool {
+        !self.effect_checks.ambient.is_empty()
     }
 
     /// Whether a call of `function` calls a function value rather than a
@@ -443,6 +564,7 @@ impl<'a> InferCtx<'a> {
             available: available.clone(),
             span,
             is_function_value,
+            is_in_method: false,
         });
     }
 
@@ -462,12 +584,14 @@ impl<'a> InferCtx<'a> {
     pub(super) fn open_effect_checks(
         &mut self,
         row_vars: &HashMap<Identifier, TypeVarId>,
-        is_intrinsic: bool,
+        input: FnInferInput<'_>,
     ) -> EffectCheckWindow {
+        let name = self.interner.resolve(input.name);
         let window = EffectCheckWindow {
             pending: self.effect_checks.pending.len(),
             signature_rows: self.effect_checks.signature_rows.len(),
-            is_intrinsic,
+            is_intrinsic: input.is_intrinsic,
+            is_method: crate::types::class_env::is_generated_instance_method(name),
         };
         let mut rows: Vec<_> = row_vars.iter().map(|(name, var)| (*var, *name)).collect();
         // Two rows can turn out equal, and a message names the first.
@@ -483,15 +607,49 @@ impl<'a> InferCtx<'a> {
     /// one, whose parameters may fix it. Around no other function it is
     /// dropped: such a row belongs to another definition that is bound at a
     /// monotype, and a later caller of that one says nothing about this call.
-    pub(super) fn close_effect_checks(&mut self, window: EffectCheckWindow, params: &[InferType]) {
+    ///
+    /// A method's row may be fixed later, by a function that has yet to be
+    /// inferred, so its calls are kept too.
+    pub(super) fn close_effect_checks(
+        &mut self,
+        window: EffectCheckWindow,
+        params: &[InferType],
+        ambient: &AmbientEffects,
+        needs: &[BodyNeed],
+    ) {
+        if window.is_method {
+            self.defer_method_checks(ambient, needs);
+        }
         let calls = self.effect_checks.pending.split_off(window.pending);
         for call in calls.into_iter().filter(|_| !window.is_intrinsic) {
             self.limit_parameter_row(&call, params);
-            if !self.check_pending_effects(&call) && !self.effect_checks.ambient.is_empty() {
+            let is_kept = call.is_in_method || !self.effect_checks.ambient.is_empty();
+            if !self.check_pending_effects(&call) && is_kept {
                 self.effect_checks.pending.push(call);
             }
         }
         self.effect_checks.signature_rows.truncate(window.signature_rows);
+    }
+
+    /// Check all that a method's body `needs` against what the class, or the
+    /// instance's own `with`, lets it do.
+    ///
+    /// @KI-372: the compiler checks calls by name, but not a method's, so one
+    /// could print although its class says it does nothing.
+    fn defer_method_checks(&mut self, ambient: &AmbientEffects, needs: &[BodyNeed]) {
+        let checks = needs.iter().map(|need| {
+            let mut available = self.resolved_effect_row(&ambient.row);
+            available.concrete_mut().extend(need.handled.iter().copied());
+            PendingEffectCheck {
+                required: need.row.clone(),
+                available,
+                span: need.span,
+                is_function_value: true,
+                is_in_method: true,
+            }
+        });
+        let checks: Vec<_> = checks.collect();
+        self.effect_checks.pending.extend(checks);
     }
 
     /// Check the calls left once every type is known.
@@ -525,7 +683,7 @@ impl<'a> InferCtx<'a> {
         if let Some(missing) = &missing
             && !self.effect_checks.reported.contains(&call.span)
         {
-            self.report_missing_effect(missing, &available, call.span);
+            self.report_missing_effect(missing, &available, call.span, call.is_in_method);
         }
         missing.is_some() || required.tail().is_none() || required_row.is_some()
     }
@@ -603,7 +761,7 @@ impl<'a> InferCtx<'a> {
     }
 
     /// `row` as far as it is known, with its effect aliases expanded.
-    fn resolved_effect_row(&self, row: &InferEffectRow) -> InferEffectRow {
+    pub(super) fn resolved_effect_row(&self, row: &InferEffectRow) -> InferEffectRow {
         self.expand_effect_row_aliases(row.apply_row_subst(&self.subst))
     }
 
@@ -628,50 +786,27 @@ impl<'a> InferCtx<'a> {
 
     /// `ty` with the effect aliases in its functions' rows expanded.
     pub(super) fn expand_type_effect_aliases(&self, ty: &InferType) -> InferType {
-        let expand = |ty: &InferType| self.expand_type_effect_aliases(ty);
-        match ty {
-            InferType::Var(_) | InferType::Con(_) => ty.clone(),
-            InferType::App(constructor, args) => {
-                InferType::App(constructor.clone(), args.iter().map(expand).collect())
-            }
-            InferType::Assoc(class, name, args) => {
-                InferType::Assoc(*class, *name, args.iter().map(expand).collect())
-            }
-            InferType::HktApp(head, args) => {
-                InferType::HktApp(Box::new(expand(head)), args.iter().map(expand).collect())
-            }
-            InferType::Tuple(elements) => InferType::Tuple(elements.iter().map(expand).collect()),
-            InferType::Fun(params, result, row) => InferType::Fun(
-                params.iter().map(expand).collect(),
-                Box::new(expand(result)),
-                self.expand_effect_row_aliases(row.clone()),
-            ),
-        }
+        expand_type_effect_aliases(ty, &self.effect_row_aliases)
     }
 
     /// Expand any concrete effect aliases in an inferred row before subset checks.
     fn expand_effect_row_aliases(&self, row: InferEffectRow) -> InferEffectRow {
-        let mut concrete = std::collections::HashSet::new();
-        for effect in row.concrete() {
-            if let Some(expansion) = self.effect_row_aliases.get(effect) {
-                concrete.extend(
-                    expansion.expand_aliases(&self.effect_row_aliases).normalized_concrete_names(),
-                );
-            } else {
-                concrete.insert(*effect);
-            }
-        }
-        match row.tail() {
-            Some(tail) => InferEffectRow::open_from_symbols(concrete, tail),
-            None => InferEffectRow::closed_from_symbols(concrete),
-        }
+        expand_effect_row_aliases(&row, &self.effect_row_aliases)
     }
 
     /// Report (E400) that the call at `span` needs `missing`, an effect's name
     /// or a row variable's (`|e`), which `ambient` doesn't have.
-    fn report_missing_effect(&mut self, missing: &str, ambient: &InferEffectRow, span: Span) {
+    fn report_missing_effect(
+        &mut self,
+        missing: &str,
+        ambient: &InferEffectRow,
+        span: Span,
+        is_in_method: bool,
+    ) {
         self.effect_checks.reported.insert(span);
-        let hint = if ambient.tail().is_none() {
+        let hint = if is_in_method {
+            format!("declare `with {missing}` on the method in its class, or handle it here")
+        } else if ambient.tail().is_none() {
             format!("annotate the enclosing function with `with {missing}`")
         } else {
             format!("the row variable in the ambient context must include `{missing}`")
@@ -691,5 +826,53 @@ impl<'a> InferCtx<'a> {
             )
             .with_primary_label(span, format!("requires `{missing}`")),
         );
+    }
+}
+
+/// `ty` with the effect aliases in its functions' rows expanded.
+pub fn expand_type_effect_aliases(
+    ty: &InferType,
+    aliases: &HashMap<Identifier, EffectExpr>,
+) -> InferType {
+    let expand = |ty: &InferType| expand_type_effect_aliases(ty, aliases);
+    match ty {
+        InferType::Var(_) | InferType::Con(_) => ty.clone(),
+        InferType::App(constructor, args) => {
+            InferType::App(constructor.clone(), args.iter().map(expand).collect())
+        }
+        InferType::Assoc(class, name, args) => {
+            InferType::Assoc(*class, *name, args.iter().map(expand).collect())
+        }
+        InferType::HktApp(head, args) => {
+            InferType::HktApp(Box::new(expand(head)), args.iter().map(expand).collect())
+        }
+        InferType::Tuple(elements) => InferType::Tuple(elements.iter().map(expand).collect()),
+        InferType::Fun(params, result, row) => InferType::Fun(
+            params.iter().map(expand).collect(),
+            Box::new(expand(result)),
+            expand_effect_row_aliases(row, aliases),
+        ),
+    }
+}
+
+/// `row` with each effect alias in it replaced by the effects it stands for.
+fn expand_effect_row_aliases(
+    row: &InferEffectRow,
+    aliases: &HashMap<Identifier, EffectExpr>,
+) -> InferEffectRow {
+    let mut concrete = HashSet::new();
+    for effect in row.concrete() {
+        match aliases.get(effect) {
+            Some(expansion) => {
+                concrete.extend(expansion.expand_aliases(aliases).normalized_concrete_names());
+            }
+            None => {
+                concrete.insert(*effect);
+            }
+        }
+    }
+    match row.tail() {
+        Some(tail) => InferEffectRow::open_from_symbols(concrete, tail),
+        None => InferEffectRow::closed_from_symbols(concrete),
     }
 }

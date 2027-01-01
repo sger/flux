@@ -2822,7 +2822,8 @@ impl Compiler {
                             self.symbol_table.define(qualified, Span::default());
                         }
                         self.preloaded_imported_globals.insert(qualified);
-                        let scheme = class_def.method_scheme(method, &self.interner);
+                        let mut scheme = class_def.method_scheme(method, &self.interner);
+                        self.expand_scheme_effect_aliases(&mut scheme);
                         self.cached_member_schemes.insert((module_name, method.name), scheme);
                         self.module_function_visibility.insert((module_name, method.name), true);
                     }
@@ -4651,6 +4652,14 @@ impl Compiler {
             exposed_schemes.insert(*name, scheme.clone());
         }
 
+        // An imported class's methods are typed from its declaration, where
+        // `with IO` is still written so.
+        for (name, scheme) in &mut exposed_schemes {
+            if crate::types::class_env::is_generated_instance_method(self.interner.resolve(*name)) {
+                self.expand_scheme_effect_aliases(scheme);
+            }
+        }
+
         let class_env =
             if self.class_env.classes.is_empty() { None } else { Some(self.class_env.clone()) };
 
@@ -4696,11 +4705,24 @@ impl Compiler {
                     method.name,
                 ) == Some(class.class_id());
                 if unique {
-                    schemes
-                        .entry(method.name)
-                        .or_insert_with(|| class.method_scheme(method, &self.interner));
+                    schemes.entry(method.name).or_insert_with(|| {
+                        let mut scheme = class.method_scheme(method, &self.interner);
+                        self.expand_scheme_effect_aliases(&mut scheme);
+                        scheme
+                    });
                 }
             }
+        }
+    }
+
+    fn expand_scheme_effect_aliases(&self, scheme: &mut Scheme) {
+        // Few name one, and this runs for every method each module can see.
+        let is_alias = |effect| self.effect_row_aliases.contains_key(&effect);
+        if scheme.infer_type.has_effect(&is_alias) {
+            scheme.infer_type = crate::ast::type_infer::expand_type_effect_aliases(
+                &scheme.infer_type,
+                &self.effect_row_aliases,
+            );
         }
     }
 

@@ -152,7 +152,7 @@ impl InferCtx<'_> {
     ) -> InferType {
         let arg_tys: Vec<InferType> = args.iter().map(|a| self.infer_expression(a)).collect();
         let use_id = self.current_expr;
-        self.collect_performed_effect(effect);
+        self.collect_performed_effect(effect, span);
         if let Some((param_tys, ret_ty)) =
             self.effect_op_signature_types(effect, operation, use_id, span)
         {
