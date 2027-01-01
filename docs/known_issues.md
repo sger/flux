@@ -1121,28 +1121,6 @@ no constraint and isn't a lambda, or when it uses an operator on `x` instead of
 calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
 defaulted when `inner` is generalised; not confirmed.
 
-### KI-322 — `.0` on a value that isn't a tuple compiles
-
-**Severity:** High (natively a silent wrong value, or a crash) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
-
-```flux
-fn main() with IO {
-    let xs = [|1, 2|]
-    print(xs.0)          // VM: E1004. Native: prints false
-    print(xs.0 + 0.5)    // Native: SIGSEGV
-}
-```
-
-When the object's type is known and isn't a tuple, inference gives the
-projection an unknown type and reports nothing.
-
-It wasn't an error because indexing could give a value the wrong type
-([KI-321](#ki-321)), so a projection that looked wrong could be right. That is
-no longer so. Core's typed lint doesn't check such a projection until this is
-fixed.
-
-**Workaround:** none needed in a correct program.
-
 ### KI-321 — Indexing says nothing of its result when the collection's type is never known
 
 **Severity:** High (natively a crash, with no compile error) · **Area:** `discharge_index_predicate` (`src/ast/type_infer/expression/index.rs`) · **Verified:** 2027-01-01 (`fix/typed-lint-exemptions`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`

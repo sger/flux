@@ -6,6 +6,32 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-322 — `.0` on a value that isn't a tuple compiles — FIXED 2027-01-01
+
+**Severity:** High (natively a silent wrong value, or a crash) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
+
+```flux
+fn main() with IO {
+    let xs = [|1, 2|]
+    print(xs.0)          // VM: E1004. Native: prints false
+    print(xs.0 + 0.5)    // Native: SIGSEGV
+}
+```
+
+When the object's type was known and wasn't a tuple, inference gave the
+projection an unknown type and reported nothing. It couldn't be an error,
+because indexing could give a value the wrong type ([KI-321](known_issues.md#ki-321)),
+so a projection that looked wrong could be right.
+
+**Fixed** by reporting it as E495, now that indexing gives the right type. In a
+function without a signature, a wrong call gets the same error. The opposite
+mistake is fixed too: `snd(head_of(xs))` was refused with E491 when the tuple came
+from an associated type, because the check looked at the type before the
+instance's answer was put in. No test had caught either, because the tests of
+`.0` used only tuples and values of unknown type. Tests:
+`tuple_field_of_no_tuple_ki322.flx` and
+`tuple_field_of_an_associated_type_ki322.flx`.
+
 ### KI-410 — An `assert_throws` that isn't a function's last expression is deleted, so a failing test passes — FIXED 2027-01-01
 
 **Severity:** High (a test that should fail passes) · **Area:** which primitives a Core pass may drop (`primop_effect_class`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (054dc5fc, `vm`; 57522034, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** planning Phase 4 of proposal 0213
@@ -3091,7 +3117,7 @@ there until [KI-326](#ki-326) was fixed.
 
 ### KI-323 — A projection past the end of a tuple of a known type compiles — FIXED 2026-12-23
 
-**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** reading the code while tracing [KI-322](known_issues.md#ki-322)
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** reading the code while tracing [KI-322](#ki-322)
 
 ```flux
 fn main() with IO {
