@@ -1,6 +1,6 @@
 - Feature Name: Fully typed Core, with effect rows checked as limits
 - Start Date: 2026-12-19
-- Status: Accepted 2026-12-19
+- Status: Implemented (each phase's outcome is in [Phases and tasks](#phases-and-tasks))
 - Proposal PR:
 - Flux Issue:
 - Depends on: 0104 (Flux Core IR), 0157 (explicit Core types), 0158 (its
@@ -819,6 +819,7 @@ corpus, the optimised Core, the Aether and the LIR are what they were before, so
   to save that was not worth it.
 - **The LLVM tests now go through Aether.** They lowered Core straight to LIR,
   which a build never does, and so read representations that nothing had given.
+  Nothing else used that path, so it is deleted.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
