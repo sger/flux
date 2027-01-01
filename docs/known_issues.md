@@ -1116,49 +1116,50 @@ fn main() with IO {
 When the object's type is known and isn't a tuple, inference gives the
 projection an unknown type and reports nothing.
 
-It can't simply be an error yet. This program is right, and prints 20 on both
-backends, but [KI-321](#ki-321) gives `area` the type of an array:
-
-```flux
-fn area_at(areas, i: Int) {
-    match areas[i] {
-        Some(area) -> area,
-        _ -> [||],
-    }
-}
-
-fn main() with IO {
-    let area = area_at([|(4, 5)|], 0)
-    print(area.0 * area.1)
-}
-```
-
-Fix that one first. Until then Core's typed lint doesn't check such a
-projection.
+It wasn't an error because indexing could give a value the wrong type
+([KI-321](#ki-321)), so a projection that looked wrong could be right. That is
+no longer so. Core's typed lint doesn't check such a projection until this is
+fixed.
 
 **Workaround:** none needed in a correct program.
 
-### KI-321 — Indexing a value whose type isn't known yet says nothing of the result
+### KI-321 — Indexing says nothing of its result when the collection's type is never known
 
-**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_index_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
+**Severity:** High (natively a crash, with no compile error) · **Area:** `discharge_index_predicate` (`src/ast/type_infer/expression/index.rs`) · **Verified:** 2027-01-01 (`fix/typed-lint-exemptions`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
 
 ```flux
-fn at(xs, i: Int) { xs[i] }
+// Rest/Totals.flx
+module Rest.Totals {
+    public fn bigger(xs) {
+        match xs[0] { Some(x) -> if x > x { xs[0] } else { xs[1] }, None -> None }
+    }
+}
+
+// main.flx
+import Rest.Totals as Totals
 
 fn half_more(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, _ -> 0.0 } }
 
 fn main() with IO {
-    print(half_more(at([|1, 2|], 0)))   // VM: E1004. Native: SIGSEGV
+    print(half_more(Totals.bigger([|1, 2|])))   // VM: E1004. Native: SIGSEGV
 }
 ```
 
-`xs` could be an array, a list, a map or a tuple. Inference gives `xs[i]` the
-type `Option<a>` for a new `a`, and never comes back to it when a caller
-settles what `xs` is. So `at` returns an option of anything.
+`xs[i]` raises a predicate that ties the element's type to the collection's,
+and it is solved once the collection is known. A function without constraints
+passes the predicate on to its callers. Two cases are left where nothing ever
+settles the collection, and then the element can be anything:
 
-**Likely fix:** a constraint that is solved once the collection's type is
-known, as `pair.0` has since proposal 0185. Core's typed lint doesn't check
-such an index until then.
+- **A function without a signature that also compares or adds**, as `bigger`
+  does. Inference doesn't make it generic, so the predicate stays in its module,
+  and a caller in another module knows nothing of it.
+- **The result of an old builtin that has no type**, as in
+  `array_set(xs, 0, 9)[0]`. The compiler already warns about those (`W034`).
+
+Core's typed lint doesn't check such an index.
+
+**Likely fix:** make functions like `bigger` generic over their constraints
+(proposal 0187, stage 2), and then report a collection nothing settles.
 
 **Workaround:** annotate the collection (`xs: Array<Int>`).
 
