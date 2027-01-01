@@ -6838,8 +6838,6 @@ mod tests {
             let [f, x] = [1, 2].map(|id| mk_binder(id, Identifier::new(id)));
             let expr = AetherExpr::Lam {
                 params: vec![x],
-                param_types: vec![],
-                result_ty: None,
                 body: Box::new(AetherExpr::PrimOp {
                     op,
                     args: vec![AetherExpr::bound_var(x, span)],
@@ -6891,8 +6889,6 @@ mod tests {
         let value = 1i64 << 50;
         let expr = AetherExpr::Lam {
             params: vec![x],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(AetherExpr::Lit(CoreLit::Int(value), span)),
             span,
         };
@@ -6932,8 +6928,6 @@ mod tests {
         let value = 1i64 << 62;
         let expr = AetherExpr::Lam {
             params: vec![x],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(AetherExpr::Lit(CoreLit::Int(value), span)),
             span,
         };
@@ -7007,16 +7001,10 @@ mod tests {
                     span,
                 },
             ],
-            join_ty: None,
+            join_rep: crate::core::FluxRep::TaggedRep,
             span,
         };
-        let expr = AetherExpr::Lam {
-            params: vec![xs],
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(body),
-            span,
-        };
+        let expr = AetherExpr::Lam { params: vec![xs], body: Box::new(body), span };
         let def = AetherDef::from_core(CoreDef::new(
             f,
             CoreExpr::Lit(CoreLit::Int(0), span),

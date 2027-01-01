@@ -37,7 +37,6 @@ pub fn validate_ir(program: &IrProgram) -> Result<(), Diagnostic> {
         }
         validate_function_rep_metadata(function)?;
         for block in &function.blocks {
-            validate_block_param_rep_metadata(block)?;
             for instr in &block.instrs {
                 if let IrInstr::HandleScope { body_entry, arms, .. } = instr {
                     ensure_block_exists(*body_entry, &block_ids)?;
@@ -123,22 +122,6 @@ fn validate_function_rep_metadata(function: &IrFunction) -> Result<(), Diagnosti
         }
     }
 
-    Ok(())
-}
-
-#[allow(clippy::result_large_err)]
-fn validate_block_param_rep_metadata(block: &IrBlock) -> Result<(), Diagnostic> {
-    for param in &block.params {
-        if let Some(inferred_ty) = param.inferred_ty.as_ref() {
-            let expected = IrType::from_core_type(inferred_ty);
-            if param.ty != expected {
-                return Err(invalid_ir(
-                    None,
-                    "block param runtime representation does not match inferred semantic type",
-                ));
-            }
-        }
-    }
     Ok(())
 }
 
@@ -461,58 +444,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_block_param_rep_mismatch_against_inferred_semantic_type() {
-        let program = IrProgram {
-            top_level_items: Vec::new(),
-            functions: vec![IrFunction {
-                id: FunctionId(0),
-                name: None,
-                params: Vec::new(),
-                parameter_types: Vec::new(),
-                return_type_annotation: None,
-                effects: Vec::new(),
-                captures: Vec::new(),
-                body_span: crate::diagnostics::position::Span::default(),
-                ret_type: IrType::Tagged,
-                blocks: vec![
-                    IrBlock {
-                        id: BlockId(0),
-                        params: Vec::new(),
-                        instrs: Vec::new(),
-                        terminator: IrTerminator::Jump(
-                            BlockId(1),
-                            vec![IrVar(0)],
-                            IrMetadata::empty(),
-                        ),
-                    },
-                    IrBlock {
-                        id: BlockId(1),
-                        params: vec![super::super::IrBlockParam {
-                            var: IrVar(0),
-                            ty: IrType::Tagged,
-                            inferred_ty: Some(crate::core::CoreType::Int),
-                        }],
-                        instrs: Vec::new(),
-                        terminator: IrTerminator::Return(IrVar(0), IrMetadata::empty()),
-                    },
-                ],
-                entry: BlockId(0),
-                origin: IrFunctionOrigin::ModuleTopLevel,
-                metadata: IrMetadata::empty(),
-                inferred_param_types: Vec::new(),
-                inferred_return_type: None,
-            }],
-            entry: FunctionId(0),
-            globals: Vec::new(),
-            global_bindings: Vec::new(),
-            hm_expr_types: HashMap::new(),
-            core: None,
-        };
-
-        assert!(validate_ir(&program).is_err());
-    }
-
-    #[test]
     fn rejects_return_rep_mismatch_against_inferred_semantic_type() {
         let program = IrProgram {
             top_level_items: Vec::new(),
@@ -553,7 +484,7 @@ mod tests {
             id: BlockId(id),
             params: params
                 .iter()
-                .map(|&var| IrBlockParam { var: IrVar(var), ty: IrType::Tagged, inferred_ty: None })
+                .map(|&var| IrBlockParam { var: IrVar(var), ty: IrType::Tagged })
                 .collect(),
             instrs,
             terminator,

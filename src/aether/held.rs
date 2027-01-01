@@ -391,13 +391,7 @@ mod tests {
     }
 
     fn lam(params: Vec<CoreBinder>, body: AetherExpr) -> AetherExpr {
-        AetherExpr::Lam {
-            params,
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(body),
-            span: Span::default(),
-        }
+        AetherExpr::Lam { params, body: Box::new(body), span: Span::default() }
     }
 
     /// `owned_after` of the call or effect bound to `k`.

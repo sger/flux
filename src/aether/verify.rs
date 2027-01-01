@@ -2001,7 +2001,7 @@ fn has_reuse_for_tag(expr: &AetherExpr, tag: &CoreTag) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::aether::{AetherAlt as CoreAlt, AetherExpr as CoreExpr};
-    use crate::core::{CoreBinder, CoreBinderId, CoreLit, CorePat, CoreTag, CoreVarRef};
+    use crate::core::{CoreBinder, CoreBinderId, CoreLit, CorePat, CoreTag, CoreVarRef, FluxRep};
     use crate::diagnostics::position::Span;
     use crate::syntax::interner::Interner;
 
@@ -2058,7 +2058,7 @@ mod tests {
                 },
                 CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: other, span: s() },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         }
     }
@@ -2107,8 +2107,6 @@ mod tests {
         let lit = CoreExpr::Lit(CoreLit::Int(0), s());
         let f = CoreExpr::Lam {
             params: vec![x, y],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(drop_in(y, drop_in(x, lit))),
             span: s(),
         };
@@ -2145,13 +2143,7 @@ mod tests {
     }
 
     fn lam(params: Vec<CoreBinder>, body: CoreExpr) -> CoreExpr {
-        CoreExpr::Lam {
-            params,
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(body),
-            span: s(),
-        }
+        CoreExpr::Lam { params, body: Box::new(body), span: s() }
     }
 
     fn dup(x: CoreBinder, body: CoreExpr) -> CoreExpr {
@@ -2183,7 +2175,7 @@ mod tests {
                     span: s(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         }
     }
@@ -2211,7 +2203,7 @@ mod tests {
                 },
                 CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: other, span: s() },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         }
     }
@@ -2540,7 +2532,7 @@ mod tests {
         let in_scrutinee = in_cons_arm(CoreExpr::Case {
             scrutinee: Box::new(reuse(xs, CoreTag::Cons, vec![v(h), v(t)])),
             alts: vec![CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: zero(), span: s() }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         });
         assert!(contract_errors(&in_scrutinee).contains(&AetherErrorKind::ReuseOfUnmatchedToken));
@@ -2891,7 +2883,7 @@ mod tests {
             let case = CoreExpr::Case {
                 scrutinee: Box::new(v(xs)),
                 alts: vec![CoreAlt { pat: CorePat::Var(other), guard: None, rhs, span: s() }],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: s(),
             };
             lam(vec![xs], case)
@@ -3010,11 +3002,8 @@ mod tests {
             handlers: vec![crate::aether::AetherHandler {
                 operation: interner.intern("ask"),
                 params: vec![],
-                param_types: vec![],
                 resume,
-                resume_ty: None,
                 state: None,
-                state_ty: None,
                 body: clause,
                 span: s(),
             }],
@@ -3182,11 +3171,8 @@ mod tests {
             handlers: vec![crate::aether::AetherHandler {
                 operation,
                 params: vec![x],
-                param_types: vec![None],
                 state: None,
-                state_ty: None,
                 resume,
-                resume_ty: None,
                 body,
                 span: s(),
             }],
@@ -3285,7 +3271,7 @@ mod tests {
                 rhs: specialized(cons(vec![v(a), v(t)])),
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
         assert_eq!(views_consumed(&lam(vec![xs], nested), None), 1);
@@ -3307,7 +3293,7 @@ mod tests {
                     rhs: give(f, v(ys)),
                     span: s(),
                 }],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: s(),
             },
         );
@@ -3577,7 +3563,7 @@ mod tests {
                         span: s(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: s(),
             }),
             shared_body: Box::new(CoreExpr::Case {
@@ -3604,7 +3590,7 @@ mod tests {
                         span: s(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: s(),
             }),
             span: s(),
@@ -3660,7 +3646,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -3686,7 +3672,7 @@ mod tests {
         let on_t = |rhs| CoreExpr::Case {
             scrutinee: Box::new(v(t)),
             alts: vec![CoreAlt { pat: cons(h2, t2), guard: None, rhs, span: s() }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
         let expr = CoreExpr::Case {
@@ -3712,7 +3698,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 

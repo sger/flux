@@ -98,13 +98,9 @@ fn rewrite_with_ctx(
             body: Box::new(rewrite_with_ctx(*body, arm, blocked_outer_token)),
             span,
         },
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
-            params,
-            param_types,
-            result_ty,
-            body: Box::new(rewrite_with_ctx(*body, None, None)),
-            span,
-        },
+        CoreExpr::Lam { params, body, span } => {
+            CoreExpr::Lam { params, body: Box::new(rewrite_with_ctx(*body, None, None)), span }
+        }
         CoreExpr::App { func, args, span } => CoreExpr::App {
             func: Box::new(rewrite_with_ctx(*func, arm, blocked_outer_token)),
             args: args.into_iter().map(|a| rewrite_with_ctx(a, arm, blocked_outer_token)).collect(),
@@ -125,7 +121,7 @@ fn rewrite_with_ctx(
             owned_after,
             span,
         },
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let matched = match scrutinee.as_ref() {
                 CoreExpr::Var { var, .. } => var.binder,
                 _ => None,
@@ -155,7 +151,7 @@ fn rewrite_with_ctx(
                         alt
                     })
                     .collect(),
-                join_ty,
+                join_rep,
                 span,
             }
         }
@@ -326,7 +322,7 @@ fn without_drops_of(expr: CoreExpr, token: CoreBinderId) -> CoreExpr {
         CoreExpr::Let { var, rhs, body, span } => {
             CoreExpr::Let { var, rhs, body: Box::new(without_drops_of(*body, token)), span }
         }
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => CoreExpr::Case {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => CoreExpr::Case {
             scrutinee,
             alts: alts
                 .into_iter()
@@ -335,7 +331,7 @@ fn without_drops_of(expr: CoreExpr, token: CoreBinderId) -> CoreExpr {
                     alt
                 })
                 .collect(),
-            join_ty,
+            join_rep,
             span,
         },
         other => other,
@@ -375,7 +371,7 @@ fn free_shell_on_unreused_paths(
             Some(CoreExpr::Let { var, rhs, body: Box::new(go_down(*body)?), span })
         }
         // A guard can call, and it runs before the arm it guards.
-        CoreExpr::Case { scrutinee: matched, alts, join_ty, span }
+        CoreExpr::Case { scrutinee: matched, alts, join_rep, span }
             if matches!(matched.as_ref(), CoreExpr::Var { .. })
                 && alts.iter().all(|alt| alt.guard.is_none()) =>
         {
@@ -386,7 +382,7 @@ fn free_shell_on_unreused_paths(
                     Some(alt)
                 })
                 .collect::<Option<Vec<_>>>()?;
-            Some(CoreExpr::Case { scrutinee: matched, alts, join_ty, span })
+            Some(CoreExpr::Case { scrutinee: matched, alts, join_rep, span })
         }
         _ => None,
     }
@@ -500,7 +496,7 @@ fn insert_reuse_in_unique(
             }
         }
         // Recurse into branchy bodies while preserving the outer reuse token.
-        CoreExpr::Case { scrutinee: case_scrutinee, alts, join_ty, span } => CoreExpr::Case {
+        CoreExpr::Case { scrutinee: case_scrutinee, alts, join_rep, span } => CoreExpr::Case {
             scrutinee: Box::new(rewrite_with_ctx(*case_scrutinee, None, None)),
             alts: alts
                 .into_iter()
@@ -516,7 +512,7 @@ fn insert_reuse_in_unique(
                     alt
                 })
                 .collect(),
-            join_ty,
+            join_rep,
             span,
         },
         // No Con of the matched constructor on the spine: rewrite the rest as usual.
@@ -528,7 +524,7 @@ fn insert_reuse_in_unique(
 mod tests {
     use crate::aether::borrow_infer::BorrowMode;
     use crate::aether::{AetherAlt as CoreAlt, AetherExpr as CoreExpr};
-    use crate::core::{CoreBinder, CoreBinderId, CorePat, CoreTag, CoreVarRef};
+    use crate::core::{CoreBinder, CoreBinderId, CorePat, CoreTag, CoreVarRef, FluxRep};
     use crate::diagnostics::position::Span;
     use crate::syntax::interner::Interner;
 
@@ -658,7 +654,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -710,7 +706,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         (super::insert_reuse(expr), xs.id)
@@ -816,7 +812,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = CoreExpr::Case {
@@ -838,7 +834,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -866,7 +862,7 @@ mod tests {
                 .into_iter()
                 .map(|(pat, rhs)| CoreAlt { pat, guard: None, rhs, span: Span::default() })
                 .collect(),
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         }
     }

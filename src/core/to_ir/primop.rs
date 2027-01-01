@@ -181,7 +181,7 @@ pub(crate) fn primop_name(op: &CorePrimOp) -> &'static str {
     }
 }
 
-impl<'a> super::fn_ctx::FnCtx<'a> {
+impl super::fn_ctx::FnCtx<'_, '_> {
     /// Lower an Aether primop.
     // @KI-284: an argument the primop takes (`CorePrimOp::takes_arg`) is
     // under a `Dup` when its variable is read again later, and Core has no

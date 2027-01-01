@@ -642,7 +642,12 @@ mod tests {
     }
 
     fn case(x: CoreBinder, alts: Vec<AetherAlt>) -> AetherExpr {
-        AetherExpr::Case { scrutinee: Box::new(var(x)), alts, join_ty: None, span: Span::default() }
+        AetherExpr::Case {
+            scrutinee: Box::new(var(x)),
+            alts,
+            join_rep: FluxRep::TaggedRep,
+            span: Span::default(),
+        }
     }
 
     fn cons(h: CorePat, t: CorePat) -> CorePat {
@@ -655,13 +660,7 @@ mod tests {
         AetherDef {
             name: Symbol::new(100),
             binder: binder(100),
-            expr: AetherExpr::Lam {
-                params,
-                param_types: vec![],
-                result_ty: None,
-                body: Box::new(body),
-                span: Span::default(),
-            },
+            expr: AetherExpr::Lam { params, body: Box::new(body), span: Span::default() },
             is_dict_def: false,
             borrow_signature,
             result_ty: None,
@@ -757,8 +756,6 @@ mod tests {
         let x = binder(1);
         let lambda = AetherExpr::Lam {
             params: vec![],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(dup(x, var(x))),
             span: Span::default(),
         };
@@ -773,13 +770,8 @@ mod tests {
     #[test]
     fn a_lambda_body_knows_a_capture_that_needs_no_count() {
         let flag = CoreBinder::with_rep(CoreBinderId(1), Symbol::new(1), FluxRep::BoolRep);
-        let lambda = AetherExpr::Lam {
-            params: vec![],
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(var(flag)),
-            span: Span::default(),
-        };
+        let lambda =
+            AetherExpr::Lam { params: vec![], body: Box::new(var(flag)), span: Span::default() };
         assert_eq!(
             written(&function(vec![flag], None, lambda)).unwrap(),
             "branch plain 0 call 1 0 0 ret 1 plain 0 ret 0"

@@ -6,18 +6,18 @@ use crate::{
         BlockId, IrBinaryOp, IrBlockParam, IrExpr, IrInstr, IrListTest, IrMetadata, IrTagTest,
         IrTerminator, IrType, IrVar,
     },
-    core::{CoreAlt, CoreExpr, CoreLit, CorePat, CoreTag},
+    core::{CoreAlt, CoreExpr, CoreLit, CorePat, CoreTag, FluxRep},
     diagnostics::position::Span,
 };
 
 use super::primop::lower_lit;
 
-impl<'a> super::fn_ctx::FnCtx<'a> {
+impl super::fn_ctx::FnCtx<'_, '_> {
     pub(super) fn lower_case_aether(
         &mut self,
         scrutinee: &crate::aether::AetherExpr,
         alts: &[AetherAlt],
-        join_ty: Option<&crate::core::CoreType>,
+        join_rep: FluxRep,
         span: Span,
     ) -> IrVar {
         let scrut_var = self.lower_expr_aether(scrutinee);
@@ -26,11 +26,9 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
 
         let join_idx = self.new_block();
         let result_var = self.ctx.alloc_var();
-        self.blocks[join_idx].params.push(IrBlockParam {
-            var: result_var,
-            ty: join_ty.map(super::core_type_to_ir_type).unwrap_or(IrType::Tagged),
-            inferred_ty: join_ty.cloned(),
-        });
+        self.blocks[join_idx]
+            .params
+            .push(IrBlockParam { var: result_var, ty: IrType::from_rep(join_rep) });
         let join_block_id = self.blocks[join_idx].id;
 
         for alt in alts {
@@ -92,7 +90,6 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
         self.blocks[join_idx].params.push(IrBlockParam {
             var: result_var,
             ty: join_ty.map(super::core_type_to_ir_type).unwrap_or(IrType::Tagged),
-            inferred_ty: join_ty.cloned(),
         });
         let join_block_id = self.blocks[join_idx].id;
 

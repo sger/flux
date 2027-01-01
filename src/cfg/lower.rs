@@ -873,7 +873,7 @@ impl<'a> FunctionLoweringContext<'a> {
 
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });
@@ -1023,7 +1023,7 @@ impl<'a> FunctionLoweringContext<'a> {
 
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });
@@ -1190,7 +1190,7 @@ impl<'a> FunctionLoweringContext<'a> {
 
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });
@@ -1329,7 +1329,7 @@ impl<'a> FunctionLoweringContext<'a> {
 
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });
@@ -1468,7 +1468,7 @@ impl<'a> FunctionLoweringContext<'a> {
 
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });
@@ -1557,7 +1557,7 @@ impl<'a> FunctionLoweringContext<'a> {
         // After the last fail block: push merge block with result as block param.
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });
@@ -2013,7 +2013,7 @@ impl<'a> FunctionLoweringContext<'a> {
 
         self.blocks.push(IrBlock {
             id: merge_block_id,
-            params: vec![IrBlockParam { var: result_var, ty: result_ty, inferred_ty: None }],
+            params: vec![IrBlockParam { var: result_var, ty: result_ty }],
             instrs: Vec::new(),
             terminator: IrTerminator::Unreachable(IrMetadata::empty()),
         });

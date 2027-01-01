@@ -187,7 +187,7 @@ pub(super) fn share_with_original(
     let &[owned] = clone.positions.iter().copied().collect::<Vec<_>>().as_slice() else {
         return expr;
     };
-    let AetherExpr::Lam { params, param_types, result_ty, body, span } = expr else {
+    let AetherExpr::Lam { params, body, span } = expr else {
         return expr;
     };
     let lends_the_rest = params.len() == original_signature.params.len()
@@ -207,7 +207,7 @@ pub(super) fn share_with_original(
         .map_or(crate::core::FluxRep::TaggedRep, |&(_, rep)| rep);
     let mut next = first_free_temp(&body);
     let body = match *body {
-        AetherExpr::Case { scrutinee, alts, join_ty, span: case_span }
+        AetherExpr::Case { scrutinee, alts, join_rep, span: case_span }
             if lends_the_rest
                 && matches!(scrutinee.as_ref(), AetherExpr::Var { var, .. } if var.binder == Some(param.id))
                 && opt_bisect::allow("owned_clone_shared", || {
@@ -241,11 +241,11 @@ pub(super) fn share_with_original(
                     alt
                 })
                 .collect();
-            AetherExpr::Case { scrutinee, alts, join_ty, span: case_span }
+            AetherExpr::Case { scrutinee, alts, join_rep, span: case_span }
         }
         body => body,
     };
-    AetherExpr::Lam { params, param_types, result_ty, body: Box::new(body), span }
+    AetherExpr::Lam { params, body: Box::new(body), span }
 }
 
 /// `let result = original(params) in drop params[owned] in result`. Only the owned
