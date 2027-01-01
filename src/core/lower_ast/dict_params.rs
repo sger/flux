@@ -92,7 +92,7 @@ impl AstLowerer<'_> {
         }
         let ty = self.dictionary_type(constraint.class_id, &constraint.type_args);
         let ty = self.types.intern(ty);
-        *param = CoreBinder::typed(param.id, param.name, ty, &self.types);
+        *param = CoreBinder::typed(param.id, param.name, ty);
         self.record_binder_type(param);
     }
 

@@ -5,9 +5,7 @@ use crate::{
     syntax::expression::{ExprId, Expression, HandleArm, MatchArm, Pattern},
 };
 
-use crate::core::{
-    CoreAlt, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat, CoreTag, CoreType, FluxRep,
-};
+use crate::core::{CoreAlt, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat, CoreTag, CoreType};
 
 impl<'a> super::AstLowerer<'a> {
     // ── Pattern lowering ─────────────────────────────────────────────────────
@@ -58,14 +56,7 @@ impl<'a> super::AstLowerer<'a> {
             .zip(param_types)
             .map(|(&p, ty)| self.bind_name_of_type(p, ty))
             .collect();
-        // `resume` is a closure: without a recorded type it is still boxed.
-        let resume = match resume_ty {
-            Some(ty) => self.bind_name_of_type(arm.resume_param, Some(ty)),
-            None => {
-                let binder = self.bind_name(arm.resume_param);
-                crate::core::CoreBinder { rep: FluxRep::BoxedRep, ..binder }
-            }
-        };
+        let resume = self.bind_name_of_type(arm.resume_param, resume_ty);
 
         CoreHandler {
             operation: arm.operation_name,

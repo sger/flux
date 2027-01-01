@@ -344,8 +344,8 @@ cargo run -- --dump-core tests/programs/aether/borrow_calls.flx
 
 **`--dump-core=debug`** — Core before Aether, with each binder's id and type:
 `x#12: Int`, `f#3: (Int) -> <IO | e> a`. A binder a pass made without a type
-is `x#12: ?`. ` @Box` and the like follow a type that doesn't give the
-binder's representation.
+is `x#12: ?`. No representation is printed: explicit boxing, the first step of
+Aether, works it out from the type.
 
 ```bash
 cargo run -- --dump-core=debug tests/programs/aether/borrow_calls.flx

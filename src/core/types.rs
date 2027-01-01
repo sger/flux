@@ -1082,9 +1082,9 @@ impl<'a> TypeComparison<'a> {
 /// The runtime representation of a value of type `ty`: the one map from a
 /// Core type to a representation (proposal 0213), as GHC's `typePrimRep` is.
 ///
-/// Before explicit boxing a binder's `rep` must equal `rep_of` of its type,
-/// which Core lint checks. Explicit boxing then changes reps by position (raw
-/// workers, uniform slots), so after it Aether keeps its own.
+/// Core's binders have only a type. Explicit boxing gives each one the
+/// representation of its type, and then changes some by position (raw workers,
+/// uniform slots), so from there on the binder's own is the one to read.
 pub fn rep_of(ty: &CoreType) -> FluxRep {
     match ty {
         CoreType::Int => FluxRep::IntRep,

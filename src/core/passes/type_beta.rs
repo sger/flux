@@ -4,8 +4,8 @@
 //! leaves the first, and the simplifier only looks for the second. It runs
 //! before `beta_reduce`, apart from it because a new type needs the table.
 //!
-//! A binder's representation is its type's, so it changes too: `x` was a
-//! tagged word and is now a raw Int.
+//! A binder's representation comes from its type later, so this decides it too:
+//! `x` would have been a tagged word and will now be a raw Int.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -120,13 +120,8 @@ fn substitute_id(ty: TypeId, subst: &TypeSubst, types: &mut TypeTable) -> TypeId
 }
 
 fn binder(binder: &mut CoreBinder, subst: &TypeSubst, types: &mut TypeTable) {
-    let Some(old) = binder.ty else {
-        return;
-    };
-    let ty = substitute_id(old, subst, types);
-    // A binder whose type stays keeps its rep, whoever chose it.
-    if ty != old {
-        *binder = CoreBinder::typed(binder.id, binder.name, ty, types);
+    if let Some(ty) = &mut binder.ty {
+        *ty = substitute_id(*ty, subst, types);
     }
 }
 

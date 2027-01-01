@@ -95,7 +95,7 @@ pub fn choose(
         .filter(|def| name_uses[&def.name] == 1)
         .filter_map(|def| {
             let CoreExpr::Lam { params, .. } = &def.expr else { return None };
-            let raw_params = params.iter().map(|param| param.rep.raw_kind()).collect();
+            let raw_params = params.iter().map(|param| param.rep().raw_kind()).collect();
             let raw_result = def_result_rep(def)
                 .filter(|&(arity, _)| arity == params.len())
                 .and_then(|(_, rep)| rep.raw_kind());

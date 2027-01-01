@@ -355,7 +355,6 @@ pub(crate) fn terminator_successors(term: &LirTerminator) -> Vec<BlockId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::FluxRep;
     use crate::lir::{CallKind, LirFuncId, LirProgram};
 
     fn empty_function() -> LirFunction {
@@ -369,11 +368,9 @@ mod tests {
             blocks: Vec::new(),
             next_var: 0,
             capture_vars: Vec::new(),
-            param_reps: Vec::new(),
             raw_words: std::collections::HashMap::new(),
             raw_result: None,
             is_worker: false,
-            result_rep: FluxRep::TaggedRep,
         }
     }
 

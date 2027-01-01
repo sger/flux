@@ -20,14 +20,6 @@ fn handler_resume_result_type(handler: &CoreHandler) -> Option<crate::core::Core
     }
 }
 
-fn aether_handler_resume_result_type(handler: &AetherHandler) -> Option<crate::core::CoreType> {
-    match handler.resume_ty.as_ref() {
-        Some(crate::core::CoreType::Function(_, _, ret_ty)) => Some((**ret_ty).clone()),
-        Some(other) => Some(other.clone()),
-        None => None,
-    }
-}
-
 fn collect_used_candidate_binders(
     expr: &CoreExpr,
     bound: &mut HashSet<CoreBinderId>,
@@ -163,7 +155,7 @@ fn used_outer_binders(
     used
 }
 
-impl<'a> super::fn_ctx::FnCtx<'a> {
+impl super::fn_ctx::FnCtx<'_, '_> {
     pub(super) fn lower_handler_arm_aether(
         &mut self,
         handler: &AetherHandler,
@@ -191,82 +183,25 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             captures.iter().filter_map(|b| self.env.get(&b.id).map(|&v| (*b, v))).collect();
 
         {
-            let mut sub = super::fn_ctx::FnCtx {
-                ctx: self.ctx,
-                id: fn_id,
-                origin: IrFunctionOrigin::FunctionLiteral,
-                name: None,
-                params: Vec::new(),
-                parameter_types: Vec::new(),
-                return_type_annotation: None,
-                effects: Vec::new(),
-                blocks: vec![IrBlock {
-                    id: fn_block,
-                    params: Vec::new(),
-                    instrs: Vec::new(),
-                    terminator: IrTerminator::Unreachable(IrMetadata::empty()),
-                }],
-                current_block: 0,
-                env: HashMap::new(),
-                binder_names: HashMap::new(),
-                last_value: None,
-                inferred_param_types: Vec::new(),
-                inferred_return_type: None,
-            };
-
+            let mut sub = super::fn_ctx::FnCtx::new(
+                self.ctx,
+                fn_id,
+                IrFunctionOrigin::FunctionLiteral,
+                fn_block,
+                Vec::new(),
+                None,
+                Vec::new(),
+            );
             for (binder, _) in &capture_env {
-                let v = sub.ctx.alloc_var();
-                sub.env.insert(binder.id, v);
-                sub.binder_names.insert(binder.id, binder.name);
-                sub.params.push(IrParam { name: binder.name, var: v, ty: IrType::Tagged });
-                sub.inferred_param_types.push(None);
+                sub.bind_param(binder);
             }
-
-            let resume_var = sub.ctx.alloc_var();
-            sub.env.insert(handler.resume.id, resume_var);
-            sub.binder_names.insert(handler.resume.id, handler.resume.name);
-            sub.params.push(IrParam {
-                name: handler.resume.name,
-                var: resume_var,
-                ty: handler
-                    .resume_ty
-                    .as_ref()
-                    .map(super::core_type_to_ir_type)
-                    .unwrap_or(IrType::Tagged),
-            });
-            sub.inferred_param_types.push(handler.resume_ty.clone());
-            for (i, p) in handler.params.iter().enumerate() {
-                let v = sub.ctx.alloc_var();
-                sub.env.insert(p.id, v);
-                sub.binder_names.insert(p.id, p.name);
-                sub.params.push(IrParam {
-                    name: p.name,
-                    var: v,
-                    ty: handler
-                        .param_types
-                        .get(i)
-                        .and_then(|ty| ty.as_ref())
-                        .map(super::core_type_to_ir_type)
-                        .unwrap_or(IrType::Tagged),
-                });
-                sub.inferred_param_types.push(handler.param_types.get(i).cloned().unwrap_or(None));
+            sub.bind_param(&handler.resume);
+            for param in &handler.params {
+                sub.bind_param(param);
             }
             if let Some(state) = &handler.state {
-                let v = sub.ctx.alloc_var();
-                sub.env.insert(state.id, v);
-                sub.binder_names.insert(state.id, state.name);
-                sub.params.push(IrParam {
-                    name: state.name,
-                    var: v,
-                    ty: handler
-                        .state_ty
-                        .as_ref()
-                        .map(super::core_type_to_ir_type)
-                        .unwrap_or(IrType::Tagged),
-                });
-                sub.inferred_param_types.push(handler.state_ty.clone());
+                sub.bind_param(state);
             }
-            sub.inferred_return_type = aether_handler_resume_result_type(handler);
 
             let ret = sub.lower_expr_aether(&handler.body);
             sub.finish_return(ret, handler.span);
@@ -576,7 +511,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
         captures: &[CoreBinder],
         lam: &AetherExpr,
     ) {
-        let AetherExpr::Lam { params, param_types, result_ty, body, span } = lam else {
+        let AetherExpr::Lam { params, body, span } = lam else {
             panic!("a closure is lowered from a lambda");
         };
         let entry = self.ctx.alloc_block();
@@ -594,7 +529,7 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
         // The captures are the first parameters.
         let mut capture_vars = Vec::with_capacity(captures.len());
         for binder in captures {
-            capture_vars.push(sub.bind_param(binder, None));
+            capture_vars.push(sub.bind_param(binder));
         }
         for (binder, &id) in names.iter().zip(ids) {
             let closure = sub.ctx.alloc_var();
@@ -606,10 +541,9 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
             sub.env.insert(binder.id, closure);
             sub.binder_names.insert(binder.id, binder.name);
         }
-        for (index, param) in params.iter().enumerate() {
-            sub.bind_param(param, param_types.get(index).cloned().flatten());
+        for param in params {
+            sub.bind_param(param);
         }
-        sub.inferred_return_type = result_ty.clone();
 
         let ret = sub.lower_expr_aether(body);
         sub.finish_return(ret, *span);
@@ -619,13 +553,16 @@ impl<'a> super::fn_ctx::FnCtx<'a> {
         }
     }
 
-    fn bind_param(&mut self, binder: &CoreBinder, ty: Option<crate::core::CoreType>) -> IrVar {
+    /// A parameter of a closure. Boxing made it a uniform word, so its type
+    /// says what is in it.
+    fn bind_param(&mut self, binder: &CoreBinder) -> IrVar {
         let var = self.ctx.alloc_var();
         self.env.insert(binder.id, var);
         self.binder_names.insert(binder.id, binder.name);
-        let ir_ty = ty.as_ref().map(super::core_type_to_ir_type).unwrap_or(IrType::Tagged);
-        self.params.push(IrParam { name: binder.name, var, ty: ir_ty });
-        self.inferred_param_types.push(ty);
+        let ty = binder
+            .ty
+            .map_or(IrType::Tagged, |ty| super::core_type_to_ir_type(self.ctx.types.get(ty)));
+        self.params.push(IrParam { name: binder.name, var, ty });
         var
     }
 }

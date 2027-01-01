@@ -106,7 +106,7 @@ pub(super) fn plan_clones(
         for &index in positions {
             signature.params[index] = BorrowMode::Owned;
         }
-        let binder = CoreBinder::with_rep(CoreBinderId(next_id), name, def.binder.rep);
+        let binder = CoreBinder::with_rep(CoreBinderId(next_id), name, def.binder.rep());
         next_id += 1;
         let clone = OwnedClone { binder, positions: positions.clone() };
         registry.add_owned_clone(def.binder.id, clone, signature.clone());
@@ -187,7 +187,7 @@ pub(super) fn share_with_original(
     let &[owned] = clone.positions.iter().copied().collect::<Vec<_>>().as_slice() else {
         return expr;
     };
-    let AetherExpr::Lam { params, param_types, result_ty, body, span } = expr else {
+    let AetherExpr::Lam { params, body, span } = expr else {
         return expr;
     };
     let lends_the_rest = params.len() == original_signature.params.len()
@@ -195,7 +195,7 @@ pub(super) fn share_with_original(
         && params.iter().enumerate().all(|(index, param)| {
             index == owned
                 || clone_signature.params.get(index) == Some(&BorrowMode::Borrowed)
-                || !param.rep.needs_rc()
+                || !param.rep().needs_rc()
         });
     let param = params[owned];
     // @KI-346: a raw result held as a uniform word was boxed, and the box
@@ -207,7 +207,7 @@ pub(super) fn share_with_original(
         .map_or(crate::core::FluxRep::TaggedRep, |&(_, rep)| rep);
     let mut next = first_free_temp(&body);
     let body = match *body {
-        AetherExpr::Case { scrutinee, alts, join_ty, span: case_span }
+        AetherExpr::Case { scrutinee, alts, join_rep, span: case_span }
             if lends_the_rest
                 && matches!(scrutinee.as_ref(), AetherExpr::Var { var, .. } if var.binder == Some(param.id))
                 && opt_bisect::allow("owned_clone_shared", || {
@@ -241,11 +241,11 @@ pub(super) fn share_with_original(
                     alt
                 })
                 .collect();
-            AetherExpr::Case { scrutinee, alts, join_ty, span: case_span }
+            AetherExpr::Case { scrutinee, alts, join_rep, span: case_span }
         }
         body => body,
     };
-    AetherExpr::Lam { params, param_types, result_ty, body: Box::new(body), span }
+    AetherExpr::Lam { params, body: Box::new(body), span }
 }
 
 /// `let result = original(params) in drop params[owned] in result`. Only the owned
@@ -416,7 +416,7 @@ fn takes_apart_only(def: &CoreDef) -> Option<BTreeSet<usize>> {
         .enumerate()
         .filter(|(index, param)| {
             signature.params.get(*index) == Some(&BorrowMode::Borrowed)
-                && param.rep.needs_rc()
+                && param.rep().needs_rc()
                 && !read_outside_a_scrutinee(body, param.id)
         })
         .map(|(index, _)| index)

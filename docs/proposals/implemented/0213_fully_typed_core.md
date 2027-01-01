@@ -1,6 +1,6 @@
 - Feature Name: Fully typed Core, with effect rows checked as limits
 - Start Date: 2026-12-19
-- Status: Accepted 2026-12-19
+- Status: Implemented (each phase's outcome is in [Phases and tasks](#phases-and-tasks))
 - Proposal PR:
 - Flux Issue:
 - Depends on: 0104 (Flux Core IR), 0157 (explicit Core types), 0158 (its
@@ -304,8 +304,8 @@ The lint extends `src/core/passes/lint.rs`. Its value rules:
    constructor's fields match its declaration;
 7. a `Perform`'s arguments and result match the operation, and a clause's
    `resume` type matches its `Handle`;
-8. until [Representation](#representation) lands, each binder's `rep` equals
-   `rep_of(ty)`.
+8. until Phase 5, each binder's `rep` equals `rep_of(ty)`. Since then a binder
+   in Core has no `rep`, and the rule is gone.
 
 Its effect rules, all checks of containment, written `⊆`:
 
@@ -375,19 +375,23 @@ A call whose callee has a closed, empty row performs no effect, so
 `rep_of(&CoreType) -> FluxRep` is the one function that maps a type to its
 representation. Phase 0 put it in `src/core/mod.rs` in place of
 `FluxRep::from_infer_type` and `FluxRep::from_core_type`; lowering reaches it
-for an inferred type through `rep_of_infer`. Until Phase 5 the lint
-checks each binder's `rep` against it. In Phase 5 binders lose `rep` before
-Aether, and Aether's explicit boxing calls `rep_of` once per binder. After
-explicit boxing, Aether keeps its own representation annotations, which depend
-on position (raw workers, uniform slots) as well as type.
+for an inferred type through `rep_of_infer`. A binder in Core has a type and no
+representation. Aether's explicit boxing calls `rep_of` once per binder, and
+the binder keeps the answer from there on. Explicit boxing then changes some of
+them, because a representation depends on position (raw workers, uniform slots)
+as well as type.
 
 ### Where types stop
 
 Core is typed through explicit boxing (`src/aether/explicit_boxing/mod.rs:52`),
 which already runs Core lint under `--verify-each`. The rest of Aether, CFG and
-LIR carry representations. `AetherExpr`'s optional type fields go, and LIR
-picks representations from Aether's annotations instead of falling back to
-`TaggedRep` when a `CoreType` is missing (`src/lir/lower.rs:72-131`).
+LIR carry representations. `AetherExpr` has no optional type fields, and LIR
+reads each binder's representation.
+
+Two places after explicit boxing still read types, both for the VM. Its lowering
+takes the kind of a parameter from the type of its binder, because boxing has
+already made an Int parameter a uniform word. A definition keeps its result
+type, for the check at the boundary of a function with a contract.
 
 ### Phases and tasks
 [phases-and-tasks]: #phases-and-tasks
@@ -781,6 +785,42 @@ compiling), and `cargo xtask verify`.
 - 5.4 Bump `NATIVE_CACHE_ABI_TAG` (`src/llvm/module_cache.rs:17`), and
   `CACHE_FORMAT` if the cache format changes.
 
+Outcome, 2027-01-01 on `feat/rep-from-types`: 5.1 to 5.3 are done, and 5.4 needed
+no change. Parity is green, and fuzz seeds 1 and 2 with classes, values and
+effects found nothing. The generated code is the same: for the 1,876 files of the
+corpus, the optimised Core, the Aether and the LIR are what they were before, so
+`bench all` was not run. What Phase 5 decided:
+
+- **A binder in Core stores no representation.** Explicit boxing gives every
+  binder the one of its type before it does anything else. Code that reads a
+  typed binder earlier stops with an internal error, because a guess could count
+  a raw word as a reference. A binder without a type is a uniform word.
+- **Rule 8 is gone.** A type and a representation that isn't stored can't
+  disagree. Under `--verify-each` the lint checks instead that explicit boxing
+  left no binder without one.
+- **A `case` in Aether keeps the representation of its result**, in place of an
+  optional type. It is filled in once, where Core becomes Aether. OCaml keeps a
+  `value_kind` at the same places. `--dump-cfg` now prints `Tagged` for a `case`
+  result that it printed as `List` or `String`. Ints, Floats and Bools print as
+  before.
+- **Most of 5.3 was code that nothing used.** LIR recorded a representation for
+  each parameter and result, with fallbacks for a missing type, but the emitter
+  reads other fields. Those are deleted.
+- **5.4 needs no bump.** Caches are now keyed by the compiler's build id, so a
+  new compiler never reads an old one's artifacts. `NATIVE_CACHE_ABI_TAG` is
+  frozen for the same reason, and the cache format didn't change.
+- **No rule of the ownership checker changed.** `cargo xtask ownership` finds no
+  plan on which it and its Lean model disagree.
+- **What it costs.** Compiling five of the benchmarks takes 0.3 to 0.8% more
+  instructions, and 0.2 to 0.4% more with `--verify-each`. The compiler makes 1 to
+  2% more allocations, which `verify` reports as worse. An Aether expression is
+  now smaller than a Core one, so turning a list of Core's into Aether's has to
+  shrink it, where before it was converted in place. Making it larger again only
+  to save that was not worth it.
+- **The LLVM tests now go through Aether.** They lowered Core straight to LIR,
+  which a build never does, and so read representations that nothing had given.
+  Nothing else used that path, so it is deleted.
+
 ## Drawbacks
 [drawbacks]: #drawbacks
 
@@ -839,8 +879,9 @@ compiling), and `cargo xtask verify`.
 ## Unresolved questions
 [unresolved-questions]: #unresolved-questions
 
-- Should a binder keep `rep` before Aether at all, or should passes call
-  `rep_of(ty)` when they need it?
+- Answered in Phase 5: should a binder keep `rep` before Aether at all, or
+  should passes call `rep_of(ty)` when they need it? It keeps none. No Core pass
+  needed one.
 - Should `Panic` become an ordinary row label, so declared rows say when a
   function can panic?
 - Dispatch functions for type class instances are generated as AST before

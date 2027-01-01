@@ -565,11 +565,7 @@ mod tests {
                 ret_type: IrType::Tagged,
                 blocks: vec![IrBlock {
                     id: BlockId(0),
-                    params: vec![IrBlockParam {
-                        var: IrVar(2),
-                        ty: IrType::Int,
-                        inferred_ty: None,
-                    }],
+                    params: vec![IrBlockParam { var: IrVar(2), ty: IrType::Int }],
                     instrs,
                     terminator: IrTerminator::Return(IrVar(2), IrMetadata::empty()),
                 }],
@@ -688,7 +684,7 @@ mod tests {
             id: BlockId(id),
             params: params
                 .into_iter()
-                .map(|var| IrBlockParam { var: IrVar(var), ty: IrType::Tagged, inferred_ty: None })
+                .map(|var| IrBlockParam { var: IrVar(var), ty: IrType::Tagged })
                 .collect(),
             instrs,
             terminator,
@@ -768,21 +764,13 @@ mod tests {
                 },
                 IrBlock {
                     id: BlockId(1),
-                    params: vec![IrBlockParam {
-                        var: IrVar(2),
-                        ty: IrType::Tagged,
-                        inferred_ty: None,
-                    }],
+                    params: vec![IrBlockParam { var: IrVar(2), ty: IrType::Tagged }],
                     instrs: vec![],
                     terminator: IrTerminator::Jump(BlockId(2), vec![IrVar(2)], IrMetadata::empty()),
                 },
                 IrBlock {
                     id: BlockId(2),
-                    params: vec![IrBlockParam {
-                        var: IrVar(3),
-                        ty: IrType::Tagged,
-                        inferred_ty: None,
-                    }],
+                    params: vec![IrBlockParam { var: IrVar(3), ty: IrType::Tagged }],
                     instrs: vec![],
                     terminator: IrTerminator::Return(IrVar(3), IrMetadata::empty()),
                 },

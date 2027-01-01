@@ -72,7 +72,6 @@ header has the details: what was built, what is left and what replaced it.
 | 0208 | [An inline perform, a static evidence index, and a clause branch that leaves its handle](0208_inline_perform_and_static_evidence_index.md) | Accepted |
 | 0211 | [Native fibers for capture and resume, weighed against per-frame capture](0211_native_fibers.md) | Draft |
 | 0212 | [Specialise a recursive function on a function or dictionary it passes on unchanged](0212_specialise_on_function_arguments.md) | Accepted |
-| 0213 | [Fully typed Core, with effect rows checked as limits](0213_fully_typed_core.md) | Accepted |
 
 ## Implemented
 
@@ -196,6 +195,7 @@ header has the details: what was built, what is left and what replaced it.
 | 0206 | [Evidence as a persistent list, so a handler install costs the same at any depth](implemented/0206_constant_time_handler_install.md) | Implemented |
 | 0209 | [Raw Int workers for direct calls](implemented/0209_raw_int_workers.md) | Implemented |
 | 0210 | [Unboxed Float](implemented/0210_unboxed_float.md) | Implemented |
+| 0213 | [Fully typed Core, with effect rows checked as limits](implemented/0213_fully_typed_core.md) | Implemented |
 
 ## Superseded
 

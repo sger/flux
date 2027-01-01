@@ -215,7 +215,7 @@ fn join(paths: Vec<Pending>, fallback: Pending) -> Pending {
 /// Binders bound in `expr` that need a count.
 fn collect_counted(expr: &AetherExpr, out: &mut HashSet<CoreBinderId>) {
     let bind = |binder: &CoreBinder, out: &mut HashSet<CoreBinderId>| {
-        if binder.rep.needs_rc() {
+        if binder.rep().needs_rc() {
             out.insert(binder.id);
         }
     };
@@ -296,7 +296,7 @@ fn collect_counted(expr: &AetherExpr, out: &mut HashSet<CoreBinderId>) {
 fn collect_pattern(pat: &CorePat, out: &mut HashSet<CoreBinderId>) {
     match pat {
         CorePat::Var(binder) => {
-            if binder.rep.needs_rc() {
+            if binder.rep().needs_rc() {
                 out.insert(binder.id);
             }
         }
@@ -391,13 +391,7 @@ mod tests {
     }
 
     fn lam(params: Vec<CoreBinder>, body: AetherExpr) -> AetherExpr {
-        AetherExpr::Lam {
-            params,
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(body),
-            span: Span::default(),
-        }
+        AetherExpr::Lam { params, body: Box::new(body), span: Span::default() }
     }
 
     /// `owned_after` of the call or effect bound to `k`.

@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt};
 
 use crate::{
     core::{
-        CorePrimOp, CoreType,
+        CorePrimOp, CoreType, FluxRep,
         passes::run_core_passes,
         to_ir::{lower_aether_to_ir, primop::primop_name},
     },
@@ -388,6 +388,17 @@ impl IrType {
             CoreType::Tuple(elems) => Self::Tuple(elems.len()),
             CoreType::Function(params, _, _) => Self::Function(params.len()),
             _ => Self::Tagged,
+        }
+    }
+
+    /// What a value held as `rep` is, as far as `rep` says.
+    pub fn from_rep(rep: FluxRep) -> Self {
+        match rep {
+            FluxRep::IntRep => Self::Int,
+            FluxRep::FloatRep => Self::Float,
+            FluxRep::BoolRep => Self::Bool,
+            FluxRep::UnitRep => Self::Unit,
+            FluxRep::BoxedRep | FluxRep::TaggedRep => Self::Tagged,
         }
     }
 
@@ -777,7 +788,6 @@ impl IrTerminator {
 pub struct IrBlockParam {
     pub var: IrVar,
     pub ty: IrType,
-    pub inferred_ty: Option<CoreType>,
 }
 
 #[derive(Debug, Clone)]

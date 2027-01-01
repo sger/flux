@@ -1,13 +1,13 @@
 //! Low-Level IR (LIR) — native backend IR for Flux (Proposal 0132).
 //!
 //! LIR is a flat, pointer-tag-aware CFG with explicit memory operations.  It sits
-//! between Core IR (functional, high-level) and LLVM IR (native binary).
+//! between Aether (functional, with reference counting) and LLVM IR (native binary).
 //! The VM bytecode path uses CFG (`src/cfg/`) instead.
 //!
 //! ```text
-//! Core IR (functional)
+//! Aether (functional)
 //!   │
-//!   └── Core → LIR lowering (single pass)
+//!   └── Aether → LIR lowering (single pass)
 //!         │
 //!         └── LIR → LLVM IR emitter (native)
 //! ```
@@ -557,11 +557,6 @@ pub struct LirFunction {
     /// LirVars in this function that are free (captured from the enclosing scope).
     /// The bytecode emitter maps these to `OpGetFree(index)` instead of `OpGetLocal`.
     pub capture_vars: Vec<LirVar>,
-    /// Per-parameter runtime representation (from CoreBinder::rep via HM inference).
-    /// Used by the LLVM emitter for worker/wrapper unboxing (Phase 10).
-    pub param_reps: Vec<crate::core::FluxRep>,
-    /// Return type representation (from CoreDef::result_ty).
-    pub result_rep: crate::core::FluxRep,
     /// Variables that hold a raw word, and its kind, although no instruction
     /// made them raw: a raw parameter or a raw call result. The verifier takes
     /// these with the words it sees made raw (`UnboxInt`, the `I*` ops and

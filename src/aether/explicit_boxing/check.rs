@@ -34,7 +34,7 @@ pub(crate) fn check_program(
     for def in program.defs.iter().filter(|def| def.is_dict_def) {
         walk(&def.expr, &mut |node| {
             if let Node::Bind(binder) = node
-                && binder.rep.raw_kind() == Some(crate::core::RawKind::Float)
+                && binder.rep().raw_kind() == Some(crate::core::RawKind::Float)
             {
                 violations.push(BoxingViolation {
                     def: def.name,
@@ -72,7 +72,7 @@ pub(crate) fn check_program(
 }
 
 fn rep_of(binder: &CoreBinder) -> Rep {
-    Rep::of(binder.rep.raw_kind())
+    Rep::of(binder.rep().raw_kind())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

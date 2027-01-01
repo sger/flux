@@ -414,16 +414,19 @@ impl<'a> Formatter<'a> {
         format_core_type(ty, self.interner, &mut self.type_vars)
     }
 
-    /// A binder's type, and its representation where the type doesn't give
-    /// it. Nothing is known of a binder with no type, as of a type variable's
-    /// value, so that one's expected representation is `Tagged` too.
+    /// A binder's type, and its representation once explicit boxing has chosen
+    /// another than the type gives. Nothing is known of a binder with no type,
+    /// as of a type variable's value, so that one is expected to be `Tagged`.
     fn binder_type(&mut self, binder: &CoreBinder) -> String {
         let ty = binder.ty.zip(self.types).map(|(id, types)| types.get(id));
         let (ty, rep) = match ty {
             Some(ty) => (self.format_bound_type(ty), rep_of(ty)),
             None => ("?".to_string(), FluxRep::TaggedRep),
         };
-        if binder.rep == rep { ty } else { format!("{ty} @{}", rep_name(binder.rep)) }
+        match binder.rep {
+            Some(chosen) if chosen != rep => format!("{ty} @{}", rep_name(chosen)),
+            _ => ty,
+        }
     }
 
     fn resolve_var(&mut self, var: &CoreVarRef) -> String {
@@ -1011,12 +1014,12 @@ mod tests {
             Box::new(CoreType::Var(7)),
         ));
         let int = types.intern(CoreType::Int);
-        let typed = |i: u32, ty| CoreBinder::typed(binder(i).id, binder(i).name, ty, types);
+        let typed = |i: u32, ty| CoreBinder::typed(binder(i).id, binder(i).name, ty);
         let params = vec![
             typed(1, x),
             typed(2, f),
-            CoreBinder { rep: FluxRep::IntRep, ..binder(3) },
-            CoreBinder { rep: FluxRep::TaggedRep, ..typed(4, int) },
+            CoreBinder { rep: Some(FluxRep::IntRep), ..binder(3) },
+            CoreBinder { rep: Some(FluxRep::TaggedRep), ..typed(4, int) },
         ];
         let body = Box::new(CoreExpr::Var {
             var: CoreVarRef::resolved(&params[0]),
@@ -1071,7 +1074,7 @@ mod tests {
         };
         let mut binder = |i: u32, ty| {
             let ty = program.types.intern(ty);
-            CoreBinder::typed(CoreBinderId(i), names[i as usize], ty, &program.types)
+            CoreBinder::typed(CoreBinderId(i), names[i as usize], ty)
         };
         let (x, same, y) = (
             binder(1, CoreType::Var(7)),

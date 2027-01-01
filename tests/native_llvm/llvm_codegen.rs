@@ -6,13 +6,12 @@ use scratch::Scratch;
 use std::{collections::HashMap, fs, process::Command};
 
 use flux::{
+    aether::lower_core_to_aether_program,
     compiler::Compiler,
-    core::{
-        CorePrimOp, FluxRep, lower_ast::lower_program_ast, passes::run_core_passes_with_interner,
-    },
+    core::{CorePrimOp, lower_ast::lower_program_ast, passes::run_core_passes_with_interner},
     lir::{
         BlockId, LirBlock, LirConst, LirFuncId, LirFunction, LirInstr, LirProgram, LirTerminator,
-        LirVar, emit_llvm::emit_llvm_ir, lower::lower_program_with_interner,
+        LirVar, emit_llvm::emit_llvm_ir, lower::lower_aether_program_with_interner,
     },
     llvm::{LlvmModule, emit_prelude_and_arith, pipeline::compile_ir_to_object, render_module},
     syntax::{expression::ExprId, interner::Interner, lexer::Lexer, parser::Parser},
@@ -31,10 +30,16 @@ fn parse_and_lower_core(src: &str) -> (flux::core::CoreProgram, Interner) {
     (core, interner)
 }
 
+/// Lowers `core` through Aether, which gives each binder its representation.
+fn lower_to_lir(core: &flux::core::CoreProgram, interner: &Interner) -> LirProgram {
+    let (aether, _) = lower_core_to_aether_program(core, Some(interner), Default::default())
+        .expect("Aether lowering should succeed");
+    lower_aether_program_with_interner(&aether, Some(interner), None)
+}
+
 fn compile_to_llvm_ir(src: &str) -> String {
     let (core, interner) = parse_and_lower_core(src);
-    let lir = lower_program_with_interner(&core, Some(&interner), None);
-    emit_llvm_ir(&lir)
+    emit_llvm_ir(&lower_to_lir(&core, &interner))
 }
 
 fn llvm_function_text<'a>(ll: &'a str, name: &str) -> &'a str {
@@ -107,8 +112,11 @@ fn fibonacci(n) {
     );
 
     let fibonacci = llvm_function_text(&rendered, "flux_fibonacci");
+    // The second is an `invoke`, which releases the first's result on a panic.
+    let calls =
+        ["call", "invoke"].map(|instruction| format!("{instruction} fastcc i64 @flux_fibonacci("));
     assert_eq!(
-        fibonacci.matches("call fastcc i64 @flux_fibonacci(").count(),
+        calls.iter().map(|call| fibonacci.matches(call).count()).sum::<usize>(),
         2,
         "expected two calls to itself:\n{fibonacci}"
     );
@@ -130,7 +138,7 @@ fn main(x) {
 }
 
 #[test]
-fn lowers_float_math_primops_via_runtime_helpers() {
+fn lowers_float_math_primops_to_calls_on_raw_floats() {
     let rendered = compile_to_llvm_ir(
         r#"
 fn main(x) {
@@ -139,14 +147,21 @@ fn main(x) {
 "#,
     );
 
-    assert!(rendered.contains("flux_sqrt"), "expected flux_sqrt helper");
-    assert!(rendered.contains("flux_sin"), "expected flux_sin helper");
-    assert!(rendered.contains("flux_cos"), "expected flux_cos helper");
-    assert!(rendered.contains("flux_exp"), "expected flux_exp helper");
-    assert!(rendered.contains("flux_log"), "expected flux_log helper");
-    assert!(rendered.contains("flux_floor"), "expected flux_floor helper");
-    assert!(rendered.contains("flux_ceil"), "expected flux_ceil helper");
-    assert!(rendered.contains("flux_round"), "expected flux_round helper");
+    // LLVM's own function where it has one, and the C library's otherwise.
+    let functions = [
+        "llvm.sqrt.f64",
+        "sin",
+        "cos",
+        "exp",
+        "log",
+        "llvm.floor.f64",
+        "llvm.ceil.f64",
+        "llvm.round.f64",
+    ];
+    for function in functions {
+        let call = format!("call ccc double @{function}(");
+        assert!(rendered.contains(&call), "expected `{call}`:\n{rendered}");
+    }
 }
 
 #[test]
@@ -377,11 +392,9 @@ fn boxing_instructions_call_the_int_box_helpers() {
         }],
         next_var: 4,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
     let ll = emit_llvm_ir(&program);
@@ -419,11 +432,9 @@ fn an_int_constant_is_raw_and_a_big_int_is_a_static_box() {
         }],
         next_var: 2,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
     let ll = emit_llvm_ir(&program);
@@ -464,11 +475,9 @@ fn a_shell_free_pushes_an_owned_chunk_block_inline() {
         }],
         next_var: 2,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
 
@@ -540,11 +549,9 @@ fn outlines_excess_run_async_with_calls_before_llvm_rendering() {
         }],
         next_var: 13,
         capture_vars: Vec::new(),
-        param_reps: Vec::new(),
         raw_words: std::collections::HashMap::new(),
         raw_result: None,
         is_worker: false,
-        result_rep: FluxRep::TaggedRep,
         debug: None,
     });
 

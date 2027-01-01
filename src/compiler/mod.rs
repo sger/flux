@@ -1513,6 +1513,8 @@ enum LoweringPreparationMode {
 }
 
 #[cfg(test)]
+mod cfg_types_tests;
+#[cfg(test)]
 mod compiler_test;
 #[cfg(test)]
 mod spec_copies_tests;
@@ -7204,7 +7206,7 @@ impl Compiler {
             .defs
             .iter()
             .filter(|def| own.contains(&def.name))
-            .map(|def| crate::core::passes::lint::untyped_binders(def, &core.types))
+            .map(crate::core::passes::lint::untyped_binders)
             .sum();
         Ok(metrics)
     }

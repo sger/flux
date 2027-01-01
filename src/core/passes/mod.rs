@@ -792,7 +792,7 @@ fn check_pass(
         let name = interner.and_then(|i| i.try_resolve(def.name)).unwrap_or("?");
         format!("`{pass}` in `{name}`")
     };
-    if let Err(errors) = lint::lint_core_expr(expr, &scope.binders, &program.types, program.lint) {
+    if let Err(errors) = lint::lint_core_expr(expr, &scope.binders, program.lint) {
         return Err(core_lint_failure(&errors, &after(), interner));
     }
     if program.lint.check_types && lint::types::gate() {

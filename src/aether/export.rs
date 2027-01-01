@@ -73,7 +73,7 @@ fn plan_of<'p>(
             let modes = def.borrow_signature.as_ref().map(|signature| signature.params.as_slice());
             let params = params.iter().enumerate().map(|(index, param)| {
                 let lent = modes.and_then(|modes| modes.get(index)) == Some(&BorrowMode::Borrowed);
-                (param.id, param.rep.needs_rc().then_some(lent))
+                (param.id, param.rep().needs_rc().then_some(lent))
             });
             writer.function(&params.collect::<Vec<_>>(), body)?;
         }
@@ -477,7 +477,7 @@ impl<'p> Writer<'p> {
     /// binder: a number kept in a uniform word is released like a cell.
     fn bound(&mut self, binder: &CoreBinder, atom: Atom) -> Result<Atom, &'static str> {
         match atom {
-            _ if !binder.rep.needs_rc() => Ok(Atom::Plain),
+            _ if !binder.rep().needs_rc() => Ok(Atom::Plain),
             Atom::Plain => Ok(Atom::Cell(self.opaque()?)),
             cell => Ok(cell),
         }
@@ -502,7 +502,7 @@ impl<'p> Writer<'p> {
             let lent = |atom: Atom| matches!(atom, Atom::Cell(_)).then_some(true);
             let params = params
                 .iter()
-                .map(|param| (param.id, param.rep.needs_rc().then_some(false)))
+                .map(|param| (param.id, param.rep().needs_rc().then_some(false)))
                 .chain(captures.iter().map(|(id, atom)| (*id, lent(*atom))))
                 .chain(own_name.map(|id| (id, Some(true))))
                 .collect();
@@ -642,7 +642,12 @@ mod tests {
     }
 
     fn case(x: CoreBinder, alts: Vec<AetherAlt>) -> AetherExpr {
-        AetherExpr::Case { scrutinee: Box::new(var(x)), alts, join_ty: None, span: Span::default() }
+        AetherExpr::Case {
+            scrutinee: Box::new(var(x)),
+            alts,
+            join_rep: FluxRep::TaggedRep,
+            span: Span::default(),
+        }
     }
 
     fn cons(h: CorePat, t: CorePat) -> CorePat {
@@ -655,13 +660,7 @@ mod tests {
         AetherDef {
             name: Symbol::new(100),
             binder: binder(100),
-            expr: AetherExpr::Lam {
-                params,
-                param_types: vec![],
-                result_ty: None,
-                body: Box::new(body),
-                span: Span::default(),
-            },
+            expr: AetherExpr::Lam { params, body: Box::new(body), span: Span::default() },
             is_dict_def: false,
             borrow_signature,
             result_ty: None,
@@ -757,8 +756,6 @@ mod tests {
         let x = binder(1);
         let lambda = AetherExpr::Lam {
             params: vec![],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(dup(x, var(x))),
             span: Span::default(),
         };
@@ -773,13 +770,8 @@ mod tests {
     #[test]
     fn a_lambda_body_knows_a_capture_that_needs_no_count() {
         let flag = CoreBinder::with_rep(CoreBinderId(1), Symbol::new(1), FluxRep::BoolRep);
-        let lambda = AetherExpr::Lam {
-            params: vec![],
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(var(flag)),
-            span: Span::default(),
-        };
+        let lambda =
+            AetherExpr::Lam { params: vec![], body: Box::new(var(flag)), span: Span::default() };
         assert_eq!(
             written(&function(vec![flag], None, lambda)).unwrap(),
             "branch plain 0 call 1 0 0 ret 1 plain 0 ret 0"

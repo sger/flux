@@ -551,7 +551,7 @@ impl Specialiser<'_> {
                 self.shared_types(arg, slot, signature.as_ref())
             }
         };
-        let copy = CoreBinder::with_rep(fresh_id(self.next_id), name_id, origin_def.binder.rep);
+        let copy = CoreBinder::new(fresh_id(self.next_id), name_id);
         let mut def = self.copy_of(&origin_def, slot, arg, &free, copy, &types);
         if let Known::Dictionary(_) = known
             && !self.resolve_methods(&origin_def, &mut def)
@@ -1045,7 +1045,7 @@ impl Specialiser<'_> {
         if !types.params.is_empty() {
             ty = CoreType::Forall(types.quantified(), Box::new(ty));
         }
-        CoreBinder::typed(copy.id, copy.name, self.types.intern(ty), self.types)
+        CoreBinder::typed(copy.id, copy.name, self.types.intern(ty))
     }
 }
 

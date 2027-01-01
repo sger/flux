@@ -15,7 +15,7 @@ use crate::{
         FunctionId, IrConst, IrExpr, IrFunctionOrigin, IrInstr, IrMetadata, IrParam, IrProgram,
         IrTopLevelItem, IrType,
     },
-    core::{CoreExpr, CoreTopLevelItem},
+    core::{CoreExpr, CoreTopLevelItem, TypeTable},
     diagnostics::position::Span,
     syntax::{Identifier, effect_expr::EffectExpr, type_expr::TypeExpr},
 };
@@ -39,21 +39,23 @@ use fn_ctx::FnCtx;
 
 /// Lower a `CoreProgram` into an `IrProgram` ready for backend code generation.
 pub fn lower_core_to_ir(core: &crate::core::CoreProgram) -> IrProgram {
-    let mut ctx = ToIrCtx::new();
+    let mut ctx = ToIrCtx::new(&core.types);
     ctx.lower_program(core);
     ctx.finish()
 }
 
 /// Lower a backend-only Aether program into CFG IR for RC backends.
 pub fn lower_aether_to_ir(aether: &crate::aether::AetherProgram) -> IrProgram {
-    let mut ctx = ToIrCtx::new();
+    let mut ctx = ToIrCtx::new(&aether.core.types);
     ctx.lower_aether_program(aether);
     ctx.finish()
 }
 
 // ── Global context ────────────────────────────────────────────────────────────
 
-pub(super) struct ToIrCtx {
+pub(super) struct ToIrCtx<'t> {
+    /// The types of the program's binders.
+    pub(super) types: &'t TypeTable,
     pub(super) next_var_id: u32,
     pub(super) next_block_id: u32,
     pub(super) next_function_id: u32,
@@ -67,9 +69,10 @@ pub(super) struct ToIrCtx {
     pub(super) top_level_names: HashMap<crate::core::CoreBinderId, Identifier>,
 }
 
-impl ToIrCtx {
-    fn new() -> Self {
+impl<'t> ToIrCtx<'t> {
+    fn new(types: &'t TypeTable) -> Self {
         Self {
+            types,
             next_var_id: 0,
             next_block_id: 0,
             next_function_id: 0,
@@ -843,8 +846,6 @@ mod tests {
                 binder: binder(0, name),
                 expr: AetherExpr::Lam {
                     params: vec![f, x],
-                    param_types: vec![],
-                    result_ty: None,
                     body: Box::new(AetherExpr::Lit(CoreLit::Int(1), Span::default())),
                     span: Span::default(),
                 },
@@ -997,8 +998,6 @@ mod tests {
                 binder: f_binder,
                 expr: AetherExpr::Lam {
                     params: vec![xs_binder],
-                    param_types: vec![],
-                    result_ty: None,
                     body: Box::new(AetherExpr::DropSpecialized {
                         scrutinee: CoreVarRef::resolved(&xs_binder),
                         unique_body: Box::new(AetherExpr::Lit(CoreLit::Int(1), Span::default())),

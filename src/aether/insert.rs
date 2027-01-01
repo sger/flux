@@ -231,7 +231,7 @@ fn plan_expr(
             };
 
             // The binding made the value, so it holds a reference of its own.
-            let owner = !view && var.rep.needs_rc() && produces_fresh_value(&rhs, registry);
+            let owner = !view && var.rep().needs_rc() && produces_fresh_value(&rhs, registry);
             if owner {
                 scope.owners.insert(var.id);
             }
@@ -275,7 +275,7 @@ fn plan_expr(
             // owned. Planned as ignored, a branch returning a variable would
             // hand it over uncounted, and the drop would release a reference
             // the binding never had (KI-172).
-            let rhs_demand = if released_unused && var.rep.needs_rc() {
+            let rhs_demand = if released_unused && var.rep().needs_rc() {
                 ValueDemand::Owned
             } else {
                 binder_demand
@@ -310,7 +310,7 @@ fn plan_expr(
         }
         CoreExpr::LetRec { var, rhs, body, span } => {
             scope.insert(var.id, var);
-            let owner = var.rep.needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. });
+            let owner = var.rep().needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. });
             let body_plan =
                 plan_expr(*body, tail_env, demand, position, registry, scope, field_parents);
             let mut binder_demand = binder_demand(&body_plan.env_before, var.id);
@@ -373,7 +373,7 @@ fn plan_expr(
                 let bd = binder_demand(&body_plan.env_before, var.id);
                 if bd == ValueDemand::Ignore {
                     body_expr = wrap_drop(*var, body_expr, span);
-                } else if var.rep.needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. }) {
+                } else if var.rep().needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. }) {
                     let (expr, was_released) = release_owner(
                         *var,
                         body_expr,
@@ -428,12 +428,12 @@ fn plan_expr(
                 env_before: env,
             }
         }
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => {
+        CoreExpr::Lam { params, body, span } => {
             let mut param_ids = Vec::with_capacity(params.len());
             for param in &params {
                 scope.insert(param.id, *param);
                 param_ids.push(param.id);
-                if param.rep.needs_rc() && !scope.borrowed_params.contains(&param.id) {
+                if param.rep().needs_rc() && !scope.borrowed_params.contains(&param.id) {
                     scope.owners.insert(param.id);
                 }
             }
@@ -469,7 +469,7 @@ fn plan_expr(
                 }
                 if !body_plan.env_before.is_live(param.id) {
                     body_expr = wrap_drop(*param, body_expr, span);
-                } else if param.rep.needs_rc() {
+                } else if param.rep().needs_rc() {
                     (body_expr, _) = release_owner(
                         *param,
                         body_expr,
@@ -501,13 +501,7 @@ fn plan_expr(
             }
 
             AetherPlan {
-                expr: CoreExpr::Lam {
-                    params,
-                    param_types,
-                    result_ty,
-                    body: Box::new(body_expr),
-                    span,
-                },
+                expr: CoreExpr::Lam { params, body: Box::new(body_expr), span },
                 env_before,
             }
         }
@@ -615,7 +609,7 @@ fn plan_expr(
                 env_before: func_plan.env_before,
             }
         }
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee_var = match scrutinee.as_ref() {
                 CoreExpr::Var { var, .. } => var.binder.map(|id| CoreBinder::new(id, var.name)),
                 _ => None,
@@ -643,7 +637,7 @@ fn plan_expr(
                     })
                     .filter_map(|(child, field)| {
                         let binder = scope.get(child).copied()?;
-                        binder.rep.needs_rc().then(|| {
+                        binder.rep().needs_rc().then(|| {
                             let uses =
                                 |id| alts.iter().map(|alt| alt_uses_binder(alt, id)).collect();
                             (binder, field.parent, uses(*child), uses(field.parent))
@@ -708,7 +702,7 @@ fn plan_expr(
                 for binder_id in &pat_ids {
                     if let Some(binder) = find_binder_in_pat(&pat, *binder_id) {
                         scope.insert(*binder_id, binder);
-                        if own_fields && binder.rep.needs_rc() {
+                        if own_fields && binder.rep().needs_rc() {
                             scope.owners.insert(*binder_id);
                         }
                     }
@@ -834,7 +828,7 @@ fn plan_expr(
                 &branch_plans.iter().map(|arm| arm.env_without_pats.clone()).collect::<Vec<_>>(),
             );
             let consumed = scrutinee_var.as_ref().filter(|sv| {
-                scope.get(&sv.id).is_some_and(|binder| binder.rep.needs_rc())
+                scope.get(&sv.id).is_some_and(|binder| binder.rep().needs_rc())
                     && !scope.views.contains(&sv.id)
                     && !scope.lent(sv.id, field_parents)
                     && branch_plans.iter().any(|arm| arm.head_drop || arm.gives_whole_away)
@@ -950,7 +944,7 @@ fn plan_expr(
                             .collect();
                         // That copy is the field's own reference: a path that only
                         // reads the field releases it after the last read.
-                        let rhs = copied.iter().filter(|field| field.rep.needs_rc()).fold(
+                        let rhs = copied.iter().filter(|field| field.rep().needs_rc()).fold(
                             rhs,
                             |body, field| {
                                 release_owner(
@@ -997,7 +991,7 @@ fn plan_expr(
                 expr: CoreExpr::Case {
                     scrutinee: Box::new(scrutinee_plan.expr),
                     alts,
-                    join_ty,
+                    join_rep,
                     span,
                 },
                 env_before,
@@ -1120,11 +1114,8 @@ fn plan_expr(
                 planned_handlers.push(AetherHandler {
                     operation: handler.operation,
                     params: handler.params,
-                    param_types: handler.param_types,
                     state: handler.state,
-                    state_ty: handler.state_ty,
                     resume: handler.resume,
-                    resume_ty: handler.resume_ty,
                     body: handler_plan.expr,
                     span: handler.span,
                 });
@@ -1370,7 +1361,7 @@ fn moves_without_a_copy(
     let views_live_after = || {
         field_parents.iter().any(|(child, _)| {
             tail_env.is_live(*child)
-                && scope.get(child).is_none_or(|binder| binder.rep.needs_rc())
+                && scope.get(child).is_none_or(|binder| binder.rep().needs_rc())
                 && descends_from(*child, id, field_parents)
         })
     };
@@ -1542,7 +1533,7 @@ fn claim_pays_off(
     let counted: Vec<CoreBinderId> = fields
         .iter()
         .copied()
-        .filter(|&id| find_binder_in_pat(pat, id).is_some_and(|field| field.rep.needs_rc()))
+        .filter(|&id| find_binder_in_pat(pat, id).is_some_and(|field| field.rep().needs_rc()))
         .collect();
     let uses = use_counts_aether(rhs);
     counted.iter().all(|id| uses.get(id).copied().unwrap_or(0) <= 1)
@@ -1630,7 +1621,7 @@ fn descends_from(
 
 fn wrap_drop(binder: CoreBinder, body: CoreExpr, span: Span) -> CoreExpr {
     // Unboxed primitives (Int, Float, Bool) don't need reference counting.
-    if !binder.rep.needs_rc() {
+    if !binder.rep().needs_rc() {
         return body;
     }
     CoreExpr::Drop { var: CoreVarRef::resolved(&binder), body: Box::new(body), span }
@@ -1638,7 +1629,7 @@ fn wrap_drop(binder: CoreBinder, body: CoreExpr, span: Span) -> CoreExpr {
 
 fn wrap_dups(binder: CoreBinder, body: CoreExpr, span: Span, n: usize) -> CoreExpr {
     // Unboxed primitives (Int, Float, Bool) don't need reference counting.
-    if !binder.rep.needs_rc() {
+    if !binder.rep().needs_rc() {
         return body;
     }
     let mut result = body;
@@ -1871,7 +1862,7 @@ fn alias_of(
     aliases: &BTreeSet<CoreBinderId>,
     registry: Option<&BorrowRegistry>,
 ) -> Option<CoreBinderId> {
-    (var.rep.needs_rc() && may_point_into(rhs, aliases, registry)).then_some(var.id)
+    (var.rep().needs_rc() && may_point_into(rhs, aliases, registry)).then_some(var.id)
 }
 
 /// Whether the value of `expr` may point into an alias without a reference
@@ -1937,7 +1928,7 @@ fn counted_pat_binders(pat: &crate::core::CorePat) -> Vec<CoreBinderId> {
 
 fn collect_counted_pat_binders(pat: &crate::core::CorePat, out: &mut Vec<CoreBinderId>) {
     match pat {
-        crate::core::CorePat::Var(binder) if binder.rep.needs_rc() => out.push(binder.id),
+        crate::core::CorePat::Var(binder) if binder.rep().needs_rc() => out.push(binder.id),
         crate::core::CorePat::Con { fields, .. } | crate::core::CorePat::Tuple(fields) => {
             for field in fields {
                 collect_counted_pat_binders(field, out);
@@ -2302,7 +2293,7 @@ impl Release<'_> {
                     span,
                 }
             }
-            CoreExpr::Case { scrutinee, alts, join_ty, span }
+            CoreExpr::Case { scrutinee, alts, join_rep, span }
                 if !gives_away(&scrutinee, &path.whole, false)
                     && !alts.iter().any(|alt| {
                         alt.guard
@@ -2325,7 +2316,7 @@ impl Release<'_> {
                         CoreAlt { rhs, ..alt }
                     })
                     .collect();
-                CoreExpr::Case { scrutinee, alts, join_ty, span }
+                CoreExpr::Case { scrutinee, alts, join_rep, span }
             }
             CoreExpr::Dup { var, body, span } => {
                 CoreExpr::Dup { var, body: Box::new(self.at_returns(*body, path, scope)), span }
@@ -2414,12 +2405,12 @@ impl Release<'_> {
             CoreExpr::Drop { var, body, span } => {
                 CoreExpr::Drop { var, body: Box::new(self.after(*body, path, scope)), span }
             }
-            CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+            CoreExpr::Case { scrutinee, alts, join_rep, span } => {
                 let guards_give_away = alts.iter().any(|alt| {
                     alt.guard.as_ref().is_some_and(|guard| gives_away(guard, &path.whole, false))
                 });
                 if gives_away(&scrutinee, &path.whole, false) || guards_give_away {
-                    return CoreExpr::Case { scrutinee, alts, join_ty, span };
+                    return CoreExpr::Case { scrutinee, alts, join_rep, span };
                 }
                 let reads = mentions(&scrutinee, &path.aliases);
                 let claimant = match scrutinee.as_ref() {
@@ -2463,7 +2454,7 @@ impl Release<'_> {
                         CoreAlt { rhs, ..alt }
                     })
                     .collect();
-                CoreExpr::Case { scrutinee, alts, join_ty, span }
+                CoreExpr::Case { scrutinee, alts, join_rep, span }
             }
             CoreExpr::Return { value, span } => self.before_return(*value, span, path, scope),
             // Given away: no release on this path. A release after an effect
@@ -2946,8 +2937,6 @@ mod tests {
 
         let expr = CoreExpr::Lam {
             params: vec![f, x],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::App {
                 func: Box::new(var(f)),
                 args: vec![var(x)],
@@ -2978,8 +2967,6 @@ mod tests {
         let ok = binder(&mut interner, 3, "ok");
         let expr = CoreExpr::Lam {
             params: vec![ch, xs],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Let {
                 var: ok,
                 rhs: Box::new(CoreExpr::PrimOp {
@@ -3021,8 +3008,6 @@ mod tests {
                     if arity == 3 { vec![var(xs), var(i), var(v)] } else { vec![var(xs), var(v)] };
                 let expr = CoreExpr::Lam {
                     params: vec![xs, i, v],
-                    param_types: vec![],
-                    result_ty: None,
                     body: Box::new(CoreExpr::Let {
                         var: ys,
                         rhs: Box::new(CoreExpr::PrimOp { op, args, span: Span::default() }),
@@ -3065,8 +3050,6 @@ mod tests {
 
         let expr = CoreExpr::Lam {
             params: vec![f, x],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::App {
                 func: Box::new(var(f)),
                 args: vec![var(x)],
@@ -3096,8 +3079,6 @@ mod tests {
 
         let linear = CoreExpr::Lam {
             params: vec![binder(&mut interner, 1, "x")],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::App {
                 func: Box::new(CoreExpr::Var {
                     var: CoreVarRef::unresolved(len),
@@ -3114,8 +3095,6 @@ mod tests {
         let x = binder(&mut interner, 2, "x");
         let live = CoreExpr::Lam {
             params: vec![x],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Con {
                 tag: pair.clone(),
                 fields: vec![
@@ -3141,8 +3120,6 @@ mod tests {
         let nested = binder(&mut interner, 5, "nested");
         let aliased = CoreExpr::Lam {
             params: vec![xs],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Let {
                 var: field,
                 rhs: Box::new(CoreExpr::TupleField {
@@ -3188,8 +3165,6 @@ mod tests {
     fn rebuild(xs: CoreBinder, h: CoreBinder, t: CoreBinder) -> CoreExpr {
         CoreExpr::Lam {
             params: vec![xs],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Case {
                 scrutinee: Box::new(var(xs)),
                 alts: vec![
@@ -3217,7 +3192,7 @@ mod tests {
                         span: Span::default(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             }),
             span: Span::default(),
@@ -3286,13 +3261,7 @@ mod tests {
     }
 
     fn lam(params: Vec<CoreBinder>, body: CoreExpr) -> CoreExpr {
-        CoreExpr::Lam {
-            params,
-            param_types: vec![],
-            result_ty: None,
-            body: Box::new(body),
-            span: Span::default(),
-        }
+        CoreExpr::Lam { params, body: Box::new(body), span: Span::default() }
     }
 
     /// `lam(xs) -> case xs of pat [if guard] -> rhs; _ -> Nil`.
@@ -3314,7 +3283,7 @@ mod tests {
                         span: Span::default(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             },
         )
@@ -3401,7 +3370,7 @@ mod tests {
                         span: Span::default(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             },
         )
@@ -3540,7 +3509,7 @@ mod tests {
                 rhs: call(f, vec![var(ys)]),
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -3571,7 +3540,7 @@ mod tests {
                 arm(CorePat::Lit(CoreLit::Int(1)), call(h, vec![var(t)])),
                 arm(CorePat::Wildcard, CoreExpr::Lit(CoreLit::Int(0), Span::default())),
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = lam(
@@ -3654,7 +3623,7 @@ mod tests {
                 arm(CorePat::Lit(CoreLit::Int(0)), call(f, vec![var(xs)])),
                 arm(CorePat::Wildcard, CoreExpr::Lit(CoreLit::Int(0), Span::default())),
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -3691,11 +3660,8 @@ mod tests {
             handlers: vec![CoreHandler {
                 operation: op,
                 params: vec![v],
-                param_types: vec![],
                 resume,
-                resume_ty: None,
                 state: None,
-                state_ty: None,
                 body,
                 span: Span::default(),
             }],
@@ -3730,11 +3696,8 @@ mod tests {
             handlers: vec![CoreHandler {
                 operation: interner.intern("ask"),
                 params: vec![],
-                param_types: vec![],
                 resume,
-                resume_ty: None,
                 state: None,
-                state_ty: None,
                 body: clause,
                 span: Span::default(),
             }],
@@ -3911,14 +3874,10 @@ mod tests {
 
         let expr = CoreExpr::Lam {
             params: vec![xs],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Let {
                 var: f,
                 rhs: Box::new(CoreExpr::Lam {
                     params: vec![],
-                    param_types: vec![],
-                    result_ty: None,
                     body: Box::new(CoreExpr::App {
                         func: Box::new(CoreExpr::Var {
                             var: CoreVarRef::unresolved(len_name),
@@ -3973,8 +3932,6 @@ mod tests {
 
         let expr = CoreExpr::Lam {
             params: vec![outer],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Handle {
                 body: Box::new(CoreExpr::Lit(CoreLit::Unit, Span::default())),
                 effect,
@@ -3982,11 +3939,8 @@ mod tests {
                 handlers: vec![CoreHandler {
                     operation: op,
                     params: vec![shadow],
-                    param_types: vec![],
                     resume,
-                    resume_ty: None,
                     state: None,
-                    state_ty: None,
                     body: var(shadow),
                     span: Span::default(),
                 }],
@@ -4017,8 +3971,6 @@ mod tests {
 
         let expr = CoreExpr::Lam {
             params: vec![x],
-            param_types: vec![],
-            result_ty: None,
             body: Box::new(CoreExpr::Case {
                 scrutinee: Box::new(CoreExpr::Lit(CoreLit::Bool(true), Span::default())),
                 alts: vec![
@@ -4042,7 +3994,7 @@ mod tests {
                         span: Span::default(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             }),
             span: Span::default(),
@@ -4265,7 +4217,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = lam(vec![c], let_in(x, g, let_in(u, early, let_in(t, read, var(t)))));
@@ -4342,7 +4294,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = lam(vec![], let_in(xs, g, matched));
@@ -4492,7 +4444,7 @@ mod tests {
                 },
                 CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: other, span: Span::default() },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         }
     }
@@ -4589,7 +4541,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let planned =
@@ -4633,7 +4585,7 @@ mod tests {
                 },
                 CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: nil(), span: Span::default() },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let matched = CoreExpr::Case {
@@ -4655,7 +4607,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let planned =
@@ -4710,7 +4662,7 @@ mod tests {
                 rhs: var(ys),
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         assert!(super::tail_bare(&renamed, &std::collections::BTreeSet::from([xs.id])));
@@ -4779,7 +4731,7 @@ mod tests {
                         span: Span::default(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             },
         );
@@ -4828,7 +4780,7 @@ mod tests {
                     },
                     CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: g, span: Span::default() },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             }
         } else {
@@ -4904,7 +4856,7 @@ mod tests {
                 rhs: let_in(a, give, CoreExpr::Lit(CoreLit::Int(0), Span::default())),
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = lam(vec![], let_in(xs, g, matched));
@@ -4939,7 +4891,7 @@ mod tests {
             let redo = CoreExpr::Case {
                 scrutinee: Box::new(var(value)),
                 alts: vec![arm(cons(h, t), again), arm(CorePat::Var(other), var(other))],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             };
             let zero = CoreExpr::Lit(CoreLit::Int(0), Span::default());
@@ -4956,7 +4908,7 @@ mod tests {
                     arm(cons(h2, t2), field),
                     arm(CorePat::Wildcard, CoreExpr::Lit(CoreLit::Int(0), Span::default())),
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: Span::default(),
             },
         );
@@ -5043,7 +4995,7 @@ mod tests {
                 rhs: let_in(x, g, var(x)),
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let read = call(interner.intern("len"), vec![var(y)]);
@@ -5112,7 +5064,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         insert_dup_drop_with_registry(lam(vec![xs], matched), registry)
@@ -5166,7 +5118,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let rewritten = planned_cons_arm(xs, h, t, inner, &registry);
@@ -5398,7 +5350,7 @@ mod tests {
                             span: Span::default(),
                         },
                     ],
-                    join_ty: None,
+                    join_rep: FluxRep::TaggedRep,
                     span: Span::default(),
                 },
             ),
@@ -5433,7 +5385,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let planned = super::insert_dup_drop_for_def(
@@ -5450,7 +5402,7 @@ mod tests {
                             span: Span::default(),
                         },
                     ],
-                    join_ty: None,
+                    join_rep: FluxRep::TaggedRep,
                     span: Span::default(),
                 },
             ),
@@ -5489,7 +5441,7 @@ mod tests {
                 .into_iter()
                 .map(|(pat, rhs)| CoreAlt { pat, guard: None, rhs, span: Span::default() })
                 .collect(),
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         }
     }
@@ -5918,7 +5870,7 @@ mod tests {
                 },
                 CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: var(t), span: Span::default() },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let matched = case_of(xs, vec![(cons(h, t), inner), (CorePat::Wildcard, nil())]);

@@ -9,7 +9,6 @@ use crate::{
 
 use crate::core::{
     CoreAlt, CoreBinder, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag, CoreType,
-    FluxRep,
 };
 
 impl<'a> super::AstLowerer<'a> {
@@ -455,10 +454,7 @@ impl<'a> super::AstLowerer<'a> {
         // Bind the base to a tmp so it's evaluated exactly once.
         let tmp_name = Identifier::new(0xFFFF_FFF0);
         let base_ty = self.expr_core_type(base.expr_id());
-        let tmp_binder = match &base_ty {
-            Some(ty) => self.bind_name_of_type(tmp_name, Some(ty.clone())),
-            None => CoreBinder { rep: FluxRep::BoxedRep, ..self.bind_name(tmp_name) },
-        };
+        let tmp_binder = self.bind_name_of_type(tmp_name, base_ty.clone());
         let base_expr = self.lower_expr(base);
 
         // For each declared field, use the override if present; otherwise
@@ -541,8 +537,7 @@ impl<'a> super::AstLowerer<'a> {
     }
 
     /// A binder for each of `variant`'s `arity` fields, of the field's type
-    /// in a value of type `ty`. Where that isn't known it is untyped, and
-    /// boxed.
+    /// in a value of type `ty`, or untyped where that isn't known.
     fn field_binders(
         &mut self,
         variant: Identifier,
@@ -551,10 +546,7 @@ impl<'a> super::AstLowerer<'a> {
     ) -> Vec<CoreBinder> {
         self.ctor_field_types_at(variant, ty, arity)
             .into_iter()
-            .map(|field_ty| match field_ty {
-                Some(field_ty) => self.bind_name_of_type(Identifier::new(0), Some(field_ty)),
-                None => CoreBinder { rep: FluxRep::BoxedRep, ..self.bind_name(Identifier::new(0)) },
-            })
+            .map(|field_ty| self.bind_name_of_type(Identifier::new(0), field_ty))
             .collect()
     }
 

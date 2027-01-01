@@ -365,7 +365,7 @@ Important modules:
 - `src/lir/emit_llvm.rs`
 
 The main native lowering entrypoint is:
-- `lir::lower::lower_program_with_interner`
+- `lir::lower::lower_aether_program_with_interner_and_externs`
 
 LIR is explicitly described in code as the native backend IR; the VM path uses
 CFG instead.
@@ -379,6 +379,7 @@ CFG instead.
 Program
   -> Core lowering
   -> Core passes
+  -> Aether
   -> LIR lowering
   -> LLVM module emission
 ```

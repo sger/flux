@@ -700,7 +700,7 @@ fn rewrite_drop_body_with_env(
             CoreExpr::LetRec { var, rhs, body, span },
             ReuseFailureReason::EffectfulBoundary,
         ),
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee_origin = env.origin_of_expr(&scrutinee);
             let scrutinee_is_plain_token = match scrutinee.as_ref() {
                 CoreExpr::Var { var, .. } => match var.binder {
@@ -721,7 +721,7 @@ fn rewrite_drop_body_with_env(
                 })
             {
                 return no_rewrite(
-                    CoreExpr::Case { scrutinee, alts, join_ty: join_ty.clone(), span },
+                    CoreExpr::Case { scrutinee, alts, join_rep, span },
                     ReuseFailureReason::BranchAmbiguity,
                 );
             }
@@ -784,18 +784,13 @@ fn rewrite_drop_body_with_env(
 
             if any_reused {
                 ReuseRewrite {
-                    expr: CoreExpr::Case {
-                        scrutinee,
-                        alts: new_alts,
-                        join_ty: join_ty.clone(),
-                        span,
-                    },
+                    expr: CoreExpr::Case { scrutinee, alts: new_alts, join_rep, span },
                     reused: true,
                     reason: None,
                 }
             } else {
                 no_rewrite(
-                    CoreExpr::Case { scrutinee, alts: new_alts, join_ty, span },
+                    CoreExpr::Case { scrutinee, alts: new_alts, join_rep, span },
                     choose_reason(&reasons),
                 )
             }
@@ -903,7 +898,7 @@ fn rewrite_nested_drop_sites(
                 )
             }
         }
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee_origin = env.origin_of_expr(&scrutinee);
             let mut reused = false;
             let mut reasons = Vec::new();
@@ -938,13 +933,13 @@ fn rewrite_nested_drop_sites(
                 .collect();
             if reused {
                 ReuseRewrite {
-                    expr: CoreExpr::Case { scrutinee, alts, join_ty: join_ty.clone(), span },
+                    expr: CoreExpr::Case { scrutinee, alts, join_rep, span },
                     reused: true,
                     reason: None,
                 }
             } else {
                 no_rewrite(
-                    CoreExpr::Case { scrutinee, alts, join_ty, span },
+                    CoreExpr::Case { scrutinee, alts, join_rep, span },
                     choose_reason(&reasons),
                 )
             }
@@ -1082,10 +1077,9 @@ fn rewrite_nested_drop_sites(
                 )
             }
         }
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => {
+        CoreExpr::Lam { params, body, span } => {
             let inner = rewrite_nested_drop_sites(*body, &ReuseEnv::default(), blocked_outer_token);
-            let expr =
-                CoreExpr::Lam { params, param_types, result_ty, body: Box::new(inner.expr), span };
+            let expr = CoreExpr::Lam { params, body: Box::new(inner.expr), span };
             if inner.reused {
                 ReuseRewrite { expr, reused: true, reason: None }
             } else {
@@ -1259,7 +1253,7 @@ fn rewrite_forwarded_wrapper_body(
                 )
             }
         }
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee_origin = env.origin_of_expr(&scrutinee);
             let mut any_reused = false;
             let mut reasons = Vec::new();
@@ -1316,13 +1310,13 @@ fn rewrite_forwarded_wrapper_body(
                 .collect();
             if any_reused {
                 ReuseRewrite {
-                    expr: CoreExpr::Case { scrutinee, alts, join_ty, span },
+                    expr: CoreExpr::Case { scrutinee, alts, join_rep, span },
                     reused: true,
                     reason: None,
                 }
             } else {
                 no_rewrite(
-                    CoreExpr::Case { scrutinee, alts, join_ty, span },
+                    CoreExpr::Case { scrutinee, alts, join_rep, span },
                     choose_reason(&reasons),
                 )
             }
@@ -1651,7 +1645,7 @@ fn is_safe_precompute_rhs(token_binder: CoreBinderId, expr: &CoreExpr) -> bool {
 mod tests {
     use super::{ReuseFailureReason, diagnose_drop_body, rewrite_drop_body};
     use crate::aether::{AetherAlt as CoreAlt, AetherExpr as CoreExpr};
-    use crate::core::{CoreBinder, CoreBinderId, CoreTag, CoreVarRef};
+    use crate::core::{CoreBinder, CoreBinderId, CoreTag, CoreVarRef, FluxRep};
     use crate::diagnostics::position::Span;
     use crate::syntax::interner::Interner;
     use std::borrow::Borrow;
@@ -2251,7 +2245,7 @@ mod tests {
                     span: s(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         });
 
@@ -2298,7 +2292,7 @@ mod tests {
                 },
                 CoreAlt { pat: crate::core::CorePat::Wildcard, guard: None, rhs: other, span: s() },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         }
     }
@@ -2395,7 +2389,7 @@ mod tests {
                         span: s(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: s(),
             }),
             body: Box::new(v(out)),
@@ -2474,7 +2468,7 @@ mod tests {
                         span: s(),
                     },
                 ],
-                join_ty: None,
+                join_rep: FluxRep::TaggedRep,
                 span: s(),
             }),
             span: s(),
@@ -2600,7 +2594,7 @@ mod tests {
                     span: s(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 

@@ -72,8 +72,8 @@ fn fuse(expr: CoreExpr) -> CoreExpr {
             body: Box::new(fuse(*body)),
             span,
         },
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => {
-            CoreExpr::Lam { params, param_types, result_ty, body: Box::new(fuse(*body)), span }
+        CoreExpr::Lam { params, body, span } => {
+            CoreExpr::Lam { params, body: Box::new(fuse(*body)), span }
         }
         CoreExpr::App { func, args, span } => CoreExpr::App {
             func: Box::new(fuse(*func)),
@@ -95,7 +95,7 @@ fn fuse(expr: CoreExpr) -> CoreExpr {
             owned_after,
             span,
         },
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => CoreExpr::Case {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => CoreExpr::Case {
             scrutinee: Box::new(fuse(*scrutinee)),
             alts: alts
                 .into_iter()
@@ -105,7 +105,7 @@ fn fuse(expr: CoreExpr) -> CoreExpr {
                     alt
                 })
                 .collect(),
-            join_ty,
+            join_rep,
             span,
         },
         CoreExpr::Con { tag, fields, span } => {

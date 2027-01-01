@@ -39,10 +39,8 @@ pub fn specialize_reuse_aether(expr: CoreExpr) -> CoreExpr {
 fn specialize_with_env(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
     match expr {
         CoreExpr::Var { .. } | CoreExpr::Lit(_, _) => expr,
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
+        CoreExpr::Lam { params, body, span } => CoreExpr::Lam {
             params,
-            param_types,
-            result_ty,
             body: Box::new(specialize_with_env(*body, &ReuseEnv::default())),
             span,
         },
@@ -100,7 +98,7 @@ fn specialize_with_env(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
                 span,
             }
         }
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee = specialize_with_env(*scrutinee, env);
             let scrutinee_var = match &scrutinee {
                 CoreExpr::Var { var, .. } => Some(*var),
@@ -125,7 +123,7 @@ fn specialize_with_env(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
                     alt
                 })
                 .collect();
-            CoreExpr::Case { scrutinee: Box::new(scrutinee), alts, join_ty, span }
+            CoreExpr::Case { scrutinee: Box::new(scrutinee), alts, join_rep, span }
         }
         CoreExpr::Con { tag, fields, span } => CoreExpr::Con {
             tag,
@@ -213,10 +211,8 @@ fn specialize_with_env(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
 fn specialize_with_env_aether(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
     match expr {
         AetherExpr::Var { .. } | AetherExpr::Lit(_, _) => expr,
-        AetherExpr::Lam { params, param_types, result_ty, body, span } => AetherExpr::Lam {
+        AetherExpr::Lam { params, body, span } => AetherExpr::Lam {
             params,
-            param_types,
-            result_ty,
             body: Box::new(specialize_with_env_aether(*body, &ReuseEnv::default())),
             span,
         },
@@ -274,7 +270,7 @@ fn specialize_with_env_aether(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
                 span,
             }
         }
-        AetherExpr::Case { scrutinee, alts, join_ty, span } => {
+        AetherExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee = specialize_with_env_aether(*scrutinee, env);
             let scrutinee_var = match &scrutinee {
                 AetherExpr::Var { var, .. } => Some(*var),
@@ -299,7 +295,7 @@ fn specialize_with_env_aether(expr: CoreExpr, env: &ReuseEnv) -> CoreExpr {
                     alt
                 })
                 .collect();
-            AetherExpr::Case { scrutinee: Box::new(scrutinee), alts, join_ty, span }
+            AetherExpr::Case { scrutinee: Box::new(scrutinee), alts, join_rep, span }
         }
         AetherExpr::Con { tag, fields, span } => AetherExpr::Con {
             tag,
@@ -487,7 +483,7 @@ fn pat_field_binder_ids(pat: &CorePat) -> Option<Vec<Option<CoreBinderId>>> {
 #[cfg(test)]
 mod tests {
     use crate::aether::{AetherAlt as CoreAlt, AetherExpr as CoreExpr};
-    use crate::core::{CoreBinder, CorePat, CoreTag, CoreVarRef};
+    use crate::core::{CoreBinder, CorePat, CoreTag, CoreVarRef, FluxRep};
     use crate::diagnostics::position::Span;
     use crate::syntax::interner::Interner;
 
@@ -537,7 +533,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -586,7 +582,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -635,7 +631,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -666,7 +662,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -715,7 +711,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -757,7 +753,7 @@ mod tests {
                             },
                             CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: v(t), span: s() },
                         ],
-                        join_ty: None,
+                        join_rep: FluxRep::TaggedRep,
                         span: s(),
                     }),
                     body: Box::new(CoreExpr::Reuse {
@@ -771,7 +767,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -817,7 +813,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -859,7 +855,7 @@ mod tests {
                             },
                             CoreAlt { pat: CorePat::Wildcard, guard: None, rhs: v(h), span: s() },
                         ],
-                        join_ty: None,
+                        join_rep: FluxRep::TaggedRep,
                         span: s(),
                     }),
                     body: Box::new(CoreExpr::Reuse {
@@ -873,7 +869,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 
@@ -918,7 +914,7 @@ mod tests {
                 },
                 span: s(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: s(),
         };
 

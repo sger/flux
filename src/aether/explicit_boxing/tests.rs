@@ -161,7 +161,7 @@ fn show_all(exprs: &[CoreExpr]) -> String {
 }
 
 fn show_binder(binder: &CoreBinder) -> String {
-    match binder.rep {
+    match binder.rep() {
         FluxRep::IntRep => format!("v{}:I", binder.id.0),
         FluxRep::FloatRep => format!("v{}:F", binder.id.0),
         FluxRep::BoolRep => format!("v{}:B", binder.id.0),
@@ -558,7 +558,7 @@ fn a_dictionarys_floats_stay_boxed() {
     explicit_boxing(&mut program, &Default::default(), &Default::default());
     assert_eq!(check::check_program(&program, &Default::default(), &Default::default()), Ok(()));
     let CoreExpr::Lam { params, .. } = &program.defs[0].expr else { panic!("not a lambda") };
-    assert_eq!(params[0].rep, FluxRep::BoxedRep);
+    assert_eq!(params[0].rep(), FluxRep::BoxedRep);
 }
 
 #[test]

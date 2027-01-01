@@ -16,8 +16,8 @@ use super::primop::lower_lit;
 
 // ── Per-function context ───────────────────────────────────────────────────────
 
-pub(super) struct FnCtx<'a> {
-    pub(super) ctx: &'a mut ToIrCtx,
+pub(super) struct FnCtx<'a, 't> {
+    pub(super) ctx: &'a mut ToIrCtx<'t>,
     pub(super) id: FunctionId,
     pub(super) origin: IrFunctionOrigin,
     pub(super) name: Option<Identifier>,
@@ -34,9 +34,9 @@ pub(super) struct FnCtx<'a> {
     pub(super) inferred_return_type: Option<CoreType>,
 }
 
-impl<'a> FnCtx<'a> {
+impl<'a, 't> FnCtx<'a, 't> {
     pub(super) fn new(
-        ctx: &'a mut ToIrCtx,
+        ctx: &'a mut ToIrCtx<'t>,
         id: FunctionId,
         origin: IrFunctionOrigin,
         entry: BlockId,
@@ -412,11 +412,9 @@ impl<'a> FnCtx<'a> {
                 let cont_block_idx = self.new_block();
                 let cont_block_id = self.blocks[cont_block_idx].id;
                 let dest = self.ctx.alloc_var();
-                self.blocks[cont_block_idx].params.push(crate::cfg::IrBlockParam {
-                    var: dest,
-                    ty: IrType::Tagged,
-                    inferred_ty: None,
-                });
+                self.blocks[cont_block_idx]
+                    .params
+                    .push(crate::cfg::IrBlockParam { var: dest, ty: IrType::Tagged });
 
                 // Emit HandleScope in the current block, then terminate with
                 // a jump into the body entry block.
@@ -572,8 +570,8 @@ impl<'a> FnCtx<'a> {
                 }
                 result
             }
-            AetherExpr::Case { scrutinee, alts, join_ty, span } => {
-                self.lower_case_aether(scrutinee, alts, join_ty.as_ref(), *span)
+            AetherExpr::Case { scrutinee, alts, join_rep, span } => {
+                self.lower_case_aether(scrutinee, alts, *join_rep, *span)
             }
             AetherExpr::Con { tag, fields, span } => {
                 let field_vars: Vec<IrVar> =
@@ -660,11 +658,9 @@ impl<'a> FnCtx<'a> {
                 let cont_block_idx = self.new_block();
                 let cont_block_id = self.blocks[cont_block_idx].id;
                 let dest = self.ctx.alloc_var();
-                self.blocks[cont_block_idx].params.push(crate::cfg::IrBlockParam {
-                    var: dest,
-                    ty: IrType::Tagged,
-                    inferred_ty: None,
-                });
+                self.blocks[cont_block_idx]
+                    .params
+                    .push(crate::cfg::IrBlockParam { var: dest, ty: IrType::Tagged });
                 let meta = IrMetadata::from_span(*span);
                 self.emit(IrInstr::HandleScope {
                     effect: *effect,
@@ -799,11 +795,9 @@ impl<'a> FnCtx<'a> {
                 let join_block_idx = self.new_block();
                 let join_block_id = self.blocks[join_block_idx].id;
                 let result_var = self.ctx.alloc_var();
-                self.blocks[join_block_idx].params.push(crate::cfg::IrBlockParam {
-                    var: result_var,
-                    ty: IrType::Tagged,
-                    inferred_ty: None,
-                });
+                self.blocks[join_block_idx]
+                    .params
+                    .push(crate::cfg::IrBlockParam { var: result_var, ty: IrType::Tagged });
 
                 self.set_terminator(IrTerminator::Branch {
                     cond: is_unique_var,

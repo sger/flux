@@ -68,8 +68,8 @@ pub fn lower_program_ast_with_interner(
 }
 
 /// Lower with both interner and TypeEnv for typed binder creation.
-/// When the TypeEnv is available, function parameters get their FluxRep
-/// from HM-inferred types instead of defaulting to TaggedRep.
+/// With a TypeEnv, function parameters get their inferred types. Without one
+/// they have none, and an untyped binder is held as a tagged word.
 pub fn lower_program_ast_full(
     program: &Program,
     hm_expr_types: &HashMap<ExprId, InferType>,
@@ -689,8 +689,7 @@ impl<'a> AstLowerer<'a> {
         id
     }
 
-    /// A binder of type `ty`, whose rep is the one `ty` gives. Without a type
-    /// it is untyped and `TaggedRep`.
+    /// A binder of type `ty`, or an untyped one without it.
     pub(super) fn bind_name_of_type(
         &mut self,
         name: crate::syntax::Identifier,
@@ -699,7 +698,7 @@ impl<'a> AstLowerer<'a> {
         let id = self.next_binder_id();
         match ty {
             Some(ty) => {
-                let binder = CoreBinder::typed(id, name, self.types.intern(ty), &self.types);
+                let binder = CoreBinder::typed(id, name, self.types.intern(ty));
                 self.record_binder_type(&binder);
                 binder
             }
@@ -708,23 +707,17 @@ impl<'a> AstLowerer<'a> {
     }
 
     /// A nested function's parameter when inference recorded no scheme for
-    /// the function. Its annotation, when it says `Int` or `Bool`, gives the
-    /// representation.
+    /// the function. Its annotation, when it says `Int` or `Bool`, is its
+    /// type.
     fn bind_annotated_param(
         &mut self,
         name: crate::syntax::Identifier,
         annotation: Option<&crate::syntax::type_expr::TypeExpr>,
     ) -> CoreBinder {
-        let binder = self.bind_name(name);
-        let rep = annotation
+        let ty = annotation
             .and_then(|ty| self.core_type_from_type_expr(ty))
-            .map(|ty| super::rep_of(&ty));
-        match rep {
-            Some(rep @ (super::FluxRep::IntRep | super::FluxRep::BoolRep)) => {
-                CoreBinder { rep, ..binder }
-            }
-            _ => binder,
-        }
+            .filter(|ty| matches!(ty, super::CoreType::Int | super::CoreType::Bool));
+        self.bind_name_of_type(name, ty)
     }
 
     /// A binder of the type inference gave the expression `expr_id`.
@@ -754,9 +747,9 @@ impl<'a> AstLowerer<'a> {
         self.hm_type(id).as_ref().map(super::CoreType::from_infer)
     }
 
-    /// `ty` under the specialisation in force, if any. Binders' reps and the
-    /// types Core records for them both read through here, so they agree
-    /// (proposal 0213, rule 8).
+    /// `ty` under the specialisation in force, if any. The types of binders
+    /// and those Core records beside them both read through here, so they
+    /// agree.
     fn under_active_subst<'t>(&self, ty: &'t InferType) -> std::borrow::Cow<'t, InferType> {
         match self.active_subst.as_ref() {
             Some(subst) => std::borrow::Cow::Owned(ty.apply_type_subst(subst)),
@@ -773,7 +766,7 @@ impl<'a> AstLowerer<'a> {
         self.bind_name_of_type(name, Some(super::CoreType::from_infer(ty)))
     }
 
-    /// Create binders whose runtime representation is derived from HM param types.
+    /// Creates binders with the parameter types that inference found.
     pub(super) fn bind_lambda_params(
         &mut self,
         parameters: &[crate::syntax::Identifier],
@@ -1982,12 +1975,12 @@ fn main() {
         let CoreExpr::Lam { params, .. } = &def.expr else {
             panic!("twice is not a lambda: {:?}", def.expr);
         };
-        assert_ne!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+        assert_ne!(type_of(&core, &params[0]), Some(&crate::core::CoreType::Int));
     }
 
     /// A function with one instantiation is lowered under it (0187 B1), so
     /// its parameters are Int. Its recorded signature must say Int too, not
-    /// the scheme's variable, or the two disagree (proposal 0213, rule 8).
+    /// the scheme's variable, or the two disagree.
     #[test]
     fn a_specialised_function_records_its_instantiations_types() {
         let src = r#"
@@ -2004,7 +1997,7 @@ fn main() {
         let CoreExpr::Lam { params, param_types, result_ty, .. } = &def.expr else {
             panic!("pick is not a lambda: {:?}", def.expr);
         };
-        assert_eq!(params[0].rep, crate::core::FluxRep::IntRep, "{:?}", params[0]);
+        assert_eq!(type_of(&core, &params[0]), Some(&crate::core::CoreType::Int));
         assert_eq!(param_types[0], Some(crate::core::CoreType::Int));
         assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::Int));
     }
@@ -2043,10 +2036,57 @@ fn main() {
         assert_eq!(handler.state_ty, Some(crate::core::CoreType::Int));
     }
 
-    /// A parameterised handler's state has the handler parameter's type, so
-    /// its binder has that type's rep (proposal 0213, rule 8).
+    /// Lowering says how nothing is held: explicit boxing works that out from
+    /// each binder's type, and misses none.
     #[test]
-    fn a_handlers_state_binder_has_its_parameters_rep() {
+    fn binders_get_their_representations_from_explicit_boxing() {
+        use crate::aether::explicit_boxing::reps::binders_mut;
+        use crate::core::passes::lint::{CoreLintErrorKind, LintFlags, lint_core_program};
+        let src = r#"
+effect Counter {
+    next : () -> Int
+}
+fn keep(n: Int) -> Int {
+    fn twice(x: Int) -> Int { x * 2 }
+    perform Counter.next() handle Counter(n) {
+        next(resume, state) -> resume(twice(state), state + 1)
+    }
+}
+fn main() {
+    let f = \y -> match y { Some(z) -> z + 0.5, _ -> 1.5 }
+    print(keep(3))
+    print(f(Some(2.0)))
+}
+"#;
+        let (prog, hm, interner) = parse_and_infer_full(src);
+        let core = lower_inferred(&prog, &hm, &interner).erased();
+        let missing = |core| match lint_core_program(core, LintFlags::AFTER_BOXING) {
+            Ok(()) => 0,
+            Err(errors) => {
+                errors.iter().filter(|e| e.kind == CoreLintErrorKind::MissingRep).count()
+            }
+        };
+        let mut binders = core.defs.len();
+        for def in &mut core.clone().defs {
+            binders_mut(&mut def.expr, &mut |_| binders += 1);
+        }
+        assert!(binders > core.defs.len());
+        assert_eq!(missing(&core), binders);
+
+        let boxed = crate::aether::core_with_borrow_signatures(
+            &core,
+            &interner,
+            Default::default(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .expect("boxes");
+        assert_eq!(missing(&boxed), 0);
+    }
+
+    /// A parameterised handler's state has the handler parameter's type.
+    #[test]
+    fn a_handlers_state_binder_has_its_parameters_type() {
         let src = r#"
 effect Counter {
     next : () -> Int
@@ -2069,12 +2109,12 @@ fn main() -> Int {
             core.defs.iter().find_map(|def| find_handler(&def.expr)).expect("the Counter handler");
         assert_eq!(handler.state_ty, Some(crate::core::CoreType::Int));
         let state = handler.state.expect("a state binder");
-        assert_eq!(state.rep, crate::core::FluxRep::IntRep, "{state:?}");
+        assert_eq!(type_of(&core, &state), Some(&crate::core::CoreType::Int));
     }
 
     /// A nested function's scheme is looked up by its bare name, which here
     /// finds the top-level `helper(x: Int)`. Its parameter must not be
-    /// recorded as an Int: it is a String (proposal 0213, rule 8).
+    /// recorded as an Int: it is a String.
     #[test]
     fn a_nested_function_does_not_take_a_shadowed_functions_parameter_types() {
         let src = r#"
@@ -2112,6 +2152,13 @@ fn main() {
             }
             _ => None,
         }
+    }
+
+    fn type_of<'a>(
+        core: &'a crate::core::CoreProgram,
+        binder: &crate::core::CoreBinder,
+    ) -> Option<&'a crate::core::CoreType> {
+        binder.ty.map(|ty| core.types.get(ty))
     }
 
     fn find_handler(expr: &CoreExpr) -> Option<crate::core::CoreHandler> {
@@ -2177,7 +2224,7 @@ fn outer() -> String {
         };
         assert_eq!(param_types, &[Some(crate::core::CoreType::String)]);
         assert_eq!(result_ty.as_ref(), Some(&crate::core::CoreType::String));
-        assert_eq!(params[0].rep, crate::core::FluxRep::BoxedRep, "{:?}", params[0]);
+        assert_eq!(type_of(&core, &params[0]), Some(&crate::core::CoreType::String));
     }
 
     /// The value of an `if` with no `else` is `()` when the condition is false,
@@ -2290,7 +2337,7 @@ fn main() {
                 _ => None,
             })
             .expect("M.size");
-        assert_ne!(pair.rep, crate::core::FluxRep::IntRep, "{pair:?}");
+        assert_ne!(type_of(&core, &pair), Some(&crate::core::CoreType::Int));
     }
 
     #[test]

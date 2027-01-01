@@ -24,7 +24,7 @@ use crate::{
         BlockId, FunctionId, HandleScopeArm, IrBinaryOp, IrBlock, IrCallTarget, IrConst, IrExpr,
         IrFunction, IrInstr, IrMetadata, IrStringPart, IrTagTest, IrTerminator, IrType, IrVar,
     },
-    core::{CorePrimOp, CoreType},
+    core::CorePrimOp,
     diagnostics::position::Span,
     runtime::value::Value,
     syntax::Identifier,
@@ -1024,20 +1024,16 @@ fn assign_slots(
 /// Variables known to hold an `Int`, `Float` or `Bool`. Moving one saves
 /// nothing, and it would undo the peephole pass's fusions of `OpGetLocal`.
 fn scalar_vars(function: &IrFunction) -> HashSet<IrVar> {
-    let is_scalar = |ty: &IrType, inferred: Option<&CoreType>| {
-        matches!(ty, IrType::Int | IrType::Float | IrType::Bool)
-            || matches!(inferred, Some(CoreType::Int | CoreType::Float | CoreType::Bool))
-    };
+    let is_scalar = |ty: &IrType| matches!(ty, IrType::Int | IrType::Float | IrType::Bool);
     let mut scalars = HashSet::new();
-    for (index, param) in function.params.iter().enumerate() {
-        let inferred = function.inferred_param_types.get(index).and_then(Option::as_ref);
-        if is_scalar(&param.ty, inferred) {
+    for param in &function.params {
+        if is_scalar(&param.ty) {
             scalars.insert(param.var);
         }
     }
     for block in &function.blocks {
         for param in &block.params {
-            if is_scalar(&param.ty, param.inferred_ty.as_ref()) {
+            if is_scalar(&param.ty) {
                 scalars.insert(param.var);
             }
         }

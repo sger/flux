@@ -6,9 +6,10 @@ use scratch::Scratch;
 use std::{collections::HashMap, fs, process::Command};
 
 use flux::{
+    aether::lower_core_to_aether_program,
     compiler::Compiler,
     core::{lower_ast::lower_program_ast, passes::run_core_passes_with_interner},
-    lir::{self, emit_llvm::emit_llvm_ir, lower::lower_program_with_interner},
+    lir::{self, LirProgram, emit_llvm::emit_llvm_ir, lower::lower_aether_program_with_interner},
     llvm::render_module,
     syntax::{expression::ExprId, interner::Interner, lexer::Lexer, parser::Parser},
     types::infer_type::InferType,
@@ -26,10 +27,16 @@ fn parse_and_lower_core(src: &str) -> (flux::core::CoreProgram, Interner) {
     (core, interner)
 }
 
+/// Lowers `core` through Aether, which gives each binder its representation.
+fn lower_to_lir(core: &flux::core::CoreProgram, interner: &Interner) -> LirProgram {
+    let (aether, _) = lower_core_to_aether_program(core, Some(interner), Default::default())
+        .expect("Aether lowering should succeed");
+    lower_aether_program_with_interner(&aether, Some(interner), None)
+}
+
 fn compile_to_llvm_ir(src: &str) -> String {
     let (core, interner) = parse_and_lower_core(src);
-    let lir = lower_program_with_interner(&core, Some(&interner), None);
-    emit_llvm_ir(&lir)
+    emit_llvm_ir(&lower_to_lir(&core, &interner))
 }
 
 fn compile_per_module_llvm_ir(src: &str) -> String {
@@ -575,7 +582,7 @@ fn main() {
 
 fn parse_and_lower_to_llvm_module(src: &str) -> (flux::llvm::LlvmModule, Interner) {
     let (core, interner) = parse_and_lower_core(src);
-    let lir_program = lir::lower::lower_program_with_interner(&core, Some(&interner), None);
+    let lir_program = lower_to_lir(&core, &interner);
     let module = lir::emit_llvm::emit_llvm_module(&lir_program);
     (module, interner)
 }

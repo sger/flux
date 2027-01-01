@@ -598,7 +598,7 @@ impl TailCaller<'_> {
                     return;
                 };
                 for (index, (arg, param)) in args.iter().zip(callee_params).enumerate() {
-                    if !param.rep.needs_rc() {
+                    if !param.rep().needs_rc() {
                         continue;
                     }
                     let Some(constraint) = constraints.get_mut(&(callee, index)) else {

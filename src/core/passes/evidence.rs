@@ -206,7 +206,7 @@ impl EvidencePass<'_> {
         type_beta::substitute(&mut body, &renames, self.types);
 
         let typed = |binder: CoreBinder, ty: CoreType, types: &mut TypeTable| {
-            CoreBinder::typed(binder.id, binder.name, types.intern(ty), types)
+            CoreBinder::typed(binder.id, binder.name, types.intern(ty))
         };
         let resumes = CoreType::Function(
             vec![result.clone()],
@@ -238,7 +238,7 @@ impl EvidencePass<'_> {
             lambda = CoreExpr::TyLam { vars: vars.clone(), expr: Box::new(lambda), span };
             ty = CoreType::Forall(vars.clone(), Box::new(ty));
         }
-        let var = CoreBinder::typed(id, symbol_of(id), self.types.intern(ty), self.types);
+        let var = CoreBinder::typed(id, symbol_of(id), self.types.intern(ty));
         (Evidence { var, vars, result }, lambda)
     }
 
@@ -313,7 +313,7 @@ impl EvidencePass<'_> {
 
     fn fresh_binder(&mut self, ty: CoreType) -> CoreBinder {
         let id = self.fresh_id();
-        CoreBinder::typed(id, symbol_of(id), self.types.intern(ty), self.types)
+        CoreBinder::typed(id, symbol_of(id), self.types.intern(ty))
     }
 }
 

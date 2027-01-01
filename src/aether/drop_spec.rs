@@ -107,7 +107,7 @@ impl FieldNames {
 
 fn transform(expr: CoreExpr, fresh: &mut FieldNames) -> CoreExpr {
     match expr {
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => {
             let scrutinee = Box::new(transform(*scrutinee, fresh));
 
             // Extract scrutinee binder for specialization.
@@ -156,7 +156,7 @@ fn transform(expr: CoreExpr, fresh: &mut FieldNames) -> CoreExpr {
                 })
                 .collect();
 
-            CoreExpr::Case { scrutinee, alts, join_ty, span }
+            CoreExpr::Case { scrutinee, alts, join_rep, span }
         }
 
         // Recurse into all other expression forms
@@ -180,13 +180,9 @@ fn transform(expr: CoreExpr, fresh: &mut FieldNames) -> CoreExpr {
             body: Box::new(transform(*body, fresh)),
             span,
         },
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
-            params,
-            param_types,
-            result_ty,
-            body: Box::new(transform(*body, fresh)),
-            span,
-        },
+        CoreExpr::Lam { params, body, span } => {
+            CoreExpr::Lam { params, body: Box::new(transform(*body, fresh)), span }
+        }
         CoreExpr::App { func, args, span } => CoreExpr::App {
             func: Box::new(transform(*func, fresh)),
             args: args.into_iter().map(|e| transform(e, fresh)).collect(),
@@ -329,7 +325,7 @@ fn split_below_root(
         CoreExpr::Let { var, rhs, body, span } => {
             CoreExpr::Let { var, rhs, body: Box::new(below(*body)), span }
         }
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => CoreExpr::Case {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => CoreExpr::Case {
             scrutinee,
             alts: alts
                 .into_iter()
@@ -338,7 +334,7 @@ fn split_below_root(
                     alt
                 })
                 .collect(),
-            join_ty,
+            join_rep,
             span,
         },
         // Anything else holds no run that ends this path, or is a function
@@ -692,7 +688,7 @@ fn rewrite_mode(
                 cell.fields
                     .iter()
                     .rev()
-                    .filter(|field| field.rep.needs_rc() && !handed.contains(&field.id))
+                    .filter(|field| field.rep().needs_rc() && !handed.contains(&field.id))
                     .fold(body, |body, field| CoreExpr::Drop {
                         var: CoreVarRef::resolved(field),
                         body: Box::new(body),
@@ -718,10 +714,8 @@ fn rewrite_mode(
             body: Box::new(rewrite_mode(body, mode, cell, &[])),
             span: *span,
         },
-        CoreExpr::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
+        CoreExpr::Lam { params, body, span } => CoreExpr::Lam {
             params: params.clone(),
-            param_types: param_types.clone(),
-            result_ty: result_ty.clone(),
             body: Box::new(rewrite_mode(body, mode, cell, &[])),
             span: *span,
         },
@@ -745,7 +739,7 @@ fn rewrite_mode(
             owned_after: owned_after.clone(),
             span: *span,
         },
-        CoreExpr::Case { scrutinee, alts, join_ty, span } => CoreExpr::Case {
+        CoreExpr::Case { scrutinee, alts, join_rep, span } => CoreExpr::Case {
             scrutinee: scrutinee.clone(),
             alts: alts
                 .iter()
@@ -756,7 +750,7 @@ fn rewrite_mode(
                     span: alt.span,
                 })
                 .collect(),
-            join_ty: join_ty.clone(),
+            join_rep: *join_rep,
             span: *span,
         },
         CoreExpr::Con { tag, fields, span } => CoreExpr::Con {
@@ -789,11 +783,8 @@ fn rewrite_mode(
                     .map(|handler| AetherHandler {
                         operation: handler.operation,
                         params: handler.params.clone(),
-                        param_types: handler.param_types.clone(),
                         state: handler.state,
-                        state_ty: handler.state_ty.clone(),
                         resume: handler.resume,
-                        resume_ty: handler.resume_ty.clone(),
                         body: rewrite_mode(&handler.body, mode, cell, &[]),
                         span: handler.span,
                     })
@@ -879,7 +870,7 @@ fn is_safe_wrapper_rhs(expr: &CoreExpr) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::aether::{AetherAlt as CoreAlt, AetherExpr as CoreExpr};
-    use crate::core::{CoreBinder, CoreBinderId, CoreLit, CorePat, CoreTag};
+    use crate::core::{CoreBinder, CoreBinderId, CoreLit, CorePat, CoreTag, FluxRep};
     use crate::diagnostics::position::Span;
     use crate::syntax::interner::Interner;
     use std::borrow::Borrow;
@@ -996,7 +987,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1044,7 +1035,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1092,7 +1083,7 @@ mod tests {
                             span: Span::default(),
                         },
                     ],
-                    join_ty: None,
+                    join_rep: FluxRep::TaggedRep,
                     span: Span::default(),
                 }),
                 span: Span::default(),
@@ -1110,7 +1101,7 @@ mod tests {
                 rhs,
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1162,7 +1153,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = CoreExpr::Case {
@@ -1176,7 +1167,7 @@ mod tests {
                 rhs,
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1241,7 +1232,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1309,12 +1300,12 @@ mod tests {
                             span: Span::default(),
                         },
                     ],
-                    join_ty: None,
+                    join_rep: FluxRep::TaggedRep,
                     span: Span::default(),
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1512,7 +1503,7 @@ mod tests {
                 },
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
 
@@ -1572,7 +1563,7 @@ mod tests {
         let expr = CoreExpr::Case {
             scrutinee: Box::new(var(xs)),
             alts: vec![CoreAlt { pat, guard: None, rhs, span: Span::default() }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         match specialize_drops(expr) {
@@ -1656,7 +1647,7 @@ mod tests {
         let expr = CoreExpr::Case {
             scrutinee: Box::new(var(xs)),
             alts: vec![CoreAlt { pat, guard: None, rhs, span: Span::default() }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let CoreExpr::Case { alts, .. } = specialize_drops(expr) else {
@@ -1756,7 +1747,7 @@ mod tests {
                     span: Span::default(),
                 },
             ],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let expr = CoreExpr::Case {
@@ -1767,7 +1758,7 @@ mod tests {
                 rhs: branch,
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let mut splits = Vec::new();
@@ -1814,7 +1805,7 @@ mod tests {
                 rhs: dup_in(t, drop_in(xs, call)),
                 span: Span::default(),
             }],
-            join_ty: None,
+            join_rep: FluxRep::TaggedRep,
             span: Span::default(),
         };
         let CoreExpr::Case { mut alts, .. } = specialize_drops(expr) else {

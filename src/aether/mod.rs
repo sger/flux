@@ -43,7 +43,7 @@ pub mod workers;
 
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CoreLit, CorePat,
-    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, CoreVarRef,
+    CorePrimOp, CoreProgram, CoreTag, CoreTopLevelItem, CoreType, CoreVarRef, FluxRep, rep_of,
 };
 use crate::diagnostics::position::Span;
 use crate::shared::{
@@ -74,11 +74,8 @@ pub struct AetherAlt {
 pub struct AetherHandler {
     pub operation: Identifier,
     pub params: Vec<CoreBinder>,
-    pub param_types: Vec<Option<CoreType>>,
     pub state: Option<CoreBinder>,
-    pub state_ty: Option<CoreType>,
     pub resume: CoreBinder,
-    pub resume_ty: Option<CoreType>,
     pub body: AetherExpr,
     pub span: Span,
 }
@@ -92,8 +89,6 @@ pub enum AetherExpr {
     Lit(CoreLit, Span),
     Lam {
         params: Vec<CoreBinder>,
-        param_types: Vec<Option<CoreType>>,
-        result_ty: Option<CoreType>,
         body: Box<AetherExpr>,
         span: Span,
     },
@@ -137,7 +132,9 @@ pub enum AetherExpr {
     Case {
         scrutinee: Box<AetherExpr>,
         alts: Vec<AetherAlt>,
-        join_ty: Option<CoreType>,
+        /// How its type says the result is held. Boxing gives a raw result
+        /// back as a uniform word, and this still says what is in it.
+        join_rep: FluxRep,
         span: Span,
     },
     Con {
@@ -334,13 +331,9 @@ impl AetherExpr {
         match expr {
             CoreExpr::Var { var, span } => Self::Var { var, span },
             CoreExpr::Lit(lit, span) => Self::Lit(lit, span),
-            CoreExpr::Lam { params, param_types, result_ty, body, span } => Self::Lam {
-                params,
-                param_types,
-                result_ty,
-                body: Box::new(Self::from_core(*body)),
-                span,
-            },
+            CoreExpr::Lam { params, body, span, .. } => {
+                Self::Lam { params, body: Box::new(Self::from_core(*body)), span }
+            }
             CoreExpr::App { func, args, span } => Self::App {
                 func: Box::new(Self::from_core(*func)),
                 args: args.into_iter().map(Self::from_core).collect(),
@@ -369,7 +362,7 @@ impl AetherExpr {
             CoreExpr::Case { scrutinee, alts, join_ty, span } => Self::Case {
                 scrutinee: Box::new(Self::from_core(*scrutinee)),
                 alts: alts.into_iter().map(AetherAlt::from_core).collect(),
-                join_ty,
+                join_rep: join_ty.as_ref().map_or(FluxRep::TaggedRep, rep_of),
                 span,
             },
             CoreExpr::Con { tag, fields, span } => {
@@ -405,89 +398,6 @@ impl AetherExpr {
                 owned_after: Vec::new(),
                 span,
             },
-        }
-    }
-
-    pub fn into_core(self) -> CoreExpr {
-        match self {
-            Self::Var { var, span } => CoreExpr::Var { var, span },
-            Self::Lit(lit, span) => CoreExpr::Lit(lit, span),
-            Self::Lam { params, param_types, result_ty, body, span } => CoreExpr::Lam {
-                params,
-                param_types,
-                result_ty,
-                body: Box::new(body.into_core()),
-                span,
-            },
-            Self::App { func, args, span } => CoreExpr::App {
-                func: Box::new(func.into_core()),
-                args: args.into_iter().map(Self::into_core).collect(),
-                span,
-            },
-            Self::Let { var, rhs, body, span } => CoreExpr::Let {
-                var,
-                rhs: Box::new(rhs.into_core()),
-                body: Box::new(body.into_core()),
-                span,
-            },
-            Self::LetRec { var, rhs, body, span } => CoreExpr::LetRec {
-                var,
-                rhs: Box::new(rhs.into_core()),
-                body: Box::new(body.into_core()),
-                span,
-            },
-            Self::LetRecGroup { bindings, body, span } => CoreExpr::LetRecGroup {
-                bindings: bindings
-                    .into_iter()
-                    .map(|(binder, rhs)| (binder, Box::new(rhs.into_core())))
-                    .collect(),
-                body: Box::new(body.into_core()),
-                span,
-            },
-            Self::Case { scrutinee, alts, join_ty, span } => CoreExpr::Case {
-                scrutinee: Box::new(scrutinee.into_core()),
-                alts: alts.into_iter().map(AetherAlt::into_core).collect(),
-                join_ty,
-                span,
-            },
-            Self::Con { tag, fields, span } => CoreExpr::Con {
-                tag,
-                fields: fields.into_iter().map(Self::into_core).collect(),
-                span,
-            },
-            Self::PrimOp { op, args, span } => {
-                CoreExpr::PrimOp { op, args: args.into_iter().map(Self::into_core).collect(), span }
-            }
-            Self::MemberAccess { object, member, span } => {
-                CoreExpr::MemberAccess { object: Box::new(object.into_core()), member, span }
-            }
-            Self::TupleField { object, index, span } => {
-                CoreExpr::TupleField { object: Box::new(object.into_core()), index, span }
-            }
-            Self::Return { value, span } => {
-                CoreExpr::Return { value: Box::new(value.into_core()), span }
-            }
-            Self::Perform { effect, operation, args, span, .. } => CoreExpr::Perform {
-                effect,
-                operation,
-                args: args.into_iter().map(Self::into_core).collect(),
-                span,
-            },
-            Self::Handle { body, effect, parameter, handlers, span, .. } => CoreExpr::Handle {
-                body: Box::new(body.into_core()),
-                effect,
-                parameter: parameter.map(|p| Box::new(p.into_core())),
-                handlers: handlers.into_iter().map(AetherHandler::into_core).collect(),
-                span,
-            },
-            Self::AetherCall { .. }
-            | Self::Dup { .. }
-            | Self::Drop { .. }
-            | Self::FreeShell { .. }
-            | Self::Reuse { .. }
-            | Self::DropSpecialized { .. } => {
-                panic!("Aether-only expressions cannot be projected back into semantic Core")
-            }
         }
     }
 
@@ -527,15 +437,6 @@ impl AetherAlt {
             span: alt.span,
         }
     }
-
-    fn into_core(self) -> CoreAlt {
-        CoreAlt {
-            pat: self.pat,
-            guard: self.guard.map(AetherExpr::into_core),
-            rhs: self.rhs.into_core(),
-            span: self.span,
-        }
-    }
 }
 
 impl AetherHandler {
@@ -543,27 +444,10 @@ impl AetherHandler {
         Self {
             operation: handler.operation,
             params: handler.params,
-            param_types: handler.param_types,
             state: handler.state,
-            state_ty: handler.state_ty,
             resume: handler.resume,
-            resume_ty: handler.resume_ty,
             body: AetherExpr::from_core(handler.body),
             span: handler.span,
-        }
-    }
-
-    fn into_core(self) -> CoreHandler {
-        CoreHandler {
-            operation: self.operation,
-            params: self.params,
-            param_types: self.param_types,
-            state: self.state,
-            state_ty: self.state_ty,
-            resume: self.resume,
-            resume_ty: self.resume_ty,
-            body: self.body.into_core(),
-            span: self.span,
         }
     }
 }
@@ -1128,6 +1012,18 @@ struct BoxedCore {
     cannot_yield: std::collections::HashSet<CoreBinderId>,
 }
 
+/// Gives every binder in `program` the representation of its type, which
+/// explicit boxing then changes where a position needs another.
+pub(crate) fn give_binders_reps(program: &mut CoreProgram) {
+    let CoreProgram { defs, types, .. } = program;
+    for def in defs {
+        def.binder.set_rep_from_type(types);
+        explicit_boxing::reps::binders_mut(&mut def.expr, &mut |binder| {
+            binder.set_rep_from_type(types);
+        });
+    }
+}
+
 #[allow(clippy::result_large_err)]
 fn box_and_infer_borrows(
     core: &CoreProgram,
@@ -1141,6 +1037,7 @@ fn box_and_infer_borrows(
     // not be blamed on this program.
     let _ = take_pass_failure();
     let mut semantic_core = core.clone();
+    give_binders_reps(&mut semantic_core);
     // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
     let worker_map = match (workers, interner) {
         (Some(imports), Some(interner)) => time("choose_workers", || {
