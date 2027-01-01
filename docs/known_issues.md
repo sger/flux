@@ -166,6 +166,39 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-414 — With `-O`, a wrong argument's error says "to this function" instead of naming it
+
+**Severity:** Low (wording) · **Area:** call-argument errors (`report_call_arg_mismatch`, `src/ast/type_infer/expression/calls.rs`; `build_call_arg_context_diagnostic`, `src/ast/type_infer/unification.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `vm_opt`) · **From:** fixing KI-321
+
+```flux
+fn twice(x: Int) -> Int { x + x }
+fn main() with IO { print(twice("a")) }
+```
+
+Without `-O`, E300 says "the 1st argument to `twice`" and points at its definition.
+With `-O` it says "the 1st argument to this function" and doesn't. It happens
+when the wrong call is itself an argument: as the body of a function, the same
+call is reported with the name in both. The cause isn't known yet.
+
+### KI-413 — `.name` on a value that isn't a record compiles
+
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_member_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `llvm`) · **From:** fixing [KI-322](known_issues_resolved.md#ki-322)
+
+```flux
+fn name_of(n: Int) -> String { n.name }    // VM: E1009. Native: SIGSEGV
+fn main() with IO { print(name_of(1)) }
+```
+
+On an array, native stops with "unwrap called on None" instead. When the
+object's type is known and has no such field, inference gives the access an
+unknown type and reports nothing.
+
+It can't simply be reported there, because `a.b` is also how a module's member
+is written. An access that names a missing or private member gets its own error
+later (E011, E012 and E013), and would get two. A map's `m.key` is correct too.
+
+**Workaround:** none needed in a correct program.
+
 ### KI-412 — Indexing an empty list stops the program instead of giving `None`
 
 **Severity:** Medium (loud, but a correct program stops) · **Area:** run-time indexing (`execute_index_expression`, `src/vm/index_ops.rs`; `flux_rt_index`, `runtime/c/flux_rt.c`) · **Verified:** 2027-01-01 (d4d212ac, `vm` and `llvm`) · **From:** fixing KI-321
