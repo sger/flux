@@ -2,7 +2,7 @@
 //! a Float or a Bool, and the contract of a function nobody annotated.
 
 use crate::{
-    cfg::{IrFunction, IrFunctionOrigin, IrProgram, IrType},
+    cfg::{IrFunction, IrFunctionOrigin, IrInstr, IrProgram, IrType},
     compiler::Compiler,
     core::passes::lint::LintFlags,
     diagnostics::render_diagnostics,
@@ -52,6 +52,32 @@ fn main() { apply(\(n, x) -> n > 0 && x > 1.0) }
     let closures = closures(&program);
     assert_eq!(closures.len(), 1);
     assert_eq!(param_types(closures[0]), [&IrType::Int, &IrType::Float]);
+}
+
+/// The first parameter of a handler clause is `resume`.
+#[test]
+fn a_handler_clause_s_scalar_parameters_are_known() {
+    let program = cfg(r#"
+effect Ask { ask: (Int, Float) -> Int }
+fn asks() -> Int with Ask { perform Ask.ask(1, 2.0) }
+fn main() {
+    asks() handle Ask { ask(resume, n, x) -> if x > 1.0 { resume(n + 1) } else { resume(n) } }
+}
+"#);
+    let arms: Vec<_> = program
+        .functions()
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instrs)
+        .filter_map(|instr| match instr {
+            IrInstr::HandleScope { arms, .. } => Some(arms),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(arms.len(), 1);
+    let clause = program.function(arms[0].function_id).expect("the clause is a function");
+    assert_eq!(param_types(clause)[1..], [&IrType::Int, &IrType::Float]);
 }
 
 #[test]
