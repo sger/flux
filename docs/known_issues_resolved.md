@@ -6,6 +6,36 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-410 — An `assert_throws` that isn't a function's last expression is deleted, so a failing test passes — FIXED 2027-01-01
+
+**Severity:** High (a test that should fail passes) · **Area:** which primitives a Core pass may drop (`primop_effect_class`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (054dc5fc, `vm`; 57522034, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** planning Phase 4 of proposal 0213
+
+```flux
+import Flow.Assert exposing (..)
+
+fn main() with IO {
+    assert_throws(\() -> 1, "boom")
+    print("after")
+}
+```
+
+The function doesn't panic, so the program should stop with E1009. It printed
+`"after"` and succeeded. `let _ = assert_throws(...)` was lost too, and so was what
+the function does, such as printing. `Flow.FTest.throws` never checked anything,
+because its call ends in `;`. As a function's last expression, the same call
+worked.
+
+The passes drop a `let` that nothing uses if its value does nothing. They decided
+that for a primitive by its effect label, and took one without a label as
+something that only computes. `assert_throws` is such a primitive and has no
+label. Neither have the task, fiber, channel, TCP and HTTP ones, but the library
+calls those through functions, which the passes keep.
+
+**Fixed** by listing the primitives that only compute (`only_computes`). One without a label that
+isn't on the list is kept, so a new primitive is never dropped by default. Tests:
+`assert_throws_statement_fails_ki410.flx`, `assert_throws_statement_runs_ki410.flx` and
+`a_primitive_is_dropped_only_if_it_just_computes_ki410`.
+
 ### KI-372 — An instance's method may do IO that its class doesn't declare — FIXED 2027-01-01
 
 **Severity:** High (a function typed as pure prints) · **Area:** type classes: the check of an instance's effects (`src/compiler/passes/class_method_effects.rs`) and of a method's body (`src/ast/type_infer/effects.rs`) · **Verified:** 2026-12-27 (8c512f57, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-353](#ki-353)
