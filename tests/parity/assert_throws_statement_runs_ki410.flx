@@ -1,0 +1,22 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-410. An `assert_throws` whose result nothing uses was deleted, with
+//      all that its function does.
+// parity-expected-stdout-begin
+// "a statement"
+// "a let"
+// "after"
+// parity-expected-stdout-end
+
+import Flow.Assert exposing (..)
+
+fn prints_then_panics(text: String) -> Int with IO {
+    print(text)
+    panic("boom")
+}
+
+fn main() with IO {
+    assert_throws(\() -> prints_then_panics("a statement"), "boom")
+    let _ = assert_throws(\() -> prints_then_panics("a let"), "boom")
+    print("after")
+}
