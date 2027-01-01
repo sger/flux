@@ -1,0 +1,54 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-372. An instance's method has its class's effects without repeating
+//      them, may do less, and may handle an effect of its own.
+// parity-expected-stdout-begin
+// "the class's effects"
+// 1
+// "fewer effects"
+// 2
+// 1
+// 2
+// 3
+// 11
+// 43
+// "the class's effects"
+// "default"
+// 4
+// "fewer effects"
+// 7
+// parity-expected-stdout-end
+
+effect Ask { ask: () -> Int }
+
+class Greet<a> {
+    fn greet(x: a) -> Int with IO
+    fn both(x: a, f: (Int) -> Int with |e) -> Int with |e
+    fn pure_one(x: a) -> Int
+    fn left_to_the_class(x: a) -> Int with Console { print("default"); 1 }
+}
+
+instance Greet<Int> {
+    fn greet(x) { print("the class's effects"); x }
+    fn both(x, f) { f(f(x)) }
+    fn pure_one(x) { (perform Ask.ask() + x) handle Ask { ask(resume) -> resume(41) } }
+}
+
+instance Greet<Bool> {
+    fn greet(x) with Console { print("fewer effects"); 2 }
+    fn both(x, f) { f(10) }
+    fn pure_one(x) { if x { 1 } else { 0 } }
+    fn left_to_the_class(x) { 5 }
+}
+
+fn through_a_bound<a: Greet>(x: a) -> Int with IO { greet(x) + left_to_the_class(x) }
+
+fn main() with IO {
+    print(greet(1))
+    print(greet(true))
+    print(both(1, \n -> do { print(n); n + 1 }))
+    print(both(true, \n -> n + 1))
+    print(pure_one(1) + pure_one(true))
+    print(through_a_bound(3))
+    print(through_a_bound(false))
+}

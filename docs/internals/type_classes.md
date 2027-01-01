@@ -24,7 +24,7 @@ AST: class, instance, function, data, and expression declarations
   +--> ClassEnv collection and validation
   |      - ClassDef and InstanceDef
   |      - ClassId ownership and module visibility
-  |      - method signatures, defaults, contexts, and effect floors
+  |      - method signatures, defaults, contexts, and effects
   |
   +--> HM type inference
   |      - inferred types and schemes

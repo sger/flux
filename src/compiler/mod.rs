@@ -2822,7 +2822,8 @@ impl Compiler {
                             self.symbol_table.define(qualified, Span::default());
                         }
                         self.preloaded_imported_globals.insert(qualified);
-                        let scheme = class_def.method_scheme(method, &self.interner);
+                        let mut scheme = class_def.method_scheme(method, &self.interner);
+                        self.expand_scheme_effect_aliases(&mut scheme);
                         self.cached_member_schemes.insert((module_name, method.name), scheme);
                         self.module_function_visibility.insert((module_name, method.name), true);
                     }
@@ -4216,8 +4217,17 @@ impl Compiler {
                     // `Async` as a single atom otherwise, while the argument's
                     // own contract is decomposed, and the row solver reports
                     // the two as disjoint (E422). See KI-094.
+                    //
+                    // @KI-407: type aliases first, as one may stand for a
+                    // function type. The expansion pass reports a bad one.
                     let expand = |ty: &TypeExpr| {
                         let mut ty = ty.clone();
+                        crate::ast::expand_type_aliases::expand_type(
+                            &mut ty,
+                            &self.transparent_type_aliases,
+                            "",
+                            &mut Vec::new(),
+                        );
                         crate::ast::expand_effect_aliases::expand_type_effect_aliases(
                             &mut ty,
                             &self.effect_row_aliases,
@@ -4642,6 +4652,14 @@ impl Compiler {
             exposed_schemes.insert(*name, scheme.clone());
         }
 
+        // An imported class's methods are typed from its declaration, where
+        // `with IO` is still written so.
+        for (name, scheme) in &mut exposed_schemes {
+            if crate::types::class_env::is_generated_instance_method(self.interner.resolve(*name)) {
+                self.expand_scheme_effect_aliases(scheme);
+            }
+        }
+
         let class_env =
             if self.class_env.classes.is_empty() { None } else { Some(self.class_env.clone()) };
 
@@ -4687,11 +4705,24 @@ impl Compiler {
                     method.name,
                 ) == Some(class.class_id());
                 if unique {
-                    schemes
-                        .entry(method.name)
-                        .or_insert_with(|| class.method_scheme(method, &self.interner));
+                    schemes.entry(method.name).or_insert_with(|| {
+                        let mut scheme = class.method_scheme(method, &self.interner);
+                        self.expand_scheme_effect_aliases(&mut scheme);
+                        scheme
+                    });
                 }
             }
+        }
+    }
+
+    fn expand_scheme_effect_aliases(&self, scheme: &mut Scheme) {
+        // Few name one, and this runs for every method each module can see.
+        let is_alias = |effect| self.effect_row_aliases.contains_key(&effect);
+        if scheme.infer_type.has_effect(&is_alias) {
+            scheme.infer_type = crate::ast::type_infer::expand_type_effect_aliases(
+                &scheme.infer_type,
+                &self.effect_row_aliases,
+            );
         }
     }
 
@@ -5918,11 +5949,23 @@ impl Compiler {
     }
 
     fn infer_argument_effect_row_from_hm(&mut self, argument: &Expression) -> Option<EffectRow> {
-        let HmExprTypeResult::Known(InferType::Fun(_, _, effects)) =
-            self.hm_expr_type_strict_path(argument)
+        let HmExprTypeResult::Known(_) = self.hm_expr_type_strict_path(argument) else {
+            return None;
+        };
+        self.inferred_function_row(argument)
+    }
+
+    /// The effects of the function `argument` is, as inferred.
+    ///
+    /// @KI-406: a parameter's declared row is found by name, and a `let` or a
+    /// pattern may have given the name to another function since. The inferred
+    /// type is that of the one in scope.
+    pub(super) fn inferred_function_row(&mut self, argument: &Expression) -> Option<EffectRow> {
+        let Some(InferType::Fun(_, _, effects)) = self.hm_expr_types.get(&argument.expr_id())
         else {
             return None;
         };
+        let effects = effects.clone();
 
         let mut row = EffectRow::default();
         row.atoms.extend(effects.concrete().iter().copied());
@@ -8430,14 +8473,21 @@ impl Compiler {
         self.function_param_effect_rows.last().and_then(|rows| rows.get(&name).cloned())
     }
 
+    /// The effect rows of the function-typed names a function's body can hand
+    /// on: its own parameters, and those of the functions around it.
+    ///
+    /// @KI-406: without the outer ones, a nested function that handed on an
+    /// outer callback was refused (E419), whatever it declared.
     pub(super) fn build_param_effect_rows(
         &self,
         parameters: &[Symbol],
         parameter_types: &[Option<TypeExpr>],
     ) -> HashMap<Symbol, effect_rows::EffectRow> {
-        let mut rows = HashMap::new();
+        let mut rows = self.function_param_effect_rows.last().cloned().unwrap_or_default();
         for (index, param) in parameters.iter().enumerate() {
             let Some(Some(TypeExpr::Function { effects, .. })) = parameter_types.get(index) else {
+                // It may shadow an outer callback.
+                rows.remove(param);
                 continue;
             };
             rows.insert(*param, effect_rows::EffectRow::from_effect_exprs(effects));

@@ -78,6 +78,9 @@ pub enum CoreLintErrorKind {
     /// Rule 7: an operation's arguments, or a handler's clauses, don't match
     /// its declaration.
     OperationMismatch,
+    /// Rules 9 to 12: a function performs an effect that its type, or the
+    /// place it is used, doesn't allow.
+    EffectMismatch,
 }
 
 /// Which checks a lint runs, as GHC's `LintFlags` switch checks by pass.

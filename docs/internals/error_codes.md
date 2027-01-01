@@ -131,7 +131,7 @@ Flux uses stable error codes for all diagnostics. Codes are prefixed `E` (error)
 | <a id="e449"></a>`E449` | `ORPHAN_INSTANCE` | Instance declared outside the class's or type's module |
 | <a id="e450"></a>`E450` | `PUBLIC_INSTANCE_OF_PRIVATE_CLASS` | Public instance implements a private class |
 | <a id="e451"></a>`E451` | `PUBLIC_CLASS_LEAKS_PRIVATE_TYPE` | Public class signature exposes a private type |
-| <a id="e452"></a>`E452` | `INSTANCE_METHOD_EFFECT_FLOOR` | Instance method demands more effects than the class allows |
+| <a id="e452"></a>`E452` | `INSTANCE_METHOD_EFFECT` | Instance method declares an effect that its class doesn't |
 | <a id="e453"></a>`E453` | `SEALED_CLASS_INSTANCE` | Instance declared for a sealed class |
 | <a id="e454"></a>`E454` | `OVERLAPPING_INSTANCES` | Multiple instances match one predicate |
 | <a id="e455"></a>`E455` | `PUBLIC_INSTANCE_HAS_PRIVATE_HEAD` | Public instance's head type is private |

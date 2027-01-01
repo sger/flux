@@ -9,18 +9,20 @@ module EqAuditLogExample.App.Users {
     }
 
     public instance Comparable<UserId> {
-        fn same(a, b) with AuditLog {
+        fn same(a, b) {
             let extract: (UserId) -> Int = \(user: UserId) ->
             match user {
                 UserId(x) -> x,
                 _ -> 0
             }
-            perform AuditLog.record("comparing users")
             extract(a) == extract(b)
         }
     }
 
     public fn users_equal(a: UserId, b: UserId) -> Bool with AuditLog {
+        // `Comparable` says that comparing does nothing, so its instance can't
+        // write to the log.
+        perform AuditLog.record("comparing users")
         Comparable.same(a, b)
     }
 }

@@ -3663,7 +3663,7 @@ letrec uses : () -> (Int, String, Bool, Float) =
 λ.
     let keep: forall a, b. (a) -> <b> a = Λa, b. λy: a.
       (y : a)
-    MakeTuple((same@[Int] : (Int) -> Int)(1), (same@[String] : (String) -> String)("s"), (keep@[Bool, <c>] : (Bool) -> <c> Bool)(true), (keep@[Float, <c>] : (Float) -> <c> Float)(2.5))"#
+    MakeTuple((same@[Int] : (Int) -> Int)(1), (same@[String] : (String) -> String)("s"), (keep@[Bool, <c>] : (Bool) -> <c> Bool)(true), (keep@[Float, <d>] : (Float) -> <d> Float)(2.5))"#
     );
 }
 
@@ -3680,13 +3680,13 @@ fn uses() { pick(1, \y -> y + 1, 2) }
     );
     assert_eq!(
         core,
-        "letrec pick : forall a. (Int, (Int) -> <a> Int, Int) -> Int =
-Λa. λn: Int, f: (Int) -> <a> Int, x: Int.
+        "letrec pick : (Int, (Int) -> Int, Int) -> Int =
+λn: Int, f: (Int) -> Int, x: Int.
     case ICmpEq((n : Int), 0) of
       true →
         (x : Int)
       _ →
-        (f : (Int) -> <a> Int)((x : Int))"
+        (f : (Int) -> Int)((x : Int))"
     );
 }
 

@@ -1,0 +1,94 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-272's other side. A call through a function value is fine where
+//      the function declares its effects or handles them, and a pure function
+//      needs nothing, also through `|e`.
+// parity-expected-stdout-begin
+// "x"
+// 1
+// "x"
+// 1
+// "x"
+// 1
+// "x"
+// "x"
+// 2
+// 5
+// 3
+// 4
+// 8
+// [2, 3]
+// 12
+// "x"
+// 1
+// "x"
+// "x"
+// 2
+// 1
+// 2
+// [2, 3]
+// 14
+// parity-expected-stdout-end
+import Flow.List as List
+
+effect Ask { ask: () -> Int }
+
+fn noisy() -> Int with IO { print("x"); 1 }
+
+fn asks() -> Int with Ask { perform Ask.ask() }
+
+fn through_let() -> Int with IO { let g = noisy; g() }
+
+fn through_parameter(g: () -> Int with IO) -> Int with IO { g() }
+
+fn through_field() -> Int with IO { (noisy, 1).0() }
+
+fn twice(g: (() -> Int with |e)) -> Int with |e { g() + g() }
+
+fn handled() -> Int {
+    let g = asks
+    g() handle Ask { ask(resume) -> resume(5) }
+}
+
+fn pure_let(n: Int) -> Int { let g = \x -> x + 1; g(n) }
+
+fn pure_through_a_row() -> Int { twice(\() -> 2) }
+
+fn unannotated(f, x) { f(x) }
+
+fn twice_asks() -> Int with Ask { twice(asks) }
+
+fn nested(g: (() -> Int with |e)) -> Int with |e {
+    fn inner() -> Int with |e { g() }
+    inner()
+}
+
+fn wrapped_in_a_lambda() -> Int with IO { let g = noisy; twice(\() -> g()) }
+
+fn says(x: Int) -> Int with IO { print(x); x + 1 }
+
+fn mapped(xs: List<Int>, g: (Int) -> Int with IO) -> List<Int> with IO {
+    List.map(xs, \x -> g(x))
+}
+
+fn wrapped_and_handled() -> Int {
+    let g = asks
+    twice(\() -> g()) handle Ask { ask(resume) -> resume(7) }
+}
+
+fn main() with IO {
+    print(through_let())
+    print(through_parameter(noisy))
+    print(through_field())
+    print(twice(noisy))
+    print(handled())
+    print(pure_let(2))
+    print(pure_through_a_row())
+    print(unannotated(\x -> x * 2, 4))
+    print(List.map([1, 2], \x -> x + 1))
+    print(twice_asks() handle Ask { ask(resume) -> resume(6) })
+    print(nested(noisy))
+    print(wrapped_in_a_lambda())
+    print(mapped([1, 2], says))
+    print(wrapped_and_handled())
+}

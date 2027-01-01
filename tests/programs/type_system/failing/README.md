@@ -371,7 +371,7 @@ These fixtures are expected to fail and are useful for validating diagnostics.
 
 | Context | Expected | Fixture |
 |---|---|---|
-| `let p = print; p(...)` in typed pure function | Allow | `../205_effect_alias_print_in_pure_function_ok.flx` |
+| `let p = print; p(...)` in typed pure function | Reject (`E400`) | `211_effect_alias_print_in_pure_function_e400.flx` |
 | `let p = print; p(...)` in `with Time` function | Reject (`E400`) | `40_effect_alias_print_in_time_function.flx` |
 | `let n = now_ms; n()` in `with IO` function | Reject (`E400`) | `41_effect_alias_now_ms_in_io_function.flx` |
 

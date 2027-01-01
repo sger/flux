@@ -1474,6 +1474,8 @@ Defined by `EffectExpr` in [src/syntax/effect_expr.rs](../../../src/syntax/effec
 
 #### Semantic model — the class declaration is a *floor*, not a ceiling
 
+> **Reversed on 2027-01-01** ([KI-372](../../known_issues_resolved.md#ki-372)). A class's effects are now the most its instances may have, as in Haskell, and `E452` reports an instance that adds one. The rest of this phase describes the rule as it was. The current one is in [effect_row_system.md](../../internals/effect_row_system.md), section 7.
+
 This is the load-bearing design choice. When a class method declares an effect row `C` and an instance method declares row `I`, the relationship is:
 
 > **`C ⊆ I`** — the instance must include every effect the class promises, and may add more.

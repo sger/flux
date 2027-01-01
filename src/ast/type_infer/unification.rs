@@ -148,7 +148,8 @@ impl<'a> InferCtx<'a> {
         // `InferType::Var(_)` on the expected side, which fails the concrete
         // guard. Allow them through explicitly — they are always actionable.
         let is_rigid = matches!(error.kind, UnifyErrorKind::RigidBind(_));
-        if !is_rigid && (!error.expected.is_concrete() || !error.actual.is_concrete()) {
+        let is_known = is_rigid || self.argument_performs_more(error);
+        if !is_known && (!error.expected.is_concrete() || !error.actual.is_concrete()) {
             let expected_shape = Self::outer_type_shape(&error.expected);
             let actual_shape = Self::outer_type_shape(&error.actual);
             if expected_shape.is_none() || actual_shape.is_none() || expected_shape == actual_shape
@@ -164,6 +165,23 @@ impl<'a> InferCtx<'a> {
             hasher.finish()
         };
         self.seen_error_keys.insert(key)
+    }
+
+    /// Whether `error` is a function argument that performs an effect its
+    /// parameter's type doesn't allow.
+    ///
+    /// @KI-272: no later inference can undo that, so it is reported even when
+    /// the rest of the two types isn't known.
+    fn argument_performs_more(&self, error: &UnifyError) -> bool {
+        let (InferType::Fun(_, _, allowed), InferType::Fun(_, _, performed)) =
+            (&error.expected, &error.actual)
+        else {
+            return false;
+        };
+        error.effect_row
+            && matches!(error.detail, UnifyErrorDetail::FunParamMismatch { .. })
+            && allowed.apply_row_subst(&self.subst).tail().is_none()
+            && !self.missing_effects(performed, allowed).is_empty()
     }
 
     /// Build function-detail mismatch diagnostics when available.

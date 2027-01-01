@@ -1,0 +1,39 @@
+// parity: vm, llvm
+// expect: success
+// bug: KI-407. A function whose callback's type is written with a type alias
+//      could not declare the callback's `|e`: every call of it was refused
+//      with E419.
+// parity-expected-stdout-begin
+// 5
+// "called"
+// 7
+// "called"
+// 9
+// parity-expected-stdout-end
+
+effect Ask { ask: () -> Int }
+
+alias Asking<a, b, e> = (a) -> b with Ask | e
+
+fn apply<e>(f: Asking<Int, Int, e>, x: Int) -> Int with Ask | e { f(x) }
+
+// The alias's own name for the row isn't the function's.
+alias Named<a, b, r> = (a) -> b with Ask | r
+
+fn apply_named<e>(f: Named<Int, Int, e>, x: Int) -> Int with Ask | e { f(x) }
+
+fn only_asks(x: Int) -> Int with Ask { x + perform Ask.ask() }
+
+fn also_prints(x: Int) -> Int with Ask, Console { print("called"); x + perform Ask.ask() }
+
+fn asks() -> Int with Ask { apply(only_asks, 4) }
+
+fn prints() -> Int with Ask, Console { apply(also_prints, 5) }
+
+fn prints_named() -> Int with Ask, Console { apply_named(also_prints, 6) }
+
+fn main() with IO {
+    print(asks() handle Ask { ask(resume) -> resume(1) })
+    print(prints() handle Ask { ask(resume) -> resume(2) })
+    print(prints_named() handle Ask { ask(resume) -> resume(3) })
+}

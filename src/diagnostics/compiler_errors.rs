@@ -1308,18 +1308,16 @@ pub const PUBLIC_INSTANCE_OF_PRIVATE_CLASS: ErrorCode = ErrorCode {
     ),
 };
 
-/// Proposal 0151, Phase 4a: floor-semantics violation. An `instance`
-/// method declares an effect row that is *narrower* than the class
-/// method's declared row. The class row is a *floor*: implementing
-/// methods must declare at least every effect the class declared.
-pub const INSTANCE_METHOD_EFFECT_FLOOR: ErrorCode = ErrorCode {
+/// An `instance` method's `with` lists an effect that the class's method
+/// doesn't. A caller sees only the class.
+pub const INSTANCE_METHOD_EFFECT: ErrorCode = ErrorCode {
     code: "E452",
-    title: "INSTANCE METHOD MISSING CLASS EFFECT",
+    title: "INSTANCE METHOD EFFECT NOT IN CLASS",
     error_type: ErrorType::Compiler,
-    message: "Instance method `{}` is missing class-declared effect `{}`.",
+    message: "Instance method `{}` has the effect `{}`, which its class doesn't declare.",
     hint: Some(
-        "Add the missing effect to the instance method's `with` clause, \
-         or remove it from the class declaration if it should not be required.",
+        "Declare the effect on the method in the class, or handle it in the \
+         instance method.",
     ),
 };
 

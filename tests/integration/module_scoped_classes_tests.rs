@@ -747,7 +747,7 @@ module Phase3.Shadow {
     );
 }
 
-// ── Phase 4a: instance-method effect floor (E452) ────────────────────
+// ── An instance's method does no more than its class declares (E452) ──
 
 /// Returns `true` if any rendered diagnostic carries the E452 code.
 fn has_e452(diags: &[flux::diagnostics::Diagnostic]) -> bool {
@@ -760,267 +760,69 @@ fn has_e400(diags: &[flux::diagnostics::Diagnostic]) -> bool {
     rendered.contains("E400")
 }
 
-#[test]
-fn instance_method_missing_class_effect_fires_e452() {
-    // The class declares `with IO` on `eq`, but the instance method drops
-    // it. Floor semantics: instance row must be a superset of class row.
-    let source = r#"
-effect IO {
-    log: String -> ()
+/// `Eq` with `class_effects`, and its instance for `Int` with
+/// `instance_effects`, which are each a `with` clause or empty.
+fn eq_with_effects(class_effects: &str, instance_effects: &str) -> String {
+    format!(
+        r#"
+effect Time {{ now: () -> Int }}
+effect Audit {{ audit: String -> () }}
+
+class Eq<a> {{ fn eq(x: a, y: a) -> Bool {class_effects} }}
+
+instance Eq<Int> {{ fn eq(x, y) {instance_effects} {{ x == y }} }}
+"#
+    )
 }
 
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool with IO
+/// The same in a module of its own.
+fn in_module(source: &str) -> String {
+    format!("module Methods.Effects {{\n{source}\n}}\n")
 }
 
-instance Eq<Int> {
-    fn eq(x, y) { x == y }
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        has_e452(&diags),
-        "instance method dropping a class-declared effect must fire E452, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn instance_method_matching_class_effect_does_not_fire_e452() {
-    // Both class and instance declare `with IO` — floor is satisfied.
-    let source = r#"
-effect IO {
-    log: String -> ()
-}
-
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool with IO
-}
-
-instance Eq<Int> {
-    fn eq(x, y) with IO { x == y }
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        !has_e452(&diags),
-        "matching effect rows must not fire E452, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn instance_method_adding_extra_effect_does_not_fire_e452() {
-    // Floor semantics: instance may declare *more* effects than the
-    // class. Class declares `with IO`, instance declares `with IO, Audit`.
-    let source = r#"
-effect IO {
-    log: String -> ()
-}
-
-effect Audit {
-    audit: String -> ()
-}
-
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool with IO
-}
-
-instance Eq<Int> {
-    fn eq(x, y) with IO, Audit { x == y }
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        !has_e452(&diags),
-        "instance adding effects beyond the class floor must not fire E452, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn class_with_no_effect_clause_imposes_no_floor() {
-    // Class method has no `with` clause. Instance is free to declare
-    // anything, including a `with` clause — no E452.
-    let source = r#"
-effect IO {
-    log: String -> ()
-}
-
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool
-}
-
-instance Eq<Int> {
-    fn eq(x, y) with IO { x == y }
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        !has_e452(&diags),
-        "no class floor means no E452 regardless of instance effects, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn module_scoped_class_with_effect_floor_violation_fires_e452() {
-    // Same rule must hold inside a module body — the walker recurses.
-    let source = r#"
-module Phase4.Floor {
-    effect IO {
-        log: String -> ()
-    }
-
-    class Eq<a> {
-        fn eq(x: a, y: a) -> Bool with IO
-    }
-
-    instance Eq<Int> {
-        fn eq(x, y) { x == y }
-    }
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        has_e452(&diags),
-        "floor violation inside a module body must still fire E452, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn module_scoped_class_with_effect_floor_satisfied_does_not_fire_e452() {
-    let source = r#"
-module Phase4.FloorOk {
-    effect IO {
-        log: String -> ()
-    }
-
-    class Eq<a> {
-        fn eq(x: a, y: a) -> Bool with IO
-    }
-
-    instance Eq<Int> {
-        fn eq(x, y) with IO { x == y }
-    }
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        !has_e452(&diags),
-        "module-scoped class with satisfied floor must not fire E452, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn resolved_class_call_propagates_instance_effect_row_to_caller() {
-    let source = r#"
-effect Audit {
-    record: String -> ()
-}
-
-effect Time {
-    now: () -> Int
-}
-
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool
-}
-
-instance Eq<Int> {
-    fn eq(x, y) with Audit { x == y }
-}
-
-fn caller() -> Bool with Time {
-    eq(1, 2)
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        has_e400(&diags),
-        "resolved class call should propagate the instance effect row to the caller, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn resolved_class_call_succeeds_when_caller_declares_instance_effect() {
-    let source = r#"
-effect Audit {
-    record: String -> ()
-}
-
-class Eq<a> {
-    fn eq(x: a, y: a) -> Bool
-}
-
-instance Eq<Int> {
-    fn eq(x, y) with Audit { x == y }
-}
-
-fn caller() -> Bool with Audit {
-    eq(1, 2)
-}
-"#;
-    let diags = compile_source(source);
-    assert!(
-        !has_e400(&diags),
-        "caller declaring the resolved instance effect row should not fire E400, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
-}
-
-#[test]
-fn resolved_class_call_propagates_instance_effect_row_through_intermediate_functions() {
-    let source = r#"
-effect AuditLog {
-    record: String -> ()
-}
-
-data UserId {
-    UserId(Int)
-}
-
-class Comparable<a> {
-    fn same(x: a, y: a) -> Bool
-}
-
-instance Comparable<Int> {
-    fn same(x, y) { x == y }
-}
-
-instance Comparable<UserId> {
-    fn same(a, b) with AuditLog {
-        perform AuditLog.record("compare users")
-        match (a, b) {
-            (UserId(x), UserId(y)) -> x == y,
-            _ -> false
-        }
+#[track_caller]
+fn assert_e452(class_effects: &str, instance_effects: &str, expected: bool) {
+    let source = eq_with_effects(class_effects, instance_effects);
+    for source in [in_module(&source), source] {
+        let diags = compile_source(&source);
+        assert_eq!(
+            has_e452(&diags),
+            expected,
+            "{}",
+            render_diagnostics(&diags, Some(&source), None)
+        );
     }
 }
 
-fn ints_equal(x: Int, y: Int) -> Bool {
-    same(x, y)
+#[test]
+fn instance_method_has_its_classes_effects_without_repeating_them() {
+    assert_e452("with Audit", "", false);
+    assert_e452("with Audit", "with Audit", false);
 }
 
-fn users_equal(a: UserId, b: UserId) -> Bool with AuditLog {
-    same(a, b)
+#[test]
+fn instance_method_may_do_less_than_its_class_declares_ki372() {
+    assert_e452("with Audit, Time", "with Audit", false);
 }
 
-fn main() -> Bool with AuditLog {
-    let int_ok = ints_equal(1, 2)
-    let user_ok = users_equal(UserId(1), UserId(2))
-    int_ok == user_ok
+#[test]
+fn instance_method_may_not_do_more_than_its_class_declares_ki372() {
+    assert_e452("with Audit", "with Audit, Time", true);
+    assert_e452("", "with Audit", true);
 }
-"#;
-    let diags = compile_source(source);
-    assert!(
-        !has_e400(&diags) && !has_e452(&diags),
-        "pure and effectful intermediate helpers should compile side-by-side, got: {}",
-        render_diagnostics(&diags, Some(source), None)
-    );
+
+/// The caller can't see which instance it gets through a bound, so the class
+/// alone says what it needs.
+#[test]
+fn a_method_call_needs_its_classes_effects_whatever_the_instance_does_ki372() {
+    for (caller_effects, is_refused) in [("with Time", true), ("with Audit", false)] {
+        let source = eq_with_effects("with Audit", "")
+            + &format!("fn caller() -> Bool {caller_effects} {{ eq(1, 2) }}\n");
+        let diags = compile_source(&source);
+        let rendered = render_diagnostics(&diags, Some(&source), None);
+        assert_eq!(has_e400(&diags), is_refused, "{rendered}");
+        assert!(!has_e452(&diags), "{rendered}");
+    }
 }
 
 #[test]

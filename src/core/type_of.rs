@@ -13,16 +13,61 @@ use super::{
     CorePrimOp, CoreProgram, CoreType, DictTable, TypeId, TypeTable, passes::lint::types::Globals,
     signatures::Signature,
 };
-use crate::syntax::Identifier;
+use crate::{
+    syntax::Identifier,
+    types::{TypeVarId, kind::Kind},
+};
 
 /// What an operation's name stands for: its signature, by effect and name.
 pub type Operations = HashMap<(Identifier, Identifier), CoreType>;
+
+/// The declared types of the `intrinsic fn`s a program's primitives were calls
+/// to.
+pub type Primitives = HashMap<CorePrimOp, Option<CoreType>>;
+
+/// What some code does: the effects it performs, and the row variables of the
+/// functions it calls.
+#[derive(Debug, Default)]
+pub struct Effects {
+    pub labels: Vec<Identifier>,
+    pub tails: Vec<TypeVarId>,
+}
+
+impl Effects {
+    pub fn add(&mut self, other: &Effects) {
+        self.add_all(&other.labels, &other.tails);
+    }
+
+    /// Adds the effects of calling a function of row `row`.
+    pub fn add_row(&mut self, row: &CoreEffectRow) {
+        self.add_all(row.labels(), row.tail().as_slice());
+    }
+
+    fn add_all(&mut self, labels: &[Identifier], tails: &[TypeVarId]) {
+        for label in labels {
+            if !self.labels.contains(label) {
+                self.labels.push(*label);
+            }
+        }
+        for tail in tails {
+            if !self.tails.contains(tail) {
+                self.tails.push(*tail);
+            }
+        }
+    }
+
+    /// Leaves what a handler of `effect` around the code lets through.
+    pub fn handled(&mut self, effect: Identifier) {
+        self.labels.retain(|label| *label != effect);
+    }
+}
 
 /// Works out types in one program, with the binders around the expression
 /// being looked at.
 pub struct TypeOf<'a> {
     pub types: &'a mut TypeTable,
     pub operations: &'a Operations,
+    primitives: &'a Primitives,
     dicts: &'a DictTable,
     assocs: &'a AssocTable,
     globals: &'a Globals,
@@ -37,6 +82,7 @@ impl<'a> TypeOf<'a> {
         Self {
             types: &mut program.types,
             operations: &program.operations,
+            primitives: &program.primitives,
             dicts: &program.dicts,
             assocs: &program.assocs,
             globals,
@@ -142,9 +188,10 @@ impl<'a> TypeOf<'a> {
                         self.types.get(ty).clone()
                     }
                 };
+                let row = self.under(params.iter().copied(), |types| types.row_of_body(body));
                 let param = |param: &CoreBinder| param.ty.unwrap_or(TypeId::UNKNOWN);
                 let params = params.iter().map(|p| self.types.get(param(p)).clone()).collect();
-                let ty = CoreType::Function(params, CoreEffectRow::pure(), Box::new(result));
+                let ty = CoreType::Function(params, row, Box::new(result));
                 self.types.intern(ty)
             }
             CoreExpr::App { func, .. } => {
@@ -205,6 +252,95 @@ impl<'a> TypeOf<'a> {
         })
     }
 
+    /// The row of a function whose body is `body`. A row has one variable, so
+    /// one that needs more isn't known.
+    fn row_of_body(&mut self, body: &CoreExpr) -> CoreEffectRow {
+        let mut effects = Effects::default();
+        self.effects(body, &mut effects);
+        let tail = match effects.tails.as_slice() {
+            [] => None,
+            [tail] => Some(*tail),
+            _ => unknown_row().tail(),
+        };
+        CoreEffectRow::new(effects.labels, tail)
+    }
+
+    /// Adds what running `expr` does to `out`.
+    fn effects(&mut self, expr: &CoreExpr, out: &mut Effects) {
+        match expr {
+            // Making a function doesn't call it.
+            CoreExpr::Lam { .. } => return,
+            CoreExpr::App { func, .. } => {
+                // As in the lint, the callee's own type is the exact one.
+                let row = self.row_of(func.untyped()).or_else(|| self.row_of(func));
+                out.add_row(&row.unwrap_or_else(unknown_row));
+            }
+            CoreExpr::Perform { effect, .. } => {
+                out.add_row(&CoreEffectRow::new([*effect], None));
+            }
+            CoreExpr::Typed { expr, ty, .. } => {
+                if let CoreExpr::PrimOp { op, args, .. } = expr.as_ref() {
+                    let args: Vec<_> = args.iter().map(|arg| self.type_of(arg)).collect();
+                    let args = args.iter().map(|arg| Some(self.types.get(*arg)));
+                    let result = self.reduced(*ty);
+                    if let Some((_, row)) = declared_primitive(self.primitives, *op, &result, args)
+                    {
+                        out.add_row(&row);
+                    }
+                }
+            }
+            CoreExpr::Handle { body, effect, parameter, handlers, .. } => {
+                let mut inside = Effects::default();
+                self.effects(body, &mut inside);
+                inside.handled(*effect);
+                out.add(&inside);
+                parameter.iter().for_each(|parameter| self.effects(parameter, out));
+                for handler in handlers {
+                    self.under(clause_binders(handler), |types| types.effects(&handler.body, out));
+                }
+                return;
+            }
+            CoreExpr::Let { var, rhs, body, .. } => {
+                self.effects(rhs, out);
+                return self.under([*var], |types| types.effects(body, out));
+            }
+            CoreExpr::LetRec { var, rhs, body, .. } => {
+                return self.under([*var], |types| {
+                    types.effects(rhs, out);
+                    types.effects(body, out);
+                });
+            }
+            CoreExpr::LetRecGroup { bindings, body, .. } => {
+                let vars: Vec<_> = bindings.iter().map(|(var, _)| *var).collect();
+                return self.under(vars, |types| {
+                    bindings.iter().for_each(|(_, rhs)| types.effects(rhs, out));
+                    types.effects(body, out);
+                });
+            }
+            CoreExpr::Case { scrutinee, alts, .. } => {
+                self.effects(scrutinee, out);
+                for alt in alts {
+                    self.under(pattern_binders(&alt.pat), |types| {
+                        alt.guard.iter().for_each(|guard| types.effects(guard, out));
+                        types.effects(&alt.rhs, out);
+                    });
+                }
+                return;
+            }
+            _ => {}
+        }
+        expr.children().into_iter().for_each(|child| self.effects(child, out));
+    }
+
+    /// The effects of calling `func`, if its type says.
+    fn row_of(&mut self, func: &CoreExpr) -> Option<CoreEffectRow> {
+        let ty = self.type_of(func);
+        match self.reduced(ty) {
+            CoreType::Function(_, row, _) => Some(row),
+            _ => None,
+        }
+    }
+
     fn reduced(&self, ty: TypeId) -> CoreType {
         match self.types.get(ty) {
             CoreType::Assoc(class, name, args) => {
@@ -263,6 +399,49 @@ impl<'a> TypeOf<'a> {
         };
         self.types.intern(ty)
     }
+}
+
+/// The row of a function Core doesn't know the type of.
+pub fn unknown_row() -> CoreEffectRow {
+    CoreEffectRow::new([], Some(TypeVarId::MAX))
+}
+
+/// The parameters and effects of `op`, called with arguments of the types
+/// `args` and returning a `result`, or `None` when it has no declaration that
+/// takes as many. A type variable the result doesn't say stands for any type,
+/// and a row variable for what the arguments do.
+pub fn declared_primitive<'t>(
+    primitives: &Primitives,
+    op: CorePrimOp,
+    result: &CoreType,
+    args: impl ExactSizeIterator<Item = Option<&'t CoreType>>,
+) -> Option<(Vec<CoreType>, CoreEffectRow)> {
+    let (vars, body) = match primitives.get(&op)?.as_ref()? {
+        CoreType::Forall(vars, body) => (vars.as_slice(), body.as_ref()),
+        body => (&[][..], body),
+    };
+    let CoreType::Function(params, row, returned) = body else {
+        return None;
+    };
+    if params.len() != args.len() {
+        return None;
+    }
+    if vars.is_empty() {
+        return Some((params.clone(), row.clone()));
+    }
+    let mut tys = HashMap::new();
+    returned.match_instance(result, &vars.iter().map(|(var, _)| *var).collect(), &mut tys);
+    let rows = vars.iter().filter(|(_, kind)| *kind == Kind::Effect).map(|(var, _)| *var).collect();
+    for (param, arg) in params.iter().zip(args) {
+        if let Some(arg) = arg {
+            param.match_instance(arg, &rows, &mut tys);
+        }
+    }
+    for (var, _) in vars {
+        tys.entry(*var).or_insert(CoreType::UNKNOWN);
+    }
+    let params = params.iter().map(|param| param.substitute(&tys)).collect();
+    Some((params, row.substitute(&tys)))
 }
 
 /// `polymorphic` at the types `tys`.

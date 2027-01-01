@@ -414,7 +414,7 @@ fn io_work() -> Int with IO {
     print("work")
     10
 }
-fn main() -> Unit {
+fn main() -> Unit with IO {
     let _ = run_filtered(io_work)
 }
 "#,
@@ -543,4 +543,20 @@ fn main() -> Unit with Id {
         "expected no diagnostics for polymorphic handler arm across perform instantiations, got: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn a_missing_row_is_named_the_same_every_time_ki272() {
+    // The list makes the two rows equal, so either name would be true.
+    let source = r#"
+fn f(a: (() -> Int with |x), b: (() -> Int with |y)) -> Int { let fs = [a, b]; a() }
+"#;
+    for _ in 0..20 {
+        let (result, _) = infer_program_from_source(source);
+        assert!(
+            has_diagnostic_message_fragment(&result, "requires effect `|x`"),
+            "{:?}",
+            result.diagnostics
+        );
+    }
 }

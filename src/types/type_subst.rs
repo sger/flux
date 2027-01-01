@@ -101,6 +101,11 @@ impl TypeSubst {
         self
     }
 
+    /// This substitution without its type bindings.
+    pub fn rows_only(&self) -> TypeSubst {
+        TypeSubst { row_bindings: self.row_bindings.clone(), ..TypeSubst::empty() }
+    }
+
     /// Returns `true` if neither type nor row bindings are present.
     pub fn is_empty(&self) -> bool {
         self.type_bindings.is_empty() && self.row_bindings.is_empty()

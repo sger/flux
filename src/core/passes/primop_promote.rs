@@ -350,7 +350,9 @@ impl Promoter<'_> {
 
     /// Remembers the type `func`, now the primitive `op`, was declared with,
     /// so the lint can still check the operation's arguments. Two functions
-    /// of one name may be this primitive, and then their types must agree.
+    /// of one name may be this primitive, and then their types must agree. Only
+    /// one of them may list an effect: a default handler calls the primitive as
+    /// `__primop_read_file`, and performing it again there would be wrong.
     fn record_signature(&mut self, op: CorePrimOp, func: &CoreExpr) {
         let declared = match func {
             CoreExpr::Typed { expr, .. } => match expr.as_ref() {
@@ -368,6 +370,8 @@ impl Promoter<'_> {
             .is_some_and(|known| TypeComparison::new(self.assocs, &|_| true).same(known, declared));
         if !agrees {
             *known = None;
+        } else if known.as_ref().is_some_and(|known| declared.lists_fewer_effects(known)) {
+            *known = Some(declared.clone());
         }
     }
 }

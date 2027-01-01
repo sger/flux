@@ -27,6 +27,10 @@ let h = serve_config("127.0.0.1", 8080, config, handler)
 shutdown(h)
 ```
 
+The server runs the handler, so a function that starts one also declares the
+effects its handler performs. With a handler that prints, that is `with Async,
+AsyncFail, Console`.
+
 `ServerConfig` controls connection count, maximum header/body size, and
 `request_timeout_ms`. A timed-out fixed-response handler returns `504 Gateway
 Timeout`.

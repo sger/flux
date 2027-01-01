@@ -2,7 +2,7 @@ effect Logger {
     log: String -> ()
 }
 
-fn apply(f, x) {
+fn apply<a, b>(f: ((a) -> b with |e), x: a) -> b with |e {
     f(x)
 }
 

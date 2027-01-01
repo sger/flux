@@ -214,7 +214,13 @@ Every compile also checks the types of Core (proposal 0213): after lowering,
 after each round of simplification and after normalization. `--verify-each`
 checks them after each Core pass as well. When they disagree, the error is an
 `E998` that starts "This is a compiler bug", says after which stage or pass, and
-lists each place with the rule it breaks. To look into one:
+lists each place with the rule it breaks.
+
+Effects are part of the types. A function's effect row is a limit, so code that
+does less than its row says is fine, and code that does more is a bug: a pass
+moved a `perform` out of its `handle`, or inference lost an effect.
+
+To look into a report:
 
 ```sh
 cargo run -- program.flx --no-cache --dump-core=lowered   # Core with its types

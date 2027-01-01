@@ -1,5 +1,5 @@
-//! Each value rule of the typed lint, on Core that keeps it and Core that
-//! breaks it.
+//! Each value and effect rule of the typed lint, on Core that keeps it and
+//! Core that breaks it.
 
 use super::{
     CoreLintErrorKind::{self, *},
@@ -12,7 +12,8 @@ use crate::{
     core::{passes::finish_lowering, *},
     diagnostics::position::{Position, Span},
     syntax::{
-        interner::Interner, lexer::Lexer, parser::Parser, statement::Statement, symbol::Symbol,
+        builtin_effects::PANIC, interner::Interner, lexer::Lexer, parser::Parser,
+        statement::Statement, symbol::Symbol,
     },
     types::{TypeVarId, infer_type::InferType, kind::Kind, type_env::TypeEnv},
 };
@@ -393,6 +394,264 @@ fn rule_7_a_clause_matches_its_operation_and_its_handler() {
     assert_eq!(handled(CoreType::String, CoreType::Bool, boolean()), [OperationMismatch]);
     assert_eq!(handled(CoreType::Int, CoreType::Int, boolean()), [OperationMismatch]);
     assert_eq!(handled(CoreType::Int, CoreType::Bool, int(1)), [OperationMismatch]);
+}
+
+// ── Effects ──────────────────────────────────────────────────────────────────
+
+/// A row variable a `TyLam` binds.
+const E: TypeVarId = 2;
+
+fn effect() -> Symbol {
+    Symbol::new(EFFECT)
+}
+
+/// `(params) -> result` with the effects `labels` and those of `tail`.
+fn effectful(
+    params: &[CoreType],
+    labels: &[Symbol],
+    tail: Option<TypeVarId>,
+    result: CoreType,
+) -> CoreType {
+    let row = CoreEffectRow::new(labels.iter().copied(), tail);
+    CoreType::Function(params.to_vec(), row, Box::new(result))
+}
+
+/// `() -> Bool`, performing the operation.
+fn performing() -> CoreExpr {
+    Core::lambda(Vec::new(), CoreType::Bool, perform(vec![int(1)]))
+}
+
+/// `body` under a handler that resumes the operation with `true`.
+fn handling(core: &mut Core, body: CoreExpr) -> CoreExpr {
+    let resume = core.binder(2, function(&[CoreType::Bool], CoreType::Bool));
+    let clause = CoreHandler {
+        operation: Symbol::new(OPERATION),
+        params: vec![core.binder(1, CoreType::Int)],
+        param_types: Vec::new(),
+        state: None,
+        state_ty: None,
+        resume,
+        resume_ty: None,
+        body: call(var(resume), vec![boolean()]),
+        span: s(),
+    };
+    CoreExpr::Handle {
+        body: Box::new(body),
+        effect: effect(),
+        parameter: None,
+        handlers: vec![clause],
+        span: s(),
+    }
+}
+
+/// `expr` for any effects `E`.
+fn for_any_effects(expr: CoreExpr, ty: CoreType) -> (CoreType, CoreExpr) {
+    let vars = vec![(E, Kind::Effect)];
+    let expr = CoreExpr::TyLam { vars: vars.clone(), expr: Box::new(expr), span: s() };
+    (CoreType::Forall(vars, Box::new(ty)), expr)
+}
+
+#[test]
+fn rule_9_a_lambda_does_what_its_body_does() {
+    // Bound to a variable whose type allows the effect, or doesn't.
+    let bound_as = |labels: &[Symbol]| {
+        let mut core = with_operation();
+        let f = core.binder(1, effectful(&[], labels, None, CoreType::Bool));
+        core.broken(CoreType::Int, Core::bind(f, performing(), int(1)))
+    };
+    assert_eq!(bound_as(&[effect()]), []);
+    assert_eq!(bound_as(&[]), [EffectMismatch]);
+}
+
+#[test]
+fn rule_10_a_definition_does_what_its_type_allows() {
+    let defined_as = |labels: &[Symbol], body| {
+        let lambda = Core::lambda(Vec::new(), CoreType::Bool, body);
+        let mut core = with_operation();
+        core.define(10, effectful(&[], &[effect()], None, CoreType::Bool), performing());
+        core.broken(effectful(&[], labels, None, CoreType::Bool), lambda)
+    };
+    let calls = || {
+        let mut core = with_operation();
+        call(var(core.binder(10, CoreType::Bool)), Vec::new())
+    };
+    assert_eq!(defined_as(&[effect()], perform(vec![int(1)])), []);
+    assert_eq!(defined_as(&[], perform(vec![int(1)])), [EffectMismatch]);
+    // A call does what the function called does.
+    assert_eq!(defined_as(&[effect()], calls()), []);
+    assert_eq!(defined_as(&[], calls()), [EffectMismatch]);
+    // A row is a limit: a function may do less.
+    assert_eq!(defined_as(&[effect()], boolean()), []);
+}
+
+/// What the rules are for: a pass that moves a `perform` out from under its
+/// handler leaves a function doing what its type says it doesn't.
+#[test]
+fn rule_10_a_perform_stays_under_its_handler() {
+    let defined = |body: fn(&mut Core) -> CoreExpr| {
+        let mut core = with_operation();
+        let lambda = Core::lambda(Vec::new(), CoreType::Bool, body(&mut core));
+        core.broken(function(&[], CoreType::Bool), lambda)
+    };
+    let kept = defined(|core| handling(core, perform(vec![int(1)])));
+    assert_eq!(kept, []);
+    let moved = defined(|core| {
+        let x = core.binder(5, CoreType::Bool);
+        let handled = handling(core, var(x));
+        Core::bind(x, perform(vec![int(1)]), handled)
+    });
+    assert_eq!(moved, [EffectMismatch]);
+    // A clause runs outside the handler it belongs to.
+    let in_a_clause = defined(|core| {
+        let mut handled = handling(core, boolean());
+        let CoreExpr::Handle { handlers, .. } = &mut handled else { unreachable!() };
+        handlers[0].body = perform(vec![int(1)]);
+        handled
+    });
+    assert_eq!(in_a_clause, [EffectMismatch]);
+}
+
+#[test]
+fn rule_11_a_function_passed_does_no_more_than_its_parameter_allows() {
+    let passed = |allowed: &[Symbol], found: &[Symbol]| {
+        let mut core = with_operation();
+        let callback = effectful(&[], allowed, None, CoreType::Bool);
+        let taken = core.binder(11, callback.clone());
+        let apply = Core::lambda(vec![taken], CoreType::Int, int(1));
+        let apply = core.define(10, function(&[callback], CoreType::Int), apply);
+        let f = core.binder(1, effectful(&[], found, None, CoreType::Bool));
+        let body = Core::lambda(vec![f], CoreType::Int, call(var(apply), vec![var(f)]));
+        let taken = effectful(&[], found, None, CoreType::Bool);
+        core.broken(function(&[taken], CoreType::Int), body)
+    };
+    assert_eq!(passed(&[effect()], &[effect()]), []);
+    assert_eq!(passed(&[effect()], &[]), []);
+    assert_eq!(passed(&[], &[effect()]), [EffectMismatch]);
+}
+
+/// A function that takes a callback which may perform can stand in for one
+/// given only callbacks that don't, and not the other way round.
+#[test]
+fn rule_11_a_parameter_s_effects_go_the_other_way() {
+    let used_as = |found: &[Symbol], expected: &[Symbol]| {
+        let taking = |labels: &[Symbol]| {
+            function(&[effectful(&[], labels, None, CoreType::Bool)], CoreType::Int)
+        };
+        let mut core = Core::new();
+        let f = core.binder(1, taking(found));
+        let body = Core::lambda(vec![f], taking(expected), var(f));
+        core.broken(function(&[taking(found)], taking(expected)), body)
+    };
+    assert_eq!(used_as(&[effect()], &[]), []);
+    assert_eq!(used_as(&[], &[effect()]), [EffectMismatch]);
+}
+
+/// A data type can hold its argument to call it or to give it, so its rows
+/// must be equal.
+#[test]
+fn rule_11_a_data_type_s_argument_has_one_row() {
+    let boxed = |labels: &[Symbol]| {
+        CoreType::Adt(Symbol::new(700), vec![effectful(&[], labels, None, CoreType::Bool)])
+    };
+    let used_as = |found: &[Symbol], expected: &[Symbol]| {
+        let mut core = Core::new();
+        let x = core.binder(1, boxed(found));
+        let body = Core::lambda(vec![x], boxed(expected), var(x));
+        core.broken(function(&[boxed(found)], boxed(expected)), body)
+    };
+    assert_eq!(used_as(&[effect()], &[effect()]), []);
+    assert_eq!(used_as(&[], &[effect()]), [EffectMismatch]);
+    assert_eq!(used_as(&[effect()], &[]), [EffectMismatch]);
+}
+
+#[test]
+fn rule_12_only_a_row_variable_itself_is_among_its_effects() {
+    let calls_back = |tail: Option<TypeVarId>, labels: &[Symbol]| {
+        let mut core = Core::new();
+        let callback = effectful(&[], &[], Some(E), CoreType::Bool);
+        let f = core.binder(1, callback.clone());
+        let body = Core::lambda(vec![f], CoreType::Bool, call(var(f), Vec::new()));
+        let (ty, body) =
+            for_any_effects(body, effectful(&[callback], labels, tail, CoreType::Bool));
+        core.broken(ty, body)
+    };
+    assert_eq!(calls_back(Some(E), &[]), []);
+    assert_eq!(calls_back(Some(E), &[effect()]), []);
+    assert_eq!(calls_back(None, &[]), [EffectMismatch]);
+    assert_eq!(calls_back(None, &[effect()]), [EffectMismatch]);
+}
+
+/// Giving a function its effects puts them wherever its type names the
+/// variable.
+#[test]
+fn a_row_variable_is_replaced_by_the_effects_given() {
+    let calls_with = |row: CoreType, allowed: &[Symbol]| {
+        let mut core = with_operation();
+        let callback = effectful(&[], &[], Some(E), CoreType::Bool);
+        let f = core.binder(1, callback.clone());
+        let apply = Core::lambda(vec![f], CoreType::Bool, call(var(f), Vec::new()));
+        let (ty, apply) =
+            for_any_effects(apply, effectful(&[callback], &[], Some(E), CoreType::Bool));
+        let apply = core.define(10, ty, apply);
+        let body = call(at(apply, vec![row]), vec![performing()]);
+        let body = Core::lambda(Vec::new(), CoreType::Bool, body);
+        core.broken(effectful(&[], allowed, None, CoreType::Bool), body)
+    };
+    let row = |labels: &[Symbol]| CoreType::Row(CoreEffectRow::new(labels.iter().copied(), None));
+    assert_eq!(calls_with(row(&[effect()]), &[effect()]), []);
+    // The caller does what it says `E` is.
+    assert_eq!(calls_with(row(&[effect()]), &[]), [EffectMismatch]);
+    // The callback does more than that.
+    assert_eq!(calls_with(row(&[]), &[]), [EffectMismatch]);
+}
+
+#[test]
+fn rule_3_a_variable_is_given_for_one_of_its_kind() {
+    let given = |kind: Kind| {
+        let mut core = Core::new();
+        let f = identity(&mut core);
+        let vars = vec![(E, kind)];
+        let expr = Box::new(call(at(f, vec![CoreType::Var(E)]), vec![int(1)]));
+        let expr = CoreExpr::TyLam { vars: vars.clone(), expr, span: s() };
+        core.broken(CoreType::Forall(vars, Box::new(CoreType::Var(E))), expr)
+    };
+    assert_eq!(given(Kind::Type), [CallMismatch]);
+    assert_eq!(given(Kind::Effect), [TypeArgMismatch, CallMismatch]);
+}
+
+/// As in inference, any function may panic.
+#[test]
+fn panic_needs_no_row() {
+    let mut interner = Interner::new();
+    let panic = interner.intern(PANIC);
+    let mut core = Core::new();
+    let ty = effectful(&[], &[panic], None, CoreType::Int);
+    let f = core.binder(1, ty.clone());
+    let body = Core::lambda(vec![f], CoreType::Int, call(var(f), Vec::new()));
+    core.define(0, function(&[ty], CoreType::Int), body);
+    assert_eq!(check_types(&core.0, Some(&interner)).errors.len(), 0);
+}
+
+/// A primitive that was a call does what its declaration says, and what the
+/// functions it is given do.
+#[test]
+fn a_primitive_has_its_declared_effects() {
+    let calls = |labels: &[Symbol], allowed: &[Symbol]| {
+        let mut core = with_operation();
+        let callback = effectful(&[], &[], Some(E), CoreType::Bool);
+        let declared = effectful(&[callback], labels, Some(E), CoreType::Bool);
+        let declared = CoreType::Forall(vec![(E, Kind::Effect)], Box::new(declared));
+        core.0.primitives.insert(CorePrimOp::FiberTry, Some(declared));
+        let pure = Core::lambda(Vec::new(), CoreType::Bool, boolean());
+        let given = if labels.is_empty() { performing() } else { pure };
+        let body = core.typed(primop(CorePrimOp::FiberTry, vec![given]), CoreType::Bool);
+        let body = Core::lambda(Vec::new(), CoreType::Bool, body);
+        core.broken(effectful(&[], allowed, None, CoreType::Bool), body)
+    };
+    assert_eq!(calls(&[effect()], &[effect()]), []);
+    assert_eq!(calls(&[effect()], &[]), [EffectMismatch]);
+    assert_eq!(calls(&[], &[effect()]), []);
+    assert_eq!(calls(&[], &[]), [EffectMismatch]);
 }
 
 /// A type inference left unsolved stands for any type, and each time it does

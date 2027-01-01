@@ -221,7 +221,7 @@ Flux's static-typing story is closed. The language makes the following guarantee
 - **No unresolved types reach runtime.** Every let binding, function return, and sub-expression either resolves to a concrete type or is rejected with `E430` (expression residue) or `E004` (binding residue). `Any` is not a source-level type.
 - **Annotations are contracts, not hints.** Declared parameter types, return types, and let-binding types are checked against the body. Mismatches are `E300`. Quantified variables in signatures are rigid (skolemized) — solving them with a concrete type raises `E305`.
 - **Numeric ambiguity resolves deterministically.** A binding with only `Num a` obligations (no other constraints, not an explicit bound, not appearing in the public type) defaults to `Int`. This applies at every generalization site, top-level and local.
-- **Type-class method calls monomorphize or dictionary-pass explicitly.** No silent fallback; a missing instance is `E441`. Effect floors on class methods are enforced with `E452`.
+- **Type-class method calls monomorphize or dictionary-pass explicitly.** No silent fallback; a missing instance is `E441`. An instance's method can't have an effect that its class doesn't declare (`E452`).
 - **Recursive signatures enable polymorphic recursion.** An annotated recursive function can call itself at a polymorphic instantiation; unannotated recursion stays monomorphic.
 - **Effect rows are inferred and checked.** Row-polymorphic effects unify like types; row conflicts raise `E304`, missing effects at call sites raise `E400`.
 

@@ -59,6 +59,8 @@ mod statement;
 pub mod static_type_validation;
 mod unification;
 
+use effects::AmbientEffects;
+
 pub use display::{display_infer_type, render_scheme_canonical};
 /// Shared with the VM codegen so it can recognise typed holes (`_` / `_name`) and
 /// defer to HM inference's `E469` instead of also reporting `E004`.
@@ -112,6 +114,9 @@ struct FnInferInput<'a> {
     return_type: &'a Option<TypeExpr>,
     effects: &'a [EffectExpr],
     body: &'a Block,
+    /// Whether the body is the call of a primop that the parser wrote for an
+    /// `intrinsic fn`.
+    is_intrinsic: bool,
 }
 
 /// Immutable inputs required to infer a lambda expression.
@@ -185,7 +190,7 @@ struct InferCtx<'a> {
     private_types: PrivateTypes,
     effect_op_signatures: HashMap<(Identifier, Identifier), Scheme>,
     effect_row_aliases: HashMap<Identifier, EffectExpr>,
-    ambient_effect_rows: Vec<InferEffectRow>,
+    effect_checks: effects::EffectChecks,
     handled_effects: Vec<Identifier>,
     /// Deduplication set for unification diagnostics. Keyed by a hash of
     /// (expected_type, actual_type) so the same mismatch is reported at most once.
@@ -353,7 +358,7 @@ impl<'a> InferCtx<'a> {
             private_types: PrivateTypes::default(),
             effect_op_signatures: preloaded_effect_op_signatures,
             effect_row_aliases,
-            ambient_effect_rows: Vec::new(),
+            effect_checks: effects::EffectChecks::default(),
             handled_effects: Vec::new(),
             seen_error_keys: HashSet::new(),
             contraint_log: Vec::new(),
@@ -788,6 +793,7 @@ struct InferCtxConfig {
 }
 
 pub use display::suggest_type_name;
+pub use effects::expand_type_effect_aliases;
 
 /// Pre-loaded data arguments required by [`infer_program`].
 ///
@@ -1143,15 +1149,18 @@ fn take_field_predicates(
 fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
     finalize_holes(&mut ctx);
     discharge_field_predicates(&mut ctx);
+    ctx.finish_effect_checks();
     let constraint_count = ctx.contraint_log.len();
     let (expanded_fallback, resolved_binding_schemes) =
         resolve_binding_schemes(&ctx.env, &ctx.subst, &ctx.fallback_vars);
     let resolved_instantiated_expr_vars =
         resolve_instantiated_expr_vars(&ctx.instantiated_expr_vars, &ctx.subst);
     let resolved_schemes = resolve_module_member_schemes(ctx.module_member_schemes, &ctx.subst);
+    ctx.records.effect_aliases = std::mem::take(&mut ctx.effect_row_aliases);
     let records = resolve_type_records(ctx.records, &ctx.subst, &expanded_fallback);
     let resolved_expr_types = resolve_expr_types(ctx.expr_types, &ctx.subst);
     let resolved_class_constraints = resolve_class_constraints(ctx.class_constraints, &ctx.subst);
+    ctx.env.apply_row_subst(&ctx.subst);
 
     InferProgramResult {
         type_env: ctx.env,
@@ -1292,6 +1301,7 @@ fn resolve_type_records(
         uses,
         imported_data: Vec::new(),
         accepted_mismatches: records.accepted_mismatches,
+        effect_aliases: records.effect_aliases,
     }
 }
 
@@ -1379,6 +1389,9 @@ pub struct TypeRecords {
     /// Where two types disagree and inference reported nothing, because one
     /// of them isn't fully known. Core's typed lint doesn't check these.
     pub accepted_mismatches: HashSet<Span>,
+    /// The effect aliases in scope. A class's method signatures are written
+    /// with them, since classes are collected first.
+    pub effect_aliases: HashMap<Identifier, EffectExpr>,
 }
 
 /// The types one handler arm binds, at the instance of the operation's

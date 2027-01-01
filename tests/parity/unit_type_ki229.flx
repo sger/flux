@@ -25,7 +25,7 @@ fn nothing() {
     let x = 1;
 }
 
-fn run_if(c: Bool, f) {
+fn run_if(c: Bool, f: (() -> () with |e)) with |e {
     if c { f() }
 }
 

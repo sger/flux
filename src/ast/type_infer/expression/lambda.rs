@@ -4,7 +4,7 @@ impl<'a> InferCtx<'a> {
     /// Infer anonymous function expressions.
     pub(super) fn infer_lambda_expression(&mut self, input: LambdaInferInput<'_>) -> InferType {
         self.env.enter_scope();
-        let mut row_var_env: HashMap<Identifier, TypeVarId> = HashMap::new();
+        let mut row_var_env = self.row_vars_in_scope(&[]);
         let type_params = self.type_params_in_scope();
 
         let param_tys = self.infer_and_bind_parameter_types(
@@ -24,7 +24,8 @@ impl<'a> InferCtx<'a> {
         };
 
         let declared_effect_row = ambient_effect_row.clone();
-        let (body_ty, returns) = self.infer_body(&ambient_effect_row, input.body);
+        let (body_ty, returns) =
+            self.infer_body(&AmbientEffects::declared(ambient_effect_row), input.body);
         let ret_ty = self.infer_return_type_with_optional_annotation(
             &type_params,
             &mut row_var_env,

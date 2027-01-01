@@ -102,9 +102,10 @@ Primary anchors:
 
 ### 2.6 Effect rows on type class methods (Proposal 0151, Phase 4)
 
-Class methods can declare an effect floor via `with` clause. Instance methods must satisfy the floor (superset rule). Different instances of the same class can have different effect rows, and the resolved instance's row propagates to callers through type-directed dispatch.
+The effects a class's method declares are the most its instances may have. A call needs them, whichever instance it reaches.
 
-- Instance effect floor violation -> `E452`
+- An instance's method declares an effect that its class doesn't -> `E452`
+- A method's body does more than its class, or its own `with`, declares -> `E400`
 
 Primary anchors:
 
@@ -112,10 +113,10 @@ Primary anchors:
   - `ClassMethod.effects`, `InstanceMethod.effects`
 - `src/types/class_dispatch.rs`:
   - Phase 1b mangling pass forwards effects to mangled function signatures
-- `src/compiler/statement.rs`:
-  - E452 walker validates effect floor satisfaction
-- `src/core/lower_ast/mod.rs`:
-  - `try_resolve_class_call()` propagates resolved instance's row to caller
+- `src/compiler/passes/class_method_effects.rs`:
+  - E452
+- `src/ast/type_infer/effects.rs`:
+  - `defer_method_checks` holds a method's body to its effects
 
 See `docs/internals/effect_row_system.md` §7 for the full reference.
 
@@ -387,7 +388,7 @@ Effects are validated at two points:
 | E425 | STRICT UNRESOLVED BOUNDARY TYPE | strict mode cannot resolve runtime boundary type for generic/unconverted annotation | make boundary type concrete |
 | E450 | PUBLIC INSTANCE OF PRIVATE CLASS | `public instance` of a non-public class | make the class `public` or remove `public` from the instance |
 | E451 | PUBLIC CLASS LEAKS PRIVATE TYPE | `public class` method signature references a private data type | make the data type `public` or the class private |
-| E452 | INSTANCE METHOD EFFECT FLOOR VIOLATION | instance method's effect row does not satisfy the class method's effect floor | add the missing effects to the instance method's `with` clause |
+| E452 | INSTANCE METHOD EFFECT NOT IN CLASS | instance method declares an effect that its class doesn't | declare the effect on the method in the class, or handle it in the instance |
 | E453 | SEALED CLASS INSTANCE | user code tries to implement compiler-owned `Sendable` | remove the manual instance; structurally safe data types derive `Sendable` automatically |
 | E455 | PUBLIC INSTANCE WITH PRIVATE HEAD TYPE | `public instance` head type is a private data type | make the data type `public` or remove `public` from the instance |
 

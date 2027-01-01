@@ -891,7 +891,7 @@ letrec to_list : forall a. (Array<a>) -> List<a> =
 
 letrec map : forall a, b, c. (List<a>, (a) -> <c> b) -> <c> List<b> =
 λxs#349: List<a>, f#350: (a) -> <c> b.
-    letrec map_acc#351: (List<a>, List<b>) -> List<b> = (λys#352: List<a>, acc#353: List<b>.
+    letrec map_acc#351: (List<a>, List<b>) -> <c> List<b> = (λys#352: List<a>, acc#353: List<b>.
       case ys#352 of
         ::(h#354: a, t#355: List<a>) →
           let %t229: List<b> = (let %t230: b = f#350(h#354)
@@ -904,7 +904,7 @@ letrec map : forall a, b, c. (List<a>, (a) -> <c> b) -> <c> List<b> =
 
 letrec filter : forall a, b. (List<a>, (a) -> <b> Bool) -> <b> List<a> =
 λxs#357: List<a>, pred#358: (a) -> <b> Bool.
-    letrec filter_acc#359: (List<a>, List<a>) -> List<a> = (λys#360: List<a>, acc#361: List<a>.
+    letrec filter_acc#359: (List<a>, List<a>) -> <b> List<a> = (λys#360: List<a>, acc#361: List<a>.
       case ys#360 of
         ::(h#362: a, t#363: List<a>) →
           let %t232: Bool = pred#358(h#362)
@@ -1572,8 +1572,8 @@ letrec intercalate_rest : forall a. (List<List<a>>, List<a>) -> List<a> =
       _ →
         []
 
-letrec scanl_rest : forall a, b, c. (List<a>, b, (b, a) -> <c> b) -> List<b> =
-λxs#690: List<a>, acc#691: b, f#692: (b, a) -> <c> b.
+letrec scanl_rest : forall a, b. (List<a>, b, (b, a) -> b) -> List<b> =
+λxs#690: List<a>, acc#691: b, f#692: (b, a) -> b.
     case xs#690 of
       ::(h#693: a, t#694: List<a>) →
         let %t349: b = f#692(acc#691, h#693)
@@ -1581,8 +1581,8 @@ letrec scanl_rest : forall a, b, c. (List<a>, b, (b, a) -> <c> b) -> List<b> =
       _ →
         []
 
-letrec scanl_emit : forall a, b, c. (List<a>, b, (b, a) -> <c> b) -> List<b> =
-λxs#696: List<a>, next#697: b, f#698: (b, a) -> <c> b.
+letrec scanl_emit : forall a, b. (List<a>, b, (b, a) -> b) -> List<b> =
+λxs#696: List<a>, next#697: b, f#698: (b, a) -> b.
     let %t350: List<b> = scanl_rest#689(xs#696, next#697, f#698)
     ::(next#697, #4002635[synthetic]#2635)
 
@@ -1606,8 +1606,8 @@ letrec unique_by_step : forall a, b. (List<a>, a, b, (a) -> b, List<b>, List<a>)
         let %t354: List<a> = ::(value#709, acc#713)
         unique_by_go#699(__dict_m7_466C6F772E4571_Eq#714, xs#708, f#711, #4002638[synthetic]#2638, #4002639[synthetic]#2639)
 
-letrec scanr_go : forall a, b, c. (List<a>, b, (a, b) -> <c> b) -> (List<b>, b) =
-λxs#716: List<a>, acc#717: b, f#718: (a, b) -> <c> b.
+letrec scanr_go : forall a, b. (List<a>, b, (a, b) -> b) -> (List<b>, b) =
+λxs#716: List<a>, acc#717: b, f#718: (a, b) -> b.
     case xs#716 of
       ::(h#719: a, t#720: List<a>) →
         let %t355: (List<b>, b) = scanr_go#715(t#720, acc#717, f#718)
@@ -1616,14 +1616,14 @@ letrec scanr_go : forall a, b, c. (List<a>, b, (a, b) -> <c> b) -> (List<b>, b) 
         let %t356: List<b> = MakeList(acc#717)
         MakeTuple(#4002641[synthetic]#2641, acc#717)
 
-letrec scanr_step : forall a, b, c, d, e. (a, (List<b>, c), d, (a, c) -> <e> b) -> (List<b>, b) =
-λh#722: a, state#723: (List<b>, c), acc#724: d, f#725: (a, c) -> <e> b.
+letrec scanr_step : forall a, b, c, d. (a, (List<b>, c), d, (a, c) -> b) -> (List<b>, b) =
+λh#722: a, state#723: (List<b>, c), acc#724: d, f#725: (a, c) -> b.
     case state#723 of
       (rest#726: List<b>, next_acc#727: c) →
         scanr_finish#728(rest#726, next_acc#727, h#722, f#725)
 
-letrec scanr_finish : forall a, b, c, d. (List<a>, b, c, (c, b) -> <d> a) -> (List<a>, a) =
-λrest#729: List<a>, next_acc#730: b, h#731: c, f#732: (c, b) -> <d> a.
+letrec scanr_finish : forall a, b, c. (List<a>, b, c, (c, b) -> a) -> (List<a>, a) =
+λrest#729: List<a>, next_acc#730: b, h#731: c, f#732: (c, b) -> a.
     let current#733: a = f#732(h#731, next_acc#730)
     let %t357: List<a> = ::(current#733, rest#729)
     MakeTuple(#4002642[synthetic]#2642, current#733)
@@ -1687,8 +1687,8 @@ letrec zip_go : forall a, b. (List<a>, List<b>, List<(a, b)>) -> List<(a, b)> =
       _ →
         acc#758
 
-letrec zip_with_go : forall a, b, c, d. (List<a>, List<b>, (a, b) -> <d> c, List<c>) -> List<c> =
-λxs#764: List<a>, ys#765: List<b>, f#766: (a, b) -> <d> c, acc#767: List<c>.
+letrec zip_with_go : forall a, b, c. (List<a>, List<b>, (a, b) -> c, List<c>) -> List<c> =
+λxs#764: List<a>, ys#765: List<b>, f#766: (a, b) -> c, acc#767: List<c>.
     case xs#764 of
       ::(a#768: a, at#769: List<a>) →
         case ys#765 of
@@ -3882,11 +3882,11 @@ letrec keep_right_only : (Tree) -> Tree =
       _ →
         t#2270
 
-letrec option_map : forall a, b, c. (Option<a>, (a) -> <c> b) -> Option<b> =
-λopt#2276: Option<a>, f#2277: (a) -> <c> b.
+letrec option_map : (Option<Int>, (Int) -> Int) -> Option<Int> =
+λopt#2276: Option<Int>, f#2277: (Int) -> Int.
     case opt#2276 of
-      Some(x#2278: a) →
-        let %t758: b = f#2277(x#2278)
+      Some(x#2278: Int) →
+        let %t758: Int = f#2277(x#2278)
         Some(#4003039[synthetic]#3039)
       _ →
         None

@@ -11,6 +11,7 @@ struct CallTypedCalleeSpec<'a> {
     fn_name: Option<String>,
     fn_def_span: Option<Span>,
     ambient_effect_row: InferEffectRow,
+    is_function_value: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -79,6 +80,7 @@ impl<'a> InferCtx<'a> {
         };
 
         self.record_class_method_call(&input);
+        let is_function_value = self.is_function_value(input.function);
 
         // Check if callee is a class method (for post-inference constraint emission).
         let class_method_info =
@@ -94,6 +96,7 @@ impl<'a> InferCtx<'a> {
                 fn_name,
                 fn_def_span,
                 ambient_effect_row,
+                is_function_value,
             });
             // Emit class constraint after inference resolves argument types.
             if let Some(info) = class_method_info {
@@ -102,13 +105,9 @@ impl<'a> InferCtx<'a> {
             return result;
         }
 
-        let result = self.infer_call_unresolved_callee(
-            &fn_ty,
-            input,
-            fn_name,
-            fn_def_span,
-            ambient_effect_row,
-        );
+        let callee_effects = self.unresolved_callee_effects(ambient_effect_row, is_function_value);
+        let result =
+            self.infer_call_unresolved_callee(&fn_ty, input, fn_name, fn_def_span, callee_effects);
         // The unresolved-callee path is what fires for buffer-declared
         // class methods (their short name isn't pre-bound in HM env, so
         // `fn_ty_resolved` is a fresh var rather than `Fun`). Re-run the
@@ -241,6 +240,12 @@ impl<'a> InferCtx<'a> {
     /// Infer calls where callee type resolves to `Fun`.
     fn infer_call_typed_callee(&mut self, spec: CallTypedCalleeSpec<'_>) -> InferType {
         self.constrain_call_effects(spec.fn_effects, &spec.ambient_effect_row, spec.input.span);
+        self.defer_effect_check(
+            spec.fn_effects,
+            &spec.ambient_effect_row,
+            spec.input.span,
+            spec.is_function_value,
+        );
 
         if spec.param_tys.len() != spec.input.arguments.len() {
             self.report_wrong_argument_count(
@@ -594,6 +599,7 @@ impl<'a> InferCtx<'a> {
             (vec![elem[0].clone(); input.arguments.len()], list)
         } else {
             let args = input.arguments.iter().map(|arg| self.infer_expression(arg)).collect();
+            self.collect_body_need(ambient_effect_row.clone(), input.span);
             (args, self.env.alloc_infer_type_var())
         };
         let expected_fn_ty = InferType::Fun(arg_tys, Box::new(ret_ty.clone()), ambient_effect_row);

@@ -2156,9 +2156,8 @@ impl Parser {
             return None;
         }
 
-        // Optional `with EffectA, EffectB` clause (Proposal 0151, Phase 4a).
-        // Instance-method effects must be a *superset* of the class method's
-        // declared row (floor semantics) — checked by the E452 walker.
+        // Optional `with EffectA, EffectB` clause, for a method that does less
+        // than its class declares.
         let effects = self.parse_effect_list()?;
 
         // `{` body `}`

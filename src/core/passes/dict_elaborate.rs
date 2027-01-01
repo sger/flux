@@ -670,7 +670,7 @@ mod tests {
     /// The dictionary of each instance in `class_env`.
     fn build(class_env: &ClassEnv, interner: &Interner, next_id: &mut u32) -> Vec<CoreDef> {
         let mut types = TypeTable::default();
-        let dicts = DictTable::from_class_env(class_env, interner);
+        let dicts = DictTable::from_class_env(class_env, &HashMap::new(), interner);
         DictionaryBuilder { class_env, interner, next_id, types: &mut types, dicts: &dicts }.build()
     }
 

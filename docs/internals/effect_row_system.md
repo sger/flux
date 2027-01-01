@@ -127,57 +127,48 @@ Entry point: `solve_row_constraints(constraints) -> Vec<Diagnostic>`.
 
 > **Proposal:** [0151](../proposals/implemented/0151_module_scoped_type_classes.md) — Phase 4 (Effects on instance methods)
 
-Type class methods participate in the effect row system. Two features were added in Phase 4:
+Type class methods participate in the effect row system.
 
-### 7.1 Effect Floors on Class Methods
+### 7.1 A class says what its methods may do
 
-A class method can declare an effect floor — a minimum effect row that all instances must satisfy:
+The effects a class's method declares are the most any instance of it may have:
 
 ```flux
 class Logger<h> {
-    fn log(hnd: h, msg: String) -> Unit with Console   // floor = {Console}
+    fn log(hnd: h, msg: String) -> Unit with Console
 }
 ```
 
-Instance methods must declare an effect row that is a **superset** of the class method's floor:
+| Instance's `with` | Result |
+|-------------------|--------|
+| *(none)* | OK: the method has the class's effects, `Console` |
+| `with Console` | OK |
+| `with Console, AuditLog` | **E452**: the class doesn't declare `AuditLog` |
 
-| Instance effect row | Floor `{Console}` | Result |
-|--------------------|--------------------|--------|
-| `with Console` | `{Console} ⊇ {Console}` | OK |
-| `with Console, AuditLog` | `{Console, AuditLog} ⊇ {Console}` | OK |
-| *(no `with`)* | `{} ⊇ {Console}` | **E452** |
-| `with AuditLog` | `{AuditLog} ⊇ {Console}` | **E452** |
+An instance may also declare fewer effects than its class. A class's method without a `with` does
+nothing, and neither may its instances. An instance can still use an effect that it handles itself.
 
-The E452 walker validates this at compile time during Phase 4a. It walks all instance declarations and checks that each instance method's declared effects contain every effect from the corresponding class method's floor.
+The method's body is held to the instance's own `with` when it has one, and otherwise to the
+class's. A default method's body is held to the class's. A body that does more is refused with
+E400.
 
-A class method with no `with` clause imposes no floor — instances are free to add any effects or remain pure.
+This is the rule Haskell has. GHC checks a method's body against the class's signature, or against
+the instance's own signature, which must be at least as general (`tcMethodBodyHelp` in
+`GHC/Tc/TyCl/Instance.hs`). Until 2027-01-01 the class's effects were a minimum instead, to which
+an instance could add (proposal 0151, Phase 4). A call through a bound can't know its instance,
+so what an instance added could reach a caller unseen
+([KI-372](../known_issues_resolved.md#ki-372)).
 
-### 7.2 Effect Row Propagation Through Type-Directed Dispatch
+### 7.2 What a Call of a Method Needs
 
-When `try_resolve_class_call` resolves a class method call to a specific instance, the resolved instance's effect row flows into the caller's ambient row. This means:
+A call needs the effects its class declares, whichever instance it reaches:
 
 ```flux
-class Comparable<a> {
-    fn same(x: a, y: a) -> Bool
-}
-
-instance Comparable<Int> {
-    fn same(x, y) { x == y }           // pure — row = {}
-}
-
-instance Comparable<UserId> {
-    fn same(a, b) with AuditLog {       // effectful — row = {AuditLog}
-        perform AuditLog.record("comparing users")
-        match (a, b) { (Id(x), Id(y)) -> x == y }
-    }
-}
+fn report<h: Logger>(hnd: h) -> Unit with Console { log(hnd, "report") }
 ```
 
-At call sites:
-- `Comparable.same(1, 2)` resolves to `Comparable<Int>` → row `{}` → caller needs no effects
-- `Comparable.same(id1, id2)` resolves to `Comparable<UserId>` → row `{AuditLog}` → caller must have `AuditLog` in its ambient row
-
-This is the key interaction between type classes and the effect system: the same class method name produces different effect requirements depending on which instance the type-directed dispatch selects.
+An effect that only some instances have belongs in the class's declaration, or in the callback of
+a method that takes one, with `|e`.
 
 ### 7.3 Row-Polymorphic Class Methods
 
@@ -196,8 +187,8 @@ The row variable `e` is instantiated freshly at each call site and unifies with 
 - `src/syntax/parser/statement.rs` — `parse_class_method()` and `parse_instance_method()` call `parse_effect_list()` for the `with` clause
 - `src/syntax/type_class.rs` — `ClassMethod.effects` and `InstanceMethod.effects` AST fields
 - `src/types/class_dispatch.rs` — Phase 1b mangling pass forwards effects to mangled function signatures
-- `src/compiler/statement.rs` — E452 walker validates effect floor satisfaction
-- `src/core/lower_ast/mod.rs` — `try_resolve_class_call()` propagates the resolved instance's row to the caller
+- `src/compiler/passes/class_method_effects.rs` — E452, an instance's `with` against its class's
+- `src/ast/type_infer/effects.rs` — `defer_method_checks` holds a method's body to its effects
 
 ---
 
