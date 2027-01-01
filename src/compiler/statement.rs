@@ -690,6 +690,13 @@ impl Compiler {
         })
     }
 
+    fn takes_dictionaries(&self, scheme: &crate::types::scheme::Scheme) -> bool {
+        scheme
+            .constraints
+            .iter()
+            .any(|constraint| self.class_env.constraint_needs_dictionary(constraint))
+    }
+
     fn expr_contains_constrained_calls(&self, expr: &Expression) -> bool {
         match expr {
             Expression::Call { function, arguments, .. } => {
@@ -697,13 +704,13 @@ impl Compiler {
                     Expression::Identifier { name, .. } => self
                         .type_env
                         .lookup(*name)
-                        .is_some_and(|scheme| !scheme.constraints.is_empty()),
+                        .is_some_and(|scheme| self.takes_dictionaries(scheme)),
                     Expression::MemberAccess { object, member, .. } => self
                         .resolve_module_name_from_expr(object)
                         .and_then(|module_name| {
                             self.cached_member_schemes.get(&(module_name, *member))
                         })
-                        .is_some_and(|scheme| !scheme.constraints.is_empty()),
+                        .is_some_and(|scheme| self.takes_dictionaries(scheme)),
                     _ => false,
                 };
                 callee_is_constrained

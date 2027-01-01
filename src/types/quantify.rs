@@ -113,8 +113,9 @@ impl Quantified {
 pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
     let resolved_type = spec.infer_type.apply_type_subst(spec.current_subst);
     let resolved_constraints = apply_wanted_constraints_subst(spec.constraints, spec.current_subst);
-    let public_vars: HashSet<TypeVarId> =
+    let mut public_vars: HashSet<TypeVarId> =
         resolved_type.free_vars().difference(spec.env_free_vars).copied().collect();
+    add_indexed_elements(&mut public_vars, &resolved_constraints, spec.env_free_vars);
 
     let default_subst = build_numeric_default_subst(
         &resolved_constraints,
@@ -129,6 +130,7 @@ pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
     // The one derivation of the quantified set. Everything below reads it.
     let mut quantified: HashSet<TypeVarId> =
         finalized_type.free_vars().difference(spec.env_free_vars).copied().collect();
+    add_indexed_elements(&mut quantified, &finalized_constraints, spec.env_free_vars);
 
     // A field predicate never justifies quantification: it *pins* its receiver.
     // A tuple-projection predicate (`pair.0`, proposal 0185 stage 5) says the
@@ -190,7 +192,9 @@ pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
     // where the uses determine it. A written bound still quantifies.
     if spec.restriction == MonoRestriction::Restricted {
         for constraint in &finalized_constraints {
-            if constraint.origin == WantedClassConstraintOrigin::ExplicitBound {
+            if constraint.origin == WantedClassConstraintOrigin::ExplicitBound
+                || constraint.index_key().is_some()
+            {
                 continue;
             }
             for var in constraint.type_args.iter().flat_map(InferType::free_vars) {
@@ -198,6 +202,7 @@ pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
             }
         }
     }
+    remove_shared_indexes(&mut quantified, &finalized_constraints);
     let quantified = quantified;
 
     let outcome = spec
@@ -236,6 +241,55 @@ pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
         default_subst,
         diagnostics,
         dispositions,
+    }
+}
+
+/// Add to `vars` the variables that an index predicate settles once its
+/// collection, whose own are all in `vars`, is known: `fn has_first(xs)` is
+/// generic over the element too, though its type doesn't mention it.
+fn add_indexed_elements(
+    vars: &mut HashSet<TypeVarId>,
+    constraints: &[WantedClassConstraint],
+    env_free_vars: &HashSet<TypeVarId>,
+) {
+    loop {
+        let before = vars.len();
+        for constraint in constraints.iter().filter(|c| c.index_key().is_some()) {
+            let collection = constraint.type_args[0].free_vars();
+            if !collection.is_empty() && collection.is_subset(vars) {
+                let rest = constraint.type_args[1..].iter().flat_map(InferType::free_vars);
+                vars.extend(rest.filter(|var| !env_free_vars.contains(var)));
+            }
+        }
+        if vars.len() == before {
+            return;
+        }
+    }
+}
+
+/// Take out of `quantified` the variables of an index predicate that has
+/// another one outside it. Such a predicate can't go on the scheme, and a
+/// caller's copy of some of its types would no longer be tied to the rest.
+fn remove_shared_indexes(
+    quantified: &mut HashSet<TypeVarId>,
+    constraints: &[WantedClassConstraint],
+) {
+    loop {
+        let before = quantified.len();
+        for constraint in constraints.iter().filter(|c| c.index_key().is_some()) {
+            // A known collection's predicate is solved, so it ties nothing.
+            if !matches!(constraint.type_args[0], InferType::Var(_)) {
+                continue;
+            }
+            let vars: HashSet<TypeVarId> =
+                constraint.type_args.iter().flat_map(InferType::free_vars).collect();
+            if !vars.is_subset(quantified) {
+                quantified.retain(|var| !vars.contains(var));
+            }
+        }
+        if quantified.len() == before {
+            return;
+        }
     }
 }
 
@@ -358,7 +412,16 @@ fn collect_scheme_constraints(
 
     let mut result: Vec<SchemeConstraint> = Vec::new();
     for constraint in retained {
-        if declared_context && constraint.origin != WantedClassConstraintOrigin::ExplicitBound {
+        // No signature can name an index predicate, and nobody passes evidence
+        // for one, so it is added to a declared context. An instance's method
+        // can't ask its callers for it.
+        if constraint.index_key().is_some() {
+            if spec.is_instance_method {
+                continue;
+            }
+        } else if declared_context
+            && constraint.origin != WantedClassConstraintOrigin::ExplicitBound
+        {
             continue;
         }
         // Only obligations over variables this binding quantifies become
@@ -392,6 +455,7 @@ fn collect_scheme_constraints(
             constraint.origin,
             WantedClassConstraintOrigin::FieldAccess
                 | WantedClassConstraintOrigin::TupleProjection { .. }
+                | WantedClassConstraintOrigin::Index(_)
         ) && !matches!(constraint.type_args.first(), Some(InferType::Var(_)))
         {
             continue;
@@ -401,6 +465,7 @@ fn collect_scheme_constraints(
             class_name: constraint.class_name,
             class_id: constraint.class_id,
             type_args: constraint.type_args.clone(),
+            index: constraint.index_key(),
         };
         // Deduplicate on the whole predicate, so two distinct structured
         // obligations over the same variable both survive.
@@ -551,7 +616,12 @@ fn reduce_one(
         else {
             return vec![constraint];
         };
-        context.push(SchemeConstraint { class_name: ctx.class_name, class_id, type_args });
+        context.push(SchemeConstraint {
+            class_name: ctx.class_name,
+            class_id,
+            type_args,
+            index: None,
+        });
     }
 
     context
@@ -593,12 +663,14 @@ fn is_judged_for_ambiguity(constraint: &WantedClassConstraint, class_env: &Class
             .is_some_and(|class| !class.methods.is_empty())
 }
 
-/// Whether `constraint` came from reading a field or a tuple element.
+/// Whether `constraint` came from reading a field, a tuple element or an
+/// element of a collection.
 fn is_projection(constraint: &WantedClassConstraint) -> bool {
     matches!(
         constraint.origin,
         WantedClassConstraintOrigin::FieldAccess
             | WantedClassConstraintOrigin::TupleProjection { .. }
+            | WantedClassConstraintOrigin::Index(_)
     )
 }
 

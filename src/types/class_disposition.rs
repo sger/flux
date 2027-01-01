@@ -428,6 +428,7 @@ mod tests {
                             class_name: num,
                             class_id: crate::types::class_id::ClassId::from_local_name(num),
                             type_args: vec![InferType::Var(0)],
+                            index: None,
                         },
                     },
                 },

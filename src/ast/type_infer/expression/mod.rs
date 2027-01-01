@@ -7,6 +7,7 @@ mod checked;
 mod collections;
 mod control_flow;
 mod effects_nodes;
+mod index;
 mod lambda;
 pub(super) mod named_fields;
 mod operators;

@@ -538,7 +538,10 @@ impl<'a> InferCtx<'a> {
                 type_args: type_args.clone(),
                 span,
                 expr,
-                origin: constraint::WantedClassConstraintOrigin::SchemeUse,
+                origin: match constraint.index {
+                    Some(key) => constraint::WantedClassConstraintOrigin::Index(key),
+                    None => constraint::WantedClassConstraintOrigin::SchemeUse,
+                },
             });
             self.record_constraint(constraint::Constraint::Class {
                 class_name: constraint.class_name,
@@ -576,6 +579,10 @@ impl<'a> InferCtx<'a> {
         // restriction's reason for existing, in the one place Flux needs it.
         if spec.mode == MonoRestriction::Generalize {
             self.close_definition_scope(&spec, &finalized);
+        } else if !finalized.scheme_constraints.is_empty() {
+            // An index predicate needs no dictionary, so it does transfer.
+            let raised = self.class_constraints.simple.split_off(spec.window.simple);
+            self.leave_to_enclosing_scope(raised, &finalized);
         }
         if !finalized.default_subst.is_empty() {
             self.subst = std::mem::take(&mut self.subst).compose(&finalized.default_subst);
@@ -684,12 +691,19 @@ impl<'a> InferCtx<'a> {
         spec: &BindingSchemeSpec<'_>,
         finalized: &crate::types::quantify::Quantified,
     ) {
-        let scope = self.class_constraints.close_window(spec.window);
+        let mut scope = self.class_constraints.close_window(spec.window);
         debug_assert_eq!(
             scope.simple.len(),
             finalized.dispositions.len(),
             "every captured predicate must carry exactly one disposition"
         );
+        // An index predicate has no evidence to find in here. Its caller raises
+        // one the scheme kept; any other waits for the definition around this
+        // one, whose parameter the collection can be.
+        let (indexes, rest) =
+            std::mem::take(&mut scope.simple).into_iter().partition(|c| c.index_key().is_some());
+        scope.simple = rest;
+        self.leave_to_enclosing_scope(indexes, finalized);
 
         // Use the decision, do not re-derive it. Recomputing
         // `free_vars() - env_free_vars` here reaches the same base set but
@@ -715,6 +729,24 @@ impl<'a> InferCtx<'a> {
             binder: spec.binder,
             definition: spec.definition.expect("only a function definition closes an implication"),
         });
+    }
+
+    /// Raise `predicates` in the scope around the binding, but not an index
+    /// predicate that `finalized` keeps on its scheme.
+    fn leave_to_enclosing_scope(
+        &mut self,
+        predicates: Vec<constraint::WantedClassConstraint>,
+        finalized: &crate::types::quantify::Quantified,
+    ) {
+        let kept = finalized.scheme_constraints.iter().filter(|kept| kept.index.is_some());
+        let kept: Vec<_> = kept.map(|kept| (kept.index, &kept.type_args)).collect();
+        for predicate in predicates {
+            let args: Vec<_> =
+                predicate.type_args.iter().map(|arg| arg.apply_type_subst(&self.subst)).collect();
+            if predicate.index_key().is_none() || !kept.contains(&(predicate.index_key(), &args)) {
+                self.class_constraints.simple.push(predicate);
+            }
+        }
     }
 
     /// Mark a type variable as rigid (skolem) for the duration of a checked
@@ -1001,6 +1033,7 @@ fn resolve_binding_schemes(
             let resolved_type = scheme.infer_type.apply_type_subst(subst);
             let mut forall: Vec<TypeVarId> =
                 resolved_type.free_vars().into_iter().filter(|v| !expanded.contains(v)).collect();
+            forall.extend(scheme.index_predicate_vars());
             forall.sort_unstable();
             forall.dedup();
             (
@@ -1036,8 +1069,32 @@ fn discharge_field_predicates(ctx: &mut InferCtx<'_>) {
     let Some(module) = ctx.field_predicate_module else {
         return;
     };
-    let pending = take_field_predicates(&mut ctx.class_constraints, module);
-    for constraint in pending {
+    let mut pending = take_field_predicates(&mut ctx.class_constraints, module);
+    // One predicate's answer can be the next one's receiver, as in
+    // `corners(xs)[0]` and then `.1` of it.
+    loop {
+        let is_known = |c: &constraint::WantedClassConstraint| {
+            !matches!(c.type_args[0].apply_type_subst(&ctx.subst), InferType::Var(_))
+        };
+        let (known, unknown): (Vec<_>, Vec<_>) = pending.into_iter().partition(is_known);
+        if known.is_empty() {
+            return discharge_projections(ctx, unknown);
+        }
+        discharge_projections(ctx, known);
+        pending = unknown;
+    }
+}
+
+/// Discharge `predicates` with what is known of their receivers now.
+fn discharge_projections(
+    ctx: &mut InferCtx<'_>,
+    predicates: Vec<constraint::WantedClassConstraint>,
+) {
+    for constraint in predicates {
+        if let Some(key) = constraint.index_key() {
+            ctx.discharge_index_predicate(&constraint, key);
+            continue;
+        }
         let [receiver, field_ty] = constraint.type_args.as_slice() else {
             continue;
         };
@@ -1235,6 +1292,7 @@ fn resolve_module_member_schemes(
         .map(|(key, scheme)| {
             let resolved_type = scheme.infer_type.apply_type_subst(subst);
             let mut forall = resolved_type.free_vars().into_iter().collect::<Vec<_>>();
+            forall.extend(scheme.index_predicate_vars());
             forall.sort_unstable();
             forall.dedup();
             (key, Scheme { forall, constraints: scheme.constraints, infer_type: resolved_type })
@@ -1277,7 +1335,9 @@ fn resolve_type_records(
                 .into_iter()
                 .filter(|v| !captured.contains(v) && !fallback_vars.contains(v))
                 .collect::<Vec<_>>();
+            forall.extend(scheme.index_predicate_vars());
             forall.sort_unstable();
+            forall.dedup();
             (id, Scheme { forall, constraints: scheme.constraints, infer_type: resolved_type })
         })
         .collect();

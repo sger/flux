@@ -201,6 +201,7 @@ impl<'a> InferCtx<'a> {
                     class_name: bound.class_name,
                     class_id,
                     type_args,
+                    index: None,
                 });
             }
         }
@@ -636,6 +637,7 @@ impl<'a> InferCtx<'a> {
         // Bind at a monotype, infer the bodies, **unify**, then generalize — the
         // unify step of the standard binding-group algorithm.
         self.unify_with_group_predeclaration(name, &fn_ty, fn_span);
+        self.solve_index_predicates(constraint_start);
 
         self.report_ambiguous_uses(&fn_ty, constraint_start);
         let scheme =
@@ -718,7 +720,8 @@ impl<'a> InferCtx<'a> {
     /// a monotype.
     ///
     /// True for one that declared type parameters, and for an unannotated one
-    /// that takes parameters and raised **no class constraints**.
+    /// that takes parameters and raised **no class constraints**. An index
+    /// predicate is none: a caller raises it again and passes nothing for it.
     ///
     /// Generalizing by arity alone was attempted and reverted: an unannotated
     /// helper then becomes *constrained*, its specialised lowering goes with it
@@ -742,8 +745,10 @@ impl<'a> InferCtx<'a> {
         if !type_params.is_empty() {
             return true;
         }
-        let unconstrained = self.class_constraints.captured_since(constraint_start).is_empty()
-            && !self.shares_var_with_pending_field_predicate(fn_ty);
+        let unconstrained = self.class_constraints.simple[constraint_start.simple..]
+            .iter()
+            .all(|constraint| constraint.index_key().is_some())
+            && !self.shares_var_with_pending_field_predicate(fn_ty, constraint_start);
         !param_tys.is_empty() && unconstrained
     }
 
@@ -763,7 +768,14 @@ impl<'a> InferCtx<'a> {
     ///
     /// Pinning already covers the definition that owns the predicate. This
     /// covers everyone the receiver passes through on its way there.
-    fn shares_var_with_pending_field_predicate(&self, fn_ty: &InferType) -> bool {
+    ///
+    /// An index predicate this definition raised itself goes on its scheme, so
+    /// only one raised before `window` counts.
+    fn shares_var_with_pending_field_predicate(
+        &self,
+        fn_ty: &InferType,
+        window: constraint::CaptureWindow,
+    ) -> bool {
         let Some(module) = self.field_predicate_module else {
             return false;
         };
@@ -774,8 +786,12 @@ impl<'a> InferCtx<'a> {
         self.class_constraints
             .simple
             .iter()
-            .filter(|constraint| constraint.class_id.module == module)
-            .flat_map(|constraint| constraint.type_args.iter())
+            .enumerate()
+            .filter(|(position, constraint)| {
+                constraint.class_id.module == module
+                    && (constraint.index_key().is_none() || *position < window.simple)
+            })
+            .flat_map(|(_, constraint)| constraint.type_args.iter())
             .any(|arg| {
                 arg.apply_type_subst(&self.subst)
                     .free_vars()

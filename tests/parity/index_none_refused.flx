@@ -1,0 +1,8 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: indexing None compiled, and stopped only at run time
+
+fn main() with IO {
+    let x = None
+    print(x["name"]) //~ E494
+}

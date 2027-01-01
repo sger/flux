@@ -854,7 +854,7 @@ letrec accum : forall a, b. (Int, a, List<(Int, b)>, (a, b) -> a) -> Array<a> =
     letrec accum_go#335: (Array<a>, List<(Int, b)>) -> Array<a> = (λa#336: Array<a>, ps#337: List<(Int, b)>.
       case ps#337 of
         ::(p#338: (Int, b), rest#339: List<(Int, b)>) →
-          let %t217: Option<c> = (let %t218: c = p#338.0
+          let %t217: Option<a> = (let %t218: Int = p#338.0
           Index(a#336, #4002527[synthetic]#2527))
           case #4002528[synthetic]#2528 of
             Some(cur#340: a) →

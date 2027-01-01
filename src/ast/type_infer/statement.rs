@@ -227,6 +227,7 @@ impl<'a> InferCtx<'a> {
         // reaches the environment via a predeclared placeholder is not free to
         // quantify, and reading the schemes as stored misses it — see
         // `TypeEnv::free_vars_through` and KI-096.
+        self.solve_index_predicates(window);
         self.improve_from_sole_candidates(window);
         let final_ty = final_ty.apply_type_subst(&self.subst);
         let env_free = self.with_enclosing_skolems(self.env.free_vars_through(&self.subst));

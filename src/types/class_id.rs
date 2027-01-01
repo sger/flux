@@ -82,6 +82,12 @@ pub const FIELD_PREDICATE_MODULE: &str = "__field";
 /// digit-string per projection or parse one back out.
 pub const TUPLE_PREDICATE_NAME: &str = "__tuple";
 
+/// The name an index predicate is raised under: `xs[i]` on a collection whose
+/// type isn't known yet raises `Index<C, K, E>`, for the collection, the index
+/// and the element. It can stay on a function's scheme, so unlike the others
+/// it is spelled the way a reader of the scheme should see it.
+pub const INDEX_PREDICATE_NAME: &str = "Index";
+
 /// A globally-unique class identity: `(owning module, class name)`.
 ///
 /// Two classes with the same short name in different modules are distinct

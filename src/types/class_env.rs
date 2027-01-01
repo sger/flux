@@ -204,6 +204,7 @@ impl ClassDef {
             class_name: self.name,
             class_id: self.class_id(),
             type_args: parameters.into_iter().map(InferType::Var).collect(),
+            index: None,
         });
         scheme
     }
@@ -2894,6 +2895,11 @@ impl ClassEnv {
         &self,
         constraint: &crate::ast::type_infer::constraint::SchemeConstraint,
     ) -> bool {
+        // Indexing looks at the collection's tag at run time, so a caller has
+        // nothing to pass for it.
+        if constraint.index.is_some() {
+            return false;
+        }
         self.lookup_class_by_id(constraint.class_id).is_none_or(|class| !class.methods.is_empty())
     }
 
@@ -3051,6 +3057,7 @@ impl ClassEnv {
         // `InferCtx` only ever looks it up.
         interner.intern(crate::types::class_id::FIELD_PREDICATE_MODULE);
         interner.intern(crate::types::class_id::TUPLE_PREDICATE_NAME);
+        interner.intern(crate::types::class_id::INDEX_PREDICATE_NAME);
 
         const PRELUDE_CLASS_SOURCES: &[(&str, &str)] = &[
             ("Eq", include_str!("../../lib/Flow/Eq.flx")),

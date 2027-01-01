@@ -66,6 +66,15 @@ impl<'a> InferCtx<'a> {
     /// Returns:
     /// - Inferred call return type or a fresh inference variable via fallback paths.
     pub(super) fn infer_function_call(&mut self, input: CallInferInput<'_>) -> InferType {
+        let window = self.class_constraints.open_window();
+        let result = self.infer_function_call_at(input);
+        self.solve_index_predicates(window);
+        result
+    }
+
+    /// [`Self::infer_function_call`], before the collections its arguments
+    /// settle are looked at.
+    fn infer_function_call_at(&mut self, input: CallInferInput<'_>) -> InferType {
         self.callee = Some(input.function.expr_id());
         let fn_ty = self.infer_expression(input.function);
         let fn_ty_resolved = fn_ty.apply_type_subst(&self.subst);

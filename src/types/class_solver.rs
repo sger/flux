@@ -1035,6 +1035,7 @@ mod tests {
             class_name,
             class_id: ClassId::from_local_name(class_name),
             type_args: vec![InferType::Var(var)],
+            index: None,
         }
     }
 

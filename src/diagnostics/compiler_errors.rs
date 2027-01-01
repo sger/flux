@@ -1142,6 +1142,17 @@ pub const CONSTRUCTOR_TAG_CLASH: ErrorCode = ErrorCode {
     ),
 };
 
+/// Indexing a value that is no collection, or with the wrong kind of index,
+/// when the collection's type was settled after the `xs[i]` itself (KI-321).
+/// Where both are known at the `xs[i]`, it is an `E300` there.
+pub const INVALID_INDEXING: ErrorCode = ErrorCode {
+    code: "E494",
+    title: "INVALID INDEXING",
+    error_type: ErrorType::Compiler,
+    message: "This value can't be indexed like that.",
+    hint: Some("Arrays, lists and tuples are indexed by an `Int`, and a map by one of its keys."),
+};
+
 /// Proposal 0183 R3: dictionary resolution ran out of budget.
 ///
 /// An instance context that grows its argument at every step —

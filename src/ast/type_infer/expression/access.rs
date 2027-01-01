@@ -1,57 +1,6 @@
 use super::*;
 
 impl<'a> InferCtx<'a> {
-    /// Infer indexing operations over arrays/lists/maps/tuples.
-    pub(super) fn infer_index_expression(
-        &mut self,
-        left: &Expression,
-        index: &Expression,
-        span: Span,
-    ) -> InferType {
-        let left_ty = self.infer_expression(left);
-        let _index_ty = self.infer_expression(index);
-        match left_ty.apply_type_subst(&self.subst) {
-            InferType::App(TypeConstructor::Array, args)
-            | InferType::App(TypeConstructor::List, args)
-                if args.len() == 1 =>
-            {
-                InferType::App(TypeConstructor::Option, vec![args[0].clone()])
-            }
-            InferType::App(TypeConstructor::Map, args) if args.len() == 2 => {
-                InferType::App(TypeConstructor::Option, vec![args[1].clone()])
-            }
-            InferType::Tuple(elements) => self.infer_tuple_index_expression(&elements, index),
-            _other => {
-                // @KI-321: the element's type isn't connected to the
-                // collection's, which may only be known later.
-                self.records.accepted_mismatches.insert(span);
-                InferType::App(TypeConstructor::Option, vec![self.env.alloc_infer_type_var()])
-            }
-        }
-    }
-
-    /// Infer tuple index result type, including fallback join when index is non-literal.
-    fn infer_tuple_index_expression(
-        &mut self,
-        elements: &[InferType],
-        index: &Expression,
-    ) -> InferType {
-        if let Expression::Integer { value, .. } = index
-            && *value >= 0
-            && let Some(elem) = elements.get(*value as usize)
-        {
-            return InferType::App(
-                TypeConstructor::Option,
-                vec![elem.clone().apply_type_subst(&self.subst)],
-            );
-        }
-        let joined = elements.iter().skip(1).fold(
-            elements.first().cloned().unwrap_or_else(|| self.env.alloc_infer_type_var()),
-            |acc, ty| self.unify_reporting(&acc, ty, index.span()),
-        );
-        InferType::App(TypeConstructor::Option, vec![joined])
-    }
-
     /// The scheme of `module.member`, however the module was named.
     ///
     /// Schemes preloaded for an importing file are keyed by the import binding
@@ -181,12 +130,12 @@ impl<'a> InferCtx<'a> {
         if !matches!(object_ty.apply_type_subst(&self.subst), InferType::Var(_)) {
             return false;
         }
-        if let Expression::Identifier { name, .. } = object
-            && self.env.lookup(*name).is_none()
-        {
-            return false;
-        }
-        true
+        !self.is_unbound_name(object)
+    }
+
+    /// Whether `object` is a name with no value, which is already reported.
+    pub(super) fn is_unbound_name(&self, object: &Expression) -> bool {
+        matches!(object, Expression::Identifier { name, .. } if self.env.lookup(*name).is_none())
     }
 
     /// Record that `object` must have a field `member`, and return that
