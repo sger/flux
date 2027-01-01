@@ -1,0 +1,55 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-409. A function without annotations has the effects of its body, so
+//      calling it through a function value needs them, as a call by name does.
+
+effect Ask { ask: () -> Int }
+
+fn log_line(msg) { print(msg) }
+
+fn asks(x) { perform Ask.ask() + x }
+
+fn through_let(x: String) -> Unit {
+    let f = log_line
+    f(x) //~ E400
+}
+
+fn from_a_list(x: String) -> Unit {
+    match [log_line] {
+        [f | _] -> f(x), //~ E400
+        _ -> (),
+    }
+}
+
+fn user_effect(x: Int) -> Int {
+    let f = asks
+    f(x) //~ E400
+}
+
+fn defined_later(x: String) -> Unit {
+    let f = later
+    f(x) //~ E400
+}
+
+fn later(msg) { print(msg) }
+
+// Only `second` prints, and `first` reaches it.
+fn first(n) { if n == 0 { 0 } else { second(n - 1) } }
+
+fn second(n) {
+    print(n)
+    first(n)
+}
+
+fn mutually_recursive() -> Int {
+    let f = first
+    f(2) //~ E400
+}
+
+fn main() with IO {
+    through_let("let")
+    from_a_list("list")
+    print(user_effect(1) handle Ask { ask(resume) -> resume(41) })
+    defined_later("later")
+    print(mutually_recursive())
+}

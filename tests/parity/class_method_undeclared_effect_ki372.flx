@@ -1,0 +1,36 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: KI-372. A class says what its methods may do. An instance's method and
+//      a default that did more were accepted, so a function typed as pure
+//      from the class could print.
+
+effect Ask { ask: () -> Int }
+
+class Greet<a> {
+    fn greet(x: a) -> Int
+    fn both(x: a, f: (Int) -> Int with |e) -> Int with |e
+    fn left_to_the_class(x: a) -> Int { print("default"); 1 } //~ E400
+    fn prints(x: a) -> Int with Console
+}
+
+instance Greet<Int> {
+    fn greet(x) with IO { print("declared"); x } //~ E452
+    fn both(x, f) { print("beside a row"); f(x) } //~ E400
+    fn prints(x) { print(x); x }
+}
+
+instance Greet<Bool> {
+    fn greet(x) { print("undeclared"); 1 } //~ E400
+    fn both(x, f) {
+        let g = noisy
+        g() //~ E400
+        f(1)
+    }
+    fn prints(x) with Console, Ask { print(x); 1 } //~ E452
+}
+
+fn noisy() -> Unit with Console { print("noisy") }
+
+fn pure_caller(n: Int) -> Int { greet(n) }
+
+fn main() with IO { print(pure_caller(1)) }

@@ -1,0 +1,83 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: KI-409. The effects a function without annotations has are allowed
+//      where they are declared or handled, and those it handles are not its.
+// parity-expected-stdout-begin
+// "declared"
+// 21
+// 42
+// "third"
+// "third"
+// 0
+// 5
+// 1
+// 0
+// 0
+// "pong"
+// "pong"
+// 0
+// "in"
+// "in"
+// 3
+// parity-expected-stdout-end
+
+effect Ask { ask: () -> Int }
+
+fn log_line(msg) { print(msg) }
+
+fn asks(x) { perform Ask.ask() + x }
+
+fn answered(x) { asks(x) handle Ask { ask(resume) -> resume(41) } }
+
+fn declared(x: String) -> Unit with Console {
+    let f = log_line
+    f(x)
+}
+
+fn handled(x: Int) -> Int {
+    let f = asks
+    f(x) handle Ask { ask(resume) -> resume(20) }
+}
+
+fn handles_its_own(x: Int) -> Int {
+    let f = answered
+    f(x)
+}
+
+// Each calls the next, and only the last one prints.
+fn first(n) { if n == 0 { 0 } else { second(n - 1) } }
+
+fn second(n) { third(n) }
+
+fn third(n) {
+    print("third")
+    first(n)
+}
+
+fn main() with IO {
+    fn nested(x: Int) -> Unit { print(x) }
+
+    fn countdown(n: Int) -> Int {
+        print(n)
+        if n == 0 { 0 } else { countdown(n - 1) }
+    }
+
+    fn ping(n) { if n == 0 { 0 } else { pong(n - 1) } }
+
+    fn pong(n) {
+        print("pong")
+        ping(n)
+    }
+
+    fn twice(f, x) { f(f(x)) }
+
+    declared("declared")
+    print(handled(1))
+    print(handles_its_own(1))
+    let f = first
+    print(f(2))
+    nested(5)
+    print(countdown(1))
+    print(ping(2))
+    print(twice(\x -> do { print("in"); x + 1 }, 1))
+}
