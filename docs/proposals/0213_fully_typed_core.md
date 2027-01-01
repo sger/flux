@@ -786,9 +786,10 @@ compiling), and `cargo xtask verify`.
   `CACHE_FORMAT` if the cache format changes.
 
 Outcome, 2027-01-01 on `feat/rep-from-types`: 5.1 to 5.3 are done, and 5.4 needed
-no change. The generated code is the same: for the 1,876 files of the corpus,
-the optimised Core, the Aether and the LIR are what they were before. What
-Phase 5 decided:
+no change. Parity is green, and fuzz seeds 1 and 2 with classes, values and
+effects found nothing. The generated code is the same: for the 1,876 files of the
+corpus, the optimised Core, the Aether and the LIR are what they were before, so
+`bench all` was not run. What Phase 5 decided:
 
 - **A binder in Core stores no representation.** Explicit boxing gives every
   binder the one of its type before it does anything else. Code that reads a
@@ -810,6 +811,14 @@ Phase 5 decided:
   frozen for the same reason, and the cache format didn't change.
 - **No rule of the ownership checker changed.** `cargo xtask ownership` finds no
   plan on which it and its Lean model disagree.
+- **What it costs.** Compiling five of the benchmarks takes 0.3 to 0.8% more
+  instructions, and 0.2 to 0.4% more with `--verify-each`. The compiler makes 1 to
+  2% more allocations, which `verify` reports as worse. An Aether expression is
+  now smaller than a Core one, so turning a list of Core's into Aether's has to
+  shrink it, where before it was converted in place. Making it larger again only
+  to save that was not worth it.
+- **The LLVM tests now go through Aether.** They lowered Core straight to LIR,
+  which a build never does, and so read representations that nothing had given.
 
 ## Drawbacks
 [drawbacks]: #drawbacks
