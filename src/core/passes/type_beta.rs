@@ -120,13 +120,8 @@ fn substitute_id(ty: TypeId, subst: &TypeSubst, types: &mut TypeTable) -> TypeId
 }
 
 fn binder(binder: &mut CoreBinder, subst: &TypeSubst, types: &mut TypeTable) {
-    let Some(old) = binder.ty else {
-        return;
-    };
-    let ty = substitute_id(old, subst, types);
-    // A binder whose type stays keeps its rep, whoever chose it.
-    if ty != old {
-        *binder = CoreBinder::typed(binder.id, binder.name, ty, types);
+    if let Some(ty) = &mut binder.ty {
+        *ty = substitute_id(*ty, subst, types);
     }
 }
 

@@ -257,7 +257,7 @@ impl Anf<'_, '_> {
         // Use the 4_000_000 range for ANF synthetic symbols.
         let sym = crate::syntax::symbol::Symbol::new(4_000_000 + id.0);
         let ty = self.types.type_of(&expr);
-        let binder = CoreBinder::typed(id, sym, ty, self.types.types);
+        let binder = CoreBinder::typed(id, sym, ty);
         // The temporary has the type the value really has, so its use is what
         // disagrees now.
         let unchecked = is_unchecked(&expr);

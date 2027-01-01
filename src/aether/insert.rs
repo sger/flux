@@ -231,7 +231,7 @@ fn plan_expr(
             };
 
             // The binding made the value, so it holds a reference of its own.
-            let owner = !view && var.rep.needs_rc() && produces_fresh_value(&rhs, registry);
+            let owner = !view && var.rep().needs_rc() && produces_fresh_value(&rhs, registry);
             if owner {
                 scope.owners.insert(var.id);
             }
@@ -275,7 +275,7 @@ fn plan_expr(
             // owned. Planned as ignored, a branch returning a variable would
             // hand it over uncounted, and the drop would release a reference
             // the binding never had (KI-172).
-            let rhs_demand = if released_unused && var.rep.needs_rc() {
+            let rhs_demand = if released_unused && var.rep().needs_rc() {
                 ValueDemand::Owned
             } else {
                 binder_demand
@@ -310,7 +310,7 @@ fn plan_expr(
         }
         CoreExpr::LetRec { var, rhs, body, span } => {
             scope.insert(var.id, var);
-            let owner = var.rep.needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. });
+            let owner = var.rep().needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. });
             let body_plan =
                 plan_expr(*body, tail_env, demand, position, registry, scope, field_parents);
             let mut binder_demand = binder_demand(&body_plan.env_before, var.id);
@@ -373,7 +373,7 @@ fn plan_expr(
                 let bd = binder_demand(&body_plan.env_before, var.id);
                 if bd == ValueDemand::Ignore {
                     body_expr = wrap_drop(*var, body_expr, span);
-                } else if var.rep.needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. }) {
+                } else if var.rep().needs_rc() && matches!(rhs.as_ref(), CoreExpr::Lam { .. }) {
                     let (expr, was_released) = release_owner(
                         *var,
                         body_expr,
@@ -433,7 +433,7 @@ fn plan_expr(
             for param in &params {
                 scope.insert(param.id, *param);
                 param_ids.push(param.id);
-                if param.rep.needs_rc() && !scope.borrowed_params.contains(&param.id) {
+                if param.rep().needs_rc() && !scope.borrowed_params.contains(&param.id) {
                     scope.owners.insert(param.id);
                 }
             }
@@ -469,7 +469,7 @@ fn plan_expr(
                 }
                 if !body_plan.env_before.is_live(param.id) {
                     body_expr = wrap_drop(*param, body_expr, span);
-                } else if param.rep.needs_rc() {
+                } else if param.rep().needs_rc() {
                     (body_expr, _) = release_owner(
                         *param,
                         body_expr,
@@ -637,7 +637,7 @@ fn plan_expr(
                     })
                     .filter_map(|(child, field)| {
                         let binder = scope.get(child).copied()?;
-                        binder.rep.needs_rc().then(|| {
+                        binder.rep().needs_rc().then(|| {
                             let uses =
                                 |id| alts.iter().map(|alt| alt_uses_binder(alt, id)).collect();
                             (binder, field.parent, uses(*child), uses(field.parent))
@@ -702,7 +702,7 @@ fn plan_expr(
                 for binder_id in &pat_ids {
                     if let Some(binder) = find_binder_in_pat(&pat, *binder_id) {
                         scope.insert(*binder_id, binder);
-                        if own_fields && binder.rep.needs_rc() {
+                        if own_fields && binder.rep().needs_rc() {
                             scope.owners.insert(*binder_id);
                         }
                     }
@@ -828,7 +828,7 @@ fn plan_expr(
                 &branch_plans.iter().map(|arm| arm.env_without_pats.clone()).collect::<Vec<_>>(),
             );
             let consumed = scrutinee_var.as_ref().filter(|sv| {
-                scope.get(&sv.id).is_some_and(|binder| binder.rep.needs_rc())
+                scope.get(&sv.id).is_some_and(|binder| binder.rep().needs_rc())
                     && !scope.views.contains(&sv.id)
                     && !scope.lent(sv.id, field_parents)
                     && branch_plans.iter().any(|arm| arm.head_drop || arm.gives_whole_away)
@@ -944,7 +944,7 @@ fn plan_expr(
                             .collect();
                         // That copy is the field's own reference: a path that only
                         // reads the field releases it after the last read.
-                        let rhs = copied.iter().filter(|field| field.rep.needs_rc()).fold(
+                        let rhs = copied.iter().filter(|field| field.rep().needs_rc()).fold(
                             rhs,
                             |body, field| {
                                 release_owner(
@@ -1361,7 +1361,7 @@ fn moves_without_a_copy(
     let views_live_after = || {
         field_parents.iter().any(|(child, _)| {
             tail_env.is_live(*child)
-                && scope.get(child).is_none_or(|binder| binder.rep.needs_rc())
+                && scope.get(child).is_none_or(|binder| binder.rep().needs_rc())
                 && descends_from(*child, id, field_parents)
         })
     };
@@ -1533,7 +1533,7 @@ fn claim_pays_off(
     let counted: Vec<CoreBinderId> = fields
         .iter()
         .copied()
-        .filter(|&id| find_binder_in_pat(pat, id).is_some_and(|field| field.rep.needs_rc()))
+        .filter(|&id| find_binder_in_pat(pat, id).is_some_and(|field| field.rep().needs_rc()))
         .collect();
     let uses = use_counts_aether(rhs);
     counted.iter().all(|id| uses.get(id).copied().unwrap_or(0) <= 1)
@@ -1621,7 +1621,7 @@ fn descends_from(
 
 fn wrap_drop(binder: CoreBinder, body: CoreExpr, span: Span) -> CoreExpr {
     // Unboxed primitives (Int, Float, Bool) don't need reference counting.
-    if !binder.rep.needs_rc() {
+    if !binder.rep().needs_rc() {
         return body;
     }
     CoreExpr::Drop { var: CoreVarRef::resolved(&binder), body: Box::new(body), span }
@@ -1629,7 +1629,7 @@ fn wrap_drop(binder: CoreBinder, body: CoreExpr, span: Span) -> CoreExpr {
 
 fn wrap_dups(binder: CoreBinder, body: CoreExpr, span: Span, n: usize) -> CoreExpr {
     // Unboxed primitives (Int, Float, Bool) don't need reference counting.
-    if !binder.rep.needs_rc() {
+    if !binder.rep().needs_rc() {
         return body;
     }
     let mut result = body;
@@ -1862,7 +1862,7 @@ fn alias_of(
     aliases: &BTreeSet<CoreBinderId>,
     registry: Option<&BorrowRegistry>,
 ) -> Option<CoreBinderId> {
-    (var.rep.needs_rc() && may_point_into(rhs, aliases, registry)).then_some(var.id)
+    (var.rep().needs_rc() && may_point_into(rhs, aliases, registry)).then_some(var.id)
 }
 
 /// Whether the value of `expr` may point into an alias without a reference
@@ -1928,7 +1928,7 @@ fn counted_pat_binders(pat: &crate::core::CorePat) -> Vec<CoreBinderId> {
 
 fn collect_counted_pat_binders(pat: &crate::core::CorePat, out: &mut Vec<CoreBinderId>) {
     match pat {
-        crate::core::CorePat::Var(binder) if binder.rep.needs_rc() => out.push(binder.id),
+        crate::core::CorePat::Var(binder) if binder.rep().needs_rc() => out.push(binder.id),
         crate::core::CorePat::Con { fields, .. } | crate::core::CorePat::Tuple(fields) => {
             for field in fields {
                 collect_counted_pat_binders(field, out);

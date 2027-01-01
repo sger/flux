@@ -688,7 +688,7 @@ fn rewrite_mode(
                 cell.fields
                     .iter()
                     .rev()
-                    .filter(|field| field.rep.needs_rc() && !handed.contains(&field.id))
+                    .filter(|field| field.rep().needs_rc() && !handed.contains(&field.id))
                     .fold(body, |body, field| CoreExpr::Drop {
                         var: CoreVarRef::resolved(field),
                         body: Box::new(body),

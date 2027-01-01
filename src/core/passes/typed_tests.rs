@@ -10,7 +10,7 @@ use super::{
     *,
 };
 use crate::{
-    core::{CoreHandler, CoreLit, CorePrimOp, CoreType, FluxRep, TypeTable},
+    core::{CoreHandler, CoreLit, CorePrimOp, CoreType, TypeTable},
     syntax::symbol::Symbol,
     types::{TypeVarId, kind::Kind},
 };
@@ -77,15 +77,16 @@ fn apply_type_lambdas(mut expr: CoreExpr, types: &mut TypeTable) -> CoreExpr {
     expr
 }
 
-/// Every type in the body is the instance's, and so is each binder's
-/// representation.
+/// Every type in the body is the instance's, each binder's included.
 #[test]
 fn type_beta_gives_the_body_its_types() {
-    let (result, errors) = after_with_types(&mut identity_at_int().0, apply_type_lambdas);
+    let mut core = identity_at_int();
+    let (result, errors) = after_with_types(&mut core.0, apply_type_lambdas);
     assert_eq!(errors, []);
     let CoreExpr::Lam { params, body, .. } = &result else { panic!("{result:?}") };
     let CoreExpr::Let { var, .. } = body.as_ref() else { panic!("{body:?}") };
-    assert_eq!([params[0].rep, var.rep], [FluxRep::IntRep; 2]);
+    let types = &core.0.types;
+    assert_eq!([params[0], *var].map(|binder| types.get(binder.ty.unwrap())), [&CoreType::Int; 2]);
 }
 
 /// A type argument that names a variable the body binds again keeps its own:
@@ -279,7 +280,7 @@ fn a_handle_s_action_has_the_type_of_its_body() {
     assert!(matches!(func.as_ref(), CoreExpr::Lam { result_ty: Some(CoreType::Bool), .. }));
 }
 
-/// `half(3) + 1.0` names the call's result, a Float, which is a raw word.
+/// `half(3) + 1.0` names the call's result, a Float.
 #[test]
 fn a_temporary_has_the_type_of_the_value_it_names() {
     let mut core = Core::new();
@@ -296,7 +297,6 @@ fn a_temporary_has_the_type_of_the_value_it_names() {
     assert_eq!(errors, []);
     let CoreExpr::Let { var, .. } = &result else { panic!("{result:?}") };
     assert_eq!(core.0.types.get(var.ty.expect("a temporary has a type")), &CoreType::Float);
-    assert_eq!(var.rep, FluxRep::FloatRep);
 }
 
 /// Where inference let an argument disagree with its parameter, the argument's

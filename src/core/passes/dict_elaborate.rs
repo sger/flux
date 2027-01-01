@@ -297,7 +297,7 @@ impl DictionaryBuilder<'_> {
     fn binder(&mut self, name: Identifier, ty: CoreType) -> CoreBinder {
         let id = CoreBinderId(*self.next_id);
         *self.next_id += 1;
-        CoreBinder::typed(id, name, self.types.intern(ty), self.types)
+        CoreBinder::typed(id, name, self.types.intern(ty))
     }
 
     /// The dictionary of `instance`, `(superclass dictionaries..., methods...)`

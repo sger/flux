@@ -218,7 +218,7 @@ struct Views {
 
 impl Views {
     fn bind(&mut self, binder: &CoreBinder, view: bool) {
-        let counted = binder.rep.needs_rc();
+        let counted = binder.rep().needs_rc();
         self.locals.insert(binder.id, counted);
         if view && counted {
             self.binders.insert(binder.id);
@@ -778,7 +778,7 @@ impl ReleasedSoFar {
     /// one further in.
     fn view(&mut self, binder: &CoreBinder, holder: CoreBinderId, index: Option<usize>) {
         // An unboxed field is a copy of the value, not a view.
-        if !binder.rep.needs_rc() {
+        if !binder.rep().needs_rc() {
             return;
         }
         let holder = self.first_name(holder);
@@ -842,7 +842,7 @@ impl ReleasedSoFar {
 
     fn bind(&mut self, binder: &CoreBinder) {
         self.local.insert(binder.id);
-        if !binder.rep.needs_rc() {
+        if !binder.rep().needs_rc() {
             self.unboxed.insert(binder.id);
         }
     }
@@ -1101,7 +1101,7 @@ fn check_reads_after_release(
             {
                 path.view(var, parent, Some(*index));
             }
-            if var.rep.needs_rc()
+            if var.rep().needs_rc()
                 && let Some(first) = path.counted_name(rhs)
             {
                 path.same.insert(var.id, first);
@@ -1143,7 +1143,7 @@ fn check_reads_after_release(
                 if let Some(parent) = matched {
                     if let CorePat::Var(whole) = &alt.pat {
                         // The matched value itself, under another name.
-                        if whole.rep.needs_rc() {
+                        if whole.rep().needs_rc() {
                             arm.same.insert(whole.id, arm.first_name(parent));
                         }
                     } else {

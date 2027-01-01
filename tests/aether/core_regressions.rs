@@ -2198,7 +2198,7 @@ fn main_a_dictionary_an_anonymous_def_and_an_unboxed_parameter_are_no_candidates
     let flux::core::CoreExpr::Lam { params, .. } = &mut unboxed.defs[position].expr else {
         panic!("a function");
     };
-    params[0].rep = flux::core::FluxRep::IntRep;
+    params[0].set_rep(flux::core::FluxRep::IntRep);
     assert!(!qualifies(&unboxed, &interner));
 
     let mut named_main = core.clone();

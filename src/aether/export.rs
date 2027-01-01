@@ -73,7 +73,7 @@ fn plan_of<'p>(
             let modes = def.borrow_signature.as_ref().map(|signature| signature.params.as_slice());
             let params = params.iter().enumerate().map(|(index, param)| {
                 let lent = modes.and_then(|modes| modes.get(index)) == Some(&BorrowMode::Borrowed);
-                (param.id, param.rep.needs_rc().then_some(lent))
+                (param.id, param.rep().needs_rc().then_some(lent))
             });
             writer.function(&params.collect::<Vec<_>>(), body)?;
         }
@@ -477,7 +477,7 @@ impl<'p> Writer<'p> {
     /// binder: a number kept in a uniform word is released like a cell.
     fn bound(&mut self, binder: &CoreBinder, atom: Atom) -> Result<Atom, &'static str> {
         match atom {
-            _ if !binder.rep.needs_rc() => Ok(Atom::Plain),
+            _ if !binder.rep().needs_rc() => Ok(Atom::Plain),
             Atom::Plain => Ok(Atom::Cell(self.opaque()?)),
             cell => Ok(cell),
         }
@@ -502,7 +502,7 @@ impl<'p> Writer<'p> {
             let lent = |atom: Atom| matches!(atom, Atom::Cell(_)).then_some(true);
             let params = params
                 .iter()
-                .map(|param| (param.id, param.rep.needs_rc().then_some(false)))
+                .map(|param| (param.id, param.rep().needs_rc().then_some(false)))
                 .chain(captures.iter().map(|(id, atom)| (*id, lent(*atom))))
                 .chain(own_name.map(|id| (id, Some(true))))
                 .collect();

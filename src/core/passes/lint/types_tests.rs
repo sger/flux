@@ -89,7 +89,7 @@ impl Core {
     /// The variable `id`, of type `ty`.
     pub(in crate::core::passes) fn binder(&mut self, id: u32, ty: CoreType) -> CoreBinder {
         let ty = self.0.types.intern(ty);
-        CoreBinder::typed(CoreBinderId(id), Symbol::new(id), ty, &self.0.types)
+        CoreBinder::typed(CoreBinderId(id), Symbol::new(id), ty)
     }
 
     pub(in crate::core::passes) fn typed(&mut self, expr: CoreExpr, ty: CoreType) -> CoreExpr {

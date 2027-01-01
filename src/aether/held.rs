@@ -215,7 +215,7 @@ fn join(paths: Vec<Pending>, fallback: Pending) -> Pending {
 /// Binders bound in `expr` that need a count.
 fn collect_counted(expr: &AetherExpr, out: &mut HashSet<CoreBinderId>) {
     let bind = |binder: &CoreBinder, out: &mut HashSet<CoreBinderId>| {
-        if binder.rep.needs_rc() {
+        if binder.rep().needs_rc() {
             out.insert(binder.id);
         }
     };
@@ -296,7 +296,7 @@ fn collect_counted(expr: &AetherExpr, out: &mut HashSet<CoreBinderId>) {
 fn collect_pattern(pat: &CorePat, out: &mut HashSet<CoreBinderId>) {
     match pat {
         CorePat::Var(binder) => {
-            if binder.rep.needs_rc() {
+            if binder.rep().needs_rc() {
                 out.insert(binder.id);
             }
         }

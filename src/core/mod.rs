@@ -45,13 +45,13 @@ pub struct CoreBinder {
     pub id: CoreBinderId,
     /// Source/debug name retained as metadata.
     pub name: Identifier,
-    /// Runtime representation (Proposal 0119).
-    /// Determined by HM type inference during AST→Core lowering.
-    /// Defaults to `TaggedRep` (a tagged word) when type is unknown.
-    pub rep: FluxRep,
+    /// How its value is held, read with [`CoreBinder::rep`]. Empty in Core,
+    /// where the type says it. Explicit boxing fills it in, and may then
+    /// choose another one than the type's.
+    rep: Option<FluxRep>,
     /// The binder's type, in its program's [`TypeTable`] (proposal 0213).
     /// Lowering and the Core passes give every binder they make one. Aether's
-    /// own binders have only a `rep`.
+    /// own binders have only a representation.
     pub ty: Option<TypeId>,
 }
 
@@ -65,18 +65,44 @@ pub struct CoreVarRef {
 
 impl CoreBinder {
     pub fn new(id: CoreBinderId, name: Identifier) -> Self {
-        Self { id, name, rep: FluxRep::TaggedRep, ty: None }
+        Self { id, name, rep: None, ty: None }
     }
 
-    /// Create a binder with a known runtime representation.
+    /// A binder with no type, whose representation is known: one that explicit
+    /// boxing or Aether makes.
     pub fn with_rep(id: CoreBinderId, name: Identifier, rep: FluxRep) -> Self {
-        Self { id, name, rep, ty: None }
+        Self { id, name, rep: Some(rep), ty: None }
     }
 
-    /// Create a binder of type `ty`, whose rep is the one its type gives
-    /// (proposal 0213, rule 8).
-    pub fn typed(id: CoreBinderId, name: Identifier, ty: TypeId, types: &TypeTable) -> Self {
-        Self { id, name, rep: rep_of(types.get(ty)), ty: Some(ty) }
+    /// A binder of type `ty`.
+    pub fn typed(id: CoreBinderId, name: Identifier, ty: TypeId) -> Self {
+        Self { id, name, rep: None, ty: Some(ty) }
+    }
+
+    /// How the binder's value is held, once explicit boxing has said so. A
+    /// binder with no type is a tagged word.
+    ///
+    /// # Panics
+    ///
+    /// On a typed binder that explicit boxing hasn't reached. Any guess there
+    /// could count a raw word as a reference, or miss a real one.
+    pub fn rep(&self) -> FluxRep {
+        match (self.rep, self.ty) {
+            (Some(rep), _) => rep,
+            (None, None) => FluxRep::TaggedRep,
+            (None, Some(_)) => panic!("{self:?} has no representation before explicit boxing"),
+        }
+    }
+
+    /// Changes how the binder's value is held.
+    pub fn set_rep(&mut self, rep: FluxRep) {
+        self.rep = Some(rep);
+    }
+
+    /// Gives the binder the representation of its type, unless it has one.
+    pub fn set_rep_from_type(&mut self, types: &TypeTable) {
+        self.rep
+            .get_or_insert_with(|| self.ty.map_or(FluxRep::TaggedRep, |ty| rep_of(types.get(ty))));
     }
 }
 
@@ -94,7 +120,8 @@ impl CoreVarRef {
 
 /// Runtime representation of a Flux value (Proposal 0119).
 ///
-/// Determined by HM type inference and carried through Core IR on binders.
+/// [`rep_of`] gives the one of a type, and binders carry it from explicit
+/// boxing on.
 /// The `llvm` backend uses this to choose between boxed (tagged)
 /// and unboxed (raw register) code generation.
 ///

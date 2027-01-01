@@ -1012,6 +1012,18 @@ struct BoxedCore {
     cannot_yield: std::collections::HashSet<CoreBinderId>,
 }
 
+/// Gives every binder in `program` the representation of its type, which
+/// explicit boxing then changes where a position needs another.
+pub(crate) fn give_binders_reps(program: &mut CoreProgram) {
+    let CoreProgram { defs, types, .. } = program;
+    for def in defs {
+        def.binder.set_rep_from_type(types);
+        explicit_boxing::reps::binders_mut(&mut def.expr, &mut |binder| {
+            binder.set_rep_from_type(types);
+        });
+    }
+}
+
 #[allow(clippy::result_large_err)]
 fn box_and_infer_borrows(
     core: &CoreProgram,
@@ -1025,6 +1037,7 @@ fn box_and_infer_borrows(
     // not be blamed on this program.
     let _ = take_pass_failure();
     let mut semantic_core = core.clone();
+    give_binders_reps(&mut semantic_core);
     // @KI-256: part b. Chosen before boxing, which lowers worker calls from it.
     let worker_map = match (workers, interner) {
         (Some(imports), Some(interner)) => time("choose_workers", || {

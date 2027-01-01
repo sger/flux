@@ -7206,7 +7206,7 @@ impl Compiler {
             .defs
             .iter()
             .filter(|def| own.contains(&def.name))
-            .map(|def| crate::core::passes::lint::untyped_binders(def, &core.types))
+            .map(crate::core::passes::lint::untyped_binders)
             .sum();
         Ok(metrics)
     }

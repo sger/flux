@@ -111,8 +111,8 @@ pub(crate) fn explicit_boxing(
     }
     for def in program.defs.iter_mut().filter(|def| def.is_dict_def) {
         reps::binders_mut(&mut def.expr, &mut |binder| {
-            if binder.rep == FluxRep::FloatRep {
-                binder.rep = FluxRep::BoxedRep;
+            if binder.rep() == FluxRep::FloatRep {
+                binder.set_rep(FluxRep::BoxedRep);
             }
         });
     }
@@ -181,10 +181,10 @@ pub(crate) fn reads_param_raw(
         sources: Vec::new(),
         result: Rep::Uniform,
     };
-    for param in params.iter().filter(|param| param.rep.raw_kind().is_some()) {
+    for param in params.iter().filter(|param| param.rep().raw_kind().is_some()) {
         boxer.bind(param);
     }
-    let kind = params.iter().find(|param| param.id == id).and_then(|param| param.rep.raw_kind());
+    let kind = params.iter().find(|param| param.id == id).and_then(|param| param.rep().raw_kind());
     boxer.reads_raw(body, id, kind, &mut HashMap::new())
 }
 
@@ -257,7 +257,7 @@ impl Boxer<'_> {
     }
 
     fn bind(&mut self, binder: &CoreBinder) {
-        let slot = match binder.rep.raw_kind() {
+        let slot = match binder.rep().raw_kind() {
             Some(kind) => Slot::Raw(kind, binder.name),
             None => Slot::Uniform,
         };
@@ -267,11 +267,11 @@ impl Boxer<'_> {
     /// Retags a source binder of a raw kind as a uniform word, and returns
     /// the index of its source.
     fn source(&mut self, binder: &mut CoreBinder, movable: bool) -> Option<usize> {
-        let Some(kind) = binder.rep.raw_kind() else {
+        let Some(kind) = binder.rep().raw_kind() else {
             self.env.insert(binder.id, Slot::Uniform);
             return None;
         };
-        binder.rep = kind.uniform_rep();
+        binder.set_rep(kind.uniform_rep());
         // A Float parameter stays borrowed (proposal 0210): consuming it
         // would rebox each uniform use, a heap box where an Int's is a
         // shift, and would change the borrow signature interfaces carry.
@@ -286,7 +286,7 @@ impl Boxer<'_> {
     /// unbox at entry, as an `IntRep` parameter's do, so a parameter read
     /// only raw is owned and a self tail call passing a fresh box stays one.
     fn param_source(&mut self, binder: &mut CoreBinder) -> Option<usize> {
-        if binder.rep != FluxRep::TaggedRep {
+        if binder.rep() != FluxRep::TaggedRep {
             return self.source(binder, true);
         }
         self.sources.push(Source {
@@ -566,26 +566,26 @@ impl Boxer<'_> {
                 wrap(lets, self.convert(perform, Rep::Uniform, want, false))
             }
             CoreExpr::Let { mut var, rhs, body, span } => {
-                if var.rep == FluxRep::TaggedRep
+                if var.rep() == FluxRep::TaggedRep
                     && let CoreExpr::PrimOp { op, args, .. } = rhs.as_ref()
                 {
                     let typed = self.typed_op(*op, args);
                     if typed != *op {
-                        var.rep = primop_result_rep(&typed);
+                        var.set_rep(primop_result_rep(&typed));
                     }
                 }
                 // A worker's raw result stays raw, where the call's own type
                 // is unknown and its binder is a tagged word.
-                if var.rep == FluxRep::TaggedRep
+                if var.rep() == FluxRep::TaggedRep
                     && let Some(kind) = self.raw_call_result(&rhs)
                 {
-                    var.rep = kind.rep();
+                    var.set_rep(kind.rep());
                 }
                 // An Int or Float a call or a read hands back stays the
                 // uniform word it came as, and is unboxed only for its raw
                 // uses: a binder that only goes back out (`let r = f(x); r`)
                 // must leave the call last, or it is no longer a tail call.
-                if var.rep.raw_kind().is_some()
+                if var.rep().raw_kind().is_some()
                     && let Some(fresh) = self.uniform_producer(&rhs)
                 {
                     let mut lets = Vec::new();
@@ -598,7 +598,7 @@ impl Boxer<'_> {
                         CoreExpr::Let { var, rhs: Box::new(rhs), body: Box::new(body), span },
                     );
                 }
-                let rhs_want = Rep::of(var.rep.raw_kind());
+                let rhs_want = Rep::of(var.rep().raw_kind());
                 let mut lets = Vec::new();
                 let rhs = self.rhs(*rhs, rhs_want, &mut lets);
                 self.bind(&var);
@@ -606,7 +606,7 @@ impl Boxer<'_> {
                 wrap(lets, CoreExpr::Let { var, rhs: Box::new(rhs), body: Box::new(body), span })
             }
             CoreExpr::LetRec { mut var, rhs, body, span } => {
-                var.rep = uniform(var.rep);
+                var.set_rep(uniform(var.rep()));
                 self.bind(&var);
                 let mut lets = Vec::new();
                 let rhs = self.rhs(*rhs, Rep::Uniform, &mut lets);
@@ -617,7 +617,7 @@ impl Boxer<'_> {
                 let bindings: Vec<_> = bindings
                     .into_iter()
                     .map(|(mut binder, rhs)| {
-                        binder.rep = uniform(binder.rep);
+                        binder.set_rep(uniform(binder.rep()));
                         self.bind(&binder);
                         (binder, rhs)
                     })
@@ -748,7 +748,7 @@ impl Boxer<'_> {
                 let mut sources = Vec::new();
                 match (&mut alt.pat, scrutinee_kind) {
                     (CorePat::Var(binder), Some(kind)) => {
-                        binder.rep = kind.rep();
+                        binder.set_rep(kind.rep());
                         self.bind(binder);
                     }
                     (pat, _) => self.pattern(pat, &mut sources),
@@ -779,7 +779,7 @@ impl Boxer<'_> {
                 for (index, field) in fields.iter_mut().enumerate() {
                     match (field_rep(raw, count, index), field) {
                         (Rep::Raw(_), CorePat::Var(binder)) => {
-                            binder.rep = FluxRep::FloatRep;
+                            binder.set_rep(FluxRep::FloatRep);
                             self.bind(binder);
                         }
                         (Rep::Raw(_), field @ CorePat::Wildcard) => {
@@ -980,7 +980,7 @@ impl Boxer<'_> {
             | CoreExpr::Typed { expr: value, .. } => self.reads_raw(value, id, kind, locals),
             CoreExpr::Let { var, rhs, body, .. } => {
                 let in_rhs = self.reads_raw(rhs, id, kind, locals);
-                if let Some(local) = var.rep.raw_kind() {
+                if let Some(local) = var.rep().raw_kind() {
                     locals.insert(var.id, local);
                 }
                 in_rhs || self.reads_raw(body, id, kind, locals)

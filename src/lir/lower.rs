@@ -1576,10 +1576,10 @@ impl<'a> FnLower<'a> {
         else {
             return;
         };
-        let rep = match (self.raw_kind(var), binder.rep.raw_kind()) {
+        let rep = match (self.raw_kind(var), binder.rep().raw_kind()) {
             (Some(kind), _) => kind.rep(),
             (None, Some(kind)) => kind.uniform_rep(),
-            (None, None) => binder.rep,
+            (None, None) => binder.rep(),
         };
         if aether_fault_target().is_some_and(|(_, target)| target == name) {
             self.faulted_vars.insert(var);
@@ -1598,7 +1598,7 @@ impl<'a> FnLower<'a> {
         if let Some(name) =
             self.interner.and_then(|interner| interner.try_resolve(binder.name)).map(str::to_string)
         {
-            let rep = self.raw_kind(var).map_or(binder.rep, RawKind::rep);
+            let rep = self.raw_kind(var).map_or(binder.rep(), RawKind::rep);
             self.binder_names.insert(binder.id, (name, rep));
         }
     }
@@ -2557,7 +2557,7 @@ impl<'a> FnLower<'a> {
                 Some(owned_after),
             ),
             AetherExpr::Let { var, rhs, body, .. } => {
-                let raw = if self.raw_ints_enabled { var.rep.raw_kind() } else { None };
+                let raw = if self.raw_ints_enabled { var.rep().raw_kind() } else { None };
                 let rhs_var = self.lower_tail_aether(rhs, raw);
                 let rhs_var = self.as_rep(rhs_var, raw);
                 if is_unbox_of_same_name(var, rhs) {

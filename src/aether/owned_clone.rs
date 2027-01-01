@@ -106,7 +106,7 @@ pub(super) fn plan_clones(
         for &index in positions {
             signature.params[index] = BorrowMode::Owned;
         }
-        let binder = CoreBinder::with_rep(CoreBinderId(next_id), name, def.binder.rep);
+        let binder = CoreBinder::with_rep(CoreBinderId(next_id), name, def.binder.rep());
         next_id += 1;
         let clone = OwnedClone { binder, positions: positions.clone() };
         registry.add_owned_clone(def.binder.id, clone, signature.clone());
@@ -195,7 +195,7 @@ pub(super) fn share_with_original(
         && params.iter().enumerate().all(|(index, param)| {
             index == owned
                 || clone_signature.params.get(index) == Some(&BorrowMode::Borrowed)
-                || !param.rep.needs_rc()
+                || !param.rep().needs_rc()
         });
     let param = params[owned];
     // @KI-346: a raw result held as a uniform word was boxed, and the box
@@ -416,7 +416,7 @@ fn takes_apart_only(def: &CoreDef) -> Option<BTreeSet<usize>> {
         .enumerate()
         .filter(|(index, param)| {
             signature.params.get(*index) == Some(&BorrowMode::Borrowed)
-                && param.rep.needs_rc()
+                && param.rep().needs_rc()
                 && !read_outside_a_scrutinee(body, param.id)
         })
         .map(|(index, _)| index)
