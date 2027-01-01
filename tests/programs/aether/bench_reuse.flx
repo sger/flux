@@ -7,7 +7,7 @@ Aether list workload fixture.
 // "======================"
 // "List size: 5000, Iterations: 100"
 // ""
-// "map: result head = 101"
+// "map: result head = Some(101)"
 // "len: total = 500000"
 // "fold: total = 1250250000"
 // ""

@@ -1167,23 +1167,23 @@ letrec sort_by : forall a, b. (List<a>, (a) -> b) -> List<a> =
 λ__dict_m8_466C6F772E4F7264_Ord#488: Dict<Ord<b>>, xs#486: List<a>, f#487: (a) -> b.
     merge_sort_by#734(__dict_m8_466C6F772E4F7264_Ord#488, xs#486, f#487)
 
-letrec first : forall a. (List<Option<a>>) -> Option<a> =
-λxs#490: List<Option<a>>.
+letrec first : forall a. (List<a>) -> Option<a> =
+λxs#490: List<a>.
     case xs#490 of
-      ::(h#491: Option<a>, t#492: List<Option<a>>) →
-        h#491
+      ::(h#491: a, t#492: List<a>) →
+        Some(h#491)
       _ →
         None
 
-letrec last : forall a. (List<Option<a>>) -> Option<a> =
-λxs#494: List<Option<a>>.
+letrec last : forall a. (List<a>) -> Option<a> =
+λxs#494: List<a>.
     case xs#494 of
-      ::(h#495: Option<a>, t#496: List<Option<a>>) →
+      ::(h#495: a, t#496: List<a>) →
         case t#496 of
-          ::(h2#497: Option<a>, t2#498: List<Option<a>>) →
+          ::(h2#497: a, t2#498: List<a>) →
             last#493(t#496)
           _ →
-            h#495
+            Some(h#495)
       _ →
         None
 

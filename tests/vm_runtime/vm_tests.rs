@@ -471,11 +471,11 @@ fn make_string(v: &str) -> Value {
 #[test]
 fn test_base_array_functions() {
     // first/last/rest are stdlib functions (Flow.List), not primops.
-    // They return raw values, not Option-wrapped.
-    assert_eq!(run("first([1, 2, 3]);"), Value::Integer(1));
-    assert_eq!(run("last([1, 2, 3]);"), Value::Integer(3));
+    // first and last return an Option.
+    assert_eq!(run("first([1, 2, 3]);"), make_some(Value::Integer(1)));
+    assert_eq!(run("last([1, 2, 3]);"), make_some(Value::Integer(3)));
     assert_eq!(run("len(rest([1, 2, 3]));"), Value::Integer(2));
-    assert_eq!(run("first(rest([1, 2, 3]));"), Value::Integer(2));
+    assert_eq!(run("first(rest([1, 2, 3]));"), make_some(Value::Integer(2)));
     // push still works on arrays
     assert_eq!(
         run("array_push(#[1, 2], 3);"),
@@ -629,7 +629,7 @@ fn test_pipe_operator() {
     // Pipe with array operations
     assert_eq!(
         run("let getFirst = fn(arr) { first(arr) }; [1, 2, 3] |> getFirst;"),
-        Value::Integer(1)
+        make_some(Value::Integer(1))
     );
 
     // Nested pipe expressions
@@ -1173,7 +1173,9 @@ fn test_map_returns_nested_arrays() {
     );
     // Check first element is array [1, 2]
     assert_eq!(
-        run("let result = map([1, 2], fn(x) { #[x, x * 2] }); len(first(result));"),
+        run(
+            "let result = map([1, 2], fn(x) { #[x, x * 2] }); match first(result) { Some(xs) -> len(xs), None -> 0 };"
+        ),
         Value::Integer(2)
     );
 }
@@ -1282,7 +1284,7 @@ fn test_map_with_option_values() {
     );
     assert_eq!(
         run(r#"first(map([1, 2, 3], fn(x) { if x == 2 { None } else { Some(x) } }));"#),
-        make_some(Value::Integer(1))
+        make_some(make_some(Value::Integer(1)))
     );
 }
 
@@ -1374,8 +1376,8 @@ fn test_cons_syntax() {
 
 #[test]
 fn test_cons_first_rest() {
-    assert_eq!(run("first([1 | [2 | []]]);"), Value::Integer(1));
-    assert_eq!(run("first(rest([1 | [2 | []]]));"), Value::Integer(2));
+    assert_eq!(run("first([1 | [2 | []]]);"), make_some(Value::Integer(1)));
+    assert_eq!(run("first(rest([1 | [2 | []]]));"), make_some(Value::Integer(2)));
 }
 
 #[test]
@@ -1413,9 +1415,9 @@ match value {
 
 #[test]
 fn test_list_constructor() {
-    assert_eq!(run("first(list(10, 20, 30));"), Value::Integer(10));
-    assert_eq!(run("first(rest(list(10, 20, 30)));"), Value::Integer(20));
-    assert_eq!(run("first(rest(rest(list(10, 20, 30))));"), Value::Integer(30));
+    assert_eq!(run("first(list(10, 20, 30));"), make_some(Value::Integer(10)));
+    assert_eq!(run("first(rest(list(10, 20, 30)));"), make_some(Value::Integer(20)));
+    assert_eq!(run("first(rest(rest(list(10, 20, 30))));"), make_some(Value::Integer(30)));
 }
 
 #[test]
@@ -1426,8 +1428,8 @@ fn test_list_len() {
 
 #[test]
 fn test_list_first_rest() {
-    assert_eq!(run("first(list(10, 20));"), Value::Integer(10));
-    assert_eq!(run("first(rest(list(10, 20, 30)));"), Value::Integer(20));
+    assert_eq!(run("first(list(10, 20));"), make_some(Value::Integer(10)));
+    assert_eq!(run("first(rest(list(10, 20, 30)));"), make_some(Value::Integer(20)));
 }
 
 #[test]
@@ -1444,7 +1446,7 @@ fn test_list_to_array_round_trip() {
 #[test]
 fn test_list_reverse() {
     // reverse now operates on cons lists
-    assert_eq!(run("first(reverse([1, 2, 3]));"), Value::Integer(3));
+    assert_eq!(run("first(reverse([1, 2, 3]));"), make_some(Value::Integer(3)));
     assert_eq!(run("len(reverse([1, 2, 3]));"), Value::Integer(3));
 }
 

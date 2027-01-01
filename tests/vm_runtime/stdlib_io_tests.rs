@@ -210,8 +210,7 @@ fn main() with IO {{
 ///
 /// The suppression it removed existed to hide transient mismatches while a
 /// type was still being solved, so these cover the shapes most at risk:
-/// numeric defaulting, an untyped stdlib function whose inferred type is only
-/// an approximation (`List.first`), and locally-declared unannotated functions.
+/// numeric defaulting and locally-declared unannotated functions.
 #[test]
 fn well_typed_calls_still_compile() {
     let (stdout, stderr, success) = run_source(

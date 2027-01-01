@@ -4,7 +4,7 @@ explicit token-touching precompute let that should keep plain Reuse disabled.
 */
 
 // parity-expected-stdout-begin
-// "blocked: result head = 101"
+// "blocked: result head = Some(101)"
 // parity-expected-stdout-end
 
 fn build_list(n) {

@@ -2480,19 +2480,18 @@ lam(__dict_m8_466C6F772E4F7264_Ord, xs) ->
   drop <sym:4002584>#2584 in
     <sym:7000000>#4026531840
 ── fn first ──
-  Dups: 1  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
-  FreshAllocs: 0
+  Dups: 1  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  FBIP: fbip(1)
+  FreshAllocs: 1
   verifier: ok
 lam(xs) ->
   case xs#490 of
     Cons(h, t) ->
-      dup h#491 in
-        h#491
+      Some(dup h#491 in h#491)
     _ ->
       None
 ── fn last ──
-  Dups: 1  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0
-  FreshAllocs: 0
+  Dups: 1  Drops: 0  Reuses: 0  DropSpecs: 0  BorrowedCallGuards: 0  FBIP: fbip(1)
+  FreshAllocs: 1
   verifier: ok
 lam(xs) ->
   case xs#494 of
@@ -2501,8 +2500,7 @@ lam(xs) ->
         Cons(h2, t2) ->
           aether_call[borrowed] last#493(t#496)
         _ ->
-          dup h#495 in
-            h#495
+          Some(dup h#495 in h#495)
     _ ->
       None
 ── fn rest ──
@@ -5789,8 +5787,8 @@ lam() ->
         aether_call[owned] __resume_default#2329(<sym:4003117>#3117)
 
 ── Total ──
-  Dups: 348  Drops: 733  Reuses: 19  DropSpecs: 49  BorrowedCallGuards: 14  FBIP: fbip(55)  FreeShells: 34  Yields: 11  Handles: 5  HandlerArms: 11
-  FreshAllocs: 55
+  Dups: 348  Drops: 733  Reuses: 19  DropSpecs: 49  BorrowedCallGuards: 14  FBIP: fbip(57)  FreeShells: 34  Yields: 11  Handles: 5  HandlerArms: 11
+  FreshAllocs: 57
 
 [ 1 of 18] Compiling  Add
 [ 2 of 18] Compiling  Assert

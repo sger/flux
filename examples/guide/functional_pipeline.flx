@@ -16,6 +16,8 @@
 // "["HELLO", "WORLD", "FLUX"]"
 // parity-expected-stdout-end
 
+import Flow.Option as Option
+
 /*
 Test: Combining Modules, Pipelines, and Lambdas
 This example demonstrates idiomatic functional programming in Flux
@@ -75,9 +77,9 @@ fn main() with IO {
     // Process a list of names
     let names = ["alice", "bob"]
 
-    // first returns the head element directly
-    first(names) |> upper |> print
-    first(rest(names)) |> upper |> print
+    // first returns an Option, since a list can be empty
+    first(names) |> Option.unwrap_or("nobody") |> upper |> print
+    first(rest(names)) |> Option.unwrap_or("nobody") |> upper |> print
 
     print("Complex pipeline:")
 

@@ -1,10 +1,10 @@
 // parity-expected-stdout-begin
-// None
+// Some(2)
 // None
 // Right(25)
 // Left("age cannot be negative")
 // Left("age seems unrealistic")
-// Left("not found")
+// Right(2)
 // Left("not found")
 // Some(42)
 // None
@@ -19,27 +19,27 @@ fn main() with IO {
     // Option: presence/absence of a value
     // Either: success/failure with error information
 
-    // Lookup in array - returns Option (using recursion)
-    fn findHelper(arr, target, idx) {
-        if len(arr) == 0 {
+    // Lookup in a list - returns Option (using recursion)
+    fn findHelper(xs, target, idx) {
+        if len(xs) == 0 {
             None
         } else {
-            if first(arr) == target {
+            if first(xs) == Some(target) {
                 Some(idx)
             } else {
-                findHelper(rest(arr), target, idx + 1)
+                findHelper(rest(xs), target, idx + 1)
             }
         }
     }
 
-    // Helper for findInArray.
-    fn findInArray(arr, target) {
-        findHelper(arr, target, 0)
+    // Starts the search at index 0.
+    fn findInList(xs, target) {
+        findHelper(xs, target, 0)
     }
 
-    let numbers = [|10, 20, 30, 40, 50|];
-    print(findInArray(numbers, 30));
-    print(findInArray(numbers, 99));
+    let numbers = [10, 20, 30, 40, 50];
+    print(findInList(numbers, 30));
+    print(findInList(numbers, 99));
 
     // Validate age - returns Either
     fn validateAge(input) {
@@ -67,8 +67,8 @@ fn main() with IO {
         }
     }
 
-    let found = findInArray(numbers, 30);
-    let notFound = findInArray(numbers, 99);
+    let found = findInList(numbers, 30);
+    let notFound = findInList(numbers, 99);
 
     print(optionToEither(found, "not found"));
     print(optionToEither(notFound, "not found"));

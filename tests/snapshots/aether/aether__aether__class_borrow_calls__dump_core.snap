@@ -1183,7 +1183,7 @@ letrec first =
 λxs.
     case xs of
       ::(h, t) →
-        h
+        Some(h)
       _ →
         None
 
@@ -1195,7 +1195,7 @@ letrec last =
           ::(h2, t2) →
             last(t)
           _ →
-            h
+            Some(h)
       _ →
         None
 

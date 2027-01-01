@@ -228,22 +228,20 @@ module Flow.List {
         merge_sort_by(xs, f)
     }
 
-    // first/last return the value directly or None — mixed return type
-    // prevents full typing. Leave untyped for backward compatibility.
     /// The first element, or `None` if the list is empty.
-    public fn first(xs) {
+    public fn first<a>(xs: List<a>) -> Option<a> {
         match xs {
-            [h | t] -> h,
+            [h | t] -> Some(h),
             _ -> None
         }
     }
 
     /// The last element, or `None` if the list is empty.
-    public fn last(xs) {
+    public fn last<a>(xs: List<a>) -> Option<a> {
         match xs {
             [h | t] -> match t {
                 [h2 | t2] -> last(t),
-                _ -> h
+                _ -> Some(h)
             },
             _ -> None
         }

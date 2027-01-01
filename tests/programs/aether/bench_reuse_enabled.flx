@@ -3,7 +3,7 @@ Aether plain-Reuse benchmark: reuse-friendly recursive list rebuild.
 */
 
 // parity-expected-stdout-begin
-// "enabled: result head = 101"
+// "enabled: result head = Some(101)"
 // parity-expected-stdout-end
 
 fn build_list(n) {
