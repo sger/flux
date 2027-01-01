@@ -9,9 +9,14 @@
 // 9
 // parity-expected-stdout-end
 
+// Could panic, so the compiler keeps the calls whose results nothing reads.
+fn checked(n: Int) -> Int {
+    if (n < 0) { panic("negative") } else { n }
+}
+
 fn f(n: Int) -> Int {
     if (n <= 0) {
-        n
+        checked(n)
     } else {
         let v: Int = f((n - 1));
         n
@@ -19,7 +24,7 @@ fn f(n: Int) -> Int {
 }
 
 fn g(n: Int) -> Int {
-    n * 100
+    checked(n) * 100
 }
 
 fn h(n: Int) -> Int {
