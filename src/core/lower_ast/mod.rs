@@ -68,8 +68,8 @@ pub fn lower_program_ast_with_interner(
 }
 
 /// Lower with both interner and TypeEnv for typed binder creation.
-/// When the TypeEnv is available, function parameters get their FluxRep
-/// from HM-inferred types instead of defaulting to TaggedRep.
+/// With a TypeEnv, function parameters get their inferred types. Without one
+/// they have none, and an untyped binder is held as a tagged word.
 pub fn lower_program_ast_full(
     program: &Program,
     hm_expr_types: &HashMap<ExprId, InferType>,
@@ -766,7 +766,7 @@ impl<'a> AstLowerer<'a> {
         self.bind_name_of_type(name, Some(super::CoreType::from_infer(ty)))
     }
 
-    /// Create binders whose runtime representation is derived from HM param types.
+    /// Creates binders with the parameter types that inference found.
     pub(super) fn bind_lambda_params(
         &mut self,
         parameters: &[crate::syntax::Identifier],

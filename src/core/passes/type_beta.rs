@@ -4,8 +4,8 @@
 //! leaves the first, and the simplifier only looks for the second. It runs
 //! before `beta_reduce`, apart from it because a new type needs the table.
 //!
-//! A binder's representation is its type's, so it changes too: `x` was a
-//! tagged word and is now a raw Int.
+//! A binder's representation comes from its type later, so this decides it too:
+//! `x` would have been a tagged word and will now be a raw Int.
 
 use std::collections::{BTreeSet, HashMap};
 
