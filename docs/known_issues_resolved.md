@@ -6,6 +6,72 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-372 — An instance's method may do IO that its class doesn't declare — FIXED 2027-01-01
+
+**Severity:** High (a function typed as pure prints) · **Area:** type classes: the check of an instance's effects (`src/compiler/passes/class_method_effects.rs`) and of a method's body (`src/ast/type_infer/effects.rs`) · **Verified:** 2026-12-27 (8c512f57, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-353](#ki-353)
+
+```flux
+class Greet<a> { fn greet(x: a) -> Int }
+instance Greet<Int> { fn greet(x) with IO { print("side effect"); x } }
+
+fn pure_caller(n: Int) -> Int { greet(n) }
+fn main() with IO { print(pure_caller(1)) }
+```
+
+Every way printed `"side effect"` and `1`. The class says `greet` is pure, and `pure_caller` was
+typed pure from that. An instance's method or a class's default one that printed without declaring
+`IO` was accepted too.
+
+There were two causes. Proposal 0151 made a class's effects a minimum that an instance could add
+to, and meant a call to need what its instance adds. A call through a bound,
+`fn f<a: Greet>(x: a) -> Int { greet(x) }`, can't know its instance, so that could never hold. And
+the compiler didn't check a method's calls of functions like `print`, though it did check a
+`perform` and calls of the program's own functions.
+
+**Fixed** by taking Haskell's rule. A class's effects are the most its instances may have:
+
+- An instance's `with` that adds an effect is refused with E452, which used to report the
+  opposite, an effect left out.
+- A method without a `with` has its class's effects, and no longer has to repeat them. One may
+  declare fewer.
+- Inference holds each method's body to them, default methods included, and reports E400.
+
+A program whose instance did more than its class has to declare the effect in the class. In this
+repository only the `EqAuditLogExample` program did. Tests:
+`class_method_undeclared_effect_ki372.flx`, `class_method_declared_effect_ki372.flx` and
+`module_scoped_classes_tests.rs`.
+
+### KI-409 — A function without annotations hides its effects when it is used as a value — FIXED 2027-01-01
+
+**Severity:** High (an undeclared effect is accepted silently) · **Area:** the effect rows inference gives a function without a `with` (`src/ast/type_infer/effects.rs`, `src/ast/type_infer/function.rs`) · **Verified:** 2027-01-01 (5af63c1c), on the VM · **From:** the typed lint's effect rules
+
+```flux
+fn log_line(msg) { print(msg) }
+
+fn quiet(x: String) -> Unit {
+    let f = log_line
+    f(x)
+}
+
+fn main() with IO { quiet("printed") }
+```
+
+`quiet` should be refused with E400, as it is when it calls `log_line(x)`. It compiled, and
+printed `"printed"`. The same happened with the function in a list, and with one that performs an
+effect of the program's own.
+
+A function with no annotations may leave out its `with`, and the compiler works out what it does
+(`infer_unannotated_function_effects`, `src/compiler/mod.rs`). It does so only for calls by name.
+Inference gave the function's type no effects, so its check of calls through function values
+([KI-272](#ki-272)) had nothing to report.
+
+**Fixed** in inference. A function with no annotations and no `with` has the effects its body
+needs in its type, less those it handles. So does a nested function without a `with`, which may do
+what the function around it may. Functions that call each other share a row variable until the last
+of them is inferred. A top-level function with an annotation and no `with` still does nothing, and
+what its body does is reported there. Tests: `effect_unannotated_function_value_undeclared_ki409.flx`
+and `effect_unannotated_function_value_declared_ki409.flx`.
+
 ### KI-272 — A call through a function value never needs its effect, so a function can do IO without declaring it — FIXED 2026-12-31
 
 **Severity:** High (an undeclared effect is accepted silently) · **Area:** effect checking of calls whose callee isn't a named function: `resolve_call_contract` in `src/compiler/expression.rs`, and the effect rows of `src/ast/type_infer/effects.rs` · **Verified:** 2026-12-10, at e0a71844, on both backends · **From:** writing the probes for [KI-271](#ki-271)

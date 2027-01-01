@@ -707,24 +707,6 @@ and not the parameter. When the two have different types, compiling stops with `
 
 **Workaround:** give the variable another name.
 
-### KI-372 — An instance's method may do IO that its class doesn't declare
-
-**Severity:** High (a function typed as pure prints) · **Area:** type classes (`src/types/class_dispatch.rs`); the check of a method's effects against its class is not built yet · **Verified:** 2026-12-27 (8c512f57, `vm`, `vm_cached` and `llvm`) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)
-
-```flux
-class Greet<a> { fn greet(x: a) -> Int }
-instance Greet<Int> { fn greet(x) with IO { print("side effect"); x } }
-
-fn pure_caller(n: Int) -> Int { greet(n) }
-fn main() with IO { print(pure_caller(1)) }
-```
-
-Every way prints `"side effect"` and `1`. The class says `greet` is pure, and `pure_caller`
-is typed pure from that, so the instance should be refused. A class's default method that
-prints without declaring `IO` is accepted too.
-
-**Workaround:** declare the effect in the class.
-
 ### KI-371 — On the VM with `--no-cache`, a program can call a class method it never imported
 
 **Severity:** Low (a wrong program is accepted, on one way) · **Area:** module compilation, the one compiler of a VM build with `--no-cache`; the cause isn't traced · **Verified:** 2026-12-27 (8c512f57) · **From:** fixing [KI-353](known_issues_resolved.md#ki-353)

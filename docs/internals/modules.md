@@ -327,41 +327,38 @@ fn greet(name: String) with Console {
 
 ### Effectful Class Methods
 
-Class methods can declare an effect floor — a minimum set of effects that every instance must provide:
+A class's method declares the effects its instances may have:
 
 ```flux
 module Flow.Logger {
     public class Logger<h> {
-        fn log(hnd: h, msg: String) -> Unit with Console  // floor = {Console}
+        fn log(hnd: h, msg: String) -> Unit with Console
     }
 }
 ```
 
-Instance methods must satisfy the floor (can add effects, cannot remove them):
+An instance has those effects without repeating them. It may do less, but not more:
 
 ```flux
-// OK: matches the floor exactly
 instance Logger<StdoutHandle> {
-    fn log(hnd, msg) with Console {
-        perform Console.print(msg)
-    }
+    fn log(hnd, msg) { perform Console.print(msg) }
 }
 
-// OK: superset of floor — adds AuditLog
+// OK: does nothing
+instance Logger<NullHandle> {
+    fn log(hnd, msg) { () }
+}
+
+// COMPILE ERROR E452: the class doesn't declare AuditLog
 instance Logger<AuditHandle> {
     fn log(hnd, msg) with Console, AuditLog {
         perform AuditLog.record(msg)
         perform Console.print(msg)
     }
 }
-
-// COMPILE ERROR E452: missing Console — violates the floor
-instance Logger<NullHandle> {
-    fn log(hnd, msg) { () }
-}
 ```
 
-Different instances of the same class can have different effect rows. The compiler propagates the correct row to each call site through type-directed dispatch.
+A call of the method needs the class's effects, whichever instance it reaches.
 
 ### Row-Polymorphic Class Methods
 
