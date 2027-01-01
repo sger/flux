@@ -28,6 +28,7 @@
 // Some("v")
 // true
 // true
+// 1
 // parity-expected-stdout-end
 
 import IndexThrough.Lookup as Lookup
@@ -54,6 +55,17 @@ fn through(xs, i) { at(xs, i) }
 fn or_zero(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, None -> 0.0 } }
 
 fn doubled_first(xs) { match xs[0] { Some(x) -> x + x, None -> 0.0 } }
+
+// What the element is, only the instance says.
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+
+instance Collection<List<String>> {
+    type Element<List<String>> = Array<Float>
+    fn first_of(xs) { [|0.5|] }
+}
 
 fn main() with IO {
     print(at([|1, 2|], 0))
@@ -93,4 +105,6 @@ fn main() with IO {
     print(Lookup.at({"k": "v"}, "k"))
     print(Lookup.has_first([|1|]))
     print(Lookup.has_first(["a"]))
+
+    print(or_zero(at(first_of(["a"]), 0)))
 }
