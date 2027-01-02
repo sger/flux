@@ -117,6 +117,18 @@ impl TypeEnv {
         self.push_binding(name, TypeBindingEntry { scheme, def_span, is_value: true });
     }
 
+    /// Give a function its scheme, in place of what the current scope bound it
+    /// to until its body was inferred.
+    pub fn bind_finished(&mut self, name: Identifier, scheme: Scheme, def_span: Option<Span>) {
+        if self.is_bound_in_current_scope(name)
+            && let Some(entry) = self.bindings.get_mut(&name).and_then(|stack| stack.last_mut())
+        {
+            *entry = TypeBindingEntry { scheme, def_span, is_value: false };
+        } else {
+            self.bind_with_span(name, scheme, def_span);
+        }
+    }
+
     fn push_binding(&mut self, name: Identifier, entry: TypeBindingEntry) {
         self.bindings.entry(name).or_default().push(entry);
         if let Some(marker) = self.scope_markers.last_mut() {
@@ -253,6 +265,40 @@ impl TypeEnv {
             }
         }
         set
+    }
+
+    /// Those of `vars` that are free in the definitions around a binding group,
+    /// which are all bindings but the visible ones of `group`.
+    ///
+    /// Shadowed bindings count as well: a nested function can have the name of
+    /// a parameter whose type it uses.
+    pub fn free_outside(
+        &self,
+        vars: &HashSet<TypeVarId>,
+        group: &[Identifier],
+        subst: &TypeSubst,
+    ) -> HashSet<TypeVarId> {
+        let mut free = HashSet::new();
+        for (name, stack) in &self.bindings {
+            let outside = match stack.split_last() {
+                Some((_, shadowed)) if group.contains(name) => shadowed,
+                _ => stack,
+            };
+            for entry in outside.iter().filter(|entry| !entry.scheme.is_closed()) {
+                // A function still to be inferred. A program has many of them.
+                if let InferType::Var(var) = entry.scheme.infer_type
+                    && subst.get(var).is_none()
+                {
+                    free.extend(vars.get(&var));
+                    continue;
+                }
+                for var in entry.scheme.free_vars() {
+                    let through = InferType::Var(var).apply_type_subst(subst).free_vars();
+                    free.extend(vars.intersection(&through));
+                }
+            }
+        }
+        free
     }
 
     /// Level-based generalization: quantify all free type variables whose

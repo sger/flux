@@ -963,6 +963,7 @@ mod tests {
                 class_name: eq_sym,
                 class_id: crate::types::class_id::ClassId::from_local_name(eq_sym),
                 type_args: vec![InferType::Var(0)],
+                index: None,
             }],
             infer_type: crate::types::infer_type::InferType::Var(0),
         };

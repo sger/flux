@@ -280,6 +280,7 @@ fn main() with Console {
                                 interner.intern("Logger"),
                             ),
                             type_args: vec![InferType::Var(0)],
+                            index: None,
                         }],
                         infer_type: InferType::Fun(
                             vec![

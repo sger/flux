@@ -81,6 +81,7 @@ impl Scheme {
                         .iter()
                         .map(|ty| ty.remap_symbols(remap))
                         .collect(),
+                    index: constraint.index,
                 })
                 .collect(),
             infer_type: self.infer_type.remap_symbols(remap),
@@ -144,6 +145,7 @@ impl Scheme {
                 class_name: c.class_name,
                 class_id: c.class_id,
                 type_args: c.type_args.iter().map(|ty| ty.apply_type_subst(&type_subst)).collect(),
+                index: c.index,
             })
             .collect();
 
@@ -157,6 +159,16 @@ impl Scheme {
     pub fn free_vars(&self) -> HashSet<TypeVarId> {
         let forall_set: HashSet<TypeVarId> = self.forall.iter().copied().collect();
         self.infer_type.free_vars().difference(&forall_set).copied().collect()
+    }
+
+    /// The quantified variables in this scheme's index predicates. One can be
+    /// in no other place: `fn has_first(xs)` says nothing of the element type.
+    pub fn index_predicate_vars(&self) -> impl Iterator<Item = TypeVarId> + '_ {
+        self.constraints
+            .iter()
+            .filter(|constraint| constraint.index.is_some())
+            .flat_map(|constraint| constraint.type_args.iter().flat_map(InferType::free_vars))
+            .filter(|var| self.forall.contains(var))
     }
 
     /// Whether `free_vars` is empty, as it is for nearly every name in scope.
@@ -390,6 +402,7 @@ mod tests {
                 class_name: old_class,
                 class_id: ClassId::new(ModulePath::from_identifier(old_module), old_class),
                 type_args: vec![infer_var(0)],
+                index: None,
             }],
             infer_type: InferType::Fun(
                 vec![infer_var(0)],

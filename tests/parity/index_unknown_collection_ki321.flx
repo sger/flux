@@ -1,0 +1,114 @@
+// parity: vm, llvm
+// expect: success
+// bug: indexing a parameter without a type gave an element of any type, so a caller's field access on it was rejected
+// parity-expected-stdout-begin
+// Some(1)
+// Some(4)
+// Some(5)
+// Some(7)
+// Some("x")
+// Some(2.5)
+// true
+// true
+// Some(1)
+// Some("b")
+// Some(1)
+// Some("c")
+// Some(8)
+// Some("d")
+// Some(1)
+// Some("e")
+// 2
+// "one"
+// 5
+// 0.5
+// Some(1)
+// Some("f")
+// 4
+// Some("v")
+// true
+// true
+// 5
+// Some("h")
+// 1
+// parity-expected-stdout-end
+
+import IndexThrough.Lookup as Lookup
+
+// One helper serves every collection, since indexing looks at the value.
+fn at(xs, i) { xs[i] }
+fn second(t) { t[1] }
+fn has_first(xs) { match xs[0] { Some(_) -> true, None -> false } }
+fn written<c>(xs: c, i: Int) { xs[i] }
+
+// The collection belongs to the function around the one that indexes it.
+fn nested(xs) {
+    fn go(i) { xs[i] }
+    go(0)
+}
+
+// The second index needs the first one's answer.
+fn corner(rows) {
+    match rows[0] { Some(row) -> row[0], None -> None }
+}
+
+fn through(xs, i) { at(xs, i) }
+
+fn or_zero(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, None -> 0.0 } }
+
+fn doubled_first(xs) { match xs[0] { Some(x) -> x + x, None -> 0.0 } }
+
+// What the element is, only the instance says.
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+
+instance Collection<List<String>> {
+    type Element<List<String>> = Array<Float>
+    fn first_of(xs) { [|0.5|] }
+}
+
+fn main() with IO {
+    print(at([|1, 2|], 0))
+    print(at([3, 4], 1))
+    print(at({"k": 5}, "k"))
+    print(at((6, 7), 1))
+
+    print(second((1, "x")))
+    print(second([|1.5, 2.5|]))
+
+    print(has_first([|1|]))
+    print(has_first(["a"]))
+
+    print(written([|1|], 0))
+    print(written(["b"], 0))
+
+    print(nested([|1|]))
+    print(nested(["c"]))
+
+    print(corner([|[|8, 9|]|]))
+    print(corner([["d"]]))
+
+    print(through([|1|], 0))
+    print(through(["e"], 0))
+
+    // The element's type reaches the caller.
+    print(or_zero(at([|1.5|], 0)))
+    match at([|(1, "one")|], 0) { Some(pair) -> print(pair.1), None -> print("none") }
+    match at([|2.5|], 0) { Some(x) -> print(x + x), None -> print(0.0) }
+    print(doubled_first([|0.25|]))
+
+    let pick = \(xs, i) -> xs[i]
+    print(pick([|1|], 0))
+    print(pick(["f"], 0))
+
+    print(or_zero(Lookup.at([|3.5|], 0)))
+    print(Lookup.at({"k": "v"}, "k"))
+    print(Lookup.has_first([|1|]))
+    print(Lookup.has_first(["a"]))
+    print(or_zero(Lookup.bigger([|1.5, 4.5|])))
+    print(Lookup.bigger(["g", "h"]))
+
+    print(or_zero(at(first_of(["a"]), 0)))
+}

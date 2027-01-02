@@ -166,6 +166,116 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-419 — With `-g` natively, a debugger can't stop on a last line that only returns a call's result
+
+**Severity:** Low (a breakpoint on the line before works) · **Area:** native lowering (`src/lir/lower.rs`) · **Verified:** 2027-01-02 (2b1d2f47, both debuggers) · **From:** the Windows debug-info test, on `fix/typed-lint-exemptions`
+
+```flux
+fn apply(f: (Int) -> Int, x: Int) -> Int {
+    let y = f(x)
+    y
+}
+
+fn main() {
+    print(apply(\n -> n + 1, 3))
+}
+```
+
+LLDB finds no code for a breakpoint on line 3, so the program runs past it. `flux debug`,
+on the VM, stops there.
+
+No instruction gets the place of the `y`. When the call is to a top-level function there
+is none left to give it to: `promote_tail_calls` turns the call into a jump. Here some code
+does follow the call, and why that code doesn't get the place isn't traced.
+
+`let y = x * x` followed by `y` keeps its last line in a function of `Int`s, where the `*`
+is an instruction. In a function without a signature the `*` is a call through a dictionary
+in a `-g` build, so the line is lost there too.
+
+**Workaround:** put the breakpoint on the line of the call.
+
+### KI-415 — In a match with a catch-all, a pattern of a built-in type is accepted on a value of any other type
+
+**Severity:** High (natively a silent wrong answer) · **Area:** `should_isolate_match_arm_scrutinees` (`src/ast/type_infer/expression/control_flow.rs`) · **Verified:** 2027-01-02 (602cfe4b, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** fixing [KI-179](known_issues_resolved.md#ki-179)
+
+```flux
+fn first(p: (String, String, Int)) -> Int {
+    match p {
+        (x, _) -> x + 1,
+        _ -> 0
+    }
+}
+
+fn main() with IO { print(first(("a", "b", 1))) }   // native: 4294967538
+```
+
+The pattern has two parts and the value three, and `x` is read as an `Int`. The
+VM stops at the `+` with E1009. Natively the program prints a number made from
+the string's address.
+
+It is the same for `Some`, `None`, `Left`, `Right`, `[x | _]` and `[]`: on an
+`Int`, each of them compiles. At run time they only fail to match there, so the
+catch-all is taken. Without the catch-all, or with a constructor of the
+program's own, the pattern gets its E300.
+
+With a catch-all, each such arm is checked against a new type of its own rather
+than the value's, so that `Some` and `Left` can stand in one match. A value has
+one type, so they never both can match. Checking each arm against the value's
+type would fix it, once it is known which programs rely on this.
+
+### KI-414 — With `-O`, a wrong argument's error says "to this function" instead of naming it
+
+**Severity:** Low (wording) · **Area:** call-argument errors (`report_pair`, `src/ast/type_infer/mismatch.rs`; `build_call_arg_context_diagnostic`, `src/ast/type_infer/unification.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `vm_opt`) · **From:** fixing KI-321
+
+```flux
+fn twice(x: Int) -> Int { x + x }
+fn main() with IO { print(twice("a")) }
+```
+
+Without `-O`, E300 says "the 1st argument to `twice`" and points at its definition.
+With `-O` it says "the 1st argument to this function" and doesn't. It happens
+when the wrong call is itself an argument: as the body of a function, the same
+call is reported with the name in both. The cause isn't known yet.
+
+### KI-413 — `.name` on a value that isn't a record compiles
+
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_member_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `llvm`) · **From:** fixing [KI-322](known_issues_resolved.md#ki-322)
+
+```flux
+fn name_of(n: Int) -> String { n.name }    // VM: E1009. Native: SIGSEGV
+fn main() with IO { print(name_of(1)) }
+```
+
+On an array, native stops with "unwrap called on None" instead. When the
+object's type is known and has no such field, inference gives the access an
+unknown type and reports nothing.
+
+It can't simply be reported there, because `a.b` is also how a module's member
+is written. An access that names a missing or private member gets its own error
+later (E011, E012 and E013), and would get two. A map's `m.key` is correct too.
+
+**Workaround:** none needed in a correct program.
+
+### KI-412 — Indexing an empty list stops the program instead of giving `None`
+
+**Severity:** Medium (loud, but a correct program stops) · **Area:** run-time indexing (`execute_index_expression`, `src/vm/index_ops.rs`; `flux_rt_index`, `runtime/c/flux_rt.c`) · **Verified:** 2027-01-01 (d4d212ac, `vm` and `llvm`) · **From:** fixing KI-321
+
+```flux
+fn main() with IO {
+    let xs: List<Int> = []
+    print(xs[0])
+}
+```
+
+Both backends stop with `error[E1009]: index operator not supported: List`.
+Past the end of any other list, an index gives `None`, and it should here too.
+
+Each backend looks at the value to see what kind of collection it is. The empty
+list is a value of its own, not a cell with a head and a tail, and neither
+function has a case for it.
+
+**Workaround:** match on the list (`[h | t]`), or use `List.first`.
+
 ### KI-411 — An unused division by zero is reported only with `-g`
 
 **Severity:** Medium (the error is lost, but no result is wrong) · **Area:** which operations a Core pass may drop (`primop_effect_class` and `can_discard`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (42aa72a8, `vm`, `vm_opt`, `llvm` and `llvm_opt`, and both backends with `-g`) · **From:** reviewing Phase 4 of proposal 0213
@@ -473,33 +583,6 @@ dropped after the call, so the call isn't a jump. Nobody has checked that the
 cause is the same.
 
 **Workaround:** compile with `-O`.
-
-### KI-390 — With `-g`, a constructor built in the argument of a self tail call is a false arity error
-
-**Severity:** Medium (a correct program doesn't compile, only with `-g`) · **Area:** the VM's AST compiler (`compile_tail_call_argument`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O`, and on the VM with `-g` · **From:** checking `-g` for [KI-279](known_issues_resolved.md#ki-279)
-
-```flux
-data Chain { Stop, Link(Int, Chain) }
-
-fn build(n: Int, acc: Chain) -> Chain {
-    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
-}
-
-fn size(c: Chain) -> Int { match c { Link(_, r) -> 1 + size(r), Stop -> 0 } }
-
-fn main() with IO { print(size(build(3, Stop))) }
-```
-
-It should print `3`, and does without `-g`. With `-g` it stops with E082,
-"Constructor `Link` expects 2 argument(s) but got 0."
-`tests/parity/tail_call_constructor_argument_ki155.flx` fails the same way.
-
-`compile_tail_call_argument` compiles the callee of any call as a value of its
-own. A constructor with fields has no value without its arguments, so it is
-reported. Only a `-g` build compiles such a function from its AST.
-
-**Workaround:** bind the constructor first, `let next = Link(n, acc)`, and pass
-`next`.
 
 ### KI-389 — A nested function named like a prelude function is checked against the prelude function's types
 
@@ -829,34 +912,6 @@ already happens within one file, or to keep a copy for `Int` in the library's mo
 
 **Workaround:** a function of your own on `List<Int>`.
 
-### KI-366 — An operator in an imported function without annotations ignores the type's instance
-
-**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (c5581bd3, `vm` and `llvm`) · **From:** the plan for [KI-362](known_issues_resolved.md#ki-362)
-
-```flux
-// Ki366Same.flx
-module Ki366Same { public fn same(a, b) { a == b } }
-
-// main.flx
-import Ki366Same as Same
-
-data W { W(Int) }
-
-instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
-
-fn main() with IO { print(Same.same(W(2), W(3))) }
-```
-
-This prints `false`, though the instance says every `W` equals every other. `same`
-works on any type, but nothing in it asks for an `Eq` dictionary, so callers pass none
-and `==` compares the values field by field. The fix is to infer the bound, as if
-`fn same<a: Eq>(a: a, b: a) -> Bool` were written, which is the constrained functions
-work in `docs/roadmaps/0_0_8_plan.md`, step 2b. A call in `same`'s own file is right,
-since `same` then has the type that call gives it. The program is
-`tests/programs/generics/failing/runtime/ki_366_unannotated_operator.flx`.
-
-**Workaround:** write the signature with its bound.
-
 ### KI-365 — A local variable named like a prelude function is checked against that function's type
 
 **Severity:** Medium (a correct program is refused; another name works) · **Area:** calls (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-27 (5e0f944e, `vm` and `llvm`) · **From:** a fixture for [KI-327](known_issues_resolved.md#ki-327)
@@ -1007,49 +1062,6 @@ because inference doesn't know the constructor.
 
 **Workaround:** none needed; use the module's public functions.
 
-### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
-
-**Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 045e9367, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
-
-```flux
-fn main() with IO {
-    fn dbl(a) { a + a }
-    fn wrap(x) { dbl(x) }
-    print(dbl(2))
-    print(wrap("a"))
-}
-```
-
-```
-error[E998]: Core Lint Failure
-  [RecordedTypeMismatch] in `main` `wrap` is `(Int) -> Int`, but `(String) -> String` is needed
-```
-
-`dbl` raises a constraint and has no signature, so it has one type, which
-`dbl(2)` makes `(Int) -> Int`. `wrap` passes `x` to it, so it should have one
-type too, and `wrap("a")` should be an ordinary type error (E300). Instead
-`wrap` is generalised: it reads the environment's free variables as they were
-stored (`TypeEnv::free_vars`), not through the substitution, and misses that
-`x`'s variable is in `dbl`'s type. A `let` reads them through it
-([KI-096](known_issues_resolved.md#ki-096)).
-
-Without `dbl(2)`, the program compiles and prints the right thing, since
-nothing fixes `dbl`'s type and its code stays generic.
-
-**Why it isn't a one-line fix.** Reading through the substitution, and leaving
-out the function's own placeholder, reports the program above. But
-`Flow.List.sort` depends on the looseness: `sort<a: Ord>` calls
-`merge_sort_by`, which has a constraint and no signature, and `sort` then
-lost its `Ord` parameter. So did every user function that works today only
-because of this. The fix needs signatures on those helpers, or constrained
-functions generalised without one.
-
-The typed lint's scope check (`src/core/passes/lint/type_scope.rs`) leaves out
-a type variable that was out of scope before the pass, for this issue.
-
-**Workaround:** define the helper at the top level with a signature,
-`fn dbl<a: Num>(a: a) -> a`.
-
 ### KI-330 — Natively, a module's cached object doesn't say whether it was compiled as the entry file
 
 **Severity:** Medium (loud, and `--no-cache` works around it) · **Area:** native module cache (`compute_native_cache_key`, `src/driver/pipeline/native/parallel.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, running the corpus natively with a cache
@@ -1081,86 +1093,31 @@ and is imported later brings a second `flux_main`: "duplicate symbol
 
 **Workaround:** `--no-cache`.
 
-### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int`
+### KI-321 — The result of an old builtin can be used as a value of any type
 
-**Severity:** Medium (loud, but a correct program is refused) · **Area:** Type inference, generalising a nested definition; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** [KI-090](known_issues_resolved.md#ki-090)
-
-```flux
-fn dbl<a: Num>(x: a) -> a { x + x }
-
-fn outer<a: Num>(x: a) {
-    fn inner<b: Num>(y: b) { (dbl(x), dbl(y)) }
-    inner(1.5)
-}
-
-fn main() with IO { print(outer(2.5)) }   // E300: `outer` takes an `Int`
-```
-
-The same happens when `inner` is `\y -> (dbl(x), y)`. It works when `inner` has
-no constraint and isn't a lambda, or when it uses an operator on `x` instead of
-calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
-defaulted when `inner` is generalised; not confirmed.
-
-### KI-322 — `.0` on a value that isn't a tuple compiles
-
-**Severity:** High (natively a silent wrong value, or a crash) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
+**Severity:** High (natively a crash, with no compile error) · **Area:** names resolved by `CorePrimOp::from_name` (`src/core/mod.rs`) · **Verified:** 2027-01-02 (`fix/typed-lint-exemptions`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
 
 ```flux
-fn main() with IO {
-    let xs = [|1, 2|]
-    print(xs.0)          // VM: E1004. Native: prints false
-    print(xs.0 + 0.5)    // Native: SIGSEGV
-}
-```
-
-When the object's type is known and isn't a tuple, inference gives the
-projection an unknown type and reports nothing.
-
-It can't simply be an error yet. This program is right, and prints 20 on both
-backends, but [KI-321](#ki-321) gives `area` the type of an array:
-
-```flux
-fn area_at(areas, i: Int) {
-    match areas[i] {
-        Some(area) -> area,
-        _ -> [||],
-    }
-}
-
-fn main() with IO {
-    let area = area_at([|(4, 5)|], 0)
-    print(area.0 * area.1)
-}
-```
-
-Fix that one first. Until then Core's typed lint doesn't check such a
-projection.
-
-**Workaround:** none needed in a correct program.
-
-### KI-321 — Indexing a value whose type isn't known yet says nothing of the result
-
-**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_index_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
-
-```flux
-fn at(xs, i: Int) { xs[i] }
+fn half(x: Float) -> Float { x / 2.0 }
 
 fn half_more(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, _ -> 0.0 } }
 
 fn main() with IO {
-    print(half_more(at([|1, 2|], 0)))   // VM: E1004. Native: SIGSEGV
+    print(half(array_len([|1, 2|])))                 // VM: E1004. Native: SIGSEGV
+    print(half_more(array_set([|1, 2|], 0, 9)[0]))   // the same
 }
 ```
 
-`xs` could be an array, a list, a map or a tuple. Inference gives `xs[i]` the
-type `Option<a>` for a new `a`, and never comes back to it when a caller
-settles what `xs` is. So `at` returns an option of anything.
+An old builtin such as `array_len` has no type. Its result is unknown to type
+inference, and so is an element read from it, and an unknown type agrees with
+every other. With `-O` the VM doesn't stop either: it prints `1` and `9.5`. The
+compiler warns about the builtin (`W034`), not about how its result is used. Core's
+typed lint can't see the mistake either, since the type is unknown in Core too.
 
-**Likely fix:** a constraint that is solved once the collection's type is
-known, as `pair.0` has since proposal 0185. Core's typed lint doesn't check
-such an index until then.
+**Likely fix:** give the old builtins types, or remove them. `from_name` knows 216
+names, and the programs in this repository use about 75 of them.
 
-**Workaround:** annotate the collection (`xs: Array<Int>`).
+**Workaround:** use the library function that `W034` names.
 
 ### KI-318 — On the VM, a program with more than 65,535 constants can crash the compiler
 
@@ -1706,6 +1663,51 @@ out of its sequence, so its VM time is quadratic in the sequence's length.
 
 Deciding the fix means choosing the unit: bytes, as `string_len` and the C
 runtime use, or characters, as the VM's slice uses.
+
+### KI-417 — With `-g` on the VM, nested functions that call each other and perform an effect crash the VM
+
+**Severity:** Medium (the VM itself panics, only with `-g`) · **Area:** the VM's AST compiler, nested functions; the cause isn't traced · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** running every parity fixture with `-g`, for [KI-416](known_issues_resolved.md#ki-416)
+
+```flux
+fn main() with IO {
+    fn ping(n: Int) -> Int with IO { if n == 0 { 0 } else { pong(n - 1) } }
+    fn pong(n: Int) -> Int with IO {
+        print("pong")
+        ping(n)
+    }
+    print(ping(2))
+}
+```
+
+It should print `"pong"` twice and then `0`, and does without `-g`. With `-g` it stops
+with "index out of bounds: the len is 0 but the index is 0" in `src/vm/dispatch.rs`, where
+a function reads a variable it has captured: `OpGetFree` finds none.
+`tests/parity/effect_unannotated_function_value_declared_ki409.flx` fails the same way.
+
+It works without the `print`, and with one function that calls itself.
+
+**Workaround:** move the functions to the top level.
+
+### KI-418 — Stepping into arithmetic in a generic function stops in the standard library
+
+**Severity:** Low (`next` steps over it) · **Area:** `flux debug` and `tools/lldb/flux_lldb.py`, stepping · **Verified:** 2027-01-02 (`fix/typed-lint-exemptions`, both debuggers) · **From:** the debugger's own tests, on `fix/typed-lint-exemptions`
+
+```flux
+fn square(x) {
+    let y = x * x
+    y
+}
+
+fn main() with IO { print(square(5)) }
+```
+
+`step` on `let y = x * x` goes into `mul` of `Num<Int>`, in `lib/Flow/Num.flx`. `square`
+is generic, so its `*` is a call through a dictionary, and a `-g` build makes no copy of
+`square` for `Int`. In a function of `Int`s the `*` is one instruction, and `step` goes to
+the next line.
+
+**Likely fix:** let `step` pass over the methods of the built-in types' instances, in both
+debuggers.
 
 ### KI-288 — With `-g` on the VM, a panic inside a lambda is reported at `<unknown>:0:1`
 
@@ -2581,46 +2583,6 @@ raised (Size) has no answer that can be built` on all four ways, where
 `E476 Ambiguous Type Variable` would say what to fix. With
 `let b: Box<Int> = Empty` before the call it prints `0`. `cargo xtask fuzz`
 only calls a method on a generic type's value through an annotated variable.
-
-### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it
-
-**Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend (`accepted_mismatches`, `src/ast/type_infer/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
-
-```flux
-data D3 { C4, C5(String) }
-
-fn k(x: Int, y: D3) -> Bool {
-    true
-}
-
-fn main() with IO {
-    print(k(1, []))
-}
-```
-
-Without `--strict` this compiles, though `[]` is passed where a `D3` is declared:
-- **The VM** stops at run time with `error[E1004]: Type Error`, "a value with
-  the wrong runtime type", from the boundary check it puts at the argument.
-- **Natively** there's no check, and the program prints `true`.
-
-`--strict` rejects it with `E425 Unresolved Boundary Type`. So inference leaves
-`[]`'s type unresolved rather than unifying it with the declared type, and the
-default mode turns that into a runtime check. Natively that check isn't emitted.
-
-A returned `[]` had the same problem. It is now an `E300`, in a generic function too.
-
-The fuzz generator writes `[]` only at list types, so its programs don't hit
-this. `cargo xtask fuzz reduce` does: it tries `[]` in place of an
-expression, keeps it while the two ways still differ, and so turned a planted
-dictionary miscompile into this (`case_2` and `case_64` of seed 1's run with
-classes).
-
-**2026-12-23, in general:** when two types disagree and one of them isn't fully
-known (`[]` is a `List<a>`, `a` unsolved), inference reports nothing, at an
-argument, a returned value or anywhere two types must agree. It records the
-place instead (`TypeRecords::accepted_mismatches`), and the typed lint of
-proposal 0213 checks nothing there, as it would stop the program with an
-internal error.
 
 ### KI-180 — A named-field constructor with no lowercase letter in its name can be declared but not built
 
@@ -4247,32 +4209,6 @@ The fix is to give `TypeConstructor::Adt` the defining module, as instance
 heads now have. Every place that builds or compares an ADT type changes, and
 so does the `.flxi` format. The workaround is to give the types different
 names.
-
-### KI-101 — A bounded function without a complete signature cannot call itself
-
-**Severity:** Low · **Area:** Type inference, dictionary passing (`declared_fn_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-10-11 · **From:** 0.0.8 plan, step 1e
-
-```flux
-fn has<a: Eq>(xs: List<a>, x: a) {
-    match xs {
-        [h | t] -> if h == x { true } else { has(t, x) },
-        _ -> false
-    }
-}
-```
-
-A recursive call instantiates the function's declared signature, bounds
-included, so it raises them and passes the function's own dictionaries. Only a
-*complete* signature, every parameter and the result annotated, is declared
-before the body is inferred. Without the `-> Bool`, `has` is a monotype inside
-its own body, and the recursive call raises no `Eq`. Lowering from evidence
-then has no dictionary to pass. It reports an internal error naming the call,
-rather than building a call one argument short.
-
-No program in `lib/`, `examples/` or `tests/` has this shape. Annotating the
-result fixes it. A real fix declares a scheme from the bounds and whatever
-annotations there are, or passes a monomorphic recursive call the definition's
-own parameters, as GHC's `AbsBinds` do.
 
 ### KI-100 — `flux bytecode` compiles one file, without its imports or the prelude
 

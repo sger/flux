@@ -1,8 +1,8 @@
 //! `cargo xtask tidy`: checks formatting, then that `tests/` is laid out the
 //! way `tests/README.md` says, as rustc's `x test tidy` does, that a
 //! fixture named for an error code expects that code, that every known
-//! flake and every exemption from the typed Core lint cites an open KI, and
-//! that known issues and their tags have the right form (`ki_format.rs`).
+//! flake cites an open KI, and that known issues and their tags have the right
+//! form (`ki_format.rs`).
 //! Rules that live only in prose drift; these fail the build instead.
 
 use std::collections::BTreeSet;
@@ -40,14 +40,13 @@ pub fn run(root: &Path) -> Result<bool, String> {
         .map_err(|e| format!(".config/nextest.toml: {e}"))?;
     let known = KnownIssues::load(root)?;
     problems.extend(uncited_flakes(&nextest, &known));
-    problems.extend(uncited_exemptions(&rust_sources(&root.join("src/ast/type_infer"))?, &known));
     problems.extend(ki_format::problems(root)?);
     for problem in &problems {
         println!("tidy: {problem}");
     }
     if problems.is_empty() {
         println!(
-            "tidy: formatted, tests/ matches tests/README.md, every known flake and typed-lint exemption cites an open KI, and known issues and their tags are well formed"
+            "tidy: formatted, tests/ matches tests/README.md, every known flake cites an open KI, and known issues and their tags are well formed"
         );
     }
     Ok(problems.is_empty())
@@ -318,53 +317,6 @@ fn uncited_flakes(nextest: &str, known: &KnownIssues) -> Vec<String> {
         .collect()
 }
 
-/// Every `.rs` file under `dir`, with its text.
-fn rust_sources(dir: &Path) -> Result<Vec<(String, String)>, String> {
-    let error = |e: std::io::Error| format!("{}: {e}", dir.display());
-    let mut sources = Vec::new();
-    for entry in std::fs::read_dir(dir).map_err(error)? {
-        let path = entry.map_err(error)?.path();
-        if path.is_dir() {
-            sources.extend(rust_sources(&path)?);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let text = std::fs::read_to_string(&path).map_err(error)?;
-            sources.push((path.display().to_string(), text));
-        }
-    }
-    Ok(sources)
-}
-
-/// Where inference lets two types disagree (`accepted_mismatches`), Core's
-/// typed lint checks nothing (proposal 0213). The comment above each place
-/// must cite the open KI that keeps it, or the exemption outlives its reason.
-fn uncited_exemptions(sources: &[(String, String)], known: &KnownIssues) -> Vec<String> {
-    let mut problems = Vec::new();
-    for (path, text) in sources {
-        let lines: Vec<&str> = text.lines().collect();
-        for (index, line) in lines.iter().enumerate() {
-            if !line.contains("accepted_mismatches.insert(") {
-                continue;
-            }
-            // Close above, so a tag for something else isn't taken for it.
-            let cited = lines[index.saturating_sub(3)..index]
-                .iter()
-                .filter(|line| line.trim_start().starts_with("// @KI-"))
-                .find_map(|line| ki_in(line));
-            let number = index + 1;
-            match cited {
-                Some(id) if known.get(&id).is_some_and(|issue| issue.open) => {}
-                Some(id) => problems.push(format!(
-                    "{path}:{number}: an exemption from the typed lint cites {id}, which is not open in docs/known_issues.md; remove the exemption or cite the open KI"
-                )),
-                None => problems.push(format!(
-                    "{path}:{number}: an exemption from the typed lint cites no KI; file one and name it in an `@KI-nnn` comment above"
-                )),
-            }
-        }
-    }
-    problems
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,20 +466,5 @@ slow-timeout = "60s"
         );
         assert!(problems[1].starts_with(".config/nextest.toml:18: a known-flaky override"));
         assert!(problems[1].contains("cites no KI"));
-    }
-
-    #[test]
-    fn an_exemption_from_the_typed_lint_must_cite_an_open_ki() {
-        let known = KnownIssues::parse(
-            "## Open\n\n### KI-321 — open one\n\n## Resolved\n\n### KI-010 — old\n",
-        );
-        let exemption = "self.records.accepted_mismatches.insert(span);";
-        let text = format!(
-            "// @KI-321: why,\n// at length.\n{exemption}\n\n// @KI-010: fixed.\n{exemption}\n\n// KI-321, untagged.\n{exemption}\n"
-        );
-        let problems = uncited_exemptions(&sources(&[("a.rs", &text)]), &known);
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(problems[0].starts_with("a.rs:6: an exemption from the typed lint cites KI-010"));
-        assert!(problems[1].starts_with("a.rs:9: an exemption from the typed lint cites no KI"));
     }
 }

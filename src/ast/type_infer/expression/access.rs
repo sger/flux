@@ -1,57 +1,6 @@
 use super::*;
 
 impl<'a> InferCtx<'a> {
-    /// Infer indexing operations over arrays/lists/maps/tuples.
-    pub(super) fn infer_index_expression(
-        &mut self,
-        left: &Expression,
-        index: &Expression,
-        span: Span,
-    ) -> InferType {
-        let left_ty = self.infer_expression(left);
-        let _index_ty = self.infer_expression(index);
-        match left_ty.apply_type_subst(&self.subst) {
-            InferType::App(TypeConstructor::Array, args)
-            | InferType::App(TypeConstructor::List, args)
-                if args.len() == 1 =>
-            {
-                InferType::App(TypeConstructor::Option, vec![args[0].clone()])
-            }
-            InferType::App(TypeConstructor::Map, args) if args.len() == 2 => {
-                InferType::App(TypeConstructor::Option, vec![args[1].clone()])
-            }
-            InferType::Tuple(elements) => self.infer_tuple_index_expression(&elements, index),
-            _other => {
-                // @KI-321: the element's type isn't connected to the
-                // collection's, which may only be known later.
-                self.records.accepted_mismatches.insert(span);
-                InferType::App(TypeConstructor::Option, vec![self.env.alloc_infer_type_var()])
-            }
-        }
-    }
-
-    /// Infer tuple index result type, including fallback join when index is non-literal.
-    fn infer_tuple_index_expression(
-        &mut self,
-        elements: &[InferType],
-        index: &Expression,
-    ) -> InferType {
-        if let Expression::Integer { value, .. } = index
-            && *value >= 0
-            && let Some(elem) = elements.get(*value as usize)
-        {
-            return InferType::App(
-                TypeConstructor::Option,
-                vec![elem.clone().apply_type_subst(&self.subst)],
-            );
-        }
-        let joined = elements.iter().skip(1).fold(
-            elements.first().cloned().unwrap_or_else(|| self.env.alloc_infer_type_var()),
-            |acc, ty| self.unify_reporting(&acc, ty, index.span()),
-        );
-        InferType::App(TypeConstructor::Option, vec![joined])
-    }
-
     /// The scheme of `module.member`, however the module was named.
     ///
     /// Schemes preloaded for an importing file are keyed by the import binding
@@ -181,12 +130,12 @@ impl<'a> InferCtx<'a> {
         if !matches!(object_ty.apply_type_subst(&self.subst), InferType::Var(_)) {
             return false;
         }
-        if let Expression::Identifier { name, .. } = object
-            && self.env.lookup(*name).is_none()
-        {
-            return false;
-        }
-        true
+        !self.is_unbound_name(object)
+    }
+
+    /// Whether `object` is a name with no value, which is already reported.
+    pub(super) fn is_unbound_name(&self, object: &Expression) -> bool {
+        matches!(object, Expression::Identifier { name, .. } if self.env.lookup(*name).is_none())
     }
 
     /// Record that `object` must have a field `member`, and return that
@@ -235,7 +184,7 @@ impl<'a> InferCtx<'a> {
         span: Span,
     ) -> InferType {
         let object_ty = self.infer_expression(object);
-        match object_ty.apply_type_subst(&self.subst) {
+        match self.settled_type(&object_ty) {
             InferType::Tuple(elements) => {
                 if let Some(element) = elements.get(index) {
                     return element.clone();
@@ -245,21 +194,56 @@ impl<'a> InferCtx<'a> {
                 self.report_tuple_index_out_of_range(elements.len(), index, span);
                 self.alloc_fallback_var()
             }
-            // The same guard the field predicate uses: a receiver that is an
-            // unbound name has already been reported as `E004`, and its type is
-            // a fallback variable rather than something a call site will
-            // determine. Raising a predicate on it adds a second error saying
-            // the projection cannot be resolved, which the reader already knows.
-            InferType::Var(_) if self.is_field_predicate_receiver(object, &object_ty) => {
+            // A name that isn't bound has already been reported as `E004`, and
+            // its type is a fallback variable rather than something a call
+            // site will determine. Raising a predicate on it adds a second
+            // error saying the projection cannot be resolved, which the reader
+            // already knows.
+            InferType::Var(_) if self.is_unbound_name(object) => self.alloc_fallback_var(),
+            InferType::Var(_) | InferType::HktApp(..) | InferType::Assoc(..) => {
                 self.emit_tuple_predicate(&object_ty, index, span)
             }
-            InferType::Var(_) => self.alloc_fallback_var(),
-            _other => {
-                // @KI-322: not reported, because the type can be wrong.
-                self.records.accepted_mismatches.insert(span);
-                self.alloc_fallback_var()
+            // @KI-322: this compiled, and native read the value as a tuple.
+            other => {
+                self.report_not_a_tuple(&other, index, span);
+                self.env.alloc_infer_type_var()
             }
         }
+    }
+
+    /// `ty` as far as it is known by now, with the associated types in it that
+    /// an instance answers replaced by their answers.
+    pub(in crate::ast::type_infer) fn settled_type(&self, ty: &InferType) -> InferType {
+        let ty = ty.apply_type_subst(&self.subst);
+        match self.class_env.as_ref() {
+            Some(env) if crate::types::assoc_type::contains_unreduced(&ty) => {
+                crate::types::assoc_type::normalize_associated_types(&ty, env, self.interner)
+            }
+            _ => ty,
+        }
+    }
+
+    /// Report a projection `.index` of a value of the known type `ty`, which
+    /// is no tuple.
+    pub(in crate::ast::type_infer) fn report_not_a_tuple(
+        &mut self,
+        ty: &InferType,
+        index: usize,
+        span: Span,
+    ) {
+        let ty = self.display_type(ty);
+        self.errors.push(
+            diagnostic_for(&crate::diagnostics::compiler_errors::NOT_A_TUPLE)
+                .with_file(self.file_path.clone())
+                .with_span(span)
+                .with_message(format!(
+                    "`.{index}` reads an element of a tuple, but this value is of type `{ty}`."
+                ))
+                .with_hint_text(
+                    "Read an element of an array or a list with `value[0]`, and a field of a \
+                     record by its name.",
+                ),
+        );
     }
 
     /// Report a projection `.index` of a tuple with only `arity` elements.

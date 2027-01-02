@@ -1,7 +1,9 @@
 - Feature Name: Specialise a recursive function on a function or dictionary it passes on unchanged
 - Start Date: 2026-12-12
 - Status: Accepted 2026-12-12. S1 and S2 built 2026-12-12, for native code,
-  the VM and `--dump-core` (see [The VM](#the-vm))
+  the VM and `--dump-core` (see [The VM](#the-vm)). Since 2027-01-01 the copies
+  for a dictionary (S2) are made by a pass of their own (see
+  [S2 since 2027-01-01](#s2-since-2027-01-01))
 - Proposal PR:
 - Flux Issue: Benchmark Roadmap, Phase 3
 
@@ -195,6 +197,23 @@ calls in other definitions. Each copy is one rewrite for
 - Two calls with the same closed argument, such as one dictionary or one
   top-level function, share a copy.
 - A copy is never copied again.
+
+### S2 since 2027-01-01
+[s2-since-2027-01-01]: #s2-since-2027-01-01
+
+A helper without a signature now takes dictionaries too
+([0187](0187_specialisation.md) stage 2), so most functions with one aren't
+recursive, and the copies are needed without `-O` as well. They are made by
+`src/core/passes/spec_dicts.rs`, which runs before the first simplification round:
+
+- It copies any function whose call gives it known dictionaries, recursive or
+  not, top-level or nested.
+- Without `-O` only the dictionaries of built-in types count as known.
+- Its copies are named `<name>$d<n>`. Three per function is still the limit, and
+  a function over the size limit gets one.
+
+`src/core/passes/spec_args.rs` makes the copies for S1, as described here. What
+this document says of S2 elsewhere is how it was first built.
 
 ### Names
 

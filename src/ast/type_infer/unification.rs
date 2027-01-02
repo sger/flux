@@ -11,31 +11,7 @@ use crate::{
 
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum TypeShape {
-    Constructor(crate::types::type_constructor::TypeConstructor),
-    Function(usize),
-    Tuple(usize),
-}
-
 impl<'a> InferCtx<'a> {
-    /// Classify the outermost shape of an inferred type for mismatch reporting.
-    ///
-    /// This supports early diagnostics for obvious top-level conflicts like
-    /// `List<_>` vs `Array<Int>` even when inner type variables are still
-    /// unresolved.
-    fn outer_type_shape(ty: &InferType) -> Option<TypeShape> {
-        match ty {
-            InferType::Con(tc) | InferType::App(tc, _) => Some(TypeShape::Constructor(tc.clone())),
-            InferType::Fun(params, _, _) => Some(TypeShape::Function(params.len())),
-            InferType::Tuple(elems) => Some(TypeShape::Tuple(elems.len())),
-            // An unreduced associated type has no outer shape to compare:
-            // `Element<c>` is a type-level function, not a constructor, and
-            // reporting it as one would name a shape the user never wrote.
-            InferType::Var(_) | InferType::HktApp(_, _) | InferType::Assoc(_, _, _) => None,
-        }
-    }
-
     /// Build source labels and explanatory notes for the type origins involved
     /// in a unification failure under the given reporting context.
     fn type_origin_notes_for_context(
@@ -139,40 +115,12 @@ impl<'a> InferCtx<'a> {
         Ok(t1.apply_type_subst(&self.subst))
     }
 
-    /// Return whether a unification error should be emitted as a diagnostic.
-    ///
-    /// Checks the concrete/non-fallback guard, then deduplicates by (expected, actual)
-    /// hash so the same type-pair mismatch is reported at most once per inference run.
-    fn should_emit_unitfication_diagnostic(&mut self, error: &UnifyError) -> bool {
-        // RigidBind errors report a skolem escape; the skolem appears as
-        // `InferType::Var(_)` on the expected side, which fails the concrete
-        // guard. Allow them through explicitly — they are always actionable.
-        let is_rigid = matches!(error.kind, UnifyErrorKind::RigidBind(_));
-        let is_known = is_rigid || self.argument_performs_more(error);
-        if !is_known && (!error.expected.is_concrete() || !error.actual.is_concrete()) {
-            let expected_shape = Self::outer_type_shape(&error.expected);
-            let actual_shape = Self::outer_type_shape(&error.actual);
-            if expected_shape.is_none() || actual_shape.is_none() || expected_shape == actual_shape
-            {
-                return false;
-            }
-        }
-
-        let key = {
-            let mut hasher = std::hash::DefaultHasher::new();
-            self.display_type(&error.expected).hash(&mut hasher);
-            self.display_type(&error.actual).hash(&mut hasher);
-            hasher.finish()
-        };
-        self.seen_error_keys.insert(key)
-    }
-
     /// Whether `error` is a function argument that performs an effect its
     /// parameter's type doesn't allow.
     ///
     /// @KI-272: no later inference can undo that, so it is reported even when
     /// the rest of the two types isn't known.
-    fn argument_performs_more(&self, error: &UnifyError) -> bool {
+    pub(super) fn argument_performs_more(&self, error: &UnifyError) -> bool {
         let (InferType::Fun(_, _, allowed), InferType::Fun(_, _, performed)) =
             (&error.expected, &error.actual)
         else {
@@ -395,7 +343,7 @@ impl<'a> InferCtx<'a> {
     ///
     /// Behavior:
     /// - Performs row-aware unification.
-    /// - Emits contextual diagnostics only when both sides are concrete and non-fallback.
+    /// - Reports a failure, unless an associated type may still decide it.
     ///
     /// Side effects:
     /// - Mutates `self.subst` on success.
@@ -416,30 +364,47 @@ impl<'a> InferCtx<'a> {
             span,
             context: context.clone(),
         });
-        match self.try_unify_and_compose_subst(t1, t2, span) {
-            Ok(infer_type) => infer_type,
-            Err(error) => {
-                if self.should_emit_unitfication_diagnostic(&error) {
-                    let mut diagnostic =
-                        self.build_diagnostic_for_report_context(&context, &error, span);
-                    self.append_type_name_suggestions(&mut diagnostic, &error);
-                    // An effect error found by unification: it must not hide
-                    // the effect-row check, which can name the exact problem.
-                    if error.effect_row {
-                        diagnostic.set_phase(DiagnosticPhase::Effect);
-                    }
-                    self.errors.push(diagnostic);
-                } else {
-                    // @KI-179: not reported, because a type isn't fully known.
-                    self.records.accepted_mismatches.insert(span);
-                }
-                // R13: recover with the expected type (t1) when it is already
-                // concrete so downstream inference keeps useful information
-                // instead of collapsing through a legacy dynamic sink.
-                let t1_resolved = t1.apply_type_subst(&self.subst);
-                if t1_resolved.is_concrete() { t1_resolved } else { self.alloc_fallback_var() }
-            }
+        let can_be_equal = self.unify_pair(TypePair {
+            expected: t1.clone(),
+            actual: t2.clone(),
+            span,
+            role: PairRole::Expressions(context),
+        });
+        // R13: recover with the expected type (t1) when it is already
+        // concrete so downstream inference keeps useful information
+        // instead of collapsing through a legacy dynamic sink.
+        let t1_resolved = t1.apply_type_subst(&self.subst);
+        if can_be_equal || t1_resolved.is_concrete() {
+            t1_resolved
+        } else {
+            self.alloc_fallback_var()
         }
+    }
+
+    /// Report a failed unification at `span`, once for each pair of types.
+    pub(super) fn report_unification_error(
+        &mut self,
+        error: &UnifyError,
+        span: Span,
+        context: &ReportContext,
+    ) {
+        let key = {
+            let mut hasher = std::hash::DefaultHasher::new();
+            self.display_type(&error.expected).hash(&mut hasher);
+            self.display_type(&error.actual).hash(&mut hasher);
+            hasher.finish()
+        };
+        if !self.seen_error_keys.insert(key) {
+            return;
+        }
+        let mut diagnostic = self.build_diagnostic_for_report_context(context, error, span);
+        self.append_type_name_suggestions(&mut diagnostic, error);
+        // An effect error found by unification: it must not hide
+        // the effect-row check, which can name the exact problem.
+        if error.effect_row {
+            diagnostic.set_phase(DiagnosticPhase::Effect);
+        }
+        self.errors.push(diagnostic);
     }
 
     /// Unify `t1` with `t2`, composing the result into `self.subst`.

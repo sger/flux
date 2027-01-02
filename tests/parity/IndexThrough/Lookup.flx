@@ -1,0 +1,11 @@
+module IndexThrough.Lookup {
+    public fn at(xs, i) { xs[i] }
+
+    // The element's type is in neither the parameters nor the result.
+    public fn has_first(xs) { match xs[0] { Some(_) -> true, None -> false } }
+
+    // It compares the elements too.
+    public fn bigger(xs) {
+        match xs[0] { Some(x) -> if x > x { xs[0] } else { xs[1] }, None -> None }
+    }
+}

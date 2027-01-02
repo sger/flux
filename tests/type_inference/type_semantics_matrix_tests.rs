@@ -32,7 +32,7 @@ fn semantic_matrix_infers_expected_named_schemes_across_categories() {
         (
             "functions/closures_and_recursion.flx",
             &[
-                ("make_adder", "forall a, b. (a) -> (a) -> a with |b"),
+                ("make_adder", "forall a, b. Add<a> => (a) -> (a) -> a with |b"),
                 ("fact", "(Int) -> Int"),
                 ("evenish", "(Int) -> Bool"),
                 ("oddish", "(Int) -> Bool"),
@@ -58,7 +58,10 @@ fn semantic_matrix_infers_expected_named_schemes_across_categories() {
         ),
         (
             "patterns/option_tuple_patterns.flx",
-            &[("option_to_int", "(Option<Int>) -> Int"), ("tuple_sum", "forall a. ((a, a)) -> a")],
+            &[
+                ("option_to_int", "(Option<Int>) -> Int"),
+                ("tuple_sum", "forall a. Add<a> => ((a, a)) -> a"),
+            ],
         ),
         ("runtime_boundaries/typed_boundary.flx", &[("inc", "(Int) -> Int")]),
     ];

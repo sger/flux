@@ -196,8 +196,8 @@ fn test_partition_separates_matches_from_the_rest() {
 // ── structure and access ───────────────────────────────────────
 
 fn test_first_last_rest_and_init() {
-    assert_eq(List.first([1, 2, 3]), 1)
-    assert_eq(List.last([1, 2, 3]), 3)
+    assert_eq(List.first([1, 2, 3]), Some(1))
+    assert_eq(List.last([1, 2, 3]), Some(3))
     assert_eq(List.rest([1, 2, 3]), [2, 3])
     assert_eq(List.init([1, 2, 3]), [1, 2])
 }

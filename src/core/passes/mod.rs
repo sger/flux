@@ -18,11 +18,13 @@ mod helpers;
 mod inline;
 mod inliner;
 mod keep;
+mod known_dictionaries;
 mod limits;
 pub mod lint;
 mod primop_promote;
 mod purity;
 pub(crate) mod spec_args;
+mod spec_dicts;
 mod specialize;
 pub mod static_contract;
 mod tail_resumptive;
@@ -56,7 +58,6 @@ use std::collections::HashSet;
 
 use crate::core::{CoreExpr, CorePat, CoreProgram, erase_types, type_of::TypeOf};
 use crate::diagnostics::compiler_errors::CORE_LINT_FAILURE;
-use crate::diagnostics::position::Span;
 use crate::diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticCategory, DiagnosticPhase, ErrorType, diagnostic_for,
 };
@@ -180,6 +181,11 @@ pub fn run_core_passes_making_copies(
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let _timer = pass_times::start("core passes");
     let mut next_id = next_fresh_binder_id(program);
+    if time("spec_dicts", || {
+        spec_dicts::specialise_overloaded(program, interner, &mut next_id, optimize)
+    }) {
+        core_lint_stage(program, "spec_dicts", pass_flags(program), Some(interner))?;
+    }
     simplify(program, Some(interner), optimize, UnusedCalls::Dropped)?;
     // A debug build keeps the functions the program wrote.
     if optimize
@@ -625,37 +631,7 @@ pub(crate) fn finish_lowering(
         });
     }
     program.lint = flags;
-    core_lint_stage(program, "lowering", flags, interner)?;
-    mark_accepted_mismatches(program);
-    Ok(())
-}
-
-/// Moves what [`CoreProgram::accepted_mismatches`] says of a place in the
-/// source onto the expressions there, which the passes move and copy.
-fn mark_accepted_mismatches(program: &mut CoreProgram) {
-    let accepted = std::mem::take(&mut program.accepted_mismatches);
-    if !accepted.is_empty() {
-        for def in &mut program.defs {
-            mark_unchecked(&mut def.expr, &accepted);
-        }
-    }
-}
-
-fn mark_unchecked(expr: &mut CoreExpr, accepted: &HashSet<Span>) {
-    let is_accepted = accepted.contains(&expr.span());
-    let mark = |expr: &mut CoreExpr| {
-        *expr = std::mem::replace(expr, CoreExpr::placeholder()).unchecked();
-    };
-    for child in expr.untyped_mut().children_mut() {
-        mark_unchecked(child, accepted);
-        // A pass that takes `expr` apart leaves its parts to disagree.
-        if is_accepted {
-            mark(child);
-        }
-    }
-    if is_accepted {
-        mark(expr);
-    }
+    core_lint_stage(program, "lowering", flags, interner)
 }
 
 /// Verify Core IR structural invariants for the entire program.
@@ -746,7 +722,7 @@ fn pass_flags(program: &CoreProgram) -> lint::LintFlags {
 struct PassScope {
     binders: HashSet<crate::core::CoreBinderId>,
     globals: lint::types::Globals,
-    /// The type variables each definition names only in scope.
+    /// The type variables each definition binds, which it may name only there.
     quantified: Vec<lint::type_scope::Quantified>,
 }
 
@@ -758,7 +734,7 @@ impl PassScope {
             quantified: program
                 .defs
                 .iter()
-                .map(|def| lint::type_scope::kept_in_scope(&def.expr, &program.types))
+                .map(|def| lint::type_scope::quantified(&def.expr))
                 .collect(),
         }
     }
@@ -899,6 +875,8 @@ mod tests;
 
 #[cfg(test)]
 mod spec_args_tests;
+#[cfg(test)]
+mod spec_dicts_tests;
 
 #[cfg(test)]
 mod typed_tests;

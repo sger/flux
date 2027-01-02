@@ -1,0 +1,11 @@
+// Imported by ../toplevel_nested_function_of_the_same_name.flx.
+module NestedNames.Steps {
+    public fn nested(n: Int) -> Int {
+        fn total(n, x) { if n == 0 { x } else { total(n - 1, x * x * x) } }
+        total(n, 2)
+    }
+
+    fn total(n, x) { if n == 0 { x } else { total(n - 1, x + x + x) } }
+
+    public fn own(n: Int) -> Int { total(n, 2) }
+}

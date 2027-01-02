@@ -7,11 +7,9 @@
 //! disagreement is a bug in lowering or in what it was given, which both
 //! backends would compile the same wrong way.
 //!
-//! Three holes are left on purpose, and counted in [`TypeCheck::unsolved`]: a
-//! type variable inference left unsolved stands for any type, so does the type
-//! of an expression Core doesn't record, and so does one inference let
-//! disagree with its surroundings
-//! ([`CoreProgram::accepted_mismatches`]).
+//! Two holes are left on purpose, and counted in [`TypeCheck::unsolved`]: a
+//! type variable inference left unsolved stands for any type, and so does the
+//! type of an expression Core doesn't record.
 //!
 //! An effect row is a limit: a function may do less than its type says. The
 //! effects of a function's code are those it performs and those of the
@@ -21,10 +19,7 @@
 //! recorded type is trusted. The rest are the operators and literals lowering
 //! writes itself, whose signatures are in `core::signatures`.
 
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-};
+use std::{borrow::Cow, collections::HashMap};
 
 use super::{CoreLintError, CoreLintErrorKind as Rule, type_scope};
 use crate::{
@@ -36,7 +31,6 @@ use crate::{
         signatures::Signature,
         type_of::{Effects, declared_primitive, lit_type, unknown_row},
     },
-    diagnostics::position::Span,
     syntax::{Identifier, builtin_effects::PANIC, interner::Interner},
     types::{TypeVarId, kind::Kind},
 };
@@ -67,7 +61,6 @@ pub struct TypeContext<'a> {
     pub assocs: &'a AssocTable,
     pub operations: &'a HashMap<(Identifier, Identifier), CoreType>,
     pub primitives: &'a HashMap<CorePrimOp, Option<CoreType>>,
-    pub accepted_mismatches: &'a HashSet<Span>,
 }
 
 impl<'a> TypeContext<'a> {
@@ -79,7 +72,6 @@ impl<'a> TypeContext<'a> {
             assocs: &program.assocs,
             operations: &program.operations,
             primitives: &program.primitives,
-            accepted_mismatches: &program.accepted_mismatches,
         }
     }
 }
@@ -183,9 +175,6 @@ struct Checker<'a> {
     effects: Vec<Effects>,
     /// The result type of each enclosing function, for `return`.
     results: Vec<Option<&'a CoreType>>,
-    /// Whether inference let the expression being checked disagree with its
-    /// surroundings.
-    accepted: bool,
     errors: Vec<CoreLintError>,
     /// The current definition's count for [`TypeCheck::unsolved`].
     unsolved: usize,
@@ -203,7 +192,6 @@ impl<'a> Checker<'a> {
             rigid: Vec::new(),
             effects: vec![Effects::default()],
             results: Vec::new(),
-            accepted: false,
             errors: Vec::new(),
             unsolved: 0,
         }
@@ -291,10 +279,6 @@ impl<'a> Checker<'a> {
 
     /// Reports an error at the expression being checked.
     fn report(&mut self, kind: Rule, message: String) {
-        if self.accepted {
-            self.unsolved += 1;
-            return;
-        }
         self.errors.push(CoreLintError { kind, message, def_name: None });
     }
 
@@ -370,22 +354,7 @@ impl<'a> Checker<'a> {
     // ── Expressions ──────────────────────────────────────────────────────────
 
     fn expr(&mut self, expr: &'a CoreExpr) -> Ty<'a> {
-        let accepted = self.program.accepted_mismatches.contains(&expr.span());
-        self.leniently(accepted, |this| this.checked(expr, accepted))
-    }
-
-    /// Runs `check` on an expression whose own errors count for nothing when
-    /// `accepted`.
-    fn leniently<R>(&mut self, accepted: bool, check: impl FnOnce(&mut Self) -> R) -> R {
-        let outer = std::mem::replace(&mut self.accepted, accepted);
-        let result = check(self);
-        self.accepted = outer;
-        result
-    }
-
-    fn checked(&mut self, expr: &'a CoreExpr, accepted: bool) -> Ty<'a> {
-        let ty = self.scoped(|this| this.type_of(expr));
-        if accepted { ty.map(|_| Cow::Borrowed(&UNKNOWN)) } else { ty }
+        self.scoped(|this| this.type_of(expr))
     }
 
     fn type_of(&mut self, expr: &'a CoreExpr) -> Ty<'a> {
@@ -482,13 +451,6 @@ impl<'a> Checker<'a> {
                 }
                 let polymorphic = self.expr(expr)?;
                 Some(Cow::Owned(self.instantiate(&polymorphic, tys)))
-            }
-            // A pass moved what inference accepted: what this wraps is
-            // checked on its own, as an accepted span is.
-            CoreExpr::Typed { expr, ty: TypeId::UNKNOWN, .. } => {
-                let ty = self.leniently(true, |this| this.checked(expr, true));
-                self.unsolved += 1;
-                ty
             }
             CoreExpr::Typed { expr, ty, .. } => {
                 let ty = self.program.types.get(*ty);

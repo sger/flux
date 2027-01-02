@@ -1,9 +1,10 @@
 //! Proposal 0212 on the VM: compiling the copies Core makes of a function.
 //!
-//! With `-O`, `core::passes::spec_args` copies a function for a known lambda,
-//! function or dictionary, and rewrites the calls to call the copy. A copy is
-//! a Core definition with no statement in the source, so the statement-driven
-//! codegen would never compile it. Here each copy is compiled from its IR
+//! `core::passes::spec_dicts` copies a function for known dictionaries and, with
+//! `-O`, `core::passes::spec_args` copies one for a known lambda or function.
+//! Both rewrite the calls to call the copy. A copy is a Core definition with no
+//! statement in the source, so the statement-driven codegen would never compile
+//! it. Here each copy is compiled from its IR
 //! function, through the CFG compiler only, into the scope its origin is
 //! defined in: the top level, or a module under the module's name.
 //!
@@ -20,21 +21,23 @@ use std::{
 
 use crate::{
     bytecode::{debug_info::FunctionDebugInfo, op_code::OpCode},
-    cfg::{IrFunction, IrProgram},
+    cfg::{FunctionId, IrFunction, IrFunctionOrigin, IrProgram},
     compiler::{Compiler, binding::Binding, symbol_scope::SymbolScope},
-    core::passes::spec_args::is_copy_name,
+    core::{operators::dictionary_key, passes::spec_args::is_copy_name},
     diagnostics::position::Span,
     runtime::{compiled_function::CompiledFunction, value::Value},
     syntax::{
         module_graph::module_binding_name, program::Program, statement::Statement, symbol::Symbol,
     },
+    types::translate::DictArg,
 };
 
 /// A copy, and the scope its origin is defined in.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PlannedCopy {
-    /// Its name in Core and in the IR: `<origin>$s<n>`.
+    /// Its name in Core and in the IR: `<origin>$s<n>` or `<origin>$d<n>`.
     name: Symbol,
+    function: FunctionId,
     /// The module its origin belongs to, by its binding name, or `None` at
     /// the top level.
     module: Option<Symbol>,
@@ -48,6 +51,11 @@ impl Compiler {
     pub(super) fn plan_copies(&mut self, program: &Program, ir_program: &IrProgram) {
         self.planned_copies.clear();
         self.uncompiled_copies.clear();
+        let core = ir_program.core.as_ref();
+        self.dictionary_copies =
+            core.map(|core| core.dictionary_copies.clone()).unwrap_or_default();
+        self.builtin_dictionaries =
+            core.map(|core| core.builtin_dictionaries.clone()).unwrap_or_default();
 
         let mut homes: HashMap<String, Vec<Option<Symbol>>> = HashMap::new();
         for statement in &program.statements {
@@ -72,13 +80,17 @@ impl Compiler {
         for function in ir_program.functions() {
             let Some(name) = function.name else { continue };
             let text = self.sym(name);
-            if !is_copy_name(text) {
+            // A nested function's copy is compiled with the function around it,
+            // and can have the same name as a top-level function's.
+            let is_top_level = matches!(function.origin, IrFunctionOrigin::NamedFunction);
+            if !is_copy_name(text) || !is_top_level {
                 continue;
             }
             // A copy of a copy is `<origin>$s<n>$s<m>`; `$` is in no Flux name.
             let origin = text.split('$').next().unwrap_or_default();
             if let Some([module]) = homes.get(origin).map(Vec::as_slice) {
-                self.planned_copies.push(PlannedCopy { name, module: *module });
+                let copy = PlannedCopy { name, function: function.id, module: *module };
+                self.planned_copies.push(copy);
             }
         }
     }
@@ -90,11 +102,7 @@ impl Compiler {
             self.planned_copies.iter().filter(|copy| copy.module == module).copied().collect();
         let mut copies: Vec<(Symbol, &IrFunction)> = Vec::new();
         for copy in planned {
-            let Some(function) =
-                ir_program.functions().iter().find(|function| function.name == Some(copy.name))
-            else {
-                continue;
-            };
+            let Some(function) = ir_program.function(copy.function) else { continue };
             let binding = match module {
                 Some(module) => self.interner.intern_join(module, copy.name),
                 None => copy.name,
@@ -124,6 +132,45 @@ impl Compiler {
             self.scopes[self.scope_index] = scope;
             self.constants.truncate(constants);
         }
+    }
+
+    /// The copy of the function `name` for `dictionaries`, for a call that the
+    /// AST compiler compiles. `None` when there is none to call, or when `name`
+    /// is a nested function here.
+    pub(super) fn copy_for_dictionaries(
+        &mut self,
+        name: Symbol,
+        dictionaries: &[DictArg],
+    ) -> Option<Symbol> {
+        let keys = dictionaries.iter().map(|arg| self.dictionary_arg_key(arg));
+        let keys = keys.collect::<Option<Vec<_>>>()?.join(",");
+        let copy = *self.dictionary_copies.get(&(name, keys))?;
+        let is_global = |binding: &Binding| binding.symbol_scope == SymbolScope::Global;
+        if self.symbol_table.resolve(name).is_some_and(|binding| !is_global(&binding)) {
+            return None;
+        }
+        let in_module =
+            self.current_module_prefix.map(|module| self.interner.intern_join(module, copy));
+        let mut bindings = Vec::new();
+        for name in [Some(copy), in_module].into_iter().flatten() {
+            bindings.extend(self.symbol_table.resolve(name));
+        }
+        bindings.iter().any(|binding| self.is_callable_copy(binding)).then_some(copy)
+    }
+
+    /// `argument` as Core writes it, if it is built from no dictionary parameter.
+    fn dictionary_arg_key(&self, argument: &DictArg) -> Option<String> {
+        let (instance, context) = match argument {
+            DictArg::Global { instance } => (instance, [].as_slice()),
+            DictArg::Applied { instance, context } => (instance, context.as_slice()),
+            DictArg::Param { .. } | DictArg::None => return None,
+        };
+        let name = instance.dict_name(&self.interner)?;
+        if self.builtin_dictionaries.contains(name) {
+            return Some(dictionary_key(name, &[]));
+        }
+        let context = context.iter().map(|arg| self.dictionary_arg_key(arg));
+        Some(dictionary_key(name, &context.collect::<Option<Vec<_>>>()?))
     }
 
     /// Whether a call may name `binding`: a copy only once it is compiled.

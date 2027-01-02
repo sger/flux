@@ -3,7 +3,6 @@
 /// These utilities (substitution, tree walking, free-variable analysis) are
 /// used by multiple optimization passes.
 use super::purity::call_does_nothing;
-use super::type_layers::part_of;
 use crate::core::{
     CoreAlt, CoreBinder, CoreBinderId, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag,
 };
@@ -63,7 +62,7 @@ fn known_con_arm(pat: &CorePat, value: &CoreExpr, tag: &CoreTag, fields: &[CoreE
                 match pat_field {
                     CorePat::Wildcard if is_pure(field) => {}
                     CorePat::Var(binder) => {
-                        bindings.push((*binder, part_of(value, field.clone())));
+                        bindings.push((*binder, field.clone()));
                     }
                     _ => return KnownArm::Undecided,
                 }

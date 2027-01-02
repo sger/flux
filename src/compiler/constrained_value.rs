@@ -64,6 +64,11 @@ impl Compiler {
             return None;
         }
         let dictionaries = self.evidence_map.dict_args_at(id).filter(|args| !args.is_empty())?;
+        if let Expression::Identifier { name: function, span, .. } = name
+            && let Some(copy) = self.copy_for_dictionaries(*function, &dictionaries)
+        {
+            return Some((variable(copy, *span), Vec::new()));
+        }
         Some((without_evidence(name)?, self.dictionary_asts(&dictionaries, name.span())?))
     }
 

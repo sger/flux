@@ -61,6 +61,7 @@ impl InstanceTypes {
                     class_name: constraint.class_name,
                     class_id: instance.context_class(index),
                     type_args: constraint.type_args.iter().map(convert).collect(),
+                    index: None,
                 })
                 .collect(),
         }

@@ -45,7 +45,7 @@ impl<'a> InferCtx<'a> {
         // fix the callee's type and effects for everyone else.
         for item in plan_block(&program.statements) {
             match item {
-                PlanItem::Group { members } => self.infer_binding_group(&members),
+                PlanItem::Group { members } => self.infer_binding_group(&statements(&members)),
                 PlanItem::Other(_, stmt) => self.infer_top_level_statement(stmt),
             }
         }
@@ -77,71 +77,16 @@ impl<'a> InferCtx<'a> {
         self.report_ambiguous_uses(&binding_type, window);
     }
 
-    /// What a function without a complete signature is bound to until its body
-    /// is inferred: a variable, whose number of parameters is kept beside it.
-    fn function_placeholder(&mut self, arity: usize) -> Scheme {
-        let placeholder = self.env.alloc_type_var_id();
-        self.body_facts.placeholder_arity.insert(placeholder, arity);
-        Scheme::mono(InferType::Var(placeholder))
-    }
-
-    /// Infer one binding group: every member is bound before any body is
-    /// checked.
-    ///
-    /// A group of one is an ordinary, possibly self-recursive, definition and
-    /// takes the path it always did. For a group of several — definitions that
-    /// reference one another — the names are bound together first, so each
-    /// body sees its siblings at a shared monotype rather than at whatever a
-    /// per-scope predeclaration pass happened to leave behind. That is the
-    /// difference that lets mutually recursive members resolve in a module
-    /// scope, where predeclaration covers only functions carrying a complete
-    /// signature.
-    ///
-    /// A member that already has a binding in this scope keeps it: the
-    /// top-level and block passes predeclare ahead of this, and rebinding
-    /// would shadow the scheme their forward references were typed against.
-    fn infer_binding_group(&mut self, members: &[(usize, &Statement)]) {
-        if members.len() > 1 {
-            for (_, stmt) in members {
-                let Statement::Function {
-                    name,
-                    span,
-                    type_params,
-                    parameters,
-                    parameter_types,
-                    return_type,
-                    effects,
-                    ..
-                } = stmt
-                else {
-                    continue;
-                };
-                if self.env.is_bound_in_current_scope(*name) {
-                    continue;
-                }
-                let scheme = self
-                    .declared_fn_scheme(type_params, parameter_types, return_type, effects)
-                    .unwrap_or_else(|| self.function_placeholder(parameters.len()));
-                self.env.bind_with_span(*name, scheme, Some(*span));
-            }
-        }
-        for (_, stmt) in members {
-            self.infer_statement(stmt);
-        }
-    }
-
     /// Infer one statement and apply any side effects to environment/substitution state.
     ///
     /// Behavior:
     /// - Routes each statement variant to a focused inference helper.
     /// - Preserves top-level inference order.
     pub(super) fn infer_statement(&mut self, stmt: &Statement) {
-        if self.infer_function_statement(stmt) {
-            return;
-        }
         match stmt {
-            Statement::Let { name, type_annotation, value, span, .. } => {
-                self.infer_let_binding(*name, *span, type_annotation.as_ref(), value);
+            Statement::Function { .. } => self.infer_binding_group(&[stmt]),
+            Statement::Let { name, type_annotation, value, .. } => {
+                self.infer_let_binding(*name, type_annotation.as_ref(), value);
             }
             Statement::LetDestructure { pattern, value, span, .. } => {
                 let val_ty = self.infer_expression(value);
@@ -163,40 +108,6 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    /// Infer function declarations from a statement and return `true` when handled.
-    fn infer_function_statement(&mut self, stmt: &Statement) -> bool {
-        match stmt {
-            Statement::Function {
-                name,
-                type_params,
-                parameters,
-                parameter_types,
-                return_type,
-                effects,
-                body,
-                span,
-                id,
-                intrinsic,
-                ..
-            } => {
-                self.infer_function_declaration(FnInferInput {
-                    name: *name,
-                    fn_span: *span,
-                    definition: *id,
-                    type_params,
-                    parameters,
-                    parameter_types,
-                    return_type,
-                    effects,
-                    body,
-                    is_intrinsic: intrinsic.is_some(),
-                });
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// Infer a `let` binding, apply optional annotation constraint, and generalize.
     ///
     /// Annotation mismatches are propagated through substitutions; primary
@@ -204,7 +115,6 @@ impl<'a> InferCtx<'a> {
     pub(super) fn infer_let_binding(
         &mut self,
         name: Identifier,
-        let_span: Span,
         annotation: Option<&TypeExpr>,
         value: &Expression,
     ) {
@@ -227,18 +137,11 @@ impl<'a> InferCtx<'a> {
         // reaches the environment via a predeclared placeholder is not free to
         // quantify, and reading the schemes as stored misses it — see
         // `TypeEnv::free_vars_through` and KI-096.
+        self.solve_index_predicates(window);
         self.improve_from_sole_candidates(window);
         let final_ty = final_ty.apply_type_subst(&self.subst);
         let env_free = self.with_enclosing_skolems(self.env.free_vars_through(&self.subst));
-        let scheme = self.finalize_binding_scheme(BindingSchemeSpec {
-            infer_type: &final_ty,
-            env_free_vars: &env_free,
-            window,
-            mode: MonoRestriction::Restricted,
-            binder: name,
-            span: let_span,
-            definition: None,
-        });
+        let scheme = self.finalize_let_scheme(&final_ty, &env_free, window);
         self.records.binding_schemes.insert(value.expr_id(), scheme.clone());
         self.env.bind_value(name, scheme, None);
     }
@@ -330,7 +233,7 @@ impl<'a> InferCtx<'a> {
         for item in plan_block(&body.statements) {
             match item {
                 PlanItem::Group { members } => {
-                    self.infer_binding_group(&members);
+                    self.infer_binding_group(&statements(&members));
                     for (_, member) in members {
                         self.capture_public_module_member_scheme(module_name, member);
                     }
@@ -518,7 +421,7 @@ impl<'a> InferCtx<'a> {
         let mut result = None;
         for item in plan_block(&block.statements) {
             match item {
-                PlanItem::Group { members } => self.infer_binding_group(&members),
+                PlanItem::Group { members } => self.infer_binding_group(&statements(&members)),
                 PlanItem::Other(index, stmt) if Some(index) == value_index => {
                     result = Some(value(self, stmt));
                 }
@@ -567,6 +470,11 @@ fn block_value_index(block: &Block) -> Option<usize> {
         .iter()
         .position(|stmt| matches!(stmt, Statement::Return { value: Some(_), .. }))
         .or_else(|| block.statements.len().checked_sub(1))
+}
+
+/// The statements of a binding group, without their positions.
+fn statements<'s>(members: &[(usize, &'s Statement)]) -> Vec<&'s Statement> {
+    members.iter().map(|(_, stmt)| *stmt).collect()
 }
 
 /// Return true when a typed-`let` initializer benefits from expected-type

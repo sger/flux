@@ -173,6 +173,38 @@ pub fn plan_block(stmts: &[Statement]) -> Vec<PlanItem<'_>> {
         .collect()
 }
 
+/// The functions of `definitions` in groups that call each other, each group
+/// after those it uses.
+///
+/// Names defined elsewhere are ignored, so leaving a definition out can split a
+/// group.
+pub fn recursive_groups<'a>(definitions: &[&'a Statement]) -> Vec<Vec<&'a Statement>> {
+    if let [_] | [] = definitions {
+        return definitions.iter().map(|definition| vec![*definition]).collect();
+    }
+    let mut position = HashMap::new();
+    for (index, definition) in definitions.iter().enumerate() {
+        if let Statement::Function { name, .. } = definition {
+            position.entry(*name).or_insert(index);
+        }
+    }
+    let positions: Vec<usize> = (0..definitions.len()).collect();
+    let groups = crate::shared::scc::strongly_connected_components(&positions, |index| {
+        let used = match definitions[index] {
+            Statement::Function { parameters, body, .. } => {
+                collect_free_vars_in_function_body(parameters, body)
+            }
+            _ => HashSet::new(),
+        };
+        used.into_iter().filter_map(|name| position.get(&name).copied()).collect::<Vec<_>>()
+    });
+    let in_source_order = |mut group: Vec<usize>| {
+        group.sort_unstable();
+        group.into_iter().map(|index| definitions[index]).collect()
+    };
+    groups.into_iter().map(in_source_order).collect()
+}
+
 /// Order the nodes so that each comes after everything it depends on.
 ///
 /// Four kinds of edge, all meaning "must come first":

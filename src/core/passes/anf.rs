@@ -17,7 +17,6 @@
 ///
 /// This simplifies the Core→CFG lowering (`to_ir.rs`) because each `Let`
 /// maps directly to one IR instruction.
-use super::type_layers::is_unchecked;
 use crate::{
     core::{
         CoreBinder, CoreBinderId, CoreDef, CoreExpr, CorePrimOp, FluxRep,
@@ -258,12 +257,8 @@ impl Anf<'_, '_> {
         let sym = crate::syntax::symbol::Symbol::new(4_000_000 + id.0);
         let ty = self.types.type_of(&expr);
         let binder = CoreBinder::typed(id, sym, ty);
-        // The temporary has the type the value really has, so its use is what
-        // disagrees now.
-        let unchecked = is_unchecked(&expr);
         bindings.push((binder, expr));
-        let temporary = CoreExpr::bound_var(&binder, span);
-        if unchecked { temporary.unchecked() } else { temporary }
+        CoreExpr::bound_var(&binder, span)
     }
 
     /// `expr` normalized, with the temporaries it needs added to `bindings`

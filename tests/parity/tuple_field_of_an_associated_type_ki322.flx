@@ -1,0 +1,39 @@
+// parity: vm, llvm
+// expect: success
+// bug: control for KI-322: an associated type can be a tuple, which only the instance says
+// parity-expected-stdout-begin
+// "seven"
+// 8
+// 0.75
+// 9
+// true
+// parity-expected-stdout-end
+
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+
+instance Collection<List<Int>> {
+    type Element<List<Int>> = (Int, String)
+    fn first_of(xs) { (7, "seven") }
+}
+
+instance Collection<List<String>> {
+    type Element<List<String>> = (Float, Bool, Int)
+    fn first_of(xs) { (0.5, true, 9) }
+}
+
+fn head_of<c: Collection>(xs: c) -> Element<c> {
+    first_of(xs)
+}
+
+fn snd(p) { p.1 }
+
+fn main() with IO {
+    print(first_of([1, 2]).1)
+    print(head_of([1, 2]).0 + 1)
+    print(head_of(["a"]).0 + 0.25)
+    print(head_of(["a"]).2)
+    print(snd(head_of(["a"])))
+}

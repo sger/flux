@@ -21,7 +21,7 @@ Check mode only fires in a handful of well-defined sites:
 
 - Typed-`let` bindings (`src/ast/type_infer/statement.rs::infer_let_binding`).
 - Function bodies with a declared return type (internal to
-  `infer_function_declaration`).
+  `infer_function`).
 - Fixed-arity and higher-order call arguments
   (`src/ast/type_infer/expression/calls.rs`).
 
@@ -60,9 +60,9 @@ Representation:
 - `mark_skolem(v, name)` / `unmark_skolems(vs)` helpers in
   `src/ast/type_infer/mod.rs`.
 
-Marking happens in `infer_function_declaration` via
+Marking happens in `infer_function` via
 `mark_signature_skolems`; unmarking happens before
-`finalize_and_bind_function_scheme` generalises the scheme — so
+`generalize_group` generalises the scheme — so
 downstream use-sites see ordinary flexible variables after scheme
 instantiation.
 

@@ -1,6 +1,7 @@
 use crate::diagnostics::DiagnosticPhase;
 use crate::syntax::symbol::Symbol;
 use crate::syntax::{program::Program, statement::Statement};
+use crate::types::class_env::{DictSlot, dictionary_name};
 
 use super::super::{Compiler, pipeline::CollectionResult, tag_diagnostics};
 
@@ -47,6 +48,36 @@ impl Compiler {
                 )
             })
             .collect::<Vec<_>>();
+        for name in names {
+            let symbol = self.interner.intern(&name);
+            if !self.symbol_table.exists_in_current_scope(symbol) {
+                self.symbol_table.define(symbol, crate::diagnostics::position::Span::default());
+            }
+        }
+    }
+
+    /// Declare the `__dict_*` global of each dictionary that the unit's own
+    /// calls pass, with those of its superclasses.
+    ///
+    /// [`Self::predeclare_instance_dictionary_globals`] runs before inference, so
+    /// it knows the constraints of imported functions only. A function without a
+    /// signature gets its constraints from its body, and its callers can be in a
+    /// module that imports no class at all, as the nested helper of `List.sum`.
+    pub(in crate::compiler) fn declare_evidence_dictionary_globals(&mut self) {
+        let passed = self.evidence_map.passed_instances();
+        let mut waiting: Vec<_> =
+            passed.map(|instance| (instance.class_id, &instance.dict_type_key)).collect();
+        let mut names = std::collections::BTreeSet::new();
+        while let Some((class, key)) = waiting.pop() {
+            if !names.insert(dictionary_name(class, key, &self.interner)) {
+                continue;
+            }
+            let slots = self.class_env.dictionary_layout(class).unwrap_or_default();
+            waiting.extend(slots.into_iter().filter_map(|slot| match slot {
+                DictSlot::Superclass(class) => Some((class, key)),
+                DictSlot::Method(_) => None,
+            }));
+        }
         for name in names {
             let symbol = self.interner.intern(&name);
             if !self.symbol_table.exists_in_current_scope(symbol) {

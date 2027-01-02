@@ -1,0 +1,49 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: with `-g` on the VM, a tail call that passes a dictionary on must still be one (KI-416)
+// parity-expected-stdout-begin
+// (150000, 600000)
+// (100000, 0)
+// (9, "d")
+// 1000
+// (true, false)
+// parity-expected-stdout-end
+
+// `acc + x` needs the dictionary that the call itself also passes on.
+fn count<a: Num>(n: Int, x: a, acc: a) -> a {
+    if n == 0 { acc } else { count(n - 1, x, acc + x) }
+}
+
+fn same_count(n, x, y, acc) {
+    if n == 0 { acc } else { same_count(n - 1, x, y, acc + (if x == y { 1 } else { 0 })) }
+}
+
+// The argument of the tail call is itself a call that takes a dictionary.
+fn larger<a: Ord>(x: a, y: a) -> a { if x < y { y } else { x } }
+
+fn largest<a: Ord>(xs: List<a>, best: a) -> a {
+    match xs {
+        [x | rest] -> largest(rest, larger(x, best)),
+        _ -> best,
+    }
+}
+
+fn countdown(n: Int, best: Int) -> Int {
+    if n == 0 { best } else { countdown(n - 1, larger(n, best)) }
+}
+
+fn even<a: Num + Eq>(n: a, one: a, zero: a) -> Bool {
+    if n == zero { true } else { odd(n - one, one, zero) }
+}
+
+fn odd<a: Num + Eq>(n: a, one: a, zero: a) -> Bool {
+    if n == zero { false } else { even(n - one, one, zero) }
+}
+
+fn main() with IO {
+    print((count(300000, 0.5, 0.0), count(300000, 2, 0)))
+    print((same_count(100000, "a", "a", 0), same_count(3, 1, 2, 0)))
+    print((largest([3, 9, 4], 0), largest(["b", "d", "c"], "a")))
+    print(countdown(1000, 0))
+    print((even(300000, 1, 0), even(7.0, 1.0, 0.0)))
+}

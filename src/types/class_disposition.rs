@@ -27,7 +27,9 @@
 use std::collections::HashMap;
 
 use crate::{
-    ast::type_infer::constraint::{SchemeConstraint, WantedClassConstraint},
+    ast::type_infer::constraint::{
+        SchemeConstraint, WantedClassConstraint, WantedClassConstraintOrigin,
+    },
     diagnostics::Diagnostic,
     syntax::{Identifier, interner::Interner},
     types::{class_id::ClassId, infer_type::InferType},
@@ -353,6 +355,33 @@ impl SolveOutcome {
         })
     }
 
+    /// The calls that need a dictionary for a type nothing determined, in the
+    /// whole program. There is no evidence to compile one with.
+    ///
+    /// Each definition reports those it can judge on its own
+    /// ([`ambiguous_uses`](crate::types::quantify)). It can't judge a type that
+    /// another definition might still have settled, such as the result of a
+    /// function without parameters, or one known in part, as in
+    /// `same([], [])`.
+    pub fn undetermined_calls<'a>(
+        &'a self,
+        class_env: &'a crate::types::class_env::ClassEnv,
+    ) -> impl Iterator<Item = &'a WantedClassConstraint> {
+        let needs_dictionary = |wanted: &WantedClassConstraint| {
+            matches!(
+                wanted.origin,
+                WantedClassConstraintOrigin::SchemeUse | WantedClassConstraintOrigin::MethodCall
+            ) && class_env
+                .lookup_class_by_id(wanted.class_id)
+                .is_some_and(|class| !class.methods.is_empty())
+        };
+        self.stuck()
+            .filter(|(_, reason)| *reason == StuckReason::UnresolvedAfterGeneralization)
+            .map(|(entry, _)| &entry.wanted)
+            .filter(move |wanted| needs_dictionary(wanted))
+            .filter(|wanted| !wanted.type_args.iter().any(has_associated_type))
+    }
+
     /// The predicates that were discharged, with their evidence.
     pub fn evidence(&self) -> impl Iterator<Item = (&WantedClassConstraint, &Evidence)> {
         self.dispositions.iter().filter_map(|entry| match &entry.disposition {
@@ -384,6 +413,22 @@ pub enum SolveScope {
     Binding,
     /// The final whole-program pass. Nothing remains generalizable here.
     WholeProgram,
+}
+
+/// Whether `ty` holds an associated type, such as `Item<Int>`. What that is
+/// was determined, so what it needs is another error.
+fn has_associated_type(ty: &InferType) -> bool {
+    match ty {
+        InferType::Assoc(..) => true,
+        InferType::Var(_) | InferType::Con(_) => false,
+        InferType::App(_, args) | InferType::Tuple(args) => args.iter().any(has_associated_type),
+        InferType::HktApp(head, args) => {
+            has_associated_type(head) || args.iter().any(has_associated_type)
+        }
+        InferType::Fun(params, result, _) => {
+            has_associated_type(result) || params.iter().any(has_associated_type)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -428,6 +473,7 @@ mod tests {
                             class_name: num,
                             class_id: crate::types::class_id::ClassId::from_local_name(num),
                             type_args: vec![InferType::Var(0)],
+                            index: None,
                         },
                     },
                 },

@@ -1,0 +1,62 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: arithmetic in a `let` or a nested function fixed the type of the function around it to `Int` (KI-325)
+// parity-expected-stdout-begin
+// (6.25, 25)
+// (6.25, 25)
+// (5.0625, 16)
+// (6.25, 25)
+// ((5, 3), (8, 3))
+// ((5, 1), (8, 1))
+// 7
+// parity-expected-stdout-end
+
+fn square(x) {
+    let y = x * x
+    y
+}
+
+fn square_signed<a: Num>(x: a) -> a {
+    let y = x * x
+    y
+}
+
+fn mul(x, y) { x * y }
+
+fn fourth(x) {
+    let y = mul(x, x)
+    mul(y, y)
+}
+
+fn square_through_lambda(x) {
+    let times_x = \y -> x * y
+    times_x(x)
+}
+
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn outer<a: Num>(x: a) {
+    fn inner<b: Num>(y: b) { (dbl(x), dbl(y)) }
+    inner(1.5)
+}
+
+fn with_lambda<a: Num>(x: a) {
+    let inner = \y -> (dbl(x), y)
+    inner(1)
+}
+
+// Nothing outside the `let` says what `n` is, so it is still an `Int`.
+fn unused() -> Int {
+    let f = \n -> n * n
+    7
+}
+
+fn main() with IO {
+    print((square(2.5), square(5)))
+    print((square_signed(2.5), square_signed(5)))
+    print((fourth(1.5), fourth(2)))
+    print((square_through_lambda(2.5), square_through_lambda(5)))
+    print((outer(2.5), outer(4)))
+    print((with_lambda(2.5), with_lambda(4)))
+    print(unused())
+}

@@ -1,6 +1,7 @@
 # 0187 — Specialisation, and generalize-by-arity on top of it
 
-**Status:** stage 1 partly shipped (2026-09-10), stages 2–3 open ·
+**Status:** stage 1 partly shipped (2026-09-10), stage 2 shipped (2027-01-01),
+stage 3 no longer needed ·
 **Supersedes:** [0185](0185_generalize_by_arity.md) stage 3 and
 [0186](0186_generics_foundations.md) stage 6 · **Depends on:** 0186 stages 1–5
 
@@ -13,6 +14,22 @@
 > 0185 stage 3, which this proposal supersedes, has also since half shipped:
 > the **unconstrained** case is G5, in 0.0.7. What stage 2 below still owes is
 > the constrained case.
+
+> **Amended 2027-01-02.** Stage 2 has shipped: a helper without a signature is
+> generic over its constraints, so `fn double(x) { x + x }` works at `Int` and
+> at `Float`. Functions that call each other are generalised together, and each
+> takes the dictionaries it needs.
+>
+> What made it possible is a Core pass, `src/core/passes/spec_dicts.rs`. For a
+> call whose dictionary is known, it copies the function at that type
+> (`double$d1`), and the copy's methods are the instance's own. So this document
+> is out of date where it says a Core pass can't see the types of a call: since
+> [0213](implemented/0213_fully_typed_core.md), Core carries them. Without `-O`
+> only the dictionaries of built-in types count as known.
+>
+> Still open from stage 1: a function *without* constraints used at two types
+> gets no copies ([KI-098](../known_issues.md#ki-098)). Stage 3 isn't needed,
+> because caches are keyed by the compiler's build.
 
 ## Why this is a separate proposal
 

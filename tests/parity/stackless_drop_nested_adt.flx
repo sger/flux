@@ -6,21 +6,23 @@
 // 150000
 // parity-expected-stdout-end
 
+data Nest { Nest(Option<Nest>) }
+
 fn nest(n, acc) {
     if n <= 0 { acc }
-    else { nest(n - 1, Some(acc)) }
+    else { nest(n - 1, Nest(Some(acc))) }
 }
 
 fn depth(x, acc) {
     match x {
-        Some(inner) -> depth(inner, acc + 1),
+        Nest(Some(inner)) -> depth(inner, acc + 1),
         _ -> acc,
     }
 }
 
 fn main() with IO {
-    // 150K nested Some(Some(Some(...))) — single-field chain.
-    let deep = nest(150000, None)
+    // 150K nested Nest(Some(Nest(Some(...)))): a single-field chain.
+    let deep = nest(150000, Nest(None))
     let d = depth(deep, 0)
     print(d)
 }

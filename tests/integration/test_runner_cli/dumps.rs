@@ -224,7 +224,7 @@ fn test_aether_bench_reuse_enabled_prints_head_value() {
         text
     );
     assert!(
-        text.contains("\"enabled: result head = 101\""),
+        text.contains("\"enabled: result head = Some(101)\""),
         "expected mapped head output on VM backend, output:\n{}",
         text
     );
@@ -247,7 +247,7 @@ fn test_native_aether_bench_reuse_enabled_prints_head_value() {
         text
     );
     assert!(
-        text.contains("\"enabled: result head = 101\""),
+        text.contains("\"enabled: result head = Some(101)\""),
         "expected mapped head output on native backend, output:\n{}",
         text
     );
@@ -364,7 +364,7 @@ fn test_aether_bench_reuse_blocked_prints_head_value() {
         text
     );
     assert!(
-        text.contains("\"blocked: result head = 101\""),
+        text.contains("\"blocked: result head = Some(101)\""),
         "expected mapped head output on VM backend, output:\n{}",
         text
     );
@@ -387,7 +387,7 @@ fn test_native_aether_bench_reuse_blocked_prints_head_value() {
         text
     );
     assert!(
-        text.contains("\"blocked: result head = 101\""),
+        text.contains("\"blocked: result head = Some(101)\""),
         "expected mapped head output on native backend, output:\n{}",
         text
     );

@@ -201,6 +201,7 @@ mod tests {
             class_name: ord,
             class_id: ClassId::from_local_name(ord),
             type_args: vec![InferType::Var(0)],
+            index: None,
         }
     }
 

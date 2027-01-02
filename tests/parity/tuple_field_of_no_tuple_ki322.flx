@@ -1,0 +1,32 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: `.0` on a value that isn't a tuple compiled; the VM stopped at run time, and native printed a wrong value or crashed
+
+data Point { Point { x: Int, y: Int } }
+
+fn fst(p) { p.0 } //~ E495
+
+fn of_an_array() with IO {
+    let xs = [|1, 2|]
+    print(xs.0 + 0.5) //~ E495
+}
+
+fn of_a_record(p: Point) -> Int { p.0 } //~ E495
+
+fn of_a_number(n: Int) -> Int { n.1 } //~ E495
+
+fn of_an_option() with IO {
+    print(Some((1, 2)).0) //~ E495
+}
+
+// The element is a list, which is known only after the index.
+fn of_an_element(rows) {
+    match rows[0] { Some(row) -> row.0, None -> 0 } //~ E495
+}
+
+fn past_the_end(t: (Int, Int)) -> Int { t.2 } //~ E492
+
+fn main() with IO {
+    print(fst([1, 2]))
+    print(of_an_element([|[1, 2]|]))
+}

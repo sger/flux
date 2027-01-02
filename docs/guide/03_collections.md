@@ -12,8 +12,8 @@ Arrays use `[| |]` delimiters to distinguish them from cons lists.
 let scores = [|10, 20, 30, 40|]
 
 print(len(scores))           // 4
-print(first(scores))         // 10
-print(last(scores))          // 40
+print(Array.first(scores))   // Some(10)
+print(Array.last(scores))    // Some(40)
 print(scores[1])             // Some(20)  — indexing returns Option
 print(scores[99])            // None
 ```

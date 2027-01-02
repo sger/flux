@@ -10,8 +10,7 @@
 //! An [`EvidenceMap`] carries the solver's answer to them. It is keyed by
 //! [`EvidenceSite`] — an expression id plus the position of the predicate at
 //! that expression — because a span cannot tell two predicates apart when one
-//! site raises two for the same class, which is the failure
-//! `close_definition_scope` was already recording.
+//! site raises two for the same class.
 //!
 //! Deliberately not serialisable. Evidence is keyed by `ExprId`, which is
 //! local to the unit being compiled, so nothing here is cross-module state and
@@ -64,7 +63,7 @@ use crate::{
     source::position::Span,
     syntax::{Identifier, expression::ExprId, interner::Interner},
     types::{
-        class_disposition::Evidence,
+        class_disposition::{Evidence, InstanceKey},
         class_env::ClassEnv,
         class_id::ClassId,
         infer_type::InferType,
@@ -130,7 +129,7 @@ pub struct OperatorMethod {
 }
 
 /// The method `operator` is written for.
-fn operator_method_name(operator: &str) -> Option<&'static str> {
+pub(crate) fn operator_method_name(operator: &str) -> Option<&'static str> {
     Some(match operator {
         "+" => "add",
         "-" => "sub",
@@ -324,16 +323,31 @@ impl EvidenceMap {
         Some(OperatorMethod { class, name, dictionary, negated })
     }
 
+    /// The instances whose dictionaries are passed to a constrained function.
+    /// A method call at a known type passes none: it calls the instance's own
+    /// method.
+    pub fn passed_instances(&self) -> impl Iterator<Item = &InstanceKey> {
+        let is_passed = |(site, _): &(&EvidenceSite, &Evidence)| {
+            self.predicate(site)
+                .is_some_and(|raised| raised.origin == WantedClassConstraintOrigin::SchemeUse)
+        };
+        Self::named_instances(self.by_site.iter().filter(is_passed).map(|(_, evidence)| evidence))
+    }
+
     /// Every instance named by the evidence recorded here.
+    pub fn instances(&self) -> impl Iterator<Item = &InstanceKey> {
+        Self::named_instances(self.by_site.values())
+    }
+
+    /// The instances that `evidence` names.
     ///
     /// Walks an instance's context as well as its head, because a contextual
     /// instance's dictionary is only buildable if the dictionaries it applies
     /// are too.
-    pub fn instances(&self) -> impl Iterator<Item = &crate::types::class_disposition::InstanceKey> {
-        fn walk<'e>(
-            evidence: &'e Evidence,
-            out: &mut Vec<&'e crate::types::class_disposition::InstanceKey>,
-        ) {
+    fn named_instances<'e>(
+        evidence: impl Iterator<Item = &'e Evidence>,
+    ) -> impl Iterator<Item = &'e InstanceKey> {
+        fn walk<'e>(evidence: &'e Evidence, out: &mut Vec<&'e InstanceKey>) {
             match evidence {
                 Evidence::FromInstance { instance, context, .. } => {
                     out.push(instance);
@@ -351,7 +365,7 @@ impl EvidenceMap {
         }
 
         let mut out = Vec::new();
-        for evidence in self.by_site.values() {
+        for evidence in evidence {
             walk(evidence, &mut out);
         }
         out.into_iter()

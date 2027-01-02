@@ -6,6 +6,292 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-416 — The VM debugger can't stop inside a function that takes a class dictionary — FIXED 2027-01-02
+
+**Severity:** Medium (a breakpoint moves to another function) · **Area:** the VM's choice of compiler for a function (`src/compiler/statement.rs`) · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** the changed debug-info snapshots of `fix/typed-lint-exemptions`
+
+```flux
+fn twice<a: Add>(x: a) -> a {
+    let y = x + x
+    y
+}
+
+fn main() with IO { print(twice(2)) }
+```
+
+```
+> break 3
+no code on line 3; breakpoint at twice.flx:6
+```
+
+A breakpoint in `twice` moved to the next function, and its variables couldn't be
+seen. lldb stopped in the right place.
+
+With `-g` the AST compiler compiles a function, because it knows where each statement
+starts. A function that takes a dictionary was left to the CFG compiler, which doesn't.
+That was rare while only a constraint in the signature made one. Since 2027-01-01 every
+helper without a signature that uses `+`, `*` or `==` on a type it doesn't know is one.
+
+**Fixed 2027-01-02:** with `-g` the AST compiler compiles these functions too. Two
+things were missing in it, both for a call in tail position. A constrained call in the
+argument of a self tail call got no dictionaries (`compile_tail_call_argument`), and a
+tail call that passes dictionaries wasn't compiled as one, so a long loop overflowed
+the stack.
+
+**Why no test had caught it:** no debugger test stopped inside such a function.
+`tests/parity_debug/generic_helper_ki416.flx` does, in both debuggers, and
+`tests/parity/tail_call_passes_a_dictionary_ki416.flx` covers the tail calls.
+
+### KI-390 — With `-g`, a constructor built in the argument of a self tail call is a false arity error — FIXED 2027-01-02
+
+**Severity:** Medium (a correct program doesn't compile, only with `-g`) · **Area:** the VM's AST compiler (`compile_tail_call_argument`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O`, and on the VM with `-g` · **From:** checking `-g` for [KI-279](#ki-279)
+
+```flux
+data Chain { Stop, Link(Int, Chain) }
+
+fn build(n: Int, acc: Chain) -> Chain {
+    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
+}
+
+fn size(c: Chain) -> Int { match c { Link(_, r) -> 1 + size(r), Stop -> 0 } }
+
+fn main() with IO { print(size(build(3, Stop))) }
+```
+
+It should print `3`, and does without `-g`. With `-g` it stops with E082,
+"Constructor `Link` expects 2 argument(s) but got 0."
+`tests/parity/tail_call_constructor_argument_ki155.flx` fails the same way.
+
+`compile_tail_call_argument` compiles the callee of any call as a value of its
+own. A constructor with fields has no value without its arguments, so it is
+reported. Only a `-g` build compiles such a function from its AST.
+
+**Workaround:** bind the constructor first, `let next = Link(n, acc)`, and pass
+`next`.
+
+**Fixed 2027-01-02:** `compile_tail_call_argument` tries a constructor call first, as
+the code for any other call does. The dictionaries of a constrained call were missing
+there as well ([KI-416](#ki-416)).
+
+**Why no test had caught it:** no test ran ordinary programs with `-g` on the VM.
+`a_debug_build_prints_what_any_other_does` (`tests/debug/vm_debug_tests.rs`) now does,
+for five fixtures.
+
+### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int` — FIXED 2027-01-02
+
+**Severity:** Medium (loud, but a correct program is refused) · **Area:** Type inference, generalising a nested definition; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** [KI-090](#ki-090)
+
+```flux
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn outer<a: Num>(x: a) {
+    fn inner<b: Num>(y: b) { (dbl(x), dbl(y)) }
+    inner(1.5)
+}
+
+fn main() with IO { print(outer(2.5)) }   // E300: `outer` takes an `Int`
+```
+
+The same happens when `inner` is `\y -> (dbl(x), y)`. It works when `inner` has
+no constraint and isn't a lambda, or when it uses an operator on `x` instead of
+calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
+defaulted when `inner` is generalised; not confirmed.
+
+**Fixed 2027-01-02:** it was any `let` or nested function that uses `Num`, not only a
+call of a constrained function. `fn square(x) { let y = x * x; y }` took only an `Int`
+too, and refused its own signature if it had one. Before a binding is made generic, a
+`Num` type that nothing can settle becomes `Int`. `decide_quantification`
+(`src/types/quantify.rs`) counted the types of the scope *around* the binding among
+those, though the callers of that scope settle them. They are now left alone.
+
+A top-level function written as `let f = \x -> …`, with arithmetic in a `let` and no
+use in the program, is now refused (E430). Without the inner `let` it already was.
+
+**Why no test had caught it:** the tests of generic arithmetic wrote it as the
+function's last expression, without a `let`. Since 2027-01-01 a helper without a
+signature is generic, which made this common: a helper that calls another through a
+`let` had worked at `Float`, and stopped doing so. The debug-info snapshots led to it.
+Pinned by `tests/parity/type_arithmetic_in_a_let_ki325.flx`.
+
+### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it — FIXED 2027-01-02
+
+**Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend (`accepted_mismatches`, `src/ast/type_infer/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
+
+```flux
+data D3 { C4, C5(String) }
+
+fn k(x: Int, y: D3) -> Bool {
+    true
+}
+
+fn main() with IO {
+    print(k(1, []))
+}
+```
+
+Without `--strict` this compiles, though `[]` is passed where a `D3` is declared:
+- **The VM** stops at run time with `error[E1004]: Type Error`, "a value with
+  the wrong runtime type", from the boundary check it puts at the argument.
+- **Natively** there's no check, and the program prints `true`.
+
+`--strict` rejects it with `E425 Unresolved Boundary Type`. So inference leaves
+`[]`'s type unresolved rather than unifying it with the declared type, and the
+default mode turns that into a runtime check. Natively that check isn't emitted.
+
+A returned `[]` had the same problem. It is now an `E300`, in a generic function too.
+
+The fuzz generator writes `[]` only at list types, so its programs don't hit
+this. `cargo xtask fuzz reduce` does: it tries `[]` in place of an
+expression, keeps it while the two ways still differ, and so turned a planted
+dictionary miscompile into this (`case_2` and `case_64` of seed 1's run with
+classes).
+
+**2026-12-23, in general:** when two types disagree and one of them isn't fully
+known (`[]` is a `List<a>`, `a` unsolved), inference reports nothing, at an
+argument, a returned value or anywhere two types must agree. It records the
+place instead (`TypeRecords::accepted_mismatches`), and the typed lint of
+proposal 0213 checks nothing there, as it would stop the program with an
+internal error.
+
+**Fixed 2027-01-02:** a pair of types that can never be equal is an error, whatever
+part of it isn't known yet: E300, or E301 for a type that would hold itself.
+Three places decided this, each with its own rule for when to say nothing. Now one
+does, `unify_pair` (`src/ast/type_infer/mismatch.rs`).
+
+Two kinds of pair are not errors:
+- An associated type over a type that isn't known, such as `Element<_>` beside
+  `Int`, can still turn out to be equal. The pair waits until the end of
+  inference and is compared again there. A lambda that adds to
+  `first_of(xs)` was refused before, and now compiles.
+- A function may perform fewer effects than it is allowed to, as in
+  `both(left, right)` with a `left` that performs none. Accepting that also
+  skipped the rest of the two types, so its result could be declared to be a
+  `String` when it was an `Int`. The types are now compared apart from the
+  effects.
+
+Two programs in the repository relied on it. `Flow.Http`'s streaming server took
+a body of any type `a` and read it as a stream, so its signatures now say
+`Stream<String>`. A parity fixture wrapped `Some` around a value of its own type
+150,000 times, which no type describes, and now uses a recursive data type.
+
+No test had caught it because inference was written to stay silent here, and the
+programs that depended on that ran correctly. The fuzzer writes only programs
+whose types agree.
+
+### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error — FIXED 2027-01-02
+
+**Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 045e9367, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+
+```flux
+fn main() with IO {
+    fn dbl(a) { a + a }
+    fn wrap(x) { dbl(x) }
+    print(dbl(2))
+    print(wrap("a"))
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [RecordedTypeMismatch] in `main` `wrap` is `(Int) -> Int`, but `(String) -> String` is needed
+```
+
+`dbl` raised a constraint and had no signature, so it had one type, which `dbl(2)`
+made `(Int) -> Int`. `wrap` passes `x` to it, so it should have had one type too.
+Instead `wrap` was generic: inference looked for the type variables of the functions
+around it in their types as they were stored, and missed that `x`'s variable had
+since become part of `dbl`'s type.
+
+**Fixed** in two parts. Inference now looks at those types as they are at that
+moment, as it already did for a `let` ([KI-096](#ki-096)). On its own that would have
+refused `wrap("a")`, and with it every program that worked because of the mistake, so
+a function without a signature is now generic over its operators too, and the program
+above prints `4` and `"aa"`. The typed lint had skipped the type variables this left
+out of place, and now checks them all. Test:
+`toplevel_nested_helper_shares_an_outer_type_ki341.flx`.
+
+### KI-366 — An operator in an imported function without annotations ignores the type's instance — FIXED 2027-01-01
+
+**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (c5581bd3, `vm` and `llvm`) · **From:** the plan for [KI-362](known_issues_resolved.md#ki-362)
+
+```flux
+// Ki366Same.flx
+module Ki366Same { public fn same(a, b) { a == b } }
+
+// main.flx
+import Ki366Same as Same
+
+data W { W(Int) }
+
+instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+fn main() with IO { print(Same.same(W(2), W(3))) }
+```
+
+This printed `false`, though the instance says every `W` equals every other. `same`
+worked on any type, but nothing in it asked for an `Eq` dictionary, so callers passed
+none and `==` compared the values field by field. With `+`, a type that has its own
+`Add` stopped the program with E1009. A call in `same`'s own file was right, since
+`same` then had the type that call gave it.
+
+**Fixed** by inferring the bound, as if `fn same<a: Eq>(a: a, b: a) -> Bool` were
+written. A function without a signature is now generic over the operators and class
+methods it uses, and each call passes the dictionary for its own type. Within one
+file, Core makes a copy for each built-in type, so `==` on two Ints is still one
+instruction. The tests hadn't caught it because those of imported helpers used only
+built-in types. Test: `import_helper_without_a_signature_ki366.flx`.
+
+### KI-101 — A bounded function without a complete signature cannot call itself — FIXED 2027-01-01
+
+**Severity:** Low · **Area:** Type inference, dictionary passing (`declared_fn_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-10-11 · **From:** 0.0.8 plan, step 1e
+
+```flux
+fn has<a: Eq>(xs: List<a>, x: a) {
+    match xs {
+        [h | t] -> if h == x { true } else { has(t, x) },
+        _ -> false
+    }
+}
+```
+
+Without the `-> Bool`, `has` had no scheme yet inside its own body, so the recursive
+call raised no `Eq`, and lowering had no dictionary to pass. It reported an internal
+error that named the call. A complete signature, with every parameter and the result
+annotated, is declared before the body is inferred, so that always worked.
+
+**Fixed** by completing such a call once the function's scheme is known: it is at the
+function's own types, so it passes on the function's own dictionaries. The same holds
+for functions that call each other. No program in `lib/`, `examples/` or `tests/` had
+this shape, and two unit tests expected the error. Tests:
+`toplevel_helper_without_a_result_type_calls_itself_ki101.flx` and
+`a_function_without_a_complete_signature_passes_its_dictionary_to_itself_ki101`.
+
+### KI-322 — `.0` on a value that isn't a tuple compiles — FIXED 2027-01-01
+
+**Severity:** High (natively a silent wrong value, or a crash) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
+
+```flux
+fn main() with IO {
+    let xs = [|1, 2|]
+    print(xs.0)          // VM: E1004. Native: prints false
+    print(xs.0 + 0.5)    // Native: SIGSEGV
+}
+```
+
+When the object's type was known and wasn't a tuple, inference gave the
+projection an unknown type and reported nothing. It couldn't be an error,
+because indexing could give a value the wrong type ([KI-321](known_issues.md#ki-321)),
+so a projection that looked wrong could be right.
+
+**Fixed** by reporting it as E495, now that indexing gives the right type. In a
+function without a signature, a wrong call gets the same error. The opposite
+mistake is fixed too: `snd(head_of(xs))` was refused with E491 when the tuple came
+from an associated type, because the check looked at the type before the
+instance's answer was put in. No test had caught either, because the tests of
+`.0` used only tuples and values of unknown type. Tests:
+`tuple_field_of_no_tuple_ki322.flx` and
+`tuple_field_of_an_associated_type_ki322.flx`.
+
 ### KI-410 — An `assert_throws` that isn't a function's last expression is deleted, so a failing test passes — FIXED 2027-01-01
 
 **Severity:** High (a test that should fail passes) · **Area:** which primitives a Core pass may drop (`primop_effect_class`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (054dc5fc, `vm`; 57522034, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** planning Phase 4 of proposal 0213
@@ -3091,7 +3377,7 @@ there until [KI-326](#ki-326) was fixed.
 
 ### KI-323 — A projection past the end of a tuple of a known type compiles — FIXED 2026-12-23
 
-**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** reading the code while tracing [KI-322](known_issues.md#ki-322)
+**Severity:** High (natively a crash, with no compile error) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`); **verified fixed** 2026-12-23 · **From:** reading the code while tracing [KI-322](#ki-322)
 
 ```flux
 fn main() with IO {

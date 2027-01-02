@@ -1,0 +1,25 @@
+// parity: vm, llvm
+// expect: compile_error
+// Control for KI-179: an element is compared with `a`, and nothing ever says
+// what the collection is. The error is about the collection.
+
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+
+instance Collection<List<Int>> {
+    type Element<List<Int>> = Int
+    fn first_of(xs) { 7 }
+}
+
+fn nothing<a>() -> a { panic("none") }
+fn second<a>(x: a, y: a) -> a { y }
+
+fn wrong<a>(x: a) -> a {
+    second(x, first_of(nothing())) //~ E459
+}
+
+fn main() with IO {
+    print(wrong("s"))
+}

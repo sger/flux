@@ -1,7 +1,7 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: tests/programs/generics/failing/runtime/ki_366_unannotated_operator.flx
+Fixture: tests/programs/generics/working/accepts/infer_forwarding_constrained_callee.flx
 == compile ==
 ok
 == diagnostics ==

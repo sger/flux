@@ -1,0 +1,13 @@
+// parity: vm, llvm, vm_opt, llvm_opt, llvm_g
+// expect: success
+// bug: natively with `-g`, a library module's dictionary held `None` for each method, so `List.sum` stopped
+// parity-expected-stdout-begin
+// (6, 24)
+// (0, 1)
+// parity-expected-stdout-end
+
+// Each has a nested helper that is generic over its operator.
+fn main() with IO {
+    print((List.sum([1, 2, 3]), List.product([2, 3, 4])))
+    print((List.sum([]), List.product([])))
+}

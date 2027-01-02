@@ -1,11 +1,11 @@
 // Going back: step, next and finish in reverse, and coming back to a stop
 // shows the same stack and values as when the program first got there.
-fn square(x) {
+fn square(x: Int) -> Int {
     let y = x * x
     y
 }
 
-fn sum_squares(a, b) {
+fn sum_squares(a: Int, b: Int) -> Int {
     let sa = square(a)
     let sb = square(b)
     sa + sb

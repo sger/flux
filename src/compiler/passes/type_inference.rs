@@ -10,6 +10,7 @@ use crate::diagnostics::DiagnosticPhase;
 use crate::syntax::program::Program;
 use crate::types::class_disposition::SolveScope;
 use crate::types::class_solver::solve_wanted_tree;
+use crate::types::quantify::undetermined_parameter;
 
 use super::super::{Compiler, pipeline::TypeInferenceResult, tag_diagnostics};
 
@@ -77,8 +78,15 @@ impl Compiler {
         tag_diagnostics(&mut strict_diags, DiagnosticPhase::TypeInference);
         hm_diagnostics.extend(strict_diags);
 
-        hm_diagnostics
-            .extend(self.solve_class_constraints(&class_constraints, &class_method_calls));
+        // Anything wrong in the program can leave a type open, and saying so
+        // as well would only repeat it.
+        let report_undetermined =
+            !hm_diagnostics.iter().any(|d| d.severity() == crate::diagnostics::Severity::Error);
+        hm_diagnostics.extend(self.solve_class_constraints(
+            &class_constraints,
+            &class_method_calls,
+            report_undetermined,
+        ));
 
         self.has_hm_diagnostics =
             hm_diagnostics.iter().any(|d| d.severity() == crate::diagnostics::Severity::Error);
@@ -127,7 +135,8 @@ impl Compiler {
     }
 
     /// Solve a program's class constraints, and make `evidence_map` the
-    /// evidence for that program. Returns the solver's diagnostics.
+    /// evidence for that program. Returns the solver's diagnostics, with one for
+    /// each call left without a dictionary if `report_undetermined`.
     ///
     /// The map belongs to the program just inferred. A program that skips the
     /// solve raised nothing to answer, and must not keep another program's
@@ -137,6 +146,7 @@ impl Compiler {
         &mut self,
         class_constraints: &WantedConstraints,
         class_method_calls: &std::collections::HashSet<crate::syntax::expression::ExprId>,
+        report_undetermined: bool,
     ) -> Vec<crate::diagnostics::Diagnostic> {
         let _timer = crate::shared::pass_times::start("solve classes");
         self.evidence_map = crate::types::evidence::EvidenceMap::new();
@@ -157,6 +167,11 @@ impl Compiler {
             );
             outcome.trace_stuck(&self.interner);
             self.evidence_map = harvest_evidence(&self.class_env, &outcome);
+            if report_undetermined && outcome.diagnostics().next().is_none() {
+                let undetermined = outcome.undetermined_calls(&self.class_env);
+                let report = |wanted| undetermined_parameter(wanted, &self.interner);
+                solver_diags.extend(undetermined.map(report));
+            }
             solver_diags.extend(outcome.into_diagnostics());
             tag_diagnostics(&mut solver_diags, DiagnosticPhase::TypeInference);
         }

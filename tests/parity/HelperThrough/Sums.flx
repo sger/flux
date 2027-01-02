@@ -1,0 +1,16 @@
+module HelperThrough.Sums {
+    public fn same(a, b) { a == b }
+
+    public fn dbl(x) { x + x }
+
+    public fn quad(x) { dbl(dbl(x)) }
+
+    public fn total(xs, zero) {
+        fn go(ys, acc) { match ys { [h | t] -> go(t, acc + h), _ -> acc } }
+        go(xs, zero)
+    }
+
+    public fn even_steps(n, x) { if n == 0 { x } else { odd_steps(n - 1, x + x) } }
+
+    public fn odd_steps(n, x) { if n == 0 { x } else { even_steps(n - 1, x) } }
+}

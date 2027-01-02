@@ -350,11 +350,13 @@ mod tests {
                     class_name: num,
                     class_id: crate::types::class_id::ClassId::from_local_name(num),
                     type_args: vec![InferType::Var(9)],
+                    index: None,
                 },
                 SchemeConstraint {
                     class_name: eq,
                     class_id: crate::types::class_id::ClassId::from_local_name(eq),
                     type_args: vec![InferType::Var(9)],
+                    index: None,
                 },
             ],
             infer_type: InferType::Fun(

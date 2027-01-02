@@ -332,6 +332,9 @@ An exemption is allowed only for an open known issue: it names the pass and
 the rule, cites the KI with an `@KI-nnn` tag, and goes when the KI is fixed.
 `cargo xtask tidy` checks that every exemption cites an open KI.
 
+*Since 2027-01-02 there are no exemptions, and nothing in Core or `tidy` that
+would allow one.*
+
 ### Effect rows checked as limits
 [effect-rows-checked-as-limits]: #effect-rows-checked-as-limits
 
@@ -629,6 +632,8 @@ decided:
   known, it records the place, and the lint takes that expression as having any
   type. Each site that records one cites an open KI (KI-179, KI-321 and
   KI-322), which `cargo xtask tidy` checks. No rule is off for any program.
+  *Since 2027-01-02 inference reports each of these, and `accepted_mismatches`
+  is gone.*
 - **What is unknown is counted.** `flux --metrics` reports `core_unsolved_types`,
   the comparisons that held only because a type is unknown.
 - **Generated code changed only through the bugs fixed**, since the passes see
@@ -647,7 +652,7 @@ backends compiled. Each was fixed here unless it says open:
 | KI-317, KI-320, KI-323 | inference accepted arithmetic on `!x`, an array whose elements disagree, and a projection past a tuple's end |
 | KI-332, KI-333, KI-334 | inference dropped a disagreement: a recursive result, a `let` of a nested call, a lambda's `;` and `return` |
 | KI-331 | a function value was called with the wrong number of arguments; fixed with KI-107 |
-| KI-321, KI-322 | open: indexing or projecting an unknown type |
+| KI-321, KI-322 | indexing or projecting an unknown type. Fixed 2027-01-02, but for the result of an old builtin, which has no type (KI-321) |
 
 KI-335, a `return` that left the wrong function after `beta_reduce`, was found by
 KI-334's fixture. The lint can't see it: it is a pass's bug, for Phase 3.
@@ -683,6 +688,7 @@ effects, have none either. What Phase 3 decided:
 - **An accepted mismatch is marked on its expression** before the first pass,
   as a `Typed` of an unknown type. Phase 2 found it by its place in the source,
   which a pass that copies code would repeat. The exemptions are the same four.
+  *The marks went with the exemptions on 2027-01-02.*
 - **A type variable must stay under the `TyLam` that binds it.** Phase 2 lets a
   variable nothing binds match any type, which hid a pass that forgot to
   substitute one. The lint now remembers which variables a definition bound
@@ -716,7 +722,8 @@ effects, have none either. What Phase 3 decided:
 KI-339 was found here, by reading a pass and not by the lint: natively, a clause
 that calls `resume` before its last act could lose the rest of the clause.
 The lint found KI-340, where inference accepted a call of `list` at any type, and
-KI-341, which is open: a function generalised over the type of a helper it calls.
+KI-341, a function generalised over the type of a helper it calls (fixed
+2027-01-01).
 
 #### Phase 4: effect rows checked as limits (M)
 

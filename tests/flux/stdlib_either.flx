@@ -97,7 +97,7 @@ fn test_collecting_all_failures_rather_than_the_first() with Console {
     let (errors, values) = Either.partition_eithers(checked)
     assert_eq(len(errors), 2)
     assert_eq(values, [1, 3])
-    assert_eq(first(errors), "-2 is not positive")
+    assert_eq(first(errors), Some("-2 is not positive"))
 }
 
 fn test_a_fully_valid_batch_yields_no_errors() with Console {

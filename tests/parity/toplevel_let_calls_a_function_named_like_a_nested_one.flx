@@ -1,0 +1,38 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: with `-O` on the VM, a top-level `let` called a copy made for another type
+// parity-expected-stdout-begin
+// "outer a Bool"
+// "nested an Int"
+// "outer an Int"
+// parity-expected-stdout-end
+
+class Name<a> {
+    fn name(x: a) -> String
+}
+
+instance Name<Int> {
+    fn name(x) { "an Int" }
+}
+
+instance Name<Bool> {
+    fn name(x) { "a Bool" }
+}
+
+fn hello<a: Name>(x: a) -> String { "outer " + name(x) }
+
+fn with_a_bool() -> String { hello(true) }
+
+fn with_a_nested_one() -> String {
+    fn hello<b: Name>(x: b) -> String { "nested " + name(x) }
+    hello(1)
+}
+
+// Nothing but this calls the top-level `hello` with an `Int`.
+let greeting = hello(2)
+
+fn main() with IO {
+    print(with_a_bool())
+    print(with_a_nested_one())
+    print(greeting)
+}

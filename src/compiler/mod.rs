@@ -1411,6 +1411,12 @@ pub struct Compiler {
     /// The copies the CFG compiler couldn't compile. Their callers fall back
     /// to the AST compiler, which calls the function they were copied from.
     uncompiled_copies: HashSet<Symbol>,
+    /// The copies of overloaded functions, by the function and the dictionaries
+    /// each is for.
+    dictionary_copies: HashMap<(Symbol, String), Symbol>,
+    /// The dictionaries of built-in types, which a key in `dictionary_copies`
+    /// writes by name only.
+    builtin_dictionaries: crate::core::operators::BuiltinDictionaries,
     /// When true, emit OpEnterCC at function entry for profiling.
     profiling: bool,
     /// Cost centre metadata accumulated during compilation.
@@ -2024,6 +2030,8 @@ impl Compiler {
             type_optimize: false,
             planned_copies: Vec::new(),
             uncompiled_copies: HashSet::new(),
+            dictionary_copies: HashMap::new(),
+            builtin_dictionaries: Default::default(),
             profiling: false,
             cost_centre_infos: Vec::new(),
             class_env: crate::types::class_env::ClassEnv::new(),
@@ -2135,8 +2143,11 @@ impl Compiler {
         // solved (a merged program has its ids shifted), so its evidence is
         // solved again with the types above. The diagnostics are dropped: each
         // unit's compile already reported them for the same source.
-        let _ =
-            self.solve_class_constraints(&hm_final.class_constraints, &hm_final.class_method_calls);
+        let _ = self.solve_class_constraints(
+            &hm_final.class_constraints,
+            &hm_final.class_method_calls,
+            false,
+        );
     }
 
     #[allow(clippy::result_large_err)]
@@ -3173,8 +3184,46 @@ impl Compiler {
         }
     }
 
+    /// The methods of the built-in classes' instances, by mangled name, each
+    /// with its type and its native symbol, for the classes this unit doesn't
+    /// import.
+    ///
+    /// A library module has those classes without an import, and a dictionary
+    /// it passes names their methods. One whose symbol isn't known is compiled
+    /// as `None`, so `List.sum` called `None` instead of `add`.
+    fn unimported_instance_methods(
+        &mut self,
+    ) -> (HashMap<Symbol, Scheme>, HashMap<Symbol, String>) {
+        let mut schemes = HashMap::new();
+        let mut native_symbols = HashMap::new();
+        for instance in &self.class_env.instances {
+            let module = instance.instance_module.as_identifier();
+            let is_prelude = module
+                .and_then(|module| self.interner.try_resolve(module))
+                .is_some_and(crate::shared::class_prelude::is_class_prelude_module);
+            if !is_prelude || self.imported_public_classes.contains_key(&instance.class_id) {
+                continue;
+            }
+            let Some(class) = self.class_env.lookup_class_by_id(instance.class_id) else {
+                continue;
+            };
+            // Only the native table needs these: the VM declares a dictionary's
+            // global by itself.
+            preload_imported_instance_schemes(
+                &mut SymbolTable::new(),
+                &mut HashSet::new(),
+                &mut schemes,
+                &mut native_symbols,
+                instance,
+                class,
+                &mut self.interner,
+            );
+        }
+        (schemes, native_symbols)
+    }
+
     pub fn build_native_extern_symbols(
-        &self,
+        &mut self,
         program: &Program,
     ) -> HashMap<String, crate::lir::lower::ImportedNativeSymbol> {
         use crate::syntax::statement::{ImportExposing, Statement};
@@ -3436,7 +3485,8 @@ impl Compiler {
             }
         }
 
-        for (&name, scheme) in &self.imported_instance_method_schemes {
+        let (class_schemes, class_symbols) = self.unimported_instance_methods();
+        for (&name, scheme) in self.imported_instance_method_schemes.iter().chain(&class_schemes) {
             let mangled = self.sym(name);
             if local_function_names.contains(mangled) {
                 continue;
@@ -3444,6 +3494,7 @@ impl Compiler {
             let native_symbol = self
                 .imported_instance_method_native_symbols
                 .get(&name)
+                .or_else(|| class_symbols.get(&name))
                 .cloned()
                 .unwrap_or_else(|| format!("flux_{mangled}"));
             symbols.entry(mangled.to_string()).or_insert_with(|| {

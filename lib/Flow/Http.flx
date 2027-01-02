@@ -191,11 +191,11 @@ module Flow.Http {
         serve_config_impl(addr, port, handler, config)
     }
 
-    public fn serve_stream_config<a>(
+    public fn serve_stream_config(
         addr:    String,
         port:    Int,
         config:  ServerConfig,
-        handler: (Request) -> StreamResponse<a> with Async | e
+        handler: (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> ServerHandle with Async, AsyncFail | e {
         serve_stream_config_impl(addr, port, handler, config)
     }
@@ -273,19 +273,19 @@ module Flow.Http {
         serve_config(addr, port, cfg, handler)
     }
 
-    public fn serve_stream<a>(
+    public fn serve_stream(
         addr:    String,
         port:    Int,
-        handler: (Request) -> StreamResponse<a> with Async | e
+        handler: (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> ServerHandle with Async, AsyncFail | e {
         let cfg = default_config()
         serve_stream_config(addr, port, cfg, handler)
     }
 
-    fn serve_stream_config_impl<a>(
+    fn serve_stream_config_impl(
         addr:    String,
         port:    Int,
-        handler: ((Request) -> StreamResponse<a> with Async | e),
+        handler: ((Request) -> StreamResponse<Stream<String>> with Async | e),
         config:  ServerConfig
     ) -> ServerHandle with Async, AsyncFail | e {
         let listener = Tcp.listen(addr, port)
@@ -487,13 +487,13 @@ module Flow.Http {
         Tcp.close(conn)
     }
 
-    fn accept_stream_loop<a>(
+    fn accept_stream_loop(
         server_id:    Int,
         listener,
         server_scope,
         max_connections: Int,
         request_timeout_ms: Int,
-        handler:      (Request) -> StreamResponse<a> with Async | e
+        handler:      (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { noop() }
         else if http_active_connection_count_prim(server_id) >= max_connections {
@@ -516,14 +516,14 @@ module Flow.Http {
         }
     }
 
-    fn accepted_stream_connection<a>(
+    fn accepted_stream_connection(
         server_id:    Int,
         listener,
         server_scope,
         conn,
         max_connections: Int,
         request_timeout_ms: Int,
-        handler:      (Request) -> StreamResponse<a> with Async | e
+        handler:      (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { Tcp.close(conn) }
         else {
@@ -534,12 +534,12 @@ module Flow.Http {
         }
     }
 
-    fn stream_connection_worker<a>(
+    fn stream_connection_worker(
         server_id: Int,
         conn,
         buffer:    String,
         request_timeout_ms: Int,
-        handler:   (Request) -> StreamResponse<a> with Async | e
+        handler:   (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> Unit with Async, AsyncFail | e {
         fn connection_body() with Async, AsyncFail | e {
             stream_connection_loop(server_id, conn, buffer, request_timeout_ms, handler)
@@ -548,12 +548,12 @@ module Flow.Http {
         close_connection(server_id, conn)
     }
 
-    fn stream_connection_loop<a>(
+    fn stream_connection_loop(
         server_id: Int,
         conn,
         buffer:    String,
         request_timeout_ms: Int,
-        handler:   (Request) -> StreamResponse<a> with Async | e
+        handler:   (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> Unit with Async, AsyncFail | e {
         match http_parse_request_prim(buffer, server_id) {
             HttpNeedMore -> stream_need_more(server_id, conn, buffer, request_timeout_ms, handler),
@@ -562,12 +562,12 @@ module Flow.Http {
         }
     }
 
-    fn stream_need_more<a>(
+    fn stream_need_more(
         server_id: Int,
         conn,
         buffer:    String,
         request_timeout_ms: Int,
-        handler:   (Request) -> StreamResponse<a> with Async | e
+        handler:   (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> Unit with Async, AsyncFail | e {
         if http_is_shutting_down_prim(server_id) { noop() }
         else {
@@ -584,12 +584,12 @@ module Flow.Http {
         }
     }
 
-    fn handle_stream_parsed<a>(
+    fn handle_stream_parsed(
         server_id:  Int,
         conn,
         req:        Request,
         request_timeout_ms: Int,
-        handler:    (Request) -> StreamResponse<a> with Async | e
+        handler:    (Request) -> StreamResponse<Stream<String>> with Async | e
     ) -> Unit with Async, AsyncFail | e {
         fn handler_done(resp, handler_ok) with Async, AsyncFail {
             if handler_ok { write_stream_response_and_close(server_id, conn, resp) }
@@ -603,10 +603,10 @@ module Flow.Http {
         )
     }
 
-    fn run_stream_handler<a>(
+    fn run_stream_handler(
         req: Request,
         request_timeout_ms: Int,
-        handler: (Request) -> StreamResponse<a> with Async | e
+        handler: (Request) -> StreamResponse<Stream<String>> with Async | e
     ) with Async, AsyncFail | e {
         fn handler_body() with Async | e {
             handler(req)
@@ -614,14 +614,14 @@ module Flow.Http {
         timeout_result(request_timeout_ms, handler_body)
     }
 
-    fn write_stream_response_and_close<a>(server_id: Int, conn, resp: StreamResponse<a>) -> Unit with Async, AsyncFail {
+    fn write_stream_response_and_close(server_id: Int, conn, resp: StreamResponse<Stream<String>>) -> Unit with Async, AsyncFail {
         let ignored_head = Tcp.write_all(conn, http_write_chunked_head_prim(resp))
         match resp {
             StreamResponse { status, headers, body } -> write_stream_chunks_and_close(server_id, conn, body)
         }
     }
 
-    fn write_stream_chunks_and_close<a>(server_id: Int, conn, body: a) -> Unit with Async, AsyncFail {
+    fn write_stream_chunks_and_close(server_id: Int, conn, body: Stream<String>) -> Unit with Async, AsyncFail {
         match Stream.next(body) {
             Some(pair) -> do {
                 if pair.0 == "" { noop() }

@@ -11,13 +11,19 @@ stopped: breakpoint at internals.flx:19:5 in main (position 3)
 stopped: step at internals.flx:13:1 in twice (position 4)
     13 | fn twice<a: Describe>(x: a) -> String {
 > step
-stopped: step at internals.flx:9:9 in Describe<Int>.describe (position 5)
+stopped: step at internals.flx:14:5 in twice (position 5)
+    14 |     let once = describe(x)
+> step
+stopped: step at internals.flx:9:9 in Describe<Int>.describe (position 6)
      9 |         "int " + to_string(x)
 > step
-stopped: step at internals.flx:18:1 in __default_handler Console.print (position 7)
+stopped: step at internals.flx:15:5 in twice (position 7)
+    15 |     once + ", " + once
+> step
+stopped: step at internals.flx:18:1 in __default_handler Console.print (position 9)
     18 | fn main() {
 > step
-stopped: step at Primops.flx:35:22 in Flow.Primops.__primop_print (position 10)
+stopped: step at Primops.flx:35:22 in Flow.Primops.__primop_print (position 12)
     35 |     public intrinsic fn __primop_print<a>(x: a) -> Unit = primop Print
 > bt
 #0 Flow.Primops.__primop_print at Primops.flx:35:22

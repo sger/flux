@@ -6,7 +6,7 @@
 #![cfg(feature = "llvm")]
 
 use crate::support::flux_runner;
-use flux_runner::{flux_file, run_native, run_vm};
+use flux_runner::{run_native, run_vm};
 
 fn normalized_lines(output: &str) -> Vec<&str> {
     output.lines().filter(|line| !line.starts_with('[')).collect()
@@ -44,25 +44,4 @@ fn representation_fixtures_hold_vm_native_parity() {
             "VM and native output differ for {fixture}"
         );
     }
-}
-
-#[test]
-fn invalid_index_target_fails_consistently_on_vm_and_native() {
-    let fixture = "index_none_runtime_error.flx";
-    let rel = format!("tests/parity/{fixture}");
-    let vm = flux_file(&rel).run();
-    let native = flux_file(&rel).native().run();
-    let (vm_stderr, vm_success) = (vm.stderr.trim(), vm.success);
-    let (native_stderr, native_success) = (native.stderr.trim(), native.success);
-
-    assert!(!vm_success, "VM unexpectedly succeeded:\n{vm_stderr}");
-    assert!(!native_success, "native backend unexpectedly succeeded:\n{native_stderr}");
-    assert!(
-        vm_stderr.contains("index operator not supported: None"),
-        "expected VM index error, got:\n{vm_stderr}"
-    );
-    assert!(
-        native_stderr.contains("index operator not supported: None"),
-        "expected native index error, got:\n{native_stderr}"
-    );
 }

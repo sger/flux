@@ -5,13 +5,14 @@ use super::*;
 impl<'a> InferCtx<'a> {
     // ── Function inference ────────────────────────────────────────────────────
 
-    /// Infer a named function declaration and update its predeclared binding.
+    /// Infer a named function declaration, up to the type its group is made
+    /// generic from.
     ///
     /// Behavior:
     /// - Enters function local scope.
     /// - Infers parameter, effect, body, and return types.
     /// - Applies optional self-recursive return refinement for unannotated functions.
-    /// - Finalizes and binds the resulting scheme in outer scope.
+    /// - Unifies the result with what the group's uses of the function expect.
     ///
     /// Side effects:
     /// - Mutates environment scopes and substitution state.
@@ -19,8 +20,10 @@ impl<'a> InferCtx<'a> {
     ///
     /// Invariants:
     /// - Preserves existing function inference ordering and refinement conditions.
-    pub(super) fn infer_function_declaration(&mut self, input: FnInferInput<'_>) {
+    pub(super) fn infer_function<'f>(&mut self, input: FnInferInput<'f>) -> InferredFunction<'f> {
         let constraint_start = self.binding_constraint_start();
+        let uses_start = self.body_facts.group_uses.len();
+        let placeholder = self.placeholder_of(input.name);
         let own_params = self.allocate_type_parameter_vars(input.type_params);
         let tp_map = self.type_params_in_scope_with(own_params);
         let mut row_var_env = self.row_vars_in_scope(input.type_params);
@@ -64,18 +67,16 @@ impl<'a> InferCtx<'a> {
         self.unmark_skolems(&skolem_ids);
         self.signature_type_params.pop();
 
-        self.finalize_and_bind_function_scheme(
-            input.name,
-            input.fn_span,
-            input.definition,
-            input.type_params,
-            &param_tys,
-            &ret_ty,
-            &ambient,
-            &needs,
-            &row_var_env,
-            constraint_start,
-        )
+        let fn_ty = self.finished_function_type(input, &param_tys, ret_ty, &ambient, &needs);
+        InferredFunction {
+            input,
+            fn_ty,
+            ambient,
+            row_vars: row_var_env,
+            window: constraint_start,
+            placeholder,
+            uses: self.take_group_uses(uses_start),
+        }
     }
 
     /// Return the current index into `class_constraints` so one function can
@@ -201,6 +202,7 @@ impl<'a> InferCtx<'a> {
                     class_name: bound.class_name,
                     class_id,
                     type_args,
+                    index: None,
                 });
             }
         }
@@ -455,59 +457,17 @@ impl<'a> InferCtx<'a> {
         ret_ty.apply_type_subst(&self.subst)
     }
 
-    /// Whether `error`, from a body checked against its return annotation, is
-    /// a mismatch no later inference can undo.
-    ///
-    /// An unresolved body is not one: a forward reference inside a library
-    /// module, for instance, is left to the downstream boundary checks, since
-    /// reporting it here is a false positive.
+    /// Unify the body type against the declared return annotation, emitting
+    /// E300 on failure and recovering with the annotation type so downstream
+    /// inference remains consistent.
     ///
     /// @KI-304: a type parameter counts as known on both sides, because the
     /// body can't choose it. Leaving those out accepted
     /// `fn cast<a>(x: a) -> String { x }`, and native then read an `a` as a
     /// `String`.
     ///
-    /// @KI-308: so does a failed pair whose heads differ, whatever variables
-    /// are left. Leaving those out accepted `fn f() -> Int { None }`.
-    fn is_certain_mismatch(&self, error: &UnifyError, body: &InferType, ann: &InferType) -> bool {
-        let settled =
-            |ty: &InferType| ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var));
-        // An associated type over a variable still to be solved may reduce to
-        // the type parameter it was compared with.
-        let may_reduce =
-            |ty: &InferType| !settled(ty) && crate::types::assoc_type::contains_unreduced(ty);
-        let is_rigid_bind = matches!(error.kind, UnifyErrorKind::RigidBind(_));
-        (settled(body) && settled(ann))
-            || (is_rigid_bind && !may_reduce(body) && !may_reduce(ann))
-            || self.is_head_conflict(error)
-    }
-
-    /// Whether the pair of types that `error` failed on can never unify,
-    /// because their outermost constructors differ.
-    ///
-    /// The pair is the innermost one that failed, so `[None]` against
-    /// `List<Int>` conflicts on `Option` against `Int`. A function against
-    /// data counts too, though `InferType::heads_conflict` leaves functions
-    /// undecided for the call-argument check.
-    fn is_head_conflict(&self, error: &UnifyError) -> bool {
-        if error.kind != UnifyErrorKind::Mismatch || error.effect_row {
-            return false;
-        }
-        let expected = error.expected.apply_type_subst(&self.subst);
-        let actual = error.actual.apply_type_subst(&self.subst);
-        let is_data = |ty: &InferType| {
-            matches!(ty, InferType::Con(_) | InferType::App(..) | InferType::Tuple(_))
-        };
-        let function_against_data =
-            |a: &InferType, b: &InferType| matches!(a, InferType::Fun(..)) && is_data(b);
-        expected.heads_conflict(&actual)
-            || function_against_data(&expected, &actual)
-            || function_against_data(&actual, &expected)
-    }
-
-    /// Unify the body type against the declared return annotation, emitting
-    /// E300 on failure and recovering with the annotation type so downstream
-    /// inference remains consistent.
+    /// @KI-308: what the body's type holds doesn't have to be known either.
+    /// Leaving those out accepted `fn f() -> Int { None }`.
     fn check_return_annotation(
         &mut self,
         fn_name: Option<Identifier>,
@@ -516,44 +476,14 @@ impl<'a> InferCtx<'a> {
         body: &Block,
         body_ty: &InferType,
     ) -> InferType {
-        match crate::types::unify::unify_core(
-            body_ty,
-            ann_ty,
-            &self.subst,
-            Span::default(),
-            &mut self.env.counter,
-            &self.skolem_vars,
-        ) {
-            Ok(s) => {
-                self.subst = std::mem::take(&mut self.subst).compose(&s);
-                body_ty.apply_type_subst(&self.subst)
-            }
-            Err(error) => {
-                let body_resolved = body_ty.apply_type_subst(&self.subst);
-                let ann_resolved = ann_ty.apply_type_subst(&self.subst);
-                if self.is_certain_mismatch(&error, &body_resolved, &ann_resolved) {
-                    let fn_name_str = fn_name
-                        .map(|n| self.interner.resolve(n).to_string())
-                        .unwrap_or_else(|| "lambda".to_string());
-                    let ann_str = self.display_type(&ann_resolved);
-                    let body_str = self.display_type(&body_resolved);
-                    let diag = crate::diagnostics::compiler_errors::fun_return_annotation_mismatch(
-                        self.file_path.clone(),
-                        ret_ann.span(),
-                        self.block_value_span(body),
-                        &fn_name_str,
-                        &ann_str,
-                        &body_str,
-                    );
-                    self.errors.push(diag);
-                } else {
-                    // @KI-179: not reported, because a type isn't fully known.
-                    let value_span = self.block_value_span(body);
-                    self.records.accepted_mismatches.insert(value_span);
-                }
-                ann_resolved
-            }
-        }
+        let can_be_equal = self.unify_pair(TypePair {
+            expected: body_ty.clone(),
+            actual: ann_ty.clone(),
+            span: self.block_value_span(body),
+            role: PairRole::Return { fn_name, annotation: ret_ann.span() },
+        });
+        let ty = if can_be_equal { body_ty } else { ann_ty };
+        ty.apply_type_subst(&self.subst)
     }
 
     /// Infer one type annotation in the current type/row parameter context.
@@ -601,66 +531,30 @@ impl<'a> InferCtx<'a> {
         ))
     }
 
-    /// Finalize and bind the inferred function scheme in the outer scope.
-    #[allow(clippy::too_many_arguments)]
-    fn finalize_and_bind_function_scheme(
+    /// Leave the scope of a function, and give the function's type to the uses
+    /// of it in its group.
+    ///
+    /// A member of a recursive group is bound to a variable so that its siblings
+    /// can refer to it. Binding the inferred type over the top of that variable,
+    /// which is all this used to do, left it unconstrained, and a sibling that
+    /// already referred to the member held a type nothing would ever resolve.
+    /// Ordinary calls survive that, because the call site unifies arguments and
+    /// results anyway; a *projection* does not, and that is where it surfaced
+    /// (KI-096).
+    fn finished_function_type(
         &mut self,
-        name: Identifier,
-        fn_span: Span,
-        definition: crate::syntax::expression::ExprId,
-        type_params: &[crate::syntax::statement::FunctionTypeParam],
+        input: FnInferInput<'_>,
         param_tys: &[InferType],
-        ret_ty: &InferType,
+        ret_ty: InferType,
         ambient: &AmbientEffects,
         needs: &[effects::BodyNeed],
-        row_var_env: &HashMap<Identifier, TypeVarId>,
-        constraint_start: constraint::CaptureWindow,
-    ) {
-        let final_param_tys: Vec<InferType> =
-            param_tys.iter().map(|ty| ty.apply_type_subst(&self.subst)).collect();
+    ) -> InferType {
+        let param_tys = param_tys.iter().map(|ty| ty.apply_type_subst(&self.subst)).collect();
         self.env.leave_scope();
-
-        let effect_row = self.function_row(name, ambient, needs);
-        let fn_ty = InferType::Fun(final_param_tys, Box::new(ret_ty.clone()), effect_row);
-
-        // Close the loop with the group's predeclaration.
-        //
-        // A member of a recursive group is predeclared at `Scheme::mono(v)` so
-        // its siblings can refer to it. Binding the inferred type over the top
-        // of `v` — which is all this used to do — leaves `v` unconstrained, so a
-        // sibling that already referred to the member holds a type nothing will
-        // ever resolve. Ordinary calls survive that, because the call site
-        // unifies arguments and results anyway; a *projection* does not, and
-        // that is where it surfaced (KI-096).
-        //
-        // Bind at a monotype, infer the bodies, **unify**, then generalize — the
-        // unify step of the standard binding-group algorithm.
-        self.unify_with_group_predeclaration(name, &fn_ty, fn_span);
-
-        self.report_ambiguous_uses(&fn_ty, constraint_start);
-        let scheme =
-            if self.should_generalize_function(type_params, param_tys, &fn_ty, constraint_start) {
-                let mut env_free_vars = self.with_enclosing_skolems(self.env.free_vars());
-                env_free_vars.extend(self.group_tail(ambient, &fn_ty));
-                self.finalize_binding_scheme(BindingSchemeSpec {
-                    infer_type: &fn_ty,
-                    env_free_vars: &env_free_vars,
-                    window: constraint_start,
-                    mode: MonoRestriction::Generalize,
-                    binder: name,
-                    span: fn_span,
-                    definition: Some(definition),
-                })
-            } else {
-                self.body_facts.mono_definition_types.push(fn_ty.clone());
-                // @KI-272: each caller still chooses the signature's `|e`.
-                // Shared, it would be the effects of whichever came first.
-                let forall = self.own_open_rows(row_var_env, &fn_ty);
-                Scheme { forall, ..Scheme::mono(fn_ty) }
-            };
-
-        self.records.binding_schemes.insert(definition, scheme.clone());
-        self.env.bind_with_span(name, scheme, Some(fn_span));
+        let effect_row = self.function_row(input.name, ambient, needs);
+        let fn_ty = InferType::Fun(param_tys, Box::new(ret_ty), effect_row);
+        self.unify_with_group_predeclaration(input.name, &fn_ty, input.fn_span);
+        fn_ty
     }
 
     /// Report the predicates a definition leaves over a variable nothing
@@ -714,39 +608,6 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    /// Whether a definition's inferred type is generalized rather than bound at
-    /// a monotype.
-    ///
-    /// True for one that declared type parameters, and for an unannotated one
-    /// that takes parameters and raised **no class constraints**.
-    ///
-    /// Generalizing by arity alone was attempted and reverted: an unannotated
-    /// helper then becomes *constrained*, its specialised lowering goes with it
-    /// (`IAdd` becomes a dictionary call), and the dictionaries it now needs are
-    /// plumbed by the six re-resolution sites that 0186 stage 5 exists to
-    /// replace. Both of those are 0.0.8.
-    ///
-    /// Neither applies to a definition with no constraints. `fn fst(p) { p.0 }`
-    /// has no dictionary to plumb and no specialised arithmetic to lose, so the
-    /// reason to withhold generalization does not reach it — and this is the
-    /// larger half of the unannotated helpers people write. `fn double(x)
-    /// { x + x }` raises `Num` and stays monomorphic until the evidence
-    /// translation lands.
-    fn should_generalize_function(
-        &self,
-        type_params: &[crate::syntax::statement::FunctionTypeParam],
-        param_tys: &[InferType],
-        fn_ty: &InferType,
-        constraint_start: constraint::CaptureWindow,
-    ) -> bool {
-        if !type_params.is_empty() {
-            return true;
-        }
-        let unconstrained = self.class_constraints.captured_since(constraint_start).is_empty()
-            && !self.shares_var_with_pending_field_predicate(fn_ty);
-        !param_tys.is_empty() && unconstrained
-    }
-
     /// Whether `fn_ty` mentions a variable some *undischarged* field or tuple
     /// predicate is still waiting to have determined.
     ///
@@ -763,7 +624,14 @@ impl<'a> InferCtx<'a> {
     ///
     /// Pinning already covers the definition that owns the predicate. This
     /// covers everyone the receiver passes through on its way there.
-    fn shares_var_with_pending_field_predicate(&self, fn_ty: &InferType) -> bool {
+    ///
+    /// An index predicate this definition raised itself goes on its scheme, so
+    /// only one raised before `window` counts.
+    pub(super) fn shares_var_with_pending_field_predicate(
+        &self,
+        fn_ty: &InferType,
+        window: constraint::CaptureWindow,
+    ) -> bool {
         let Some(module) = self.field_predicate_module else {
             return false;
         };
@@ -774,8 +642,12 @@ impl<'a> InferCtx<'a> {
         self.class_constraints
             .simple
             .iter()
-            .filter(|constraint| constraint.class_id.module == module)
-            .flat_map(|constraint| constraint.type_args.iter())
+            .enumerate()
+            .filter(|(position, constraint)| {
+                constraint.class_id.module == module
+                    && (constraint.index_key().is_none() || *position < window.simple)
+            })
+            .flat_map(|(_, constraint)| constraint.type_args.iter())
             .any(|arg| {
                 arg.apply_type_subst(&self.subst)
                     .free_vars()

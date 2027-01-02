@@ -10,9 +10,8 @@
 // fresh. Before G5 the first call pinned the parameter and the second was a
 // type error.
 //
-// The boundary is the constraint, not the annotation: `fn double(x) { x + x }`
-// raises `Num` and is still monomorphic. See
-// ../../failing/compile/b2_unannotated_constrained_double.flx.
+// The constrained half, `fn double(x) { x + x }`, is
+// infer_constrained_double.flx.
 
 fn identity(x) { x }
 

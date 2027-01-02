@@ -42,7 +42,7 @@ stopped: step at reverse_steps.flx:4:5 in square (position 18)
 #3 <entry>
 > reverse-next
 stopped: step at reverse_steps.flx:3:1 in square (position 17)
-     3 | fn square(x) {
+     3 | fn square(x: Int) -> Int {
 > reverse-next
 stopped: step at reverse_steps.flx:10:5 in sum_squares (position 16)
     10 |     let sb = square(b)

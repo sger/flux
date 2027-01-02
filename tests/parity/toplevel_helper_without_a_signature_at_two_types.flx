@@ -1,0 +1,69 @@
+// parity: vm, llvm
+// expect: success
+// bug: a helper that adds or compares had one type for the whole program, so a second type was an error
+// parity-expected-stdout-begin
+// 4
+// 2.5
+// 12
+// 0.5
+// false
+// true
+// true
+// true
+// 9
+// "b"
+// 6
+// 0.75
+// 20
+// 0.5
+// [2, 4]
+// [0.5]
+// parity-expected-stdout-end
+
+// The helper is generic over the operators it uses, and each call says which
+// type's they are.
+fn dbl(x) { x + x }
+fn quad(x) { dbl(dbl(x)) }
+fn same(a, b) { a == b }
+fn largest(xs, start) {
+    match xs { [h | t] -> largest(t, if h > start { h } else { start }), _ -> start }
+}
+
+// `inner` has a type of its own. `add` shares `y`'s.
+fn outer(y) {
+    fn inner(x) { x + x }
+    fn add(z) { z + y }
+    add(inner(y))
+}
+
+// Each of the two needs what the other one needs.
+fn step_a(n, acc) { if n == 0 { acc } else { step_b(n - 1, acc + acc) } }
+fn step_b(n, acc) { if n == 0 { acc } else { step_a(n - 1, acc) } }
+
+data W { W(Int) }
+
+instance Eq<W> {
+    fn eq(x, y) { true }
+    fn neq(x, y) { false }
+}
+
+fn main() with IO {
+    print(dbl(2))
+    print(dbl(1.25))
+    print(quad(3))
+    print(quad(0.125))
+    print(same(1, 2))
+    print(same("a", "a"))
+    print(same([1], [1]))
+    print(same(W(1), W(2)))
+    print(largest([3, 9, 4], 0))
+    print(largest(["b", "a"], ""))
+    print(outer(2))
+    print(outer(0.25))
+    print(step_a(3, 5))
+    print(step_a(3, 0.125))
+
+    // As a value, it takes its operators from the type it is used at.
+    print(map([1, 2], dbl))
+    print(map([0.25], dbl))
+}

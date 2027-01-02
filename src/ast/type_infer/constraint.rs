@@ -75,9 +75,23 @@ pub enum WantedClassConstraintOrigin {
     TupleProjection {
         index: usize,
     },
+    /// `xs[i]` on a collection whose type was not yet known. Three type
+    /// arguments: the collection, the index and the element. Also the origin
+    /// of one a scheme's use raises again.
+    Index(IndexKey),
     TaskSpawnCapture {
         capture_name: Identifier,
     },
+}
+
+/// What an index predicate says of the index beside its type. A tuple's
+/// element types differ, so which one `t[1]` has depends on the number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IndexKey {
+    /// A literal that isn't negative.
+    Literal(usize),
+    /// Anything else.
+    Computed,
 }
 
 #[derive(Debug, Clone)]
@@ -96,13 +110,22 @@ pub struct WantedClassConstraint {
     ///
     /// Evidence has to be looked up later by the code generating that
     /// expression, and a span cannot serve as the key: it cannot tell apart two
-    /// predicates raised at one site for one class, which is the failure
-    /// `close_definition_scope` was already recording. `None` marks a predicate
+    /// predicates raised at one site for one class. `None` marks a predicate
     /// raised by a declaration rather than by an expression — an explicit
     /// bound, say — which no call site consumes.
     pub expr: Option<ExprId>,
     /// Why this constraint was emitted.
     pub origin: WantedClassConstraintOrigin,
+}
+
+impl WantedClassConstraint {
+    /// What this predicate says of the index, if it came from `xs[i]`.
+    pub fn index_key(&self) -> Option<IndexKey> {
+        match self.origin {
+            WantedClassConstraintOrigin::Index(key) => Some(key),
+            _ => None,
+        }
+    }
 }
 
 /// A wanted set, shaped as a tree rather than a list (Proposal 0183, R1).
@@ -221,6 +244,8 @@ pub struct SchemeConstraint {
     /// The complete type arguments of the predicate. Structured arguments are
     /// preserved so downstream phases do not need to reconstruct them.
     pub type_args: Vec<InferType>,
+    /// Set for an index predicate, which is no class and has no dictionary.
+    pub index: Option<IndexKey>,
 }
 
 #[cfg(test)]

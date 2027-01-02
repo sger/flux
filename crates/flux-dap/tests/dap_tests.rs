@@ -295,12 +295,12 @@ fn snapshot(name: &str, transcript: &str) {
 }
 
 const CALLS: &str = "\
-fn square(x) {
+fn square(x: Int) -> Int {
     let y = x * x
     y
 }
 
-fn sum_squares(a, b) {
+fn sum_squares(a: Int, b: Int) -> Int {
     let sa = square(a)
     let pair = (sa, [a, b])
     let sb = square(b)

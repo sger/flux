@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::type_layers::is_unchecked;
 use crate::{
     core::{CoreBinder, CoreExpr, CoreHandler, CorePat, CoreType, TypeId, TypeTable},
     types::{TypeVarId, kind::Kind},
@@ -25,14 +24,13 @@ pub(super) fn apply_type_lambdas(expr: &mut CoreExpr, types: &mut TypeTable) {
     let CoreExpr::TyApp { expr: polymorphic, tys, .. } = expr else {
         return;
     };
-    let unchecked = is_unchecked(polymorphic);
     if let Some((vars, body)) = type_lambda(polymorphic)
         && vars.len() == tys.len()
     {
         let subst = vars.iter().map(|(var, _)| *var).zip(tys.drain(..)).collect();
         let mut body = std::mem::replace(body, CoreExpr::placeholder());
         substitute(&mut body, &subst, types);
-        *expr = if unchecked { body.unchecked() } else { body };
+        *expr = body;
     }
 }
 

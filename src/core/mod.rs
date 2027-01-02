@@ -7,7 +7,7 @@
 //! - backends lower from Core, not directly from AST.
 //! - backend IR remains a distinct lower layer below Core.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{
     diagnostics::position::Span,
@@ -22,6 +22,7 @@ use passes::lint::LintFlags;
 pub mod display;
 mod erase;
 pub mod lower_ast;
+pub(crate) mod operators;
 pub mod passes;
 mod signatures;
 pub mod to_ir;
@@ -2388,9 +2389,11 @@ pub struct CoreProgram {
     /// The declared type of each primitive whose calls became operations, or
     /// `None` where two functions that are one primitive disagree.
     pub primitives: HashMap<CorePrimOp, Option<CoreType>>,
-    /// Where inference let two types disagree. An expression here isn't
-    /// checked against its surroundings.
-    pub accepted_mismatches: HashSet<Span>,
+    /// The dictionaries of the built-in types.
+    pub builtin_dictionaries: operators::BuiltinDictionaries,
+    /// The copies of top-level overloaded functions, by the function and the
+    /// dictionaries each is for ([`operators::dictionary_key`]).
+    pub dictionary_copies: HashMap<(Identifier, String), Identifier>,
     /// What the lint can check of it: the type rules need lowering's types,
     /// which a test's program or an erased one doesn't have.
     pub lint: LintFlags,
@@ -2408,7 +2411,8 @@ impl CoreProgram {
             assocs: AssocTable::default(),
             operations: HashMap::new(),
             primitives: HashMap::new(),
-            accepted_mismatches: HashSet::new(),
+            builtin_dictionaries: operators::BuiltinDictionaries::default(),
+            dictionary_copies: HashMap::new(),
             lint: LintFlags::default(),
         }
     }
@@ -2564,16 +2568,6 @@ impl CoreExpr {
             | CoreExpr::Typed { expr, .. } => expr.untyped_mut(),
             expr => expr,
         }
-    }
-
-    /// This expression, whose type Core doesn't know, or knows is wrong: the
-    /// lint doesn't check it against its surroundings.
-    pub fn unchecked(self) -> CoreExpr {
-        if matches!(self, CoreExpr::Typed { ty: TypeId::UNKNOWN, .. }) {
-            return self;
-        }
-        let span = self.span();
-        CoreExpr::Typed { expr: Box::new(self), ty: TypeId::UNKNOWN, span }
     }
 
     pub fn apply(func: CoreExpr, args: Vec<CoreExpr>, span: Span) -> CoreExpr {

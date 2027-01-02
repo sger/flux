@@ -1,0 +1,25 @@
+// parity: vm, llvm
+// expect: success
+// bug: a function that calls a helper without a signature was generic when the helper was not, an internal error at the second type
+// parity-expected-stdout-begin
+// 4
+// "aa"
+// 9
+// "bbb"
+// parity-expected-stdout-end
+
+fn twice(n) {
+    // `n`'s type belongs to `twice`. What the helpers say of it isn't generic.
+    fn add(x) { x + n }
+    fn through(x) { add(x) }
+    through(add(n))
+}
+
+fn main() with IO {
+    fn dbl(a) { a + a }
+    fn wrap(x) { dbl(x) }
+    print(dbl(2))
+    print(wrap("a"))
+    print(twice(3))
+    print(twice("b"))
+}

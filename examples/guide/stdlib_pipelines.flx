@@ -159,11 +159,12 @@ fn main() with IO {
     print("── grouping via sort then group_by ──")
 
     // group_by groups *adjacent* equals, so sorting by the key comes first.
+    // A group is never empty, so unwrapping its first element is safe.
     let by_dept = staff()
         |> List.sort_by(dept_of)
         |> List.group_by(\(a, b) -> dept_of(a) == dept_of(b))
         |> List.map(\group -> (
-            List.first(group) |> dept_of,
+            List.first(group) |> Option.unwrap |> dept_of,
             List.length(group)
         ))
     print(to_string(by_dept))
