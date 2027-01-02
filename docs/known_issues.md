@@ -168,7 +168,7 @@ Look at the list when a report arrives, and before each release.
 
 ### KI-414 — With `-O`, a wrong argument's error says "to this function" instead of naming it
 
-**Severity:** Low (wording) · **Area:** call-argument errors (`report_call_arg_mismatch`, `src/ast/type_infer/expression/calls.rs`; `build_call_arg_context_diagnostic`, `src/ast/type_infer/unification.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `vm_opt`) · **From:** fixing KI-321
+**Severity:** Low (wording) · **Area:** call-argument errors (`report_pair`, `src/ast/type_infer/mismatch.rs`; `build_call_arg_context_diagnostic`, `src/ast/type_infer/unification.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `vm_opt`) · **From:** fixing KI-321
 
 ```flux
 fn twice(x: Int) -> Int { x + x }
@@ -2526,46 +2526,6 @@ raised (Size) has no answer that can be built` on all four ways, where
 `E476 Ambiguous Type Variable` would say what to fix. With
 `let b: Box<Int> = Empty` before the call it prints `0`. `cargo xtask fuzz`
 only calls a method on a generic type's value through an annotated variable.
-
-### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it
-
-**Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend (`accepted_mismatches`, `src/ast/type_infer/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)
-
-```flux
-data D3 { C4, C5(String) }
-
-fn k(x: Int, y: D3) -> Bool {
-    true
-}
-
-fn main() with IO {
-    print(k(1, []))
-}
-```
-
-Without `--strict` this compiles, though `[]` is passed where a `D3` is declared:
-- **The VM** stops at run time with `error[E1004]: Type Error`, "a value with
-  the wrong runtime type", from the boundary check it puts at the argument.
-- **Natively** there's no check, and the program prints `true`.
-
-`--strict` rejects it with `E425 Unresolved Boundary Type`. So inference leaves
-`[]`'s type unresolved rather than unifying it with the declared type, and the
-default mode turns that into a runtime check. Natively that check isn't emitted.
-
-A returned `[]` had the same problem. It is now an `E300`, in a generic function too.
-
-The fuzz generator writes `[]` only at list types, so its programs don't hit
-this. `cargo xtask fuzz reduce` does: it tries `[]` in place of an
-expression, keeps it while the two ways still differ, and so turned a planted
-dictionary miscompile into this (`case_2` and `case_64` of seed 1's run with
-classes).
-
-**2026-12-23, in general:** when two types disagree and one of them isn't fully
-known (`[]` is a `List<a>`, `a` unsolved), inference reports nothing, at an
-argument, a returned value or anywhere two types must agree. It records the
-place instead (`TypeRecords::accepted_mismatches`), and the typed lint of
-proposal 0213 checks nothing there, as it would stop the program with an
-internal error.
 
 ### KI-180 — A named-field constructor with no lowercase letter in its name can be declared but not built
 
