@@ -21,7 +21,7 @@ b = 4
 sa = 9
 > step
 stopped: step at calls.flx:3:1 in square (position 10)
-     3 | fn square(x) {
+     3 | fn square(x: Int) -> Int {
 > step
 stopped: breakpoint at calls.flx:4:5 in square (position 11)
      4 |     let y = x * x

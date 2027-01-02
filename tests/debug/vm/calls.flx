@@ -1,11 +1,11 @@
 // Breakpoints, the call stack with each caller's line, and step / next /
 // finish through nested calls.
-fn square(x) {
+fn square(x: Int) -> Int {
     let y = x * x
     y
 }
 
-fn sum_squares(a, b) {
+fn sum_squares(a: Int, b: Int) -> Int {
     let sa = square(a)
     let sb = square(b)
     sa + sb
