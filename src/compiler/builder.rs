@@ -15,7 +15,7 @@ use super::Compiler;
 /// The long form of a local, capture or call instruction whose operand does
 /// not fit in one byte.
 /// The fusion rules match only the short forms, so a long one is never fused.
-fn widened(op_code: OpCode, operands: &[usize]) -> OpCode {
+pub(super) fn widened(op_code: OpCode, operands: &[usize]) -> OpCode {
     if operands.first().is_none_or(|slot| *slot <= MAX_SHORT_LOCAL) {
         return op_code;
     }

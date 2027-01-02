@@ -3,16 +3,16 @@ use std::{
     sync::Arc,
 };
 
-use crate::ast::free_vars::collect_free_vars_in_function_body;
 use crate::cfg::{IrFunction, IrProgram};
 use crate::{
     ast::type_infer::display_infer_type,
     bytecode::{
         debug_info::{CostCentreInfo, FunctionDebugInfo},
-        op_code::OpCode,
+        op_code::{Instructions, OpCode, make},
     },
     compiler::{
         Compiler,
+        binding::Binding,
         compilation_scope::CompilationScope,
         contracts::{FnContract, convert_type_expr_checked},
         module_constants::compile_module_constants,
@@ -48,6 +48,8 @@ use crate::{
 };
 
 use super::{
+    builder::widened,
+    closure_op,
     hm_expr_typer::HmExprTypeResult,
     own_code::{any_block, any_expr, any_pattern, uses_unknown_name},
 };
@@ -63,6 +65,70 @@ struct FunctionCode {
     constants: Vec<Value>,
     cost_centres_start: usize,
     cost_centres: Vec<CostCentreInfo>,
+}
+
+/// A compiled function of a group of nested functions that call each other.
+struct GroupMember {
+    name: Symbol,
+    num_parameters: usize,
+    num_locals: usize,
+    /// What it captures, in order, as the enclosing scope sees it.
+    captures: Vec<Binding>,
+    /// Each sibling's place in the group, and the local that holds its closure.
+    siblings: Vec<(usize, usize)>,
+    /// The jump to the code that builds the siblings' closures.
+    build_siblings: usize,
+    body_start: usize,
+    instructions: Instructions,
+    debug_info: FunctionDebugInfo,
+}
+
+impl GroupMember {
+    /// Adds the code that builds the siblings' closures, after the body, and
+    /// points the jump at the start of the function at it. `captures` holds what
+    /// each function of the group captures, in the order its body reads them.
+    fn append_sibling_closures(&mut self, captures: &[Vec<Symbol>], const_slots: &[usize]) {
+        let start = self.instructions.len();
+        let jump = make(OpCode::OpJump, &[start]);
+        self.instructions[self.build_siblings..self.build_siblings + jump.len()]
+            .copy_from_slice(&jump);
+
+        for (sibling, local) in std::mem::take(&mut self.siblings) {
+            for name in &captures[sibling] {
+                let own = self
+                    .captures
+                    .iter()
+                    .position(|free| free.name == *name)
+                    .expect("a group's functions capture the same variables");
+                self.append(OpCode::OpGetFree, &[own]);
+            }
+            let num_captures = captures[sibling].len();
+            self.append(
+                closure_op(const_slots[sibling], num_captures),
+                &[const_slots[sibling], num_captures],
+            );
+            self.append(OpCode::OpSetLocal, &[local]);
+        }
+        self.append(OpCode::OpJump, &[self.body_start]);
+    }
+
+    fn append(&mut self, op_code: OpCode, operands: &[usize]) {
+        self.instructions.extend(make(widened(op_code, operands), operands));
+    }
+}
+
+/// Makes each function of a group capture what any of them captures. What a
+/// function gains goes after its own captures, whose places its code uses.
+fn share_group_captures(members: &mut [GroupMember]) {
+    let all: Vec<Binding> =
+        members.iter().flat_map(|member| member.captures.iter().cloned()).collect();
+    for member in members {
+        for free in &all {
+            if member.captures.iter().all(|own| own.name != free.name) {
+                member.captures.push(free.clone());
+            }
+        }
+    }
 }
 
 impl Compiler {
@@ -2224,171 +2290,137 @@ impl Compiler {
         FunctionCode { scope, locals, constants, cost_centres, ..code }
     }
 
-    /// Compile a group of mutually recursive nested functions using sibling
-    /// reconstruction: each function captures only shared outer variables and
-    /// reconstructs sibling closures on entry from its own captures.
-    ///
-    /// This avoids circular Rc references (which would violate the no-cycle
-    /// invariant) and the Uninit capture problem.
+    /// Compile a group of mutually recursive nested functions. A closure can't
+    /// capture a sibling: that would be a reference cycle, and the first one
+    /// built would capture a sibling that doesn't exist yet. So each function
+    /// captures what the group reads from outside, and builds its siblings'
+    /// closures from its own captures when it is called.
     pub(super) fn compile_mutual_rec_group(
         &mut self,
         fn_stmts: &[&Statement],
     ) -> CompileResult<()> {
-        // Collect function info.
-        struct FnEntry<'a> {
-            name: Symbol,
-            parameters: &'a [Symbol],
-            body: &'a Block,
-            span: Span,
-        }
+        // A function builds its siblings' closures, so it needs their constants
+        // before they are compiled.
+        let const_slots: Vec<usize> =
+            fn_stmts.iter().map(|_| self.add_constant(Value::None)).collect();
 
-        let entries: Vec<FnEntry<'_>> = fn_stmts
+        let mut members: Vec<GroupMember> =
+            (0..fn_stmts.len()).map(|idx| self.compile_group_member(fn_stmts, idx)).collect();
+
+        // @KI-417: a body captures more than the names in its source: the
+        // handler behind a `print`, or the class instance behind a `+`. So what
+        // a function captures is known only once its body is compiled, and what
+        // the group captures once they all are.
+        share_group_captures(&mut members);
+        let captures: Vec<Vec<Symbol>> = members
             .iter()
-            .map(|stmt| {
-                if let Statement::Function { name, parameters, body, span, .. } = stmt {
-                    FnEntry { name: *name, parameters: parameters.as_slice(), body, span: *span }
-                } else {
-                    unreachable!("compile_mutual_rec_group called with non-function");
-                }
-            })
+            .map(|member| member.captures.iter().map(|free| free.name).collect())
             .collect();
 
-        let group_names: HashSet<Symbol> = entries.iter().map(|e| e.name).collect();
-
-        // Reserve constant pool slots for all functions.
-        let const_slots: Vec<usize> =
-            entries.iter().map(|_| self.add_constant(Value::None)).collect();
-
-        // Compute shared outer captures: union of all free vars minus group members.
-        let mut shared_captures: Vec<Symbol> = Vec::new();
-        {
-            let mut seen = HashSet::new();
-            for entry in &entries {
-                let fv = collect_free_vars_in_function_body(entry.parameters, entry.body);
-                for sym in fv {
-                    if !group_names.contains(&sym) && seen.insert(sym) {
-                        shared_captures.push(sym);
-                    }
-                }
-            }
-            // Sort for deterministic ordering across all functions in the group.
-            shared_captures.sort_by_key(|s| s.as_u32());
+        for (idx, mut member) in members.into_iter().enumerate() {
+            member.append_sibling_closures(&captures, &const_slots);
+            self.finish_group_member(member, const_slots[idx]);
         }
-
-        // Compile each function body with sibling reconstruction.
-        for (idx, entry) in entries.iter().enumerate() {
-            let definition_span = Span::new(entry.span.start, entry.span.start);
-
-            self.enter_scope();
-            self.emit_entry_site(definition_span);
-
-            // Self-reference (OpCurrentClosure).
-            self.symbol_table.define_function_name(entry.name, definition_span);
-
-            // Parameters.
-            for param in entry.parameters {
-                self.symbol_table.define(*param, Span::default());
-            }
-
-            // Define siblings as locals (so they won't become free vars).
-            let mut sibling_locals: Vec<(usize, usize)> = Vec::new(); // (group_idx, local_slot)
-            for (j, sib_entry) in entries.iter().enumerate() {
-                if j != idx {
-                    let binding = self.symbol_table.define(sib_entry.name, sib_entry.span);
-                    sibling_locals.push((j, binding.index));
-                }
-            }
-
-            // Force-resolve shared outer captures to populate free_symbols
-            // with a consistent ordering across all functions. Only non-global
-            // symbols that exist in the enclosing scope become actual Free vars.
-            for &cap_sym in &shared_captures {
-                let _ = self.symbol_table.resolve(cap_sym);
-            }
-
-            // Emit sibling reconstruction prologue:
-            // For each sibling, reconstruct its closure from our own captures.
-            // Use the actual free_symbols count (excludes globals).
-            let actual_captures = self.symbol_table.free_symbols.len();
-            for &(group_j, local_slot) in &sibling_locals {
-                for cap_idx in 0..actual_captures {
-                    self.emit(OpCode::OpGetFree, &[cap_idx]);
-                }
-                self.emit_closure_index(const_slots[group_j], actual_captures);
-                self.emit(OpCode::OpSetLocal, &[local_slot]);
-            }
-
-            // Compile the function body.
-            let body_errors = self.with_tail_position(true, |c| {
-                c.with_last_uses(entry.body, |c| {
-                    c.compile_block_with_tail_mode_collect_errors(entry.body, true, false)
-                })
-            });
-            if self.block_has_value_tail(entry.body) {
-                if !self.is_last_instruction(OpCode::OpReturnValue)
-                    && !self.is_last_instruction(OpCode::OpReturnLocal)
-                {
-                    self.emit(OpCode::OpReturnCheck, &[]);
-                    self.emit(OpCode::OpReturnValue, &[]);
-                }
-            } else if !self.is_last_instruction(OpCode::OpReturnValue)
-                && !self.is_last_instruction(OpCode::OpReturnLocal)
-            {
-                self.emit(OpCode::OpReturnCheck, &[]);
-                self.emit(OpCode::OpReturn, &[]);
-            }
-            for err in body_errors {
-                self.errors.push(*err);
-            }
-
-            let free_symbols = self.symbol_table.free_symbols.clone();
-            for free in &free_symbols {
-                if free.symbol_scope == SymbolScope::Local {
-                    self.mark_captured_in_current_function(free.index);
-                }
-            }
-
-            let num_locals = self.symbol_table.num_definitions;
-            let (instructions, locations, files, effect_summary) = self.leave_scope();
-
-            // Store compiled function in the reserved constant pool slot.
-            let fn_name = self.sym(entry.name).to_string();
-            let function_debug_info = {
-                let info = FunctionDebugInfo::new(Some(fn_name), files, locations)
-                    .with_effect_summary(effect_summary);
-                self.with_function_debug_tables(info, &free_symbols)
-            };
-            let compiled = CompiledFunction::new(
-                instructions,
-                num_locals,
-                entry.parameters.len(),
-                Some(function_debug_info),
-            );
-            self.constants[const_slots[idx]] = Value::Function(Arc::new(compiled));
-
-            // Push captures for this function in the enclosing scope.
-            for free in &free_symbols {
-                self.load_symbol(free);
-            }
-            self.emit_closure_index(const_slots[idx], free_symbols.len());
-
-            // Assign to the predeclared local in the enclosing scope.
-            let enclosing_symbol = self
-                .symbol_table
-                .resolve(entry.name)
-                .expect("mutual rec function must be predeclared");
-            match enclosing_symbol.symbol_scope {
-                SymbolScope::Global => {
-                    self.emit(OpCode::OpSetGlobal, &[enclosing_symbol.index]);
-                }
-                SymbolScope::Local => {
-                    self.emit(OpCode::OpSetLocal, &[enclosing_symbol.index]);
-                }
-                _ => {}
-            };
-        }
-
         Ok(())
+    }
+
+    /// Compiles the body of function `idx` of a group. Its code starts with a
+    /// jump that [`GroupMember::append_sibling_closures`] points at the code
+    /// that builds the siblings.
+    fn compile_group_member(&mut self, group: &[&Statement], idx: usize) -> GroupMember {
+        let function = |stmt: &Statement| match stmt {
+            Statement::Function { name, span, .. } => (*name, *span),
+            _ => unreachable!("a binding group holds only functions"),
+        };
+        let Statement::Function { name, parameters, body, span, .. } = group[idx] else {
+            unreachable!("a binding group holds only functions");
+        };
+        let definition_span = Span::new(span.start, span.start);
+
+        self.enter_scope();
+        self.emit_entry_site(definition_span);
+        // A reference to itself is the running closure.
+        self.symbol_table.define_function_name(*name, definition_span);
+        for param in parameters {
+            self.symbol_table.define(*param, Span::default());
+        }
+        // Locals, so that a use of a sibling isn't a capture.
+        let mut siblings = Vec::new();
+        for (sibling, stmt) in group.iter().enumerate() {
+            if sibling != idx {
+                let (name, span) = function(stmt);
+                siblings.push((sibling, self.symbol_table.define(name, span).index));
+            }
+        }
+        let build_siblings = self.emit(OpCode::OpJump, &[9999]);
+        let body_start = self.current_instructions().len();
+
+        let body_errors = self.with_tail_position(true, |c| {
+            c.with_last_uses(body, |c| {
+                c.compile_block_with_tail_mode_collect_errors(body, true, false)
+            })
+        });
+        if !self.is_last_instruction(OpCode::OpReturnValue)
+            && !self.is_last_instruction(OpCode::OpReturnLocal)
+        {
+            self.emit(OpCode::OpReturnCheck, &[]);
+            let has_value = self.block_has_value_tail(body);
+            self.emit(if has_value { OpCode::OpReturnValue } else { OpCode::OpReturn }, &[]);
+        }
+        self.errors.extend(body_errors.into_iter().map(|err| *err));
+
+        let captures = self.symbol_table.free_symbols.clone();
+        let num_locals = self.symbol_table.num_definitions;
+        let (instructions, locations, files, effect_summary) = self.leave_scope();
+        let info = FunctionDebugInfo::new(Some(self.sym(*name).to_string()), files, locations)
+            .with_effect_summary(effect_summary);
+        let debug_info = self.with_function_debug_tables(info, &captures);
+        GroupMember {
+            name: *name,
+            num_parameters: parameters.len(),
+            num_locals,
+            captures,
+            siblings,
+            build_siblings,
+            body_start,
+            instructions,
+            debug_info,
+        }
+    }
+
+    /// Stores a function of a group in its constant, and its closure in the
+    /// local or global declared for it in the enclosing scope.
+    fn finish_group_member(&mut self, member: GroupMember, const_slot: usize) {
+        let GroupMember { name, captures, mut debug_info, .. } = member;
+        if self.debug_tables_enabled() {
+            debug_info.free_names =
+                captures.iter().map(|free| self.sym(free.name).to_string()).collect();
+        }
+        self.constants[const_slot] = Value::Function(Arc::new(CompiledFunction::new(
+            member.instructions,
+            member.num_locals,
+            member.num_parameters,
+            Some(debug_info),
+        )));
+
+        for free in &captures {
+            if free.symbol_scope == SymbolScope::Local {
+                self.mark_captured_in_current_function(free.index);
+            }
+            self.load_symbol(free);
+        }
+        self.emit_closure_index(const_slot, captures.len());
+
+        let declared = self.symbol_table.resolve(name).expect("a nested function is predeclared");
+        match declared.symbol_scope {
+            SymbolScope::Global => {
+                self.emit(OpCode::OpSetGlobal, &[declared.index]);
+            }
+            SymbolScope::Local => {
+                self.emit(OpCode::OpSetLocal, &[declared.index]);
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn compile_module_statement(
