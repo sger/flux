@@ -7,6 +7,7 @@ mod cache_invalidation_tests;
 mod compiler_optimization_tests;
 mod compiler_rules_tests;
 mod cross_module_function_tests;
+mod cross_module_index_tests;
 mod cross_module_named_fields_tests;
 mod fix_command_tests;
 mod flow_async_surface_tests;

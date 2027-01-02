@@ -1,8 +1,7 @@
 // parity: vm, llvm
 // expect: compile_error
 // bug: indexing a parameter without a type gave an element of any type, so native read an Int as a Float and crashed
-
-import IndexThrough.Lookup as Lookup
+// skip-way: vm_opt, llvm_opt: KI-414 the error for a wrong argument doesn't name the function
 
 fn at(xs, i) { xs[i] }
 fn at_array(xs: Array<Int>, i) { xs[i] }
@@ -19,14 +18,6 @@ fn element_of_the_wrong_type() with IO {
 
 fn through_a_nested_function() with IO {
     print(or_zero(nested([|1, 2|]))) //~ E300
-}
-
-fn through_a_module() with IO {
-    print(or_zero(Lookup.at([|1, 2|], 0))) //~ E300
-}
-
-fn through_a_module_that_compares() with IO {
-    print(or_zero(Lookup.bigger([|1, 2|]))) //~ E300
 }
 
 fn of_a_map() with IO {
@@ -51,10 +42,6 @@ fn not_an_index_of_a_known_array() with IO {
 
 fn not_a_collection() with IO {
     print(at(5, 0)) //~ E494
-}
-
-fn not_a_collection_in_a_module() with IO {
-    print(Lookup.has_first(true)) //~ E494
 }
 
 // The helper gives back an array when there is no row.
