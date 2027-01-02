@@ -9,6 +9,10 @@ case is [0187](0187_specialisation.md) stage 2, which supersedes this stage.
 Stage 4 (report inferred ambiguity, 0183's `R6d`) is **open** and blocked on
 that constrained half.
 
+**Amended 2027-01-02:** the constrained half shipped on 2027-01-01, through 0187
+stage 2, so Stage 3 is done and the no-constraint side condition described next
+is gone. Stage 4 is no longer blocked.
+
 The centrepiece rule is therefore now in the compiler:
 `should_generalize_function` (`src/ast/type_infer/function.rs:573-589`) tests
 arity, matching GHC's `matchGroupVisArity mg == 0`. What it adds beyond GHC is a
@@ -206,7 +210,7 @@ Exit — met: `tests/programs/diagnostics/hint_demos/function_arg_mismatch.flx` 
 reproduces the bug without generalization and so fails on the unfixed
 compiler.
 
-### Stage 3 — generalize by arity — **half shipped (G5, 0.0.7)**
+### Stage 3 — generalize by arity — **shipped (G5 in 0.0.7, the rest 2027-01-01)**
 
 > **Amended 2026-09-11.** This stage splits along the constraint boundary, and
 > the unconstrained half shipped in 0.0.7 as roadmap item **G5** (`1a30c716`).

@@ -15,6 +15,12 @@ Stage 5's exit criterion was narrowed on 2026-09-11: "the six sites are gone"
 is not reachable in one landing, because the AST bytecode fallback is a third
 consumer that cannot yet be retired. See the note under the stage table.
 
+**Amended 2027-01-02:** Stage 4's decision per group has shipped. Functions that
+call each other are inferred together and generalised once
+(`src/ast/type_infer/groups.rs`); `refine_unannotated_self_recursive_return` is
+still there. Stage 6 has shipped too, as
+[0187](0187_specialisation.md) stage 2.
+
 ## Summary
 [summary]: #summary
 
