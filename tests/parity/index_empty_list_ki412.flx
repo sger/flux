@@ -1,0 +1,47 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: an index on an empty list stopped the program with "index operator not supported: List"
+// parity-expected-stdout-begin
+// None
+// None
+// None
+// None
+// Some(7)
+// None
+// None
+// Some(9)
+// Some(5)
+// "nobody"
+// "Ada"
+// parity-expected-stdout-end
+
+fn first_of(xs: List<Int>) -> Option<Int> { xs[0] }
+
+fn at(xs, i) { xs[i] }
+
+fn describe(names: List<String>) -> String {
+    match names[0] {
+        Some(name) -> name,
+        None -> "nobody"
+    }
+}
+
+fn main() with IO {
+    let empty: List<Int> = []
+    print(empty[0])
+    print(empty[3])
+    print(empty[-1])
+    print(first_of([]))
+    print(first_of([7]))
+
+    let none_left = filter([1, 2, 3], \x -> x > 5)
+    print(none_left[0])
+
+    // The same helper on a list and an array.
+    print(at(empty, 0))
+    print(at([8, 9], 1))
+    print(at([|4, 5|], 1))
+
+    print(describe([]))
+    print(describe(["Ada"]))
+}
