@@ -6,6 +6,113 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-416 — The VM debugger can't stop inside a function that takes a class dictionary — FIXED 2027-01-02
+
+**Severity:** Medium (a breakpoint moves to another function) · **Area:** the VM's choice of compiler for a function (`src/compiler/statement.rs`) · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** the changed debug-info snapshots of `fix/typed-lint-exemptions`
+
+```flux
+fn twice<a: Add>(x: a) -> a {
+    let y = x + x
+    y
+}
+
+fn main() with IO { print(twice(2)) }
+```
+
+```
+> break 3
+no code on line 3; breakpoint at twice.flx:6
+```
+
+A breakpoint in `twice` moved to the next function, and its variables couldn't be
+seen. lldb stopped in the right place.
+
+With `-g` the AST compiler compiles a function, because it knows where each statement
+starts. A function that takes a dictionary was left to the CFG compiler, which doesn't.
+That was rare while only a constraint in the signature made one. Since 2027-01-01 every
+helper without a signature that uses `+`, `*` or `==` on a type it doesn't know is one.
+
+**Fixed 2027-01-02:** with `-g` the AST compiler compiles these functions too. Two
+things were missing in it, both for a call in tail position. A constrained call in the
+argument of a self tail call got no dictionaries (`compile_tail_call_argument`), and a
+tail call that passes dictionaries wasn't compiled as one, so a long loop overflowed
+the stack.
+
+**Why no test had caught it:** no debugger test stopped inside such a function.
+`tests/parity_debug/generic_helper_ki416.flx` does, in both debuggers, and
+`tests/parity/tail_call_passes_a_dictionary_ki416.flx` covers the tail calls.
+
+### KI-390 — With `-g`, a constructor built in the argument of a self tail call is a false arity error — FIXED 2027-01-02
+
+**Severity:** Medium (a correct program doesn't compile, only with `-g`) · **Area:** the VM's AST compiler (`compile_tail_call_argument`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O`, and on the VM with `-g` · **From:** checking `-g` for [KI-279](#ki-279)
+
+```flux
+data Chain { Stop, Link(Int, Chain) }
+
+fn build(n: Int, acc: Chain) -> Chain {
+    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
+}
+
+fn size(c: Chain) -> Int { match c { Link(_, r) -> 1 + size(r), Stop -> 0 } }
+
+fn main() with IO { print(size(build(3, Stop))) }
+```
+
+It should print `3`, and does without `-g`. With `-g` it stops with E082,
+"Constructor `Link` expects 2 argument(s) but got 0."
+`tests/parity/tail_call_constructor_argument_ki155.flx` fails the same way.
+
+`compile_tail_call_argument` compiles the callee of any call as a value of its
+own. A constructor with fields has no value without its arguments, so it is
+reported. Only a `-g` build compiles such a function from its AST.
+
+**Workaround:** bind the constructor first, `let next = Link(n, acc)`, and pass
+`next`.
+
+**Fixed 2027-01-02:** `compile_tail_call_argument` tries a constructor call first, as
+the code for any other call does. The dictionaries of a constrained call were missing
+there as well ([KI-416](#ki-416)).
+
+**Why no test had caught it:** no test ran ordinary programs with `-g` on the VM.
+`a_debug_build_prints_what_any_other_does` (`tests/debug/vm_debug_tests.rs`) now does,
+for five fixtures.
+
+### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int` — FIXED 2027-01-02
+
+**Severity:** Medium (loud, but a correct program is refused) · **Area:** Type inference, generalising a nested definition; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** [KI-090](#ki-090)
+
+```flux
+fn dbl<a: Num>(x: a) -> a { x + x }
+
+fn outer<a: Num>(x: a) {
+    fn inner<b: Num>(y: b) { (dbl(x), dbl(y)) }
+    inner(1.5)
+}
+
+fn main() with IO { print(outer(2.5)) }   // E300: `outer` takes an `Int`
+```
+
+The same happens when `inner` is `\y -> (dbl(x), y)`. It works when `inner` has
+no constraint and isn't a lambda, or when it uses an operator on `x` instead of
+calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
+defaulted when `inner` is generalised; not confirmed.
+
+**Fixed 2027-01-02:** it was any `let` or nested function that uses `Num`, not only a
+call of a constrained function. `fn square(x) { let y = x * x; y }` took only an `Int`
+too, and refused its own signature if it had one. Before a binding is made generic, a
+`Num` type that nothing can settle becomes `Int`. `decide_quantification`
+(`src/types/quantify.rs`) counted the types of the scope *around* the binding among
+those, though the callers of that scope settle them. They are now left alone.
+
+A top-level function written as `let f = \x -> …`, with arithmetic in a `let` and no
+use in the program, is now refused (E430). Without the inner `let` it already was.
+
+**Why no test had caught it:** the tests of generic arithmetic wrote it as the
+function's last expression, without a `let`. Since 2027-01-01 a helper without a
+signature is generic, which made this common: a helper that calls another through a
+`let` had worked at `Float`, and stopped doing so. The debug-info snapshots led to it.
+Pinned by `tests/parity/type_arithmetic_in_a_let_ki325.flx`.
+
 ### KI-179 — Without `--strict`, `[]` is accepted as an argument of any type, and natively nothing checks it — FIXED 2027-01-02
 
 **Severity:** High (a silent wrong answer natively) · **Area:** Type inference, runtime boundary checks, native backend (`accepted_mismatches`, `src/ast/type_infer/mod.rs`) · **Verified:** 2026-12-26 (7ca1e5fe, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** 0190 S17a (`cargo xtask fuzz reduce` drifted onto it from a planted miscompile)

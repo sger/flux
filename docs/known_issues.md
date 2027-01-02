@@ -556,33 +556,6 @@ cause is the same.
 
 **Workaround:** compile with `-O`.
 
-### KI-390 — With `-g`, a constructor built in the argument of a self tail call is a false arity error
-
-**Severity:** Medium (a correct program doesn't compile, only with `-g`) · **Area:** the VM's AST compiler (`compile_tail_call_argument`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O`, and on the VM with `-g` · **From:** checking `-g` for [KI-279](known_issues_resolved.md#ki-279)
-
-```flux
-data Chain { Stop, Link(Int, Chain) }
-
-fn build(n: Int, acc: Chain) -> Chain {
-    if n == 0 { acc } else { build(n - 1, Link(n, acc)) }
-}
-
-fn size(c: Chain) -> Int { match c { Link(_, r) -> 1 + size(r), Stop -> 0 } }
-
-fn main() with IO { print(size(build(3, Stop))) }
-```
-
-It should print `3`, and does without `-g`. With `-g` it stops with E082,
-"Constructor `Link` expects 2 argument(s) but got 0."
-`tests/parity/tail_call_constructor_argument_ki155.flx` fails the same way.
-
-`compile_tail_call_argument` compiles the callee of any call as a value of its
-own. A constructor with fields has no value without its arguments, so it is
-reported. Only a `-g` build compiles such a function from its AST.
-
-**Workaround:** bind the constructor first, `let next = Link(n, acc)`, and pass
-`next`.
-
 ### KI-389 — A nested function named like a prelude function is checked against the prelude function's types
 
 **Severity:** Medium (a correct program doesn't compile) · **Area:** the VM's AST compiler (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-30, at d1a23bf0, on the VM and natively, with and without `-O` · **From:** testing nested functions for [KI-279](known_issues_resolved.md#ki-279)
@@ -1091,26 +1064,6 @@ and is imported later brings a second `flux_main`: "duplicate symbol
 [KI-110](#ki-110) is the uncached failure to link a module without `main`.
 
 **Workaround:** `--no-cache`.
-
-### KI-325 — A nested function that calls a constrained one at the enclosing function's type fixes that type to `Int`
-
-**Severity:** Medium (loud, but a correct program is refused) · **Area:** Type inference, generalising a nested definition; the cause isn't traced · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** [KI-090](known_issues_resolved.md#ki-090)
-
-```flux
-fn dbl<a: Num>(x: a) -> a { x + x }
-
-fn outer<a: Num>(x: a) {
-    fn inner<b: Num>(y: b) { (dbl(x), dbl(y)) }
-    inner(1.5)
-}
-
-fn main() with IO { print(outer(2.5)) }   // E300: `outer` takes an `Int`
-```
-
-The same happens when `inner` is `\y -> (dbl(x), y)`. It works when `inner` has
-no constraint and isn't a lambda, or when it uses an operator on `x` instead of
-calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
-defaulted when `inner` is generalised; not confirmed.
 
 ### KI-321 — The result of an old builtin can be used as a value of any type
 
@@ -1682,6 +1635,51 @@ out of its sequence, so its VM time is quadratic in the sequence's length.
 
 Deciding the fix means choosing the unit: bytes, as `string_len` and the C
 runtime use, or characters, as the VM's slice uses.
+
+### KI-417 — With `-g` on the VM, nested functions that call each other and perform an effect crash the VM
+
+**Severity:** Medium (the VM itself panics, only with `-g`) · **Area:** the VM's AST compiler, nested functions; the cause isn't traced · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** running every parity fixture with `-g`, for [KI-416](known_issues_resolved.md#ki-416)
+
+```flux
+fn main() with IO {
+    fn ping(n: Int) -> Int with IO { if n == 0 { 0 } else { pong(n - 1) } }
+    fn pong(n: Int) -> Int with IO {
+        print("pong")
+        ping(n)
+    }
+    print(ping(2))
+}
+```
+
+It should print `"pong"` twice and then `0`, and does without `-g`. With `-g` it stops
+with "index out of bounds: the len is 0 but the index is 0" in `src/vm/dispatch.rs`, where
+a function reads a variable it has captured: `OpGetFree` finds none.
+`tests/parity/effect_unannotated_function_value_declared_ki409.flx` fails the same way.
+
+It works without the `print`, and with one function that calls itself.
+
+**Workaround:** move the functions to the top level.
+
+### KI-418 — Stepping into arithmetic in a generic function stops in the standard library
+
+**Severity:** Low (`next` steps over it) · **Area:** `flux debug` and `tools/lldb/flux_lldb.py`, stepping · **Verified:** 2027-01-02 (`fix/typed-lint-exemptions`, both debuggers) · **From:** the debugger's own tests, on `fix/typed-lint-exemptions`
+
+```flux
+fn square(x) {
+    let y = x * x
+    y
+}
+
+fn main() with IO { print(square(5)) }
+```
+
+`step` on `let y = x * x` goes into `mul` of `Num<Int>`, in `lib/Flow/Num.flx`. `square`
+is generic, so its `*` is a call through a dictionary, and a `-g` build makes no copy of
+`square` for `Int`. In a function of `Int`s the `*` is one instruction, and `step` goes to
+the next line.
+
+**Likely fix:** let `step` pass over the methods of the built-in types' instances, in both
+debuggers.
 
 ### KI-288 — With `-g` on the VM, a panic inside a lambda is reported at `<unknown>:0:1`
 
