@@ -166,6 +166,35 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-415 — In a match with a catch-all, a pattern of a built-in type is accepted on a value of any other type
+
+**Severity:** High (natively a silent wrong answer) · **Area:** `should_isolate_match_arm_scrutinees` (`src/ast/type_infer/expression/control_flow.rs`) · **Verified:** 2027-01-02 (602cfe4b, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** fixing [KI-179](known_issues_resolved.md#ki-179)
+
+```flux
+fn first(p: (String, String, Int)) -> Int {
+    match p {
+        (x, _) -> x + 1,
+        _ -> 0
+    }
+}
+
+fn main() with IO { print(first(("a", "b", 1))) }   // native: 4294967538
+```
+
+The pattern has two parts and the value three, and `x` is read as an `Int`. The
+VM stops at the `+` with E1009. Natively the program prints a number made from
+the string's address.
+
+It is the same for `Some`, `None`, `Left`, `Right`, `[x | _]` and `[]`: on an
+`Int`, each of them compiles. At run time they only fail to match there, so the
+catch-all is taken. Without the catch-all, or with a constructor of the
+program's own, the pattern gets its E300.
+
+With a catch-all, each such arm is checked against a new type of its own rather
+than the value's, so that `Some` and `Left` can stand in one match. A value has
+one type, so they never both can match. Checking each arm against the value's
+type would fix it, once it is known which programs rely on this.
+
 ### KI-414 — With `-O`, a wrong argument's error says "to this function" instead of naming it
 
 **Severity:** Low (wording) · **Area:** call-argument errors (`report_pair`, `src/ast/type_infer/mismatch.rs`; `build_call_arg_context_diagnostic`, `src/ast/type_infer/unification.rs`) · **Verified:** 2027-01-01 (86057b7a, `vm` and `vm_opt`) · **From:** fixing KI-321
