@@ -21,7 +21,7 @@ use std::{
 
 use crate::{
     bytecode::{debug_info::FunctionDebugInfo, op_code::OpCode},
-    cfg::{IrFunction, IrProgram},
+    cfg::{FunctionId, IrFunction, IrFunctionOrigin, IrProgram},
     compiler::{Compiler, binding::Binding, symbol_scope::SymbolScope},
     core::{operators::dictionary_key, passes::spec_args::is_copy_name},
     diagnostics::position::Span,
@@ -37,6 +37,7 @@ use crate::{
 pub(super) struct PlannedCopy {
     /// Its name in Core and in the IR: `<origin>$s<n>` or `<origin>$d<n>`.
     name: Symbol,
+    function: FunctionId,
     /// The module its origin belongs to, by its binding name, or `None` at
     /// the top level.
     module: Option<Symbol>,
@@ -79,13 +80,17 @@ impl Compiler {
         for function in ir_program.functions() {
             let Some(name) = function.name else { continue };
             let text = self.sym(name);
-            if !is_copy_name(text) {
+            // A nested function's copy is compiled with the function around it,
+            // and can have the same name as a top-level function's.
+            let is_top_level = matches!(function.origin, IrFunctionOrigin::NamedFunction);
+            if !is_copy_name(text) || !is_top_level {
                 continue;
             }
             // A copy of a copy is `<origin>$s<n>$s<m>`; `$` is in no Flux name.
             let origin = text.split('$').next().unwrap_or_default();
             if let Some([module]) = homes.get(origin).map(Vec::as_slice) {
-                self.planned_copies.push(PlannedCopy { name, module: *module });
+                let copy = PlannedCopy { name, function: function.id, module: *module };
+                self.planned_copies.push(copy);
             }
         }
     }
@@ -97,11 +102,7 @@ impl Compiler {
             self.planned_copies.iter().filter(|copy| copy.module == module).copied().collect();
         let mut copies: Vec<(Symbol, &IrFunction)> = Vec::new();
         for copy in planned {
-            let Some(function) =
-                ir_program.functions().iter().find(|function| function.name == Some(copy.name))
-            else {
-                continue;
-            };
+            let Some(function) = ir_program.function(copy.function) else { continue };
             let binding = match module {
                 Some(module) => self.interner.intern_join(module, copy.name),
                 None => copy.name,

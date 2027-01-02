@@ -2391,8 +2391,8 @@ pub struct CoreProgram {
     pub primitives: HashMap<CorePrimOp, Option<CoreType>>,
     /// The dictionaries of the built-in types.
     pub builtin_dictionaries: operators::BuiltinDictionaries,
-    /// The copies of overloaded functions, by the function and the dictionaries
-    /// each is for ([`operators::dictionary_key`]).
+    /// The copies of top-level overloaded functions, by the function and the
+    /// dictionaries each is for ([`operators::dictionary_key`]).
     pub dictionary_copies: HashMap<(Identifier, String), Identifier>,
     /// What the lint can check of it: the type rules need lowering's types,
     /// which a test's program or an erased one doesn't have.

@@ -66,7 +66,7 @@ pub(super) fn specialise_overloaded(
         dictionary_copies: HashMap::new(),
     };
     for def in program.defs.iter().filter(|def| !def.is_dict_def) {
-        pass.add_function(&def.binder, &def.expr);
+        pass.add_function(&def.binder, &def.expr, true);
     }
 
     for def in program.defs.iter_mut().filter(|def| !def.is_dict_def) {
@@ -94,6 +94,7 @@ pub(super) fn specialise_overloaded(
 /// A function that takes dictionaries, the first of its parameters.
 struct Overloaded {
     binder: CoreBinder,
+    is_top_level: bool,
     /// Its type parameters.
     vars: Vec<(TypeVarId, Kind)>,
     dictionaries: usize,
@@ -159,7 +160,8 @@ impl Copy {
 
 struct Specialiser<'a> {
     optimize: bool,
-    /// The copies for which every dictionary of the call is known.
+    /// The copies of top-level functions for which every dictionary of the call
+    /// is known. A nested function can have a top-level one's name.
     dictionary_copies: HashMap<(Identifier, String), Identifier>,
     functions: HashMap<CoreBinderId, Overloaded>,
     /// The copies of each function by what they are for, or `None` for a copy
@@ -185,7 +187,7 @@ impl Specialiser<'_> {
     }
 
     /// Notes `binder`, defined as `expr`, if it takes dictionaries.
-    fn add_function(&mut self, binder: &CoreBinder, expr: &CoreExpr) -> bool {
+    fn add_function(&mut self, binder: &CoreBinder, expr: &CoreExpr, is_top_level: bool) -> bool {
         let CoreExpr::Lam { params, .. } = expr.untyped() else {
             return false;
         };
@@ -203,6 +205,7 @@ impl Specialiser<'_> {
         }
         let function = Overloaded {
             binder: *binder,
+            is_top_level,
             vars: vars.to_vec(),
             dictionaries,
             arity: params.len(),
@@ -266,7 +269,7 @@ impl Specialiser<'_> {
         };
         let overloaded: HashSet<CoreBinderId> = functions
             .into_iter()
-            .filter(|(var, rhs)| self.add_function(var, rhs))
+            .filter(|(var, rhs)| self.add_function(var, rhs, false))
             .map(|(var, _)| var.id)
             .collect();
         if overloaded.is_empty() {
@@ -333,6 +336,7 @@ impl Specialiser<'_> {
                 let copy = self.make_copy(origin, &given);
                 if let Some(copy) = copy
                     && let Some(dictionaries) = given.dictionary_keys
+                    && self.functions[&origin].is_top_level
                 {
                     let origin = self.functions[&origin].binder.name;
                     self.dictionary_copies.entry((origin, dictionaries)).or_insert(copy.name);
