@@ -284,35 +284,3 @@ fn a_temporary_has_the_type_of_the_value_it_names() {
     let CoreExpr::Let { var, .. } = &result else { panic!("{result:?}") };
     assert_eq!(core.0.types.get(var.ty.expect("a temporary has a type")), &CoreType::Float);
 }
-
-/// Where inference let an argument disagree with its parameter, the argument's
-/// temporary still disagrees with it. The mark that says so stays at the use.
-#[test]
-fn a_temporary_keeps_the_mark_of_an_accepted_mismatch() {
-    let mut core = Core::new();
-    let x = core.binder(1, CoreType::String);
-    let ty = function(&[CoreType::String], CoreType::Int);
-    let length = core.define(0, ty, Core::lambda(vec![x], CoreType::Int, int(0)));
-    let product = primop(CorePrimOp::IMul, vec![int(2), int(3)]);
-    let sum = primop(CorePrimOp::IAdd, vec![product, int(1)]);
-    core.define(2, CoreType::Int, call(var(length), vec![sum.unchecked()]));
-
-    let (_, errors) = after_in(&mut core.0, |expr, program, globals| {
-        anf_normalize(expr, &mut 100, &mut TypeOf::new(program, globals))
-    });
-    assert_eq!(errors, []);
-}
-
-/// The same for the body of a handle, which becomes the result of a call.
-#[test]
-fn a_handle_s_action_keeps_the_mark_of_an_accepted_mismatch() {
-    let mut core = Core::new();
-    let sum = primop(CorePrimOp::IAdd, vec![ask(int(1), CoreType::Int), int(0)]);
-    let expr = handling(&mut core, sum.unchecked(), boolean());
-    core.define(0, CoreType::Bool, expr);
-
-    let (_, errors) = after_in(&mut core.0, |expr, program, globals| {
-        handle_body_frames(expr, &mut TypeOf::new(program, globals))
-    });
-    assert_eq!(errors, []);
-}

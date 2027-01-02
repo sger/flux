@@ -13,15 +13,14 @@ use crate::shared::opt_bisect;
 use super::{
     helpers::{bind_pattern, map_children, returns_from_frame},
     keep,
-    type_layers::{part_of, split_types},
+    type_layers::split_types,
 };
 
 pub fn beta_reduce(expr: CoreExpr) -> CoreExpr {
     match expr {
         CoreExpr::App { func, args, span } => {
             let func = beta_reduce(*func);
-            let args = args.into_iter().map(|arg| part_of(&func, beta_reduce(arg)));
-            let args: Vec<_> = args.collect();
+            let args: Vec<_> = args.into_iter().map(beta_reduce).collect();
             let (func, types) = split_types(func);
             if let CoreExpr::Lam { params, param_types, result_ty, body, span: lambda } = func {
                 // @KI-335: once applied, the lambda's `return` would leave the

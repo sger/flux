@@ -7,7 +7,7 @@
 //! - backends lower from Core, not directly from AST.
 //! - backend IR remains a distinct lower layer below Core.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{
     diagnostics::position::Span,
@@ -2394,9 +2394,6 @@ pub struct CoreProgram {
     /// The copies of overloaded functions, by the function and the dictionaries
     /// each is for ([`operators::dictionary_key`]).
     pub dictionary_copies: HashMap<(Identifier, String), Identifier>,
-    /// Where inference let two types disagree. An expression here isn't
-    /// checked against its surroundings.
-    pub accepted_mismatches: HashSet<Span>,
     /// What the lint can check of it: the type rules need lowering's types,
     /// which a test's program or an erased one doesn't have.
     pub lint: LintFlags,
@@ -2416,7 +2413,6 @@ impl CoreProgram {
             primitives: HashMap::new(),
             builtin_dictionaries: operators::BuiltinDictionaries::default(),
             dictionary_copies: HashMap::new(),
-            accepted_mismatches: HashSet::new(),
             lint: LintFlags::default(),
         }
     }
@@ -2572,16 +2568,6 @@ impl CoreExpr {
             | CoreExpr::Typed { expr, .. } => expr.untyped_mut(),
             expr => expr,
         }
-    }
-
-    /// This expression, whose type Core doesn't know, or knows is wrong: the
-    /// lint doesn't check it against its surroundings.
-    pub fn unchecked(self) -> CoreExpr {
-        if matches!(self, CoreExpr::Typed { ty: TypeId::UNKNOWN, .. }) {
-            return self;
-        }
-        let span = self.span();
-        CoreExpr::Typed { expr: Box::new(self), ty: TypeId::UNKNOWN, span }
     }
 
     pub fn apply(func: CoreExpr, args: Vec<CoreExpr>, span: Span) -> CoreExpr {

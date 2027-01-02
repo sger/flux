@@ -1327,7 +1327,6 @@ fn resolve_type_records(
         handle_arms,
         uses,
         imported_data: Vec::new(),
-        accepted_mismatches: records.accepted_mismatches,
         effect_aliases: records.effect_aliases,
     }
 }
@@ -1405,9 +1404,6 @@ pub struct TypeRecords {
     /// The `data` declarations in scope from outside the program: its
     /// imports' and, in the REPL, earlier lines'.
     pub imported_data: Vec<Statement>,
-    /// Where two types disagree and inference reported nothing, because one
-    /// of them isn't fully known. Core's typed lint doesn't check these.
-    pub accepted_mismatches: HashSet<Span>,
     /// The effect aliases in scope. A class's method signatures are written
     /// with them, since classes are collected first.
     pub effect_aliases: HashMap<Identifier, EffectExpr>,

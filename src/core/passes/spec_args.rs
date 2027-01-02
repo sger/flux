@@ -33,7 +33,6 @@ use crate::types::{TypeVarId, kind::Kind};
 use super::helpers::expr_size;
 use super::lint::type_scope::{Quantified, escaped, quantified};
 use super::type_beta;
-use super::type_layers::is_unchecked;
 use super::type_unify::Unifier;
 
 /// At most this many copies of one function, GHC's default for the same
@@ -484,7 +483,7 @@ impl Specialiser<'_> {
         {
             let slot_ty = signature.as_ref().map(|signature| signature.param_at(slot, tys));
             let tys = shared_type_args(copy, tys, slot_ty);
-            return Some(call(&copy.binder, func, tys, kept_args, &[], span));
+            return Some(call(&copy.binder, tys, kept_args, &[], span));
         }
         let made = self.copies.get(&origin).copied().unwrap_or(0);
         if made >= MAX_COPIES {
@@ -521,12 +520,12 @@ impl Specialiser<'_> {
         let free_binders: Vec<CoreBinder> = free.iter().map(|(binder, _)| *binder).collect();
         let Some(function) = shared else {
             let tys = types.args(tys, |param| param.at_call.clone());
-            return Some(call(&copy, func, tys, kept_args, &free_binders, span));
+            return Some(call(&copy, tys, kept_args, &free_binders, span));
         };
         let copy = SharedCopy { binder: copy, types, arg_ty };
         let slot_ty = signature.as_ref().map(|signature| signature.param_at(slot, tys));
         let tys = shared_type_args(&copy, tys, slot_ty);
-        let call = call(&copy.binder, func, tys, kept_args, &free_binders, span);
+        let call = call(&copy.binder, tys, kept_args, &free_binders, span);
         self.shared.insert((origin, slot, function), copy);
         Some(call)
     }
@@ -606,7 +605,6 @@ impl Specialiser<'_> {
         };
         let mut unifier = Unifier::default();
         let mut own = Vec::new();
-        let unchecked = is_unchecked(arg);
         let (mut arg, arg_ty) = self.general(arg, &mut unifier, &mut own);
         unifier.open(signature.vars.iter().map(|(var, _)| *var));
         if let Some(param) = signature.params.get(slot) {
@@ -626,7 +624,6 @@ impl Specialiser<'_> {
             })
             .collect();
         type_beta::substitute(&mut arg, &fixed, self.types);
-        let arg = if unchecked { arg.unchecked() } else { arg };
         (arg, unifier.resolved(&arg_ty), CopyTypes { fixed, params })
     }
 
@@ -773,9 +770,6 @@ impl Specialiser<'_> {
         params.extend(free_params);
         param_types.extend(free.iter().map(|(_, ty)| ty.clone()));
         let mut expr = CoreExpr::Lam { params, param_types, result_ty, body: Box::new(body), span };
-        if is_unchecked(&origin.expr) {
-            expr = expr.unchecked();
-        }
         if !types.params.is_empty() {
             let vars = types.quantified();
             expr = CoreExpr::TyLam { vars, expr: Box::new(expr), span };
@@ -822,32 +816,25 @@ impl Specialiser<'_> {
     }
 }
 
-/// A call of `callee`, at the type arguments `tys`, in place of one of
-/// `func`.
+/// A call of `callee` at the type arguments `tys`.
 fn call(
     callee: &CoreBinder,
-    func: &CoreExpr,
     tys: Vec<CoreType>,
     mut args: Vec<CoreExpr>,
     extra: &[CoreBinder],
     span: Span,
 ) -> CoreExpr {
     args.extend(extra.iter().map(|binder| CoreExpr::bound_var(binder, span)));
-    CoreExpr::App { func: Box::new(named_at(callee, func, tys, span)), args, span }
+    CoreExpr::App { func: Box::new(named_at(callee, tys, span)), args, span }
 }
 
-/// `callee` at the type arguments `tys`, in place of `func`.
-pub(super) fn named_at(
-    callee: &CoreBinder,
-    func: &CoreExpr,
-    tys: Vec<CoreType>,
-    span: Span,
-) -> CoreExpr {
+/// `callee` at the type arguments `tys`.
+pub(super) fn named_at(callee: &CoreBinder, tys: Vec<CoreType>, span: Span) -> CoreExpr {
     let mut expr = CoreExpr::bound_var(callee, span);
     if !tys.is_empty() {
         expr = CoreExpr::TyApp { expr: Box::new(expr), tys, span };
     }
-    if is_unchecked(func) { expr.unchecked() } else { expr }
+    expr
 }
 
 struct Substitution<'a> {
@@ -869,7 +856,7 @@ impl Substitution<'_> {
             args.remove(self.slot);
             args.extend(self.free_params.iter().map(|param| CoreExpr::bound_var(param, *span)));
             let tys = self.types.args(type_args(func), |param| CoreType::Var(param.var));
-            **func = named_at(&self.copy, func, tys, *span);
+            **func = named_at(&self.copy, tys, *span);
             for arg in args {
                 self.apply(arg);
             }

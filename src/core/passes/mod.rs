@@ -58,7 +58,6 @@ use std::collections::HashSet;
 
 use crate::core::{CoreExpr, CorePat, CoreProgram, erase_types, type_of::TypeOf};
 use crate::diagnostics::compiler_errors::CORE_LINT_FAILURE;
-use crate::diagnostics::position::Span;
 use crate::diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticCategory, DiagnosticPhase, ErrorType, diagnostic_for,
 };
@@ -632,37 +631,7 @@ pub(crate) fn finish_lowering(
         });
     }
     program.lint = flags;
-    core_lint_stage(program, "lowering", flags, interner)?;
-    mark_accepted_mismatches(program);
-    Ok(())
-}
-
-/// Moves what [`CoreProgram::accepted_mismatches`] says of a place in the
-/// source onto the expressions there, which the passes move and copy.
-fn mark_accepted_mismatches(program: &mut CoreProgram) {
-    let accepted = std::mem::take(&mut program.accepted_mismatches);
-    if !accepted.is_empty() {
-        for def in &mut program.defs {
-            mark_unchecked(&mut def.expr, &accepted);
-        }
-    }
-}
-
-fn mark_unchecked(expr: &mut CoreExpr, accepted: &HashSet<Span>) {
-    let is_accepted = accepted.contains(&expr.span());
-    let mark = |expr: &mut CoreExpr| {
-        *expr = std::mem::replace(expr, CoreExpr::placeholder()).unchecked();
-    };
-    for child in expr.untyped_mut().children_mut() {
-        mark_unchecked(child, accepted);
-        // A pass that takes `expr` apart leaves its parts to disagree.
-        if is_accepted {
-            mark(child);
-        }
-    }
-    if is_accepted {
-        mark(expr);
-    }
+    core_lint_stage(program, "lowering", flags, interner)
 }
 
 /// Verify Core IR structural invariants for the entire program.

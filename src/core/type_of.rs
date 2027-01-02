@@ -240,12 +240,6 @@ impl<'a> TypeOf<'a> {
                     self.types.intern(ty)
                 }
             },
-            // What inference let `expr` be isn't what it is, except where
-            // its own shape says.
-            CoreExpr::Typed { expr, ty: TypeId::UNKNOWN, .. } => match expr.untyped() {
-                shape @ (CoreExpr::Lit(..) | CoreExpr::PrimOp { .. }) => self.type_of(shape),
-                _ => TypeId::UNKNOWN,
-            },
             CoreExpr::Typed { ty, .. } => *ty,
             // Lowering records these where it knows them.
             CoreExpr::Con { .. } | CoreExpr::MemberAccess { .. } => TypeId::UNKNOWN,

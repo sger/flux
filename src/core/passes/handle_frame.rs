@@ -22,7 +22,6 @@ use crate::core::{CoreExpr, type_of::TypeOf};
 
 use super::helpers::{in_frame, returns_from_frame};
 use super::tail_resumptive::is_core_handler_tail_resumptive;
-use super::type_layers::is_unchecked;
 
 pub fn handle_body_frames(mut expr: CoreExpr, types: &mut TypeOf<'_>) -> CoreExpr {
     frame(types, &mut expr);
@@ -45,7 +44,6 @@ fn frame(types: &mut TypeOf<'_>, expr: &mut CoreExpr) {
         return;
     }
     let result = types.type_of(body);
-    let unchecked = is_unchecked(body);
     // No source position: the debugger hides what the compiler made.
     let action = CoreExpr::Lam {
         params: Vec::new(),
@@ -54,8 +52,7 @@ fn frame(types: &mut TypeOf<'_>, expr: &mut CoreExpr) {
         body: std::mem::replace(body, Box::new(CoreExpr::placeholder())),
         span: crate::diagnostics::position::Span::default(),
     };
-    let call = CoreExpr::App { func: Box::new(action), args: Vec::new(), span: *span };
-    **body = if unchecked { call.unchecked() } else { call };
+    **body = CoreExpr::App { func: Box::new(action), args: Vec::new(), span: *span };
 }
 
 /// `f(a, b)`, with a variable for `f` and nothing to compute in the

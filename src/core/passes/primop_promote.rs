@@ -14,7 +14,6 @@
 /// (`lib/Flow/*.flx`) using explicit builtin names where needed.
 use std::collections::HashMap;
 
-use super::type_layers::part_of;
 use crate::core::{
     AssocTable, CoreBinderId, CoreExpr, CorePrimOp, CoreProgram, CoreTopLevelItem, CoreType,
     TypeComparison, TypeId, TypeTable,
@@ -288,7 +287,7 @@ impl Promoter<'_> {
         let Some(op) = self.primitive(func, args.len()) else {
             return;
         };
-        let args = std::mem::take(args).into_iter().map(|arg| part_of(func, arg)).collect();
+        let args = std::mem::take(args);
         let promoted = CoreExpr::PrimOp { op, args, span: *span };
         // The callee's type goes with it, so what the call returns is
         // recorded on the operation.

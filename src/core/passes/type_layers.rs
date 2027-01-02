@@ -54,25 +54,3 @@ impl TypeLayers {
         self.0.iter().any(|layer| matches!(layer, Layer::Lam { .. }))
     }
 }
-
-/// `part`, a part of `whole`, for use on its own. Where inference let `whole`
-/// disagree with its surroundings, its parts may too.
-pub(super) fn part_of(whole: &CoreExpr, part: CoreExpr) -> CoreExpr {
-    if is_unchecked(whole) { part.unchecked() } else { part }
-}
-
-/// Whether inference let `expr` disagree with its surroundings
-/// ([`CoreExpr::unchecked`]).
-pub(super) fn is_unchecked(expr: &CoreExpr) -> bool {
-    match expr {
-        CoreExpr::Typed { ty: TypeId::UNKNOWN, .. } => true,
-        CoreExpr::TyLam { expr, .. }
-        | CoreExpr::TyApp { expr, .. }
-        | CoreExpr::Typed { expr, .. } => is_unchecked(expr),
-        // The value is the body's.
-        CoreExpr::Let { body, .. }
-        | CoreExpr::LetRec { body, .. }
-        | CoreExpr::LetRecGroup { body, .. } => is_unchecked(body),
-        _ => false,
-    }
-}

@@ -82,7 +82,6 @@ impl<'a> InferCtx<'a> {
             // @KI-321: nothing will say more of the result of an old builtin.
             // The compiler warns about it where it is called.
             Indexing::Unknown if self.is_untyped(&collection) => {
-                self.records.accepted_mismatches.insert(span);
                 let element = self.env.alloc_infer_type_var();
                 self.mark_untyped(&element);
                 element
@@ -227,9 +226,7 @@ impl<'a> InferCtx<'a> {
                 );
             }
             // @KI-321: the same, of a helper that was given such a result.
-            Indexing::Unknown if self.is_untyped(&collection) => {
-                self.records.accepted_mismatches.insert(constraint.span);
-            }
+            Indexing::Unknown if self.is_untyped(&collection) => {}
             Indexing::Unknown => self.report_invalid_indexing(
                 constraint.span,
                 "Cannot tell which type this indexes, so its elements have no type.".to_string(),

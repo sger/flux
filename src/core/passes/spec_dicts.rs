@@ -36,7 +36,6 @@ use super::spec_args::{
     callee, fresh_id, fresh_names_for, named_at, rename, split_forall, type_args,
 };
 use super::type_beta;
-use super::type_layers::is_unchecked;
 
 /// At most this many copies of one function. The calls after that pass their
 /// dictionaries.
@@ -342,7 +341,7 @@ impl Specialiser<'_> {
                 copy?
             }
         };
-        let func = named_at(&copy, func, Given::kept(&given.types, tys), span);
+        let func = named_at(&copy, Given::kept(&given.types, tys), span);
         let args = Given::kept(&given.dictionaries, args);
         Some(CoreExpr::App { func: Box::new(func), args, span })
     }
@@ -452,9 +451,6 @@ impl Specialiser<'_> {
             Given::kept(&given.dictionaries, &param_types)
         };
         let mut expr = CoreExpr::Lam { params, param_types, result_ty, body, span };
-        if is_unchecked(&function.expr) {
-            expr = expr.unchecked();
-        }
         let ty = function.binder.ty.expect("a function with dictionaries has a type");
         let (_, ty) = split_forall(self.types.get(ty));
         let CoreType::Function(param_types, row, result) = ty.substitute(&fixed) else {

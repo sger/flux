@@ -190,9 +190,6 @@ pub fn lower_program_ast_with_evidence(
         core.builtin_dictionaries =
             super::operators::BuiltinDictionaries::from_class_env(class_env, interner);
     }
-    if let Some(records) = records {
-        core.accepted_mismatches = records.accepted_mismatches.clone();
-    }
     (core, lowerer.errors)
 }
 

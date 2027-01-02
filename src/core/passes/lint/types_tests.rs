@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use crate::{
     core::{passes::finish_lowering, *},
-    diagnostics::position::{Position, Span},
+    diagnostics::position::Span,
     syntax::{
         builtin_effects::PANIC, interner::Interner, lexer::Lexer, parser::Parser,
         statement::Statement, symbol::Symbol,
@@ -673,22 +673,6 @@ fn an_unsolved_type_matches_anything_and_is_counted() {
     let expr = CoreExpr::TyLam { vars: vars.clone(), expr, span: s() };
     let ty = CoreType::Forall(vars, Box::new(CoreType::Var(A)));
     assert_eq!(core.broken(ty, expr), [BindingMismatch]);
-}
-
-/// Where inference let two types disagree, the lint does too, but only at
-/// that expression.
-#[test]
-fn a_mismatch_inference_accepted_is_allowed_where_it_is() {
-    let accepted = Span::new(Position::new(3, 1), Position::new(3, 4));
-    let wrong = |span| CoreExpr::Lit(CoreLit::String("s".to_string()), span);
-    let program = |second| {
-        let mut core = Core::new();
-        core.0.accepted_mismatches.insert(accepted);
-        let (x, y) = (core.binder(1, CoreType::Int), core.binder(2, CoreType::Int));
-        core.broken(CoreType::Int, Core::bind(x, wrong(accepted), Core::bind(y, second, var(x))))
-    };
-    assert_eq!(program(int(1)), []);
-    assert_eq!(program(wrong(s())), [BindingMismatch]);
 }
 
 /// What the rules find stops the compile that asked for them, and says how to
