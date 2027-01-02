@@ -882,34 +882,6 @@ already happens within one file, or to keep a copy for `Int` in the library's mo
 
 **Workaround:** a function of your own on `List<Int>`.
 
-### KI-366 — An operator in an imported function without annotations ignores the type's instance
-
-**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (c5581bd3, `vm` and `llvm`) · **From:** the plan for [KI-362](known_issues_resolved.md#ki-362)
-
-```flux
-// Ki366Same.flx
-module Ki366Same { public fn same(a, b) { a == b } }
-
-// main.flx
-import Ki366Same as Same
-
-data W { W(Int) }
-
-instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
-
-fn main() with IO { print(Same.same(W(2), W(3))) }
-```
-
-This prints `false`, though the instance says every `W` equals every other. `same`
-works on any type, but nothing in it asks for an `Eq` dictionary, so callers pass none
-and `==` compares the values field by field. The fix is to infer the bound, as if
-`fn same<a: Eq>(a: a, b: a) -> Bool` were written, which is the constrained functions
-work in `docs/roadmaps/0_0_8_plan.md`, step 2b. A call in `same`'s own file is right,
-since `same` then has the type that call gives it. The program is
-`tests/programs/generics/failing/runtime/ki_366_unannotated_operator.flx`.
-
-**Workaround:** write the signature with its bound.
-
 ### KI-365 — A local variable named like a prelude function is checked against that function's type
 
 **Severity:** Medium (a correct program is refused; another name works) · **Area:** calls (`check_imported_runtime_contract_call`, `src/compiler/expression.rs`) · **Verified:** 2026-12-27 (5e0f944e, `vm` and `llvm`) · **From:** a fixture for [KI-327](known_issues_resolved.md#ki-327)
@@ -1060,49 +1032,6 @@ because inference doesn't know the constructor.
 
 **Workaround:** none needed; use the module's public functions.
 
-### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error
-
-**Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 045e9367, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
-
-```flux
-fn main() with IO {
-    fn dbl(a) { a + a }
-    fn wrap(x) { dbl(x) }
-    print(dbl(2))
-    print(wrap("a"))
-}
-```
-
-```
-error[E998]: Core Lint Failure
-  [RecordedTypeMismatch] in `main` `wrap` is `(Int) -> Int`, but `(String) -> String` is needed
-```
-
-`dbl` raises a constraint and has no signature, so it has one type, which
-`dbl(2)` makes `(Int) -> Int`. `wrap` passes `x` to it, so it should have one
-type too, and `wrap("a")` should be an ordinary type error (E300). Instead
-`wrap` is generalised: it reads the environment's free variables as they were
-stored (`TypeEnv::free_vars`), not through the substitution, and misses that
-`x`'s variable is in `dbl`'s type. A `let` reads them through it
-([KI-096](known_issues_resolved.md#ki-096)).
-
-Without `dbl(2)`, the program compiles and prints the right thing, since
-nothing fixes `dbl`'s type and its code stays generic.
-
-**Why it isn't a one-line fix.** Reading through the substitution, and leaving
-out the function's own placeholder, reports the program above. But
-`Flow.List.sort` depends on the looseness: `sort<a: Ord>` calls
-`merge_sort_by`, which has a constraint and no signature, and `sort` then
-lost its `Ord` parameter. So did every user function that works today only
-because of this. The fix needs signatures on those helpers, or constrained
-functions generalised without one.
-
-The typed lint's scope check (`src/core/passes/lint/type_scope.rs`) leaves out
-a type variable that was out of scope before the pass, for this issue.
-
-**Workaround:** define the helper at the top level with a signature,
-`fn dbl<a: Num>(a: a) -> a`.
-
 ### KI-330 — Natively, a module's cached object doesn't say whether it was compiled as the entry file
 
 **Severity:** Medium (loud, and `--no-cache` works around it) · **Area:** native module cache (`compute_native_cache_key`, `src/driver/pipeline/native/parallel.rs`) · **Verified:** 2026-12-23 (`main` at 8b54e7ee and `feat/typed-core-p2`) · **From:** proposal 0213's Phase 2, running the corpus natively with a cache
@@ -1154,45 +1083,29 @@ no constraint and isn't a lambda, or when it uses an operator on `x` instead of
 calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
 defaulted when `inner` is generalised; not confirmed.
 
-### KI-321 — Indexing says nothing of its result when the collection's type is never known
+### KI-321 — Indexing the result of an old builtin can give an element of any type
 
 **Severity:** High (natively a crash, with no compile error) · **Area:** `discharge_index_predicate` (`src/ast/type_infer/expression/index.rs`) · **Verified:** 2027-01-01 (`fix/typed-lint-exemptions`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
 
 ```flux
-// Rest/Totals.flx
-module Rest.Totals {
-    public fn bigger(xs) {
-        match xs[0] { Some(x) -> if x > x { xs[0] } else { xs[1] }, None -> None }
-    }
-}
-
-// main.flx
-import Rest.Totals as Totals
-
 fn half_more(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, _ -> 0.0 } }
 
 fn main() with IO {
-    print(half_more(Totals.bigger([|1, 2|])))   // VM: E1004. Native: SIGSEGV
+    print(half_more(array_set([|1, 2|], 0, 9)[0]))   // VM: E1004. Native: SIGSEGV
 }
 ```
 
-`xs[i]` raises a predicate that ties the element's type to the collection's,
-and it is solved once the collection is known. A function without constraints
-passes the predicate on to its callers. Two cases are left where nothing ever
-settles the collection, and then the element can be anything:
-
-- **A function without a signature that also compares or adds**, as `bigger`
-  does. Inference doesn't make it generic, so the predicate stays in its module,
-  and a caller in another module knows nothing of it.
-- **The result of an old builtin that has no type**, as in
-  `array_set(xs, 0, 9)[0]`. The compiler already warns about those (`W034`).
+`xs[i]` raises a predicate that ties the element's type to the collection's, and
+it is solved once the collection is known. An old builtin such as `array_set` has
+no type, so its result is never known, and then the element can be anything. The
+compiler warns about the builtin (`W034`), not about the index. Any other use of
+such a result is unchecked in the same way.
 
 Core's typed lint doesn't check such an index.
 
-**Likely fix:** make functions like `bigger` generic over their constraints
-(proposal 0187, stage 2), and then report a collection nothing settles.
+**Likely fix:** give the old builtins types, or remove them.
 
-**Workaround:** annotate the collection (`xs: Array<Int>`).
+**Workaround:** use the library function that `W034` names.
 
 ### KI-318 — On the VM, a program with more than 65,535 constants can crash the compiler
 
@@ -4279,32 +4192,6 @@ The fix is to give `TypeConstructor::Adt` the defining module, as instance
 heads now have. Every place that builds or compares an ADT type changes, and
 so does the `.flxi` format. The workaround is to give the types different
 names.
-
-### KI-101 — A bounded function without a complete signature cannot call itself
-
-**Severity:** Low · **Area:** Type inference, dictionary passing (`declared_fn_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-10-11 · **From:** 0.0.8 plan, step 1e
-
-```flux
-fn has<a: Eq>(xs: List<a>, x: a) {
-    match xs {
-        [h | t] -> if h == x { true } else { has(t, x) },
-        _ -> false
-    }
-}
-```
-
-A recursive call instantiates the function's declared signature, bounds
-included, so it raises them and passes the function's own dictionaries. Only a
-*complete* signature, every parameter and the result annotated, is declared
-before the body is inferred. Without the `-> Bool`, `has` is a monotype inside
-its own body, and the recursive call raises no `Eq`. Lowering from evidence
-then has no dictionary to pass. It reports an internal error naming the call,
-rather than building a call one argument short.
-
-No program in `lib/`, `examples/` or `tests/` has this shape. Annotating the
-result fixes it. A real fix declares a scheme from the bounds and whatever
-annotations there are, or passes a monomorphic recursive call the definition's
-own parameters, as GHC's `AbsBinds` do.
 
 ### KI-100 — `flux bytecode` compiles one file, without its imports or the prelude
 

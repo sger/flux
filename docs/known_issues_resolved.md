@@ -6,6 +6,94 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-341 — A function is generalised over the type of an unannotated helper it calls, and a use that disagrees is an internal error — FIXED 2027-01-02
+
+**Severity:** Medium (loud, and signatures work around it) · **Area:** function generalisation (`finalize_and_bind_function_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-12-24 (`main` at 045e9367, `vm` and `llvm`) · **From:** proposal 0213's Phase 3, running the suite with `FLUX_VERIFY_EACH=1`
+
+```flux
+fn main() with IO {
+    fn dbl(a) { a + a }
+    fn wrap(x) { dbl(x) }
+    print(dbl(2))
+    print(wrap("a"))
+}
+```
+
+```
+error[E998]: Core Lint Failure
+  [RecordedTypeMismatch] in `main` `wrap` is `(Int) -> Int`, but `(String) -> String` is needed
+```
+
+`dbl` raised a constraint and had no signature, so it had one type, which `dbl(2)`
+made `(Int) -> Int`. `wrap` passes `x` to it, so it should have had one type too.
+Instead `wrap` was generic: inference looked for the type variables of the functions
+around it in their types as they were stored, and missed that `x`'s variable had
+since become part of `dbl`'s type.
+
+**Fixed** in two parts. Inference now looks at those types as they are at that
+moment, as it already did for a `let` ([KI-096](#ki-096)). On its own that would have
+refused `wrap("a")`, and with it every program that worked because of the mistake, so
+a function without a signature is now generic over its operators too, and the program
+above prints `4` and `"aa"`. The typed lint had skipped the type variables this left
+out of place, and now checks them all. Test:
+`toplevel_nested_helper_shares_an_outer_type_ki341.flx`.
+
+### KI-366 — An operator in an imported function without annotations ignores the type's instance — FIXED 2027-01-01
+
+**Severity:** High (a silent wrong answer) · **Area:** operators and generalization (`emit_operator_constraint`, `src/ast/type_infer/expression/operators.rs`) · **Verified:** 2026-12-27 (c5581bd3, `vm` and `llvm`) · **From:** the plan for [KI-362](known_issues_resolved.md#ki-362)
+
+```flux
+// Ki366Same.flx
+module Ki366Same { public fn same(a, b) { a == b } }
+
+// main.flx
+import Ki366Same as Same
+
+data W { W(Int) }
+
+instance Eq<W> { fn eq(x, y) { true } fn neq(x, y) { false } }
+
+fn main() with IO { print(Same.same(W(2), W(3))) }
+```
+
+This printed `false`, though the instance says every `W` equals every other. `same`
+worked on any type, but nothing in it asked for an `Eq` dictionary, so callers passed
+none and `==` compared the values field by field. With `+`, a type that has its own
+`Add` stopped the program with E1009. A call in `same`'s own file was right, since
+`same` then had the type that call gave it.
+
+**Fixed** by inferring the bound, as if `fn same<a: Eq>(a: a, b: a) -> Bool` were
+written. A function without a signature is now generic over the operators and class
+methods it uses, and each call passes the dictionary for its own type. Within one
+file, Core makes a copy for each built-in type, so `==` on two Ints is still one
+instruction. The tests hadn't caught it because those of imported helpers used only
+built-in types. Test: `import_helper_without_a_signature_ki366.flx`.
+
+### KI-101 — A bounded function without a complete signature cannot call itself — FIXED 2027-01-01
+
+**Severity:** Low · **Area:** Type inference, dictionary passing (`declared_fn_scheme`, `src/ast/type_infer/function.rs`) · **Verified:** 2026-10-11 · **From:** 0.0.8 plan, step 1e
+
+```flux
+fn has<a: Eq>(xs: List<a>, x: a) {
+    match xs {
+        [h | t] -> if h == x { true } else { has(t, x) },
+        _ -> false
+    }
+}
+```
+
+Without the `-> Bool`, `has` had no scheme yet inside its own body, so the recursive
+call raised no `Eq`, and lowering had no dictionary to pass. It reported an internal
+error that named the call. A complete signature, with every parameter and the result
+annotated, is declared before the body is inferred, so that always worked.
+
+**Fixed** by completing such a call once the function's scheme is known: it is at the
+function's own types, so it passes on the function's own dictionaries. The same holds
+for functions that call each other. No program in `lib/`, `examples/` or `tests/` had
+this shape, and two unit tests expected the error. Tests:
+`toplevel_helper_without_a_result_type_calls_itself_ki101.flx` and
+`a_function_without_a_complete_signature_passes_its_dictionary_to_itself_ki101`.
+
 ### KI-322 — `.0` on a value that isn't a tuple compiles — FIXED 2027-01-01
 
 **Severity:** High (natively a silent wrong value, or a crash) · **Area:** `infer_tuple_field_access_expression` (`src/ast/type_infer/expression/access.rs`) · **Verified:** 2026-12-23 (`feat/typed-core-p2`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on an example program
