@@ -1,0 +1,9 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: nothing says what the list holds, so no type's `+` can be chosen
+
+fn dbl_all(xs) { match xs { [h | t] -> [h + h | dbl_all(t)], _ -> [] } }
+
+fn main() with IO {
+    print(dbl_all([])) //~ E459
+}

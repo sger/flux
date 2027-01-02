@@ -25,6 +25,10 @@ fn through_a_module() with IO {
     print(or_zero(Lookup.at([|1, 2|], 0))) //~ E300
 }
 
+fn through_a_module_that_compares() with IO {
+    print(or_zero(Lookup.bigger([|1, 2|]))) //~ E300
+}
+
 fn of_a_map() with IO {
     print(or_zero(at({"k": 1}, "k"))) //~ E300
 }

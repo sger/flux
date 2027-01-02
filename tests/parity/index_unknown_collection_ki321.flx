@@ -28,6 +28,8 @@
 // Some("v")
 // true
 // true
+// 5
+// Some("h")
 // 1
 // parity-expected-stdout-end
 
@@ -105,6 +107,8 @@ fn main() with IO {
     print(Lookup.at({"k": "v"}, "k"))
     print(Lookup.has_first([|1|]))
     print(Lookup.has_first(["a"]))
+    print(or_zero(Lookup.bigger([|1.5, 4.5|])))
+    print(Lookup.bigger(["g", "h"]))
 
     print(or_zero(at(first_of(["a"]), 0)))
 }

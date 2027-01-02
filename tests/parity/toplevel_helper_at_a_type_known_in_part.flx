@@ -1,0 +1,16 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: a list of nothing known has no `==` to choose, in a call or in the result of a function without parameters
+
+fn same(a, b) { a == b }
+fn dbl_all(xs) { match xs { [h | t] -> [h + h | dbl_all(t)], _ -> [] } }
+
+fn compared() with IO {
+    print(same([], [])) //~ E459
+}
+
+fn none() {
+    dbl_all([]) //~ E459
+}
+
+fn main() with IO { print(none()) }

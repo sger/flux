@@ -1,0 +1,51 @@
+// parity: vm, llvm
+// expect: success
+// bug: an imported helper without a signature compared field by field and ignored the type's own instance
+// parity-expected-stdout-begin
+// true
+// false
+// true
+// 42
+// 0.5
+// 11
+// 12
+// 23
+// 6
+// 0.75
+// 20
+// 0.5
+// parity-expected-stdout-end
+
+import HelperThrough.Sums as Sums
+
+data W { W(Int) }
+
+instance Eq<W> {
+    fn eq(x, y) { true }
+    fn neq(x, y) { false }
+}
+
+data Money { Money(Int) }
+
+instance Add<Money> {
+    fn add(x, y) { match (x, y) { (Money(a), Money(b)) -> Money(a + b + 1) } }
+}
+
+fn cents(m: Money) -> Int { match m { Money(n) -> n } }
+
+fn main() with IO {
+    print(Sums.same(W(2), W(3)))
+    print(Sums.same(2, 3))
+    print(Sums.same("a", "a"))
+
+    print(Sums.dbl(21))
+    print(Sums.dbl(0.25))
+    print(cents(Sums.dbl(Money(5))))
+    print(Sums.quad(3))
+    print(cents(Sums.quad(Money(5))))
+
+    print(Sums.total([1, 2, 3], 0))
+    print(Sums.total([0.25, 0.5], 0.0))
+    print(Sums.even_steps(3, 5))
+    print(Sums.even_steps(1, 0.25))
+}

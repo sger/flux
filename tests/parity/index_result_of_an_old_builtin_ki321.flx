@@ -1,0 +1,38 @@
+// parity: vm, llvm
+// expect: success
+// bug: a generic function that indexed the result of an old builtin, which has no type, was not generic any more
+// parity-expected-stdout-begin
+// 9
+// "z"
+// 9
+// "z"
+// 9
+// parity-expected-stdout-end
+
+fn at(xs, i) { xs[i] }
+
+fn put<a: Eq>(xs: Array<a>, x: a) -> a {
+    let first = match array_set(xs, 0, x)[0] { Some(y) -> y, _ -> x }
+    if first == x { first } else { x }
+}
+
+fn put_through<a: Eq>(xs: Array<a>, x: a) -> a {
+    let first = match at(array_set(xs, 0, x), 0) { Some(y) -> y, _ -> x }
+    if first == x { first } else { x }
+}
+
+// An index into the element of such a result.
+fn corner(rows) {
+    match array_set(rows, 0, [|9|])[0] {
+        Some(row) -> match row[0] { Some(n) -> n, _ -> 0 },
+        _ -> 1
+    }
+}
+
+fn main() with IO {
+    print(put([|1, 2|], 9))
+    print(put([|"a"|], "z"))
+    print(put_through([|1, 2|], 9))
+    print(put_through([|"a"|], "z"))
+    print(corner([|[|1|]|]))
+}

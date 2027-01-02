@@ -1,0 +1,36 @@
+// parity: vm, llvm
+// expect: success
+// bug: a function with a bound but no result type could not call itself: the call passed no dictionary, an internal error
+// parity-expected-stdout-begin
+// true
+// false
+// 8
+// 0.5
+// 20
+// 0.5
+// parity-expected-stdout-end
+
+fn has<a: Eq>(xs: List<a>, x: a) {
+    match xs {
+        [h | t] -> if h == x { true } else { has(t, x) },
+        _ -> false
+    }
+}
+
+// The bound is on a parameter that the recursive call changes.
+fn twice_over<a: Add>(n: Int, x: a) {
+    if n == 0 { x } else { twice_over(n - 1, x + x) }
+}
+
+// Each calls the other, and only one says its bound.
+fn even_steps<a: Add>(n: Int, x: a) { if n == 0 { x } else { odd_steps(n - 1, x + x) } }
+fn odd_steps(n, x) { if n == 0 { x } else { even_steps(n - 1, x) } }
+
+fn main() with IO {
+    print(has([1, 2], 2))
+    print(has(["a"], "b"))
+    print(twice_over(3, 1))
+    print(twice_over(2, 0.125))
+    print(even_steps(3, 5))
+    print(even_steps(1, 0.25))
+}
