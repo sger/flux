@@ -1,0 +1,56 @@
+// parity: vm, llvm
+// expect: compile_error
+// bug: two types that can't agree were accepted when a part of one wasn't known, so `print(k(1, []))` ran
+
+import Flow.Async exposing (..)
+
+data Shape { Dot, Named(String) }
+
+fn k(x: Int, y: Shape) -> Bool { true }
+fn same<a>(x: a, y: a) -> a { y }
+fn listed(x, y) { [x, y] }
+
+fn argument() with IO {
+    print(k(1, [])) //~ E300
+}
+
+fn argument_after_another() with IO {
+    print(same([], None)) //~ E300
+}
+
+fn argument_of_a_helper_without_a_signature() with IO {
+    print(listed([], (1, None))) //~ E300
+}
+
+fn holds_itself() with IO {
+    let wrap = \xs -> if true { xs } else { [xs] } //~ E301
+    print(1)
+}
+
+// `left` performs nothing, which `both` allows. Its result is still an Int.
+fn left() -> Int { 1 }
+fn right() -> Int with Async { 2 }
+fn result_beside_an_effect() -> (String, Int) with Async {
+    both(left, right) //~ E300
+}
+
+// The element is an Int once `ys` is known, and `a` is the caller's to choose.
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+instance Collection<List<Int>> {
+    type Element<List<Int>> = Int
+    fn first_of(xs) { 7 }
+}
+fn element_as_a_type_parameter<a>(x: a) -> a {
+    let pick = \ys -> same(x, first_of(ys)) //~ E300
+    pick([1])
+}
+
+fn main() with IO {
+    argument()
+    argument_after_another()
+    argument_of_a_helper_without_a_signature()
+    holds_itself()
+}

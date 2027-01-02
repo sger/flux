@@ -1,0 +1,34 @@
+// parity: vm, llvm
+// expect: success
+// Control for KI-179: the type of a collection's element is compared with
+// another before the collection is known. That isn't a mismatch.
+// parity-expected-stdout-begin
+// 42
+// 7
+// "a"
+// parity-expected-stdout-end
+
+class Collection<c> {
+    type Element<c>
+    fn first_of(xs: c) -> Element<c>
+}
+
+instance Collection<List<Int>> {
+    type Element<List<Int>> = Int
+    fn first_of(xs) { match xs { [h | _] -> h, _ -> 0 } }
+}
+
+instance Collection<List<String>> {
+    type Element<List<String>> = String
+    fn first_of(xs) { match xs { [h | _] -> h, _ -> "" } }
+}
+
+fn add(x: Int, y: Int) -> Int { x + y }
+
+fn main() with IO {
+    let sum = \(xs, more) -> if more { add(first_of(xs), 1) } else { first_of(xs) }
+    print(sum([41], true))
+    print(sum([7], false))
+    let text = \xs -> match true { true -> first_of(xs), _ -> "none" }
+    print(text(["a"]))
+}

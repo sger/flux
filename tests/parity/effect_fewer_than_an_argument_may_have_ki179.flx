@@ -1,0 +1,21 @@
+// parity: vm, llvm
+// expect: success
+// Control for KI-179: a function that performs nothing is passed where one that
+// may perform `Async` is allowed. That isn't a mismatch.
+// parity-expected-stdout-begin
+// 3
+// parity-expected-stdout-end
+
+import Flow.Async exposing (..)
+
+fn left() -> Int { 1 }
+fn right() -> Int with Async { 2 }
+
+fn total() -> Int with Async {
+    let pair = both(left, right)
+    pair.0 + pair.1
+}
+
+fn main() with IO {
+    print(run_async(total))
+}
