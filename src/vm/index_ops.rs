@@ -16,6 +16,8 @@ impl VM {
                 self.execute_array_index(elements, *idx)
             }
             (Value::Cons(_), Value::Integer(idx)) => self.execute_cons_list_index(&left, *idx),
+            // @KI-412: the empty list isn't a cell, and no index is inside it.
+            (Value::EmptyList, Value::Integer(_)) => self.push(Value::None),
             (Value::HashMap(node), _) => self.execute_rc_hamt_index(node, &index),
             _ => Err(format!("index operator not supported: {}", left.type_name())),
         }

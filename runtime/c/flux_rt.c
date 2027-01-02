@@ -2440,6 +2440,8 @@ static int64_t flux_index_unsupported(int64_t collection) {
 }
 
 int64_t flux_rt_index(int64_t collection, int64_t key) {
+    /* @KI-412: the empty list isn't a cell, and no index is inside it. */
+    if (collection == FLUX_EMPTY_LIST) return flux_make_none();
     if (!flux_is_ptr(collection)) {
         return flux_index_unsupported(collection);
     }
