@@ -1112,27 +1112,29 @@ no constraint and isn't a lambda, or when it uses an operator on `x` instead of
 calling `dbl`. The `Num` that `dbl(x)` raises on `outer`'s `a` seems to be
 defaulted when `inner` is generalised; not confirmed.
 
-### KI-321 — Indexing the result of an old builtin can give an element of any type
+### KI-321 — The result of an old builtin can be used as a value of any type
 
-**Severity:** High (natively a crash, with no compile error) · **Area:** `discharge_index_predicate` (`src/ast/type_infer/expression/index.rs`) · **Verified:** 2027-01-01 (`fix/typed-lint-exemptions`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
+**Severity:** High (natively a crash, with no compile error) · **Area:** names resolved by `CorePrimOp::from_name` (`src/core/mod.rs`) · **Verified:** 2027-01-02 (`fix/typed-lint-exemptions`, `vm` and `llvm`) · **From:** the typed Core lint of proposal 0213, on `examples/guide/grade_analyzer.flx`
 
 ```flux
+fn half(x: Float) -> Float { x / 2.0 }
+
 fn half_more(o: Option<Float>) -> Float { match o { Some(f) -> f + 0.5, _ -> 0.0 } }
 
 fn main() with IO {
-    print(half_more(array_set([|1, 2|], 0, 9)[0]))   // VM: E1004. Native: SIGSEGV
+    print(half(array_len([|1, 2|])))                 // VM: E1004. Native: SIGSEGV
+    print(half_more(array_set([|1, 2|], 0, 9)[0]))   // the same
 }
 ```
 
-`xs[i]` raises a predicate that ties the element's type to the collection's, and
-it is solved once the collection is known. An old builtin such as `array_set` has
-no type, so its result is never known, and then the element can be anything. The
-compiler warns about the builtin (`W034`), not about the index. Any other use of
-such a result is unchecked in the same way.
+An old builtin such as `array_len` has no type. Its result is unknown to type
+inference, and so is an element read from it, and an unknown type agrees with
+every other. With `-O` the VM doesn't stop either: it prints `1` and `9.5`. The
+compiler warns about the builtin (`W034`), not about how its result is used. Core's
+typed lint can't see the mistake either, since the type is unknown in Core too.
 
-Core's typed lint doesn't check such an index.
-
-**Likely fix:** give the old builtins types, or remove them.
+**Likely fix:** give the old builtins types, or remove them. `from_name` knows 216
+names, and the programs in this repository use about 75 of them.
 
 **Workaround:** use the library function that `W034` names.
 
