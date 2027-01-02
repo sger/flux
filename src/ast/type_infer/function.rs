@@ -457,59 +457,17 @@ impl<'a> InferCtx<'a> {
         ret_ty.apply_type_subst(&self.subst)
     }
 
-    /// Whether `error`, from a body checked against its return annotation, is
-    /// a mismatch no later inference can undo.
-    ///
-    /// An unresolved body is not one: a forward reference inside a library
-    /// module, for instance, is left to the downstream boundary checks, since
-    /// reporting it here is a false positive.
+    /// Unify the body type against the declared return annotation, emitting
+    /// E300 on failure and recovering with the annotation type so downstream
+    /// inference remains consistent.
     ///
     /// @KI-304: a type parameter counts as known on both sides, because the
     /// body can't choose it. Leaving those out accepted
     /// `fn cast<a>(x: a) -> String { x }`, and native then read an `a` as a
     /// `String`.
     ///
-    /// @KI-308: so does a failed pair whose heads differ, whatever variables
-    /// are left. Leaving those out accepted `fn f() -> Int { None }`.
-    fn is_certain_mismatch(&self, error: &UnifyError, body: &InferType, ann: &InferType) -> bool {
-        let settled =
-            |ty: &InferType| ty.free_type_vars().iter().all(|var| self.skolem_vars.contains(var));
-        // An associated type over a variable still to be solved may reduce to
-        // the type parameter it was compared with.
-        let may_reduce =
-            |ty: &InferType| !settled(ty) && crate::types::assoc_type::contains_unreduced(ty);
-        let is_rigid_bind = matches!(error.kind, UnifyErrorKind::RigidBind(_));
-        (settled(body) && settled(ann))
-            || (is_rigid_bind && !may_reduce(body) && !may_reduce(ann))
-            || self.is_head_conflict(error)
-    }
-
-    /// Whether the pair of types that `error` failed on can never unify,
-    /// because their outermost constructors differ.
-    ///
-    /// The pair is the innermost one that failed, so `[None]` against
-    /// `List<Int>` conflicts on `Option` against `Int`. A function against
-    /// data counts too, though `InferType::heads_conflict` leaves functions
-    /// undecided for the call-argument check.
-    fn is_head_conflict(&self, error: &UnifyError) -> bool {
-        if error.kind != UnifyErrorKind::Mismatch || error.effect_row {
-            return false;
-        }
-        let expected = error.expected.apply_type_subst(&self.subst);
-        let actual = error.actual.apply_type_subst(&self.subst);
-        let is_data = |ty: &InferType| {
-            matches!(ty, InferType::Con(_) | InferType::App(..) | InferType::Tuple(_))
-        };
-        let function_against_data =
-            |a: &InferType, b: &InferType| matches!(a, InferType::Fun(..)) && is_data(b);
-        expected.heads_conflict(&actual)
-            || function_against_data(&expected, &actual)
-            || function_against_data(&actual, &expected)
-    }
-
-    /// Unify the body type against the declared return annotation, emitting
-    /// E300 on failure and recovering with the annotation type so downstream
-    /// inference remains consistent.
+    /// @KI-308: what the body's type holds doesn't have to be known either.
+    /// Leaving those out accepted `fn f() -> Int { None }`.
     fn check_return_annotation(
         &mut self,
         fn_name: Option<Identifier>,
@@ -518,44 +476,14 @@ impl<'a> InferCtx<'a> {
         body: &Block,
         body_ty: &InferType,
     ) -> InferType {
-        match crate::types::unify::unify_core(
-            body_ty,
-            ann_ty,
-            &self.subst,
-            Span::default(),
-            &mut self.env.counter,
-            &self.skolem_vars,
-        ) {
-            Ok(s) => {
-                self.subst = std::mem::take(&mut self.subst).compose(&s);
-                body_ty.apply_type_subst(&self.subst)
-            }
-            Err(error) => {
-                let body_resolved = body_ty.apply_type_subst(&self.subst);
-                let ann_resolved = ann_ty.apply_type_subst(&self.subst);
-                if self.is_certain_mismatch(&error, &body_resolved, &ann_resolved) {
-                    let fn_name_str = fn_name
-                        .map(|n| self.interner.resolve(n).to_string())
-                        .unwrap_or_else(|| "lambda".to_string());
-                    let ann_str = self.display_type(&ann_resolved);
-                    let body_str = self.display_type(&body_resolved);
-                    let diag = crate::diagnostics::compiler_errors::fun_return_annotation_mismatch(
-                        self.file_path.clone(),
-                        ret_ann.span(),
-                        self.block_value_span(body),
-                        &fn_name_str,
-                        &ann_str,
-                        &body_str,
-                    );
-                    self.errors.push(diag);
-                } else {
-                    // @KI-179: not reported, because a type isn't fully known.
-                    let value_span = self.block_value_span(body);
-                    self.records.accepted_mismatches.insert(value_span);
-                }
-                ann_resolved
-            }
-        }
+        let can_be_equal = self.unify_pair(TypePair {
+            expected: body_ty.clone(),
+            actual: ann_ty.clone(),
+            span: self.block_value_span(body),
+            role: PairRole::Return { fn_name, annotation: ret_ann.span() },
+        });
+        let ty = if can_be_equal { body_ty } else { ann_ty };
+        ty.apply_type_subst(&self.subst)
     }
 
     /// Infer one type annotation in the current type/row parameter context.

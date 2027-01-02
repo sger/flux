@@ -252,6 +252,7 @@ impl<'a> InferCtx<'a> {
         );
         let mut fixed = self.group_environment(group, &vars);
         fixed.extend(self.untyped_constraint_vars(&constraints));
+        fixed.extend(self.waiting_vars());
         loop {
             let decided = decide_quantification(QuantifySpec {
                 infer_type: group_ty,

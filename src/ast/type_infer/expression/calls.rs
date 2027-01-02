@@ -501,86 +501,17 @@ impl<'a> InferCtx<'a> {
             }
             let arg_ty = self.infer_expression(arg_expr);
 
-            // Lazy substitution: pass &self.subst for on-demand variable
-            // resolution instead of pre-resolving both types.
-            match unify_core(
-                expected_param_ty,
-                &arg_ty,
-                &self.subst,
-                arg_expr.span(),
-                &mut self.env.counter,
-                &self.skolem_vars,
-            ) {
-                Ok(subst) => {
-                    self.subst = std::mem::take(&mut self.subst).compose(&subst);
-                }
-                Err(_) => {
-                    self.report_call_arg_mismatch(
-                        expected_param_ty,
-                        &arg_ty,
-                        arg_expr.span(),
-                        fn_name,
-                        index + 1,
-                        fn_def_span,
-                    );
-                }
-            }
+            self.unify_pair(TypePair {
+                expected: expected_param_ty.clone(),
+                actual: arg_ty,
+                span: arg_expr.span(),
+                role: PairRole::Argument {
+                    fn_name: fn_name.map(str::to_string),
+                    index: index + 1,
+                    fn_def_span,
+                },
+            });
         }
-    }
-
-    /// Emit the argument-level mismatch diagnostic for a failed unification,
-    /// when the failure is decidable rather than an artifact of a type still
-    /// being solved.
-    ///
-    /// Reported when both types are concrete, and also when their outermost
-    /// type constructors conflict — no substitution turns `Array<Int>` into
-    /// `List<a>`, so a still-free element variable must not silence the
-    /// mismatch. The head-conflict case carries two extra guards:
-    ///
-    /// - `fn_def_span` must be `None`, i.e. an already-generalized imported
-    ///   scheme. A local function may still be having its own parameter types
-    ///   inferred, so its provisional head is not yet fixed.
-    /// - the argument type must be concrete, so the approximation inferred for
-    ///   an untyped stdlib function (`List.first` returns `a` *or* `None`, and
-    ///   is deliberately unannotated) is never what gets reported.
-    fn report_call_arg_mismatch(
-        &mut self,
-        expected_param_ty: &InferType,
-        arg_ty: &InferType,
-        arg_span: Span,
-        fn_name: Option<&str>,
-        arg_index: usize,
-        fn_def_span: Option<Span>,
-    ) {
-        // Resolve only here: this is the error path.
-        let expected = expected_param_ty.apply_type_subst(&self.subst);
-        let actual = arg_ty.apply_type_subst(&self.subst);
-
-        // The head conflict is tested against the *unsubstituted* parameter,
-        // so the head must come from the signature itself. A bare `Var`
-        // parameter — `assert_eq<a>(a: a, b: a)`, where the first argument
-        // already bound `a` — has no written head, and substitution may have
-        // filled it from an approximation rather than from a real type.
-        let heads_conflict = fn_def_span.is_none()
-            && actual.is_concrete()
-            && expected_param_ty.heads_conflict(&actual);
-        if !((expected.is_concrete() && actual.is_concrete()) || heads_conflict) {
-            // @KI-179: not reported, because a type isn't fully known.
-            self.records.accepted_mismatches.insert(arg_span);
-            return;
-        }
-
-        let exp_str = self.display_type(&expected);
-        let act_str = self.display_type(&actual);
-        self.errors.push(call_arg_type_mismatch(
-            self.file_path.clone(),
-            arg_span,
-            fn_name,
-            arg_index,
-            fn_def_span,
-            &exp_str,
-            &act_str,
-        ));
     }
 
     /// Fallback inference when callee type is unresolved.

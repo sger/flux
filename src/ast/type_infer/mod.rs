@@ -52,6 +52,7 @@ mod expression;
 mod function;
 mod groups;
 mod holes;
+mod mismatch;
 mod pattern_coverage;
 mod pattern_coverage_adapter;
 mod private_types;
@@ -62,6 +63,7 @@ mod unification;
 
 use effects::AmbientEffects;
 use groups::{GroupUse, InferredFunction};
+use mismatch::{PairRole, TypePair, WaitingPair};
 
 pub use display::{display_infer_type, render_scheme_canonical};
 /// Shared with the VM codegen so it can recognise typed holes (`_` / `_name`) and
@@ -1021,18 +1023,21 @@ fn resolve_binding_schemes(
 /// The predicates are removed from the wanted set either way. They are not
 /// class obligations, carry no dictionary, and the solver has no rule for them.
 fn discharge_field_predicates(ctx: &mut InferCtx<'_>) {
-    let Some(module) = ctx.field_predicate_module else {
-        return;
+    let mut pending = match ctx.field_predicate_module {
+        Some(module) => take_field_predicates(&mut ctx.class_constraints, module),
+        None => Vec::new(),
     };
-    let mut pending = take_field_predicates(&mut ctx.class_constraints, module);
     // One predicate's answer can be the next one's receiver, as in
-    // `corners(xs)[0]` and then `.1` of it.
+    // `corners(xs)[0]` and then `.1` of it. It can also decide whether two
+    // types are equal, and the other way around.
     loop {
+        let decided = ctx.retry_waiting_pairs();
         let is_known = |c: &constraint::WantedClassConstraint| {
             !matches!(ctx.settled_type(&c.type_args[0]), InferType::Var(_) | InferType::Assoc(..))
         };
         let (known, unknown): (Vec<_>, Vec<_>) = pending.into_iter().partition(is_known);
-        if known.is_empty() {
+        if known.is_empty() && !decided {
+            ctx.report_waiting_pairs();
             return discharge_projections(ctx, unknown);
         }
         discharge_projections(ctx, known);
@@ -1167,6 +1172,9 @@ fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
     finalize_holes(&mut ctx);
     discharge_field_predicates(&mut ctx);
     ctx.finish_effect_checks();
+    let expr_types = std::mem::take(&mut ctx.expr_types);
+    let resolved_expr_types =
+        expr_types.into_iter().map(|(id, ty)| (id, ctx.settled_type(&ty))).collect();
     let constraint_count = ctx.contraint_log.len();
     let (expanded_fallback, resolved_binding_schemes) =
         resolve_binding_schemes(&ctx.env, &ctx.subst, &ctx.unchecked_vars.fallback);
@@ -1175,7 +1183,6 @@ fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
     let resolved_schemes = resolve_module_member_schemes(ctx.module_member_schemes, &ctx.subst);
     ctx.records.effect_aliases = std::mem::take(&mut ctx.effect_row_aliases);
     let records = resolve_type_records(ctx.records, &ctx.subst, &expanded_fallback);
-    let resolved_expr_types = resolve_expr_types(ctx.expr_types, &ctx.subst);
     let resolved_class_constraints = resolve_class_constraints(ctx.class_constraints, &ctx.subst);
     ctx.env.apply_row_subst(&ctx.subst);
 
@@ -1323,14 +1330,6 @@ fn resolve_type_records(
         accepted_mismatches: records.accepted_mismatches,
         effect_aliases: records.effect_aliases,
     }
-}
-
-/// Apply the final substitution to all recorded expression types.
-fn resolve_expr_types(
-    expr_types: HashMap<ExprId, InferType>,
-    subst: &TypeSubst,
-) -> HashMap<ExprId, InferType> {
-    expr_types.into_iter().map(|(id, ty)| (id, ty.apply_type_subst(subst))).collect()
 }
 
 /// Apply the final substitution to accumulated class constraints, dropping
@@ -1653,4 +1652,6 @@ pub(super) struct BodyFacts {
     /// The uses of functions whose type is still a variable, in the bodies
     /// being inferred.
     group_uses: Vec<GroupUse>,
+    /// The pairs of types that can't be compared yet.
+    waiting_pairs: Vec<WaitingPair>,
 }
