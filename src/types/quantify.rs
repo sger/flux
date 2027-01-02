@@ -110,6 +110,7 @@ impl Quantified {
 /// Behavior:
 /// - Apply the current substitution to the binding type and wanted constraints.
 /// - Default truly ambiguous single-parameter `Num` variables to `Int`.
+///   One in the binding's type or in the scope around it is not ambiguous.
 /// - Compute the quantified set **once**, from the defaulted type.
 /// - Partition the predicates against that set (THIH's `split`) and reduce the
 ///   retained side to a minimal head-normal context.
@@ -120,9 +121,14 @@ pub fn decide_quantification(spec: QuantifySpec<'_>) -> Quantified {
         resolved_type.free_vars().difference(spec.env_free_vars).copied().collect();
     add_indexed_elements(&mut public_vars, &resolved_constraints, spec.env_free_vars);
 
+    // @KI-325: a type of the scope around the binding is not ambiguous here.
+    // In `fn square(x) { let y = x * x; y }` the `let` can't tell what `x` is,
+    // but the callers of `square` can.
+    let mut settled_elsewhere = public_vars;
+    settled_elsewhere.extend(spec.env_free_vars);
     let default_subst = build_numeric_default_subst(
         &resolved_constraints,
-        &public_vars,
+        &settled_elsewhere,
         spec.class_env,
         spec.interner,
     );
