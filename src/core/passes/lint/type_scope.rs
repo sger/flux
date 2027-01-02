@@ -29,18 +29,6 @@ pub fn quantified(expr: &CoreExpr) -> Quantified {
     found
 }
 
-/// The [`quantified`] variables of `expr` that it names only in scope, which
-/// a pass must keep so.
-// @KI-341: the rest are inference's doing. It can quantify a function over a
-// variable in the type of another function it calls, outside the `TyLam`.
-pub fn kept_in_scope(expr: &CoreExpr, types: &TypeTable) -> Quantified {
-    let mut found = quantified(expr);
-    for var in escaped(expr, &found, types) {
-        found.remove(&var);
-    }
-    found
-}
-
 /// The variables of `quantified` that `expr` names outside any `TyLam` that
 /// binds them.
 pub fn escaped(expr: &CoreExpr, quantified: &Quantified, types: &TypeTable) -> BTreeSet<TypeVarId> {

@@ -3,7 +3,7 @@
 use super::{
     lint::{
         CoreLintError, CoreLintErrorKind,
-        type_scope::kept_in_scope,
+        type_scope::quantified,
         types::{Globals, TypeContext, check_definition},
         types_tests::*,
     },
@@ -41,7 +41,7 @@ fn after_in(
     let index = program.defs.len() - 1;
     let globals = Globals::of(&program.defs);
     let before = program.defs[index].expr.clone();
-    let quantified = kept_in_scope(&before, &program.types);
+    let quantified = quantified(&before);
     let errors = |program: &CoreProgram, expr: &CoreExpr| {
         let context = TypeContext::of(program);
         check_definition(&program.defs[index], expr, context, &globals, &quantified, None)
@@ -118,20 +118,6 @@ fn a_type_variable_must_stay_under_its_type_lambda() {
     let (_, errors) = after(&identity_at_int().0, forgetful);
     let kinds: Vec<_> = errors.iter().map(|error| error.kind).collect();
     assert_eq!(kinds, [CoreLintErrorKind::EscapedTypeVar]);
-}
-
-/// One that was out of scope before the pass is not the pass's doing.
-#[test]
-fn a_type_variable_already_out_of_scope_is_not_reported_ki341() {
-    let mut core = Core::new();
-    let (x, y) = (core.binder(1, CoreType::Var(A)), core.binder(2, CoreType::Var(A)));
-    let same = |x| Core::lambda(vec![x], CoreType::Var(A), var(x));
-    let ty = function(&[CoreType::Var(A)], CoreType::Var(A));
-    let helper = core.binder(3, ty);
-    let at_int = type_app(type_lam(&[A], same(y)), vec![CoreType::Int]);
-    let expr = Core::bind(helper, same(x), at_int);
-    core.define(0, function(&[CoreType::Int], CoreType::Int), expr);
-    assert_eq!(after_with_types(&mut core.0, apply_type_lambdas).1, []);
 }
 
 /// The arms of the inner `case` give what the outer one's do, so that is the

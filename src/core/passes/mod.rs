@@ -753,7 +753,7 @@ fn pass_flags(program: &CoreProgram) -> lint::LintFlags {
 struct PassScope {
     binders: HashSet<crate::core::CoreBinderId>,
     globals: lint::types::Globals,
-    /// The type variables each definition names only in scope.
+    /// The type variables each definition binds, which it may name only there.
     quantified: Vec<lint::type_scope::Quantified>,
 }
 
@@ -765,7 +765,7 @@ impl PassScope {
             quantified: program
                 .defs
                 .iter()
-                .map(|def| lint::type_scope::kept_in_scope(&def.expr, &program.types))
+                .map(|def| lint::type_scope::quantified(&def.expr))
                 .collect(),
         }
     }
