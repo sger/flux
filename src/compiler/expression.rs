@@ -900,7 +900,8 @@ impl Compiler {
                 if let Some(call) =
                     self.call_with_evidence(function, arguments, *id, expression.span())
                 {
-                    self.compile_non_tail_expression(&call)?;
+                    // @KI-416: still a tail call, if this one is.
+                    self.compile_expression(&call)?;
                     self.current_span = previous_span;
                     return Ok(());
                 }
@@ -4256,14 +4257,22 @@ impl Compiler {
         consumable_counts: &HashMap<Symbol, usize>,
     ) -> CompileResult<()> {
         match expression {
-            Expression::Identifier { name, .. } => {
-                if self.try_emit_consumed_param(*name, consumable_counts) {
+            // @KI-416: a dictionary the call was given has no id. It isn't moved,
+            // since an operator in a later argument can use it too, which
+            // `consumable_counts` doesn't count.
+            Expression::Identifier { name, id, .. } => {
+                if *id != ExprId::UNSET && self.try_emit_consumed_param(*name, consumable_counts) {
                     Ok(())
                 } else {
                     self.compile_non_tail_expression(expression)
                 }
             }
-            Expression::Call { function, arguments, .. } => {
+            Expression::Call { function, arguments, id, .. } => {
+                // @KI-390: a constructor has no value without its arguments.
+                if self.try_emit_adt_constructor_call(function, arguments, expression.span())? {
+                    return Ok(());
+                }
+
                 // Check primop first — if the callee is a known primop, emit
                 // the primop instruction directly instead of compiling it as
                 // a function+call.
@@ -4271,15 +4280,21 @@ impl Compiler {
                     return Ok(());
                 }
 
+                // @KI-416: the dictionaries this call takes come first.
+                if let Some(call) =
+                    self.call_with_evidence(function, arguments, *id, expression.span())
+                {
+                    return self.compile_tail_call_argument(&call, consumable_counts);
+                }
+
                 self.compile_callee(function)?;
 
                 for arg in arguments {
-                    if let Expression::Identifier { name, .. } = arg {
-                        if !self.try_emit_consumed_param(*name, consumable_counts) {
-                            self.compile_non_tail_expression(arg)?;
+                    match arg {
+                        Expression::Identifier { .. } => {
+                            self.compile_tail_call_argument(arg, consumable_counts)?;
                         }
-                    } else {
-                        self.compile_non_tail_expression(arg)?;
+                        _ => self.compile_non_tail_expression(arg)?,
                     }
                 }
                 self.emit(OpCode::OpCall, &[arguments.len()]);

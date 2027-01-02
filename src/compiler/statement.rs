@@ -2007,24 +2007,17 @@ impl Compiler {
             // Well-typed strict-mode annotated lets now stay on the CFG path
             // (Proposal 0167 Part 4).
             // Under `-g` the AST compiler, which knows each local's name and
-            // where statements start, compiles every function it can
-            // (proposal 0188 S2). Functions that take dictionaries from
-            // evidence still need the CFG path, unless they have a lambda, a
-            // nested function or a member read, which the AST compiler has
-            // always compiled.
-            let use_ast_path = if requires_ir_only {
-                ir_function.is_none_or(|function| {
-                    self.debug_tables_enabled()
-                        && (function.has_inner_functions() || function.reads_members())
-                }) || Self::block_contains_cfg_incompatible_statements_ast(body)
-            } else {
-                self.debug_tables_enabled()
-                    || (has_body_errors
-                        && !ir_function.is_some_and(IrFunction::has_inner_functions))
-                    || self.has_hm_diagnostics
-                    || ir_function.is_none()
-                    || Self::block_contains_cfg_incompatible_statements_ast(body)
-            };
+            // where statements start, compiles every function (proposal 0188
+            // S2).
+            // @KI-416: one that takes dictionaries too, or a breakpoint in it
+            // has nowhere to stop.
+            let use_ast_path = self.debug_tables_enabled()
+                || ir_function.is_none()
+                || Self::block_contains_cfg_incompatible_statements_ast(body)
+                || (!requires_ir_only
+                    && (self.has_hm_diagnostics
+                        || (has_body_errors
+                            && !ir_function.is_some_and(IrFunction::has_inner_functions))));
 
             // @KI-279: a lambda's or nested function's body has errors that the
             // checks above don't look for. So the AST compiler compiles a
