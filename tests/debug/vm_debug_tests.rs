@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::support::scratch;
-use scratch::Scratch;
+use scratch::{Scratch, workspace_root};
 
 fn fixture_dir() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/debug/vm"))
@@ -436,6 +436,29 @@ fn checkpoints_stay_bounded_on_a_long_run() {
     let (adaptive, _) = without_checkpoint_count(&debug_session("reverse_far", &[], &[]));
     assert_eq!(bounded, adaptive);
     snapshot("reverse_far", &adaptive);
+}
+
+/// @KI-390, @KI-416: a `-g` build compiles functions another way, and has to
+/// print the same.
+#[test]
+fn a_debug_build_prints_what_any_other_does() {
+    for name in [
+        "bench_rbtree_poly",
+        "class_copied_for_a_known_dictionary",
+        "tail_call_constructor_argument_ki155",
+        "tail_call_passes_a_dictionary_ki416",
+        "type_arithmetic_in_a_let_ki325",
+    ] {
+        let scratch = Scratch::new("vm_debug_build");
+        let program = workspace_root().join("tests/parity").join(format!("{name}.flx"));
+        let program = program.to_str().expect("a UTF-8 path");
+        let [plain, debug] = [&[][..], &["-g"][..]].map(|extra| {
+            let output = flux(&scratch, &[&[program], extra].concat(), &[]);
+            assert!(output.status.success(), "{name} {extra:?}:\n{}", transcript(&output));
+            output.stdout
+        });
+        assert_eq!(String::from_utf8_lossy(&plain), String::from_utf8_lossy(&debug), "{name}");
+    }
 }
 
 #[test]

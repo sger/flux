@@ -1,0 +1,60 @@
+// Debug parity: a helper that takes a class dictionary, with a signature or
+// without one. A breakpoint in its body stops there and its variables show, as
+// in any other function (KI-416).
+// dbg: break 21
+// dbg: break 27
+// dbg: break 33
+// dbg: continue
+// dbg: bt
+// dbg: locals
+// dbg: continue
+// dbg: bt
+// dbg: locals
+// dbg: continue
+// dbg: locals
+// dbg: continue
+// dbg: locals
+// dbg: continue
+
+fn square_plus(x) {
+    let y = x * x
+    let z = y + x
+    z + y
+}
+
+fn signed<a: Num>(x: a) -> a {
+    let y = x * x
+    let z = y + x
+    z + y
+}
+
+fn sum_to(n, acc) {
+    if n == 0 { acc } else {
+        let next = acc + n
+        sum_to(n - 1, next + 0)
+    }
+}
+
+fn main() with IO {
+    print(square_plus(5))
+    print(signed(2.5))
+    print(sum_to(2, 0))
+}
+
+// dbg-check: stop square_plus generic_helper_ki416.flx:21
+// dbg-check: frame square_plus generic_helper_ki416.flx:21
+// dbg-check: frame main generic_helper_ki416.flx:39
+// dbg-check: x = 5
+// dbg-check: y = 25
+// dbg-check: stop signed generic_helper_ki416.flx:27
+// dbg-check: frame signed generic_helper_ki416.flx:27
+// dbg-check: frame main generic_helper_ki416.flx:40
+// dbg-check: x = 2.5
+// dbg-check: y = 6.25
+// dbg-check: stop sum_to generic_helper_ki416.flx:33
+// dbg-check: acc = 0
+// dbg-check: n = 2
+// dbg-check: stop sum_to generic_helper_ki416.flx:33
+// dbg-check: acc = 2
+// dbg-check: n = 1
+// dbg-check: finished
