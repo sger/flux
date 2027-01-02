@@ -166,6 +166,34 @@ Look at the list when a report arrives, and before each release.
 
 ## Open
 
+### KI-419 — With `-g` natively, a debugger can't stop on a last line that only returns a call's result
+
+**Severity:** Low (a breakpoint on the line before works) · **Area:** native lowering (`src/lir/lower.rs`) · **Verified:** 2027-01-02 (2b1d2f47, both debuggers) · **From:** the Windows debug-info test, on `fix/typed-lint-exemptions`
+
+```flux
+fn apply(f: (Int) -> Int, x: Int) -> Int {
+    let y = f(x)
+    y
+}
+
+fn main() {
+    print(apply(\n -> n + 1, 3))
+}
+```
+
+LLDB finds no code for a breakpoint on line 3, so the program runs past it. `flux debug`,
+on the VM, stops there.
+
+No instruction gets the place of the `y`. When the call is to a top-level function there
+is none left to give it to: `promote_tail_calls` turns the call into a jump. Here some code
+does follow the call, and why that code doesn't get the place isn't traced.
+
+`let y = x * x` followed by `y` keeps its last line in a function of `Int`s, where the `*`
+is an instruction. In a function without a signature the `*` is a call through a dictionary
+in a `-g` build, so the line is lost there too.
+
+**Workaround:** put the breakpoint on the line of the call.
+
 ### KI-415 — In a match with a catch-all, a pattern of a built-in type is accepted on a value of any other type
 
 **Severity:** High (natively a silent wrong answer) · **Area:** `should_isolate_match_arm_scrutinees` (`src/ast/type_infer/expression/control_flow.rs`) · **Verified:** 2027-01-02 (602cfe4b, `vm`, `vm_opt`, `llvm` and `llvm_opt`) · **From:** fixing [KI-179](known_issues_resolved.md#ki-179)
