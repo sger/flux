@@ -1,0 +1,32 @@
+// Debug parity: nested functions that call each other, one of which prints. The
+// session stops in it each time and shows its variables (KI-417).
+// dbg: break 20
+// dbg: continue
+// dbg: bt
+// dbg: print n
+// dbg: print left
+// dbg: continue
+// dbg: print n
+// dbg: print left
+// dbg: continue
+
+fn main() with IO {
+    let word = "pong"
+    fn ping(n: Int) -> Int with IO { if n == 0 { 0 } else { pong(n - 1) } }
+    fn pong(n: Int) -> Int with IO {
+        let left = n * 10
+        print(word)
+        print(left)
+        ping(n)
+    }
+    print(ping(2))
+}
+
+// dbg-check: stop pong nested_recursion_with_effect_ki417.flx:20
+// dbg-check: frame main nested_recursion_with_effect_ki417.flx:22
+// dbg-check: n = 1
+// dbg-check: left = 10
+// dbg-check: stop pong nested_recursion_with_effect_ki417.flx:20
+// dbg-check: n = 0
+// dbg-check: left = 0
+// dbg-check: finished
