@@ -1,0 +1,27 @@
+// parity: vm, llvm, vm_opt, llvm_opt
+// expect: success
+// bug: the VM ran a nested function's body for the top-level function of the same name
+// parity-expected-stdout-begin
+// (81, 12, 2, 11)
+// (8, 6)
+// parity-expected-stdout-end
+
+import NestedNames.Steps as Steps
+
+// This one comes before the top-level `total`, and captures nothing.
+fn before() -> Int {
+    fn total(n, x) { if n == 0 { x } else { total(n - 1, x * x) } }
+    total(2, 3)
+}
+
+fn total(n, x) { if n == 0 { x } else { total(n - 1, x + x) } }
+
+fn after(k: Int) -> Int {
+    fn total(n, x) { if n == 0 { x + k } else { total(n - 1, x - 1) } }
+    total(2, 3)
+}
+
+fn main() with IO {
+    print((before(), total(2, 3), total(2, 0.5), after(10)))
+    print((Steps.nested(1), Steps.own(1)))
+}
