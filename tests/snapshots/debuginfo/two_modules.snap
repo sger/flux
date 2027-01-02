@@ -2,6 +2,18 @@
 source: tests/debug/debug_info_tests.rs
 ---
 debug info: <root>/tests/programs/Modules/Math.flx
+__dict_m8_466C6F772E416464_Add_Int [dictionary, artificial] @?
+__dict_m8_466C6F772E4E756D_Num_Int [dictionary, artificial] @?
+  evidence __dict_m8_466C6F772E416464_Add: ? @? (artificial)
+<lambda in __dict_m8_466C6F772E4E756D_Num_Int> [lambda in __dict_m8_466C6F772E4E756D_Num_Int, artificial] @?
+  param __x0: Int @? (artificial)
+  param __x1: Int @? (artificial)
+<lambda in __dict_m8_466C6F772E4E756D_Num_Int> [lambda in __dict_m8_466C6F772E4E756D_Num_Int, artificial] @?
+  param __x0: Int @? (artificial)
+  param __x1: Int @? (artificial)
+<lambda in __dict_m8_466C6F772E4E756D_Num_Int> [lambda in __dict_m8_466C6F772E4E756D_Num_Int, artificial] @?
+  param __x0: Int @? (artificial)
+  param __x1: Int @? (artificial)
 quadruple [fn] @5:10
   param x: Int @5:10
 triple [fn] @10:10
@@ -9,9 +21,11 @@ triple [fn] @10:10
 double [fn] @14:10
   param x: Int @14:10
 square [fn] @18:10
-  param x: Int @18:10
+  evidence __dict_m8_466C6F772E4E756D_Num: ? @18:10 (artificial)
+  param x: ? @18:10
 cube [fn] @22:10
-  param x: Int @22:10
+  evidence __dict_m8_466C6F772E4E756D_Num: ? @22:10 (artificial)
+  param x: ? @22:10
 call_another_function [fn] @26:10
 isEven [fn] @31:10
   param n: Int @31:10
@@ -23,6 +37,18 @@ calling_private_from_public_function [fn] @45:10
   let __tmp_2000000: Unit @47:5 (artificial)
 
 debug info: <root>/tests/programs/imports/test_import_math.flx
+__dict_m8_466C6F772E416464_Add_Int [dictionary, artificial] @?
+__dict_m8_466C6F772E4E756D_Num_Int [dictionary, artificial] @?
+  evidence __dict_m8_466C6F772E416464_Add: ? @? (artificial)
+<lambda in __dict_m8_466C6F772E4E756D_Num_Int> [lambda in __dict_m8_466C6F772E4E756D_Num_Int, artificial] @?
+  param __x0: Int @? (artificial)
+  param __x1: Int @? (artificial)
+<lambda in __dict_m8_466C6F772E4E756D_Num_Int> [lambda in __dict_m8_466C6F772E4E756D_Num_Int, artificial] @?
+  param __x0: Int @? (artificial)
+  param __x1: Int @? (artificial)
+<lambda in __dict_m8_466C6F772E4E756D_Num_Int> [lambda in __dict_m8_466C6F772E4E756D_Num_Int, artificial] @?
+  param __x0: Int @? (artificial)
+  param __x1: Int @? (artificial)
 main [fn] @9:1
   let __tmp_2000007: Unit @11:5 (artificial)
   let __tmp_2000006: Unit @12:5 (artificial)
