@@ -1,7 +1,7 @@
 ---
 source: tests/examples/examples_fixtures_snapshots.rs
 ---
-Fixture: tests/programs/generics/failing/runtime/Ki366Same.flx
+Fixture: tests/programs/generics/working/accepts/infer_constrained_double.flx
 == compile ==
 ok
 == diagnostics ==

@@ -565,13 +565,13 @@ fn infer_expr_types_for_program_skips_final_hm_pass_when_type_optimized_but_unch
 
 #[test]
 fn compile_function_fuses_add_locals() {
-    let asm = compile_function_asm("fn f(a, b) { a + b }", "f");
+    let asm = compile_function_asm("fn f(a, b) { a + b }\nfn main() { f(1, 2) }", "f$d1");
     assert!(asm.contains("OpAddLocals 0 1"), "expected fused add:\n{asm}");
 }
 
 #[test]
 fn compile_function_fuses_sub_locals() {
-    let asm = compile_function_asm("fn f(a, b) { a - b }", "f");
+    let asm = compile_function_asm("fn f(a, b) { a - b }\nfn main() { f(1, 2) }", "f$d1");
     assert!(asm.contains("OpSubLocals 0 1"), "expected fused sub:\n{asm}");
 }
 
@@ -631,7 +631,7 @@ fn compile_function_calls_itself_in_tail_position_without_its_closure_ki278() {
     for source in [
         "fn f(n, m) { if n == 0 { m } else { f(n - 1, m) } }",
         "fn f(n, m) { if n == 0 { m } else { return f(n - 1, m); } }",
-        "fn f(n, m) { let g = \\x -> x + m; if n == 0 { g(m) } else { f(n - 1, m) } }",
+        "fn f(n, m: Int) { let g = \\x -> x + m; if n == 0 { g(m) } else { f(n - 1, m) } }",
     ] {
         let asm = compile_function_asm(source, "f");
         assert!(asm.contains("OpTailCallSelf 2"), "expected OpTailCallSelf:\n{asm}");
@@ -3210,11 +3210,11 @@ fn main() {{
     assert_eq!(names, ["__dict_Sized", "y"]);
 }
 
-/// KI-101: a bounded function without a complete signature gets no declared
-/// scheme, so its recursive call raises no predicate. Lowering from evidence
-/// would pass it nothing; it is an internal error instead.
+/// KI-101: a function with a type parameter but no result type had no scheme
+/// yet where it calls itself, so that call passed no dictionary. Both backends
+/// reported it as an internal error.
 #[test]
-fn core_path_reports_a_call_that_raised_no_predicate_for_its_dictionaries() {
+fn a_function_without_a_complete_signature_passes_its_dictionary_to_itself_ki101() {
     let (program, interner) = parse_program(
         r#"
 fn has<a: Eq>(xs: List<a>, x: a) {
@@ -3230,45 +3230,16 @@ fn main() {
 "#,
     );
     let mut compiler = Compiler::new_with_interner("<test>", interner);
-    // The VM path reports it too (C3a); the Core path is checked on its own.
-    let _ = compiler.compile(&program);
+    compiler.compile(&program).expect("the recursive call passes `has`'s own dictionary");
 
-    let error = compiler
+    let core = compiler
         .prepare_core_program(&program, false, true)
-        .expect_err("the recursive call has no evidence");
-    let message = error.message().unwrap_or_default();
+        .expect("the recursive call has evidence");
+    let core = crate::core::display::display_program_readable(&core, &compiler.interner);
+    let calls: Vec<_> = core.lines().filter(|line| line.contains("has(")).collect();
     assert!(
-        message.contains("`has`") && message.contains("KI-101"),
-        "the error names the callee: {message}"
-    );
-}
-
-/// 1e, C3a: the VM's CFG path lowers from evidence too. A recursive call that
-/// raised no predicate (KI-101) is an internal error there, as on the Core
-/// path, rather than a call elaboration re-derives the dictionaries for.
-#[test]
-fn cfg_path_reports_a_call_that_raised_no_predicate_for_its_dictionaries() {
-    let (program, interner) = parse_program(
-        r#"
-fn has<a: Eq>(xs: List<a>, x: a) {
-    match xs {
-        [h | t] -> if h == x { true } else { has(t, x) },
-        _ -> false
-    }
-}
-
-fn main() {
-    has([1, 2], 2)
-}
-"#,
-    );
-    let mut compiler = Compiler::new_with_interner("<test>", interner);
-    let errors = compiler.compile(&program).expect_err("the recursive call has no evidence");
-    let messages: Vec<_> =
-        errors.iter().map(|error| error.message().unwrap_or_default().to_string()).collect();
-    assert!(
-        messages.iter().any(|message| message.contains("`has`") && message.contains("KI-101")),
-        "the error names the callee: {messages:?}"
+        calls.iter().any(|call| call.contains("has(__dict")),
+        "the recursive call passes the dictionary first: {calls:#?}"
     );
 }
 

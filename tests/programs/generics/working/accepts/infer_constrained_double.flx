@@ -1,0 +1,18 @@
+// parity-expected-stdout-begin
+// 4
+// 5
+// parity-expected-stdout-end
+
+// Generalize-by-arity, constrained half: `double` carries no annotation, and
+// its `+` needs an `Add`. It is generic over that need, so each call chooses
+// the operator for its own type. It used to have the first call's type, and
+// the second was an `E300`.
+//
+// The unconstrained half is infer_identity_two_types.flx.
+
+fn double(x) { x + x }
+
+fn main() with IO {
+    print(double(2))
+    print(double(2.5))
+}

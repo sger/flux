@@ -18,26 +18,18 @@ The release split this corpus is measured against
 | `working/accepts/` | compiles, runs, right answer | `examples_generics` snapshot + `tests/flux/generics.flx` on VM and native |
 | `working/rejects/` | correctly **rejected** — the diagnostic is the feature | `examples_generics` snapshot |
 | `failing/compile/` | a gap that surfaces as a compile error | `examples_generics` snapshot |
-| `failing/runtime/` | compiles clean, then misbehaves at run time | `generics_runtime_fixtures_snapshot` (VM only) |
 | `failing/degraded/` | compiles, runs, **right answer** — the loss is in the generated code | `snapshot_ki_098_*_core_def` in `tests/aether/cli_snapshots.rs` |
 
-The split between the last two is not taxonomy for its own sake. The
-`examples/` snapshot harness is compile-only, so a gap whose symptom is at run
-time records as `ok` with no diagnostics and pins nothing — compare
-`generics__failing__runtime__ki_366_unannotated_operator.snap`, which says
-`ok`, with the real symptom in `tests/snapshots/generics_runtime/`.
+The `examples_generics` snapshot only compiles a program, so it can't show a gap
+whose symptom is at run time. Such a gap is a fixture in `tests/parity/` with the
+known issue's number in its header.
 
 ### Files whose name starts with a capital
 
-`Ki366Same.flx` is a **module half**, not a gap in its own right. A gap that
-only appears inside a `module` block cannot be shown in one file: the module
-name has to match the file stem, and a module file may not contain `main`
-(`E028`). So such a gap is a pair — a `Ki*.flx` module and a lowercase script
-that imports it — and the script is the one to read.
-
-The module halves get snapshots too, and they correctly record `ok` /
-`status: 0`. That is not the gap being fixed; it is the point. The module
-compiles clean on its own, and only misbehaves once something calls into it.
+`DefaultMethod.flx` and `SoleInstance.flx` are **module halves**. What they show
+needs a `module` block, and that can't be one file: the module name has to match
+the file stem, and a module file may not contain `main` (`E028`). The lowercase
+script that imports the module is the one to read.
 
 ## Supported
 
@@ -46,6 +38,8 @@ compiles clean on its own, and only misbehaves once something calls into it.
 | File | Construct |
 |---|---|
 | `infer_identity_two_types.flx` | **G5:** an unannotated definition with parameters and no constraints is generalized |
+| `infer_constrained_double.flx` | an unannotated definition with an operator is generic over the operator's class |
+| `infer_forwarding_constrained_callee.flx` | so is one that only calls something constrained |
 | `infer_arity2_take_first.flx` | the same rule at arity 2 |
 | `infer_higher_order_apply.flx` | unannotated higher-order over an unconstrained callee |
 | `infer_let_lambda_polymorphic.flx` | a `let` bound to a lambda is generalized, nested and top-level |
@@ -111,25 +105,15 @@ Codes were measured on 2026-09-11, not copied from the roadmap.
 
 | File | Code | Gap | Owner |
 |---|---|---|---|
-| `failing/compile/b2_unannotated_constrained_double.flx` | `E300` | `fn double(x) { x + x }` at two types — the constrained half of generalize-by-arity | **B2**, 0.0.8 |
 | `failing/compile/b2_projection_reused_two_shapes.flx` | `E300` | `fn fst(p) { p.0 }` at two tuple shapes — the receiver is pinned, not quantified | 0.0.8 |
-| `failing/compile/b2_forwarding_over_constrained_callee.flx` | `E300` | a helper that only *forwards* to a constrained callee is withheld too | **B2**, 0.0.8 |
 | `failing/compile/ki_032_unannotated_row_poly_wrapper.flx` | `E419` | the effect-row analogue: an unannotated wrapper over a row-polymorphic function | KI-032 |
 | `failing/compile/ki_074_lowercase_class_in_where.flx` | `E034` | a lowercase class name is declarable but unusable in `where` | KI-074 |
 | `failing/compile/ki_075_inline_bound_multiparam_class.flx` | `E489`, `E444` | `<a: C>` on a multi-parameter class, with a hint that cannot be followed | KI-075 |
 | `failing/compile/grammar_0182_multiple_superclasses.flx` | `E034` | more than one superclass | proposal 0182 |
-| `failing/runtime/ki_366_unannotated_operator.flx` | none | an operator in an imported function without annotations ignores the type's instance: it prints `false` for `true` | KI-366, High, 0.0.8 |
 | `failing/degraded/ki_098_despecialised_two_instantiations.flx` | none | a generalized helper used at **two** types loses its representation | KI-098, Low, 0.0.8 |
 
-### The distance to "full generic support"
-
-One sentence: **generics works; what does not work is generics meeting
-evidence.** Every gap above is a constrained definition, or a constrained value,
-or a class surface — not a quantification failure. That is the same line the
-roadmap draws, and this corpus is the evidence for it.
-
-`docs/roadmaps/generics_tasks.md:80` puts it as one of 0.0.8's exit criteria:
-"`fn double(x) { x + x }` works at two types — B1 then B2, on top of C."
+What is left is a class surface, an effect row, a tuple projection or speed. A
+definition that needs an operator or a class method is generic like any other.
 
 ## Filed, but no longer reproducing
 

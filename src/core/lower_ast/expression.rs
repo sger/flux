@@ -9,6 +9,7 @@ use crate::{
 
 use crate::core::{
     CoreAlt, CoreBinder, CoreExpr, CoreHandler, CoreLit, CorePat, CorePrimOp, CoreTag, CoreType,
+    operators::{Operands, instruction},
 };
 
 impl<'a> super::AstLowerer<'a> {
@@ -327,72 +328,21 @@ impl<'a> super::AstLowerer<'a> {
             return call;
         }
 
-        // Determine the concrete result type from HM inference.
-        // For arithmetic ops (+, -, *, /, %), only emit typed variants (IAdd/FAdd)
-        // when both operands AND the result are provably the correct type.
-        // Under gradual typing, a type mismatch (e.g. 1 + None) may infer the
-        // result as Int while one operand is unresolved/None — emitting IAdd would skip
-        // the runtime type check and produce garbage.
-        let result_ty = self.hm_type(id);
-        let left_ty = self.hm_type(left.expr_id());
-        let right_ty = self.hm_type(right.expr_id());
-        let (result_ty, left_ty, right_ty) =
-            (result_ty.as_ref(), left_ty.as_ref(), right_ty.as_ref());
-        let is_int = matches!(result_ty, Some(InferType::Con(TypeConstructor::Int)))
-            && matches!(left_ty, Some(InferType::Con(TypeConstructor::Int)))
-            && matches!(right_ty, Some(InferType::Con(TypeConstructor::Int)));
-        let is_float = matches!(result_ty, Some(InferType::Con(TypeConstructor::Float)))
-            && matches!(left_ty, Some(InferType::Con(TypeConstructor::Float)))
-            && matches!(right_ty, Some(InferType::Con(TypeConstructor::Float)));
-        // For comparisons the result is Bool, so only check operand types.
-        let operands_int = matches!(left_ty, Some(InferType::Con(TypeConstructor::Int)))
-            && matches!(right_ty, Some(InferType::Con(TypeConstructor::Int)));
-        let operands_float = matches!(left_ty, Some(InferType::Con(TypeConstructor::Float)))
-            && matches!(right_ty, Some(InferType::Con(TypeConstructor::Float)));
-
-        let op = match operator {
-            // Arithmetic — specialized by result type when known.
-            "+" if is_int => CorePrimOp::IAdd,
-            "+" if is_float => CorePrimOp::FAdd,
-            "+" => CorePrimOp::Add,
-            "-" if is_int => CorePrimOp::ISub,
-            "-" if is_float => CorePrimOp::FSub,
-            "-" => CorePrimOp::Sub,
-            "*" if is_int => CorePrimOp::IMul,
-            "*" if is_float => CorePrimOp::FMul,
-            "*" => CorePrimOp::Mul,
-            "/" if is_int => CorePrimOp::IDiv,
-            "/" if is_float => CorePrimOp::FDiv,
-            "/" => CorePrimOp::Div,
-            "%" if is_int => CorePrimOp::IMod,
-            "%" => CorePrimOp::Mod,
-            // Comparisons — specialized when both operands are provably Int or Float.
-            "==" if operands_int => CorePrimOp::ICmpEq,
-            "==" if operands_float => CorePrimOp::FCmpEq,
-            "==" => CorePrimOp::Eq,
-            "!=" if operands_int => CorePrimOp::ICmpNe,
-            "!=" if operands_float => CorePrimOp::FCmpNe,
-            "!=" => CorePrimOp::NEq,
-            "<" if operands_int => CorePrimOp::ICmpLt,
-            "<" if operands_float => CorePrimOp::FCmpLt,
-            "<" => CorePrimOp::Lt,
-            "<=" if operands_int => CorePrimOp::ICmpLe,
-            "<=" if operands_float => CorePrimOp::FCmpLe,
-            "<=" => CorePrimOp::Le,
-            ">" if operands_int => CorePrimOp::ICmpGt,
-            ">" if operands_float => CorePrimOp::FCmpGt,
-            ">" => CorePrimOp::Gt,
-            ">=" if operands_int => CorePrimOp::ICmpGe,
-            ">=" if operands_float => CorePrimOp::FCmpGe,
-            ">=" => CorePrimOp::Ge,
-            "++" => CorePrimOp::Concat,
-            _ => {
-                // Unknown operator — emit as generic Add (fallback placeholder).
-                let l = self.lower_expr(left);
-                let r = self.lower_expr(right);
-                return CoreExpr::PrimOp { op: CorePrimOp::Add, args: vec![l, r], span };
-            }
+        // The typed instruction only where the types say so for certain. For
+        // arithmetic that includes the result: inference can have let a
+        // mismatch such as `1 + None` through, and `IAdd` checks nothing.
+        let known = |id| match self.hm_type(id) {
+            Some(InferType::Con(TypeConstructor::Int)) => Operands::Int,
+            Some(InferType::Con(TypeConstructor::Float)) => Operands::Float,
+            _ => Operands::Other,
         };
+        let is_arithmetic = matches!(operator, "+" | "-" | "*" | "/" | "%");
+        let operands = known(left.expr_id());
+        let agrees =
+            known(right.expr_id()) == operands && (!is_arithmetic || known(id) == operands);
+        let operands = if agrees { operands } else { Operands::Other };
+        // An unknown operator is a generic `Add`, as a placeholder.
+        let op = instruction(operator, operands).unwrap_or(CorePrimOp::Add);
 
         let l = self.lower_expr(left);
         let r = self.lower_expr(right);

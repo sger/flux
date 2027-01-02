@@ -18,11 +18,13 @@ mod helpers;
 mod inline;
 mod inliner;
 mod keep;
+mod known_dictionaries;
 mod limits;
 pub mod lint;
 mod primop_promote;
 mod purity;
 pub(crate) mod spec_args;
+mod spec_dicts;
 mod specialize;
 pub mod static_contract;
 mod tail_resumptive;
@@ -180,6 +182,11 @@ pub fn run_core_passes_making_copies(
 ) -> Result<Vec<Diagnostic>, Diagnostic> {
     let _timer = pass_times::start("core passes");
     let mut next_id = next_fresh_binder_id(program);
+    if time("spec_dicts", || {
+        spec_dicts::specialise_overloaded(program, interner, &mut next_id, optimize)
+    }) {
+        core_lint_stage(program, "spec_dicts", pass_flags(program), Some(interner))?;
+    }
     simplify(program, Some(interner), optimize, UnusedCalls::Dropped)?;
     // A debug build keeps the functions the program wrote.
     if optimize
@@ -899,6 +906,8 @@ mod tests;
 
 #[cfg(test)]
 mod spec_args_tests;
+#[cfg(test)]
+mod spec_dicts_tests;
 
 #[cfg(test)]
 mod typed_tests;

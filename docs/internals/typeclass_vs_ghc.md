@@ -47,54 +47,36 @@ another one implies through superclasses. Before that, `growThetaTyVars`
 (`Solver.hs:1977`) *extends* the quantified set through the constraints, so a
 variable reachable from a quantified one via a predicate is quantified too.
 
-**Flux** generalized a function only if the author wrote type parameters. That
-was true when this section was written and is no longer: **G5 shipped in 0.0.7**
-and arity now decides, as in GHC — with one extra condition GHC does not have:
+**Flux** does the same since 2027-01-01. `should_generalize_group`
+(`src/ast/type_infer/groups.rs`) asks whether a function declares type
+parameters or takes parameters. The second test is GHC's
+`matchGroupVisArity mg == 0`, negated: a binding with arguments is generalized,
+and one without is restricted. So `fn double(x) { x + x }` has the type
+`Num<a> => (a) -> a` with no signature, and each call passes the dictionary.
+The unconstrained half of this rule shipped in 0.0.7 (G5).
 
-```rust
-fn should_generalize_function(&self, type_params, param_tys, fn_ty, constraint_start) -> bool {
-    if !type_params.is_empty() {
-        return true;
-    }
-    let unconstrained = self
-        .class_constraints
-        .captured_since(constraint_start)
-        .is_empty()
-        && !self.shares_var_with_pending_field_predicate(fn_ty);
-    !param_tys.is_empty() && unconstrained
-}
-```
-— `src/ast/type_infer/function.rs:573–589`.
+Functions that call each other are inferred together and generalized together,
+as in GHC's `AbsBinds`. Every member gets the same constraints, and a call from
+one member to another passes on the dictionaries that the caller was given.
 
-`!param_tys.is_empty()` **is** GHC's `matchGroupVisArity mg == 0`, negated: a
-binding with arguments is unrestricted, a nullary one is restricted. On that
-test the two compilers now agree, and `fn identity(x) { x }` is usable at `Int`
-and `String` with no signature.
+Three differences remain:
 
-The divergence that remains is the `unconstrained` conjunct. GHC generalizes a
-binding with arguments *whatever* it raises — `f x = x * x` becomes
-`Num a => a -> a`, with the dictionary passed at each call. Flux withholds
-generalization from a definition that raises a class constraint, so
-`fn double(x) { x + x }` is still monomorphic. That is not a different rule
-about quantification; it is the absence of the machinery to pass the dictionary
-a quantified constraint would require. Roadmap B2, behind the evidence
-translation (Track C), on top of specialisation (B1).
-
-So the shape of the gap has changed. It was *"Flux does not generalize"*. It is
-now *"Flux generalizes exactly what needs no evidence"* — which is the larger
-half of the unannotated helpers people write, and which is why the remaining
-half is a dictionary-plumbing problem rather than an inference one.
-
-The second conjunct, `shares_var_with_pending_field_predicate`, has no GHC
-analogue at all, and §4 explains why.
+- **Field access.** `shares_var_with_pending_field_predicate` keeps a function
+  monomorphic if its type depends on a field access that is not settled yet. GHC
+  has no such rule; §4 explains why Flux needs it.
+- **A constraint that only some members mention.** GHC quantifies over it and
+  reports the call as ambiguous. Flux leaves the variable monomorphic, and the
+  uses of the group settle it.
+- **The results of old builtins.** A builtin without a type, such as `array_set`,
+  gives a value that inference knows nothing about. A constraint on its type is
+  not quantified.
 
 Flux *does* have the monomorphism restriction, and has it correctly: a `let`
 is generalized in `GeneralizationMode::NestedBinding`
 (`src/ast/type_infer/statement.rs:179`), which keeps operator obligations out of
 the scheme so a nested binding is never given a dictionary parameter no caller
 would pass (`class_defaulting.rs:318`). That is precisely GHC's `ApplyMR`
-("never quantifying over any constraints", `Solver.hs:919`). What Flux lacks is
-the *other* branch: generalizing function bindings that have arguments.
+("never quantifying over any constraints", `Solver.hs:919`).
 
 Predicate selection matches GHC. `collect_scheme_constraints`
 (`class_defaulting.rs:305–330`) keeps a predicate that mentions a quantified
@@ -105,9 +87,8 @@ variables), which is a deliberate narrowing while the holes in §4 exist.
 
 Lambdas are not generalized in either compiler.
 
-**Verdict.** Was the largest divergence; now half closed. The arity test
-matches GHC. What is left is constrained generalization, which is blocked on
-evidence passing rather than on anything about the MR.
+**Verdict.** Was the largest divergence; now closed except for the three
+differences above.
 [KI-083](../known_issues_resolved.md#ki-083), named here as the blocker when this was
 written, is fixed.
 
@@ -284,15 +265,11 @@ It also reports `E485` when a constrained function holds two dictionaries for a
 class and the call reveals nothing to choose between them
 (`DictSelection::Ambiguous`, `class_env.rs`).
 
-What Flux lacks is the *inferred* half: `let d = zero()` with two `Default`
-instances reaches run time (Proposal 0183, Example A). The predicate sits in
-`Disposition::Stuck` and nothing reports it. Flux records five constraint
-origins (`constraint.rs:68–74`), enough to say "arising from a use of `zero`",
-but no report is produced. This is 0183's R6d, gated on §1 because the residue
-it would report is today dominated by §1's stranded obligations.
+It has the *inferred* half too. `let d = zero()` with two `Default` instances is
+reported as `E459`, at the use that nothing decides.
 
-**Verdict.** Narrower than "no ambiguity check": the signature check exists and
-is GHC-shaped; the call-site report does not.
+**Verdict.** Match. Flux reports an undecided use only if the program has no
+other error, since another error is often why nothing decided it.
 
 ## 6. Coherence and instance selection
 
@@ -326,16 +303,16 @@ and whose remaining slots are the methods, in declaration order
 reached by projecting twice, which keeps a class's layout independent of the
 hierarchy above it. Same model.
 
-Flux has no dictionary specialisation. `src/core/passes/specialize.rs` is
-"specialize trivial known wrappers" — inlining single-use pure `let`s — not
-GHC's `Specialise`, which clones an overloaded function at a known dictionary.
-A cost, not a correctness issue.
+`src/core/passes/spec_dicts.rs` is Flux's version of GHC's `Specialise`: it
+copies an overloaded function for a call that passes a known dictionary. Without
+`-O` it does this only for the dictionaries of built-in types. (The unrelated
+`src/core/passes/specialize.rs` inlines single-use pure `let`s.)
 
 ## 8. Summary table
 
 | area | GHC | Flux | verdict |
 |---|---|---|---|
-| when to generalize | every binding; MR on nullary | **same arity test since G5**; plus a no-constraint side condition | converged on arity; constrained half is B2 |
+| when to generalize | every binding; MR on nullary | same arity test; a binding group is generalized together | match, except for pending field accesses |
 | which predicates | mentions qtv + minimal by SC | same | match |
 | grow quantified set | `growThetaTyVars` | none | gap, minor while §4 open |
 | solver | fixpoint, unifies, budgeted | single pass, verifies | design difference; adequate today |
@@ -344,11 +321,11 @@ A cost, not a correctness issue.
 | field access | `HasField`, built-in, solved in the fixpoint | predicate since 0184, discharged in a post-pass | converted; **not quantifiable**, see §4 |
 | tuple projection | ordinary typing | predicate since 0185 stage 5 | converted |
 | signature ambiguity | `checkAmbiguity` | `AMBIGUOUS_TYPE_VARIABLE` | match |
-| inferred ambiguity | reported with origin | stuck, then panics at run time | gap (R6d/E2); pinned by `tests/programs/generics/failing/runtime/e2_*` |
+| inferred ambiguity | reported with origin | `E459` at the use | match |
 | overlap | specificity + pragmas | prohibited | sound simplification |
 | fundeps | yes; `x r -> a` carries `HasField` | no | absent — but load-bearing in GHC's §4, which is why Flux pins instead |
 | dictionaries | data con, SC fields first | tuple, SC slots first | match |
-| specialisation | `Specialise` | B1: single concrete instantiation | partial; KI-098 is the gap |
+| specialisation | `Specialise` | `spec_dicts`: a copy for a known dictionary; B1 for a function without constraints used at one type | partial; KI-098 is the gap |
 
 ## 9. Priority, by confidence in the finding
 
@@ -356,16 +333,8 @@ Re-ordered 2026-09-11. Items 1 and 2 of the previous list are **done**:
 §1's arity rule shipped as G5 and §4's tuple projection as 0185 stage 5, both
 in 0.0.7.
 
-1. **§1's remaining half — constrained generalization.** `fn double(x) { x + x }`
-   at two types. Not an inference problem: the rule is already written, and what
-   it waits on is a dictionary to pass. Roadmap B2, behind Track C's evidence
-   translation, on top of B1.
-2. **§5 inferred ambiguity.** Still the gap it was, and now pinned — the
-   program reaches run time and panics with a message naming the wrong cause
-   ("No instance of Def.zero", when the problem is that two matched). Roadmap
-   E2, blocked on B2 for the reason 0183 gives: until generalize-by-arity is
-   complete the residue is stranded obligations rather than ambiguity, so the
-   report would be wrong.
+1. **§1's remaining half — constrained generalization.** Done 2027-01-01.
+2. **§5 inferred ambiguity.** Done: reported as `E459`.
 3. **§3 unify instance resolution.** Unchanged in substance; 0186 stage 5
    answered its sizing question (`ExprId` plus the predicate's index at the
    site identifies a call site; a span cannot).

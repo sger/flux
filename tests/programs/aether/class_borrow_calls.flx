@@ -29,12 +29,12 @@ instance Sizeable<String> {
 }
 
 // Helper for total size.
-fn total_size(a, b) {
+fn total_size(a: Int, b: String) {
     size(a) + size(b)
 }
 
 // Helper for size twice.
-fn size_twice(x) {
+fn size_twice(x: String) {
     size(x) + size(x)
 }
 

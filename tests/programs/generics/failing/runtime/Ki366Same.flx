@@ -1,5 +1,0 @@
-// The module half of ki_366_unannotated_operator.flx.
-
-module Ki366Same {
-    public fn same(a, b) { a == b }
-}

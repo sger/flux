@@ -110,8 +110,7 @@ pub struct WantedClassConstraint {
     ///
     /// Evidence has to be looked up later by the code generating that
     /// expression, and a span cannot serve as the key: it cannot tell apart two
-    /// predicates raised at one site for one class, which is the failure
-    /// `close_definition_scope` was already recording. `None` marks a predicate
+    /// predicates raised at one site for one class. `None` marks a predicate
     /// raised by a declaration rather than by an expression — an explicit
     /// bound, say — which no call site consumes.
     pub expr: Option<ExprId>,

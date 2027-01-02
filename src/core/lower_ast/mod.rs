@@ -186,6 +186,10 @@ pub fn lower_program_ast_with_evidence(
     core.ctors = lowerer.ctors;
     core.dicts = lowerer.dicts;
     core.operations = lowerer.operations;
+    if let (Some(class_env), Some(interner)) = (class_env, interner) {
+        core.builtin_dictionaries =
+            super::operators::BuiltinDictionaries::from_class_env(class_env, interner);
+    }
     if let Some(records) = records {
         core.accepted_mismatches = records.accepted_mismatches.clone();
     }
@@ -235,14 +239,15 @@ enum Seen {
 struct CallSiteInstantiations<'a> {
     hm_expr_types: &'a HashMap<ExprId, InferType>,
     user_fns: &'a std::collections::HashSet<Identifier>,
+    evidence: Option<&'a crate::types::evidence::EvidenceMap>,
     enclosing: Option<Identifier>,
     seen: HashMap<Identifier, Seen>,
     /// The types a function calls itself at.
     self_calls: HashMap<Identifier, Vec<InferType>>,
     /// Parameter names of each function, in declaration order.
     params: HashMap<Identifier, Vec<Identifier>>,
-    /// Functions that declare a constrained type parameter, and so receive
-    /// dictionaries.
+    /// Functions that receive dictionaries, for a declared bound or for one
+    /// inference found.
     constrained: std::collections::HashSet<Identifier>,
     /// The *generalized* type of each parameter, read from an occurrence of it
     /// inside its own function's body.
@@ -256,9 +261,13 @@ struct CallSiteInstantiations<'a> {
 
 impl<'ast> crate::ast::visit::Visitor<'ast> for CallSiteInstantiations<'_> {
     fn visit_stmt(&mut self, stmt: &'ast Statement) {
-        if let Statement::Function { name, parameters, type_params, .. } = stmt {
+        if let Statement::Function { name, parameters, type_params, id, .. } = stmt {
             self.params.insert(*name, parameters.clone());
-            if type_params.iter().any(|param| !param.constraints.is_empty()) {
+            let inferred = self
+                .evidence
+                .and_then(|evidence| evidence.definition(*id))
+                .is_some_and(|definition| !definition.params.is_empty());
+            if inferred || type_params.iter().any(|param| !param.constraints.is_empty()) {
                 self.constrained.insert(*name);
             }
             let outer = self.enclosing.replace(*name);
@@ -356,8 +365,8 @@ pub(super) struct AstLowerer<'a> {
     pub(super) user_function_names: std::collections::HashSet<Identifier>,
     /// The definitions with evidence parameters whose bodies are being
     /// lowered, innermost last. A call to one of them that raised no
-    /// predicate passes it nothing, which in `Emit` mode is an internal error
-    /// (KI-101).
+    /// predicate passes it nothing, which in `Emit` mode is an internal
+    /// error.
     pub(super) constrained_bodies: Vec<Identifier>,
     /// Set by [`Self::evidence_dict_params`] for the definition whose body
     /// is lowered next.
@@ -515,6 +524,7 @@ impl<'a> AstLowerer<'a> {
         let mut visitor = CallSiteInstantiations {
             hm_expr_types: self.hm_expr_types,
             user_fns: &self.user_function_names,
+            evidence: self.evidence,
             enclosing: None,
             seen: HashMap::new(),
             self_calls: HashMap::new(),
@@ -539,10 +549,8 @@ impl<'a> AstLowerer<'a> {
             // sends `result_directed_two_dictionaries.flx` to the wrong
             // instance and it prints `7` for a `String`.
             //
-            // Nothing is lost by the exclusion. This exists to undo what
-            // generalizing an *unconstrained* definition costs, and a
-            // constrained one is not generalized yet (that is B2, behind the
-            // evidence translation).
+            // Nothing is lost by the exclusion: `passes::spec_dicts` copies such
+            // a function for its types and its dictionaries together.
             if visitor_constrained.contains(&name) {
                 continue;
             }

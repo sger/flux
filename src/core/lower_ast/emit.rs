@@ -245,7 +245,7 @@ impl AstLowerer<'_> {
                     callee_span,
                     &format!(
                         "it calls `{callee_name}`, which takes dictionaries, but raised no \
-                         predicate there (KI-101)"
+                         predicate there"
                     ),
                 );
             }

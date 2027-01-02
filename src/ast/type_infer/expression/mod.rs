@@ -31,6 +31,7 @@ impl<'a> InferCtx<'a> {
             .or_else(|| self.env.lookup(name).cloned())
             .or_else(|| self.resolved_class_method_scheme(name))
         {
+            self.record_group_use(&scheme, expr);
             return self.instantiate_use(scheme, Some(expr.expr_id()), expr.span());
         }
 
@@ -44,7 +45,12 @@ impl<'a> InferCtx<'a> {
         if self.known_flow_names.contains(&name) {
             self.emit_missing_flow_hm_signature(name, expr.span());
         }
-        self.alloc_fallback_var()
+        let ty = self.alloc_fallback_var();
+        // A call of it knows the types of its arguments.
+        if !called {
+            self.mark_untyped(&ty);
+        }
+        ty
     }
 
     /// The scheme of the class method the name `name` resolves to.

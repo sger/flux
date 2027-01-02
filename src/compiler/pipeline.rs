@@ -99,6 +99,7 @@ impl Compiler {
 
         // Phase 3: Type inference
         let ti = time("type inference", || self.phase_type_inference(program));
+        self.declare_evidence_dictionary_globals();
 
         // Phase 4: IR lowering (uses the possibly-optimized program)
         let effective_program = ti.final_program.as_ref();

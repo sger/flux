@@ -79,6 +79,14 @@ impl<'a> InferCtx<'a> {
             Indexing::NotACollection if collection.is_concrete() => self.env.alloc_infer_type_var(),
             // So has a name that isn't bound.
             Indexing::Unknown if self.is_unbound_name(left) => self.alloc_fallback_var(),
+            // @KI-321: nothing will say more of the result of an old builtin.
+            // The compiler warns about it where it is called.
+            Indexing::Unknown if self.is_untyped(&collection) => {
+                self.records.accepted_mismatches.insert(span);
+                let element = self.env.alloc_infer_type_var();
+                self.mark_untyped(&element);
+                element
+            }
             _ => self.emit_index_predicate(&collection, &index_ty, key, span),
         };
         InferType::App(TypeConstructor::Option, vec![element])
@@ -124,6 +132,7 @@ impl<'a> InferCtx<'a> {
     /// nothing and keeps the predicates: [`Self::discharge_index_predicate`]
     /// says what is wrong with one.
     pub(in crate::ast::type_infer) fn solve_index_predicates(&mut self, window: CaptureWindow) {
+        self.detach_untyped_elements(window);
         let pending: Vec<(Vec<InferType>, IndexKey)> = self.class_constraints.simple
             [window.simple..]
             .iter()
@@ -150,6 +159,35 @@ impl<'a> InferCtx<'a> {
             });
             if unsolved.is_empty() || unsolved.len() == before {
                 return;
+            }
+        }
+    }
+
+    /// Separate the element of each index into an old builtin's result from the
+    /// predicate, which nothing will ever solve.
+    ///
+    /// @KI-321: a function that returned such an element as its `a` could then
+    /// not be generic over `a`.
+    fn detach_untyped_elements(&mut self, window: CaptureWindow) {
+        if self.unchecked_vars.untyped.is_empty() {
+            return;
+        }
+        for position in window.simple..self.class_constraints.simple.len() {
+            let predicate = &self.class_constraints.simple[position];
+            let (Some(key), [collection, _, element]) =
+                (predicate.index_key(), predicate.type_args.as_slice())
+            else {
+                continue;
+            };
+            let (collection, element) = (self.settled_type(collection), element.clone());
+            if matches!(Indexing::of(&collection, key), Indexing::Unknown)
+                && self.is_untyped(&collection)
+                && !self.is_untyped(&element)
+            {
+                self.mark_untyped(&element);
+                let detached = self.env.alloc_infer_type_var();
+                self.mark_untyped(&detached);
+                self.class_constraints.simple[position].type_args[2] = detached;
             }
         }
     }
@@ -188,12 +226,14 @@ impl<'a> InferCtx<'a> {
                     format!("This indexes a value of type `{collection}`, which is no collection."),
                 );
             }
-            Indexing::Unknown => {
-                // @KI-321: not reported, because it can be a correct program:
-                // some old builtins have no type, and another module can call
-                // a helper that isn't generic.
+            // @KI-321: the same, of a helper that was given such a result.
+            Indexing::Unknown if self.is_untyped(&collection) => {
                 self.records.accepted_mismatches.insert(constraint.span);
             }
+            Indexing::Unknown => self.report_invalid_indexing(
+                constraint.span,
+                "Cannot tell which type this indexes, so its elements have no type.".to_string(),
+            ),
         }
     }
 

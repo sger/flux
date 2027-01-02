@@ -56,6 +56,9 @@ pub struct QuantifySpec<'a> {
     /// Whether the monomorphism restriction applies — see
     /// [`monomorphism_restriction`].
     pub restriction: MonoRestriction,
+    /// Whether the signature writes the binding's class constraints, which
+    /// then are all that it may need.
+    pub is_context_declared: bool,
     /// Whether the binding is a method of an instance, whose dictionary
     /// parameters are that instance's context.
     pub is_instance_method: bool,
@@ -407,8 +410,7 @@ fn collect_scheme_constraints(
     // A signature that names *no* bound is the other case: nothing was
     // specified, so inference still supplies the context, which is what keeps
     // `fn list_size<a>(value: List<a>)` working.
-    let declared_context = spec.restriction == MonoRestriction::Generalize
-        && constraints.iter().any(|c| c.origin == WantedClassConstraintOrigin::ExplicitBound);
+    let declared_context = spec.is_context_declared;
 
     let mut result: Vec<SchemeConstraint> = Vec::new();
     for constraint in retained {
@@ -762,16 +764,22 @@ pub(crate) fn ambiguous_uses(
             c.type_args.iter().flat_map(InferType::free_vars).any(|var| !determined.contains(&var))
         })
         .map(|constraint| {
-            let class = interner.resolve(constraint.class_name);
-            let diagnostic = diagnostic_for(&UNDETERMINED_CLASS_PARAMETER)
-                .with_span(constraint.span)
-                .with_message(format!(
-                    "Cannot determine which `{class}` instance this needs: nothing in \
-                     this definition fixes its type."
-                ));
+            let diagnostic = undetermined_parameter(&constraint, interner);
             (constraint, diagnostic)
         })
         .collect()
+}
+
+/// E459 for a predicate over a type that nothing determines.
+pub(crate) fn undetermined_parameter(
+    constraint: &WantedClassConstraint,
+    interner: &Interner,
+) -> Diagnostic {
+    let class = interner.resolve(constraint.class_name);
+    diagnostic_for(&UNDETERMINED_CLASS_PARAMETER).with_span(constraint.span).with_message(format!(
+        "Cannot determine which `{class}` instance this needs: nothing in this definition \
+         fixes its type."
+    ))
 }
 
 fn ambiguous_bound_diagnostics(
@@ -864,6 +872,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_context_declared: false,
             is_instance_method: false,
         });
 
@@ -888,6 +897,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_context_declared: false,
             is_instance_method: false,
         });
 
@@ -914,6 +924,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_context_declared: true,
             is_instance_method: false,
         });
 
@@ -940,6 +951,7 @@ mod tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_context_declared: false,
             is_instance_method: false,
         });
 
@@ -961,6 +973,7 @@ mod tests {
             class_env: Some(&class_env),
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_context_declared: false,
             is_instance_method: false,
         });
 
@@ -1015,6 +1028,7 @@ mod quantification_decision_tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Generalize,
+            is_context_declared: false,
             is_instance_method: false,
         });
 
@@ -1059,6 +1073,7 @@ mod quantification_decision_tests {
             class_env: None,
             interner: &interner,
             restriction: MonoRestriction::Restricted,
+            is_context_declared: false,
             is_instance_method: false,
         });
 

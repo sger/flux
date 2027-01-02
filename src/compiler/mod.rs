@@ -1411,6 +1411,12 @@ pub struct Compiler {
     /// The copies the CFG compiler couldn't compile. Their callers fall back
     /// to the AST compiler, which calls the function they were copied from.
     uncompiled_copies: HashSet<Symbol>,
+    /// The copies of overloaded functions, by the function and the dictionaries
+    /// each is for.
+    dictionary_copies: HashMap<(Symbol, String), Symbol>,
+    /// The dictionaries of built-in types, which a key in `dictionary_copies`
+    /// writes by name only.
+    builtin_dictionaries: crate::core::operators::BuiltinDictionaries,
     /// When true, emit OpEnterCC at function entry for profiling.
     profiling: bool,
     /// Cost centre metadata accumulated during compilation.
@@ -2024,6 +2030,8 @@ impl Compiler {
             type_optimize: false,
             planned_copies: Vec::new(),
             uncompiled_copies: HashSet::new(),
+            dictionary_copies: HashMap::new(),
+            builtin_dictionaries: Default::default(),
             profiling: false,
             cost_centre_infos: Vec::new(),
             class_env: crate::types::class_env::ClassEnv::new(),
@@ -2135,8 +2143,11 @@ impl Compiler {
         // solved (a merged program has its ids shifted), so its evidence is
         // solved again with the types above. The diagnostics are dropped: each
         // unit's compile already reported them for the same source.
-        let _ =
-            self.solve_class_constraints(&hm_final.class_constraints, &hm_final.class_method_calls);
+        let _ = self.solve_class_constraints(
+            &hm_final.class_constraints,
+            &hm_final.class_method_calls,
+            false,
+        );
     }
 
     #[allow(clippy::result_large_err)]

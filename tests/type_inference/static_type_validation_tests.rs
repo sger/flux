@@ -1878,9 +1878,8 @@ fn main() -> String {
 }
 
 /// Each polymorphic use is recorded under its expression's id with one
-/// argument per quantifier, an effect row included. A monomorphic name has no
-/// entry, nor has a recursive call, unless the function's signature is written
-/// in full: then the call instantiates it, at the function's own variables.
+/// argument per quantifier, an effect row included. A recursive call is at the
+/// function's own variables. A monomorphic name has no entry.
 #[test]
 fn a_polymorphic_use_records_its_type_arguments() {
     let (result, program, interner) = infer(
@@ -1920,9 +1919,19 @@ fn asks() -> String with Ask { each(1, 2, once) }
     };
 
     assert_eq!(uses_of("once"), [None]);
-    assert_eq!(uses_of("repeat"), [None]);
+    let [Some(repeat)] = uses_of("repeat")[..] else {
+        panic!("the recursive call is recorded: {:?}", uses_of("repeat"));
+    };
+    let own: Vec<_> = repeat.args.iter().zip(&repeat.scheme.forall).collect();
+    assert!(!own.is_empty(), "`repeat` is generic");
+    for (arg, var) in own {
+        match arg {
+            TypeArg::Type(ty) => assert_eq!(ty, &InferType::Var(*var)),
+            TypeArg::Row(row) => assert_eq!(row.tail(), Some(*var)),
+        }
+    }
     let [Some(recursive), Some(outer)] = uses_of("each")[..] else {
-        panic!("both calls instantiate a written signature: {:?}", uses_of("each"));
+        panic!("both calls are recorded: {:?}", uses_of("each"));
     };
     assert_eq!(recursive.args.len(), recursive.scheme.forall.len());
     assert_eq!(outer.args.len(), outer.scheme.forall.len());

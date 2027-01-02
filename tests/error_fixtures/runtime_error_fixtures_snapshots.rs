@@ -98,12 +98,7 @@ fn build_runtime_transcript(workspace_root: &Path, flux_bin: &Path, fixture_rel:
 
 /// Snapshot every fixture under `fixtures_rel` by *running* it on the VM.
 ///
-/// Split out so the generics corpus can reuse it. A gap whose only symptom is
-/// at run time — an operator that ignores an instance (KI-366), say — compiles
-/// cleanly, so the compile-only `examples_generics` snapshot records it as
-/// `ok` and pins nothing. This is the harness that can see it.
-///
-/// VM only: a gap can crash the native backend.
+/// VM only: a program that fails can crash the native backend.
 fn snapshot_runtime_dir(fixtures_rel: &str, snapshot_dir: &str) {
     let (_lock, _guard) = diagnostics_env::with_no_color(Some("1"));
 
@@ -139,14 +134,6 @@ fn snapshot_runtime_dir(fixtures_rel: &str, snapshot_dir: &str) {
 #[test]
 fn runtime_error_fixtures_snapshot() {
     snapshot_runtime_dir("tests/programs/runtime_errors", "../snapshots/runtime_error_fixtures");
-}
-
-#[test]
-fn generics_runtime_fixtures_snapshot() {
-    snapshot_runtime_dir(
-        "tests/programs/generics/failing/runtime",
-        "../snapshots/generics_runtime",
-    );
 }
 
 /// The type checker now catches boundary argument mismatches at compile time

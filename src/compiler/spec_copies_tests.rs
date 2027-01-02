@@ -110,9 +110,9 @@ fn copies_for_a_dictionary_are_compiled_and_select_no_method() {
 
     let origin = asm(&compiler, "count_below");
     assert!(origin.contains("OpTupleIndex"), "the origin selects its method:\n{origin}");
-    let copy = asm(&compiler, "count_below$s1");
+    let copy = asm(&compiler, "count_below$d1");
     assert!(!copy.contains("OpTupleIndex"), "the copy selects no method:\n{copy}");
-    let wrapper = asm(&compiler, "count_from$s1");
+    let wrapper = asm(&compiler, "count_from$d1");
     assert!(!wrapper.contains("OpTupleIndex"), "the wrapper's copy selects nothing:\n{wrapper}");
 }
 

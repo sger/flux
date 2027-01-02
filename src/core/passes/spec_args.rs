@@ -1,14 +1,14 @@
-//! Proposal 0212: copies of a recursive function for the lambda, top-level
-//! function (S1) or class dictionary (S2) a call gives it.
+//! Proposal 0212: copies of a recursive function for the lambda or top-level
+//! function a call gives it. Those for a class dictionary are made by
+//! [`super::spec_dicts`].
 //!
 //! A top-level function that passes a parameter on to itself unchanged, and
-//! otherwise only calls it or selects methods from it, calls a closure at
-//! every step. For a call that gives that parameter a known argument, this
-//! pass makes a new top-level function, `<name>$s<n>`: a copy with the
-//! argument in place of the parameter, and a lambda's free variables as
-//! parameters at the end. The call then calls the copy. For a dictionary,
-//! each method selection in the copy is replaced by the method; the
-//! simplification round that follows reduces each call of the argument.
+//! otherwise only calls it, calls a closure at every step. For a call that
+//! gives that parameter a known argument, this pass makes a new top-level
+//! function, `<name>$s<n>`: a copy with the argument in place of the parameter,
+//! and a lambda's free variables as parameters at the end. The call then calls
+//! the copy, and the simplification round that follows reduces each call of the
+//! argument.
 //!
 //! The copy is top-level, not a local function at the call site, because
 //! borrow inference covers top-level functions only: a local copy would take
@@ -19,19 +19,18 @@
 //! variables of the function it is written in, which become parameters of the
 //! copy too. [`CopyTypes`] holds both.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::core::{
-    CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CorePat, CorePrimOp, CoreProgram,
-    CoreType, CoreVarRef, TypeId, TypeTable, type_of::pattern_binders,
+    CoreBinder, CoreBinderId, CoreDef, CoreExpr, CoreHandler, CorePat, CoreProgram, CoreType,
+    CoreVarRef, TypeId, TypeTable, type_of::pattern_binders,
 };
 use crate::diagnostics::position::Span;
 use crate::shared::opt_bisect;
-use crate::syntax::Identifier;
 use crate::syntax::interner::Interner;
 use crate::types::{TypeVarId, kind::Kind};
 
-use super::helpers::{expr_size, subst};
+use super::helpers::expr_size;
 use super::lint::type_scope::{Quantified, escaped, quantified};
 use super::type_beta;
 use super::type_layers::is_unchecked;
@@ -48,12 +47,12 @@ const MAX_FUNCTION_SIZE: usize = 400;
 /// once for each call of the parameter.
 const MAX_LAMBDA_SIZE: usize = 200;
 
-/// Whether `name` is that of a copy this pass made, or of a function a
-/// backend split from one (`<name>$s1$cont$2`). `$` is in no Flux
+/// Whether `name` is that of a copy this pass or [`super::spec_dicts`] made, or
+/// of a function a backend split from one (`<name>$s1$cont$2`). `$` is in no Flux
 /// identifier, so no function the program defines has such a name.
 pub(crate) fn is_copy_name(name: &str) -> bool {
     name.split('$').skip(1).any(|part| {
-        part.strip_prefix('s')
+        part.strip_prefix(['s', 'd'])
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     })
 }
@@ -88,12 +87,6 @@ pub(super) fn specialise_arguments(
                 _ => None,
             })
             .collect(),
-        dictionaries: program
-            .defs
-            .iter()
-            .filter(|def| def.is_dict_def)
-            .map(|def| (def.name, def.clone()))
-            .collect(),
         copies: HashMap::new(),
         shared: HashMap::new(),
         new_defs: Vec::new(),
@@ -119,63 +112,53 @@ pub(super) fn specialise_arguments(
     !pass.copies.is_empty()
 }
 
-/// What a parameter a function can be copied for holds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum SlotKind {
-    /// A function, called with this many arguments (S1).
-    Function(usize),
-    /// A class dictionary, whose methods the body selects (S2).
-    Dictionary,
-}
-
 /// A function that can be copied, and the positions of the parameters it can
-/// be copied for.
+/// be copied for, each with the number of arguments it is called with.
 struct Candidate {
     arity: usize,
-    slots: Vec<(usize, SlotKind)>,
+    slots: Vec<(usize, usize)>,
 }
 
 /// The candidates of `program`. A parameter qualifies when the function only
-/// calls it, selects from it or passes it on: to itself in the same position,
-/// or to another candidate in a position of the same kind. The second case,
-/// a function such as `insert` that hands its dictionary to `ins`, is settled
-/// by iterating until no parameter is added.
+/// calls it or passes it on: to itself in the same position, or to another
+/// candidate that calls it with as many arguments. The second case, a function
+/// that hands its callback to a helper, is settled by iterating until no
+/// parameter is added.
 fn candidates(program: &CoreProgram) -> HashMap<CoreBinderId, Candidate> {
     let scans: Vec<(CoreBinderId, Scan)> = program
         .defs
         .iter()
         .filter_map(|def| scan(def).map(|found| (def.binder.id, found)))
         .collect();
-    let mut kinds: HashMap<(CoreBinderId, usize), SlotKind> = HashMap::new();
+    let mut arities: HashMap<(CoreBinderId, usize), usize> = HashMap::new();
     loop {
         let mut added = false;
         for (id, found) in &scans {
             for slot in 0..found.params.len() {
-                if kinds.contains_key(&(*id, slot)) || !found.passed_on[slot] {
+                if arities.contains_key(&(*id, slot)) || !found.passed_on[slot] {
                     continue;
                 }
-                let own = match (found.call_arity[slot], found.selected[slot]) {
-                    (Some(_), true) | (Some(None), false) => continue,
-                    (Some(Some(arity)), false) => Some(SlotKind::Function(arity)),
-                    (None, true) => Some(SlotKind::Dictionary),
-                    (None, false) => None,
+                let own = match found.call_arity[slot] {
+                    Some(None) => continue,
+                    Some(arity) => arity,
+                    None => None,
                 };
                 if found.forwards[slot].is_empty() && (own.is_none() || found.self_calls == 0) {
                     continue;
                 }
                 let Some(passed) = found.forwards[slot]
                     .iter()
-                    .map(|target| kinds.get(target).copied())
+                    .map(|target| arities.get(target).copied())
                     .collect::<Option<Vec<_>>>()
                 else {
                     continue;
                 };
                 let mut all = own.into_iter().chain(passed);
-                let Some(kind) = all.next() else {
+                let Some(arity) = all.next() else {
                     continue;
                 };
-                if all.all(|other| other == kind) {
-                    kinds.insert((*id, slot), kind);
+                if all.all(|other| other == arity) {
+                    arities.insert((*id, slot), arity);
                     added = true;
                 }
             }
@@ -186,8 +169,8 @@ fn candidates(program: &CoreProgram) -> HashMap<CoreBinderId, Candidate> {
     }
     let mut found: HashMap<CoreBinderId, Candidate> = HashMap::new();
     for (id, scanned) in &scans {
-        let slots: Vec<(usize, SlotKind)> = (0..scanned.params.len())
-            .filter_map(|slot| kinds.get(&(*id, slot)).map(|kind| (slot, *kind)))
+        let slots: Vec<(usize, usize)> = (0..scanned.params.len())
+            .filter_map(|slot| arities.get(&(*id, slot)).map(|arity| (slot, *arity)))
             .collect();
         if !slots.is_empty() {
             found.insert(*id, Candidate { arity: scanned.params.len(), slots });
@@ -211,7 +194,6 @@ fn scan(def: &CoreDef) -> Option<Scan> {
         params: params.iter().map(|param| param.id).collect(),
         passed_on: vec![true; params.len()],
         call_arity: vec![None; params.len()],
-        selected: vec![false; params.len()],
         forwards: vec![Vec::new(); params.len()],
         self_calls: 0,
         escapes: false,
@@ -226,15 +208,11 @@ struct Scan {
     params: Vec<CoreBinderId>,
     /// Whether every call of the function to itself passes the parameter on
     /// in its own position, and the body uses it nowhere else but as a
-    /// callee, the dictionary of a selection or an argument to another
-    /// function.
+    /// callee or an argument to another function.
     passed_on: Vec<bool>,
     /// `None` until the parameter is called; then `Some` of the number of
     /// arguments, or `Some(None)` once two calls disagree.
     call_arity: Vec<Option<Option<usize>>>,
-    /// The body selects a field from the parameter: a method or a
-    /// superclass dictionary.
-    selected: Vec<bool>,
     /// The functions the parameter is passed to, with its position there.
     forwards: Vec<Vec<(CoreBinderId, usize)>>,
     self_calls: usize,
@@ -286,10 +264,6 @@ impl Scan {
                     }
                 }
             }
-            CoreExpr::TupleField { object, .. } if self.param(object).is_some() => {
-                let slot = self.param(object).expect("checked by the guard");
-                self.selected[slot] = true;
-            }
             CoreExpr::Var { var, .. } => {
                 if var.binder == Some(self.me) {
                     self.escapes = true;
@@ -313,13 +287,10 @@ struct Specialiser<'a> {
     origins: HashMap<CoreBinderId, CoreDef>,
     globals: HashSet<CoreBinderId>,
     functions: HashMap<CoreBinderId, Function>,
-    /// The dictionary definitions, by name: a call names its dictionary
-    /// argument, which is defined after lowering.
-    dictionaries: HashMap<Identifier, CoreDef>,
     copies: HashMap<CoreBinderId, usize>,
-    /// The copy made for a candidate, a position and an argument with no
-    /// free variables, which every call with the same argument shares.
-    shared: HashMap<(CoreBinderId, usize, Shared), SharedCopy>,
+    /// The copy made for a candidate, a position and a top-level function, which
+    /// every call with that function there shares.
+    shared: HashMap<(CoreBinderId, usize, CoreBinderId), SharedCopy>,
     new_defs: Vec<CoreDef>,
     /// The type variables the definition being rewritten binds.
     quantified: Quantified,
@@ -383,15 +354,6 @@ struct SharedCopy {
 enum Known {
     Lambda,
     Function(CoreBinderId),
-    Dictionary(String),
-}
-
-/// An argument with no free variables, which copies can share.
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Shared {
-    Function(CoreBinderId),
-    /// The dictionary, written out with each definition's name.
-    Dictionary(String),
 }
 
 impl Specialiser<'_> {
@@ -446,8 +408,9 @@ impl Specialiser<'_> {
             return;
         }
         let slots = candidate.slots.clone();
-        for (slot, kind) in slots {
-            if let Some(call) = self.specialise(origin, slot, kind, func, args, scope, *span) {
+        for (slot, call_arity) in slots {
+            if let Some(call) = self.specialise(origin, slot, call_arity, func, args, scope, *span)
+            {
                 *expr = call;
                 return;
             }
@@ -484,28 +447,26 @@ impl Specialiser<'_> {
         &mut self,
         origin: CoreBinderId,
         slot: usize,
-        kind: SlotKind,
+        call_arity: usize,
         func: &CoreExpr,
         args: &[CoreExpr],
         scope: &Scope,
         span: Span,
     ) -> Option<CoreExpr> {
         let arg = &args[slot];
-        let known = match (kind, arg.untyped()) {
-            (SlotKind::Function(call_arity), CoreExpr::Lam { params, .. })
+        let known = match arg.untyped() {
+            CoreExpr::Lam { params, .. }
                 if params.len() == call_arity
                     && expr_size(arg) <= MAX_LAMBDA_SIZE
                     && !contains_return(arg) =>
             {
                 Known::Lambda
             }
-            (
-                SlotKind::Function(call_arity),
-                CoreExpr::Var { var: CoreVarRef { binder: Some(function), .. }, .. },
-            ) if self.functions.get(function).is_some_and(|known| known.arity == call_arity) => {
+            CoreExpr::Var { var: CoreVarRef { binder: Some(function), .. }, .. }
+                if self.functions.get(function).is_some_and(|known| known.arity == call_arity) =>
+            {
                 Known::Function(*function)
             }
-            (SlotKind::Dictionary, _) => Known::Dictionary(self.dictionary_key(arg)?),
             _ => return None,
         };
         let kept_args = args.iter().enumerate().filter(|&(index, _)| index != slot);
@@ -514,13 +475,12 @@ impl Specialiser<'_> {
         let origin_def = self.origins[&origin].clone();
         let signature = self.signature(&origin_def);
         let tys = type_args(func);
-        let shared = match &known {
+        let shared = match known {
             Known::Lambda => None,
-            Known::Function(function) => Some(Shared::Function(*function)),
-            Known::Dictionary(key) => Some(Shared::Dictionary(key.clone())),
+            Known::Function(function) => Some(function),
         };
-        if let Some(key) = &shared
-            && let Some(copy) = self.shared.get(&(origin, slot, key.clone()))
+        if let Some(function) = shared
+            && let Some(copy) = self.shared.get(&(origin, slot, function))
         {
             let slot_ty = signature.as_ref().map(|signature| signature.param_at(slot, tys));
             let tys = shared_type_args(copy, tys, slot_ty);
@@ -535,7 +495,7 @@ impl Specialiser<'_> {
                 .into_iter()
                 .map(|id| scope.get(&id).cloned())
                 .collect::<Option<Vec<_>>>()?,
-            Known::Function(_) | Known::Dictionary(_) => Vec::new(),
+            Known::Function(_) => Vec::new(),
         };
 
         let name = format!("{}$s{}", self.interner.resolve(origin_def.name), made + 1);
@@ -547,17 +507,10 @@ impl Specialiser<'_> {
                 let (arg, types) = self.lambda_types(arg, &mut free, slot, signature.as_ref(), tys);
                 (arg, CoreType::UNKNOWN, types)
             }
-            Known::Function(_) | Known::Dictionary(_) => {
-                self.shared_types(arg, slot, signature.as_ref())
-            }
+            Known::Function(_) => self.shared_types(arg, slot, signature.as_ref()),
         };
         let copy = CoreBinder::new(fresh_id(self.next_id), name_id);
-        let mut def = self.copy_of(&origin_def, slot, arg, &free, copy, &types);
-        if let Known::Dictionary(_) = known
-            && !self.resolve_methods(&origin_def, &mut def)
-        {
-            return None;
-        }
+        let def = self.copy_of(&origin_def, slot, arg, &free, copy, &types);
         if !opt_bisect::allow("spec_args", || format!("make {name}")) {
             return None;
         }
@@ -566,7 +519,7 @@ impl Specialiser<'_> {
         self.globals.insert(copy.id);
         self.copies.insert(origin, made + 1);
         let free_binders: Vec<CoreBinder> = free.iter().map(|(binder, _)| *binder).collect();
-        let Some(key) = shared else {
+        let Some(function) = shared else {
             let tys = types.args(tys, |param| param.at_call.clone());
             return Some(call(&copy, func, tys, kept_args, &free_binders, span));
         };
@@ -574,7 +527,7 @@ impl Specialiser<'_> {
         let slot_ty = signature.as_ref().map(|signature| signature.param_at(slot, tys));
         let tys = shared_type_args(&copy, tys, slot_ty);
         let call = call(&copy.binder, func, tys, kept_args, &free_binders, span);
-        self.shared.insert((origin, slot, key), copy);
+        self.shared.insert((origin, slot, function), copy);
         Some(call)
     }
 
@@ -677,8 +630,8 @@ impl Specialiser<'_> {
         (arg, unifier.resolved(&arg_ty), CopyTypes { fixed, params })
     }
 
-    /// `arg`, a top-level function or a dictionary, at type arguments that are
-    /// new variables, which `own` collects, and its type.
+    /// `arg`, a top-level function, at type arguments that are new variables,
+    /// which `own` collects, and its type.
     fn general(
         &mut self,
         arg: &CoreExpr,
@@ -686,33 +639,6 @@ impl Specialiser<'_> {
         own: &mut Vec<(TypeVarId, Kind)>,
     ) -> (CoreExpr, CoreType) {
         let span = arg.span();
-        let dictionary = self.dictionary_of(arg).map(|(def, args)| (def.binder.ty, args));
-        if let Some((ty, args)) = dictionary {
-            let (_, ty) = self.instance(ty, unifier, own);
-            let named = |expr: &CoreExpr, ty: &CoreType, types: &mut TypeTable| {
-                let expr = Box::new(expr.untyped().clone());
-                CoreExpr::Typed { expr, ty: types.intern(ty.clone()), span }
-            };
-            let (CoreExpr::App { func, .. }, CoreType::Function(context, _, result)) =
-                (arg.untyped(), &ty)
-            else {
-                return (named(arg, &ty, self.types), ty);
-            };
-            let func = Box::new(named(func, &ty, self.types));
-            let args = args
-                .iter()
-                .enumerate()
-                .map(|(index, arg)| {
-                    let (arg, ty) = self.general(arg, unifier, own);
-                    if let Some(needed) = context.get(index) {
-                        unifier.unify(needed, &ty);
-                    }
-                    arg
-                })
-                .collect();
-            let result = result.as_ref().clone();
-            return (CoreExpr::App { func, args, span }, result);
-        }
         let ty = callee(arg).and_then(|function| self.functions.get(&function)?.ty);
         let (vars, ty) = self.instance(ty, unifier, own);
         let mut expr = arg.untyped().clone();
@@ -759,7 +685,7 @@ impl Signature {
     }
 }
 
-fn split_forall(ty: &CoreType) -> (&[(TypeVarId, Kind)], &CoreType) {
+pub(super) fn split_forall(ty: &CoreType) -> (&[(TypeVarId, Kind)], &CoreType) {
     match ty {
         CoreType::Forall(vars, body) => (vars, body),
         ty => (&[], ty),
@@ -767,7 +693,7 @@ fn split_forall(ty: &CoreType) -> (&[(TypeVarId, Kind)], &CoreType) {
 }
 
 /// The type arguments a call gives its callee.
-fn type_args(func: &CoreExpr) -> &[CoreType] {
+pub(super) fn type_args(func: &CoreExpr) -> &[CoreType] {
     match func {
         CoreExpr::TyApp { tys, .. } => tys,
         CoreExpr::Typed { expr, .. } | CoreExpr::TyLam { expr, .. } => type_args(expr),
@@ -790,159 +716,6 @@ fn shared_type_args(
     }
     // A variable the argument's type doesn't say can be any type.
     copy.types.args(tys, |param| found.get(&param.var).cloned().unwrap_or(CoreType::UNKNOWN))
-}
-
-impl Specialiser<'_> {
-    /// The definition `expr` names as a dictionary, with the dictionaries it
-    /// is applied to: `__dict_Eq_Int`, or `__dict_Ord_Int(__dict_Eq_Int)`.
-    fn dictionary_of<'e>(&self, expr: &'e CoreExpr) -> Option<(&CoreDef, &'e [CoreExpr])> {
-        let (var, args): (&CoreVarRef, &[CoreExpr]) = match expr.untyped() {
-            CoreExpr::Var { var, .. } => (var, &[]),
-            CoreExpr::App { func, args, .. } => match func.untyped() {
-                CoreExpr::Var { var, .. } => (var, args.as_slice()),
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let def = self.dictionaries.get(&var.name)?;
-        if var.binder.is_some_and(|id| id != def.binder.id) {
-            return None;
-        }
-        let context = match def.expr.untyped() {
-            CoreExpr::Lam { params, .. } => params.len(),
-            _ => 0,
-        };
-        (context == args.len()).then_some((def, args))
-    }
-
-    /// `expr` written out, when it is a dictionary built only from
-    /// dictionary definitions.
-    fn dictionary_key(&self, expr: &CoreExpr) -> Option<String> {
-        let (def, args) = self.dictionary_of(expr)?;
-        let args = args.iter().map(|arg| self.dictionary_key(arg)).collect::<Option<Vec<_>>>()?;
-        Some(format!("{:?}({})", def.name, args.join(",")))
-    }
-
-    /// Field `index` of the dictionary `dict`, with the dictionaries the
-    /// definition is applied to in place of its parameters, at the types
-    /// `dict` has.
-    fn field(&mut self, dict: &CoreExpr, index: usize) -> Option<CoreExpr> {
-        let (def, args) = self.dictionary_of(dict)?;
-        let ty = def.binder.ty;
-        let (params, mut body): (&[CoreBinder], &CoreExpr) = match def.expr.untyped() {
-            CoreExpr::Lam { params, body, .. } => (params, body.untyped()),
-            other => (&[], other),
-        };
-        let mut lets: HashMap<CoreBinderId, &CoreExpr> = HashMap::new();
-        while let CoreExpr::Let { var, rhs, body: rest, .. } = body {
-            lets.insert(var.id, rhs);
-            body = rest.untyped();
-        }
-        let CoreExpr::PrimOp { op: CorePrimOp::MakeTuple, args: fields, .. } = body else {
-            return None;
-        };
-        let mut field = fields.get(index)?;
-        if let CoreExpr::Var { var: CoreVarRef { binder: Some(id), .. }, .. } = field.untyped()
-            && let Some(rhs) = lets.get(id)
-        {
-            field = rhs;
-        }
-        let mut field = field.clone();
-        let params = params.to_vec();
-        if let Some(ty) = ty {
-            let instance = self.type_args_of_dictionary(ty, dict);
-            type_beta::substitute(&mut field, &instance, self.types);
-        }
-        for (param, arg) in params.iter().zip(args) {
-            field = subst(field, param.id, arg);
-        }
-        Some(field)
-    }
-
-    /// What each type parameter of a dictionary definition of type `ty` is in
-    /// `dict`, a use of it.
-    fn type_args_of_dictionary(&self, ty: TypeId, dict: &CoreExpr) -> HashMap<TypeVarId, CoreType> {
-        let (vars, body) = split_forall(self.types.get(ty));
-        let mut found = HashMap::new();
-        if vars.is_empty() {
-            return found;
-        }
-        let vars: BTreeSet<TypeVarId> = vars.iter().map(|(var, _)| *var).collect();
-        // Generated code names a dictionary without type arguments, and
-        // records the type it has there.
-        let used = match dict.untyped() {
-            CoreExpr::App { func, .. } => recorded_type(func),
-            _ => recorded_type(dict),
-        };
-        if let Some(used) = used {
-            body.match_instance(self.types.get(used), &vars, &mut found);
-        }
-        for var in vars {
-            found.entry(var).or_insert(CoreType::UNKNOWN);
-        }
-        found
-    }
-
-    /// Replaces each method or superclass selection from a known dictionary
-    /// in `copy` with the field it selects. False when one can't be, or when
-    /// the copy would build more dictionaries than `origin` does: a method
-    /// of `Ord<List<List<Int>>>` builds `Ord<List<Int>>` at each call, where
-    /// the call it replaces built the whole dictionary once.
-    fn resolve_methods(&mut self, origin: &CoreDef, copy: &mut CoreDef) -> bool {
-        let CoreExpr::Lam { body, .. } = copy.expr.untyped_mut() else {
-            return false;
-        };
-        self.resolve_selections(body)
-            && self.built_dictionaries(body) <= self.built_dictionaries(&origin.expr)
-    }
-
-    fn resolve_selections(&mut self, expr: &mut CoreExpr) -> bool {
-        for child in expr.children_mut() {
-            if !self.resolve_selections(child) {
-                return false;
-            }
-        }
-        let CoreExpr::TupleField { object, index, .. } = expr else {
-            return true;
-        };
-        if self.dictionary_of(object).is_none() {
-            return true;
-        }
-        let Some(mut field) = self.field(object, *index) else {
-            return false;
-        };
-        let renames = fresh_names_for(&field, self.next_id);
-        rename(&mut field, &renames);
-        if !free_locals(&field, &self.globals).is_empty() {
-            return false;
-        }
-        *expr = field;
-        true
-    }
-
-    /// The dictionaries `expr` builds, other than one it passes to a
-    /// candidate that is copied for it.
-    fn built_dictionaries(&self, expr: &CoreExpr) -> usize {
-        if let CoreExpr::App { func, args, .. } = expr {
-            if self.dictionary_of(expr).is_some() {
-                return 1;
-            }
-            if let Some(callee) = callee(func)
-                && let Some(candidate) = self.candidates.get(&callee)
-            {
-                return args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, arg)| {
-                        let passed_on = candidate.slots.contains(&(position, SlotKind::Dictionary))
-                            && self.dictionary_of(arg).is_some();
-                        if passed_on { 0 } else { self.built_dictionaries(arg) }
-                    })
-                    .sum();
-            }
-        }
-        expr.children().into_iter().map(|child| self.built_dictionaries(child)).sum()
-    }
 }
 
 impl Specialiser<'_> {
@@ -1064,7 +837,12 @@ fn call(
 }
 
 /// `callee` at the type arguments `tys`, in place of `func`.
-fn named_at(callee: &CoreBinder, func: &CoreExpr, tys: Vec<CoreType>, span: Span) -> CoreExpr {
+pub(super) fn named_at(
+    callee: &CoreBinder,
+    func: &CoreExpr,
+    tys: Vec<CoreType>,
+    span: Span,
+) -> CoreExpr {
     let mut expr = CoreExpr::bound_var(callee, span);
     if !tys.is_empty() {
         expr = CoreExpr::TyApp { expr: Box::new(expr), tys, span };
@@ -1112,7 +890,7 @@ impl Substitution<'_> {
     }
 }
 
-fn fresh_id(next_id: &mut u32) -> CoreBinderId {
+pub(super) fn fresh_id(next_id: &mut u32) -> CoreBinderId {
     let id = CoreBinderId(*next_id);
     *next_id += 1;
     id
@@ -1123,7 +901,7 @@ fn is_var(expr: &CoreExpr, id: CoreBinderId) -> bool {
 }
 
 /// The variable `func` names, whatever types it is given.
-fn callee(func: &CoreExpr) -> Option<CoreBinderId> {
+pub(super) fn callee(func: &CoreExpr) -> Option<CoreBinderId> {
     match func.untyped() {
         CoreExpr::Var { var, .. } => var.binder,
         _ => None,
@@ -1132,7 +910,7 @@ fn callee(func: &CoreExpr) -> Option<CoreBinderId> {
 
 /// The type `expr` is recorded to have, if inference didn't let it disagree
 /// with its surroundings.
-fn recorded_type(expr: &CoreExpr) -> Option<TypeId> {
+pub(super) fn recorded_type(expr: &CoreExpr) -> Option<TypeId> {
     match expr {
         CoreExpr::Typed { ty, .. } if *ty != TypeId::UNKNOWN => Some(*ty),
         CoreExpr::Typed { expr, .. } => recorded_type(expr),
@@ -1146,7 +924,7 @@ fn contains_return(expr: &CoreExpr) -> bool {
 
 /// The variables `expr` uses that are bound neither in it nor at the top
 /// level, in the order they first appear.
-fn free_locals(expr: &CoreExpr, globals: &HashSet<CoreBinderId>) -> Vec<CoreBinderId> {
+pub(super) fn free_locals(expr: &CoreExpr, globals: &HashSet<CoreBinderId>) -> Vec<CoreBinderId> {
     let mut bound = Vec::new();
     bound_in(expr, &mut bound);
     let bound: HashSet<CoreBinderId> = bound.into_iter().collect();
@@ -1215,7 +993,10 @@ fn bound_in(expr: &CoreExpr, out: &mut Vec<CoreBinderId>) {
 }
 
 /// A fresh id for every binder `expr` binds.
-fn fresh_names_for(expr: &CoreExpr, next_id: &mut u32) -> HashMap<CoreBinderId, CoreBinderId> {
+pub(super) fn fresh_names_for(
+    expr: &CoreExpr,
+    next_id: &mut u32,
+) -> HashMap<CoreBinderId, CoreBinderId> {
     let mut bound = Vec::new();
     bound_in(expr, &mut bound);
     bound.sort_by_key(|id| id.0);
@@ -1224,7 +1005,7 @@ fn fresh_names_for(expr: &CoreExpr, next_id: &mut u32) -> HashMap<CoreBinderId, 
 }
 
 /// Renames the binders and variables of `expr` that `renames` names.
-fn rename(expr: &mut CoreExpr, renames: &HashMap<CoreBinderId, CoreBinderId>) {
+pub(super) fn rename(expr: &mut CoreExpr, renames: &HashMap<CoreBinderId, CoreBinderId>) {
     let renamed = |binder: &mut CoreBinder| {
         if let Some(id) = renames.get(&binder.id) {
             binder.id = *id;

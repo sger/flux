@@ -609,7 +609,11 @@ impl<'a> InferCtx<'a> {
         } else {
             let args = input.arguments.iter().map(|arg| self.infer_expression(arg)).collect();
             self.collect_body_need(ambient_effect_row.clone(), input.span);
-            (args, self.env.alloc_infer_type_var())
+            let result = self.env.alloc_infer_type_var();
+            if self.is_unbound_name(input.function) {
+                self.mark_untyped(&result);
+            }
+            (args, result)
         };
         let expected_fn_ty = InferType::Fun(arg_tys, Box::new(ret_ty.clone()), ambient_effect_row);
         self.unify_with_context(

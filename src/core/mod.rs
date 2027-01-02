@@ -22,6 +22,7 @@ use passes::lint::LintFlags;
 pub mod display;
 mod erase;
 pub mod lower_ast;
+pub(crate) mod operators;
 pub mod passes;
 mod signatures;
 pub mod to_ir;
@@ -2388,6 +2389,11 @@ pub struct CoreProgram {
     /// The declared type of each primitive whose calls became operations, or
     /// `None` where two functions that are one primitive disagree.
     pub primitives: HashMap<CorePrimOp, Option<CoreType>>,
+    /// The dictionaries of the built-in types.
+    pub builtin_dictionaries: operators::BuiltinDictionaries,
+    /// The copies of overloaded functions, by the function and the dictionaries
+    /// each is for ([`operators::dictionary_key`]).
+    pub dictionary_copies: HashMap<(Identifier, String), Identifier>,
     /// Where inference let two types disagree. An expression here isn't
     /// checked against its surroundings.
     pub accepted_mismatches: HashSet<Span>,
@@ -2408,6 +2414,8 @@ impl CoreProgram {
             assocs: AssocTable::default(),
             operations: HashMap::new(),
             primitives: HashMap::new(),
+            builtin_dictionaries: operators::BuiltinDictionaries::default(),
+            dictionary_copies: HashMap::new(),
             accepted_mismatches: HashSet::new(),
             lint: LintFlags::default(),
         }

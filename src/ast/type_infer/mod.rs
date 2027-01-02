@@ -33,7 +33,7 @@ use crate::{
         class_env::{ClassDef, ClassEnv, MethodSig},
         infer_effect_row::InferEffectRow,
         infer_type::InferType,
-        quantify::{MonoRestriction, QuantifySpec, decide_quantification},
+        quantify::{MonoRestriction, Quantified, QuantifySpec, decide_quantification},
         scheme::{Scheme, generalize},
         type_constructor::TypeConstructor,
         type_env::TypeEnv,
@@ -50,6 +50,7 @@ mod display;
 mod effects;
 mod expression;
 mod function;
+mod groups;
 mod holes;
 mod pattern_coverage;
 mod pattern_coverage_adapter;
@@ -60,6 +61,7 @@ pub mod static_type_validation;
 mod unification;
 
 use effects::AmbientEffects;
+use groups::{GroupUse, InferredFunction};
 
 pub use display::{display_infer_type, render_scheme_canonical};
 /// Shared with the VM codegen so it can recognise typed holes (`_` / `_name`) and
@@ -119,6 +121,40 @@ struct FnInferInput<'a> {
     is_intrinsic: bool,
 }
 
+impl<'a> FnInferInput<'a> {
+    /// The function that `stmt` declares, if it declares one.
+    fn of(stmt: &'a Statement) -> Option<Self> {
+        let Statement::Function {
+            name,
+            type_params,
+            parameters,
+            parameter_types,
+            return_type,
+            effects,
+            body,
+            span,
+            id,
+            intrinsic,
+            ..
+        } = stmt
+        else {
+            return None;
+        };
+        Some(Self {
+            name: *name,
+            fn_span: *span,
+            definition: *id,
+            type_params,
+            parameters,
+            parameter_types,
+            return_type,
+            effects,
+            body,
+            is_intrinsic: intrinsic.is_some(),
+        })
+    }
+}
+
 /// Immutable inputs required to infer a lambda expression.
 #[derive(Debug, Clone, Copy)]
 struct LambdaInferInput<'a> {
@@ -135,24 +171,6 @@ struct CallInferInput<'a> {
     function: &'a Expression,
     arguments: &'a [Expression],
     span: Span,
-}
-
-/// Immutable inputs required to finalize one binding's scheme.
-///
-/// Grouped because the finalization now needs the binder's identity as well as
-/// its type: a definition's obligations become an [`constraint::Implication`],
-/// and an implication has to say which definition it belongs to.
-#[derive(Debug, Clone, Copy)]
-struct BindingSchemeSpec<'a> {
-    infer_type: &'a InferType,
-    env_free_vars: &'a HashSet<TypeVarId>,
-    window: constraint::CaptureWindow,
-    mode: MonoRestriction,
-    binder: Identifier,
-    span: Span,
-    /// The function definition's id. `None` for a `let`, which never
-    /// generalizes a context and so never closes an implication.
-    definition: Option<ExprId>,
 }
 
 /// Immutable inputs required to infer a match expression.
@@ -230,10 +248,7 @@ struct InferCtx<'a> {
     /// Schemes of the unit's private module members, by (module, member).
     /// Kept apart from `module_member_schemes`, which feeds interfaces.
     private_member_schemes: HashMap<(Identifier, Identifier), Scheme>,
-    /// Type variables allocated as fallback after inference failures.
-    /// These are "tainted" — if they appear in a binding's resolved type,
-    /// the binding has unresolved inference even if the scheme is mono.
-    fallback_vars: HashSet<TypeVarId>,
+    unchecked_vars: UncheckedVars,
     /// Type variables introduced by `Scheme::instantiate(...)` at expression
     /// use sites. Surviving unresolved vars from this set are expected to be
     /// resolved by later call-site unification and should not trigger E430.
@@ -363,7 +378,7 @@ impl<'a> InferCtx<'a> {
             seen_error_keys: HashSet::new(),
             contraint_log: Vec::new(),
             deferred_constraints: Vec::new(),
-            fallback_vars: HashSet::new(),
+            unchecked_vars: UncheckedVars::default(),
             instantiated_expr_vars: HashSet::new(),
             current_expr: None,
             callee: None,
@@ -412,7 +427,7 @@ impl<'a> InferCtx<'a> {
     fn alloc_fallback_var(&mut self) -> InferType {
         let ty = self.env.alloc_infer_type_var();
         if let InferType::Var(v) = &ty {
-            self.fallback_vars.insert(*v);
+            self.unchecked_vars.fallback.insert(*v);
         }
         ty
     }
@@ -433,8 +448,11 @@ impl<'a> InferCtx<'a> {
     /// expression's own type says all there is to say about it.
     fn instantiate_use(&mut self, scheme: Scheme, use_id: Option<ExprId>, span: Span) -> InferType {
         let (ty, mapping, constraints) = scheme.instantiate(&mut self.env.counter);
-        for &fresh in mapping.values() {
+        for (var, &fresh) in &mapping {
             self.env.record_var_level(fresh);
+            if self.unchecked_vars.untyped.contains(var) {
+                self.unchecked_vars.untyped.insert(fresh);
+            }
         }
         self.record_instantiated_expr_vars(mapping.values().copied());
         self.emit_scheme_constraints(&constraints, span);
@@ -552,42 +570,42 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    /// Finalize one binding's type-class obligations before generalization.
+    /// Finalize a `let`'s type-class obligations before generalization.
     ///
     /// This validates concrete obligations, applies numeric defaulting for
     /// truly ambiguous `Num` variables, and returns the resulting scheme.
-    fn finalize_binding_scheme(&mut self, spec: BindingSchemeSpec<'_>) -> Scheme {
-        let relevant_constraints = self.class_constraints.captured_since(spec.window);
+    ///
+    /// A `let` takes no dictionaries, so its predicates stay with the scope
+    /// around it, where the whole-program solve reports what nothing settles
+    /// (E459 on `let ignored = convert(42)`). An index predicate needs no
+    /// dictionary, so the `let`'s uses can raise it again.
+    fn finalize_let_scheme(
+        &mut self,
+        infer_type: &InferType,
+        env_free_vars: &HashSet<TypeVarId>,
+        window: constraint::CaptureWindow,
+    ) -> Scheme {
+        let constraints = self.class_constraints.captured_since(window);
         let mut finalized = decide_quantification(QuantifySpec {
-            infer_type: spec.infer_type,
-            env_free_vars: spec.env_free_vars,
-            constraints: &relevant_constraints,
+            infer_type,
+            env_free_vars,
+            constraints: &constraints,
             current_subst: &self.subst,
             class_env: self.class_env.as_ref(),
             interner: self.interner,
-            restriction: spec.mode,
-            is_instance_method: crate::types::class_env::is_generated_instance_method(
-                self.interner.resolve(spec.binder),
-            ),
+            restriction: MonoRestriction::Restricted,
+            is_context_declared: false,
+            is_instance_method: false,
         });
-        // Only a `Definition`'s obligation actually transfers: elaboration
-        // rewrites its call sites to pass the dictionary. A nested binding
-        // cannot receive a dictionary parameter, so a predicate it
-        // "generalizes" is discharged nowhere and has to stay visible to the
-        // whole-program solve — which is what reports it (E459 on
-        // `let ignored = convert(42)`). This is the monomorphism
-        // restriction's reason for existing, in the one place Flux needs it.
-        if spec.mode == MonoRestriction::Generalize {
-            self.close_definition_scope(&spec, &finalized);
-        } else if !finalized.scheme_constraints.is_empty() {
-            // An index predicate needs no dictionary, so it does transfer.
-            let raised = self.class_constraints.simple.split_off(spec.window.simple);
+        if !finalized.scheme_constraints.is_empty() {
+            let raised = self.class_constraints.simple.split_off(window.simple);
             self.leave_to_enclosing_scope(raised, &finalized);
         }
         if !finalized.default_subst.is_empty() {
             self.subst = std::mem::take(&mut self.subst).compose(&finalized.default_subst);
         }
         self.errors.extend(std::mem::take(&mut finalized.diagnostics));
+        self.remember_untyped_vars(&finalized.forall);
 
         finalized.into_scheme()
     }
@@ -668,75 +686,12 @@ impl<'a> InferCtx<'a> {
         }
     }
 
-    /// Move a definition's obligations out of the enclosing scope and into an
-    /// implication carrying the context it quantified.
-    ///
-    /// This is GHC's `emitResidualConstraints`
-    /// (`compiler/GHC/Tc/Solver.hs`): the predicates the scheme retained become
-    /// the scope's *givens*, and what the body raised lives inside it. It
-    /// replaces the span-keyed removal Stage 1 used, whose key —
-    /// `(start, end, class)` — could not distinguish two predicates emitted at
-    /// one site for one class, which is what left the higher-kinded
-    /// `ExplicitBound` predicates behind.
-    ///
-    /// A predicate the solver generalized *is* the context, and it stays in the
-    /// scope as a wanted: the whole-program solve discharges it from the
-    /// givens, which is what records the evidence its call site needs —
-    /// `lt(x, y)` inside `fn f<a: Ord>` is answered by `f`'s own dictionary.
-    /// GHC does the same (`d_wanted = d_param`). Dropping it, as this used to,
-    /// left the commonest method call in a constrained body with no evidence
-    /// at all (0.0.8 plan, step 1b′).
-    fn close_definition_scope(
-        &mut self,
-        spec: &BindingSchemeSpec<'_>,
-        finalized: &crate::types::quantify::Quantified,
-    ) {
-        let mut scope = self.class_constraints.close_window(spec.window);
-        debug_assert_eq!(
-            scope.simple.len(),
-            finalized.dispositions.len(),
-            "every captured predicate must carry exactly one disposition"
-        );
-        // An index predicate has no evidence to find in here. Its caller raises
-        // one the scheme kept; any other waits for the definition around this
-        // one, whose parameter the collection can be.
-        let (indexes, rest) =
-            std::mem::take(&mut scope.simple).into_iter().partition(|c| c.index_key().is_some());
-        scope.simple = rest;
-        self.leave_to_enclosing_scope(indexes, finalized);
-
-        // Use the decision, do not re-derive it. Recomputing
-        // `free_vars() - env_free_vars` here reaches the same base set but
-        // skips the field-predicate pinning `decide_quantification` applied, so
-        // the implication would claim to quantify exactly the receiver
-        // variables that were deliberately withheld — and the predicate `split`
-        // deferred to this scope would then be discharged against a variable
-        // the enclosing solve believes is bound here.
-        //
-        // The two derivations were instrumented and compared across the type
-        // inference suites, `examples/guide` and `tests/parity` — ~190 programs
-        // including the whole stdlib — and never diverged, so this is a latent
-        // contradiction rather than a fixed bug. It is corrected because a
-        // second derivation of the quantified set is the thing proposal 0186
-        // exists to remove, not because a program was observed to miscompile.
-        let quantified: Vec<TypeVarId> = finalized.forall.clone();
-
-        self.class_constraints.implications.push(constraint::Implication {
-            givens: finalized.scheme_constraints.clone(),
-            quantified,
-            wanted: scope,
-            span: spec.span,
-            binder: spec.binder,
-            definition: spec.definition.expect("only a function definition closes an implication"),
-        });
-    }
-
     /// Raise `predicates` in the scope around the binding, but not an index
     /// predicate that `finalized` keeps on its scheme.
     fn leave_to_enclosing_scope(
         &mut self,
         predicates: Vec<constraint::WantedClassConstraint>,
-        finalized: &crate::types::quantify::Quantified,
+        finalized: &Quantified,
     ) {
         let kept = finalized.scheme_constraints.iter().filter(|kept| kept.index.is_some());
         let kept: Vec<_> = kept.map(|kept| (kept.index, &kept.type_args)).collect();
@@ -1214,7 +1169,7 @@ fn build_infer_result(mut ctx: InferCtx<'_>) -> InferProgramResult {
     ctx.finish_effect_checks();
     let constraint_count = ctx.contraint_log.len();
     let (expanded_fallback, resolved_binding_schemes) =
-        resolve_binding_schemes(&ctx.env, &ctx.subst, &ctx.fallback_vars);
+        resolve_binding_schemes(&ctx.env, &ctx.subst, &ctx.unchecked_vars.fallback);
     let resolved_instantiated_expr_vars =
         resolve_instantiated_expr_vars(&ctx.instantiated_expr_vars, &ctx.subst);
     let resolved_schemes = resolve_module_member_schemes(ctx.module_member_schemes, &ctx.subst);
@@ -1655,6 +1610,17 @@ fn collect_head_type_variables(
     }
 }
 
+/// Type variables that stand for what inference doesn't know.
+#[derive(Debug, Default)]
+struct UncheckedVars {
+    /// Those allocated when inference fails. A binding whose type has one is
+    /// not fully inferred, even if its scheme is not generic.
+    fallback: HashSet<TypeVarId>,
+    /// Those for the result of an old builtin, which has no type, and those a
+    /// use of a generic definition has for one in its body.
+    untyped: HashSet<TypeVarId>,
+}
+
 /// What function bodies record during inference for the checks that run once
 /// a body is done: its early returns, and what the ambiguity check (E459)
 /// needs to know about the rest of the program.
@@ -1684,4 +1650,7 @@ pub(super) struct BodyFacts {
     /// How many parameters each function has whose type is still a variable,
     /// because its body comes later in its binding group.
     pub(super) placeholder_arity: HashMap<TypeVarId, usize>,
+    /// The uses of functions whose type is still a variable, in the bodies
+    /// being inferred.
+    group_uses: Vec<GroupUse>,
 }
