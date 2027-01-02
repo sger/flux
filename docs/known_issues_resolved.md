@@ -6,6 +6,70 @@ commit messages cite their numbers. That file has the conventions for both.
 
 ## Resolved
 
+### KI-417 — With `-g` on the VM, nested functions that call each other and perform an effect crash the VM — FIXED 2027-01-02
+
+**Severity:** Medium (the VM itself panics, only with `-g`) · **Area:** the VM's AST compiler (`compile_mutual_rec_group`, `src/compiler/statement.rs`) · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** running every parity fixture with `-g`, for [KI-416](#ki-416)
+
+```flux
+fn main() with IO {
+    fn ping(n: Int) -> Int with IO { if n == 0 { 0 } else { pong(n - 1) } }
+    fn pong(n: Int) -> Int with IO {
+        print("pong")
+        ping(n)
+    }
+    print(ping(2))
+}
+```
+
+It should print `"pong"` twice and then `0`, and does without `-g`. With `-g` it stops
+with "index out of bounds: the len is 0 but the index is 0" in `src/vm/dispatch.rs`, where
+a function reads a variable it has captured: `OpGetFree` finds none.
+`tests/parity/effect_unannotated_function_value_declared_ki409.flx` fails the same way.
+
+It works without the `print`, and with one function that calls itself.
+
+**Workaround:** move the functions to the top level.
+
+**Fixed 2027-01-02:** each of these functions builds the closures of the others when it
+is called, from what it captured itself. So all of them need to capture the same things,
+and the list was made from the names in the source before any of them was compiled.
+
+Some captures have no name in the source. `print` reads the handler that `main` holds,
+and `+` in a generic function reads its class instance. So a generic function around the
+nested ones crashed too, with no effect at all. The list now comes from the compiled
+functions, and the code that builds the closures goes after the body, where it is known.
+
+**Why no test had caught it:** no test ran such a program on the VM with `-g`, and
+without `-g` the CFG compiler's code runs. `tests/debug/vm_debug_build_tests.rs` runs
+several with and without `-g`, and
+`tests/parity_debug/nested_recursion_with_effect_ki417.flx` stops in one.
+
+### KI-412 — Indexing an empty list stops the program instead of giving `None` — FIXED 2027-01-02
+
+**Severity:** Medium (loud, but a correct program stops) · **Area:** run-time indexing (`execute_index_expression`, `src/vm/index_ops.rs`; `flux_rt_index`, `runtime/c/flux_rt.c`) · **Verified:** 2027-01-01 (d4d212ac, `vm` and `llvm`) · **From:** fixing KI-321
+
+```flux
+fn main() with IO {
+    let xs: List<Int> = []
+    print(xs[0])
+}
+```
+
+Both backends stop with `error[E1009]: index operator not supported: List`.
+Past the end of any other list, an index gives `None`, and it should here too.
+
+Each backend looks at the value to see what kind of collection it is. The empty
+list is a value of its own, not a cell with a head and a tail, and neither
+function has a case for it.
+
+**Workaround:** match on the list (`[h | t]`), or use `List.first`.
+
+**Fixed 2027-01-02:** an index on the empty list gives `None` in both functions.
+
+**Why no test had caught it:** `tests/parity/collection_list_index.flx` indexes past the
+end of lists that have elements, never an empty one.
+`tests/parity/index_empty_list_ki412.flx` does.
+
 ### KI-416 — The VM debugger can't stop inside a function that takes a class dictionary — FIXED 2027-01-02
 
 **Severity:** Medium (a breakpoint moves to another function) · **Area:** the VM's choice of compiler for a function (`src/compiler/statement.rs`) · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** the changed debug-info snapshots of `fix/typed-lint-exemptions`

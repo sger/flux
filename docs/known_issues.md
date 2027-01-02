@@ -256,26 +256,6 @@ later (E011, E012 and E013), and would get two. A map's `m.key` is correct too.
 
 **Workaround:** none needed in a correct program.
 
-### KI-412 — Indexing an empty list stops the program instead of giving `None`
-
-**Severity:** Medium (loud, but a correct program stops) · **Area:** run-time indexing (`execute_index_expression`, `src/vm/index_ops.rs`; `flux_rt_index`, `runtime/c/flux_rt.c`) · **Verified:** 2027-01-01 (d4d212ac, `vm` and `llvm`) · **From:** fixing KI-321
-
-```flux
-fn main() with IO {
-    let xs: List<Int> = []
-    print(xs[0])
-}
-```
-
-Both backends stop with `error[E1009]: index operator not supported: List`.
-Past the end of any other list, an index gives `None`, and it should here too.
-
-Each backend looks at the value to see what kind of collection it is. The empty
-list is a value of its own, not a cell with a head and a tail, and neither
-function has a case for it.
-
-**Workaround:** match on the list (`[h | t]`), or use `List.first`.
-
 ### KI-411 — An unused division by zero is reported only with `-g`
 
 **Severity:** Medium (the error is lost, but no result is wrong) · **Area:** which operations a Core pass may drop (`primop_effect_class` and `can_discard`, `src/core/passes/helpers.rs`) · **Verified:** 2027-01-01 (42aa72a8, `vm`, `vm_opt`, `llvm` and `llvm_opt`, and both backends with `-g`) · **From:** reviewing Phase 4 of proposal 0213
@@ -1663,30 +1643,6 @@ out of its sequence, so its VM time is quadratic in the sequence's length.
 
 Deciding the fix means choosing the unit: bytes, as `string_len` and the C
 runtime use, or characters, as the VM's slice uses.
-
-### KI-417 — With `-g` on the VM, nested functions that call each other and perform an effect crash the VM
-
-**Severity:** Medium (the VM itself panics, only with `-g`) · **Area:** the VM's AST compiler, nested functions; the cause isn't traced · **Verified:** 2027-01-02 (`main` at 0bd6e3a3 and `fix/typed-lint-exemptions`) · **From:** running every parity fixture with `-g`, for [KI-416](known_issues_resolved.md#ki-416)
-
-```flux
-fn main() with IO {
-    fn ping(n: Int) -> Int with IO { if n == 0 { 0 } else { pong(n - 1) } }
-    fn pong(n: Int) -> Int with IO {
-        print("pong")
-        ping(n)
-    }
-    print(ping(2))
-}
-```
-
-It should print `"pong"` twice and then `0`, and does without `-g`. With `-g` it stops
-with "index out of bounds: the len is 0 but the index is 0" in `src/vm/dispatch.rs`, where
-a function reads a variable it has captured: `OpGetFree` finds none.
-`tests/parity/effect_unannotated_function_value_declared_ki409.flx` fails the same way.
-
-It works without the `print`, and with one function that calls itself.
-
-**Workaround:** move the functions to the top level.
 
 ### KI-418 — Stepping into arithmetic in a generic function stops in the standard library
 
